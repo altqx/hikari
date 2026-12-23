@@ -20,9 +20,10 @@ use hikari_seams::{EditorField, NoopRegexEngine, RegexEngine, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity, LocaleChanged,
-    PanelDescriptor, PanelRegistration, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
-    SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFontStyled as _, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    PanelDescriptor, PanelRegistration, SearchHits, ServiceRegistryGlobal, SettingsChanged,
+    SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFontStyled as _,
+    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, set_search_hits,
+    show_line_in_grid,
 };
 use hikari_tools::find_replace::{
     FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
@@ -288,6 +289,7 @@ impl WorkspaceFindHost {
                     );
                 });
             }
+            show_line_in_grid(show.document, show.line, cx);
             editor_focus.update(cx, |focus, cx| {
                 focus.request(
                     Some(show.line),
@@ -574,6 +576,7 @@ pub struct FindReplacePanelView {
     field_subs: Vec<Subscription>,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
+    _hits_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for FindReplacePanelView {}
@@ -635,10 +638,7 @@ impl FindReplacePanelView {
             folder_focused: false,
             filters_focused: false,
             pattern_error: String::new(),
-            count: FindCount {
-                total: 0,
-                current: 0,
-            },
+            count: FindCount::default(),
             questions: Vec::new(),
             info_log_count: 0,
             error_log_count: 0,
@@ -648,6 +648,7 @@ impl FindReplacePanelView {
             field_subs: Vec::new(),
             _i18n_sub,
             _settings_sub,
+            _hits_sub: cx.on_release(|_, cx| set_search_hits(None, cx)),
         }
     }
 
@@ -891,6 +892,7 @@ impl FindReplacePanelView {
         if self.open && self.find_focused && self.opts.replace_shown == with_replace {
             self.open = false;
             self.find_focused = false;
+            set_search_hits(None, cx);
             cx.notify();
             return;
         }
@@ -1062,17 +1064,24 @@ impl FindReplacePanelView {
         cx.notify();
     }
 
+    fn publish_hits(&mut self, cx: &mut Context<Self>) {
+        let lines = std::mem::take(&mut self.count.lines);
+        let document = self.workspace.read(cx).active_document();
+        let hits = document
+            .filter(|_| !lines.is_empty())
+            .map(|document| SearchHits { document, lines });
+        set_search_hits(hits, cx);
+    }
+
     pub fn refresh_probe(&mut self, cx: &mut Context<Self>) {
         let mut host = ReadOnlyFindHost::from_workspace(self.workspace.read(cx), cx);
         self.pattern_error = self.engine.pattern_error(&mut host, &self.opts);
         self.count = if self.pattern_error.is_empty() {
             self.engine.count(&mut host, &self.opts)
         } else {
-            FindCount {
-                total: 0,
-                current: 0,
-            }
+            FindCount::default()
         };
+        self.publish_hits(cx);
     }
 
     fn run_with_host(

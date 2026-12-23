@@ -37,6 +37,7 @@ pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod line_advance;
+pub mod line_jumps;
 pub mod line_loop;
 pub mod lua_trust;
 pub mod menu_bar;
@@ -62,6 +63,7 @@ mod questions;
 pub mod quick_input;
 pub mod save_request;
 pub mod seams_adapters;
+pub mod search_hits;
 pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
@@ -84,9 +86,9 @@ pub mod window_values;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
-    I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
-    SharedSessionEntity, TabId, TabText, TabView, ViewTabId, ViewTabState, WindowDocumentChanged,
-    WorkspaceChanged, WorkspaceEntity, ask_view_to_close, open_view_tab,
+    I18nEntity, LocaleChanged, OpenedFileHook, ProjectGarbageSource, SettingsChanged,
+    SettingsEntity, SharedSessionEntity, TabId, TabText, TabView, ViewTabId, ViewTabState,
+    WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity, ask_view_to_close, open_view_tab,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -202,6 +204,7 @@ pub use launch::{
     format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
     parse_file_url,
 };
+pub use line_jumps::{LineJump, LineJumpGlobal, show_line_in_grid};
 pub use line_loop::LineLoop;
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
@@ -285,6 +288,7 @@ pub use seams_adapters::{
     ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
     StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
 };
+pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,

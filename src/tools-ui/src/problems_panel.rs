@@ -23,7 +23,7 @@ use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, EmptyStateView, I18nEntity, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle,
     SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
-    active_theme, colour_to_rgba, panel_padding_px,
+    active_theme, colour_to_rgba, panel_padding_px, show_line_in_grid,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, Roles};
@@ -1301,7 +1301,7 @@ impl ProblemsPanelView {
         let Some(line_id) = entry.line_id else {
             return false;
         };
-        let Some((_, session_entity)) = self.active_document(cx) else {
+        let Some((document, session_entity)) = self.active_document(cx) else {
             return false;
         };
         session_entity.update(cx, |doc, cx| {
@@ -1317,6 +1317,7 @@ impl ProblemsPanelView {
                 cx,
             );
         });
+        show_line_in_grid(document, line_id, cx);
         self.editor_focus.update(cx, |focus, cx| {
             focus.request(
                 Some(line_id),

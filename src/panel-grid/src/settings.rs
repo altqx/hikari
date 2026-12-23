@@ -1,18 +1,18 @@
 use std::collections::HashMap;
 
+use gpui::App;
+use hikari_document::DocumentSession;
 use hikari_grid_core::{
-    FilterSettings, GridColumn, GridTagsMode, ReadingLimits, SplitUnit, column,
+    FilterSettings, GridColumn, GridTagsMode, ReadingLimits, SplitUnit, column, filter_by,
+    filter_lines,
 };
 use hikari_settings::{WindowId, ids};
-use hikari_shell::SettingsEntity;
-use hikari_theme::points_to_px;
+use hikari_shell::{SettingsEntity, SettingsHandle};
+use hikari_subtitle::SubtitleFormat;
 use serde_json::{Value, json};
 
-use crate::geometry::{DEFAULT_ROW_HEIGHT, MIN_COLUMN_WIDTH, MIN_TEXT_COLUMN_WIDTH};
+use crate::geometry::{MIN_COLUMN_WIDTH, MIN_TEXT_COLUMN_WIDTH};
 
-pub const MIN_GRID_FONT_SIZE_PT: i32 = 6;
-pub const MAX_GRID_FONT_SIZE_PT: i32 = 72;
-pub const DEFAULT_GRID_FONT_SIZE_PT: i32 = 10;
 pub const MAX_SAVED_COLUMN_WIDTH: f32 = 4096.0;
 pub const DEFAULT_SPLIT_EVERY_COUNT: i32 = 10;
 pub const MAX_SPLIT_EVERY_COUNT: i32 = 100_000;
@@ -55,10 +55,12 @@ pub const fn column_width_key(col: GridColumn) -> &'static str {
         GridColumn::End => "end",
         GridColumn::Style => "style",
         GridColumn::Actor => "actor",
+        GridColumn::Speaker => "speaker",
         GridColumn::MarginLeft => "marginLeft",
         GridColumn::MarginRight => "marginRight",
         GridColumn::MarginVertical => "marginVertical",
         GridColumn::Effect => "effect",
+        GridColumn::Status => "status",
         GridColumn::Cps => "cps",
         GridColumn::Wraps => "wraps",
         GridColumn::Text => "text",
@@ -74,10 +76,12 @@ fn column_from_width_key(key: &str) -> Option<GridColumn> {
         "end" => Some(GridColumn::End),
         "style" => Some(GridColumn::Style),
         "actor" => Some(GridColumn::Actor),
+        "speaker" => Some(GridColumn::Speaker),
         "marginLeft" => Some(GridColumn::MarginLeft),
         "marginRight" => Some(GridColumn::MarginRight),
         "marginVertical" => Some(GridColumn::MarginVertical),
         "effect" => Some(GridColumn::Effect),
+        "status" => Some(GridColumn::Status),
         "cps" => Some(GridColumn::Cps),
         "wraps" => Some(GridColumn::Wraps),
         "text" => Some(GridColumn::Text),
@@ -178,20 +182,6 @@ pub fn format_split_every(pref: SplitEveryPreference) -> String {
     json!({ "count": count, "unit": unit }).to_string()
 }
 
-/// Converts a stored `grid.fontSize` point size into clamped logical pixels.
-pub fn grid_font_size_px(font_size_pt: i32) -> f32 {
-    let pt = font_size_pt.clamp(MIN_GRID_FONT_SIZE_PT, MAX_GRID_FONT_SIZE_PT) as f32;
-    points_to_px(pt).clamp(8.0, 96.0)
-}
-
-/// Computes the grid row height for a logical pixel font size.
-pub fn grid_row_height_for_font_size(font_size_px: f32) -> f32 {
-    if !font_size_px.is_finite() {
-        return DEFAULT_ROW_HEIGHT;
-    }
-    (font_size_px * 1.1 + 6.0).ceil().max(DEFAULT_ROW_HEIGHT)
-}
-
 pub(crate) const FILTER_SETTING_IDS: &[&str] = &[
     ids::GRID_FILTER_INVERTED,
     ids::GRID_ADD_TO_FILTER,
@@ -243,8 +233,6 @@ pub struct GridPreferences {
     pub paste_columns: u32,
     pub paste_column_tags: u32,
     pub dont_center_active_line: bool,
-    pub font_family: String,
-    pub font_size: i32,
     pub load_sorted_subs: bool,
     pub split_every: SplitEveryPreference,
 }
@@ -288,11 +276,23 @@ impl Default for GridPreferences {
             paste_columns: 0,
             paste_column_tags: 0,
             dont_center_active_line: false,
-            font_family: "Tahoma".to_owned(),
-            font_size: DEFAULT_GRID_FONT_SIZE_PT,
             load_sorted_subs: false,
             split_every: SplitEveryPreference::default(),
         }
+    }
+}
+
+/// Runs the Grid's filter on a newly opened file when "Filter after loading subtitles" is on.
+pub fn filter_opened_file(window: WindowId, session: &mut DocumentSession, cx: &App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>() else {
+        return;
+    };
+    let prefs = GridPreferences::from_settings(settings.0.read(cx), window);
+    if prefs.filter_after_load
+        && prefs.filter_by & !filter_by::SELECTIONS != 0
+        && session.document().parts().format == SubtitleFormat::Ass
+    {
+        let _ = filter_lines(session, &prefs.filter_settings(), None, true);
     }
 }
 
@@ -313,10 +313,6 @@ impl GridPreferences {
             .integer(ids::GRID_PASTE_COLUMN_TAGS, window)
             .clamp(0, u32::MAX as i64) as u32)
             & column::TAGS;
-        let font_size = settings.integer(ids::GRID_FONT_SIZE, window).clamp(
-            i64::from(MIN_GRID_FONT_SIZE_PT),
-            i64::from(MAX_GRID_FONT_SIZE_PT),
-        ) as i32;
         Self {
             auto_hide_columns: settings.boolean(ids::GRID_AUTO_HIDE_COLUMNS, window),
             fold_generated: settings.boolean(ids::GRID_FOLD_GENERATED, window),
@@ -369,8 +365,6 @@ impl GridPreferences {
             paste_columns,
             paste_column_tags,
             dont_center_active_line: settings.boolean(ids::GRID_DONT_CENTER_ACTIVE_LINE, window),
-            font_family: settings.text(ids::GRID_FONT, window),
-            font_size,
             load_sorted_subs: settings.boolean(ids::GRID_LOAD_SORTED_SUBS, window),
             split_every: parse_split_every(&settings.text(ids::GRID_SPLIT_EVERY, window)),
         }
@@ -396,22 +390,6 @@ impl GridPreferences {
             invert: self.filter_inverted,
             add_to_filter: self.add_to_filter,
         }
-    }
-
-    pub fn font_size_px(&self) -> f32 {
-        grid_font_size_px(self.font_size)
-    }
-
-    /// Size of the muted number and time columns: 12/13 of the grid's, at least 8 pt.
-    pub fn muted_font_size_px(&self) -> f32 {
-        let pt = self
-            .font_size
-            .clamp(MIN_GRID_FONT_SIZE_PT, MAX_GRID_FONT_SIZE_PT) as f32;
-        points_to_px((pt * 12.0 / 13.0).max(8.0))
-    }
-
-    pub fn row_height_px(&self) -> f32 {
-        grid_row_height_for_font_size(self.font_size_px())
     }
 
     pub fn parsed_column_widths(&self) -> HashMap<GridColumn, f32> {
@@ -455,7 +433,5 @@ impl GridPreferences {
             || self.calc_spaces_and_punctuation_for_wraps
                 != other.calc_spaces_and_punctuation_for_wraps
             || self.column_widths != other.column_widths
-            || self.font_family != other.font_family
-            || self.font_size != other.font_size
     }
 }

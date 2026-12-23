@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
@@ -22,7 +21,6 @@ use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled};
 pub const PANEL_LOG: &str = "Log";
 pub const MAX_LOG_ENTRIES: usize = 10_000;
 pub const MAX_UNSHOWN_NOTICES: usize = 10;
-const INFO_NOTICE_FADES_AFTER: Duration = Duration::from_secs(5);
 
 pub use hikari_shell::LogSeverity;
 
@@ -482,18 +480,18 @@ fn pop_notice(request: &LogNoticeRequest, cx: &mut App) {
     else {
         return;
     };
-    let (level, fades_after) = match request.severity {
-        LogSeverity::Info => (ToastLevel::Info, Some(INFO_NOTICE_FADES_AFTER)),
-        LogSeverity::Warning => (ToastLevel::Warning, None),
-        LogSeverity::Error => (ToastLevel::Error, None),
+    let level = match request.severity {
+        LogSeverity::Info => ToastLevel::Info,
+        LogSeverity::Warning => ToastLevel::Warning,
+        LogSeverity::Error => ToastLevel::Error,
     };
-    let message = if request.title.is_empty() {
-        request.text.clone()
-    } else {
-        format!("{}: {}", request.title, request.text)
-    };
+    let (title, text) = (request.title.clone(), request.text.clone());
     toasts.update(cx, |host, cx| {
-        host.push(level, message, fades_after, cx);
+        if title.is_empty() {
+            host.push(level, text, None, cx);
+        } else {
+            host.push_notice(level, title, text, cx);
+        }
     });
 }
 

@@ -1,14 +1,17 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use hikari_ass::ass_time_text;
 use hikari_document::{Selection, SubtitleDocument, group_depth, group_memberships};
 use hikari_subtitle::{
-    GroupMarker, Line, LineId, LineVisibility, Record, SectionKind, SharedLine, SubtitleFormat,
+    DocumentTime, GroupMarker, Line, LineId, LineVisibility, Record, SectionKind, SharedLine,
+    SubtitleFormat,
 };
 
 use crate::filtering::{HiddenBlockKind, is_filtered};
+use crate::source_rows::{SourceKind, SourceRow, SourceRows, StripSyllable};
 use crate::tags::{GridTagsMode, format_grid_text};
 use crate::timebase::LegacyTimebase;
 use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
@@ -22,18 +25,20 @@ pub enum GridColumn {
     End = 3,
     Style = 4,
     Actor = 5,
-    MarginLeft = 6,
-    MarginRight = 7,
-    MarginVertical = 8,
-    Effect = 9,
-    Cps = 10,
-    Wraps = 11,
-    Text = 12,
-    Translation = 13,
+    Speaker = 6,
+    MarginLeft = 7,
+    MarginRight = 8,
+    MarginVertical = 9,
+    Effect = 10,
+    Status = 11,
+    Cps = 12,
+    Wraps = 13,
+    Text = 14,
+    Translation = 15,
 }
 
 impl GridColumn {
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 16;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::Number,
@@ -42,10 +47,12 @@ impl GridColumn {
         Self::End,
         Self::Style,
         Self::Actor,
+        Self::Speaker,
         Self::MarginLeft,
         Self::MarginRight,
         Self::MarginVertical,
         Self::Effect,
+        Self::Status,
         Self::Cps,
         Self::Wraps,
         Self::Text,
@@ -65,6 +72,8 @@ impl GridColumn {
             Self::Effect => 256,
             Self::Cps => 512,
             Self::Wraps => 8192,
+            Self::Speaker => 1 << 16,
+            Self::Status => 1 << 17,
             Self::Number | Self::Text | Self::Translation => 0,
         }
     }
@@ -308,6 +317,15 @@ struct CachedSpellMarks {
     marks: Vec<(usize, usize)>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct CachedAddedWords {
+    generation: u64,
+    words: Vec<Range<usize>>,
+}
+
+/// UTF-16 ranges of the second text that the first one doesn't have.
+pub type AddedWordsFn = fn(&[u16], &[u16]) -> Vec<Range<usize>>;
+
 #[derive(Debug, Clone)]
 struct Row {
     line: SharedLine,
@@ -321,6 +339,7 @@ struct Row {
     measures: RefCell<Option<CachedMeasures>>,
     shown_text: RefCell<Option<CachedShownText>>,
     spell_marks: RefCell<Option<CachedSpellMarks>>,
+    added_words: RefCell<Option<CachedAddedWords>>,
     unplaced_runs: Cell<Option<bool>>,
 }
 
@@ -338,6 +357,7 @@ impl Row {
             measures: RefCell::new(None),
             shown_text: RefCell::new(None),
             spell_marks: RefCell::new(None),
+            added_words: RefCell::new(None),
             unplaced_runs: Cell::new(None),
         }
     }
@@ -346,6 +366,7 @@ impl Row {
         *self.measures.borrow_mut() = None;
         *self.shown_text.borrow_mut() = None;
         *self.spell_marks.borrow_mut() = None;
+        *self.added_words.borrow_mut() = None;
         self.unplaced_runs.set(None);
     }
 }
@@ -359,6 +380,16 @@ pub struct GeneratedRun {
     pub block_row: usize,
     pub styles: String,
     pub effects: String,
+}
+
+fn select_like(selection: &mut Selection, first: LineId, rest: &[LineId]) {
+    if selection.selected.contains(&first) {
+        selection.selected.extend(rest);
+    } else {
+        for id in rest {
+            selection.selected.remove(id);
+        }
+    }
 }
 
 fn is_graph_name(bytes: &[u8]) -> bool {
@@ -473,11 +504,50 @@ fn swap_tags_str(text: &str, format: SubtitleFormat, swap: &str) -> String {
     formatted
 }
 
+fn minimap_marks(line: &Line) -> (DocumentTime, DocumentTime, bool, bool) {
+    (
+        line.start.value,
+        line.end.value,
+        line.comment,
+        line.bookmark,
+    )
+}
+
+fn strip_text(syllables: &[StripSyllable]) -> String {
+    let mut text = String::new();
+    for syllable in syllables {
+        text.push_str(&syllable.text);
+        if syllable.word_break_after && !text.ends_with(' ') {
+            text.push(' ');
+        }
+    }
+    text.truncate(text.trim_end().len());
+    text
+}
+
 fn compared_text(line: &Line, translation_mode: bool) -> &[u8] {
     if translation_mode && !line.translation.is_empty() {
         &line.translation
     } else {
         &line.text
+    }
+}
+
+/// What the shown Lines of a `.hss` have, so the Grid makes room for it.
+#[derive(Debug, Clone, Copy, Default)]
+struct SourceUse {
+    speaker: bool,
+    status: bool,
+    notes: bool,
+    karaoke: bool,
+}
+
+impl SourceUse {
+    fn add(&mut self, source: &SourceRow) {
+        self.speaker |= source.speaker.is_some();
+        self.status |= source.status.is_some();
+        self.notes |= !source.open_notes.is_empty();
+        self.karaoke |= matches!(source.kind, Some(SourceKind::Karaoke(_)));
     }
 }
 
@@ -501,6 +571,11 @@ pub struct LineTableModel {
     run_marks: Option<UnplacedRunsRule>,
     unplaced_runs: Option<UnplacedRunsFn>,
     filtered: bool,
+    source_rows: Option<SourceRows>,
+    source_use: SourceUse,
+    karaoke_blocks: HashMap<usize, usize>,
+    karaoke_parts: HashMap<usize, usize>,
+    unfolded_blocks: HashSet<LineId>,
     runs: Vec<GeneratedRun>,
     fold_generated: bool,
     unfolded: HashSet<LineId>,
@@ -528,6 +603,7 @@ pub struct LineTableModel {
     content_gen: u64,
     draft_gen: u64,
     minimap_gen: u64,
+    minimap_marks_gen: u64,
     last_updated_rows: Vec<usize>,
 }
 
@@ -558,6 +634,11 @@ impl LineTableModel {
             run_marks: None,
             unplaced_runs: None,
             filtered: false,
+            source_rows: None,
+            source_use: SourceUse::default(),
+            karaoke_blocks: HashMap::new(),
+            karaoke_parts: HashMap::new(),
+            unfolded_blocks: HashSet::new(),
             runs: Vec::new(),
             fold_generated: false,
             unfolded: HashSet::new(),
@@ -585,6 +666,7 @@ impl LineTableModel {
             content_gen: 1,
             draft_gen: 1,
             minimap_gen: 1,
+            minimap_marks_gen: 1,
             last_updated_rows: Vec::new(),
         }
     }
@@ -623,6 +705,11 @@ impl LineTableModel {
 
     pub fn minimap_generation(&self) -> u64 {
         self.minimap_gen
+    }
+
+    /// Changes when a line's times, comment, bookmark, notes or row marks do, but not for an edit of its text.
+    pub fn minimap_marks_generation(&self) -> u64 {
+        self.minimap_marks_gen
     }
 
     pub fn last_updated_rows(&self) -> &[usize] {
@@ -675,10 +762,12 @@ impl LineTableModel {
             GridColumn::End => "End",
             GridColumn::Style => "Style",
             GridColumn::Actor => "Actor",
+            GridColumn::Speaker => "Speaker",
             GridColumn::MarginLeft => "Left",
             GridColumn::MarginRight => "Right",
             GridColumn::MarginVertical => "Vert.",
             GridColumn::Effect => "Effect",
+            GridColumn::Status => "Status",
             GridColumn::Cps => "CPS",
             GridColumn::Wraps => "Wraps",
             GridColumn::Text => {
@@ -785,6 +874,8 @@ impl LineTableModel {
                     return false;
                 }
             }
+            GridColumn::Speaker if !self.source_use.speaker => return false,
+            GridColumn::Status if !self.source_use.status => return false,
             GridColumn::Translation => return self.show_original,
             _ => {}
         }
@@ -854,6 +945,7 @@ impl LineTableModel {
     }
 
     pub fn set_qc_marks(&mut self, marks: HashMap<LineId, Vec<String>>, current: Option<LineId>) {
+        self.minimap_marks_gen += u64::from(self.qc_marks != marks);
         self.qc_marks = marks;
         self.qc_current = current;
     }
@@ -867,6 +959,7 @@ impl LineTableModel {
     }
 
     pub fn set_row_marks(&mut self, marks: HashMap<LineId, Vec<RowMark>>) {
+        self.minimap_marks_gen += u64::from(self.row_marks != marks);
         self.row_marks = marks;
     }
 
@@ -911,6 +1004,15 @@ impl LineTableModel {
         let Some(row) = self.row_of(first) else {
             return;
         };
+        if self.karaoke_blocks.contains_key(&row) {
+            let changed = if folded {
+                self.unfolded_blocks.remove(&first)
+            } else {
+                self.unfolded_blocks.insert(first)
+            };
+            self.structure_gen += u64::from(changed);
+            return;
+        }
         if !self.fold_generated
             || self.run_first_row(row) != Some(row)
             || self.run_folded(row) == folded
@@ -936,9 +1038,34 @@ impl LineTableModel {
             && !self.unfolded.contains(&self.rows[first_row].line.id)
     }
 
+    fn karaoke_block_folded(&self, block: usize) -> bool {
+        self.karaoke_blocks.contains_key(&block)
+            && !self.unfolded_blocks.contains(&self.rows[block].line.id)
+    }
+
+    /// The row whose fold `row` belongs to: the first of its generated run, or its karaoke block.
+    pub fn fold_first_row(&self, row: usize) -> Option<usize> {
+        if self.karaoke_blocks.contains_key(&row) {
+            return Some(row);
+        }
+        self.karaoke_parts
+            .get(&row)
+            .copied()
+            .or_else(|| self.run_first_row(row))
+    }
+
     pub fn folded_member(&self, row: usize) -> bool {
-        self.run_first_row(row)
-            .is_some_and(|first| first != row && self.run_folded(first))
+        self.fold_first_row(row).is_some_and(|first| {
+            first != row && (self.run_folded(first) || self.karaoke_block_folded(first))
+        })
+    }
+
+    fn fold_rows(&self, first_row: usize) -> Range<usize> {
+        let count = match self.karaoke_blocks.get(&first_row) {
+            Some(parts) => 1 + parts,
+            None => self.run_size(first_row),
+        };
+        first_row..first_row + count
     }
 
     pub fn run_size(&self, first_row: usize) -> usize {
@@ -950,25 +1077,91 @@ impl LineTableModel {
             .map_or(0, |idx| self.runs[idx].count)
     }
 
+    /// The Lines of the generated run or karaoke block that starts at `first_row`.
     pub fn run_lines(&self, first_row: usize) -> Vec<LineId> {
-        if self.run_first_row(first_row) != Some(first_row) {
-            return Vec::new();
-        }
-        let Some(idx) = self.rows[first_row].run_index else {
-            return Vec::new();
-        };
-        let run = &self.runs[idx];
-        (run.first..run.first + run.count)
+        self.fold_rows(first_row)
             .map(|r| self.rows[r].line.id)
             .collect()
     }
 
+    /// First rows of the folded generated runs and karaoke blocks.
     pub fn folded_runs(&self) -> Vec<usize> {
-        self.runs
+        let runs = self
+            .runs
             .iter()
-            .filter(|run| self.run_folded(run.first))
             .map(|run| run.first)
-            .collect()
+            .filter(|&first| self.run_folded(first));
+        let blocks = self
+            .karaoke_blocks
+            .keys()
+            .copied()
+            .filter(|&block| self.karaoke_block_folded(block));
+        runs.chain(blocks).collect()
+    }
+
+    pub fn any_run_folded(&self) -> bool {
+        self.fold_generated && self.runs.iter().any(|run| self.run_folded(run.first))
+    }
+
+    /// `selection` as a click makes it: a folded run is selected as a whole, by its first line.
+    pub fn with_folded_runs(&self, mut selection: Selection) -> Selection {
+        for row in self.folded_runs() {
+            let lines = self.run_lines(row);
+            let (first, rest) = (lines[0], &lines[1..]);
+            if selection.active.is_none_or(|id| !rest.contains(&id)) {
+                select_like(&mut selection, first, rest);
+            }
+        }
+        selection
+    }
+
+    /// `selection` as folding makes it: an active line inside a run gives way to the run's first line. Covers the
+    /// run starting at `first`, or every folded run.
+    pub fn folded_whole(&self, mut selection: Selection, first: Option<LineId>) -> Selection {
+        let rows = match first {
+            Some(id) => self.row_of(id).into_iter().collect(),
+            None => self.folded_runs(),
+        };
+        for row in rows {
+            let lines = self.run_lines(row);
+            let Some((&first, rest)) = lines.split_first() else {
+                continue;
+            };
+            if selection.active.is_some_and(|id| lines.contains(&id)) {
+                selection.active = Some(first);
+                selection.selected.insert(first);
+            }
+            select_like(&mut selection, first, rest);
+        }
+        selection
+    }
+
+    /// Unfolds the runs that hide the active line or only part of the selection. True when there were any.
+    pub fn unfold_partly_selected(&mut self) -> bool {
+        let partly_selected: Vec<LineId> = self
+            .folded_runs()
+            .into_iter()
+            .filter_map(|row| {
+                let lines = self.run_lines(row);
+                let active_inside = self
+                    .selection
+                    .active
+                    .is_some_and(|id| lines[1..].contains(&id));
+                let picked = lines
+                    .iter()
+                    .filter(|&id| self.selection.selected.contains(id))
+                    .count();
+                let block_alone = self.karaoke_blocks.contains_key(&row)
+                    && picked == 1
+                    && self.selection.selected.contains(&lines[0]);
+                (active_inside || (picked > 0 && picked < lines.len() && !block_alone))
+                    .then_some(lines[0])
+            })
+            .collect();
+        for &first in &partly_selected {
+            self.set_run_folded(first, false);
+        }
+        !partly_selected.is_empty()
     }
 
     fn compute_state(&self, line: &Line) -> u32 {
@@ -1062,9 +1255,18 @@ impl LineTableModel {
             }
         }
 
+        let mut marks_changed =
+            self.draft
+                .as_ref()
+                .zip(self.draft_row)
+                .is_some_and(|(draft, row)| {
+                    minimap_marks(&draft.line) != minimap_marks(&self.rows[row].line)
+                });
         self.last_updated_rows.clear();
         if !updated_rows.is_empty() {
             for (row_idx, new_line) in updated_rows {
+                marks_changed |=
+                    minimap_marks(&self.rows[row_idx].line) != minimap_marks(&new_line);
                 let state = self.compute_state(&new_line);
                 self.empty_columns &= empty_columns_of(&new_line);
                 let row = &mut self.rows[row_idx];
@@ -1088,6 +1290,7 @@ impl LineTableModel {
             self.content_gen += 1;
             self.minimap_gen += 1;
         }
+        self.minimap_marks_gen += u64::from(marks_changed);
         self.draft = None;
         self.draft_row = None;
         self.prev_doc = Some(document.clone());
@@ -1116,7 +1319,11 @@ impl LineTableModel {
         let mut empty = AUTO_HIDE_BITS;
         let mut translated = 0usize;
         let mut translatable = 0usize;
+        let mut source_use = SourceUse::default();
         for line in document.lines() {
+            if let Some(source) = self.source_row_of(line.id) {
+                source_use.add(source);
+            }
             if !line.comment {
                 translatable += 1;
                 if !line.translation.is_empty() {
@@ -1132,6 +1339,7 @@ impl LineTableModel {
         self.translated_lines = translated;
         self.translatable_lines = translatable;
         self.empty_columns = empty;
+        self.source_use = source_use;
         self.filtered = is_filtered(document);
 
         let n = self.rows.len();
@@ -1171,11 +1379,12 @@ impl LineTableModel {
             self.rows[r].group_closed = group_closed;
         }
 
+        self.find_karaoke_blocks();
         self.runs.clear();
         let mut unfolded = HashSet::new();
         let mut raw_runs: Vec<(usize, usize)> = Vec::new();
         for (r, row) in self.rows.iter().enumerate() {
-            if !is_foldable_generated_line(&row.line) {
+            if !is_foldable_generated_line(&row.line) || self.source_kind(row.line.id).is_some() {
                 continue;
             }
             if let Some(last) = raw_runs.last_mut()
@@ -1285,6 +1494,73 @@ impl LineTableModel {
         self.structure_gen += 1;
         self.content_gen += 1;
         self.minimap_gen += 1;
+        self.minimap_marks_gen += 1;
+    }
+
+    fn find_karaoke_blocks(&mut self) {
+        self.karaoke_blocks.clear();
+        self.karaoke_parts.clear();
+        let Some(source_rows) = &self.source_rows else {
+            return;
+        };
+        let mut open: Option<(LineId, usize)> = None;
+        for (row, id) in self.rows.iter().map(|row| row.line.id).enumerate() {
+            match source_rows.get(&id).and_then(|source| source.kind.as_ref()) {
+                Some(SourceKind::Karaoke(_)) => open = Some((id, row)),
+                Some(SourceKind::KaraokePart { block, .. }) => match open {
+                    Some((id, first)) if id == *block => {
+                        self.karaoke_parts.insert(row, first);
+                        *self.karaoke_blocks.entry(first).or_default() += 1;
+                    }
+                    _ => open = None,
+                },
+                _ => open = None,
+            }
+        }
+    }
+
+    /// What a `.hss` says about its Lines; `None` for every other format. Shown by the next [`Self::set_document`].
+    pub fn set_source_rows(&mut self, rows: Option<SourceRows>) {
+        self.source_rows = rows;
+        self.prev_doc = None;
+    }
+
+    pub fn fold_all_karaoke_blocks(&mut self) {
+        self.structure_gen += u64::from(!self.unfolded_blocks.is_empty());
+        self.unfolded_blocks.clear();
+    }
+
+    pub fn has_source_rows(&self) -> bool {
+        self.source_rows.is_some()
+    }
+
+    fn source_row_of(&self, id: LineId) -> Option<&SourceRow> {
+        self.source_rows.as_ref()?.get(&id)
+    }
+
+    fn source_kind(&self, id: LineId) -> Option<&SourceKind> {
+        self.source_row_of(id)?.kind.as_ref()
+    }
+
+    pub fn source_row(&self, row: usize) -> Option<&SourceRow> {
+        self.source_rows.as_ref()?;
+        self.source_row_of(self.line_at(row)?)
+    }
+
+    pub fn has_karaoke_blocks(&self) -> bool {
+        self.source_use.karaoke
+    }
+
+    pub fn source_note_counts(&self) -> impl Iterator<Item = usize> {
+        self.source_rows
+            .iter()
+            .flat_map(|rows| rows.values())
+            .map(|source| source.open_notes.len())
+            .filter(|&count| count > 0)
+    }
+
+    pub fn has_source_notes(&self) -> bool {
+        self.source_use.notes
     }
 
     pub fn changed_row_runs(&self, ids: &[LineId]) -> Vec<(usize, usize)> {
@@ -1413,6 +1689,7 @@ impl LineTableModel {
             self.last_updated_rows = changed_rows.clone();
             if minimap_changed {
                 self.minimap_gen += 1;
+                self.minimap_marks_gen += 1;
             }
         }
         DraftChange {
@@ -1422,12 +1699,46 @@ impl LineTableModel {
     }
 
     pub fn set_review_marks(&mut self, marks: &HashMap<LineId, ReviewMark>) {
-        for row in &mut self.rows {
+        for row in self.rows.iter_mut().chain(&mut self.draft) {
             row.review = marks.get(&row.line.id).cloned();
+            *row.added_words.borrow_mut() = None;
         }
-        if let Some(draft) = &mut self.draft {
-            draft.review = marks.get(&draft.line.id).cloned();
+    }
+
+    pub fn review_state(&self, row: usize) -> ReviewState {
+        if self.run_folded(row) {
+            return ReviewState::None;
         }
+        match self.review_mark(row) {
+            None => ReviewState::None,
+            Some(mark) if mark.edited_since => ReviewState::EditedSince,
+            Some(_) => ReviewState::Waiting,
+        }
+    }
+
+    /// UTF-16 ranges of the row's shown text that its changes waiting for review added.
+    pub fn review_added_words(&self, row: usize, added: AddedWordsFn) -> Vec<Range<usize>> {
+        let (false, Some(shown)) = (self.run_folded(row), self.shown_row(row)) else {
+            return Vec::new();
+        };
+        let Some(review) = &shown.review else {
+            return Vec::new();
+        };
+        if let Some(cached) = shown.added_words.borrow().as_ref()
+            && cached.generation == self.shown_text_gen
+        {
+            return cached.words.clone();
+        }
+        let before = review.before.as_ref().map_or_else(String::new, |line| {
+            self.shown_text_of(&Row::new(SharedLine::new(line.clone()), 0))
+        });
+        let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let words = added(&units(&before), &units(&self.shown_text_of(shown)));
+        *shown.added_words.borrow_mut() = Some(CachedAddedWords {
+            generation: self.shown_text_gen,
+            words: words.clone(),
+        });
+        words
     }
 
     pub fn review_mark(&self, row: usize) -> Option<&ReviewMark> {
@@ -1474,6 +1785,13 @@ impl LineTableModel {
         if self.run_folded(row) {
             return RowKind::FoldedRun;
         }
+        match self.source_kind(r.line.id) {
+            Some(SourceKind::Included { .. }) => return RowKind::IncludedLine,
+            Some(SourceKind::Karaoke(_) | SourceKind::KaraokePart { .. }) => {
+                return RowKind::KaraokeBlock;
+            }
+            None => {}
+        }
         if r.line.group == GroupMarker::Description {
             return RowKind::GroupHeader;
         }
@@ -1490,6 +1808,13 @@ impl LineTableModel {
         let Some(r) = self.shown_row(row) else {
             return FoldState::NotRunFirst;
         };
+        if self.karaoke_blocks.contains_key(&row) {
+            return if self.karaoke_block_folded(row) {
+                FoldState::Folded
+            } else {
+                FoldState::Unfolded
+            };
+        }
         if !self.fold_generated {
             return FoldState::NotRunFirst;
         }
@@ -1607,7 +1932,11 @@ impl LineTableModel {
             generation: self.measures_gen,
             ..CachedMeasures::default()
         };
-        if !r.line.comment {
+        let karaoke = matches!(
+            self.source_kind(r.line.id),
+            Some(SourceKind::Karaoke(_) | SourceKind::KaraokePart { .. })
+        );
+        if !r.line.comment && !karaoke {
             let text_bytes = if self.translation_mode && !r.line.translation.is_empty() {
                 &r.line.translation
             } else {
@@ -1666,6 +1995,9 @@ impl LineTableModel {
         {
             return cached.text.clone();
         }
+        if let Some(SourceKind::Karaoke(syllables)) = self.source_kind(r.line.id) {
+            return strip_text(syllables);
+        }
         let src = if !self.show_original && self.translation_mode && !r.line.translation.is_empty()
         {
             &r.line.translation
@@ -1690,6 +2022,12 @@ impl LineTableModel {
         let Some(r) = self.shown_row(row) else {
             return Vec::new();
         };
+        if matches!(
+            self.source_kind(r.line.id),
+            Some(SourceKind::Karaoke(_) | SourceKind::Included { .. })
+        ) {
+            return Vec::new();
+        }
         if let Some(cached) = r.spell_marks.borrow().as_ref()
             && cached.generation == self.spell_gen
         {
@@ -1740,6 +2078,22 @@ impl LineTableModel {
         self.spell_marks_at(row)
             .into_iter()
             .find(|&(s, e)| s <= end && e >= start)
+    }
+
+    pub fn qc_note_counts(&self) -> impl Iterator<Item = usize> {
+        self.qc_marks.values().map(Vec::len)
+    }
+
+    pub fn has_qc_notes(&self) -> bool {
+        self.qc_marks
+            .iter()
+            .any(|(&id, notes)| !notes.is_empty() && self.row_of(id).is_some())
+    }
+
+    pub fn has_row_marks(&self) -> bool {
+        self.row_marks
+            .iter()
+            .any(|(&id, marks)| !marks.is_empty() && self.row_of(id).is_some())
     }
 
     pub fn qc_notes_at(&self, row: usize) -> &[String] {
@@ -1807,6 +2161,11 @@ impl LineTableModel {
             GridColumn::End => self.end_text(&r.line),
             GridColumn::Style => String::from_utf8_lossy(&r.line.style).into_owned(),
             GridColumn::Actor => String::from_utf8_lossy(&r.line.actor).into_owned(),
+            GridColumn::Speaker => match self.source_row(row).and_then(|s| s.speaker.as_ref()) {
+                Some(speaker) => speaker.clone(),
+                None => String::from_utf8_lossy(&r.line.actor).into_owned(),
+            },
+            GridColumn::Status => String::new(),
             GridColumn::MarginLeft => r.line.margin_left.value.to_string(),
             GridColumn::MarginRight => r.line.margin_right.value.to_string(),
             GridColumn::MarginVertical => r.line.margin_vertical.value.to_string(),
@@ -1851,6 +2210,10 @@ impl LineTableModel {
         has_without_tags(&line.text)
             || (self.translation_mode && has_without_tags(&line.translation))
             || has(&line.actor)
+            || self
+                .source_row(row)
+                .and_then(|source| source.speaker.as_ref())
+                .is_some_and(|speaker| has(speaker.as_bytes()))
             || has(&line.effect)
             || has(&line.style)
     }
@@ -1888,6 +2251,10 @@ impl LineFilterModel {
             last_content_gen: 0,
             refilter_count: 0,
         }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.predicate.is_some() || !self.text.is_empty()
     }
 
     pub fn refilter_count(&self) -> u64 {
@@ -1930,7 +2297,7 @@ impl LineFilterModel {
         if self.last_content_gen == next_content {
             return;
         }
-        if self.predicate.is_none() && self.text.is_empty() {
+        if !self.is_active() {
             self.last_content_gen = next_content;
             return;
         }
@@ -1940,7 +2307,7 @@ impl LineFilterModel {
         }
         let flipped = model.last_updated_rows().iter().any(|&row| {
             let check = if model.folded_member(row) {
-                model.run_first_row(row).unwrap_or(row)
+                model.fold_first_row(row).unwrap_or(row)
             } else {
                 row
             };
@@ -1967,7 +2334,7 @@ impl LineFilterModel {
     }
 
     pub fn passes(&self, model: &LineTableModel, source_row: usize) -> bool {
-        if self.predicate.is_none() && self.text.is_empty() {
+        if !self.is_active() {
             return true;
         }
         let Some(record) = model.record_at(source_row) else {
@@ -1984,9 +2351,8 @@ impl LineFilterModel {
         if model.folded_member(source_row) {
             return false;
         }
-        if model.run_folded(source_row) {
-            let end = source_row + model.run_size(source_row);
-            return (source_row..end).any(|r| self.passes(model, r));
+        if model.fold_state(source_row) == FoldState::Folded {
+            return model.fold_rows(source_row).any(|r| self.passes(model, r));
         }
         self.passes(model, source_row)
     }

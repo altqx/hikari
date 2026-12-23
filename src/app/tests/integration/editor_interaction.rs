@@ -152,7 +152,7 @@ fn mount_grid_and_editor<'a>(
 
     let (root, vcx) = cx.add_window_view(|window, cx| {
         let i18n = cx.global::<I18nHandle>().0.clone();
-        let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         let editor = cx.new(|cx| EditorPanel::new(i18n.clone(), window, cx));
         WorkspaceHost { grid_panel, editor }
     });
