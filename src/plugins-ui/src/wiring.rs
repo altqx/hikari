@@ -17,6 +17,7 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use crate::commands::refresh_plugin_commands;
+use crate::dev_reload::watch_dev_plugins;
 use crate::dialogs::serve_dialog;
 use crate::events::PluginEvents;
 use crate::files::serve_files;
@@ -262,6 +263,7 @@ pub fn plugins_changed(cx: &mut App) {
     sync_processes(&rt.with_state(PluginRuntimeState::wanted_processes), cx);
     rt.sync_own_icons_to_bridge(cx);
     refresh_plugin_commands(cx);
+    watch_dev_plugins(cx);
     cx.update_global::<PluginRuntimeGlobal, _>(|_, _| {});
     tell_plugins_changed(cx);
 }
@@ -742,6 +744,7 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
             install_plugin_processes(Arc::new(ConfinedHostLauncher(sandbox)), cx);
         }
         load_installed_plugins(&rt, cx);
+        watch_dev_plugins(cx);
     }
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
