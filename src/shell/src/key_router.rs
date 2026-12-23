@@ -2,6 +2,8 @@ use gpui::{
     AnyWindowHandle, App, Context, FocusHandle, Global, InteractiveElement, KeyBinding, KeyContext,
     KeyDownEvent, Keystroke, ModifiersChangedEvent, Subscription, Window, WindowId,
 };
+#[cfg(not(target_os = "macos"))]
+use gpui_component::input::Redo;
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, CommandVia, KeyDispatchContext, note_command_use};
@@ -93,6 +95,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("shift-f10", ShowFocusedContextMenu, None),
         KeyBinding::new("menu", ShowFocusedContextMenu, None),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-z", Redo, Some(COMPONENT_INPUT_KEY_CONTEXT)),
     ]);
 }
 

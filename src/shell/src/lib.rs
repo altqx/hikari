@@ -41,6 +41,7 @@ pub mod launch;
 pub mod line_advance;
 pub mod line_jumps;
 pub mod line_loop;
+pub mod line_step;
 pub mod line_suggestions;
 pub mod lua_trust;
 pub mod lua_trust_bar;
@@ -216,6 +217,7 @@ pub use launch::{
 };
 pub use line_jumps::{LineJump, LineJumpGlobal, show_line_in_grid};
 pub use line_loop::LineLoop;
+pub use line_step::{LineStep, select_only};
 pub use line_suggestions::{EditedPlace, LineSuggestions, LineSuggestionsHandle, line_suggestions};
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use lua_trust_bar::LuaTrustBar;
