@@ -452,6 +452,13 @@ mod tests {
         assert!(!draft.delete(first));
         assert!(draft.edition(0).unwrap().default);
         assert_eq!(tree(&draft), [row(0, ""), row(1, "Chapter 3")]);
+
+        draft.change_edition(0, |edition| edition.ordered = true);
+        draft.add_chapter(Place::Edition(0), 0, named("Played last"));
+        let playback = [row(0, ""), row(1, "Chapter 3"), row(1, "Played last")];
+        assert_eq!(tree(&draft), playback);
+        draft.change_edition(0, |edition| edition.ordered = false);
+        assert_eq!(draft.rows()[1].name.as_deref(), Some("Played last"));
     }
 
     #[test]
