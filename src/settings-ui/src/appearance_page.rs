@@ -3,9 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
-    prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
+    Subscription, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::FluentArgs;
@@ -15,7 +14,7 @@ use hikari_shell::controls::{
     focus_outline, label_height, rgba, with_tooltip,
 };
 use hikari_shell::{
-    ColourPickerOptions, ColourPopover, ColourPopoverEvent, Desktop, FontFamilyBoxState,
+    ColourPickerOptions, ColourPopover, ColourPopoverEvent, Desktop, FontFamilyBoxEvent,
     FontFamilyBoxView, LayoutDirection, LocaleDirectionExt as _, SettingsChanged, TagColour,
     UiFont, current_desktop, program_direction, system_title_bar_by_default, theme_pair_setting,
     uses_system_title_bar,
@@ -43,7 +42,6 @@ const FONT_SIZES: (i64, i64) = (1, 200);
 
 /// The controls of the Appearance page that live longer than one frame.
 pub(crate) struct AppearanceViews {
-    family: Entity<FontFamilyBoxState>,
     family_box: Entity<FontFamilyBoxView>,
     size: Entity<SpinBox>,
     preview: Entity<InputState>,
@@ -701,13 +699,14 @@ impl SettingsPanelView {
         families.dedup();
         let i18n = self.i18n.clone();
         let stored_family = self.stored_text(ids::PROGRAM_FONT, cx);
-        let family = cx.new(|cx| {
-            let mut family = FontFamilyBoxState::new(families, Some(i18n.clone()));
-            family.set_text(stored_family, cx);
-            family
+        let family_label = self.tr("options-program-font", cx);
+        let family_box = cx.new(|cx| {
+            let mut family_box = FontFamilyBoxView::new(families, window, cx)
+                .with_width(px(FAMILY_WIDTH))
+                .with_label(family_label);
+            family_box.set_text(&stored_family, window, cx);
+            family_box
         });
-        let family_box =
-            cx.new(|cx| FontFamilyBoxView::new(family.clone(), cx).with_width(px(FAMILY_WIDTH)));
         let stored_size = settings
             .read(cx)
             .integer(ids::PROGRAM_FONT_SIZE, WindowId::YOURS);
@@ -718,8 +717,10 @@ impl SettingsPanelView {
             cx.new(|cx| ColourPopover::installed(i18n, settings.clone(), WindowId::YOURS, cx));
 
         let subscriptions = vec![
-            cx.subscribe(&family, |this, _, picked: &String, cx| {
-                this.put(ids::PROGRAM_FONT, SettingValue::Text(picked.clone()), cx);
+            cx.subscribe(&family_box, |this, _, event: &FontFamilyBoxEvent, cx| {
+                if let FontFamilyBoxEvent::Picked(family) = event {
+                    this.put(ids::PROGRAM_FONT, SettingValue::Text(family.clone()), cx);
+                }
             }),
             cx.subscribe(&size, |this, _, event: &SpinBoxEvent, cx| {
                 let SpinBoxEvent::Changed(points) = event;
@@ -747,7 +748,6 @@ impl SettingsPanelView {
             ),
         ];
         AppearanceViews {
-            family,
             family_box,
             size,
             preview,
@@ -767,14 +767,14 @@ impl SettingsPanelView {
         let Some(views) = self.appearance.as_ref() else {
             return;
         };
-        let (family, size, preview) = (
-            views.family.clone(),
+        let (family_box, size, preview) = (
+            views.family_box.clone(),
             views.size.clone(),
             views.preview.clone(),
         );
-        if !family.read(cx).popup_open() && family.read(cx).text() != stored_family {
-            family.update(cx, |family, cx| family.set_text(stored_family, cx));
-        }
+        family_box.update(cx, |family_box, cx| {
+            family_box.set_text(&stored_family, window, cx);
+        });
         if size.read(cx).value() != stored_size {
             size.update(cx, |size, cx| size.set_value(stored_size, window, cx));
         }
