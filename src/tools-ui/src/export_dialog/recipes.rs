@@ -2,9 +2,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, Focusable as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Pixels, Styled as _, Subscription, Window, div, prelude::*,
-    px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EntityId, Focusable as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Styled as _, Subscription, Window, div,
+    prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::tiered_presets::{
@@ -106,6 +106,7 @@ pub(super) struct RecipeStore {
     unreadable: bool,
     working: bool,
     queue: VecDeque<ProjectWork>,
+    failure: String,
 }
 
 impl RecipeStore {
@@ -163,8 +164,16 @@ impl ExportDialogView {
         self.read_own_recipes(cx);
         let result = if edit.apply(tier, &mut self.recipes.presets) {
             let rows = rows_of(self.recipes.presets.of(tier));
-            let written =
-                (self.settings).update(cx, |s, cx| s.set(ids::EXPORT_RECIPES, rows, cx).is_ok());
+            let written = (self.settings).update(cx, |settings, cx| {
+                let before = settings.list(ids::EXPORT_RECIPES, WindowId(0));
+                let set = settings.set(ids::EXPORT_RECIPES, rows, cx).is_ok();
+                settings.flush();
+                let written = set && !settings.is_dirty();
+                if !written {
+                    let _ = settings.set(ids::EXPORT_RECIPES, before, cx);
+                }
+                written
+            });
             if written {
                 EditResult::Written
             } else {
@@ -219,8 +228,13 @@ impl ExportDialogView {
     }
 
     fn tell_edit(&mut self, file: &str, result: EditResult, cx: &App) {
+        let shown = std::mem::take(&mut self.recipes.failure);
+        if !shown.is_empty() && self.problem == shown {
+            self.problem.clear();
+        }
         if result == EditResult::Failed {
             self.problem = text_1("documents-could-not-be-saved-d32f0e79", file, cx).to_string();
+            self.recipes.failure = self.problem.clone();
         }
     }
 }
@@ -409,10 +423,10 @@ impl ExportDialogView {
         cx.notify();
     }
 
-    fn managed_recipe(&mut self, name: &str, tier: Tier) -> Option<&mut RecipeName> {
+    fn managed_recipe(&mut self, field: EntityId) -> Option<&mut RecipeName> {
         match &mut self.steps_ui.popover {
             Some(RecipePopover::Manage { names, .. }) => {
-                (names.iter_mut()).find(|row| (row.name.as_str(), row.tier) == (name, tier))
+                names.iter_mut().find(|row| row.field.entity_id() == field)
             }
             _ => None,
         }
@@ -429,10 +443,10 @@ impl ExportDialogView {
                 row.refused = true;
             } else if to != row.name {
                 let from = std::mem::replace(&mut row.name, to.clone());
-                renamed.push((row.tier, from, to));
+                renamed.push((row.field.entity_id(), row.tier, from, to));
             }
         }
-        for (tier, from, to) in renamed {
+        for (field, tier, from, to) in renamed {
             let edit = RecipeEdit::Rename {
                 from: from.clone(),
                 to: to.clone(),
@@ -440,7 +454,7 @@ impl ExportDialogView {
             let done = move |this: &mut Self, result, _: &mut Context<Self>| {
                 if result == EditResult::Written {
                     this.before_export.rename_recipe(tier, &from, to);
-                } else if let Some(row) = this.managed_recipe(&to, tier) {
+                } else if let Some(row) = this.managed_recipe(field) {
                     row.name = from;
                     row.refused = true;
                 }
@@ -462,20 +476,23 @@ impl ExportDialogView {
     }
 
     fn delete_recipe(&mut self, index: usize, cx: &mut Context<Self>) {
-        let row = match &self.steps_ui.popover {
-            Some(RecipePopover::Manage { names, .. }) => names.get(index),
-            _ => None,
-        };
-        let Some((name, tier)) = row.map(|row| (row.name.clone(), row.tier)) else {
+        if self.recipes.working {
+            return;
+        }
+        let Some(RecipePopover::Manage { names, .. }) = &self.steps_ui.popover else {
             return;
         };
+        let Some(row) = names.get(index) else {
+            return;
+        };
+        let (field, name, tier) = (row.field.entity_id(), row.name.clone(), row.tier);
         let edit = RecipeEdit::Remove(name.clone());
         let done = move |this: &mut Self, result, _: &mut Context<Self>| {
             if result == EditResult::Failed {
                 return;
             }
             if let Some(RecipePopover::Manage { names, .. }) = &mut this.steps_ui.popover {
-                names.retain(|row| (&row.name, row.tier) != (&name, tier));
+                names.retain(|row| row.field.entity_id() != field);
             }
             this.before_export.forget_recipe(&name, tier);
         };
@@ -591,11 +608,11 @@ impl ExportDialogView {
                     .child(div().w(px(NAME_WIDTH)).child(field))
                     .children((chip_of.as_ref()).map(|i18n| TierChip::new("tier", i18n, row.tier)))
                     .child(
-                        ToolButton::new("delete", "delete", delete).on_click(cx.listener(
-                            move |this, _, _, cx| {
+                        ToolButton::new("delete", "delete", delete)
+                            .disabled(self.recipes.working)
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 this.delete_recipe(index, cx);
-                            },
-                        )),
+                            })),
                     )
                     .into_any_element()
             })

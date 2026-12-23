@@ -153,7 +153,12 @@ impl AutomationExportFilterRunner {
         let Some((filter_index, host)) = self.find(script_file, filter_name) else {
             return Err(ExportFilterError::NotApplied);
         };
-        ask_dialog(host, filter_index, &snapshot, cancel)
+        let dialog = ask_dialog(host, filter_index, &snapshot, cancel);
+        let stopped = matches!(dialog, Err(ExportFilterError::Cancelled));
+        if stopped && host.state() == ScriptHostState::Unavailable {
+            host.restart();
+        }
+        dialog
     }
 }
 
@@ -238,6 +243,7 @@ impl ExportFilterRunner for AutomationExportFilterRunner {
             match ask_dialog(host, filter_index, &snapshot, cancel) {
                 Ok(dialog) => settings_dialog(&filter_settings(&dialog, settings)),
                 Err(ExportFilterError::Cancelled) => return Err(ExportFilterError::Cancelled),
+                Err(error) if host.state() == ScriptHostState::Unavailable => return Err(error),
                 Err(_) => settings_dialog(settings),
             }
         } else {

@@ -1763,7 +1763,15 @@ impl ExportDialogView {
             _ => 0,
         };
         self.save_remembered_choice(cx);
-        self.record_export_filters(&job.recipe, cx);
+        let skipped = |id: &str| {
+            (written.steps.iter())
+                .any(|step| step.id == id && step.state == ExportStepState::Skipped)
+        };
+        let ran = job.recipe.steps.iter().filter(|step| !skipped(&step.id));
+        let recipe = ExportRecipe {
+            steps: ran.cloned().collect(),
+        };
+        self.record_export_filters(&recipe, cx);
         self.report_list.show_from_start();
         let mut numbered = vec![&written.document];
         numbered.extend(job.hss.is_some().then_some(&job.document));

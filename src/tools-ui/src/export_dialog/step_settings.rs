@@ -56,7 +56,7 @@ const TAG_KINDS: [&str; 22] = [
     "tags-other-tags",
 ];
 
-const CLEANUPS: [(&str, &str); 5] = [
+pub(super) const CLEANUPS: [(&str, &str); 5] = [
     ("removeComments", "tags-remove-comments"),
     ("mergeBlocks", "tags-merge-adjacent-tag-blocks"),
     ("dropRedundant", "tags-drop-overridden-tags"),

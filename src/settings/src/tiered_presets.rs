@@ -333,7 +333,8 @@ impl PresetsFile {
         Vec::new()
     }
 
-    /// Changes one list of the file as it is on disk now.
+    /// Changes one list of the file as it is on disk now; [`Self::list`] keeps giving the others as
+    /// they were when the file was opened.
     pub fn set(&mut self, id: &str, rows: &[String]) -> bool {
         if self.root.as_os_str().is_empty() {
             return false;
@@ -341,26 +342,31 @@ impl PresetsFile {
         let (Some(path), Some(mut updated)) = (self.path(), read_table(&self.root)) else {
             return false;
         };
-        if rows.is_empty() {
-            toml_erase(&mut updated, id);
-        } else if id == DIALOG_PRESETS_SETTING
-            && let Some(presets) = dialog_preset_table(rows)
-        {
-            toml_put_value(&mut updated, id, toml::Value::Table(presets));
-        } else {
-            let arr = rows
-                .iter()
-                .map(|r| toml::Value::String(r.clone()))
-                .collect();
-            toml_put_value(&mut updated, id, toml::Value::Array(arr));
-        }
+        put_rows(&mut updated, id, rows);
         let formatted = format_toml_document(&updated, Self::VERSION);
         if write_in_project(&self.root, &path, formatted.as_bytes()).is_err() {
             return false;
         }
-        self.table = updated;
-        self.readable = true;
+        if self.readable {
+            put_rows(&mut self.table, id, rows);
+        } else {
+            self.table = updated;
+            self.readable = true;
+        }
         true
+    }
+}
+
+fn put_rows(table: &mut toml::Table, id: &str, rows: &[String]) {
+    if rows.is_empty() {
+        toml_erase(table, id);
+    } else if id == DIALOG_PRESETS_SETTING
+        && let Some(presets) = dialog_preset_table(rows)
+    {
+        toml_put_value(table, id, toml::Value::Table(presets));
+    } else {
+        let rows = rows.iter().cloned().map(toml::Value::String).collect();
+        toml_put_value(table, id, toml::Value::Array(rows));
     }
 }
 

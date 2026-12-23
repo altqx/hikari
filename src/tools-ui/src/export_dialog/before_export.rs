@@ -24,7 +24,9 @@ use hikari_tools::export_steps::{
 use serde_json::{Value, json};
 
 use super::recipes::RecipePopover;
-use super::step_settings::{RateFields, ScriptQuestion, flag, is_constant, number, tag_kinds};
+use super::step_settings::{
+    CLEANUPS, RateFields, ScriptQuestion, flag, is_constant, number, tag_kinds,
+};
 use super::{ExportDialogView, ExportFiltersToSave, export_hint, loaded_scripts};
 use crate::qt_controls::{icon, role_px};
 use crate::style_catalogues::project_root;
@@ -261,7 +263,9 @@ impl BeforeExportState {
             REMOVE_TAGS_STEP => {
                 let kinds = tag_kinds(settings).len();
                 let kinds = (kinds > 0).then(|| format_count(i18n, "export-tag-kind-s", kinds));
-                let clean = flag(settings, "cleanTags").then(|| words("tags-clean-tags-rules"));
+                let clean = (CLEANUPS.into_iter())
+                    .filter(|(key, _)| flag(settings, key))
+                    .map(|(_, label)| words(label));
                 let parts: Vec<_> = kinds.into_iter().chain(clean).collect();
                 if parts.is_empty() {
                     words("export-nothing-chosen")
