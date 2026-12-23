@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{PageWindow, follow_focus};
 #[cfg(target_os = "windows")]
-pub(crate) use win::{PageWindow, cut_out, follow_focus};
+pub(crate) use win::{PageWindow, container_of, cut_out, follow_focus};
 
 #[cfg(target_os = "linux")]
 mod linux {
