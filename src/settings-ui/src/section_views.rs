@@ -11,6 +11,19 @@ const OWN_SECTIONS: &[&str] = &[
     "updates.installing",
 ];
 
+pub(crate) fn has_own_view(section: &str) -> bool {
+    OWN_SECTIONS.contains(&section)
+}
+
+/// Whether `section` is its page's first, which has no line above its title.
+pub(crate) fn opens_page(section: &str) -> bool {
+    let page = parent_page_of(section);
+    CATALOGUE_SECTIONS
+        .iter()
+        .find(|other| parent_page_of(other.id) == page)
+        .is_some_and(|first| first.id == section)
+}
+
 impl SettingsPanelView {
     /// The section's own controls under its title, or `None` for one row per setting.
     pub(crate) fn section_view(
@@ -30,7 +43,7 @@ impl SettingsPanelView {
             "conversion.timing" => self.conversion_timing_section(rows, window, cx),
             "conversion.ass" => self.conversion_ass_section(rows, window, cx),
             "subtitleProperties.credits" => self.credits_section(rows, window, cx),
-            "automation.keptAnswersAndPresets" => self.kept_answers_section(cx),
+            "automation.keptAnswersAndPresets" => self.kept_answers_section(window, cx),
             "updates.checking" => self.update_checks_section(rows, window, cx),
             "updates.installing" => self.update_installs_section(rows, window, cx),
             "updates.privacy" => self.privacy_section(rows, window, cx),
@@ -44,7 +57,7 @@ impl SettingsPanelView {
         page_id: &str,
         cx: &App,
     ) -> Vec<(&'static str, Vec<VisibleSettingRow>)> {
-        let mut rows = self.visible_rows_for_page(page_id, cx);
+        let mut rows = self.rows_of_page(page_id, &self.modified, cx);
         CATALOGUE_SECTIONS
             .iter()
             .map(|section| section.id)
@@ -54,7 +67,7 @@ impl SettingsPanelView {
                 let found = self
                     .search_result()
                     .is_none_or(|found| found.sections.contains_key(id));
-                let drawn = !own.is_empty() || (found && OWN_SECTIONS.contains(&id));
+                let drawn = !own.is_empty() || (found && has_own_view(id));
                 drawn.then_some((id, own))
             })
             .collect()

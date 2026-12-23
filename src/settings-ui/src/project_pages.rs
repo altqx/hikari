@@ -1,14 +1,15 @@
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_settings::{
-    CATALOGUE_PAGES, SettingValue, WindowId, catalogue_description, catalogue_label,
-    catalogue_section_title, ids,
+    CATALOGUE_PAGES, CatalogueSearchResult, SettingValue, WindowId, catalogue_description,
+    catalogue_label, catalogue_section_title, find_setting, ids,
 };
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
@@ -19,11 +20,14 @@ use hikari_shell::{
     project_overrides, project_values, put_project_setting, spelling_project_choices,
     window_project,
 };
+use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
 
 use crate::catalogue_text;
+use crate::column::{Content, Item as ColumnItem};
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{
-    HEADING_TEXT, NOTE_TEXT, RowInput, SaveTyped, body_text_px, input_frame, line_of, sized_input,
+    FIELD_TEXT_INSET, NOTE_TEXT, RowInput, SaveTyped, body_text_px, input_frame, line_of,
+    sized_input,
 };
 
 /// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
@@ -47,6 +51,14 @@ pub(crate) const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("timing", "script-properties-timer"),
     ("update", "script-properties-editing"),
 ];
+
+fn field_text(input: &Entity<InputState>, enabled: bool, font_px: Pixels, cx: &App) -> Input {
+    let ink = ControlColours::active(cx).disabled;
+    sized_input(input, font_px, cx)
+        .disabled(!enabled)
+        .dims_disabled(false)
+        .when(!enabled, |el| el.text_color(rgba(ink)))
+}
 
 pub(crate) const EXPORT_FORMATS: [(&str, &str); 11] = [
     ("", "project-not-set"),
@@ -95,9 +107,16 @@ enum Item {
     AiKeys,
 }
 
-struct Section {
+pub(crate) struct ProjectSection {
     key: &'static str,
     items: Vec<Item>,
+}
+
+impl ProjectSection {
+    /// Whether it has fields that aren't setting rows.
+    pub(crate) fn has_other_fields(&self) -> bool {
+        self.items.iter().any(|item| matches!(item, Item::AiKeys))
+    }
 }
 
 /// qt-final `elsewhere()` on the Project tab.
@@ -201,19 +220,16 @@ impl SettingsPanelView {
                 .child(self.tr("project-set-in-this-project", cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_tab(SettingsTab::Project, cx);
-                    let section = hikari_settings::catalogue_section_of(&land);
-                    if !section.is_empty() {
-                        this.select_section(section, cx);
-                    }
+                    this.go_to_setting(&land, cx);
                 }))
                 .into_any_element(),
         )
     }
 
-    fn project_sections(&self, page: &str, cx: &App) -> Option<Vec<Section>> {
+    fn all_project_sections(&self, page: &str, cx: &App) -> Option<Vec<ProjectSection>> {
         let effective = |id: &str| self.settings.read(cx).value(id, self.shell_window);
         Some(match page {
-            "lineEditor" => vec![Section {
+            "lineEditor" => vec![ProjectSection {
                 key: "lineEditor.translationMode",
                 items: vec![
                     Item::Row(Row::new(
@@ -271,7 +287,7 @@ impl SettingsPanelView {
                     })
                     .collect();
                 vec![
-                    Section {
+                    ProjectSection {
                         key: "spelling.spelling",
                         items: vec![
                             Item::Row(Row::new(ids::EDITOR_SPELLCHECKER, Control::Check)),
@@ -281,20 +297,20 @@ impl SettingsPanelView {
                             )),
                         ],
                     },
-                    Section {
+                    ProjectSection {
                         key: "spelling.grammar",
                         items: vec![Item::Row(Row::new(
                             ids::GRAMMAR_LANGUAGE,
                             Control::Choice(grammar),
                         ))],
                     },
-                    Section {
+                    ProjectSection {
                         key: "spelling.ruleGroups",
                         items: groups,
                     },
                 ]
             }
-            "conversion" => vec![Section {
+            "conversion" => vec![ProjectSection {
                 key: "conversion.export",
                 items: vec![Item::Row(Row::new(
                     ids::EXPORT_FORMAT,
@@ -327,24 +343,24 @@ impl SettingsPanelView {
                     ids::SCRIPT_PROPERTIES_ASK_FOR_CHANGE,
                     Control::Check,
                 )));
-                vec![Section {
+                vec![ProjectSection {
                     key: "subtitleProperties.credits",
                     items,
                 }]
             }
             "ai" => vec![
-                Section {
+                ProjectSection {
                     key: "ai.models",
                     items: vec![
                         Item::Row(Row::new(ids::TRANSLATION_TRANSLATOR, Control::Value)),
                         Item::Row(Row::new(ids::TRANSLATION_REVIEWER, Control::Value)),
                     ],
                 },
-                Section {
+                ProjectSection {
                     key: "ai.privacy",
                     items: vec![Item::Row(Row::new(ids::AI_EXCLUDE, Control::Value))],
                 },
-                Section {
+                ProjectSection {
                     key: "ai.keys",
                     items: vec![Item::AiKeys],
                 },
@@ -380,7 +396,7 @@ impl SettingsPanelView {
                     }
                 }
                 items.push(Item::Note(self.tr("project-what-shows-stays-yours-a", cx)));
-                vec![Section {
+                vec![ProjectSection {
                     key: "updates.discord",
                     items,
                 }]
@@ -389,140 +405,124 @@ impl SettingsPanelView {
         })
     }
 
+    fn found_in_search(&self, hits: impl Fn(&CatalogueSearchResult) -> bool) -> bool {
+        self.search_result().is_none_or(hits)
+    }
+
+    /// The sections of `page` the search leaves, each with the rows it leaves.
+    fn project_sections(&self, page: &str, cx: &App) -> Option<Vec<ProjectSection>> {
+        let mut sections = self.all_project_sections(page, cx)?;
+        sections.retain(|section| {
+            self.found_in_search(|found| found.sections.contains_key(section.key))
+        });
+        for section in &mut sections {
+            section.items.retain(|item| match item {
+                Item::Row(row) => {
+                    self.found_in_search(|found| found.settings.contains(&row.setting))
+                }
+                Item::Note(_) | Item::AiKeys => true,
+            });
+        }
+        Some(sections)
+    }
+
     /// The sections the Project tab shows for `page`, in order.
     pub(crate) fn project_section_keys(&self, page: &str, cx: &App) -> Option<Vec<&'static str>> {
         self.project_sections(page, cx)
             .map(|sections| sections.iter().map(|s| s.key).collect())
     }
 
-    /// The page or section behind each element of [`Self::render_project_column`].
-    pub(crate) fn project_column_ids(&self, cx: &App) -> Vec<String> {
-        let mut ids = Vec::new();
-        for page in PROJECT_PAGE_IDS {
-            if let Some(sections) = self.project_section_keys(page, cx) {
-                ids.push(page.to_owned());
-                ids.extend(sections.into_iter().map(str::to_owned));
-            }
-        }
-        for page in extra_project_pages(cx) {
-            ids.extend([
-                page.as_str().to_owned(),
-                format!("{}/content", page.as_str()),
-            ]);
-        }
-        ids
-    }
-
     /// qt-final's Project tab: every project page stacked under its heading, in sidebar order.
-    pub(crate) fn render_project_column(
+    pub(crate) fn project_items(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Vec<AnyElement>> {
+    ) -> Option<Vec<ColumnItem>> {
         project_values(self.shell_window, cx)?;
-        let c = ControlColours::active(cx);
-        let mut stacked: Vec<(SharedString, Vec<AnyElement>)> = Vec::new();
+        let mut column = Vec::new();
         for page in PROJECT_PAGE_IDS {
-            let Some(sections) = self.render_project_page(page, window, cx) else {
+            let sections = self.project_sections(page, cx).unwrap_or_default();
+            if sections.is_empty() {
                 continue;
-            };
+            }
             let title = CATALOGUE_PAGES
                 .iter()
                 .find(|p| p.id == page)
                 .map(|p| self.tr(p.name_ftl, cx))
                 .unwrap_or_else(|| SharedString::from(page));
-            stacked.push((title, sections));
+            column.push(ColumnItem::heading(page, title, true, column.is_empty()));
+            column.extend(sections.into_iter().enumerate().map(|(index, section)| {
+                let (key, rows) = (section.key, section.items.len());
+                ColumnItem::section(key, index, rows, Content::Project(index, section))
+            }));
         }
         let registered = cx
             .try_global::<SettingsPageRegistry>()
             .map(|registry| registry.list_live(cx))
             .unwrap_or_default();
         for id in extra_project_pages(cx) {
-            let Some(view) = self.ensure_external_view(&id, window, cx) else {
+            if !self.found_in_search(|found| found.pages.contains_key(id.as_str()))
+                || self.ensure_external_view(&id, window, cx).is_none()
+            {
                 continue;
-            };
+            }
             let title = registered
                 .iter()
                 .find(|meta| meta.id == id)
                 .map(|meta| self.tr(meta.title_ftl.as_ref(), cx))
                 .unwrap_or_else(|| SharedString::from(id.as_str().to_owned()));
-            stacked.push((title, vec![view.into_any_element()]));
-        }
-        let mut column = Vec::new();
-        for (title, sections) in stacked {
-            column.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .when(!column.is_empty(), |el| el.mt(px(12.0)))
-                    .child(
-                        div()
-                            .mt(px(12.0))
-                            .text_size(px(HEADING_TEXT))
-                            .line_height(line_of(HEADING_TEXT, cx))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba(c.text))
-                            .child(title),
-                    )
-                    .child(div().h(px(1.0)).mt(px(6.0)).mb(px(4.0)).bg(rgba(c.line)))
-                    .into_any_element(),
-            );
-            column.extend(sections);
+            let first = column.is_empty();
+            column.push(ColumnItem::heading(id.as_str(), title, true, first));
+            column.push(ColumnItem::page(id));
         }
         Some(column)
     }
 
-    /// The qt-final ProjectSettingsPages page for `page`, or `None` when the page has none.
-    pub(crate) fn render_project_page(
+    pub(crate) fn render_project_section(
         &mut self,
-        page: &str,
+        index: usize,
+        section: ProjectSection,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Vec<AnyElement>> {
-        let values = project_values(self.shell_window, cx)?;
-        let sections = self.project_sections(page, cx)?;
+    ) -> AnyElement {
+        let Some(values) = project_values(self.shell_window, cx) else {
+            return div().into_any_element();
+        };
         let c = ControlColours::active(cx);
-        let mut out = Vec::new();
-        for (index, section) in sections.into_iter().enumerate() {
-            let title = {
-                let i18n = self.i18n.read(cx);
-                catalogue_section_title(section.key, &|id| i18n.runtime().get(id))
-            };
-            let mut rows = div().flex().flex_col().gap(px(8.0));
-            for item in section.items {
-                rows = rows.child(match item {
-                    Item::Note(text) => div()
-                        .text_color(rgba(c.muted))
-                        .child(text)
-                        .into_any_element(),
-                    Item::Row(row) => self.render_project_row(row, &values, window, cx),
-                    Item::AiKeys => self
-                        .render_project_ai_keys(window, cx)
-                        .unwrap_or_else(|| div().into_any_element()),
-                });
-            }
-            out.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .when(index > 0, |el| {
-                        el.mt(px(12.0))
-                            .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
-                    })
-                    .child(
-                        div()
-                            .font_weight(FontWeight::BOLD)
-                            .line_height(px(label_height(window, cx)))
-                            .text_color(rgba(c.text))
-                            .child(title),
-                    )
-                    .child(rows)
+        let title = {
+            let i18n = self.i18n.read(cx);
+            catalogue_section_title(section.key, &|id| i18n.runtime().get(id))
+        };
+        let mut rows = div().flex().flex_col().gap(px(8.0));
+        for item in section.items {
+            rows = rows.child(match item {
+                Item::Note(text) => div()
+                    .text_color(rgba(c.muted))
+                    .child(text)
                     .into_any_element(),
-            );
+                Item::Row(row) => self.render_project_row(row, &values, window, cx),
+                Item::AiKeys => self
+                    .render_project_ai_keys(window, cx)
+                    .unwrap_or_else(|| div().into_any_element()),
+            });
         }
-        Some(out)
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .when(index > 0, |el| {
+                el.mt(px(12.0))
+                    .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
+            })
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .line_height(px(label_height(window, cx)))
+                    .text_color(rgba(c.text))
+                    .child(title),
+            )
+            .child(rows)
+            .into_any_element()
     }
 
     fn render_project_row(
@@ -576,10 +576,7 @@ impl SettingsPanelView {
                 .child(
                     ToolButton::new(format!("project-reset-{id}"), "restore-default", tip)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            for setting in &ids {
-                                let _ = put_project_setting(this.shell_window, setting, None, cx);
-                            }
-                            cx.notify();
+                            this.reset_shown(&ids, cx);
                         })),
                 )
         });
@@ -611,14 +608,13 @@ impl SettingsPanelView {
                     if trust {
                         this.select_section("general.trustedFolders", cx);
                     } else {
-                        let page = hikari_settings::catalogue_section_of(&land);
-                        if !page.is_empty() {
-                            this.select_section(page, cx);
-                        }
+                        this.go_to_setting(&land, cx);
                     }
                 }))
             });
 
+        let name = label.clone();
+        let focus = self.row_focus(&id, cx);
         let header = |inline: AnyElement| {
             div()
                 .flex()
@@ -651,7 +647,11 @@ impl SettingsPanelView {
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .child(header(check.into_any_element()))
+                    .child(header(
+                        focus
+                            .around_controls(div().min_w_0().child(check), cx)
+                            .into_any_element(),
+                    ))
                     .children(note_el)
                     .child(place_el)
             }
@@ -678,37 +678,43 @@ impl SettingsPanelView {
                     .children(note_el)
                     .child(place_el)
                     .child(
-                        div()
-                            .mt(px(4.0))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(control_el),
+                        focus.around_controls(
+                            div()
+                                .mt(px(4.0))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(control_el),
+                            cx,
+                        ),
                     )
             }
         };
-        let hover_id = id.clone();
-        div()
-            .id(SharedString::from(format!("project-row-{id}")))
-            .relative()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-4.0))
-                    .bottom(px(-4.0))
-                    .left(px(-8.0))
-                    .right(px(-8.0))
-                    .rounded(px(2.0))
-                    .when(self.hovered_row.as_deref() == Some(id.as_str()), |el| {
-                        el.bg(rgba(c.raised))
-                    }),
-            )
-            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
-                this.set_hovered_row(hovering.then(|| hover_id.clone()), cx);
-            }))
-            .child(body)
-            .into_any_element()
+        let more = self.row_menu_button(&id, &reset_ids, name, changed && enabled, window, cx);
+        self.render_row_around(id, body.child(more), window, cx)
+    }
+
+    /// Takes `setting` out of the project, so the value of the Yours tab counts again.
+    pub(crate) fn use_yours_for(&mut self, setting: &str, cx: &mut Context<Self>) {
+        self.show_stored_value(&format!("project:{setting}"));
+        let _ = put_project_setting(self.shell_window, setting, None, cx);
+        cx.notify();
+    }
+
+    /// The project file that sets `setting`, or their folder while there is none.
+    pub(crate) fn project_settings_file(&self, setting: Option<&str>, cx: &App) -> Option<PathBuf> {
+        let file = ProjectFile::open(&window_project(self.shell_window, cx)?.root);
+        let kind = setting
+            .and_then(find_setting)
+            .and_then(|setting| file.source(setting))
+            .unwrap_or(ProjectFileKind::Shared);
+        let path = file.path(kind);
+        if path.exists() {
+            Some(path)
+        } else {
+            path.parent().map(Path::to_owned)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -730,7 +736,7 @@ impl SettingsPanelView {
                 let input = self.project_input(id, &text_of(value), placeholder, true, window, cx);
                 input_frame(&input, !enabled, window, cx)
                     .flex_1()
-                    .child(sized_input(&input, font_px, cx))
+                    .child(field_text(&input, enabled, font_px, cx))
                     .into_any_element()
             }
             Control::Script => {
@@ -773,7 +779,7 @@ impl SettingsPanelView {
                     .child(
                         input_frame(&input, !enabled, window, cx)
                             .flex_1()
-                            .child(sized_input(&input, font_px, cx)),
+                            .child(field_text(&input, enabled, font_px, cx)),
                     )
                     .into_any_element()
             }
@@ -790,8 +796,8 @@ impl SettingsPanelView {
                     .child(
                         field_frame(FieldLook::default(), &c)
                             .flex_1()
-                            .px(px(6.0))
-                            .text_color(rgba(c.text))
+                            .px(px(FIELD_TEXT_INSET))
+                            .text_color(rgba(if enabled { c.text } else { c.disabled }))
                             .child(shown),
                     )
                     .child(
@@ -919,14 +925,17 @@ impl SettingsPanelView {
             cx.notify();
         });
         let on_leave = Rc::clone(&save);
+        let typed_key = key.clone();
         let sub = cx.subscribe_in(
             &state,
             window,
-            move |this, state, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+            move |this, state, event: &InputEvent, _window, cx| match event {
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
                     let raw = state.read(cx).value();
                     on_leave(this, &raw, cx);
                 }
+                InputEvent::Change => this.save_text_soon(&typed_key, cx),
+                _ => {}
             },
         );
         self.input_subscriptions.push(sub);
@@ -955,6 +964,43 @@ mod tests {
     };
 
     use super::*;
+
+    #[gpui::test]
+    fn a_search_leaves_only_the_matching_project_rows(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let (panel, cx) =
+            cx.add_window_view(move |_, cx| SettingsPanelView::new(settings, i18n, cx));
+
+        panel.update(cx, |panel, cx| {
+            panel.set_tab(SettingsTab::Project, cx);
+            panel.set_search_query("language", cx);
+            let left = |page: &str| -> Vec<String> {
+                panel
+                    .project_sections(page, cx)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|section| section.items)
+                    .filter_map(|item| match item {
+                        Item::Row(row) => Some(row.setting),
+                        Item::Note(_) | Item::AiKeys => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(
+                left("lineEditor"),
+                [
+                    ids::TRANSLATION_SOURCE_LANGUAGE,
+                    ids::TRANSLATION_TARGET_LANGUAGE
+                ]
+            );
+            assert!(left("conversion").is_empty());
+        });
+    }
 
     #[gpui::test]
     fn the_project_tab_writes_to_the_project_of_the_window_settings_opened_from(
