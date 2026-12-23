@@ -341,9 +341,20 @@ fn run_command(run: Run, window: Option<&mut Window>, cx: &mut App) {
     let Some(handle) = cx.try_global::<SourceControlHandle>().cloned() else {
         return;
     };
+    in_window(window, cx, move |shell, window, cx| {
+        run(&Actions::new(&handle.0, shell), window, cx);
+    });
+}
+
+/// Runs a command in the window it came from, or else in the active one.
+pub(crate) fn in_window(
+    window: Option<&mut Window>,
+    cx: &mut App,
+    run: impl FnOnce(WindowId, &mut Window, &mut App) + 'static,
+) {
     let run = move |window: &mut Window, cx: &mut App| {
         if let Some(shell) = command_window(Some(&*window), cx) {
-            run(&Actions::new(&handle.0, shell), window, cx);
+            run(shell, window, cx);
         }
     };
     match window {

@@ -2024,6 +2024,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5389,
     },
     HotkeyActionDef {
+        symbol: "source_control.open_review_thread",
+        id: 4562,
+    },
+    HotkeyActionDef {
         symbol: "source_control.previous_change",
         id: 5392,
     },
@@ -2256,6 +2260,7 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (4559, "GRID_MOVE_UP"),
     (4560, "GRID_MOVE_DOWN"),
     (4561, "source_control.line_history"),
+    (4562, "source_control.open_review_thread"),
     (5000, "GLOBAL_SAVE_SUBS"),
     (5001, "GLOBAL_SAVE_ALL_SUBS"),
     (5002, "GLOBAL_SAVE_SUBS_AS"),
@@ -2769,6 +2774,7 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (4559, "Move lines up"),
     (4560, "Move lines down"),
     (4561, "Line history…"),
+    (4562, "Open the review thread"),
     (5000, "Save"),
     (5001, "Save all"),
     (5002, "Save as…"),
@@ -4081,8 +4087,8 @@ pub const GLOBAL_ORDER: &[i32] = &[
 pub const GRID_ORDER: &[i32] = &[
     4514, 4515, 4516, 4517, 4518, 4519, 4527, 4526, 4559, 4560, 4528, 4529, 4530, 4547, 4521, 4522,
     4523, 4524, 4525, 4557, 4558, 4551, 4552, 4555, 4556, 4554, 4553, 4548, 4549, 4550, 4520, 4542,
-    4536, 4535, 4538, 4537, 4539, 4540, 4541, 4544, 4543, 4545, 4546, 4534, 4561, 4001, 4002, 4004,
-    4008, 4016, 4032, 4064, 4128, 4256, 4512, 4513,
+    4536, 4535, 4538, 4537, 4539, 4540, 4541, 4544, 4543, 4545, 4546, 4534, 4561, 4562, 4001, 4002,
+    4004, 4008, 4016, 4032, 4064, 4128, 4256, 4512, 4513,
 ];
 pub const EDITOR_ORDER: &[i32] = &[
     3010, 3011, 3019, 3017, 3018, 3123, 3124, 3125, 3120, 3121, 3122, 3012, 3013, 3001, 3002, 3000,
@@ -4295,6 +4301,7 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (4559, "hotkeys-move-lines-up"),
     (4560, "hotkeys-move-lines-down"),
     (4561, "source-control-line-history"),
+    (4562, "source-control-open-review-thread"),
     (5000, "hotkeys-save"),
     (5001, "hotkeys-save-all"),
     (5002, "hotkeys-save-as"),

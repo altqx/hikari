@@ -79,7 +79,7 @@ Leading items come first, before the selection counts:
 
 - **The branch**, with the `branch` glyph: "main". A detached HEAD reads the short commit. A click opens **Switch branch…**: the [quick pick](command-palette.md) of local branches, then remote ones, with **New branch…** at the top.
 - **Ahead and behind**: "↓2 ↑1", hidden when both are 0 or there is no upstream. A click opens a menu: Pull, Push, Fetch. While a fetch, pull or push that the user started runs, this item shows a turning `sync` glyph.
-- **This branch's pull request**: "#42" with its Checks glyph. A click opens its tab.
+- **This branch's pull request**: "#42" with its Checks glyph. A click opens its tab (`source_control.open_pull_request`).
 - **An untrusted Repository** adds the `trust` glyph in `warning` before the branch, with the tooltip "Commit, pull and push wait for trust".
 
 Outside a Repository, none of these show.
@@ -143,7 +143,7 @@ The Grid's own row marks replace the Git-ref line marks plugin (Q839). They sit 
 - **Against what.** The marks compare the open Document, saved or not, with HEAD. **Compare rows with…** (Global 5390) opens a quick pick of the last commit, branches, tags and recent commits. The choice is the tab's, kept in the Session. While it isn't HEAD, the Grid's header shows a chip, "Marks: v1.2" with ×. A file that isn't in that version has no marks.
 - **Lines are matched** by the `.ass` rule of the Changes tab in every format. For `.ass`, times count as equal when the file would hold them the same.
 - **Next change** and **Previous change** (Alt+F5, Shift+Alt+F5) move to the next marked row in the Grid, and to the next change in the Changes and Merge tabs.
-- **Review threads (Q837)** mark rows only while a pull request's branch is checked out. A click on the mark opens the thread in a popup at the row: its comments, **Reply**, and **Resolve** or **Unresolve**, which Forgejo has no call for, so they don't show there. The Pull requests side bar's This branch section scrolls to the same thread. A thread on a Line that changed after the comment reads "Outdated".
+- **Review threads (Q837)** mark rows only while a pull request's branch is checked out, for the threads that aren't resolved. Pointing at the mark says who wrote what. A click on it, or **Open the review thread** in the row's menu, opens the pull request's tab at the thread, with its comments, **Reply**, and **Resolve** or **Unresolve**, which Forgejo has no call for, so they don't show there. A thread on a Line that changed after the comment reads "Outdated".
 - **The plugin.** Its marketplace listing says "Built in since 0.1.0-beta.7" and is unlisted, so it can't be installed again. An installed copy still runs. `marks.*` and `vcs.*` stay open to every plugin.
 
 ## Clone, start and publish
@@ -232,9 +232,11 @@ The pull request's whole view (Q836):
   - **Merge ▾**, showing only the methods the repository allows (Merge commit, Squash and merge, Rebase and merge). It is disabled with the Host's reason when the pull request can't merge, such as "2 approvals needed" or "Checks failed";
   - ⋯, with Open on the Host, Copy link, Review with AI ([AI](#ai)), Mark ready for review or Convert to draft, and Close….
 - **Sections** in a tab strip: **Conversation**, **Files (n)** and **Checks (n)**.
-  - **Conversation:** the description, then the timeline of comments, reviews, commits and Check results, with a reply box at the bottom.
-  - **Files:** the changed files on the left, and the selected file's [Changes view](#the-changes-tab) between base and head, by Line for subtitles. Hovering a row shows **+**, which starts a comment on that Line (or, in Raw text, on that line). Threads show under their row, with Reply, Resolve, and **Apply suggestion** where the Host has suggested changes. Applying a suggestion changes the open Document as one undo step, after Check out. It never commits.
-- **The review bar** sits at the bottom while there are pending comments: "Pending review · 3 comments", a summary field, and **Submit review ▾** with Comment, Approve and Request changes. Request changes shows only where the Host has it.
+  - **Conversation:** the description, then the timeline of comments, reviews and commits, the Check result, and a reply box at the bottom. The box has **Comment**, and **Approve** and **Request changes** for a review without comments on Lines. Neither shows on your own pull request.
+  - **Files:** the changed files on the left, each with its open threads counted, and the selected file's [Changes view](#the-changes-tab) between base and head, by Line for subtitles. The commits are fetched the first time, without making a branch. Hovering a row shows **+**, and Enter does the same, which starts a comment on that Line (or, in Raw text, on that line). GitHub takes comments only within 3 text lines of a change, so **+** shows only there. Threads show under their row, with Reply and Resolve. A resolved one folds to its count. A thread whose Line isn't there any more shows above the rows.
+  - **Apply suggestion** shows on suggested changes to a subtitle file once the branch is checked out and the file is open. It changes the open Document as one undo step and never commits. When the Line is different now, or the suggestion adds or removes Lines, nothing changes and a notice says so.
+- **The review bar** sits at the bottom while there are pending comments: "Pending review · 3 comments", a summary field, and **Submit review ▾** with Comment, Approve and Request changes. The review goes out in one piece. Request changes shows only on GitHub and Forgejo. Closing the tab with unsent text asks first.
+- **Merging** asks first and names the commit the tab shows, so the Host refuses when somebody pushed meanwhile.
 - **How a comment maps to the Host.** Hosts place comments on a file's text lines at a commit. In `.ass` one Line is one text line, so a comment on a Line is placed on that Line's text line in the head commit. In `.hss` a comment on a Line or Karaoke block is placed on its head text line (`@id …` or `[karaoke id] …`) in the head commit. Read back, a comment on any text line of a block belongs to that block, found by its id. A note's or a group's comment goes to its Line or its first member, and a comment outside any block goes to the file. An outdated comment is found by id in its own commit, then by the same id now.
 
 ## AI

@@ -17,7 +17,7 @@ use hikari_vcs::{
 };
 
 use super::remark::{draft_id, thread_id};
-use super::view::PullRequestView;
+use super::view::{PullRequestView, Section};
 use crate::source_control::{
     Action, ChangesView, Flow, Remark, Remarks, ShownFile, Stop, Where, buttons, card, column,
     direction, file_icon, one_line, tr, tr_args,
@@ -196,7 +196,35 @@ impl PullRequestView {
             }
         }
         self.find_outdated(cx);
+        self.go_to_wanted_thread(cx);
         cx.notify();
+    }
+
+    /// Shows the thread that a mark in the Grid asked for, once its file is known.
+    pub(super) fn go_to_wanted_thread(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.pull_requests.read(cx);
+        let wanted = wanted.wanted_thread(&self.root, self.request.number);
+        let (Some(wanted), Some(about)) = (wanted.map(str::to_owned), self.about.clone()) else {
+            return;
+        };
+        self.section = Section::Files;
+        let Changes::Read(changes) = &self.files.changes else {
+            return;
+        };
+        let thread = about.threads.iter().find(|thread| thread.id == wanted);
+        let index = thread.and_then(|thread| {
+            let mut files = changes.files.iter();
+            files.position(|file| file.path == thread.path)
+        });
+        if let Some(index) = index {
+            self.unfolded.insert(wanted.clone());
+            self.pick_file(index, cx);
+            if let Some(view) = &self.files.view {
+                view.update(cx, |view, cx| view.show_remark(thread_id(&wanted), cx));
+            }
+        }
+        self.pull_requests
+            .update(cx, |it, _| it.forget_wanted_thread());
     }
 
     fn pick_file(&mut self, index: usize, cx: &mut Context<Self>) {

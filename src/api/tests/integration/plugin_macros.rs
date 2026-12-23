@@ -522,9 +522,10 @@ fn run_macro_is_for_plugins_only() {
 
 #[test]
 fn only_a_plugin_with_vcs_write_runs_a_command_that_changes_the_repository() {
-    const VIEW_ONLY: [&str; 7] = [
+    const VIEW_ONLY: [&str; 8] = [
         "source_control.compare_rows_with",
         "source_control.line_history",
+        "source_control.open_review_thread",
         "source_control.next_change",
         "source_control.open_changes",
         "source_control.previous_change",

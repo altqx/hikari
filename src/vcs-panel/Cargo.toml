@@ -20,6 +20,7 @@ hikari-i18n.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-shell.workspace = true
+hikari-subtitle.workspace = true
 hikari-theme.workspace = true
 hikari-vcs = { path = "../vcs" }
 hikari-workspace = { path = "../workspace" }

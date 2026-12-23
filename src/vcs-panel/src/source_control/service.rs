@@ -244,7 +244,7 @@ impl SourceControl {
     }
 
     /// The repository that `document`'s file is in, and the file's path there.
-    pub(super) fn file_of(&self, document: DocumentId) -> Option<(&Repository, String)> {
+    pub(crate) fn file_of(&self, document: DocumentId) -> Option<(&Repository, String)> {
         let mut tabs = self.places.values().flat_map(|place| &place.tabs);
         self.file_of_tab(tabs.find(|tab| tab.document == document)?)
     }

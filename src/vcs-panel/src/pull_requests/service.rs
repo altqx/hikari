@@ -135,6 +135,8 @@ pub struct PullRequests {
     accounts: Entity<Accounts>,
     lists: HashMap<PathBuf, Lists>,
     notifies: bool,
+    /// The review thread that a pull request's tab should show next.
+    wanted_thread: Option<(PathBuf, u64, String)>,
     _reading_again: Task<()>,
     _subscriptions: [Subscription; 2],
 }
@@ -172,6 +174,7 @@ impl PullRequests {
             accounts,
             lists: HashMap::new(),
             notifies: false,
+            wanted_thread: None,
             _reading_again: reading_again,
             _subscriptions: subscriptions,
         }
@@ -184,6 +187,26 @@ impl PullRequests {
     /// Whether new ones that wait for the user's review show a desktop notification.
     pub fn set_notifies(&mut self, notifies: bool) {
         self.notifies = notifies;
+    }
+
+    pub(crate) fn want_thread(
+        &mut self,
+        root: PathBuf,
+        number: u64,
+        thread: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.wanted_thread = Some((root, number, thread));
+        cx.notify();
+    }
+
+    pub(crate) fn wanted_thread(&self, root: &Path, number: u64) -> Option<&str> {
+        let (at, on, thread) = self.wanted_thread.as_ref()?;
+        (at == root && *on == number).then_some(thread)
+    }
+
+    pub(crate) fn forget_wanted_thread(&mut self) {
+        self.wanted_thread = None;
     }
 
     pub fn whereabouts(&self, root: &Path, cx: &App) -> Option<Whereabouts> {

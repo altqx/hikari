@@ -50,6 +50,7 @@ pub(crate) struct ChangesView {
     rows: Vec<Row>,
     columns: Vec<Column>,
     remarks: Option<Remarks>,
+    wanted_remark: Option<SharedString>,
     selected: Option<usize>,
     /// The Line to select once the file is loaded.
     wanted_line: Option<usize>,
@@ -120,6 +121,7 @@ impl ChangesView {
             rows: Vec::new(),
             columns: Vec::new(),
             remarks: None,
+            wanted_remark: None,
             selected: None,
             wanted_line: None,
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
@@ -133,6 +135,27 @@ impl ChangesView {
     pub fn set_remarks(&mut self, remarks: Remarks, cx: &mut Context<Self>) {
         self.remarks = Some(remarks);
         self.update_rows(cx);
+    }
+
+    /// Scrolls to a remark, as soon as it shows.
+    pub fn show_remark(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        self.wanted_remark = Some(id);
+        self.go_to_wanted_remark();
+        cx.notify();
+    }
+
+    fn go_to_wanted_remark(&mut self) {
+        let (Some(wanted), Some(remarks)) = (&self.wanted_remark, &self.remarks) else {
+            return;
+        };
+        let is_wanted = |row: &Row| match row {
+            Row::Remark(at) => remarks.all[*at].id == *wanted,
+            _ => false,
+        };
+        if let Some(index) = self.rows.iter().position(is_wanted) {
+            self.list.scroll_to_reveal_item(index);
+            self.wanted_remark = None;
+        }
     }
 
     pub fn show(&mut self, file: ShownFile, cx: &mut Context<Self>) {
@@ -237,6 +260,7 @@ impl ChangesView {
         self.list
             .reset_with_uniform_height(self.rows.len(), px(ROW_HEIGHT));
         self.list.scroll_to(top);
+        self.go_to_wanted_remark();
         cx.notify();
     }
 

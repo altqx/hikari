@@ -770,6 +770,7 @@ mod tests {
         let view = [
             "compare_rows_with",
             "line_history",
+            "open_review_thread",
             "next_change",
             "open_changes",
             "previous_change",

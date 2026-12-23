@@ -25,6 +25,7 @@ mod text;
 
 pub(crate) use actions::Actions;
 pub(crate) use changes::{ChangesView, NEXT_CHANGE, PREVIOUS_CHANGE, Remark, Remarks, ShownFile};
+pub(crate) use commands::in_window;
 pub(crate) use flow::{Action, Flow, Stop, Where, ask, show_failure};
 pub(crate) use panel::{
     age, buttons, card, column, direction, file_icon, git_card, measured, one_line,

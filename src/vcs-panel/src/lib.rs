@@ -6,6 +6,7 @@ pub mod source_control;
 
 pub use pull_requests::{
     PANEL_PULL_REQUESTS, PullRequests, PullRequestsHandle, PullRequestsPanelRegistration,
+    install_thread_marks,
 };
 pub use source_control::{
     GitState, PANEL_SOURCE_CONTROL, RowMarksHandle, SourceControl, SourceControlApp,

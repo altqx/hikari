@@ -343,6 +343,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("source_control.compare_rows_with", "changes"),
     ("source_control.fetch", "fetch"),
     ("source_control.line_history", "line-history"),
+    ("source_control.open_review_thread", "review-comment"),
     ("source_control.new_branch", "branch"),
     ("source_control.next_change", "change-next"),
     ("source_control.open_changes", "changes"),

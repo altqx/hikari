@@ -59,7 +59,9 @@ use crate::colors::{
 };
 use crate::commands::RowNotes;
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
-use crate::context_menu::{self, GridMenuToggles, LINE_HISTORY, grid_group_menu, grid_row_menu};
+use crate::context_menu::{
+    self, GridMenuToggles, LINE_HISTORY, OPEN_REVIEW_THREAD, grid_group_menu, grid_row_menu,
+};
 use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM, default_column_width};
 use crate::group_description::GroupDescriptionEdit;
 use crate::minimap::{MinimapState, ScrollbarMode};
@@ -1658,11 +1660,40 @@ impl GridView {
                 let history = commands.availability(LINE_HISTORY, cx);
                 history == CommandAvailability::Enabled
             }),
+            has_review_thread: self
+                .model
+                .selection()
+                .active
+                .is_some_and(|line| Self::review_thread_on(line, cx).is_some()),
         };
         let selected = self.selected_count();
         let items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
+    }
+
+    fn review_thread_on(line: LineId, cx: &App) -> Option<String> {
+        let problems = cx.try_global::<ProblemsHandle>()?.0.read(cx);
+        let mut marks = problems.marks_for_line(line).iter();
+        marks.find_map(|mark| match &mark.kind {
+            RowMarkKind::ReviewThread { thread_id } => Some(thread_id.clone()),
+            _ => None,
+        })
+    }
+
+    /// The review thread whose mark is at this point.
+    fn review_thread_at(&self, x: f32, y: f32, cx: &App) -> Option<String> {
+        let row = self.row_at(y)?;
+        let column = self.layout.column_at(x)?;
+        if self.layout.column(column) != Some(GridColumn::Number) {
+            return None;
+        }
+        let cell = self.layout.cell_rect(row, column);
+        let marks_start = f32::from(cell.right()) - self.layout.marks_gutter();
+        let line = self.model.line_at(self.filter.source_row(row)?)?;
+        (x >= marks_start)
+            .then(|| Self::review_thread_on(line, cx))
+            .flatten()
     }
 
     pub(crate) fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
@@ -1798,6 +1829,16 @@ impl GridView {
         window.focus(&self.focus_handle, cx);
         let (x, y) = self.local_point(event.position);
         let double_click = event.click_count >= 2;
+        if let Some(thread) = self
+            .review_thread_at(x, y, cx)
+            .filter(|_| !event.modifiers.modified() && !double_click)
+        {
+            window.defer(cx, move |window, cx| {
+                let args = json!({ "thread": thread });
+                let _ =
+                    CommandRegistry::dispatch_global(OPEN_REVIEW_THREAD, &args, Some(window), cx);
+            });
+        }
         if self
             .handle_press_at(x, y, event.modifiers, double_click, cx)
             .is_some()

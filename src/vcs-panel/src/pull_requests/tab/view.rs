@@ -181,6 +181,7 @@ impl PullRequestView {
             self.listed = row;
             self.read(cx);
         }
+        self.go_to_wanted_thread(cx);
         cx.notify();
     }
 
@@ -249,6 +250,7 @@ impl PullRequestView {
         self.events.scroll_to(top);
         self.find_outdated(cx);
         self.show_remarks(cx);
+        self.go_to_wanted_thread(cx);
         cx.notify();
     }
 

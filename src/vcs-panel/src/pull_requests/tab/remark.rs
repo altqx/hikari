@@ -130,7 +130,7 @@ impl PullRequestView {
         }
         let comments = thread.comments.iter().enumerate();
         let comments: Vec<Div> = comments
-            .map(|(index, comment)| self.comment(&format!("{id}-{index}"), comment, cx))
+            .map(|(index, comment)| self.comment(&format!("{id}-{index}"), thread, comment, cx))
             .collect();
         let writing = self.replies.get(&thread.id).cloned();
         card.children(comments).child(match writing {
@@ -139,12 +139,21 @@ impl PullRequestView {
         })
     }
 
-    fn comment(&self, prefix: &str, comment: &ThreadComment, cx: &App) -> Div {
+    fn comment(
+        &self,
+        prefix: &str,
+        thread: &Thread,
+        comment: &ThreadComment,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let parts = said(&comment.body).into_iter().enumerate();
         let parts: Vec<Div> = parts
             .map(|(index, part)| match part {
                 Said::Text(text) => self.words(&format!("{prefix}-{index}"), &text, cx),
-                Said::Suggestion(suggestion) => suggested(&suggestion, cx),
+                Said::Suggestion(suggestion) => {
+                    let apply = self.suggestion_button(prefix, index, thread, &suggestion, cx);
+                    suggested(&suggestion, cx).children(apply.map(|apply| buttons(cx).child(apply)))
+                }
             })
             .collect();
         column()

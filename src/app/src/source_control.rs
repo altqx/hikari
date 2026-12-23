@@ -31,7 +31,7 @@ use hikari_vcs_panel::{
     GitState, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL, PullRequests, PullRequestsHandle,
     PullRequestsPanelRegistration, SourceControl, SourceControlApp, SourceControlHandle,
     SourceControlPanelRegistration, Tab, install_line_history, install_row_marks,
-    install_source_control_commands, last_change_of_line, status_actions,
+    install_source_control_commands, install_thread_marks, last_change_of_line, status_actions,
 };
 use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::folder_trusted;
@@ -329,6 +329,7 @@ fn install_pull_requests(
     let it = source_control.clone();
     cx.observe(&pull_requests, move |_, cx| show_status(&it, cx))
         .detach();
+    install_thread_marks(&pull_requests, cx);
     follow_notifications(&pull_requests, cx);
     pull_requests
 }

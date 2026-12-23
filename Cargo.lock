@@ -5177,6 +5177,7 @@ dependencies = [
  "hikari-seams",
  "hikari-settings",
  "hikari-shell",
+ "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
  "hikari-vcs",

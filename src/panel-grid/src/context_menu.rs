@@ -2,6 +2,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{LiteralMenuItem, MenuItem};
 
 pub const LINE_HISTORY: &str = "source_control.line_history";
+pub const OPEN_REVIEW_THREAD: &str = "source_control.open_review_thread";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
 pub const GROUP_SELECT: &str = "grid.menu.group.select";
@@ -18,6 +19,7 @@ pub struct GridMenuToggles {
     pub align_to_video_frame: bool,
     pub has_aegisub_folds: bool,
     pub has_history: bool,
+    pub has_review_thread: bool,
 }
 
 fn counted(i18n: &I18n, id: &str, count: usize) -> String {
@@ -316,6 +318,12 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
     ]);
     if toggles.has_history {
         items.push(M::command(LINE_HISTORY, "source-control-line-history"));
+    }
+    if toggles.has_review_thread {
+        items.push(M::command(
+            OPEN_REVIEW_THREAD,
+            "source-control-open-review-thread",
+        ));
     }
     items.extend([
         M::Separator,

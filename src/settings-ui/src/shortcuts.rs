@@ -103,7 +103,7 @@ const GRID_GROUPS: &[StaticGroupSpec] = &[
     },
     StaticGroupSpec {
         title_ftl: "source-control-panel-title",
-        ids: &[4561],
+        ids: &[4561, 4562],
     },
 ];
 
