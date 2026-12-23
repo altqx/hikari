@@ -192,8 +192,6 @@ hss-run-lua-title = Run this file’s Lua code?
 
 hss-run-lua-text = Run it only if you trust where the file comes from.
 
-hss-problem-row = Row { $row }, column { $column }: { $text }
-
 hss-copy-saved = Saved a copy as { $file }
 
 hss-copy-stays-open = This tab still shows { $file }.
@@ -543,3 +541,19 @@ hss-quicker-use = Use it
 hss-quicker-step = Make lines quicker to play
 
 hss-quicker-stale = The document changed meanwhile. Try again.
+
+hss-problem-row-and-column = Row { $row }, column { $column }
+
+hss-problem-in-line = in line { $line }
+
+hss-problem-before-line = before line { $line }
+
+hss-problem-after-line = after line { $line }
+
+hss-problem-include-has-error = { $file } has an error in row { $row }, column { $column }.
+
+hss-problem-file-unreadable = { $file } can’t be read.
+
+hss-problem-id-missing = The id is missing.
+
+hss-problem-time-missing = The time is missing.
