@@ -30,7 +30,7 @@ impl MadeRow {
     }
 
     pub fn from_key(key: u64) -> Option<Self> {
-        (key & Self::TAG != 0).then(|| Self {
+        (key & Self::TAG != 0).then_some(Self {
             source: LineId((key & !Self::TAG) >> Self::INDEX_BITS),
             index: (key & ((1 << Self::INDEX_BITS) - 1)) as usize,
         })
