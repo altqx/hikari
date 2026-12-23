@@ -468,7 +468,8 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
     for folder in ["user", ".hikari", "bare/objects", "bare/refs"] {
         fs::create_dir_all(dir.join(folder)).unwrap();
     }
-    fs::write(&settings, "kept").unwrap();
+    let kept = "version = 1\n";
+    fs::write(&settings, kept).unwrap();
     fs::write(dir.join("bare/HEAD"), "ref: refs/heads/main").unwrap();
     fs::hard_link(&settings, dir.join("linked.txt")).unwrap();
     let registry = json!({
@@ -589,7 +590,7 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
         let answer = cx.update(|cx| holds_code_or_settings(&asked.to_string_lossy(), cx));
         assert_eq!(answer, holds, "{path}");
     }
-    assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
+    assert_eq!(fs::read_to_string(&settings).unwrap(), kept);
     let _ = fs::remove_dir_all(&dir);
 }
 
