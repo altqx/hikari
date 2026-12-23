@@ -1325,12 +1325,6 @@ impl DockWorkspace {
             self.focus_panel(panel_name, window, cx);
             return Ok(());
         }
-        if self.floating_host.read(cx).is_floating(panel_name) {
-            self.floating_host
-                .update(cx, |host, cx| host.select_tab(panel_name, cx));
-            self.focus_panel(panel_name, window, cx);
-            return Ok(());
-        }
         let panel_id = entry.panel_id(cx);
         if find_panel_placement(self.dock_area.read(cx), panel_id).is_some() {
             self.dock_area
