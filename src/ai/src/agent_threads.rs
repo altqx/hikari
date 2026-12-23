@@ -267,7 +267,6 @@ struct Inner {
 
 type GitGate = Box<dyn FnOnce() + Send>;
 
-/// Whoever asked for a call may take it back before its gate runs.
 enum Withdrawal {
     NotYet,
     Withdrawn,
@@ -286,7 +285,6 @@ fn work_on_git_gates() -> mpsc::Sender<GitGate> {
 
 struct AgentThreadsState {
     wiring: AgentWiring,
-    /// Git is asked in its own thread, because it can take long.
     git_gates: mpsc::Sender<GitGate>,
     store: Option<Mutex<ThreadRepository>>,
     inner: Mutex<Inner>,

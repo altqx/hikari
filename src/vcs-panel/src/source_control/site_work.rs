@@ -360,7 +360,6 @@ mod tests {
 
     use super::*;
 
-    /// A pull request that can get another commit or target. It keeps what is sent to it.
     struct Site {
         head: Mutex<&'static str>,
         target: Mutex<&'static str>,

@@ -249,7 +249,7 @@ impl Actions<'_> {
             return false;
         };
         let can_push = repo.side_bar().is_some_and(|bar| bar.can_fetch());
-        can_push && !repo.is_busy && self.plan(cx).is_some()
+        can_push && !repo.is_busy() && self.plan(cx).is_some()
     }
 
     /// Asks for the texts of a pull request of the current branch, pushes the branch if the site

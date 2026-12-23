@@ -150,7 +150,7 @@ An error is `{code, message, data}`. The message is English text for developers 
 | `read_only` | The Document can't be edited (an open Automation macro holds it). |
 | `protected` | The Document is the protected reference. |
 | `refused` | The application refused; `data.reason` says why when the caller can act on it (`disabled`, `not_run`, `group_break`, `invalid_draft`, `loading`, `private`, `user_only`, `too_large`, `not_text`, …). |
-| `busy` | Another write is running. |
+| `busy` | Another write is running. For a plugin also: it has a question open, or the user just said no to one. With reason `locked`, the user or another program is changing the Git repository. |
 
 ## Extension operations
 
