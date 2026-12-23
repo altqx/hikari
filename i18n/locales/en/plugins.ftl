@@ -425,6 +425,8 @@ plugins-its-plugin = Its plugin
 
 plugins-is-turned-off = { $arg1 } is turned off.
 
+plugins-is-turned-off-by-this-project = { $arg1 } is turned off by this project.
+
 plugins-didn-t-start-6ba6a093 = { $arg1 } didn’t start.
 
 plugins-stopped-a051c57e = { $arg1 } stopped.

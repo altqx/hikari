@@ -83,7 +83,7 @@ fn sync_home_plugins(home: &Entity<HomePageView>, cx: &mut App) {
             marketplace,
             turned_on: listed
                 .values()
-                .filter(|plugin| plugin.enabled)
+                .filter(|plugin| plugin.is_switched_on())
                 .map(|plugin| plugin.name.clone())
                 .collect(),
             installed: listed.len(),

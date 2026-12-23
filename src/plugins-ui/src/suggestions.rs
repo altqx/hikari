@@ -55,7 +55,7 @@ fn providers(answers: impl Fn(&Manifest) -> bool, cx: &App) -> Vec<Provider> {
         let mut plugins: Vec<_> = state
             .plugins
             .values()
-            .filter(|plugin| plugin.shows_content() && answers(&plugin.manifest))
+            .filter(|plugin| state.offers_content(plugin) && answers(&plugin.manifest))
             .collect();
         plugins.sort_by_key(|plugin| plugin.installed);
         let providers = plugins.into_iter().map(|plugin| Provider {

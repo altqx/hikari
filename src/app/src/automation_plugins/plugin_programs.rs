@@ -730,7 +730,7 @@ fn sync_plugins(
     let enabled = rt.with_state(|st| {
         st.plugins
             .values()
-            .filter(|p| p.enabled)
+            .filter(|p| st.runs(p))
             .map(|p| {
                 (
                     SecretOwner::new(&p.id, p.is_dev),
@@ -773,7 +773,7 @@ fn sync_plugins(
     let plugins: Vec<(String, PluginEntry)> = rt.with_state(|st| {
         st.plugins
             .values()
-            .filter(|p| p.enabled)
+            .filter(|p| st.runs(p))
             .map(|p| {
                 (
                     p.id.clone(),

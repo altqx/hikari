@@ -18,7 +18,7 @@ use hikari_shell::controls::{
 use hikari_shell::{
     CommandAvailability, CommandRegistry, EmptyStateView, I18nEntity, LocaleDirectionExt as _,
     PanelDescriptor, PanelRegistration, SettingsHandle, active_theme, colour_to_rgba,
-    panel_padding_px, program_direction,
+    panel_padding_px, panel_window, program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use serde_json::{Value, json};
@@ -35,8 +35,10 @@ use crate::wiring::{
 mod details;
 mod installed_list;
 mod program_rows;
+mod project_rows;
 
 use installed_list::InstalledList;
+use project_rows::{ProjectNeeds, project_rows};
 
 pub const PANEL_PLUGINS: &str = "Plugins";
 
@@ -430,11 +432,18 @@ impl Render for PluginsPanelView {
         let list = self
             .installed
             .get_or_insert_with(|| InstalledList::new(window, cx));
-        let (shown, nothing_installed, chosen) = with_i18n(&self.i18n, cx, |i18n| {
+        let shell = panel_window(window, cx);
+        let (needs, shown, nothing_installed, chosen) = with_i18n(&self.i18n, cx, |i18n| {
             rt.with_state(|st| {
                 self.controller.choose_a_plugin(st);
+                let locked = st.window_project(shell).filter(|p| p.is_locked());
+                let needs = ProjectNeeds {
+                    is_locked: locked.is_some(),
+                    missing: st.missing_in(shell),
+                };
                 (
-                    Rc::new(list.shown(st, i18n, cx)),
+                    needs,
+                    Rc::new(list.shown(st, locked, i18n, cx)),
                     st.listed_plugins().is_empty() && st.retired_built_ins.is_empty(),
                     self.controller.chosen(st),
                 )
@@ -442,6 +451,7 @@ impl Render for PluginsPanelView {
         });
         root = root
             .child(list.filter_field(cx))
+            .children(project_rows(&needs, window, cx))
             .child(list.list(shown, nothing_installed, cx));
 
         if let Some(chosen) = chosen {
