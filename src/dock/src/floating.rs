@@ -65,6 +65,11 @@ fn with_shadow(frame: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     )
 }
 
+/// The size of `window`'s frame, without its shadow.
+pub fn frame_size(window: &Window) -> Size<Pixels> {
+    without_shadow(window.bounds(), window).size
+}
+
 /// Resizes `window` so its frame, without the shadow, is `frame`.
 pub fn resize_frame(window: &mut Window, frame: Size<Pixels>) {
     let outer = with_shadow(Bounds::new(Point::default(), frame), window);
@@ -335,7 +340,7 @@ fn single_group_title(area: &DockArea, catalog: &PanelCatalog, cx: &App) -> Opti
     catalog.get(name).map(|entry| entry.title())
 }
 
-fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
+pub(crate) fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
     match state.info {
         PanelInfo::Panel(_) => {
             if !state.panel_name.is_empty() && !out.contains(&state.panel_name) {
@@ -801,6 +806,20 @@ impl FloatingHost {
 
     pub fn floating_window(&self, panel_name: &str) -> Option<AnyWindowHandle> {
         self.entries.get(panel_name).map(|entry| entry.window)
+    }
+
+    /// Brings floating `panel_name` to the front of its tabs.
+    pub(crate) fn select_tab(&self, panel_name: &str, cx: &mut App) {
+        let Some(entry) = self.entries.get(panel_name) else {
+            return;
+        };
+        let Some(record) = self.windows.get(&entry.window.window_id()) else {
+            return;
+        };
+        let (area, panel) = (record.area.clone(), entry.entry.panel_id(cx));
+        let _ = entry.window.update(cx, |_, window, cx| {
+            area.update(cx, |area, cx| area.select_panel(panel, window, cx));
+        });
     }
 
     pub fn floating_entry(&self, panel_name: &str) -> Option<&FloatingEntry> {
@@ -1437,6 +1456,21 @@ impl FloatingHost {
         self.remove_from_window_record(win_id, panel_name, &floating.entry, true, cx);
         cx.notify();
         Some(floating)
+    }
+
+    /// Makes a floating panel the shown tab of its group.
+    pub fn select_panel(&mut self, panel_name: &str, cx: &mut Context<Self>) {
+        let Some(floating) = self.entries.get(panel_name) else {
+            return;
+        };
+        let (window, panel_id) = (floating.window, floating.entry.panel_id(cx));
+        let Some(record) = self.windows.get(&window.window_id()) else {
+            return;
+        };
+        let area = record.area.clone();
+        let _ = window.update(cx, |_, window, cx| {
+            area.update(cx, |area, cx| area.select_panel(panel_id, window, cx));
+        });
     }
 
     /// Returns the current integer screen rectangle tracked for a floating panel.

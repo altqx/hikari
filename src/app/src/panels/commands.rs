@@ -20,6 +20,7 @@ use hikari_tools_ui::{
 };
 use serde_json::{Value, json};
 
+use super::timing_tools::show_history;
 use super::{
     apply_preset, apply_saved_layout, current_preset, current_saved_layout, dismiss_layout_notice,
     dock, edge_slot, has_backup, hide_panel, ids, in_main_window, in_node_effects, is_locked,
@@ -39,6 +40,7 @@ const NODE_EFFECTS_COMMANDS: [&str; 2] = ["GLOBAL_NODE_EFFECTS", "GLOBAL_TOGGLE_
 #[derive(Clone, Copy, PartialEq)]
 enum Opens {
     Show,
+    ShowHistory,
     Toggle,
     Find { replace: bool },
 }
@@ -76,6 +78,10 @@ impl PanelCommand {
     fn run(self, args: &Value, cx: &mut App) -> Result<Value, CommandError> {
         let opened = match self.opens {
             Opens::Show => request_panel(self.panel, PanelAction::Show, cx),
+            Opens::ShowHistory => {
+                in_main_window(cx, show_history);
+                registered(self.panel, cx)
+            }
             Opens::Toggle => request_panel(self.panel, PanelAction::Toggle, cx),
             Opens::Find { .. } if !is_empty_command_args(args) => {
                 return run_find_replace_command(args, cx);
@@ -114,7 +120,7 @@ const PANEL_COMMANDS: [PanelCommand; 13] = [
     PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_LOG", ids::LOG, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_GRID", ids::GRID, Opens::Show),
-    PanelCommand::new("GLOBAL_HISTORY", ids::HISTORY, Opens::Show).needs_file(),
+    PanelCommand::new("GLOBAL_HISTORY", ids::HISTORY, Opens::ShowHistory).needs_file(),
     PanelCommand::new("GLOBAL_SEARCH", ids::SEARCH, Opens::Find { replace: false }).needs_file(),
     PanelCommand::new(
         "GLOBAL_FIND_REPLACE",

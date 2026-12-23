@@ -17,9 +17,9 @@ use hikari_grid_core::{
 use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity, I18nHandle,
-    MediaSessionHandle, MenuItem, ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle,
-    show_status_message,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
+    GRID_AI_MENU, HotkeyWindow, I18nHandle, MediaSessionHandle, MenuItem, ServiceRegistryGlobal,
+    SettingsHandle, WorkspaceHandle, show_status_message,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
@@ -983,6 +983,14 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
                     .upgrade()
                     .is_some_and(|g| g.read(cx).has_custom_column_widths()),
             )
+        });
+        let ai_menu = std::sync::Arc::clone(c);
+        reg.register(CommandDescriptor::custom(GRID_AI_MENU, HotkeyWindow::Grid));
+        reg.register_handler(GRID_AI_MENU, move |_args, window, cx| {
+            if let Some(window) = window {
+                ai_menu.grid_update(cx, |grid, cx| grid.show_ai_menu(window, cx))?;
+            }
+            Ok(Value::Null)
         });
         let auto_hide = std::sync::Arc::clone(c);
         reg.register_handler(

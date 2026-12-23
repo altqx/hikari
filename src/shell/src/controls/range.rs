@@ -2,20 +2,25 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, DispatchPhase, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce,
-    ScrollDelta, ScrollEvent, SharedString, Stateful, Task, Window, accesskit, canvas, div, point,
-    prelude::*, px, size,
+    App, Bounds, ContentMask, Context, DispatchPhase, Div, ElementId, FocusHandle, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
+    Point, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Stateful, Task, Window, accesskit,
+    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
 };
+use hikari_theme::Colour;
 
 use super::focus::{control_focus, tab_focused};
-use super::style::{ControlColours, focus_outline, rgba, with_opacity};
+use super::style::{
+    CONTROL_HEIGHT, ControlColours, darker, focus_outline, lighter, rgba, with_opacity,
+};
+use crate::i18n_layout::program_direction;
 
 pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 
 const HANDLE: f32 = 12.0;
 const HANDLE_PRESSED: f32 = 14.0;
 const GROOVE: f32 = 3.0;
+const FUSION_TOP_SHADOW: Colour = Colour::from_rgba(0, 0, 0, 18);
 
 #[derive(Default)]
 struct Drag {
@@ -365,14 +370,21 @@ impl RenderOnce for Slider {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ProgressLook {
+    Flat,
+    Fusion,
+}
+
 /// qt-final's run progress bar: a raised track with a 1 px line border and an accent fill;
-/// `None` slides a 30 % block across it every 1.2 s.
+/// `None` slides a 30 % block across it every 1.2 s. [`ProgressBar::fusion`] gives Qt's own look.
 #[derive(IntoElement)]
 pub struct ProgressBar {
     id: ElementId,
     aria_label: Option<SharedString>,
     fraction: Option<f32>,
     height: f32,
+    look: ProgressLook,
 }
 
 impl ProgressBar {
@@ -382,7 +394,16 @@ impl ProgressBar {
             aria_label: None,
             fraction: fraction.map(|f| f.clamp(0.0, 1.0)),
             height: 6.0,
+            look: ProgressLook::Flat,
         }
+    }
+
+    /// The Fusion style's `ProgressBar`, for the places where qt-final left it as it is: 24 px
+    /// high with an accent gradient; `None` moves slanted bands across a full bar.
+    pub fn fusion(mut self) -> Self {
+        self.height = CONTROL_HEIGHT;
+        self.look = ProgressLook::Fusion;
+        self
     }
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
@@ -398,49 +419,119 @@ impl ProgressBar {
 
 impl RenderOnce for ProgressBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = ControlColours::active(cx);
-        let mut track = div()
+        if self.fraction.is_none() {
+            window.request_animation_frame();
+        }
+        let track = div()
             .id(self.id)
             .role(accesskit::Role::ProgressIndicator)
             .aria_min_numeric_value(0.0)
             .aria_max_numeric_value(1.0)
+            .when_some(self.fraction, |track, fraction| {
+                track.aria_numeric_value(f64::from(fraction))
+            })
+            .when_some(self.aria_label, |track, label| track.aria_label(label))
             .relative()
-            .h(px(self.height))
-            .min_w(px(60.0))
-            .rounded(px(1.0))
-            .bg(rgba(c.raised))
-            .border_1()
-            .border_color(rgba(c.line))
-            .overflow_hidden();
-        if let Some(label) = self.aria_label {
-            track = track.aria_label(label);
+            .h(px(self.height));
+        match self.look {
+            ProgressLook::Flat => flat_progress(track, self.fraction, cx),
+            ProgressLook::Fusion => fusion_progress(track, self.fraction, cx),
         }
-        match self.fraction {
-            Some(fraction) => {
-                track = track.aria_numeric_value(f64::from(fraction)).child(
-                    div()
-                        .h_full()
-                        .w(gpui::relative(fraction))
-                        .bg(rgba(c.accent)),
-                );
-            }
-            None => {
-                let period = Duration::from_millis(1200).as_secs_f32();
-                let t = (animation_clock() % period) / period;
-                window.request_animation_frame();
-                track = track.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .w(gpui::relative(0.3))
-                        .left(gpui::relative(-0.3 + 1.3 * t))
-                        .bg(rgba(c.accent)),
-                );
-            }
-        }
-        track
     }
+}
+
+fn flat_progress(track: Stateful<Div>, fraction: Option<f32>, cx: &App) -> Stateful<Div> {
+    let c = ControlColours::active(cx);
+    let fill = div().bg(rgba(c.accent));
+    track
+        .min_w(px(60.0))
+        .rounded(px(1.0))
+        .bg(rgba(c.raised))
+        .border_1()
+        .border_color(rgba(c.line))
+        .overflow_hidden()
+        .child(match fraction {
+            Some(fraction) => fill.h_full().w(relative(fraction)),
+            None => fill
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(relative(0.3))
+                .left(relative(-0.3 + 1.3 * animation_phase(1.2))),
+        })
+}
+
+/// Qt turns the bar by 180 degrees in right-to-left languages, so its gradient turns over too.
+fn fusion_progress(track: Stateful<Div>, fraction: Option<f32>, cx: &App) -> Stateful<Div> {
+    let c = ControlColours::active(cx);
+    let rtl = program_direction(cx).is_rtl();
+    let light = lighter(c.accent, 1.2);
+    let part = || div().absolute().top_0().rounded(px(2.0)).border_1();
+    let filled = fraction.unwrap_or(1.0);
+    track
+        .w_full()
+        .child(
+            part()
+                .size_full()
+                .bg(rgba(c.field))
+                .border_color(rgba(darker(c.panel, 1.4)))
+                .child(div().w_full().h(px(1.0)).bg(rgba(FUSION_TOP_SHADOW))),
+        )
+        .when(filled > 0.0, |bar| {
+            bar.child(
+                part()
+                    .map(|fill| if rtl { fill.right_0() } else { fill.left_0() })
+                    .h_full()
+                    .w(relative(filled))
+                    .border_color(rgba(darker(c.accent, 1.4)))
+                    .bg(linear_gradient(
+                        if rtl { 0.0 } else { 180.0 },
+                        linear_color_stop(rgba(light), 0.0),
+                        linear_color_stop(rgba(c.accent), 1.0),
+                    ))
+                    .when(fraction.is_none(), |fill| {
+                        fill.child(fusion_bands(with_opacity(light, 160.0 / 255.0), rtl))
+                    }),
+            )
+        })
+}
+
+/// The slanted bands of Fusion's 31 px wide `progressmask.png`, moving by one picture every 750 ms.
+fn fusion_bands(colour: Colour, rtl: bool) -> impl IntoElement {
+    const PERIOD: f32 = 31.0;
+    const TOP: [f32; 2] = [7.0, 29.0];
+    const SLANT: f32 = 18.0;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (width, height) = (f32::from(bounds.size.width), bounds.size.height);
+            let at = |x: f32, y: Pixels| {
+                let x = if rtl { width - x } else { x };
+                point(bounds.origin.x + px(x), bounds.origin.y + y)
+            };
+            let start = (animation_phase(0.75) - 1.0) * PERIOD;
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                for band in 0..=(width / PERIOD) as usize + 2 {
+                    let [left, right] = TOP.map(|x| start + band as f32 * PERIOD + x);
+                    let mut path = PathBuilder::fill();
+                    path.move_to(at(left, px(0.0)));
+                    path.line_to(at(right, px(0.0)));
+                    path.line_to(at(right - SLANT, height));
+                    path.line_to(at(left - SLANT, height));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgba(colour));
+                    }
+                }
+            });
+        },
+    )
+    .size_full()
+}
+
+/// How far an endless animation of `seconds` is, from 0 to 1.
+fn animation_phase(seconds: f32) -> f32 {
+    (animation_clock() % seconds) / seconds
 }
 
 fn animation_clock() -> f32 {
@@ -482,16 +573,16 @@ pub enum ScrollBarStyle {
     Grid,
 }
 
-/// What a [`ScrollBar`] scrolls: an area, or a `gpui::list`, which builds only the rows on screen.
+/// What a [`ScrollBar`] scrolls.
 #[derive(Clone)]
 pub enum Scrolled {
-    Area(gpui::ScrollHandle),
+    Content(gpui::ScrollHandle),
     List(gpui::ListState),
 }
 
 impl From<&gpui::ScrollHandle> for Scrolled {
     fn from(handle: &gpui::ScrollHandle) -> Self {
-        Self::Area(handle.clone())
+        Self::Content(handle.clone())
     }
 }
 
@@ -502,30 +593,30 @@ impl From<&gpui::ListState> for Scrolled {
 }
 
 impl Scrolled {
-    fn viewport(&self) -> Pixels {
-        match self {
-            Self::Area(handle) => handle.bounds().size.height,
+    fn viewport_height(&self) -> f32 {
+        f32::from(match self {
+            Self::Content(handle) => handle.bounds().size.height,
             Self::List(list) => list.viewport_bounds().size.height,
-        }
+        })
     }
 
-    fn most(&self) -> Pixels {
-        match self {
-            Self::Area(handle) => handle.max_offset().y,
+    fn hidden_height(&self) -> f32 {
+        f32::from(match self {
+            Self::Content(handle) => handle.max_offset().y,
             Self::List(list) => list.max_offset_for_scrollbar().y,
-        }
+        })
     }
 
     fn offset(&self) -> Point<Pixels> {
         match self {
-            Self::Area(handle) => handle.offset(),
+            Self::Content(handle) => handle.offset(),
             Self::List(list) => list.scroll_px_offset_for_scrollbar(),
         }
     }
 
     fn set_offset(&self, offset: Point<Pixels>) {
         match self {
-            Self::Area(handle) => handle.set_offset(offset),
+            Self::Content(handle) => handle.set_offset(offset),
             Self::List(list) => list.set_offset_from_scrollbar(offset),
         }
     }
@@ -606,8 +697,8 @@ struct ThumbGeometry {
 }
 
 fn thumb_geometry(handle: &Scrolled, track: Bounds<Pixels>, minimum: f32) -> Option<ThumbGeometry> {
-    let viewport = f32::from(handle.viewport());
-    let content = viewport + f32::from(handle.most());
+    let viewport = handle.viewport_height();
+    let content = viewport + handle.hidden_height();
     if content <= viewport + 0.5 {
         return None;
     }
@@ -630,10 +721,10 @@ fn thumb_geometry(handle: &Scrolled, track: Bounds<Pixels>, minimum: f32) -> Opt
 impl ScrollBar {
     pub const THICKNESS: f32 = 6.0;
 
-    pub fn vertical(id: impl Into<ElementId>, handle: impl Into<Scrolled>) -> Self {
+    pub fn vertical(id: impl Into<ElementId>, scrolled: impl Into<Scrolled>) -> Self {
         Self {
             id: id.into(),
-            handle: handle.into(),
+            handle: scrolled.into(),
             style: ScrollBarStyle::Fusion,
             thickness: Self::THICKNESS,
             always_on: false,

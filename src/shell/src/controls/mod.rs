@@ -1,5 +1,6 @@
 //! Controls shared by every panel and dialog, each drawn like its `qt-final` `src/ui/style` counterpart.
 
+mod busy_ring;
 mod button;
 mod date_picker;
 mod field;
@@ -18,8 +19,10 @@ mod tier_transfer;
 mod toggle;
 mod tooltip;
 
+pub use busy_ring::busy_ring;
 pub use button::{
-    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, icon_element,
+    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, icon_element,
+    theme_icon, tinted_icon,
 };
 pub use date_picker::{
     DatePicker, DatePickerEvent, DateShortcut, first_weekday, format_date, local_today, month_grid,
@@ -61,6 +64,7 @@ pub use surface::{
 pub use tier_chip::TierChip;
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
 pub use tier_transfer::{TierTransfer, tier_transfer_items, tier_transfer_menu};
+pub(crate) use toggle::label_width;
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,

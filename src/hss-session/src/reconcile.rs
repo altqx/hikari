@@ -13,6 +13,11 @@ pub(crate) fn same_line(a: &Line, b: &Line) -> bool {
     a.start.value == b.start.value && a.end.value == b.end.value && same_beyond_times(a, b)
 }
 
+/// As [`same_line`], for a Line another part of the file makes: whether it is filtered out isn't stored.
+pub(crate) fn same_locked_line(a: &Line, b: &Line) -> bool {
+    a.start.value == b.start.value && a.end.value == b.end.value && same_fields(a, b)
+}
+
 /// Whether `read` is `line` as a changed block stores it, with times in whole milliseconds.
 pub(crate) fn kept_line(line: &Line, read: &Line) -> bool {
     let same_time = |a: DocumentTime, b: DocumentTime| format_hss_time(a) == format_hss_time(b);
@@ -21,14 +26,24 @@ pub(crate) fn kept_line(line: &Line, read: &Line) -> bool {
         && same_beyond_times(line, read)
 }
 
-/// Leaves the groups out: they are compared by id. A closed group hides its Lines, which `.hss` doesn't store.
+/// A filtered Line stays one while its block is opened to look at it.
+fn is_filtered(line: &Line) -> bool {
+    line.visibility != LineVisibility::Visible
+}
+
+/// A closed group hides its Lines, which `.hss` doesn't store.
 fn same_beyond_times(a: &Line, b: &Line) -> bool {
+    (is_filtered(a) == is_filtered(b) || a.is_in_closed_group() || b.is_in_closed_group())
+        && same_fields(a, b)
+}
+
+/// Leaves the groups out: they are compared by id.
+fn same_fields(a: &Line, b: &Line) -> bool {
     a.comment == b.comment
         && a.layer.value == b.layer.value
         && a.style == b.style
         && a.actor == b.actor
         && a.bookmark == b.bookmark
-        && (a.visibility == b.visibility || a.is_in_closed_group() || b.is_in_closed_group())
         && a.margin_left.value == b.margin_left.value
         && a.margin_right.value == b.margin_right.value
         && a.margin_vertical.value == b.margin_vertical.value
@@ -199,7 +214,7 @@ pub(crate) fn apply_line(
     block.end = line.end.value;
     block.bookmark = line.bookmark;
     if !line.is_in_closed_group() {
-        block.hidden = line.visibility == LineVisibility::Hidden;
+        block.hidden = is_filtered(line);
     }
     block.margin_left = line.margin_left.value;
     block.margin_right = line.margin_right.value;

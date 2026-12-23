@@ -2054,6 +2054,9 @@ impl Render for AssTextInput {
         let mut key_context = gpui::KeyContext::default();
         key_context.add(ASS_TEXT_INPUT_CONTEXT);
         key_context.add(hikari_shell::TEXT_INPUT_KEY_CONTEXT);
+        if self.marked_range.is_some() {
+            key_context.add(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT);
+        }
         let single_row = self.kind.single_row();
         let container = div()
             .id(("ass-text-input", cx.entity_id()))

@@ -100,6 +100,14 @@ pub trait LocaleDirectionExt: Styled + Sized {
         }
     }
 
+    /// Places an absolute element `inset` from the side a line ends.
+    fn end_for(self, dir: LayoutDirection, inset: Pixels) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.right(inset),
+            LayoutDirection::Rtl => self.left(inset),
+        }
+    }
+
     fn justify_start_for(self, dir: LayoutDirection) -> Self {
         match dir {
             LayoutDirection::Ltr => self.justify_start(),
@@ -111,14 +119,6 @@ pub trait LocaleDirectionExt: Styled + Sized {
         match dir {
             LayoutDirection::Ltr => self.justify_end(),
             LayoutDirection::Rtl => self.justify_start(),
-        }
-    }
-
-    /// Places an absolute element `inset` from the side a line ends.
-    fn end_for(self, dir: LayoutDirection, inset: Pixels) -> Self {
-        match dir {
-            LayoutDirection::Ltr => self.right(inset),
-            LayoutDirection::Rtl => self.left(inset),
         }
     }
 }
