@@ -6,13 +6,12 @@ use std::time::Duration;
 use gpui::{App, Context, Entity};
 use hikari_automation::{
     AutomationManager, MacroApplyFailure, RunLineLevel, RunOutcome, ScriptHostState,
-    apply_macro_result, dependency_validations, karaoke_report_details, karaoke_report_summary,
-    macro_snapshot_of, read_karaoke_report, script_file_name, set_staged_script_resolution,
-    snapshot_for_macro,
+    apply_macro_result, dependency_validations, macro_snapshot_of, read_karaoke_report,
+    script_file_name, set_staged_script_resolution, snapshot_for_macro,
 };
 use hikari_document::CommandRefusal;
 use hikari_lua_protocol::MacroResult;
-use hikari_shell::{CommandCaller, DocumentSessionEntity, WorkspaceHandle};
+use hikari_shell::{CommandCaller, DocumentSessionEntity, I18nHandle, WorkspaceHandle};
 
 use super::requested::{FinishedRun, MacroOutcome, add_to_log};
 use super::services::{show_status, status_shown};
@@ -20,6 +19,7 @@ use super::{
     ActiveRun, AutomationRuntime, AutomationRuntimeEvent, MacroNotice, RunOrigin,
     active_project_root, active_session, limit_megabytes, megabytes, tr, tr_args,
 };
+use crate::karaoke_report;
 use crate::progress::MacroFinishKind;
 
 const REPORT_SHOWN_FOR: Duration = Duration::from_secs(10);
@@ -296,7 +296,7 @@ impl AutomationRuntime {
             }
             add_to_log(&mut log, &message);
         }
-        cx.emit(AutomationRuntimeEvent::RunFinished(Rc::new(FinishedRun {
+        let finished = Rc::new(FinishedRun {
             run: id,
             outcome: MacroOutcome::of(kind),
             message,
@@ -305,7 +305,10 @@ impl AutomationRuntime {
             macro_name: run.macro_name,
             document: run.document,
             dialogs,
-        })));
+        });
+        let valid = kind != MacroFinishKind::ValidationRefused;
+        self.approved_script_ran(&finished, valid, cx);
+        cx.emit(AutomationRuntimeEvent::RunFinished(finished));
     }
 
     fn apply(
@@ -329,9 +332,13 @@ impl AutomationRuntime {
         let Some(report) = read_karaoke_report(&result.report) else {
             return (MacroFinishKind::Applied, String::new());
         };
-        self.show_for_a_while(&karaoke_report_summary(&report), cx);
-        self.progress
-            .note(&karaoke_report_details(&report), RunLineLevel::HostInfo);
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            let runtime = i18n.read(cx).runtime();
+            let summary = karaoke_report::summary(runtime, &report);
+            let details = karaoke_report::details(runtime, &report);
+            self.show_for_a_while(&summary, cx);
+            self.progress.note(&details, RunLineLevel::HostInfo);
+        }
         let kind = match usize::try_from(report.problems) {
             Ok(problems) if problems > 0 => MacroFinishKind::AppliedWithProblems(problems),
             _ => MacroFinishKind::Applied,

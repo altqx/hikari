@@ -48,7 +48,7 @@ pub(super) fn register(cx: &mut App) {
     register_submenu_provider(cx, "view-layout", layout_rows);
 }
 
-fn panel_rows(panel: &'static str, cx: &mut App) -> Vec<MenuItem> {
+pub(super) fn panel_rows(panel: &str, cx: &mut App) -> Vec<MenuItem> {
     if !registered(panel, cx) {
         return Vec::new();
     }

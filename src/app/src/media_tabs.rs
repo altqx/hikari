@@ -10,9 +10,7 @@ use hikari_shell::{
 };
 use hikari_video::sources::{dummy_video_audio_frames, is_dummy_video, parse_dummy_video};
 
-use crate::audio_wiring::{
-    AppAudioHandle, cancel_audio_open, close_audio, open_audio_file_in_background,
-};
+use crate::audio_wiring::{AppAudioHandle, close_audio, open_audio_file_in_background};
 use crate::media_association::show_saved_view;
 use crate::media_commands::{
     read_tab_timecodes, show_tab_frame_times, show_tab_keyframes, warn_short_timecodes,
@@ -168,9 +166,7 @@ fn show_media_of(document: DocumentId, from_home: bool, cx: &mut App) {
     } else {
         media.audio.clone()
     };
-    if !wanted.is_empty() && loaded_audio(cx) == wanted {
-        cancel_audio_open(cx);
-    } else {
+    if wanted.is_empty() || loaded_audio(cx) != wanted {
         close_audio(cx);
         if !media.audio.is_empty() {
             open_audio_file_in_background(PathBuf::from(&media.audio), cx);

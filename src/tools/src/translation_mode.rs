@@ -246,6 +246,15 @@ pub fn paste_translation(
     }
     let revision = session.revision();
     let change_version = session.next_change_version();
+    let appended: Vec<SharedLine> = appended
+        .into_iter()
+        .map(|line| {
+            SharedLine::new(Line {
+                change_version,
+                ..line
+            })
+        })
+        .collect();
     session.run_on_unlocked(Command {
         name: b"Pasting translation".to_vec(),
         expected_revision: revision,
@@ -264,11 +273,8 @@ pub fn paste_translation(
                     return false;
                 }
             }
-            for mut line in appended {
-                line.change_version = change_version;
-                if d.append_line(&SharedLine::new(line)).is_none() {
-                    return false;
-                }
+            if !appended.is_empty() && d.append_lines(&appended).is_none() {
+                return false;
             }
             turn_on_translation_mode(d) && d.set_script_info(b"TLMode Showtl", b"Yes".to_vec())
         },

@@ -1,11 +1,14 @@
+use std::collections::BTreeSet;
+
 use hikari_ass::load_ass;
 use hikari_document::{
-    DEFAULT_ASS_SCRIPT, DocumentId, DocumentSession, Selection, SubtitleDocument,
+    DEFAULT_ASS_SCRIPT, DocumentId, DocumentSession, LineId, Selection, SubtitleDocument,
 };
 use serde_json::{Value, json};
 
+use crate::document_ops::{op_documents_get, op_info_list, op_lines_list, op_styles_list};
 use crate::host::{ApiHost, DocumentHost, FormatInfo, WorkspaceDocument};
-use crate::registry::{Api, Caller, Registry};
+use crate::registry::{Api, ApiResult, Caller, Registry};
 use crate::schema::validate;
 use crate::write_ops::op_document_apply;
 
@@ -129,25 +132,24 @@ fn empty_script() -> &'static [u8] {
     &DEFAULT_ASS_SCRIPT[..line]
 }
 
-const IMPORT: DocumentId = DocumentId(1);
+/// One document on its own, outside the workspace.
+struct LoneDocument(DocumentSession, WorkspaceDocument);
 
-struct ImportDocument(DocumentSession);
-
-impl DocumentHost for ImportDocument {
+impl DocumentHost for LoneDocument {
     fn documents(&self) -> Vec<WorkspaceDocument> {
-        Vec::new()
+        vec![self.1.clone()]
     }
 
     fn editing_target(&self) -> Option<DocumentId> {
-        Some(IMPORT)
+        Some(self.1.id)
     }
 
     fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-        (document == IMPORT).then_some(&self.0)
+        (document == self.1.id).then_some(&self.0)
     }
 
     fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
-        (document == IMPORT).then_some(&mut self.0)
+        (document == self.1.id).then_some(&mut self.0)
     }
 
     fn select(&mut self, _document: DocumentId, _selection: Selection) -> bool {
@@ -175,7 +177,13 @@ pub fn document_from_import(imported: &Value) -> Result<SubtitleDocument, String
     }
 
     let empty = SubtitleDocument::new(load_ass(empty_script()).document);
-    let mut document = ImportDocument(DocumentSession::new(empty, false));
+    let imported = WorkspaceDocument {
+        id: DocumentId(1),
+        title: String::new(),
+        path: None,
+        plugin_format: None,
+    };
+    let mut document = LoneDocument(DocumentSession::new(empty, false), imported);
     if !edits.is_empty() {
         let params = json!({
             "revision": document.0.revision(),
@@ -190,6 +198,47 @@ pub fn document_from_import(imported: &Value) -> Result<SubtitleDocument, String
             .map_err(|error| error.message)?;
     }
     Ok(document.0.document().clone())
+}
+
+/// A copy of an open document, for a plugin that writes it to a file.
+pub struct DocumentCopy {
+    pub document: SubtitleDocument,
+    pub revision: u64,
+    pub listed: WorkspaceDocument,
+}
+
+impl DocumentCopy {
+    /// The copy as JSON for a plugin's exporter, with all Lines or only `lines`. This takes a while
+    /// for a long document and needs nothing from the app, so it belongs on a background thread.
+    pub fn for_exporter(self, lines: Option<&BTreeSet<LineId>>) -> Result<Value, String> {
+        let id = self.listed.id;
+        let mut document = LoneDocument(DocumentSession::new(self.document, false), self.listed);
+        let host = ApiHost {
+            documents: Some(&mut document),
+            ..ApiHost::default()
+        };
+        let caller = Caller {
+            all_documents: true,
+            ..Caller::default()
+        };
+        let all = json!({ "document": id.0, "limit": usize::MAX });
+        let read = |result: ApiResult| result.map_err(|error| error.message);
+        let mut summary = read(op_documents_get(&host, &caller, &all))?;
+        let mut styles = read(op_styles_list(&host, &caller, &all))?;
+        let mut info = read(op_info_list(&host, &caller, &all))?;
+        let mut page = read(op_lines_list(&host, &caller, &all))?;
+        if let (Some(lines), Some(rows)) = (lines, page["lines"].as_array_mut()) {
+            let id = |row: &Value| row["id"].as_u64().map(LineId);
+            rows.retain(|row| id(row).is_some_and(|id| lines.contains(&id)));
+        }
+        let mut copy = json!({ "document": id.0, "revision": self.revision });
+        copy["title"] = summary["title"].take();
+        copy["format"] = summary["format"].take();
+        copy["lines"] = page["lines"].take();
+        copy["styles"] = styles["styles"].take();
+        copy["info"] = info["info"].take();
+        Ok(copy)
+    }
 }
 
 #[cfg(test)]
@@ -228,6 +277,36 @@ mod tests {
         let empty = document_from_import(&json!({})).unwrap();
         assert_eq!(empty.lines().count(), 0);
         assert!(ass_of(&empty).contains("Style: Default,"));
+    }
+
+    #[test]
+    fn an_exporter_gets_every_line_or_only_the_chosen_ones() {
+        let line = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Text\n";
+        let script = format!(
+            "[Script Info]\nTitle: Show\n\n[Events]\n{}",
+            line.repeat(1200)
+        );
+        let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+        let last = document.lines().last().unwrap().id;
+        let copy = || DocumentCopy {
+            document: document.clone(),
+            revision: 7,
+            listed: WorkspaceDocument {
+                id: DocumentId(3),
+                title: "show.stl".to_owned(),
+                path: None,
+                plugin_format: Some("plugin:org.example.stl/stl".to_owned()),
+            },
+        };
+        let all = copy().for_exporter(None).unwrap();
+        assert_eq!(all["lines"].as_array().unwrap().len(), 1200);
+        assert_eq!(all["info"], json!([{ "key": "Title", "value": "Show" }]));
+        let about = ["document", "revision", "title", "format"].map(|key| all[key].clone());
+        let expected = json!([3, 7, "show.stl", "plugin:org.example.stl/stl"]);
+        assert_eq!(Value::from(about.to_vec()), expected);
+
+        let chosen = copy().for_exporter(Some(&BTreeSet::from([last]))).unwrap();
+        assert_eq!(chosen["lines"], json!([all["lines"][1199]]));
     }
 
     #[test]

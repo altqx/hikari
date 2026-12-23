@@ -1,1 +1,2 @@
 {"run": "snap-keyframes", "args": {"keyframes_ms": [1000, 3000], "threshold_ms": 150}, "expect": {"snapped": 1}}
+{"call": "lines.get", "params": {"ids": [1]}, "expect": {"lines": [{"start": 1000, "end": 3000}]}}

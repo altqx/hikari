@@ -1,30 +1,37 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, EventEmitter, Global,
-    Subscription, Task,
+    Subscription, Task, WeakEntity, Window,
 };
-use hikari_document::{DocumentId, DocumentSession, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession, SessionSerial, SubtitleDocument};
 use hikari_i18n::I18n;
 use hikari_node_effects::sync_plugin_nodes_from_provider;
 use hikari_seams::{BlockedNodePlugin, NodePluginProvider, Point2D};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal,
-    MediaSessionChanged, MediaSessionHandle, PointPickCallback, PreviewSource, ProjectsHandle,
-    ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel, VideoChange,
-    VideoOverlayRegistry, WorkspaceHandle, document_project, hide_from_video, lua_trust,
-    lua_trust_given, show_on_video,
+    CommandAvailability, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
+    DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal, MediaSessionChanged,
+    MediaSessionEntity, MediaSessionHandle, PluginContent, PointPickCallback, PreviewSource,
+    ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
+    VideoChange, VideoOverlayRegistry, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
+    command_window, document_project, hide_from_video, lua_trust, lua_trust_given,
+    media_session_in, plugin_content, register_panel_commands, shell_window_of, show_on_video,
 };
+use hikari_subtitle::LineId;
 
-use crate::controller::{Confirmation, NodeEffectsController};
+use crate::controller::{Confirmation, NodeEffectsController, PluginContentGraph};
+use crate::graph_view::NodeGraphView;
+use crate::panels::register_graph_menu;
 use crate::text::{tr, tr_args, tr_count};
 
 pub const COMMAND_NODE_EFFECTS: &str = "GLOBAL_NODE_EFFECTS";
 
+const PREVIEW_DELAY: Duration = Duration::from_millis(150);
 const COMMIT_DELAY: Duration = Duration::from_millis(800);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -45,18 +52,22 @@ pub enum NodeEffectsEvent {
     FocusGraph,
 }
 
-/// One per window: the Node effects controller, the document it edits and whether the mode is on.
+/// One per shell window: the Node effects controller, the document it edits and whether the mode
+/// is on. Its window's views keep it alive.
 pub struct NodeEffects {
+    window: Option<WindowId>,
     controller: NodeEffectsController,
     session: Option<Entity<DocumentSessionEntity>>,
     document: Option<DocumentId>,
     mode_on: bool,
-    graph_panels: usize,
+    graph_panel_shown: bool,
+    minimap_shown: bool,
     commit_task: Option<Task<()>>,
     timed_edits: u64,
+    preview_task: Option<Task<()>>,
+    timed_previews: u64,
     poll_task: Option<Task<()>>,
-    preview_shown_in: Option<WindowId>,
-    comparison_shown: bool,
+    shown_on_video: Option<OnVideo>,
     attached: Attached,
     followed_media: Option<(EntityId, Subscription)>,
     _subscriptions: Vec<Subscription>,
@@ -74,6 +85,12 @@ struct VideoPick {
     _escape: Subscription,
 }
 
+#[derive(PartialEq)]
+struct OnVideo {
+    document: SessionSerial,
+    preview: (u64, Option<LineId>, bool),
+}
+
 #[derive(Default)]
 struct Attached {
     workspace: bool,
@@ -83,61 +100,117 @@ struct Attached {
 
 impl EventEmitter<NodeEffectsEvent> for NodeEffects {}
 
-/// Global handle to the window's [`NodeEffects`].
-#[derive(Clone)]
-pub struct NodeEffectsHandle(pub Entity<NodeEffects>);
+type OpenUrl = Arc<dyn Fn(&str) -> bool>;
 
-impl Global for NodeEffectsHandle {}
+#[derive(Default)]
+struct NodeEffectsWindows {
+    open: HashMap<WindowId, WeakEntity<NodeEffects>>,
+    library_folder: Option<PathBuf>,
+    open_url: Option<OpenUrl>,
+}
+
+impl Global for NodeEffectsWindows {}
+
+/// Sets the user's graph library and how links open, for the windows opened after this.
+pub fn set_up_node_effects(
+    library_folder: Option<PathBuf>,
+    open_url: impl Fn(&str) -> bool + 'static,
+    cx: &mut App,
+) {
+    let windows = cx.default_global::<NodeEffectsWindows>();
+    windows.library_folder = library_folder;
+    windows.open_url = Some(Arc::new(open_url));
+    register_graph_menu(cx);
+    register_panel_commands::<NodeGraphView>(cx);
+}
 
 impl NodeEffects {
-    /// The shared Node effects state, created on first use; it binds to the workspace, media,
-    /// i18n and service globals whenever they are installed.
-    pub fn global(cx: &mut App) -> Entity<Self> {
-        if let Some(handle) = cx.try_global::<NodeEffectsHandle>() {
-            return handle.0.clone();
+    /// The Node effects of the shell window that `window` belongs to, created on first use. A
+    /// window that belongs to none gets one that never has a document.
+    pub fn of(window: &Window, cx: &mut App) -> Entity<Self> {
+        Self::of_id(window.window_handle().window_id(), cx)
+    }
+
+    pub(crate) fn of_id(window: gpui::WindowId, cx: &mut App) -> Entity<Self> {
+        let shell = shell_window_of(window, cx);
+        if let Some(effects) = shell.and_then(|shell| Self::in_window(shell, cx)) {
+            return effects;
         }
-        let entity = cx.new(Self::new);
-        cx.set_global(NodeEffectsHandle(entity.clone()));
-        entity
+        let effects = cx.new(|cx| Self::new(shell, cx));
+        if let Some(shell) = shell {
+            let open = &mut cx.default_global::<NodeEffectsWindows>().open;
+            open.retain(|_, effects| effects.upgrade().is_some());
+            open.insert(shell, effects.downgrade());
+        }
+        effects
     }
 
-    pub fn try_global(cx: &App) -> Option<Entity<Self>> {
-        cx.try_global::<NodeEffectsHandle>().map(|h| h.0.clone())
+    /// Like [`Self::of`], without creating one.
+    pub fn try_of(window: &Window, cx: &App) -> Option<Entity<Self>> {
+        Self::try_of_id(window.window_handle().window_id(), cx)
     }
 
-    fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn try_of_id(window: gpui::WindowId, cx: &App) -> Option<Entity<Self>> {
+        Self::in_window(shell_window_of(window, cx)?, cx)
+    }
+
+    /// The Node effects of the active shell window.
+    pub fn active(cx: &App) -> Option<Entity<Self>> {
+        Self::in_window(active_shell_window(cx), cx)
+    }
+
+    pub(crate) fn in_window(shell: WindowId, cx: &App) -> Option<Entity<Self>> {
+        let windows = cx.try_global::<NodeEffectsWindows>()?;
+        windows.open.get(&shell)?.upgrade()
+    }
+
+    fn new(window: Option<WindowId>, cx: &mut Context<Self>) -> Self {
         let mut controller = NodeEffectsController::new();
         controller.set_editable(true);
         controller.set_i18n(current_i18n(cx));
         controller.set_trust(lua_trust(cx));
         let started = Instant::now();
         controller.set_compare_clock(Box::new(move || started.elapsed().as_millis() as i64));
+        let shared = cx.default_global::<NodeEffectsWindows>();
+        if let Some(folder) = shared.library_folder.clone() {
+            controller.set_library_folder(folder);
+        }
+        if let Some(open_url) = shared.open_url.clone() {
+            controller.set_url_opener(Box::new(move |url| open_url(url)));
+        }
         let subscriptions = vec![
             cx.observe_global::<WorkspaceHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<I18nHandle>(|this, cx| this.attach_globals(cx)),
-            cx.observe_global::<MediaSessionHandle>(Self::follow_active_media),
+            cx.observe_global::<MediaSessionHandle>(Self::follow_media),
             cx.observe_global::<ProjectsHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<ServiceRegistryGlobal>(|this, cx| this.attach_services(cx)),
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.with_document(cx, NodeEffectsController::trust_changed);
             }),
+            cx.observe_global::<PluginContent>(Self::follow_plugin_graphs),
             cx.observe_self(|this, cx| {
                 this.drop_stale_pick(cx);
-                this.follow_comparison(cx);
+                this.push_video_preview(cx);
             }),
-            cx.on_release(|this, cx| this.end_pick(cx)),
+            cx.on_release(|this, cx| {
+                this.leave_video(cx);
+                this.end_pick(cx);
+            }),
         ];
         let mut this = Self {
+            window,
             controller,
             session: None,
             document: None,
             mode_on: false,
-            graph_panels: 0,
+            graph_panel_shown: false,
+            minimap_shown: false,
             commit_task: None,
             timed_edits: 0,
+            preview_task: None,
+            timed_previews: 0,
             poll_task: None,
-            preview_shown_in: None,
-            comparison_shown: false,
+            shown_on_video: None,
             attached: Attached::default(),
             followed_media: None,
             _subscriptions: subscriptions,
@@ -148,7 +221,20 @@ impl NodeEffects {
         };
         this.attach_services(cx);
         this.attach_globals(cx);
+        this.follow_plugin_graphs(cx);
         this
+    }
+
+    fn follow_plugin_graphs(&mut self, cx: &mut Context<Self>) {
+        let graphs = plugin_content(cx).node_graphs.into_iter();
+        let graphs = graphs.map(|graph| PluginContentGraph {
+            plugin: graph.plugin,
+            plugin_name: graph.plugin_name,
+            title: graph.title,
+            file: graph.file,
+        });
+        self.controller.set_plugin_graphs(graphs.collect());
+        cx.notify();
     }
 
     fn attach_services(&mut self, cx: &mut Context<Self>) {
@@ -165,8 +251,13 @@ impl NodeEffects {
         self.media_changed(cx);
     }
 
+    /// The video of this one's window.
+    pub(crate) fn media(&self, cx: &App) -> Option<Entity<MediaSessionEntity>> {
+        media_session_in(self.window?, cx)
+    }
+
     fn media_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+        let Some(media) = self.media(cx) else {
             return;
         };
         let timeline = media.read(cx).timeline();
@@ -179,12 +270,7 @@ impl NodeEffects {
             Some((Arc::clone(services.0.audio_peaks()), identity))
         });
         self.controller.set_video_fps(fps);
-        if self.controller.set_audio_port(audio)
-            && self.controller.shown()
-            && let Some(session) = &self.session
-        {
-            self.controller.run_preview_sync(session.read(cx).session());
-        }
+        self.controller.set_audio_port(audio);
         self.after_change(cx);
     }
 
@@ -211,7 +297,7 @@ impl NodeEffects {
                 }));
             self.attached.i18n = true;
         }
-        self.follow_active_media(cx);
+        self.follow_media(cx);
         if !self.attached.projects
             && let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone())
         {
@@ -220,26 +306,29 @@ impl NodeEffects {
             self.attached.projects = true;
         }
         if !self.attached.workspace
+            && let Some(window) = self.window
             && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
         {
             self._subscriptions.push(cx.subscribe(
                 &workspace,
-                |this, _, event: &ActiveDocumentChanged, cx| {
-                    this.document = event.current;
-                    this.project_changed(cx);
-                    this.bind_session(event.session.clone(), cx);
+                move |this, _, event: &WindowDocumentChanged, cx| {
+                    if event.window == window {
+                        this.document = event.current;
+                        this.project_changed(cx);
+                        this.bind_session(event.session.clone(), cx);
+                    }
                 },
             ));
             self.attached.workspace = true;
-            self.document = workspace.read(cx).active_document();
+            self.document = workspace.read(cx).active_in(window);
             self.project_changed(cx);
-            let session = workspace.read(cx).active_session_entity();
+            let session = workspace.read(cx).active_session_in(window);
             self.bind_session(session, cx);
         }
     }
 
-    fn follow_active_media(&mut self, cx: &mut Context<Self>) {
-        let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+    fn follow_media(&mut self, cx: &mut Context<Self>) {
+        let Some(media) = self.media(cx) else {
             return;
         };
         let followed = self.followed_media.as_ref().map(|(id, _)| *id);
@@ -286,6 +375,15 @@ impl NodeEffects {
         self.mode_on
     }
 
+    pub fn minimap_shown(&self) -> bool {
+        self.minimap_shown
+    }
+
+    pub fn toggle_minimap(&mut self, cx: &mut Context<Self>) {
+        self.minimap_shown = !self.minimap_shown;
+        self.request(NodeEffectsEvent::Changed, cx);
+    }
+
     /// Whether Node effects mode can be entered now: a file is open.
     pub fn can_enter(&self) -> bool {
         self.mode_on || self.session.is_some()
@@ -306,19 +404,28 @@ impl NodeEffects {
         cx.notify();
     }
 
+    /// Makes the document's selected lines the sources of its typesetting graph, or of the next one
+    /// added; false when no line is selected.
+    pub fn target_selected_lines(&mut self, cx: &mut Context<Self>) -> bool {
+        self.edit(cx, |c, session| {
+            let lines = session.selection().selected.clone();
+            let any = !lines.is_empty();
+            if any {
+                c.set_target_lines(lines, session);
+            }
+            any
+        })
+        .unwrap_or(false)
+    }
+
     pub fn toggle_mode(&mut self, cx: &mut Context<Self>) {
         let on = !self.mode_on;
         self.set_mode(on, cx);
     }
 
-    /// Called by a Graph panel while it is open, so the preview runs outside Node effects mode too.
-    pub fn graph_panel_opened(&mut self, cx: &mut Context<Self>) {
-        self.graph_panels += 1;
-        self.sync_shown(cx);
-    }
-
-    pub fn graph_panel_closed(&mut self, cx: &mut Context<Self>) {
-        self.graph_panels = self.graph_panels.saturating_sub(1);
+    /// The preview also runs outside Node effects mode while the Graph panel is on screen.
+    pub(crate) fn set_graph_panel_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.graph_panel_shown = shown;
         self.sync_shown(cx);
     }
 
@@ -327,7 +434,7 @@ impl NodeEffects {
     }
 
     fn sync_shown(&mut self, cx: &mut Context<Self>) {
-        let shown = self.mode_on || self.graph_panels > 0;
+        let shown = self.mode_on || self.graph_panel_shown;
         if shown == self.controller.shown() {
             return;
         }
@@ -396,18 +503,28 @@ impl NodeEffects {
         }
     }
 
-    /// Takes over `provider`'s nodes. Returns the plugins whose nodes can't run.
+    /// Takes over `provider`'s nodes in every window. Returns the plugins whose nodes can't run.
     pub fn plugin_nodes_changed(
-        &mut self,
         provider: &dyn NodePluginProvider,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) -> Vec<BlockedNodePlugin> {
         let blocked = sync_plugin_nodes_from_provider(provider);
-        if let Some(session) = &self.session {
-            self.controller
-                .catalogue_changed(session.read(cx).session());
+        let windows = cx.default_global::<NodeEffectsWindows>();
+        let open: Vec<_> = windows
+            .open
+            .values()
+            .filter_map(WeakEntity::upgrade)
+            .collect();
+        for effects in open {
+            effects.update(cx, |effects, cx| {
+                if let Some(session) = &effects.session {
+                    effects
+                        .controller
+                        .catalogue_changed(session.read(cx).session());
+                }
+                effects.after_change(cx);
+            });
         }
-        self.after_change(cx);
         blocked
     }
 
@@ -553,6 +670,20 @@ impl NodeEffects {
         } else {
             self.commit_task = None;
         }
+        match self.controller.preview_wait() {
+            Some(wait) if self.preview_task.is_none() || wait != self.timed_previews => {
+                self.timed_previews = wait;
+                self.preview_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(PREVIEW_DELAY).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.preview_task = None;
+                        this.start_preview(cx);
+                    });
+                }));
+            }
+            Some(_) => {}
+            None => self.preview_task = None,
+        }
         if self.controller.applying().is_some() && self.poll_task.is_none() {
             self.poll_task = Some(cx.spawn(async move |this, cx| {
                 loop {
@@ -568,6 +699,26 @@ impl NodeEffects {
         self.post_confirmation(cx);
         cx.emit(NodeEffectsEvent::Changed);
         cx.notify();
+    }
+
+    fn start_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        if let Some(job) = self.controller.start_preview(session.read(cx).session()) {
+            let run = cx.background_spawn(async move { job.run() });
+            cx.spawn(async move |this, cx| {
+                let result = run.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.controller.finish_preview(result) {
+                        this.start_preview(cx);
+                    }
+                    this.after_change(cx);
+                });
+            })
+            .detach();
+        }
+        self.after_change(cx);
     }
 
     fn post_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -637,37 +788,27 @@ impl NodeEffects {
             self.poll_task = None;
         }
         if finished || busy {
-            self.push_video_preview(cx);
-            cx.emit(NodeEffectsEvent::Changed);
-            cx.notify();
+            self.after_change(cx);
         }
         busy
     }
 
-    fn follow_comparison(&mut self, cx: &mut Context<Self>) {
-        let comparing = self.controller.comparing_source();
-        if self.comparison_shown != comparing {
-            self.comparison_shown = comparing;
-            self.push_video_preview(cx);
-        }
-    }
-
     fn push_video_preview(&mut self, cx: &mut Context<Self>) {
-        let session = self
-            .session
-            .clone()
-            .filter(|_| self.controller.video_preview());
-        let window = session.as_ref().and_then(|session| {
-            let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-            workspace.window_of(workspace.document_of(session)?)
+        let session = self.session.clone();
+        let shown = session.as_ref().and_then(|session| {
+            Some(OnVideo {
+                document: session.read(cx).session().serial(),
+                preview: self.controller.video_state()?,
+            })
         });
-        let shown_in = std::mem::replace(&mut self.preview_shown_in, window);
-        if let Some(left) = shown_in.filter(|_| shown_in != window) {
-            hide_from_video(PreviewSource::NodeEffects(left), cx);
+        if shown == self.shown_on_video {
+            return;
         }
-        let (Some(session), Some(window)) = (session, window) else {
+        let (Some(window), Some(session), true) = (self.window, session, shown.is_some()) else {
+            self.leave_video(cx);
             return;
         };
+        self.shown_on_video = shown;
         let effects = cx.weak_entity();
         let change: VideoChange = Rc::new(move |document, cx| {
             effects
@@ -676,6 +817,14 @@ impl NodeEffects {
                 .unwrap_or_else(|| document.clone())
         });
         show_on_video(PreviewSource::NodeEffects(window), &session, change, cx);
+    }
+
+    fn leave_video(&mut self, cx: &mut App) {
+        if self.shown_on_video.take().is_some()
+            && let Some(window) = self.window
+        {
+            hide_from_video(PreviewSource::NodeEffects(window), cx);
+        }
     }
 }
 
@@ -695,58 +844,65 @@ pub fn register_node_effects_command(cx: &mut App) {
         return;
     }
     cx.update_global::<CommandRegistry, _>(|registry, _| {
-        registry.register_handler(COMMAND_NODE_EFFECTS, |_, _, cx| {
-            let effects = NodeEffects::global(cx);
-            effects.update(cx, |this, cx| this.toggle_mode(cx));
+        registry.register_handler(COMMAND_NODE_EFFECTS, |_, window, cx| {
+            let shell = command_window(window.as_deref(), cx);
+            if let Some(effects) = shell.and_then(|shell| NodeEffects::in_window(shell, cx)) {
+                effects.update(cx, |this, cx| this.toggle_mode(cx));
+            }
             Ok(serde_json::Value::Null)
         });
         registry.set_availability(COMMAND_NODE_EFFECTS, |cx| {
-            match NodeEffects::try_global(cx) {
-                Some(effects) if effects.read(cx).can_enter() => CommandAvailability::Enabled,
-                Some(_) => CommandAvailability::Disabled(None),
-                None if cx
-                    .try_global::<WorkspaceHandle>()
-                    .is_some_and(|w| w.0.read(cx).active_session_entity().is_some()) =>
-                {
-                    CommandAvailability::Enabled
-                }
-                None => CommandAvailability::Disabled(None),
+            if NodeEffects::active(cx).is_some_and(|e| e.read(cx).can_enter()) {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(None)
             }
         });
         registry.set_checked(COMMAND_NODE_EFFECTS, |cx| {
-            NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).mode_on())
+            NodeEffects::active(cx).is_some_and(|e| e.read(cx).mode_on())
         });
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
 
-    use gpui::TestAppContext;
+    use gpui::{Empty, TestAppContext, WindowHandle};
     use hikari_ass::{SaveOptions, encode_ass, load_ass};
-    use hikari_node_effects::{GraphEnd, GraphNode, GraphWire, document_graphs, edit_graph};
+    use hikari_document::Selection;
+    use hikari_node_effects::{
+        GraphEnd, GraphNode, GraphWire, NodeGraph, document_graphs, edit_graph,
+    };
     use hikari_seams::{
         LuaNodeExecutor, NodeCall, NodeFailure, NodePluginBlock, NodePluginDescriptor,
         NodePluginListing, NodeRows, NodeValue, NoopTextMeasurePort,
     };
-    use hikari_shell::{MediaSessionEntity, WorkspaceEntity, commit_pending_edits};
+    use hikari_shell::{
+        WorkspaceEntity, commit_pending_edits, document_on_video, register_shell_window,
+    };
     use serde_json::json;
 
     use super::*;
 
     #[derive(Default)]
-    struct CountedLua(AtomicUsize);
+    struct RecordedLua(Mutex<Vec<String>>);
 
-    impl CountedLua {
+    impl RecordedLua {
         fn runs(&self) -> usize {
-            self.0.load(Ordering::Relaxed)
+            self.0.lock().expect("lock").len()
+        }
+
+        fn codes_after(&self, runs: usize) -> BTreeSet<String> {
+            let codes = self.0.lock().expect("lock");
+            codes[runs..].iter().cloned().collect()
         }
     }
 
-    impl LuaNodeExecutor for CountedLua {
+    impl LuaNodeExecutor for RecordedLua {
         fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            self.0.lock().expect("lock").push(call.code.clone());
             Ok(call
                 .rows
                 .iter()
@@ -755,70 +911,266 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn lua_that_another_caller_puts_in_a_trusted_graph_asks_again(cx: &mut TestAppContext) {
-        let song = load_ass(
-            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
-        );
-        let session = cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
-        let lua = Arc::new(CountedLua::default());
-        let effects = cx.new(NodeEffects::new);
-        effects.update(cx, |e, cx| {
-            let port = Arc::clone(&lua);
-            let c = e.controller_mut(cx);
-            c.set_measure(Some(Arc::new(NoopTextMeasurePort)));
-            c.set_lua_factory(Some(Box::new(move || port.clone())));
-            e.bind_session(Some(session.clone()), cx);
-            e.set_mode(true, cx);
-            assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
-        });
-        let entry = session.read_with(cx, |s, _| document_graphs(s.document()).remove(0));
-        let mut graph = entry.graph.expect("readable");
-        graph.nodes.push(GraphNode::new("lua", "lua.code"));
-        let end = |node: &str, port: &str| GraphEnd {
-            node: node.to_owned(),
-            port: port.to_owned(),
-        };
-        graph.wires.push(GraphWire {
-            from: end("lua", "n"),
-            to: end("emit", "layer"),
-            via: Vec::new(),
-        });
-        let mut put_code = |code: &str, cx: &mut TestAppContext| {
-            graph.nodes.last_mut().expect("added").fields =
-                json!({ "code": code, "outputs": [{ "name": "n", "type": "Number" }] });
-            session.update(cx, |s, cx| {
-                s.update_session(cx, |s| edit_graph(s, entry.line, &graph).expect("edits"));
+    struct LuaDocument {
+        session: Entity<DocumentSessionEntity>,
+        effects: Entity<NodeEffects>,
+        lua: Arc<RecordedLua>,
+        line: LineId,
+        graph: NodeGraph,
+    }
+
+    impl LuaDocument {
+        fn open(cx: &mut TestAppContext) -> Self {
+            let song = load_ass(
+                b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                  Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+            );
+            let session =
+                cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
+            let lua = Arc::new(RecordedLua::default());
+            let effects = cx.new(|cx| NodeEffects::new(None, cx));
+            effects.update(cx, |e, cx| {
+                let port = Arc::clone(&lua);
+                let c = e.controller_mut(cx);
+                c.set_measure(Some(Arc::new(NoopTextMeasurePort)));
+                c.set_lua_factory(Some(Box::new(move || port.clone())));
+                e.bind_session(Some(session.clone()), cx);
+                e.set_mode(true, cx);
+                assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
             });
-        };
-        let trusted = |cx: &mut TestAppContext| {
-            effects.read_with(cx, |e, _| {
+            let entry = session.read_with(cx, |s, _| document_graphs(s.document()).remove(0));
+            let mut graph = entry.graph.expect("readable");
+            graph.nodes.push(GraphNode::new("lua", "lua.code"));
+            let end = |node: &str, port: &str| GraphEnd {
+                node: node.to_owned(),
+                port: port.to_owned(),
+            };
+            graph.wires.push(GraphWire {
+                from: end("lua", "n"),
+                to: end("emit", "layer"),
+                via: Vec::new(),
+            });
+            Self {
+                session,
+                effects,
+                lua,
+                line: entry.line,
+                graph,
+            }
+        }
+
+        fn put_code(&mut self, code: &str, cx: &mut TestAppContext) {
+            self.graph.nodes.last_mut().expect("added").fields =
+                json!({ "code": code, "outputs": [{ "name": "n", "type": "Number" }] });
+            self.session.update(cx, |s, cx| {
+                s.update_session(cx, |s| {
+                    edit_graph(s, self.line, &self.graph).expect("edits");
+                });
+            });
+        }
+
+        fn trust(&self, cx: &mut TestAppContext) {
+            self.effects.update(cx, |e, cx| {
+                e.edit(cx, |c, doc| c.trust_document(doc));
+            });
+        }
+
+        fn trusted(&self, cx: &mut TestAppContext) -> bool {
+            self.effects.read_with(cx, |e, _| {
                 assert!(e.controller().has_lua());
                 e.controller().trusted()
             })
-        };
+        }
 
-        put_code("n = 1", cx);
-        assert!(!trusted(cx));
-        assert_eq!(lua.runs(), 0);
-        effects.update(cx, |e, cx| {
-            e.edit(cx, |c, doc| c.trust_document(doc));
-        });
-        assert!(trusted(cx));
-        let approved_runs = lua.runs();
+        fn runs_after_the_wait(&self, cx: &mut TestAppContext) -> usize {
+            cx.executor().advance_clock(PREVIEW_DELAY);
+            cx.run_until_parked();
+            self.lua.runs()
+        }
+    }
+
+    #[gpui::test]
+    fn lua_that_another_caller_puts_in_a_trusted_graph_asks_again(cx: &mut TestAppContext) {
+        let mut doc = LuaDocument::open(cx);
+        doc.put_code("n = 1", cx);
+        assert!(!doc.trusted(cx));
+        assert_eq!(doc.runs_after_the_wait(cx), 0);
+        doc.trust(cx);
+        assert!(doc.trusted(cx));
+        let approved_runs = doc.runs_after_the_wait(cx);
         assert!(approved_runs > 0);
 
-        put_code("n = 2", cx);
-        assert!(!trusted(cx));
-        assert_eq!(lua.runs(), approved_runs);
+        doc.put_code("n = 2", cx);
+        assert!(!doc.trusted(cx));
+        assert_eq!(doc.runs_after_the_wait(cx), approved_runs);
 
-        assert!(session.update(cx, |s, cx| s.undo(cx)));
-        assert!(trusted(cx));
-        let approved_runs = lua.runs();
-        assert!(session.update(cx, |s, cx| s.redo(cx)));
-        assert!(!trusted(cx));
-        assert_eq!(lua.runs(), approved_runs);
+        assert!(doc.session.update(cx, |s, cx| s.undo(cx)));
+        assert!(doc.trusted(cx));
+        let approved_runs = doc.runs_after_the_wait(cx);
+        assert!(doc.session.update(cx, |s, cx| s.redo(cx)));
+        assert!(!doc.trusted(cx));
+        assert_eq!(doc.runs_after_the_wait(cx), approved_runs);
+    }
+
+    #[gpui::test]
+    fn a_burst_of_edits_runs_one_preview_after_the_wait(cx: &mut TestAppContext) {
+        let mut doc = LuaDocument::open(cx);
+        doc.put_code("n = 1", cx);
+        doc.trust(cx);
+        let one_preview = doc.runs_after_the_wait(cx);
+        assert!(one_preview > 0);
+
+        for n in 2..6 {
+            doc.effects.update(cx, |e, cx| {
+                let code = json!(format!("n = {n}"));
+                e.with_document(cx, |c, s| c.set_field("lua", "code", &code, s));
+            });
+            cx.executor().advance_clock(PREVIEW_DELAY / 2);
+            cx.run_until_parked();
+            assert_eq!(doc.lua.runs(), one_preview);
+        }
+        assert_eq!(doc.runs_after_the_wait(cx), 2 * one_preview);
+        assert_eq!(doc.runs_after_the_wait(cx), 2 * one_preview);
+    }
+
+    #[gpui::test]
+    fn an_edit_during_a_preview_stops_it_and_the_next_one_uses_it(cx: &mut TestAppContext) {
+        let mut doc = LuaDocument::open(cx);
+        doc.put_code("n = 1", cx);
+        doc.trust(cx);
+        let earlier_runs = doc.runs_after_the_wait(cx);
+
+        doc.effects.update(cx, |e, cx| {
+            e.with_document(cx, |c, s| {
+                c.set_field("lua", "code", &json!("n = 2"), s);
+                let running = c.start_preview(s).expect("a preview");
+                c.set_field("lua", "code", &json!("n = 3"), s);
+                assert!(c.start_preview(s).is_none());
+                assert!(c.finish_preview(running.run()));
+                let next = c.start_preview(s).expect("the next preview");
+                assert!(!c.finish_preview(next.run()));
+            });
+        });
+        assert_eq!(
+            doc.lua.codes_after(earlier_runs),
+            BTreeSet::from(["n = 3".to_owned()])
+        );
+    }
+
+    #[gpui::test]
+    fn the_selected_lines_become_the_sources_of_the_next_typesetting_graph(
+        cx: &mut TestAppContext,
+    ) {
+        let song = load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,one\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,two\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,three\n",
+        );
+        let session = cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
+        let effects = cx.new(|cx| NodeEffects::new(None, cx));
+        effects.update(cx, |e, cx| {
+            e.bind_session(Some(session.clone()), cx);
+            e.edit(cx, |_, s| s.set_selection(Selection::default()));
+            assert!(!e.target_selected_lines(cx));
+
+            let ids: Vec<LineId> = e
+                .document(cx)
+                .expect("open")
+                .lines()
+                .map(|l| l.id)
+                .collect();
+            let chosen = BTreeSet::from([ids[0], ids[2]]);
+            e.edit(cx, |_, s| {
+                s.set_selection(Selection {
+                    selected: chosen.clone(),
+                    active: Some(ids[2]),
+                    ..Selection::default()
+                });
+            });
+            assert!(e.target_selected_lines(cx));
+            e.edit(cx, |c, s| c.add_typesetting_graph(0, "Sign", s));
+            let sources = e.controller().sources(e.document(cx).expect("open"));
+            let sources: BTreeSet<LineId> = sources
+                .iter()
+                .filter(|row| row.chosen)
+                .map(|row| row.line)
+                .collect();
+            assert_eq!(sources, chosen);
+        });
+    }
+
+    fn open_window(cx: &mut TestAppContext) -> (WindowHandle<Empty>, Entity<NodeEffects>) {
+        let window = cx.add_window(|_, _| Empty);
+        let effects = window
+            .update(cx, |_, window, cx| {
+                register_shell_window(window, cx);
+                NodeEffects::of(window, cx)
+            })
+            .expect("open");
+        (window, effects)
+    }
+
+    fn workspace(cx: &mut TestAppContext) -> Entity<WorkspaceEntity> {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
+        workspace
+    }
+
+    #[gpui::test]
+    fn each_window_has_its_own_mode_document_and_place_on_the_video(cx: &mut TestAppContext) {
+        let workspace = workspace(cx);
+        let media = cx.new(|_| MediaSessionEntity::new());
+        cx.update(|cx| cx.set_global(MediaSessionHandle(media)));
+        let (first_window, first) = open_window(cx);
+        let (_, second) = open_window(cx);
+        let [a, b] = workspace.update(cx, |w, cx| {
+            [WindowId(0), WindowId(1)].map(|window| w.create_new_in(window, cx))
+        });
+        cx.run_until_parked();
+
+        second.update(cx, |e, cx| {
+            e.set_mode(true, cx);
+            assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
+        });
+        workspace.update(cx, |w, cx| w.activate_window(WindowId(1), cx));
+        cx.run_until_parked();
+        first.read_with(cx, |e, _| {
+            assert!(!e.mode_on() && e.controller().graphs().is_empty());
+        });
+        let lines = |id, cx: &mut TestAppContext| {
+            workspace.read_with(cx, |w, cx| {
+                w.session(id, cx).expect("open").document().lines().count()
+            })
+        };
+        assert_eq!(lines(b, cx), lines(a, cx) + 1);
+
+        let gone = first.downgrade();
+        first.update(cx, |e, cx| {
+            let session = e.session.clone().expect("open");
+            e.shown_on_video = Some(OnVideo {
+                document: session.read(cx).session().serial(),
+                preview: (0, None, false),
+            });
+            let empty: VideoChange = Rc::new(|_, _| SubtitleDocument::new(load_ass(b"").document));
+            show_on_video(PreviewSource::NodeEffects(WindowId(0)), &session, empty, cx);
+        });
+        let changed_on_video = |cx: &mut TestAppContext| {
+            let document = workspace.read_with(cx, |w, cx| {
+                w.session(a, cx).expect("open").document().clone()
+            });
+            let lines = document.lines().count();
+            cx.update(|cx| document_on_video(a, document, cx).lines().count() != lines)
+        };
+        assert!(changed_on_video(cx));
+        drop(first);
+        first_window
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+        cx.run_until_parked();
+        assert!(gone.upgrade().is_none());
+        assert!(!changed_on_video(cx));
+        assert!(cx.update(|cx| NodeEffects::active(cx) == Some(second)));
     }
 
     struct OnePlugin {
@@ -862,7 +1214,7 @@ mod tests {
               Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
         );
         let session = cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
-        let effects = cx.new(NodeEffects::new);
+        let (_, effects) = open_window(cx);
         effects.update(cx, |e, cx| {
             e.bind_session(Some(session.clone()), cx);
             assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
@@ -883,9 +1235,9 @@ mod tests {
         let before = written(cx);
 
         for on in [true, false, true] {
-            effects.update(cx, |e, cx| {
-                let blocked = e.plugin_nodes_changed(&OnePlugin { on }, cx);
-                assert_eq!(blocked.is_empty(), on);
+            let blocked = cx.update(|cx| NodeEffects::plugin_nodes_changed(&OnePlugin { on }, cx));
+            assert_eq!(blocked.is_empty(), on);
+            effects.read_with(cx, |e, _| {
                 let runs = e.controller().problems().iter().all(|p| p.node != "glow");
                 assert_eq!(runs, on);
             });
@@ -895,9 +1247,7 @@ mod tests {
         effects.update(cx, |e, cx| {
             e.with_document(cx, |c, doc| c.set_seed(4711, doc));
         });
-        effects.update(cx, |e, cx| {
-            e.plugin_nodes_changed(&OnePlugin { on: false }, cx)
-        });
+        cx.update(|cx| NodeEffects::plugin_nodes_changed(&OnePlugin { on: false }, cx));
         assert_eq!(written(cx), before);
         cx.executor().advance_clock(COMMIT_DELAY);
         cx.run_until_parked();
@@ -906,49 +1256,51 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_source_line_follows_the_video_of_the_active_window(cx: &mut TestAppContext) {
+    fn the_source_line_follows_the_video_of_its_own_window(cx: &mut TestAppContext) {
+        let workspace = workspace(cx);
+        let media = cx.new(|_| MediaSessionEntity::new());
+        cx.update(|cx| cx.set_global(MediaSessionHandle(media)));
+        let windows = [open_window(cx), open_window(cx)];
+        let effects = windows[1].1.clone();
         let song = load_ass(
             b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
               Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki\n\
               Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\k50}ra\n",
         );
-        let session = cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
-        let videos = [0, 1].map(|_| cx.new(|_| MediaSessionEntity::new()));
-        let activate = |window: usize, cx: &mut TestAppContext| {
-            cx.set_global(MediaSessionHandle(videos[window].clone()));
-            cx.run_until_parked();
-        };
-        activate(0, cx);
-        let effects = cx.new(NodeEffects::new);
+        let document = SubtitleDocument::new(song.document);
+        workspace.update(cx, |w, cx| w.create_unsaved_in(WindowId(1), document, cx));
+        cx.run_until_parked();
         effects.update(cx, |e, cx| {
             e.controller_mut(cx)
                 .set_measure(Some(Arc::new(NoopTextMeasurePort)));
-            e.bind_session(Some(session.clone()), cx);
             e.set_mode(true, cx);
             assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
             e.controller_mut(cx).set_preview_on_video(true);
         });
-        activate(1, cx);
 
         let source_start_after = |window: usize, ms, cx: &mut TestAppContext| {
-            videos[window].update(cx, |media, cx| media.seek_ms(ms, Instant::now(), cx));
+            let media = windows[window].1.read_with(cx, |e, cx| e.media(cx));
+            media
+                .expect("open")
+                .update(cx, |media, cx| media.seek_ms(ms, Instant::now(), cx));
             effects.read_with(cx, |e, cx| {
-                let document = e.document(cx).expect("bound");
-                e.controller().source_start_ms(document)
+                e.controller()
+                    .source_start_ms(e.document(cx).expect("open"))
             })
         };
-        assert_eq!(source_start_after(1, 3_500, cx), 3_000);
-        assert_eq!(source_start_after(0, 1_500, cx), 3_000);
-        assert_eq!(source_start_after(1, 1_500, cx), 1_000);
+        for active in [0, 1] {
+            workspace.update(cx, |w, cx| w.activate_window(WindowId(active), cx));
+            cx.run_until_parked();
+            assert_eq!(source_start_after(1, 3_500, cx), 3_000);
+            assert_eq!(source_start_after(0, 1_500, cx), 3_000);
+            assert_eq!(source_start_after(1, 1_500, cx), 1_000);
+        }
     }
 
     #[gpui::test]
     fn closing_the_last_document_keeps_the_mode_on_and_forgets_its_graph(cx: &mut TestAppContext) {
-        let workspace = cx.new(|_| WorkspaceEntity::new());
-        let effects = cx.update(|cx| {
-            cx.set_global(WorkspaceHandle(workspace.clone()));
-            NodeEffects::global(cx)
-        });
+        let workspace = workspace(cx);
+        let (_, effects) = open_window(cx);
         let document = workspace.update(cx, |w, cx| w.create_new(cx));
         effects.update(cx, |e, cx| {
             e.set_mode(true, cx);
@@ -971,11 +1323,8 @@ mod tests {
 
     #[gpui::test]
     fn a_save_close_or_undo_right_after_a_graph_edit_includes_the_edit(cx: &mut TestAppContext) {
-        let workspace = cx.new(|_| WorkspaceEntity::new());
-        let effects = cx.update(|cx| {
-            cx.set_global(WorkspaceHandle(workspace.clone()));
-            NodeEffects::global(cx)
-        });
+        let workspace = workspace(cx);
+        let (_, effects) = open_window(cx);
         let document = workspace.update(cx, |w, cx| w.create_new(cx));
         let session = workspace
             .read_with(cx, |w, _| w.session_entity(document))
@@ -1015,16 +1364,25 @@ mod tests {
         assert!(session.update(cx, |s, cx| s.undo(cx)));
         cx.run_until_parked();
         assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 42);
+
+        let revision = |cx: &TestAppContext| session.read_with(cx, |s, _| s.session().revision());
+        let before = revision(cx);
+        for seed in [1, 42] {
+            effects.update(cx, |e, cx| {
+                e.with_document(cx, |c, doc| c.set_seed(seed, doc));
+            });
+        }
+        cx.executor().advance_clock(COMMIT_DELAY);
+        cx.run_until_parked();
+        assert!(!effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
+        assert_eq!(revision(cx), before);
     }
 
     #[gpui::test]
     fn a_pick_on_the_video_sets_the_point_until_the_selection_changes(cx: &mut TestAppContext) {
-        let workspace = cx.new(|_| WorkspaceEntity::new());
-        let effects = cx.update(|cx| {
-            cx.set_global(WorkspaceHandle(workspace.clone()));
-            cx.set_global(VideoOverlayRegistry::new());
-            NodeEffects::global(cx)
-        });
+        let workspace = workspace(cx);
+        let (_, effects) = open_window(cx);
+        cx.update(|cx| cx.set_global(VideoOverlayRegistry::new()));
         workspace.update(cx, |w, cx| w.create_new(cx));
         cx.run_until_parked();
         let node = effects.update(cx, |e, cx| {

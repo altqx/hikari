@@ -1,145 +1,89 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
-use hikari_plugin_runtime::supervisor::{HostError, PluginSupervisor};
+use hikari_plugin_runtime::programs::ProgramEvent;
 use serde_json::Value;
 
-use crate::runtime::PluginRuntimeGlobal;
-use crate::wiring::answer_service;
+use crate::processes::{deliver_program_event, deliver_to_plugin};
 
-const CALLBACK_TIMEOUT: Duration = Duration::from_secs(30);
-
-struct Timer {
-    due: Instant,
-    every: Option<Duration>,
-}
-
-#[derive(Default)]
-struct Table {
-    subscribed: BTreeMap<String, BTreeSet<String>>,
-    timers: BTreeMap<(String, u64), Timer>,
-}
-
-/// The events running plugins subscribed to and the timers they set.
+/// The events running plugins subscribed to.
 #[derive(Clone, Default)]
-pub struct PluginEvents(Arc<Mutex<Table>>);
+pub struct PluginEvents(Arc<Mutex<BTreeMap<String, BTreeSet<String>>>>);
 
 impl Global for PluginEvents {}
 
 impl PluginEvents {
-    fn table(&self) -> std::sync::MutexGuard<'_, Table> {
+    fn subscribed(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, BTreeSet<String>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub(crate) fn hears(&self, plugin: &str, event: &str) -> bool {
+        self.subscribed()
+            .get(plugin)
+            .is_some_and(|events| events.contains(event))
+    }
+
     pub(crate) fn subscribe(&self, plugin: &str, event: &str) {
-        self.table()
-            .subscribed
+        self.subscribed()
             .entry(plugin.to_owned())
             .or_default()
             .insert(event.to_owned());
     }
 
-    pub(crate) fn schedule(&self, plugin: &str, id: u64, ms: u32, repeating: bool) {
-        let interval = Duration::from_millis(u64::from(ms));
-        self.table().timers.insert(
-            (plugin.to_owned(), id),
-            Timer {
-                due: Instant::now() + interval,
-                every: repeating.then_some(interval),
-            },
-        );
-    }
-
-    pub(crate) fn cancel(&self, plugin: &str, id: u64) {
-        self.table().timers.remove(&(plugin.to_owned(), id));
-    }
-
     pub(crate) fn forget(&self, plugin: &str) {
-        let mut table = self.table();
-        table.subscribed.remove(plugin);
-        table.timers.retain(|(p, _), _| p != plugin);
+        self.subscribed().remove(plugin);
     }
 
     fn subscribers(&self, event: &str) -> Vec<String> {
-        self.table()
-            .subscribed
+        self.subscribed()
             .iter()
             .filter(|(_, events)| events.contains(event))
             .map(|(plugin, _)| plugin.clone())
             .collect()
     }
+}
 
-    fn take_due(&self, now: Instant) -> Vec<(String, u64, bool)> {
-        let mut table = self.table();
-        let mut due = Vec::new();
-        table.timers.retain(|(plugin, id), timer| {
-            if timer.due > now {
-                return true;
-            }
-            due.push((plugin.clone(), *id, timer.every.is_none()));
-            match timer.every {
-                Some(every) => {
-                    timer.due = now + every;
-                    true
-                }
-                None => false,
-            }
-        });
-        due
+/// Queues `program.output` or `program.exited` for the plugin that started the program.
+pub fn emit_program_event(event: ProgramEvent, cx: &mut App) {
+    let subscribed = cx
+        .try_global::<PluginEvents>()
+        .is_some_and(|events| events.hears(event.plugin_id(), event.name()));
+    if subscribed {
+        deliver_program_event(event, cx);
     }
 }
 
-fn deliver(
-    rt: &PluginRuntimeGlobal,
-    events: &PluginEvents,
-    plugin: &str,
-    send: impl FnOnce(&mut PluginSupervisor) -> Result<(), HostError>,
-) {
-    let supervisor = rt.with_state(|st| st.supervisor.clone());
-    if let Err(HostError::NotStarted | HostError::Crashed(_)) = supervisor.try_with(send) {
-        events.forget(plugin);
-    }
+/// Waiting events with the same key merge: only news about the same document or settings replaces older news.
+fn merge_key(name: &str, data: &Value) -> String {
+    let about = data.get("document").or_else(|| data.get("ids"));
+    about.map_or_else(|| name.to_owned(), |about| format!("{name} {about}"))
 }
 
-/// Hands `name` to every running plugin subscribed to it, or only to `only` when given.
+/// Queues `name` for every running plugin subscribed to it, or only for `only` when given.
 pub fn emit_plugin_event(name: &str, data: &Value, only: Option<&str>, cx: &mut App) {
-    let (Some(rt), Some(events)) = (
-        cx.try_global::<PluginRuntimeGlobal>().cloned(),
-        cx.try_global::<PluginEvents>().cloned(),
-    ) else {
+    let Some(events) = cx.try_global::<PluginEvents>().cloned() else {
         return;
     };
     for plugin in events.subscribers(name) {
-        if only.is_some_and(|only| only != plugin) {
-            continue;
+        if only.is_none_or(|only| only == plugin) {
+            deliver_to_plugin(&plugin, name, data.clone(), Some(merge_key(name, data)), cx);
         }
-        deliver(&rt, &events, &plugin, |sup| {
-            sup.send_event(
-                &plugin,
-                name,
-                data,
-                CALLBACK_TIMEOUT,
-                &mut |plugin, call| answer_service(cx, plugin, call),
-            )
-        });
     }
 }
 
-/// Calls running plugins back for the timers that are due.
-pub fn fire_plugin_timers(cx: &mut App) {
-    let (Some(rt), Some(events)) = (
-        cx.try_global::<PluginRuntimeGlobal>().cloned(),
-        cx.try_global::<PluginEvents>().cloned(),
-    ) else {
-        return;
-    };
-    for (plugin, id, last) in events.take_due(Instant::now()) {
-        deliver(&rt, &events, &plugin, |sup| {
-            sup.fire_timer(&plugin, id, last, CALLBACK_TIMEOUT, &mut |plugin, call| {
-                answer_service(cx, plugin, call)
-            })
-        });
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn news_about_another_document_or_setting_is_never_merged_away() {
+        let key = |data| merge_key("x.changed", &data);
+        let first = key(json!({ "document": 1, "revision": 4 }));
+        assert_eq!(first, key(json!({ "document": 1, "revision": 5 })));
+        assert_ne!(first, key(json!({ "document": 2, "revision": 5 })));
+        assert_ne!(key(json!({ "ids": ["a"] })), key(json!({ "ids": ["b"] })));
     }
 }

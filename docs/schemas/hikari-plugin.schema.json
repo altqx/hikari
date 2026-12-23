@@ -32,7 +32,7 @@
       "pattern": "^>=(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
     },
     "main": {
-      "description": "The plugin's code: a Lua file the helper runs, or a program from contributes.programs that speaks the plugin protocol over JSON-RPC. Without main the package runs no code of its own.",
+      "description": "The Lua file or the program that held an older plugin's code. HikariSub no longer runs it; wasm names a plugin's code.",
       "oneOf": [
         {"$ref": "#/$defs/PackagePath"},
         {

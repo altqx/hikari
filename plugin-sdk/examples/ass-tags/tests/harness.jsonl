@@ -1,3 +1,5 @@
 {"complete": {"text": "\\fa"}, "expect": {"items": [{"label": "\\fad"}]}}
 {"hover": {"text": "\\fad(100,100)"}, "expect": {"text": "Fade in and out (ms)"}}
 {"run": "strip-tags", "expect": {"stripped": 1}}
+{"run": "strip-tags", "expect": {"stripped": 0}}
+{"call": "lines.get", "params": {"ids": [1]}, "expect": {"lines": [{"text": "Hello world"}]}}

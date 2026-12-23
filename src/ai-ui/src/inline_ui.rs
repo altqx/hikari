@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -8,7 +8,7 @@ use gpui::{
     Focusable, FontWeight, Global, InteractiveElement as _, IntoElement, KeyDownEvent,
     KeystrokeEvent, ListAlignment, ListSizingBehavior, ListState, MouseButton, ParentElement as _,
     Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakFocusHandle, Window, anchored, canvas, deferred, div, list, point, px,
+    WeakFocusHandle, Window, WindowId, anchored, canvas, deferred, div, list, point, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
@@ -25,7 +25,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, I18nHandle, LocaleChanged, TextMenu, active_theme, colour_to_rgba,
-    escape_is_free,
+    command_window, escape_is_free, shell_window_handle, shell_window_of,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -319,7 +319,8 @@ impl InlineAiBarView {
     ) {
         let is_here = self.window == Some(window.window_handle());
         let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
-        let asks = self.layer.read(cx).inline_box.read(cx).open;
+        let main = main_window_of(window, cx);
+        let asks = self.layer.read(cx).asks_in(main, cx);
         if is_escape && is_here && !asks && escape_is_free(&event.context_stack, window, cx) {
             self.controller.discard();
             cx.stop_propagation();
@@ -680,8 +681,9 @@ impl Render for InlineAiBarView {
         }
         let layer = self.layer.read(cx);
         let run = layer.run();
-        let shown_elsewhere =
-            layer.translation_shown_elsewhere && run.progress.action == "translate";
+        let shown_elsewhere = run.progress.action == "translate"
+            && main_window_of(window, cx)
+                .is_some_and(|main| layer.translation_shown_elsewhere.contains(&main));
         let bar = if shown_elsewhere {
             None
         } else if run.progress.running {
@@ -1401,15 +1403,21 @@ impl InlineRunState {
     }
 }
 
+fn main_window_of(window: &Window, cx: &App) -> Option<WindowId> {
+    let shell = shell_window_of(window.window_handle().window_id(), cx)?;
+    Some(shell_window_handle(shell, cx)?.window_id())
+}
+
 /// Window-level host for the inline AI box, and the state its menus work on. Render it once in each
 /// main window.
 pub struct InlineAiLayer {
     controller: InlineAiController,
     catch_up: CatchUp,
-    inline_box: Entity<InlineAiBoxView>,
+    /// By main window: the text fields of a box belong to one window.
+    boxes: HashMap<WindowId, Entity<InlineAiBoxView>>,
     run: Rc<InlineRunState>,
     edited: Option<InlineTextField>,
-    translation_shown_elsewhere: bool,
+    translation_shown_elsewhere: HashSet<WindowId>,
     failures: TranslationFailures,
 }
 
@@ -1434,8 +1442,6 @@ impl InlineAiLayer {
     }
 
     fn new(controller: InlineAiController, catch_up: CatchUp, cx: &mut Context<Self>) -> Self {
-        let inline_box =
-            cx.new(|cx| InlineAiBoxView::new(controller.clone(), Rc::clone(&catch_up), cx));
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
         attach_inline_notify(
             &controller,
@@ -1453,20 +1459,32 @@ impl InlineAiLayer {
             }
         })
         .detach();
+        cx.on_window_closed({
+            let layer = cx.weak_entity();
+            move |cx, closed| {
+                let _ = layer.update(cx, |layer, _| {
+                    layer.boxes.remove(&closed);
+                    layer.translation_shown_elsewhere.remove(&closed);
+                });
+            }
+        })
+        .detach();
         Self {
             controller,
             catch_up,
-            inline_box,
+            boxes: HashMap::new(),
             run: Rc::default(),
             edited: None,
-            translation_shown_elsewhere: false,
+            translation_shown_elsewhere: HashSet::new(),
             failures: TranslationFailures::default(),
         }
     }
 
     fn follow_run(&mut self, cx: &mut Context<Self>) {
         self.run = Rc::new(InlineRunState::of(&self.controller));
-        self.inline_box.update(cx, |_, cx| cx.notify());
+        for shown in self.boxes.values() {
+            shown.update(cx, |_, cx| cx.notify());
+        }
         self.failures.follow(&self.run, cx);
         cx.notify();
     }
@@ -1483,12 +1501,35 @@ impl InlineAiLayer {
         (self.catch_up)(cx);
     }
 
-    /// Set while the Original text panel shows AI translations, so the Grid's bar doesn't.
-    pub fn set_translation_shown_elsewhere(&mut self, shown: bool, cx: &mut Context<Self>) {
-        if self.translation_shown_elsewhere != shown {
-            self.translation_shown_elsewhere = shown;
+    /// Set while the Original text panel of the main window `main` shows AI translations, so its
+    /// Grid's bar doesn't.
+    pub fn set_translation_shown_elsewhere(
+        &mut self,
+        main: WindowId,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = if shown {
+            self.translation_shown_elsewhere.insert(main)
+        } else {
+            self.translation_shown_elsewhere.remove(&main)
+        };
+        if changed {
             cx.notify();
         }
+    }
+
+    fn box_of(&mut self, main: WindowId, cx: &mut Context<Self>) -> Entity<InlineAiBoxView> {
+        let (controller, catch_up) = (&self.controller, &self.catch_up);
+        let made = self.boxes.entry(main).or_insert_with(|| {
+            cx.new(|cx| InlineAiBoxView::new(controller.clone(), Rc::clone(catch_up), cx))
+        });
+        made.clone()
+    }
+
+    fn asks_in(&self, main: Option<WindowId>, cx: &App) -> bool {
+        main.and_then(|main| self.boxes.get(&main))
+            .is_some_and(|shown| shown.read(cx).open)
     }
 
     pub fn has_last(&self) -> bool {
@@ -1504,23 +1545,36 @@ impl InlineAiLayer {
         self.edited = Some(edited);
     }
 
+    /// Asks in the main window of `window`, or in the active one without a window.
     pub fn begin(
         &mut self,
+        window: Option<&Window>,
         request: InlineBoxRequest,
         editor: bool,
         field: Option<InlineTextField>,
         cx: &mut Context<Self>,
     ) {
-        self.inline_box
+        let shell = command_window(window, cx).and_then(|shell| shell_window_handle(shell, cx));
+        let Some(main) = shell.map(|main| main.window_id()) else {
+            return;
+        };
+        self.box_of(main, cx)
             .update(cx, |b, cx| b.begin(request, editor, field, cx));
         cx.notify();
     }
 
-    pub fn repeat(&mut self, editor: bool, field: Option<InlineTextField>, cx: &mut Context<Self>) {
+    pub fn repeat(
+        &mut self,
+        window: Option<&Window>,
+        editor: bool,
+        field: Option<InlineTextField>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(last) = self.controller.last() else {
             return;
         };
         self.begin(
+            window,
             InlineBoxRequest {
                 ask: last,
                 repeat: true,
@@ -1534,13 +1588,14 @@ impl InlineAiLayer {
 }
 
 impl Render for InlineAiLayer {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let main = window.window_handle().window_id();
         div()
             .id("inlineAiLayer")
             .absolute()
             .top_0()
             .left_0()
             .size_0()
-            .child(self.inline_box.clone())
+            .child(self.box_of(main, cx))
     }
 }

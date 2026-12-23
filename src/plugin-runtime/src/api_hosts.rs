@@ -1,12 +1,7 @@
-use std::collections::HashMap;
-use std::fs;
-use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use hikari_api::folder::path_inside;
-use hikari_api::host::{ApiHost, DocumentHost, FileHost, ProgramCall, ProgramHost};
+use hikari_api::host::{ApiHost, ProgramCall, ProgramHost};
 use hikari_api::registry::{Api, ApiResult, Caller, fail, fail_with};
-use hikari_api::{AppPlaces, Problems};
 use hikari_plugin_protocol::manifest::Manifest;
 use serde_json::{Value, json};
 
@@ -14,36 +9,60 @@ use crate::programs::{
     HandedFile, PluginPrograms, ProgramCaller, ProgramEncoding, ProgramError, ProgramRunRequest,
 };
 
-const PLACE_DATA: &str = "data";
+const LINES_A_PAGE: usize = 5_000;
 
-struct DiskFiles<'a> {
-    app_places: &'a dyn Fn() -> AppPlaces,
+/// Answers a plugin's `programs.*` calls. What starts a program is only checked and kept in
+/// `waiting`, because setting up its sandbox takes too long for the UI thread.
+pub struct ProgramsPort<'a> {
+    programs: &'a PluginPrograms,
+    pub waiting: Option<WaitingProgram>,
 }
 
-impl FileHost for DiskFiles<'_> {
-    fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
-        let mut bytes = Vec::new();
-        fs::File::open(path)
-            .ok()?
-            .take(at_most as u64)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        Some(bytes)
+impl<'a> ProgramsPort<'a> {
+    pub fn new(programs: &'a PluginPrograms) -> Self {
+        Self {
+            programs,
+            waiting: None,
+        }
     }
 
-    fn write(&mut self, path: &str, bytes: &[u8]) -> bool {
-        Path::new(path)
-            .parent()
-            .is_none_or(|parent| fs::create_dir_all(parent).is_ok())
-            && fs::write(path, bytes).is_ok()
-    }
-
-    fn app_places(&self) -> AppPlaces {
-        (self.app_places)()
+    fn wait(&mut self, caller: &Caller, call: ProgramCall, keeps_running: bool) -> ApiResult {
+        self.waiting = Some(WaitingProgram {
+            caller: caller_of(caller),
+            request: request_of(call),
+            keeps_running,
+        });
+        Ok(Value::Null)
     }
 }
 
-struct Programs<'a>(&'a PluginPrograms);
+/// A `programs.run` or `programs.start` that passed every check and waits for its program.
+pub struct WaitingProgram {
+    caller: ProgramCaller,
+    request: ProgramRunRequest,
+    keeps_running: bool,
+}
+
+impl WaitingProgram {
+    /// Starts the program, and waits for its end if it was called with `programs.run`.
+    pub fn answer(self, programs: &PluginPrograms) -> ApiResult {
+        if self.keeps_running {
+            return match programs.start(&self.caller, &self.request) {
+                Ok(process) => Ok(json!({ "process": process })),
+                Err(err) => program_failure(&err),
+            };
+        }
+        match programs.run(&self.caller, &self.request) {
+            Ok(out) => Ok(json!({
+                "exitCode": out.exit_code,
+                "stdout": out.stdout,
+                "stderr": out.stderr,
+                "encoding": out.encoding.as_str(),
+            })),
+            Err(err) => program_failure(&err),
+        }
+    }
+}
 
 fn program_failure(err: &ProgramError) -> ApiResult {
     let message = match err {
@@ -94,121 +113,73 @@ fn request_of(call: ProgramCall) -> ProgramRunRequest {
     }
 }
 
-impl ProgramHost for Programs<'_> {
+impl ProgramHost for ProgramsPort<'_> {
     fn run(&mut self, caller: &Caller, call: ProgramCall) -> ApiResult {
-        match self.0.run(&caller_of(caller), &request_of(call)) {
-            Ok(out) => Ok(json!({
-                "exitCode": out.exit_code,
-                "stdout": out.stdout,
-                "stderr": out.stderr,
-                "encoding": out.encoding.as_str(),
-            })),
-            Err(err) => program_failure(&err),
-        }
+        self.wait(caller, call, false)
     }
 
     fn start(&mut self, caller: &Caller, call: ProgramCall) -> ApiResult {
-        match self.0.start(&caller_of(caller), &request_of(call)) {
-            Ok(process) => Ok(json!({ "process": process })),
-            Err(err) => program_failure(&err),
-        }
+        self.wait(caller, call, true)
     }
 
     fn send(&mut self, caller: &Caller, process: &str, data: &str, close: bool) -> ApiResult {
         let data = (!data.is_empty()).then_some(data);
-        match self.0.send(&caller_of(caller), process, data, close) {
+        match self.programs.send(&caller_of(caller), process, data, close) {
             Ok(()) => Ok(json!({ "process": process })),
             Err(err) => program_failure(&err),
         }
     }
 
     fn stop(&mut self, caller: &Caller, process: &str) -> ApiResult {
-        match self.0.stop(&caller_of(caller), process) {
+        match self.programs.stop(&caller_of(caller), process) {
             Ok(()) => Ok(json!({ "process": process })),
             Err(err) => program_failure(&err),
         }
     }
 }
 
-/// One plugin's view of the API: its files, the folders it was granted and its programs.
-pub struct PluginApiSession {
-    api: Api,
-    caller: Caller,
-    data_dir: PathBuf,
-    granted: HashMap<String, (PathBuf, bool)>,
+/// Who a plugin is to the API: what its manifest was granted, and nothing the user reviews.
+pub fn plugin_caller(manifest: &Manifest) -> Caller {
+    let permissions = &manifest.permissions;
+    Caller {
+        id: format!("plugin:{}", manifest.id),
+        label: manifest.name.clone(),
+        all_documents: permissions.all_documents.is_some(),
+        vcs_read: permissions.vcs_read.is_some(),
+        programs: permissions.programs.is_some(),
+        presence: permissions.presence.is_some(),
+        ..Caller::default()
+    }
 }
 
-/// What a call may reach besides the plugin's own files and programs.
-pub struct PluginApiReach<'a> {
-    /// Where the plugin can't write, whatever folders it was granted; asked only before a write.
-    pub app_places: &'a dyn Fn() -> AppPlaces,
-    pub documents: Option<&'a mut dyn DocumentHost>,
-    pub problems: Option<&'a mut Problems>,
-}
-
-impl PluginApiSession {
-    pub fn new(manifest: &Manifest, data_dir: PathBuf) -> Self {
-        Self {
-            api: Api::new(),
-            caller: Caller {
-                id: format!("plugin:{}", manifest.id),
-                label: manifest.name.clone(),
-                programs: manifest.permissions.programs.is_some(),
-                ..Caller::default()
-            },
-            data_dir,
-            granted: HashMap::new(),
+/// The document `caller` reads by default, whole: what an exporter gets.
+pub fn document_snapshot(api: &mut Api, host: &mut ApiHost<'_>, caller: &Caller) -> ApiResult {
+    let mut read = |operation: &str, params: Value| api.call(host, caller, operation, &params);
+    let about = read("documents.get", json!({}))?;
+    let mut lines = Vec::new();
+    loop {
+        let mut page = read(
+            "lines.list",
+            json!({ "offset": lines.len(), "limit": LINES_A_PAGE }),
+        )?;
+        let Value::Array(more) = page["lines"].take() else {
+            break;
+        };
+        let last = more.len() < LINES_A_PAGE;
+        lines.extend(more);
+        if last {
+            break;
         }
     }
-
-    pub fn grant(&mut self, permission: &str, folder: &Path, writable: bool) {
-        let path = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-        self.api
-            .grant_folder(&self.caller.id, &path.to_string_lossy(), writable);
-        self.granted.insert(permission.to_owned(), (path, writable));
-    }
-
-    pub fn call(
-        &mut self,
-        programs: &PluginPrograms,
-        reach: PluginApiReach<'_>,
-        operation: &str,
-        params: &Value,
-    ) -> ApiResult {
-        let mut files = DiskFiles {
-            app_places: reach.app_places,
-        };
-        let mut programs = Programs(programs);
-        let mut host = ApiHost {
-            files: Some(&mut files),
-            programs: Some(&mut programs),
-            documents: reach.documents.map(|d| d as &mut dyn DocumentHost),
-            problems: reach.problems,
-            ..ApiHost::default()
-        };
-        self.api.call(&mut host, &self.caller, operation, params)
-    }
-
-    /// Answers `files.open` for the plugin's data folder or a granted folder, without a dialog.
-    pub fn open(&mut self, params: &Value) -> Result<Value, String> {
-        let place = params.get("place").and_then(Value::as_str).unwrap_or("");
-        let rel = params.get("path").and_then(Value::as_str).unwrap_or("");
-        let (root, writable) = if place == PLACE_DATA {
-            fs::create_dir_all(&self.data_dir).map_err(|e| e.to_string())?;
-            (self.data_dir.clone(), true)
-        } else {
-            self.granted
-                .get(place)
-                .cloned()
-                .ok_or_else(|| format!("no folder is granted for “{place}”"))?
-        };
-        let path = path_inside(&root, rel)?;
-        if writable && let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let handle = self
-            .api
-            .grant_file(&self.caller.id, &path.to_string_lossy(), writable);
-        Ok(json!({ "file": handle }))
-    }
+    let styles = read("styles.list", json!({}))?["styles"].take();
+    let info = read("info.list", json!({}))?["info"].take();
+    Ok(json!({
+        "document": about["document"],
+        "revision": about["revision"],
+        "title": about["title"],
+        "format": about["format"],
+        "lines": lines,
+        "styles": styles,
+        "info": info,
+    }))
 }

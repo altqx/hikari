@@ -3843,6 +3843,8 @@ dependencies = [
  "hikari-grid-core",
  "hikari-hotkeys",
  "hikari-hss",
+ "hikari-hss-compile",
+ "hikari-hss-mux",
  "hikari-hss-session",
  "hikari-hunspell",
  "hikari-i18n",
@@ -4544,7 +4546,9 @@ dependencies = [
 name = "hikari-node-panel"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-ass",
  "hikari-automation",
@@ -4808,13 +4812,18 @@ dependencies = [
 name = "hikari-plugin-host"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "hikari-api",
+ "hikari-ass",
  "hikari-base64",
+ "hikari-document",
  "hikari-helper-framing",
+ "hikari-i18n",
  "hikari-os-hooks",
  "hikari-plugin-host-sys",
  "hikari-plugin-protocol",
  "hikari-plugin-runtime",
+ "hikari-vcs",
  "serde",
  "serde_json",
  "wasmtime",
@@ -4848,6 +4857,7 @@ dependencies = [
  "hikari-api",
  "hikari-base64",
  "hikari-helper-framing",
+ "hikari-i18n",
  "hikari-minisign",
  "hikari-net-sys",
  "hikari-plugin-protocol",
@@ -4869,16 +4879,24 @@ dependencies = [
  "gpui-component",
  "hikari-base64",
  "hikari-dock",
+ "hikari-document",
+ "hikari-editor-core",
+ "hikari-helper-framing",
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-minisign",
  "hikari-plugin-protocol",
  "hikari-plugin-runtime",
  "hikari-seams",
+ "hikari-settings",
  "hikari-shell",
  "hikari-theme",
+ "hikari-workspace",
+ "image",
  "ring",
+ "serde",
  "serde_json",
+ "svgtypes",
 ]
 
 [[package]]
