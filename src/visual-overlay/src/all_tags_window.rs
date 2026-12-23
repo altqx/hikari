@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::accesskit;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, EntityId, FocusHandle, Focusable,
-    FontWeight, HighlightStyle, IntoElement, KeyDownEvent, Pixels, Point, Render, ScrollHandle,
-    SharedString, StyledText, Subscription, Window, div, prelude::*, px,
+    FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render,
+    ScrollHandle, SharedString, StyledText, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt;
@@ -609,6 +609,12 @@ impl AllTagsWindow {
         }
     }
 
+    /// Asks about a refused name first; `false` while that question is open.
+    fn name_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leave_field(Field::Name, window, cx);
+        !self.asking
+    }
+
     fn ask_about_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.inputs[&Field::Name].read(cx).value().to_string();
         let mut taken = String::new();
@@ -685,14 +691,20 @@ impl AllTagsWindow {
         cx.notify();
     }
 
-    fn undo(&mut self, cx: &mut Context<Self>) {
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         self.leave(cx);
         self.state.undo(cx);
         self.show_fields();
         cx.notify();
     }
 
-    fn redo(&mut self, cx: &mut Context<Self>) {
+    fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         self.leave(cx);
         self.state.redo(cx);
         self.show_fields();
@@ -700,6 +712,9 @@ impl AllTagsWindow {
     }
 
     fn add_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         self.leave(cx);
         self.search.clear();
         self.mutate(cx, |e| e.add_tag(Tier::Mine));
@@ -786,8 +801,8 @@ impl AllTagsWindow {
                 self.close_editor(window, cx);
             }
             "z" | "y" if ctrl && typing.is_some() => {}
-            "z" if ctrl && !ks.modifiers.shift => self.undo(cx),
-            "z" | "y" if ctrl => self.redo(cx),
+            "z" if ctrl && !ks.modifiers.shift => self.undo(window, cx),
+            "z" | "y" if ctrl => self.redo(window, cx),
             "enter" if typing.is_some() || self.advanced_focus.is_focused(window) => {}
             "down" if typing == Some(Field::Search) => window.focus(&self.focus, cx),
             "up" if in_list => self.step_selection(-1, cx),
@@ -1000,7 +1015,14 @@ impl AllTagsWindow {
                                     .font_family("monospace")
                                     .child(SharedString::from(tag_text)),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| this.select(index, cx))),
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.asking {
+                                    this.select(index, cx);
+                                }
+                            })),
                     );
                 }
             }
@@ -1034,7 +1056,10 @@ impl AllTagsWindow {
                     "duplicate",
                     translate(cx, "visual-tools-duplicate"),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.name_settled(window, cx) {
+                        return;
+                    }
                     this.mutate(cx, AllTagsEdition::duplicate);
                     this.show_fields();
                     this.scroll_pending = true;
@@ -1049,7 +1074,10 @@ impl AllTagsWindow {
                 )
                 .tip(delete_tip)
                 .disabled(!can_remove)
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.name_settled(window, cx) {
+                        return;
+                    }
                     this.mutate(cx, AllTagsEdition::remove);
                     this.show_fields();
                     this.scroll_pending = true;
@@ -1068,10 +1096,14 @@ impl AllTagsWindow {
                             translate(cx, "visual-tools-more-options"),
                         )
                         .checked(self.more_menu.is_some())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.more_menu = Some(below(more_cell.get()));
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if this.name_settled(window, cx) {
+                                    this.more_menu = Some(below(more_cell.get()));
+                                    cx.notify();
+                                }
+                            },
+                        )),
                     ),
             );
         let box_el = if self.is_column() {
@@ -1640,8 +1672,10 @@ impl DialogContent for AllTagsWindow {
             .primary()
             .track_focus(&self.close_focus)
             .on_click(cx.listener(|this, _, window, cx| {
-                this.leave(cx);
-                this.close_editor(window, cx);
+                if this.name_settled(window, cx) {
+                    this.leave(cx);
+                    this.close_editor(window, cx);
+                }
             }));
         vec![close.into_any_element()]
     }

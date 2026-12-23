@@ -3,9 +3,9 @@ use std::rc::Rc;
 use gpui::accesskit;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FillOptions, FillRule,
-    FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, LineJoin, PathBuilder, PathStyle,
-    Pixels, Point, Render, Rgba, SharedString, StrokeOptions, Subscription, Window, canvas, div,
-    point, prelude::*, px, size,
+    FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, LineJoin, MouseButton, PathBuilder,
+    PathStyle, Pixels, Point, Render, Rgba, SharedString, StrokeOptions, Subscription, Window,
+    canvas, div, point, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use hikari_i18n::FluentArgs;
@@ -748,6 +748,15 @@ impl ShapesWindow {
         });
     }
 
+    /// Asks about a refused name first; `false` while that question is open.
+    fn name_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.name_error.is_empty() {
+            let name = self.inputs(window, cx).name.read(cx).value().to_string();
+            self.name_left(name, window, cx);
+        }
+        !self.asking
+    }
+
     fn ask_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let own = self.own_count();
         let first = if own > 0 {
@@ -808,6 +817,9 @@ impl ShapesWindow {
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         let line = active_line_text(self.shell, cx);
         self.edition.add_shape(&line, Tier::Mine);
         self.kept(cx);
@@ -815,20 +827,29 @@ impl ShapesWindow {
         self.edit_name(window, cx);
     }
 
-    fn duplicate(&mut self, cx: &mut Context<Self>) {
+    fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         self.edition.duplicate();
         self.kept(cx);
         self.show_fields(cx);
     }
 
-    fn remove(&mut self, cx: &mut Context<Self>) {
+    fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         if self.edition.remove() {
             self.kept(cx);
         }
         self.show_fields(cx);
     }
 
-    fn take_from_line(&mut self, cx: &mut Context<Self>) {
+    fn take_from_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         let line = active_line_text(self.shell, cx);
         if self.edition.take_from_line(&line) {
             self.kept(cx);
@@ -847,14 +868,20 @@ impl ShapesWindow {
         self.kept(cx);
     }
 
-    fn undo(&mut self, cx: &mut Context<Self>) {
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         if self.edition.undo() {
             self.kept(cx);
         }
         self.show_fields(cx);
     }
 
-    fn redo(&mut self, cx: &mut Context<Self>) {
+    fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
         if self.edition.redo() {
             self.kept(cx);
         }
@@ -892,8 +919,8 @@ impl ShapesWindow {
             }
             "escape" if self.is_column() => self.close_editor(window, cx),
             "z" | "y" if ctrl && typing => {}
-            "z" if ctrl && !ks.modifiers.shift => self.undo(cx),
-            "z" | "y" if ctrl => self.redo(cx),
+            "z" if ctrl && !ks.modifiers.shift => self.undo(window, cx),
+            "z" | "y" if ctrl => self.redo(window, cx),
             "enter" if typing => {}
             "enter" if in_list && self.is_column() => self.close_editor(window, cx),
             "up" if in_list => self.select_row(selection - 1, cx),
@@ -977,7 +1004,12 @@ impl ShapesWindow {
                     preset.name.clone()
                 })
                 .aria_selected(selected)
-                .on_click(cx.listener(move |this, _, _, cx| this.select_row(i as i32, cx)));
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.asking {
+                        this.select_row(i as i32, cx);
+                    }
+                }));
             if selected {
                 row = row.bg(p.select).child(
                     div()
@@ -1038,7 +1070,7 @@ impl ShapesWindow {
                     "duplicate",
                     translate(cx, "visual-tools-duplicate"),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.duplicate(cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.duplicate(window, cx))),
             )
             .child(
                 ToolButton::new(
@@ -1048,7 +1080,7 @@ impl ShapesWindow {
                 )
                 .tip(delete_tip)
                 .disabled(!can_remove)
-                .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
             )
             .child(div().flex_1())
             .child(
@@ -1062,10 +1094,14 @@ impl ShapesWindow {
                             translate(cx, "visual-tools-more-options"),
                         )
                         .checked(self.more_at.is_some())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.more_at = Some(below(more_cell.get()));
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if this.name_settled(window, cx) {
+                                    this.more_at = Some(below(more_cell.get()));
+                                    cx.notify();
+                                }
+                            },
+                        )),
                     ),
             );
 
@@ -1165,7 +1201,7 @@ impl ShapesWindow {
         .min_width(0.0)
         .tooltip(translate(cx, "visual-tools-put-the-active-line-s"))
         .disabled(read_only)
-        .on_click(cx.listener(|this, _, _, cx| this.take_from_line(cx)));
+        .on_click(cx.listener(|this, _, window, cx| this.take_from_line(window, cx)));
 
         let mut column = if column_mode {
             div().w_full().flex().flex_col().gap(px(8.0))
@@ -1355,7 +1391,11 @@ impl DialogContent for ShapesWindow {
         let close = Button::new("shapes-close", translate(cx, "visual-tools-close"))
             .primary()
             .track_focus(&self.close_focus)
-            .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.name_settled(window, cx) {
+                    this.close_editor(window, cx);
+                }
+            }));
         vec![close.into_any_element()]
     }
 }

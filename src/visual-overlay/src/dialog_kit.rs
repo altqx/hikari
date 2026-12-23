@@ -261,31 +261,32 @@ pub(crate) fn ask<V: 'static>(
     show_dialog(window, cx, spec)
 }
 
+type HistoryStep<V> = fn(&mut V, &mut Window, &mut Context<V>);
+
 /// qt-final `EditionUndoRedo`: `undo` and `redo` name the steps, or are `None` when there is none.
 pub(crate) fn history_buttons<V: 'static>(
     id: &'static str,
     undo: Option<SharedString>,
     redo: Option<SharedString>,
-    on_undo: fn(&mut V, &mut Context<V>),
-    on_redo: fn(&mut V, &mut Context<V>),
+    on_undo: HistoryStep<V>,
+    on_redo: HistoryStep<V>,
     cx: &Context<V>,
 ) -> Vec<AnyElement> {
-    let button =
-        |icon: &str, label, tip, step: Option<SharedString>, act: fn(&mut V, &mut Context<V>)| {
-            let button = Button::new(
-                SharedString::from(format!("{id}-{icon}")),
-                translate(cx, label),
-            )
-            .icon(icon.to_owned())
-            .min_width(0.0)
-            .disabled(step.is_none())
-            .on_click(cx.listener(move |view, _, _, cx| act(view, cx)));
-            match step {
-                Some(step) => button.tooltip(tr(cx, tip, None, &[("arg1", step.to_string())])),
-                None => button,
-            }
-            .into_any_element()
-        };
+    let button = |icon: &str, label, tip, step: Option<SharedString>, act: HistoryStep<V>| {
+        let button = Button::new(
+            SharedString::from(format!("{id}-{icon}")),
+            translate(cx, label),
+        )
+        .icon(icon.to_owned())
+        .min_width(0.0)
+        .disabled(step.is_none())
+        .on_click(cx.listener(move |view, _, window, cx| act(view, window, cx)));
+        match step {
+            Some(step) => button.tooltip(tr(cx, tip, None, &[("arg1", step.to_string())])),
+            None => button,
+        }
+        .into_any_element()
+    };
     vec![
         button(
             "undo",
