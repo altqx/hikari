@@ -1,29 +1,32 @@
 use std::collections::BTreeSet;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    ParentElement as _, PathBuilder, SharedString, Styled as _, Window, accesskit, canvas, div,
-    point, prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, FontWeight,
+    IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, SharedString, Styled as _,
+    Subscription, Window, accesskit, canvas, div, point, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_document::{LineId, SubtitleDocument};
+use hikari_editor_core::TagColour;
 use hikari_export::{
     SRV3_BEVEL, SRV3_GLOW, SRV3_HARD_SHADOW, SRV3_SOFT_SHADOW, is_srv3_built_in_style,
     srv3_default_options, srv3_style_options,
 };
 use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    Button, CheckBox, ControlColours, ToolButton, focus_as_tab, focus_outline, tab_focused,
-    with_tooltip,
+    Button, CheckBox, ControlColours, ToolButton, drawn_button_with_focus, focus_as_tab,
+    focus_outline, with_tooltip,
 };
 use hikari_shell::{
-    LayoutDirection, LocaleDirectionExt as _, TypeRole, UiFontStyled as _, colour_to_rgba,
-    program_direction,
+    ColourPickerOptions, ColourPopover, ColourPopoverEvent, I18nHandle, LayoutDirection,
+    LocaleDirectionExt as _, TypeRole, UiFontStyled as _, colour_to_rgba, program_direction,
 };
 use hikari_subtitle::decode_styles;
 
 use super::{ExportDialogView, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, format_hex_rgb};
 use crate::qt_controls::{CONTROL_HEIGHT, POPUP_RADIUS, RADIUS, icon, role_px};
+use crate::shift_parts::{BoundsCell, record_bounds};
 
 const SHADOW_WIDTH: f32 = 220.0;
 const KARAOKE_WIDTH: f32 = 62.0;
@@ -69,15 +72,43 @@ const KARAOKE: usize = SHADOWS.len();
 const FIRST_COLOUR: usize = KARAOKE + 1;
 const RESET: usize = FIRST_COLOUR + COLOURS.len();
 
-pub(super) struct Srv3RowFocus([FocusHandle; RESET + 1]);
+pub(super) struct Srv3RowFocus {
+    controls: [FocusHandle; RESET + 1],
+    swatches: [BoundsCell; COLOURS.len()],
+}
 
 impl Srv3RowFocus {
     pub(super) fn new(row: &Srv3StyleRowState, cx: &mut App) -> Self {
         let tab_stop = if row.has_shadow { 0 } else { KARAOKE };
-        Self(std::array::from_fn(|i| {
-            cx.focus_handle().tab_stop(i == tab_stop)
-        }))
+        Self {
+            controls: std::array::from_fn(|i| cx.focus_handle().tab_stop(i == tab_stop)),
+            swatches: std::array::from_fn(|_| BoundsCell::default()),
+        }
     }
+}
+
+#[derive(Clone, Copy)]
+struct PickedSwatch {
+    index: usize,
+    column: usize,
+    before: Option<u32>,
+}
+
+/// The colour picker of the table and the swatch it was last opened from.
+#[derive(Default)]
+pub(super) struct Srv3Colours {
+    picker: Option<(Entity<ColourPopover>, Subscription)>,
+    picked: Option<PickedSwatch>,
+}
+
+impl Srv3Colours {
+    pub(super) fn picking(&self, cx: &App) -> bool {
+        (self.picker.as_ref()).is_some_and(|(picker, _)| picker.read(cx).is_open())
+    }
+}
+
+fn rgb_of(colour: TagColour) -> u32 {
+    u32::from_be_bytes([0, colour.r, colour.g, colour.b])
 }
 
 fn control_enabled(row: &Srv3StyleRowState, control: usize) -> bool {
@@ -147,7 +178,7 @@ fn t_for(key: &str, value: impl Into<FluentValue<'static>>, cx: &App) -> SharedS
 }
 
 impl ExportDialogView {
-    pub(super) fn srv3_table(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn srv3_table(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let dir = program_direction(cx);
         let c = ControlColours::active(cx);
         let rows: Vec<_> = (0..self.srv3_rows.len())
@@ -167,6 +198,10 @@ impl ExportDialogView {
             .border_color(colour_to_rgba(c.line))
             .child(srv3_header(&c, cx))
             .children(rows)
+            .children(
+                (self.srv3_colours.picker.as_ref())
+                    .map(|(picker, _)| div().absolute().child(picker.clone())),
+            )
             .child(
                 div()
                     .relative()
@@ -191,11 +226,11 @@ impl ExportDialogView {
             })
     }
 
-    fn srv3_row(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn srv3_row(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let dir = program_direction(cx);
         let c = ControlColours::active(cx);
         let row = &self.srv3_rows[index];
-        let focus = &self.srv3_focus[index].0;
+        let focus = &self.srv3_focus[index].controls;
         let has_focus = focus.iter().any(|f| f.is_focused(window));
         let name = SharedString::from(row.style_name.clone());
 
@@ -245,6 +280,10 @@ impl ExportDialogView {
             .track_focus(&focus[RESET])
             .on_click(cx.listener(move |this, _, _, cx| this.reset_srv3_row(index, cx)))
         });
+
+        let swatches: Vec<_> = (0..COLOURS.len())
+            .map(|column| self.srv3_swatch(index, column, window, cx))
+            .collect();
 
         let style = div()
             .flex_1()
@@ -317,7 +356,7 @@ impl ExportDialogView {
                     .flex()
                     .flex_row_for(dir)
                     .gap(px(6.0))
-                    .children((0..COLOURS.len()).map(|i| self.srv3_swatch(index, i, window, cx))),
+                    .children(swatches),
             )
             .child(div().size(px(CONTROL_HEIGHT)).flex_none().children(reset))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
@@ -332,7 +371,103 @@ impl ExportDialogView {
             .into_any_element()
     }
 
-    fn srv3_swatch(&self, index: usize, column: usize, window: &Window, cx: &App) -> AnyElement {
+    fn srv3_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<ColourPopover>> {
+        if let Some((picker, _)) = &self.srv3_colours.picker {
+            return Some(picker.clone());
+        }
+        let i18n = cx.try_global::<I18nHandle>()?.0.clone();
+        let settings = self.settings.clone();
+        let picker = cx.new(|cx| ColourPopover::installed(i18n, settings, WindowId(0), cx));
+        let events = cx.subscribe_in(&picker, window, Self::on_srv3_colour);
+        self.srv3_colours.picker = Some((picker.clone(), events));
+        Some(picker)
+    }
+
+    fn pick_srv3_colour(
+        &mut self,
+        index: usize,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(picker) = self.srv3_picker(window, cx) else {
+            return;
+        };
+        if let Some(colour) = picker.update(cx, |picker, cx| picker.accept_for_reopen(cx)) {
+            self.set_picked_colour(Some(rgb_of(colour)), cx);
+        }
+        let row = &self.srv3_rows[index];
+        let ColourColumn { slot, tip, .. } = COLOURS[column];
+        let before = row.colour(slot);
+        let options = ColourPickerOptions {
+            title: format!("{} · {}", t(tip, cx), row.style_name).into(),
+            has_alpha: false,
+            can_clear: true,
+            anchor: self.srv3_focus[index].swatches[column].get(),
+            ..ColourPickerOptions::default()
+        };
+        self.srv3_colours.picked = Some(PickedSwatch {
+            index,
+            column,
+            before,
+        });
+        let [_, r, g, b] = before.unwrap_or(0xFF_FF_FF).to_be_bytes();
+        picker.update(cx, |picker, cx| {
+            picker.open_with(TagColour::rgb(r, g, b), options, cx);
+        });
+        cx.notify();
+    }
+
+    fn set_picked_colour(&mut self, colour: Option<u32>, cx: &mut Context<Self>) {
+        if let Some(PickedSwatch { index, column, .. }) = self.srv3_colours.picked
+            && let Some(row) = self.srv3_rows.get_mut(index)
+        {
+            row.set_colour(COLOURS[column].slot, colour);
+            cx.notify();
+        }
+    }
+
+    fn on_srv3_colour(
+        &mut self,
+        picker: &Entity<ColourPopover>,
+        event: &ColourPopoverEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(PickedSwatch {
+            index,
+            column,
+            before,
+        }) = self.srv3_colours.picked
+        else {
+            return;
+        };
+        match event {
+            ColourPopoverEvent::Preview(colour) => {
+                self.set_picked_colour(Some(rgb_of(*colour)), cx);
+            }
+            ColourPopoverEvent::Clear => self.set_picked_colour(None, cx),
+            ColourPopoverEvent::Cancel => self.set_picked_colour(before, cx),
+            ColourPopoverEvent::Accept(_) | ColourPopoverEvent::StartScreenSample => {}
+        }
+        if !picker.read(cx).is_open()
+            && let Some(row) = self.srv3_focus.get(index)
+        {
+            window.focus(&row.controls[FIRST_COLOUR + column], cx);
+        }
+    }
+
+    fn srv3_swatch(
+        &self,
+        index: usize,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = ControlColours::active(cx);
         let row = &self.srv3_rows[index];
         let ColourColumn {
@@ -340,7 +475,7 @@ impl ExportDialogView {
         } = COLOURS[column];
         let colour = row.colour(slot);
         let enabled = !self.reported && row.colour_enabled(slot);
-        let focus = &self.srv3_focus[index].0[FIRST_COLOUR + column];
+        let focus = &self.srv3_focus[index].controls[FIRST_COLOUR + column];
         let (shown, tip) = match colour {
             Some(_) => {
                 let hex = format_hex_rgb(colour);
@@ -354,13 +489,17 @@ impl ExportDialogView {
             }
         };
         let danger = colour_to_rgba(c.danger);
-        // MUST KILL: the swatch opens nothing until the shared colour picker is in hikari-shell.
-        let swatch = div()
-            .id(("exportSrv3Colour", index * COLOURS.len() + column))
-            .a11y_button(format!(
-                "{}, {shown}",
-                t_for(name, row.style_name.clone(), cx)
-            ))
+        let id = ("exportSrv3Colour", index * COLOURS.len() + column);
+        let name = format!("{}, {shown}", t_for(name, row.style_name.clone(), cx));
+        let (button, outlined) = if enabled {
+            let pick = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.pick_srv3_colour(index, column, window, cx);
+            });
+            drawn_button_with_focus(id, focus, name, pick, window, cx)
+        } else {
+            (div().id(id).a11y_button(name), false)
+        };
+        let swatch = button
             .w(px(SWATCH_WIDTH))
             .h(px(CONTROL_HEIGHT))
             .rounded(px(RADIUS))
@@ -368,10 +507,8 @@ impl ExportDialogView {
             .border_color(colour_to_rgba(if enabled { c.control } else { c.disabled }))
             .bg(colour.map_or_else(|| colour_to_rgba(c.field), gpui::rgb))
             .relative()
-            .when(enabled, |d| d.track_focus(focus))
-            .when(enabled && tab_focused(focus, window, cx), |d| {
-                d.child(focus_outline(RADIUS, 1.0, &c))
-            })
+            .child(record_bounds(&self.srv3_focus[index].swatches[column]))
+            .when(outlined, |d| d.child(focus_outline(RADIUS, 1.0, &c)))
             .when(colour.is_none(), |d| {
                 d.child(
                     div().absolute().inset_0().overflow_hidden().child(
@@ -408,7 +545,7 @@ impl ExportDialogView {
             return;
         };
         let usable: Vec<_> = focus
-            .0
+            .controls
             .iter()
             .enumerate()
             .filter(|(control, _)| control_enabled(row, *control))

@@ -166,8 +166,9 @@ jobs:
         with:
           path: |
             out/git-cache
+            out/mkvtoolnix-cache
             out/vsfiltermod-cache
-          key: package-downloads-windows-${{ hashFiles('packaging/windows/git.lock', 'packaging/vsfiltermod.lock') }}
+          key: package-downloads-windows-${{ hashFiles('packaging/windows/git.lock', 'packaging/windows/mkvtoolnix.lock', 'packaging/vsfiltermod.lock') }}
 
       - name: Fetch what the package carries
         run: |
@@ -175,6 +176,8 @@ jobs:
           python packaging/fetch-vsfiltermod.py windows-x86_64 out/vsfiltermod
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/windows/fetch-git.py out/git
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/windows/fetch-mkvtoolnix.py out/mkvtoolnix
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/language_data.py windows-x86_64 out/language-data
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -185,6 +188,7 @@ jobs:
         with:
           path: |
             out/git-cache
+            out/mkvtoolnix-cache
             out/vsfiltermod-cache
           key: ${{ steps.package-downloads.outputs.cache-primary-key }}
 
@@ -216,6 +220,7 @@ jobs:
             --bin-dir target/dist `
             --vsfiltermod out/vsfiltermod `
             --git out/git `
+            --mkvtoolnix out/mkvtoolnix `
             --language-data out/language-data `
             --rust-notices out/rust-notices `
             --out out/package/payload/HikariSub `
@@ -237,6 +242,11 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $git -notmatch '^git version 2\.') { throw "bundled Git: $git" }
           & "$p/git/cmd/git.exe" lfs version
           if ($LASTEXITCODE -ne 0) { throw "the bundled Git doesn't find git-lfs" }
+
+          foreach ($tool in 'mkvmerge', 'mkvextract', 'mkvpropedit') {
+            $said = & "$p/mkvtoolnix/$tool.exe" --version
+            if ($LASTEXITCODE -ne 0 -or "$said" -notmatch "^$tool v\d+\.") { throw "bundled ${tool}: $said" }
+          }
 
           python tests/packaging/check-helpers.py --dir $p --helpers app,media,plugin,lua,confine
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -262,6 +272,13 @@ jobs:
           path: out/package/payload/HikariSub/
           if-no-files-found: error
           retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-windows-sources
+          path: out/mkvtoolnix/source/
+          if-no-files-found: error
+          retention-days: 14
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

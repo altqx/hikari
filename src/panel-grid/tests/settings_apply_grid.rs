@@ -900,6 +900,21 @@ fn presses_open_hidden_blocks_groups_and_generated_runs(cx: &mut TestAppContext)
     session.update(cx, |s, cx| s.set_selection(Selection::single(ids[5]), cx));
     cx.run_until_parked();
     assert_eq!(shown(cx), [1, 2, 3, 4, 5, 6]);
+
+    grid.update(cx, |grid, _| grid.set_size(300.0, row_y(3)));
+    let before = selection(cx);
+    let bar_y = row_y(3) - 2.0;
+    let scrolled = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let layout = &grid.read(cx).layout;
+            layout.content_x / layout.max_scroll_x()
+        })
+    };
+    for (x, expected) in [(250.0, 1.0), (1.0, 0.0)] {
+        press(x, bar_y, false, cx);
+        assert_eq!(scrolled(cx), expected);
+        assert_eq!(selection(cx), before);
+    }
 }
 
 struct Opening;

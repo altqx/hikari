@@ -6,7 +6,7 @@ use futures::{FutureExt, StreamExt};
 use gpui::{App, Task};
 use hikari_audio_core::{
     AudioBox, AudioBoxState, AudioCacheSettings, DisplayAudio, HelperAudioClient, LogLevel,
-    audio_box::ChooserAnswerFn, delete_old_audio_cache, legacy_accepted_streams,
+    SourceError, audio_box::ChooserAnswerFn, delete_old_audio_cache, legacy_accepted_streams,
 };
 use hikari_seams::MediaIndex;
 use hikari_settings::{WindowId, ids};
@@ -48,6 +48,7 @@ pub(crate) enum AudioStep {
     },
     Failed {
         declined: bool,
+        error: Option<SourceError>,
     },
 }
 
@@ -191,6 +192,7 @@ pub(crate) fn open_in_background(
                 (AudioBoxState::Ready, None) | (AudioBoxState::Closed, _) => {
                     break AudioStep::Failed {
                         declined: audio_box.declined(),
+                        error: audio_box.error(),
                     };
                 }
             };

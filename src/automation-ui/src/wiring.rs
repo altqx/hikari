@@ -86,7 +86,9 @@ pub fn register_automation_runtime(
                 AutomationRuntimeEvent::Installed(script) => {
                     tell_installed(script, &show_panel, cx);
                 }
-                AutomationRuntimeEvent::Changed | AutomationRuntimeEvent::RunFinished(_) => {}
+                AutomationRuntimeEvent::Changed
+                | AutomationRuntimeEvent::RunFinished(_)
+                | AutomationRuntimeEvent::ScriptFailed { .. } => {}
             }
             sync_macro_menu(&runtime, cx);
             cx.refresh_windows();

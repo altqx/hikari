@@ -86,12 +86,11 @@ pub use export_dialog::{
     ExportLineScope, ExportLossGroup, ExportQuestion, ExportQuestionKind, ExportReport,
     ExportScripts, ExportVideoFps, FOOTER_BUTTON_GAP_PX, LoadedExportScripts,
     NOTHING_LOST_BANNER_HEIGHT_PX, PluginExport, PluginExportDone, PluginExportFormat,
-    PluginExported, PluginExports, REPORT_EXTRA_HEIGHT_PX, ScriptSettingsRequest,
-    Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry,
-    encode_text_for_export, export_filters_to_save, format_meta, format_meta_by_id,
-    format_takes_encoding, format_uses_frames, is_ttml_format, is_valid_language_tag,
-    loss_description, loss_description_with, loss_kind_label, loss_kind_label_with,
-    open_export_window,
+    PluginExported, PluginExports, REPORT_EXTRA_HEIGHT_PX, ScriptSettingsRequest, Srv3ColourSlot,
+    Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry, encode_text_for_export,
+    export_filters_to_save, format_meta, format_meta_by_id, format_takes_encoding,
+    format_uses_frames, is_ttml_format, is_valid_language_tag, loss_description,
+    loss_description_with, loss_kind_label, loss_kind_label_with, open_export_window,
 };
 pub use external_problems::{
     ExternalProblems, ExternalProblemsChanged, ExternalSet, ExternalSetKey, external_problems,
@@ -118,7 +117,8 @@ pub use problems_panel::{
     seam_severity, severity_from_id, severity_id,
 };
 pub use resample_dialog::{
-    Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, open_resample_window,
+    Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, ResampleVideoMatrix,
+    open_resample_window,
 };
 pub use resample_interpolate::{ComparisonController, ResolutionMismatchPrompt};
 pub use script_properties_dialog::{

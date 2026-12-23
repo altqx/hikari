@@ -131,7 +131,8 @@ pub struct AudioPanelShared {
 /// What the Video panel shows, as the Audio panel marks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShownVideo {
-    pub frame: i64,
+    /// The frame a paused video shows. A stopped one shows none.
+    pub paused_frame: Option<i64>,
     /// The time being shown while the video plays.
     pub playing_ms: Option<i64>,
 }
@@ -316,6 +317,8 @@ pub struct AudioPanelView {
     zoom_before_karaoke: i32,
     shown_video: Option<ShownVideo>,
     canvas_bounds: Option<Bounds<Pixels>>,
+    line_waits_for_canvas: bool,
+    kept_sample: Option<i64>,
     scroll_track_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     scroll_drag: Option<f32>,
     _i18n_sub: Subscription,
@@ -563,6 +566,8 @@ impl AudioPanelView {
             zoom_before_karaoke: -1,
             shown_video: None,
             canvas_bounds: None,
+            line_waits_for_canvas: false,
+            kept_sample: None,
             scroll_track_bounds: Rc::default(),
             scroll_drag: None,
             _i18n_sub,
@@ -787,6 +792,7 @@ impl AudioPanelView {
         match audio {
             Some(ref a) => {
                 self.view.set_source(a.sample_rate(), a.sample_count());
+                self.view.update_samples();
                 if let Ok(mut tl) = self.shared.timeline.lock() {
                     let duration_ms = if a.sample_rate() > 0 {
                         a.sample_count().saturating_mul(1000) / i64::from(a.sample_rate())
@@ -808,6 +814,8 @@ impl AudioPanelView {
             }
             None => {
                 self.view.clear_source();
+                self.view.set_position(0);
+                self.kept_sample = None;
                 if let Ok(mut tl) = self.shared.timeline.lock() {
                     tl.clear_audio();
                 }
@@ -855,17 +863,32 @@ impl AudioPanelView {
         self.karaoke_mode
     }
 
+    /// Starts the audio that opens next at `sample`; `keep` holds that place even when the active
+    /// line is elsewhere.
+    pub fn start_next_audio_at(&mut self, sample: i64, keep: bool) {
+        let column = sample.checked_div(i64::from(self.view.samples()));
+        self.view.set_position(column.unwrap_or(0) as i32);
+        self.kept_sample = keep.then_some(sample);
+    }
+
     /// Selects the active line's times, as Qt does when audio opens or the line changes.
     pub fn select_active_line(&mut self, cx: &mut Context<Self>) -> bool {
+        let kept_sample = self.kept_sample.take();
         self.refresh_live_session(cx);
-        if self.active_line_record().is_none() {
-            return false;
+        let has_line = self.active_line_record().is_some();
+        if has_line {
+            self.load_active_line_timing();
+            if self.display_options.auto_scroll {
+                self.make_dialogue_visible(false, false);
+                self.line_waits_for_canvas = self.canvas_bounds.is_none();
+            }
         }
-        self.load_active_line_timing();
-        self.view
-            .centre_on(self.selection_start_ms, SCROLLBAR_THICKNESS);
+        if let Some(sample) = kept_sample {
+            self.view.update_position(sample, true, SCROLLBAR_THICKNESS);
+            self.line_waits_for_canvas = false;
+        }
         cx.notify();
-        true
+        has_line
     }
 
     /// Shows the selection's start, or its end, when the waveform scrolls by itself.
@@ -1204,6 +1227,30 @@ impl AudioPanelView {
         )
     }
 
+    /// Moves the end of the current syllable; `None` when there is none to move.
+    pub fn nudge_syllable_end(
+        &mut self,
+        delta_ms: i32,
+        shift_following: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        if self.is_tapping() || !self.karaoke_mode || !self.has_audio() || self.karaoke.count() <= 0
+        {
+            return None;
+        }
+        let start = self.committed_start(cx);
+        let moved = self.karaoke.move_syllable_end(
+            self.karaoke.current(),
+            delta_ms,
+            shift_following,
+            start,
+        );
+        if moved {
+            self.commit_karaoke(cx);
+        }
+        Some(moved)
+    }
+
     fn committed_start(&self, cx: &App) -> i32 {
         self.field_time(cx)
             .map_or(self.selection_start_ms, |f| f.at(self.selection_start_ms))
@@ -1531,7 +1578,7 @@ impl AudioPanelView {
 
     fn current_video_frame(&self) -> Option<AudioVideoFrame> {
         let tl = self.shared.timeline.lock().ok()?;
-        let frame = self.shown_video?.frame;
+        let frame = self.shown_video?.paused_frame?;
         let start_ms = tl.ms_at_frame(frame)? as i32;
         let previous_ms = if frame > 0 {
             tl.ms_at_frame(frame - 1).unwrap_or(i64::from(start_ms)) as i32
@@ -1567,6 +1614,7 @@ impl AudioPanelView {
             self.audio_settings.default_duration_ms,
         );
         self.previous_active_index = Some(active_idx);
+        self.karaoke.set_current(0);
         self.selection_start_ms = start_ms;
         self.selection_end_ms = end_ms;
         self.modified = false;
@@ -1919,6 +1967,9 @@ impl Render for AudioPanelView {
             TIMELINE_HEIGHT,
             SCROLLBAR_THICKNESS,
         );
+        if self.canvas_bounds.is_some() && std::mem::take(&mut self.line_waits_for_canvas) {
+            self.make_dialogue_visible(false, false);
+        }
 
         let audio = self
             .shared
