@@ -1430,6 +1430,22 @@ impl LiveVideoFrameSource {
         s.sync_cached_frames(false);
     }
 
+    /// The shown frame without subtitles, also while playing.
+    pub fn shown_picture(&self) -> Option<VideoSnapshot> {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let index = s.session.shown_frame();
+        let ordered = s.session.order_picture(index, false).ok()?;
+        Some(VideoSnapshot::new(ordered.width, ordered.height, || {
+            let frame = ordered.wait().map_err(|e| e.to_string())?;
+            let SnapshotImage { width, height, rgb } = snapshot_image(&frame, None);
+            Ok(SnapshotPicture {
+                width,
+                height,
+                pixels: SnapshotPixels::Rgb(rgb),
+            })
+        }))
+    }
+
     #[allow(dead_code)]
     pub fn path(&self) -> Option<PathBuf> {
         self.inner
