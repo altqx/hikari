@@ -17,7 +17,7 @@ use crate::controller::VisualToolsController;
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity, session_supports_visual_tools};
 use crate::motion_window::{Kind, Status, general, tr};
-use crate::views::{family_hint_ftl, family_tooltip_ftl, translate, translate_count};
+use crate::views::{family_tooltip_ftl, translate, translate_count};
 
 /// Returns the `hikari_shell::GUIDE_LINKS` panel surface ID for `family`.
 pub const fn family_guide_id(family: Family) -> &'static str {
@@ -434,7 +434,6 @@ impl AllTagsEditorState {
 pub struct VisualToolGuideState {
     pub family: Family,
     pub title: String,
-    pub hint: String,
     pub writes_tags: Option<&'static str>,
     pub writes_note: Option<String>,
     pub bullets: Vec<String>,
@@ -445,7 +444,6 @@ impl VisualToolGuideState {
     /// Builds the localized guide card for `family`, resolving its online documentation link via `hikari-shell`.
     pub fn for_family(family: Family, cx: &App) -> Self {
         let title = translate(cx, family_tooltip_ftl(family)).to_string();
-        let hint = translate(cx, family_hint_ftl(family)).to_string();
         let writes_tags: Option<&'static str> = match family {
             Family::Crosshair | Family::Position => Some("\\pos(x,y)"),
             Family::Move => Some("\\move(x1,y1,x2,y2,t1,t2)"),
@@ -556,7 +554,6 @@ impl VisualToolGuideState {
         Self {
             family,
             title,
-            hint,
             writes_tags,
             writes_note,
             bullets,

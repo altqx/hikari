@@ -1460,7 +1460,7 @@ impl Render for VisualSubBar {
             }
             Some(Popup::Tags { at, picker, .. }) => bar = bar.child(tag_popup(at, picker)),
             Some(Popup::Guide { at }) => {
-                let body = render_guide(family, &hint, cx);
+                let body = render_guide(family, cx);
                 bar = bar.child(popover(at, "visual-tool-guide-popover", body, cx));
             }
             None => {}
