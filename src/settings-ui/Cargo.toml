@@ -19,6 +19,7 @@ hikari-dock.workspace = true
 hikari-i18n.workspace = true
 hikari-package-info = { path = "../package-info" }
 hikari-settings.workspace = true
+hikari-settings-import = { path = "../settings-import" }
 hikari-shell.workspace = true
 hikari-telemetry = { path = "../telemetry" }
 hikari-theme.workspace = true
