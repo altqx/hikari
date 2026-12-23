@@ -6,14 +6,12 @@ use hikari_ass::lyrics_import::{
     LyricsOptions, LyricsProblem, LyricsProblemKind, lyrics_encrypted, lyrics_format_of,
     read_lyrics,
 };
-use hikari_ass::{
-    Loaded, SaveOptions, encode_subtitle, load_ass, load_subtitle, with_generator_comment,
-};
+use hikari_ass::{Loaded, SaveOptions, encode_subtitle, load_subtitle, with_generator_comment};
 use hikari_subtitle::{
     Document, SharedLine, StyleSlot, StyleValues, SubtitleFormat, style_raw_fields,
 };
 
-use crate::session::{DEFAULT_ASS_SCRIPT, DocumentSession, SubtitleDocument};
+use crate::session::{DocumentSession, SubtitleDocument};
 use crate::state::{
     ContentId, DocumentId, PermitId, SaveRefusal, SaveStatus, Selection, WriteOutcome,
 };
@@ -595,21 +593,8 @@ impl<R: FileReadPort, P: FilePort> DocumentFiles<R, P> {
     /// Creates a new untitled ASS document using configured new-file styles, marked saved and new.
     pub fn create_new(&mut self) -> DocumentId {
         let id = self.take_document_id();
-        let mut document = Document::new(load_ass(DEFAULT_ASS_SCRIPT).document);
-        if let Some(ref mut source) = self.new_file_styles
-            && let Some(styles) = source()
-            && !styles.styles.is_empty()
-        {
-            apply_new_file_styles(&mut document, &styles);
-        }
-        let mut session = DocumentSession::new(document, false);
-        let content = session.content_id();
-        session.mark_saved(content);
-        session.mark_new_document();
-        let first = session.document().lines().next().map(|l| l.id);
-        if let Some(first) = first {
-            session.set_selection(Selection::single(first));
-        }
+        let styles = self.new_file_styles.as_mut().and_then(|source| source());
+        let session = DocumentSession::new_ass(styles.as_ref());
         self.documents.insert(
             id,
             Entry {
@@ -1040,7 +1025,7 @@ const fn open_error(err: ReadError) -> OpenError {
     }
 }
 
-fn apply_new_file_styles(document: &mut SubtitleDocument, styles: &NewFileStyles) {
+pub(crate) fn apply_new_file_styles(document: &mut SubtitleDocument, styles: &NewFileStyles) {
     let slots: Vec<StyleSlot> = styles
         .styles
         .iter()

@@ -164,7 +164,7 @@ fn elide_middle(text: &str, width: Pixels, window: &Window, cx: &App) -> SharedS
     shortened(low).into()
 }
 
-fn start_folder(role: FileDialogRole, shell: WindowId, cx: &App) -> PathBuf {
+pub(crate) fn start_folder(role: FileDialogRole, shell: WindowId, cx: &App) -> PathBuf {
     let memory = cx
         .try_global::<LastDirMemory>()
         .cloned()

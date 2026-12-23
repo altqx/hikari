@@ -13,10 +13,10 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, EditableComboBox, Segment, SegmentedButtons,
 };
 use hikari_shell::{
-    CommandError, I18nHandle, LocaleChanged, LogNoticeRequest, LogSeverity, MediaSessionEntity,
-    ServiceRegistryGlobal, SettingsEntity, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
-    post_notice, shown_lines,
+    CommandError, I18nHandle, LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest,
+    LogSeverity, MediaSessionEntity, ServiceRegistryGlobal, SettingsEntity, SettingsHandle,
+    ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    document_settings_window, post_notice, program_direction, shown_lines,
 };
 use hikari_subtitle::{LineVisibility, decode_styles};
 use hikari_tools::case_fold::unicode_fold;
@@ -679,10 +679,11 @@ fn format_select_result(
     i18n.format(key, &args)
 }
 
-fn grid_row(label_text: Option<SharedString>, content: impl IntoElement) -> Div {
+fn grid_row(label_text: Option<SharedString>, content: impl IntoElement, cx: &App) -> Div {
+    let dir = program_direction(cx);
     div()
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_center()
         .gap(px(8.0))
         .child(
@@ -748,6 +749,7 @@ impl Render for SelectLinesDialogView {
             SharedString::from(with_app_i18n(cx, |i| i.get(key).into_owned()))
         };
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let overlaps = self.opts.field == SelectField::Overlaps;
         let weak = cx.entity().downgrade();
 
@@ -816,7 +818,7 @@ impl Render for SelectLinesDialogView {
         let find_row = div()
             .flex_1()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
             .child(with_choice)
@@ -829,7 +831,7 @@ impl Render for SelectLinesDialogView {
             .unwrap_or(0);
         let match_row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(18.0))
             .child(
@@ -867,7 +869,7 @@ impl Render for SelectLinesDialogView {
             );
         let lines_row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(18.0))
             .child(
@@ -919,20 +921,23 @@ impl Render for SelectLinesDialogView {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(grid_row(Some(t("select-lines-find", cx)), find_row))
-            .child(grid_row(None, match_row))
+            .child(grid_row(Some(t("select-lines-find", cx)), find_row, cx))
+            .child(grid_row(None, match_row, cx))
             .child(grid_row(
                 Some(t("select-lines-in", cx)),
                 div().w(px(214.0)).child(fields_box),
+                cx,
             ))
-            .child(grid_row(Some(t("select-lines-lines", cx)), lines_row))
+            .child(grid_row(Some(t("select-lines-lines", cx)), lines_row, cx))
             .child(grid_row(
                 Some(t("select-lines-selection", cx)),
                 div().flex_1().child(modes),
+                cx,
             ))
             .child(grid_row(
                 Some(t("select-lines-then", cx)),
                 div().w(px(214.0)).child(actions_box),
+                cx,
             ));
 
         let all_tabs = Button::new("selectRunAllTabs", t("select-lines-select-in-all-tabs", cx))

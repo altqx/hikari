@@ -5139,6 +5139,7 @@ dependencies = [
  "hikari-shell",
  "hikari-subtitle",
  "hikari-text-encoding",
+ "hikari-text-services",
  "hikari-theme",
  "hikari-tools",
  "hikari-workspace",
