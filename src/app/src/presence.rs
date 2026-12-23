@@ -19,7 +19,8 @@ use hikari_presence::{
 use hikari_settings::WindowId;
 use hikari_settings_ui::{DiscordPreview, DiscordSettingsHost};
 use hikari_shell::{
-    I18nHandle, ProjectsHandle, SettingsChanged, SettingsHandle, WorkspaceHandle, window_project,
+    I18nHandle, SettingsChanged, SettingsHandle, WorkspaceHandle, active_settings_window,
+    shell_window_of, window_project,
 };
 use hikari_tools::qc_notes::document_qc_notes;
 use hikari_tools_ui::{PROBLEMS_PANEL_NAME, STYLE_MANAGER_PANEL_NAME};
@@ -241,10 +242,8 @@ fn active_notes(cx: &App) -> Option<(DocumentId, usize)> {
 
 fn workspace_state(shell: Option<AnyWindowHandle>, cx: &mut App) -> WorkspaceState {
     let window = shell
-        .zip(cx.try_global::<ProjectsHandle>())
-        .map_or(WindowId(0), |(shell, projects)| {
-            projects.0.read(cx).settings_window(shell.window_id())
-        });
+        .and_then(|shell| shell_window_of(shell.window_id(), cx))
+        .unwrap_or_else(|| active_settings_window(cx));
     let video = active_video_panel(cx);
     let video = video.as_ref().map(|video| video.read(cx));
     let typesetting = video.is_some_and(|video| video.is_typesetting_fullscreen());

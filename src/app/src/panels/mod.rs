@@ -528,6 +528,7 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
         ),
         DockWorkspaceEvent::SideBarsChanged => schedule_save(cx),
         DockWorkspaceEvent::LayoutChangeRefused { .. } => notices::say_layout_is_locked(cx),
+        DockWorkspaceEvent::PanelShown { .. } => {}
     })
     .detach();
     let area = dock.read(cx).dock_area().clone();
