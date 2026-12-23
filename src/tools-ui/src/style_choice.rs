@@ -165,8 +165,12 @@ impl StyleManagerView {
         self.set_selected_rows(store, rows);
         let edited =
             self.editor.active && self.editor.in_store == store && self.editor.original.is_some();
-        if edited && self.dirty() {
-            self.rebase_edit(store, window, cx);
+        let first = self.selected_rows(store).first().copied();
+        if edited
+            && self.dirty()
+            && let Some(first) = first
+        {
+            self.rebase_edit(store, first, window, cx);
         } else if edited {
             self.open_chosen(store, window, cx);
         }
@@ -174,15 +178,33 @@ impl StyleManagerView {
         cx.notify();
     }
 
-    fn rebase_edit(&mut self, store: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the chosen styles of the file again if the edited one, or what they share, is new.
+    pub(crate) fn reopen_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.opened_as_it_is(false, self.selected_rows(false).first().copied(), cx) {
+            self.open_chosen(false, window, cx);
+        }
+    }
+
+    fn opened_as_it_is(&self, store: bool, row: Option<usize>, cx: &App) -> bool {
+        row.and_then(|row| self.style_at(store, row, cx)) == self.editor.original
+            && self.differing_in_selection(store, cx) == self.editor.opened_mixed
+    }
+
+    pub(crate) fn rebase_edit(
+        &mut self,
+        store: bool,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.opened_as_it_is(store, Some(row), cx) {
+            self.editor.row = Some(row);
+            return;
+        }
         let changed = self.changed_fields();
         let draft = self.editor.draft.clone();
         let renamed = (self.editor.original.as_ref()).is_some_and(|o| o.name != draft.name);
-        let Some(&first) = self.selected_rows(store).first() else {
-            self.end_edit(cx);
-            return;
-        };
-        let Some(opened) = self.open_edit(store, first, cx) else {
+        let Some(opened) = self.open_edit(store, row, cx) else {
             return;
         };
         self.editor.opened_mixed = self.differing_in_selection(store, cx);

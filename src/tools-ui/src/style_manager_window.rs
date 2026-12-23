@@ -264,6 +264,8 @@ pub(crate) struct Widgets {
 pub(crate) struct WindowUi {
     widgets: Option<Widgets>,
     subs: Vec<Subscription>,
+    pub(crate) document_sub: Option<Subscription>,
+    pub(crate) seen_styles: StyleList,
     picks_mixed_colour: bool,
     swatch_bounds: [Rc<Cell<Bounds<Pixels>>>; 4],
     problem: Option<String>,
@@ -505,6 +507,7 @@ impl StyleManagerView {
                 alphas,
                 colour_picker,
             });
+            self.watch_document(window, cx);
             self.load_widgets(window, cx);
         }
         self.ui.widgets.as_ref().expect("built above")
@@ -657,20 +660,23 @@ impl StyleManagerView {
 
     fn document_rows(&self, cx: &mut App) -> Option<Vec<RowData>> {
         let session = self.active_session(cx)?;
-        let (styles, counts) = {
+        let styles: Vec<(StyleValues, usize)> = {
             let session = session.read(cx).session();
-            let styles = document_styles(session)?;
-            let mut counts: HashMap<Vec<u8>, usize> = HashMap::new();
+            let mut counts: HashMap<&[u8], usize> = HashMap::new();
             for line in session.document().lines() {
-                *counts.entry(line.style.clone()).or_default() += 1;
+                *counts.entry(&line.style).or_default() += 1;
             }
-            (styles, counts)
+            let lines = |style: &StyleValues| counts.get(style.name.as_slice()).copied();
+            (document_styles(session)?.into_iter())
+                .map(|style| (lines(&style).unwrap_or(0), style))
+                .map(|(lines, style)| (style, lines))
+                .collect()
         };
         Some(
             styles
                 .into_iter()
-                .map(|style| RowData {
-                    lines: Some(counts.get(&style.name).copied().unwrap_or(0)),
+                .map(|(style, lines)| RowData {
+                    lines: Some(lines),
                     missing: missing_font(&style, cx),
                     style,
                 })
@@ -702,8 +708,12 @@ impl StyleManagerView {
     }
 
     pub(crate) fn forget_edit_state(&mut self) {
-        self.ui.problem = None;
+        self.forget_problem();
         self.ui.rename_lines = true;
+    }
+
+    pub(crate) fn forget_problem(&mut self) {
+        self.ui.problem = None;
     }
 
     fn start_new(&mut self, store: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -762,7 +772,9 @@ impl StyleManagerView {
             Some("apply") if self.apply_edit(window, cx) => self.take_step(step, window, cx),
             Some("apply") if step == StyleStep::FollowDocument => {
                 let reason = self.name_problem(cx).unwrap_or_default();
-                self.report_dropped(reason, cx);
+                if !self.apply_without_renaming(&reason, window, cx) {
+                    self.report_dropped(reason, cx);
+                }
                 self.revert(window, cx);
                 self.take_step(step, window, cx);
             }
@@ -836,6 +848,7 @@ impl StyleManagerView {
             StyleStep::DeleteUnused => self.delete_unused(window, cx),
             StyleStep::FollowDocument => {
                 self.document = self.workspace.read(cx).active_document();
+                self.watch_document(window, cx);
                 self.sync_font_catalog_project(cx);
                 self.doc_selected.clear();
                 let catalogue_moved = self.follow_catalogue(cx);
@@ -863,7 +876,7 @@ impl StyleManagerView {
         )
     }
 
-    fn report_dropped(&self, reason: String, cx: &mut Context<Self>) {
+    pub(crate) fn report_dropped(&self, reason: String, cx: &mut Context<Self>) {
         let title = self.tf(
             "styles-changes-to-not-applied",
             &[("arg1", FluentValue::from(self.edited_name()))],
@@ -978,7 +991,7 @@ impl StyleManagerView {
         }
     }
 
-    fn apply_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn apply_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.dirty() {
             return true;
         }
@@ -1093,6 +1106,7 @@ impl StyleManagerView {
             let _ = session.update(cx, |ent, cx| {
                 ent.update_session(cx, |s| set_document_styles(s, &kept, &origin, None, None))
             });
+            self.see_document_styles(cx);
         }
         self.set_selected_rows(store, Vec::new());
         let left = self.shown_of(store, &[0], cx);
@@ -1851,6 +1865,13 @@ impl StyleManagerView {
         let index = picker.read(cx).slot() as usize;
         if let Some(last) = picker.update(cx, |picker, cx| picker.accept_for_reopen(cx)) {
             self.set_colour(index, style_colour(last), window, cx);
+        }
+    }
+
+    pub(crate) fn drop_colour_pick(&self, cx: &mut Context<Self>) {
+        if let Some(widgets) = &self.ui.widgets {
+            let picker = widgets.colour_picker.clone();
+            picker.update(cx, |picker, cx| picker.accept_for_reopen(cx));
         }
     }
 
