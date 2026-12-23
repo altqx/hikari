@@ -1106,7 +1106,8 @@ mod tests {
             cx.run_until_parked();
         };
         activate(first, cx);
-        let text = b"[Script Info]\nPlayResX: 320\nPlayResY: 240\n\n[Events]\n";
+        let text = b"[Script Info]\nPlayResX: 320\nPlayResY: 240\n\n[Events]\n\
+            Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Hello\n";
         let subtitles = SubtitleDocument::new(load_subtitle(text, "ass").expect("ASS").document);
         let document = workspace.update(cx, |workspace, cx| {
             workspace.create_unsaved_in(first, subtitles, cx)
