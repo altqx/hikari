@@ -19,7 +19,9 @@ use hikari_text_encoding::is_wide_text;
 use serde_json::{Value, json};
 
 use crate::automation_plugins::formats::{FileBytes, bytes_to_save, format_to_save};
-use crate::background_save::{Content, StartedSave, moving_to, target_of, write_in_background};
+use crate::background_save::{
+    Content, SaveLimits, StartedSave, moving_to, target_of, write_in_background,
+};
 use crate::lifecycle::hss::settle_new_format;
 use crate::lifecycle::{tab_title, tr, tr_args};
 use crate::video_wiring::{live_video, open_subtitle_file, shown_script};
@@ -287,11 +289,22 @@ pub(crate) type Saved = Box<dyn FnOnce(Result<Value, SaveFailure>, &mut App)>;
 
 /// Saves `id` as it is now. `done` runs once the file is written or the save has failed.
 pub(crate) fn save_and_then(id: DocumentId, save_as: Option<PathBuf>, done: Saved, cx: &mut App) {
+    save_within(id, save_as, SaveLimits::default(), done, cx);
+}
+
+/// As [`save_and_then`], within `limits`.
+pub(crate) fn save_within(
+    id: DocumentId,
+    save_as: Option<PathBuf>,
+    limits: SaveLimits,
+    done: Saved,
+    cx: &mut App,
+) {
     let save_as = save_as.or_else(|| moving_to(id, cx));
     let format = destination_of(id, save_as.as_deref(), cx)
         .and_then(|path| format_to_save(id, &path, save_as.is_some(), cx));
     let save = match start_save(id, save_as, cx) {
-        Ok(save) => save,
+        Ok(save) => StartedSave { limits, ..save },
         Err(failure) => {
             done(Err(failure), cx);
             return;
@@ -383,6 +396,7 @@ fn start_save(
     let target = target_of(&plan.destination, cx);
     Ok(StartedSave {
         number,
+        limits: SaveLimits::default(),
         plan,
         target,
         tab_file,

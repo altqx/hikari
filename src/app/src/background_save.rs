@@ -215,6 +215,7 @@ struct Expected {
     target: SaveTarget,
     known: Option<Vec<u8>>,
     follows_ours: bool,
+    only_new_file: bool,
     ours: OurWrites,
 }
 
@@ -228,7 +229,7 @@ impl Expected {
         let ours = self.ours.with(|ours| ours.get(&key).copied());
         let ours = ours.filter(|_| self.follows_ours);
         if self.known.is_none() && ours.is_none() {
-            return true;
+            return !self.only_new_file || found.is_none();
         }
         self.known.is_some() && found == self.known.as_deref()
             || ours.is_some() && found.map(digest) == ours
@@ -241,8 +242,17 @@ struct SavesWritten(HashMap<DocumentId, HashMap<SaveTarget, u64>>);
 
 impl Global for SavesWritten {}
 
+/// How a save differs from an ordinary one.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SaveLimits {
+    /// The file wasn't there when the user agreed, so one that is there now stays.
+    pub(crate) only_new_file: bool,
+    pub(crate) no_ass_copy: bool,
+}
+
 pub(crate) struct StartedSave {
     pub(crate) number: u64,
+    pub(crate) limits: SaveLimits,
     pub(crate) plan: SavePlan,
     pub(crate) target: SaveTarget,
     /// The file the tab had when the save started.
@@ -523,10 +533,13 @@ pub(crate) fn write_in_background(save: StartedSave, content: Content, done: Sav
         target: target.clone(),
         known: owns.then(|| known(cx)).flatten(),
         follows_ours: saves.queue.is_saving_to(document, &target),
+        only_new_file: save.limits.only_new_file,
         ours: saves.ours.clone(),
     };
     let known_bytes = is_wide.then(|| known(cx)).flatten();
-    let ass = AssCopy::wanted(document, &destination, cx);
+    let ass = (!save.limits.no_ass_copy)
+        .then(|| AssCopy::wanted(document, &destination, cx))
+        .flatten();
     let mut targets = vec![target.clone()];
     if let Some(ass) = &ass {
         targets.push(target_of(&ass.path(), cx));
@@ -674,6 +687,7 @@ fn apply_finished(finished: Finished, cx: &mut App) -> Result<Value, SaveFailure
         plan,
         target,
         tab_file,
+        ..
     } = save;
     let save_as = plan.save_as;
     let completion = completion_of(plan, written.outcome, Some(written.bytes));

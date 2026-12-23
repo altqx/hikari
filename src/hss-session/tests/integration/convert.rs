@@ -3,9 +3,10 @@ use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{CompileOptions, NoopGeneratorProvider, compile_to_ass, parse_hss};
 use hikari_hss_session::{
-    Conversion, HssBinding, HssSaveRefusal, NotCarried, UnsupportedEdit, convert_to_hss, open_hss,
+    Conversion, HssBinding, HssSaveRefusal, NameOnDisk, NotCarried, UnsupportedEdit,
+    convert_to_hss, open_hss,
 };
-use hikari_subtitle::{Line, LineFields, Record, SectionKind};
+use hikari_subtitle::{Line, LineFields, Record, SavePlace, SectionKind};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -99,7 +100,7 @@ HikariSub Source: ep04.hss
 Hikari QC 1: 0:00:01.00,Text,open,Check the joke
 
 [Aegisub Project Garbage]
-Automation Scripts: |lib/shake.lua|~fade.lua
+Automation Scripts: |lib/shake.lua|~fade.lua|~/opt/all.lua
 Odd: 1
 Active Line: 3
 
@@ -114,8 +115,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 ; part B
 Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,Hello
 
+[Aegisub Extradata]
+Data: 7,custom,enobody
+
 [Custom Extra]
 alpha=beta
+
+[Broken
+gamma
+
+[Fonts]
+fontname: cut.ttf
+!!!!!
 ";
     let (mut document, conversion) = converted(ass.as_bytes(), Path::new("ep04.ass"));
     let record = |text: &str| NotCarried::Record {
@@ -127,10 +138,20 @@ alpha=beta
             NotCarried::HiddenStyle {
                 name: "Sign".to_owned()
             },
+            NotCarried::File {
+                name: "cut.ttf".to_owned()
+            },
+            NotCarried::LocalPath {
+                path: "/opt/all.lua".to_owned()
+            },
             record("; before"),
             record("; signs by Mika"),
             record("Stile: Sign"),
             record("; part B"),
+            NotCarried::UnusedExtradata,
+            NotCarried::Section {
+                header: "[Broken".to_owned()
+            },
             NotCarried::ProjectKey {
                 key: "Odd".to_owned()
             },
@@ -148,7 +169,9 @@ alpha=beta
     ] {
         assert!(text.contains(kept), "{kept}: {text}");
     }
-    assert!(!text.contains("Arial"));
+    for left in ["Arial", "cut.ttf", "/opt/all.lua", "gamma"] {
+        assert!(!text.contains(left), "{left}: {text}");
+    }
     let opened = SubtitleDocument::new(open_hss(text.as_bytes(), None).document);
     assert_eq!(saved(&opened), text.as_bytes());
 
@@ -158,6 +181,54 @@ alpha=beta
         refused.unwrap_err(),
         HssSaveRefusal::Unsupported(vec![UnsupportedEdit::ProjectKeyNotKept {
             key: "Odder".to_owned()
+        }])
+    );
+}
+
+const TWO_SIGNS: &str = "[Script Info]
+ScriptType: v4.00+
+
+[Aegisub Project Garbage]
+Automation Scripts: ~fade.lua|lib/shake.lua
+Video File: ep04.mkv
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sign,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+Style: Sign,Georgia,50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+";
+
+#[test]
+fn a_conversion_into_another_folder_keeps_its_paths_on_the_same_files() {
+    let (document, _) = converted(TWO_SIGNS.as_bytes(), Path::new("/subs/ep04.ass"));
+    let place = SavePlace {
+        file: Path::new("/release/ep04.hss"),
+        ..SavePlace::default()
+    };
+    let binding = HssBinding::of(&document).unwrap();
+    let save = binding
+        .encode_at(&document, place, &|_, _| NameOnDisk::Free)
+        .unwrap();
+    let header = parse_hss(&save.bytes).document.header;
+    assert_eq!(header.video.as_deref(), Some("../subs/ep04.mkv"));
+    assert_eq!(
+        header.automation,
+        ["../subs/fade.lua", "../subs/lib/shake.lua"]
+    );
+}
+
+#[test]
+fn a_hidden_style_changed_after_the_conversion_refuses_the_save() {
+    let (mut document, _) = converted(TWO_SIGNS.as_bytes(), Path::new("ep04.ass"));
+    let style = TWO_SIGNS.split_once("Style: ").unwrap().1.lines().next();
+    let changed = style.unwrap().replace("Arial", "Verdana");
+    let fields = changed.split(',').map(|field| field.as_bytes().to_vec());
+    assert!(document.edit_style(0, fields.collect()));
+    let refused = HssBinding::of(&document).unwrap().encode(&document);
+    assert_eq!(
+        refused.unwrap_err(),
+        HssSaveRefusal::Unsupported(vec![UnsupportedEdit::StyleNotKept {
+            name: "Sign".to_owned()
         }])
     );
 }

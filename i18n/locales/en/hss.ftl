@@ -87,13 +87,21 @@ hss-convert-everything = Everything is carried over.
 
 hss-convert-hidden-style = An earlier style with the name { $name }, which a later one replaces
 
+hss-convert-file = Attached file { $name }, which can’t be read
+
+hss-convert-local-path = { $path }, which only this computer has
+
+hss-convert-unused-extradata = Aegisub’s extra data that no line uses
+
+hss-convert-section = Section { $name }
+
 hss-convert-project-key = Project setting { $name }
 
 hss-convert-hikari-section = What an older HikariSub kept in its own section
 
-hss-convert-scripts = Scripts that can load now
+hss-convert-scripts = Scripts that can load when you open the .hss again
 
-hss-convert-scripts-ask = HikariSub asks before it runs one.
+hss-convert-scripts-ask = HikariSub asks before it runs one, unless you already allowed it.
 
 hss-convert-delete = Delete { $ass } afterwards
 
@@ -105,7 +113,11 @@ hss-converted = Converted to { $hss }
 
 hss-convert-ass-stays = { $ass } is still in the folder.
 
-hss-convert-ass-changed = { $ass } was changed in another program, so it wasn’t deleted.
+hss-convert-ass-changed = { $ass } isn’t the file HikariSub last read, so it wasn’t deleted.
+
+hss-convert-not-confirmed = The disk didn’t confirm that { $hss } is stored, so { $ass } wasn’t deleted.
+
+hss-convert-same-file = { $hss } is a link to { $ass }, so nothing was written. Choose another name.
 
 hss-convert-ass-not-deleted = { $ass } couldn’t be moved to the trash, so it is still in the folder.
 

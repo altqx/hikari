@@ -1,12 +1,15 @@
-use crate::binding::{HssBinding, UnsupportedEdit, open_hss};
-use crate::media::{PROJECT_GARBAGE, stray_text, unheld_sections};
+use crate::binding::{HssBinding, UnsupportedEdit, document_info, document_styles, open_hss};
+use crate::info::InfoPair;
+use crate::media::{Media, PROJECT_GARBAGE, stray_text, unheld_sections};
+use crate::reconcile::text;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     AssBlock, BlockMeta, HssBlock, HssDocument, HssId, IdError, encode_hss,
     extract_episode_from_filename, qc_note_of, section_body, unmarked_script_paths,
 };
 use hikari_subtitle::{
-    GroupMarker, NativeSource, Record, SectionKind, StyleRecord, SubtitleFormat,
+    AttachedFile, GroupMarker, LineFields, NativeSource, SectionKind, StyleRecord, SubtitleFormat,
+    attached_files,
 };
 use std::collections::HashSet;
 use std::path::Path;
@@ -21,14 +24,51 @@ pub enum NotCarried {
     HiddenStyle {
         name: String,
     },
+    /// A font or graphic whose data can't be decoded.
+    File {
+        name: String,
+    },
+    /// An absolute path, which only this computer has.
+    LocalPath {
+        path: String,
+    },
     ProjectKey {
         key: String,
     },
     /// HikariSub's own section, with more than the layout.
     HikariSection,
+    /// Entries of the `[Aegisub Extradata]` section that no Line uses, or that can't be read.
+    UnusedExtradata,
+    Section {
+        header: String,
+    },
     Record {
         text: String,
     },
+}
+
+/// What the `.ass` held when it was converted, for the saves of the open tab.
+#[derive(Debug)]
+pub(crate) struct Converted {
+    /// What the saves may leave out: all of it is in [`Conversion::not_carried`] or elsewhere in the `.hss`.
+    pub agreed: Vec<UnsupportedEdit>,
+    pub unreadable: Vec<AttachedFile>,
+    pub info: Vec<InfoPair>,
+    pub media: Media,
+    hidden: Vec<StyleRecord>,
+}
+
+impl Converted {
+    /// `styles` without the ones that were hidden by a later one of the same name, and still are.
+    pub(crate) fn without_hidden<'a>(&self, styles: Vec<&'a StyleRecord>) -> Vec<&'a StyleRecord> {
+        let hidden = hidden_styles(&styles);
+        let mut shown = styles;
+        shown.retain(|style| {
+            !hidden.iter().any(|it| std::ptr::eq(*it, *style))
+                || !self.hidden.iter().any(|was| was.fields == style.fields)
+        });
+        shown
+    }
 }
 
 /// An `.ass` Document as a `.hss`: with `native` set, it saves as one, and nothing in it changes.
@@ -54,57 +94,102 @@ impl From<IdError> for ConvertError {
     }
 }
 
-/// `styles` without the ones that a later style of the same name hides.
-pub(crate) fn shown_styles(mut styles: Vec<&StyleRecord>) -> Vec<&StyleRecord> {
+fn hidden_styles<'a>(styles: &[&'a StyleRecord]) -> Vec<&'a StyleRecord> {
     let mut seen = HashSet::new();
-    styles.reverse();
-    styles.retain(|style| seen.insert(&style.name));
-    styles.reverse();
-    styles
-}
-
-fn hidden_styles(document: &SubtitleDocument) -> Vec<NotCarried> {
-    let styles = crate::binding::document_styles(document);
-    let mut later: Vec<&[u8]> = styles.iter().map(|style| style.name.as_slice()).collect();
-    later.reverse();
-    let mut hidden = Vec::new();
-    for style in styles {
-        later.pop();
-        if later.contains(&style.name.as_slice()) {
-            hidden.push(NotCarried::HiddenStyle {
-                name: String::from_utf8_lossy(&style.name).into_owned(),
-            });
-        }
-    }
+    let mut hidden: Vec<&StyleRecord> = styles
+        .iter()
+        .rev()
+        .copied()
+        .filter(|style| !seen.insert(&style.name))
+        .collect();
+    hidden.reverse();
     hidden
 }
 
-fn not_carried(document: &SubtitleDocument, unheld: &[UnsupportedEdit]) -> Vec<NotCarried> {
+fn has_unused_extradata(document: &SubtitleDocument, rows: usize) -> bool {
+    let entries = &document.parts().extradata;
+    let used: HashSet<u32> = document
+        .lines()
+        .flat_map(|line| line.view().extradata_ids.iter().copied())
+        .collect();
+    rows > entries.len() || entries.iter().any(|entry| !used.contains(&entry.id))
+}
+
+/// The unknown sections with the `[ass]` block's lines for them, or `None` when it can't hold one. Those that go on
+/// with the data of a font or graphic belong to it.
+fn unknown_sections(document: &SubtitleDocument) -> Vec<(String, Option<Vec<String>>)> {
+    let parts = document.parts();
+    let mut in_attachments = false;
+    let mut out = Vec::new();
+    for section in parts.sections.iter() {
+        in_attachments = matches!(section.kind, SectionKind::Fonts | SectionKind::Graphics)
+            || (in_attachments && section.continues_attachment());
+        if section.kind == SectionKind::Unknown
+            && !in_attachments
+            && !section.header.eq_ignore_ascii_case(PROJECT_GARBAGE)
+        {
+            out.push((text(&section.header), section_body(section, &parts.source)));
+        }
+    }
+    out
+}
+
+fn not_carried(
+    document: &SubtitleDocument,
+    unheld: &[UnsupportedEdit],
+    unknown: &[(String, Option<Vec<String>>)],
+    converted: &Converted,
+) -> Vec<NotCarried> {
     let source = &document.parts().source;
-    let mut out = hidden_styles(document);
+    let mut out = Vec::new();
+    out.extend(
+        converted
+            .hidden
+            .iter()
+            .map(|style| NotCarried::HiddenStyle {
+                name: text(&style.name),
+            }),
+    );
+    out.extend(converted.unreadable.iter().map(|file| NotCarried::File {
+        name: text(&file.name),
+    }));
+    let (_, local) = converted.media.clone().split_local();
+    let local = local.into_iter();
+    out.extend(local.map(|local| NotCarried::LocalPath { path: local.path }));
     for section in document.parts().sections.iter() {
+        let strays = || {
+            let records = section.records.iter();
+            records.filter_map(|record| stray_text(record, source))
+        };
+        let is_unheld = || {
+            unheld.contains(&UnsupportedEdit::SectionNotKept {
+                header: text(&section.header),
+            })
+        };
         match section.kind {
             SectionKind::Preamble
             | SectionKind::ScriptInfo
             | SectionKind::Styles
             | SectionKind::SsaStyles
             | SectionKind::Events => out.extend(
-                section
-                    .records
-                    .iter()
-                    .filter_map(|record| stray_text(record, source))
+                strays()
                     .filter(|text| !AEGISUB_COMMENTS.iter().any(|c| text.starts_with(c)))
                     .map(|text| NotCarried::Record { text }),
             ),
-            SectionKind::Hikari => {
-                let header = String::from_utf8_lossy(&section.header).into_owned();
-                if unheld.contains(&UnsupportedEdit::SectionNotKept { header }) {
-                    out.push(NotCarried::HikariSection);
-                }
+            SectionKind::Hikari if is_unheld() => out.push(NotCarried::HikariSection),
+            SectionKind::AegisubExtradata if has_unused_extradata(document, strays().count()) => {
+                out.push(NotCarried::UnusedExtradata);
             }
+            SectionKind::Cues if is_unheld() => out.push(NotCarried::Section {
+                header: text(&section.header),
+            }),
             _ => {}
         }
     }
+    let lost = unknown.iter().filter(|(_, body)| body.is_none());
+    out.extend(lost.map(|(header, _)| NotCarried::Section {
+        header: header.clone(),
+    }));
     out.extend(unheld.iter().filter_map(|problem| match problem {
         UnsupportedEdit::ProjectKeyNotKept { key } => {
             Some(NotCarried::ProjectKey { key: key.clone() })
@@ -112,35 +197,6 @@ fn not_carried(document: &SubtitleDocument, unheld: &[UnsupportedEdit]) -> Vec<N
         _ => None,
     }));
     out
-}
-
-fn unknown_sections(document: &SubtitleDocument) -> Vec<Vec<String>> {
-    let parts = document.parts();
-    parts
-        .sections
-        .iter()
-        .filter(|section| section.kind == SectionKind::Unknown)
-        .filter(|section| !section.header.eq_ignore_ascii_case(PROJECT_GARBAGE))
-        .filter_map(|section| section_body(section, &parts.source))
-        .collect()
-}
-
-fn count_notes(document: &SubtitleDocument) -> usize {
-    let info = document
-        .parts()
-        .sections
-        .iter()
-        .filter(|section| section.kind == SectionKind::ScriptInfo)
-        .flat_map(|section| section.records.iter());
-    info.filter(|record| match record {
-        Record::Property(p) => qc_note_of(
-            &String::from_utf8_lossy(&p.key),
-            &String::from_utf8_lossy(&p.value),
-        )
-        .is_some(),
-        _ => false,
-    })
-    .count()
 }
 
 /// Makes the native source that turns the `.ass` Document at `file` into a `.hss`.
@@ -158,7 +214,11 @@ pub fn convert_to_hss(
     hss.header.episode = file
         .file_name()
         .and_then(|name| extract_episode_from_filename(&name.to_string_lossy()));
-    let sections = unknown_sections(document);
+    let unknown = unknown_sections(document);
+    let sections: Vec<Vec<String>> = unknown
+        .iter()
+        .filter_map(|(_, body)| body.clone())
+        .collect();
     if !sections.is_empty() {
         hss.blocks.push(HssBlock::Ass(AssBlock {
             sections,
@@ -170,19 +230,38 @@ pub fn convert_to_hss(
     let binding = HssBinding::of(&SubtitleDocument::new(opened))
         .cloned()
         .ok_or(ConvertError::NotAss)?;
+
     let unheld = unheld_sections(document);
+    let info = document_info(document);
+    let notes = info
+        .iter()
+        .filter(|(key, value)| qc_note_of(&text(key), &text(value)).is_some())
+        .count();
+    let mut converted = Converted {
+        agreed: Vec::new(),
+        unreadable: attached_files(parts),
+        media: Media::of(document),
+        hidden: hidden_styles(&document_styles(document))
+            .into_iter()
+            .cloned()
+            .collect(),
+        info,
+    };
+    converted.unreadable.retain(|file| file.bytes.is_empty());
+    let not_carried = not_carried(document, &unheld, &unknown, &converted);
+    converted.agreed = unheld;
     let scripts = document
         .project_garbage(SCRIPTS_KEY)
-        .map(|value| unmarked_script_paths(&String::from_utf8_lossy(&value)))
+        .map(|value| unmarked_script_paths(&text(&value)))
         .unwrap_or_default();
     Ok(Conversion {
-        not_carried: not_carried(document, &unheld),
-        notes: count_notes(document),
+        not_carried,
+        notes,
         groups: document
             .lines()
             .filter(|line| line.group == GroupMarker::Description)
             .count(),
         scripts,
-        native: NativeSource::new(binding.converted_from(file, unheld)),
+        native: NativeSource::new(binding.converted_from(file, converted)),
     })
 }
