@@ -1095,6 +1095,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::background_open::tests::{load_in_background, wait_for_files};
     use crate::tab_media::{tab_media, update_tab_media};
     use crate::windows::tests::shell_window;
 
@@ -1134,6 +1135,7 @@ mod tests {
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace));
             install(Some(user_folder), cx);
+            load_in_background(1, cx);
         });
     }
 
@@ -1192,6 +1194,7 @@ mod tests {
 
         let answer = run(REOPEN_TABS, Value::Null, windows[1], next);
         assert_eq!(answer["opened"], 2);
+        wait_for_files(next);
         next.update(|cx| {
             let window = shell_window_of(windows[1].window_id(), cx).expect("a shell window");
             let ws = workspace(cx).expect("workspace").read(cx);

@@ -202,6 +202,14 @@ impl DocumentSession {
         session
     }
 
+    /// A read-only session without lines, for a tab whose file still loads.
+    pub fn loading() -> Self {
+        let document = load_ass(b"[Script Info]\n\n[Events]\n").document;
+        let mut session = Self::new(Document::new(document), false);
+        session.read_only = true;
+        session
+    }
+
     /// A read-only session holding this document, revision and selection, without the history.
     pub fn read_only_copy(&self) -> Self {
         let mut copy = Self::new(self.document().clone(), self.protected);

@@ -35,10 +35,12 @@ impl Need {
             | Self::ActiveLine
             | Self::EditableLine
             | Self::Selection => {
-                let Some(session) = cx
-                    .try_global::<WorkspaceHandle>()
-                    .and_then(|ws| ws.0.read(cx).active_session_entity())
-                else {
+                let shown = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
+                    let ws = ws.0.read(cx);
+                    let id = ws.active_document().filter(|&id| !ws.is_loading(id))?;
+                    ws.session_entity(id)
+                });
+                let Some(session) = shown else {
                     return false;
                 };
                 let session = session.read(cx);

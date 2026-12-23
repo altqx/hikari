@@ -92,9 +92,13 @@ fn submenu_rows(cx: &App) -> Vec<MenuItem> {
 }
 
 /// Notes files that gained a destination (opened or saved as) since the last workspace change.
+/// Files that load together are noted together, in the order of their tabs.
 fn note_destinations(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
     let current: Vec<(DocumentId, PathBuf)> = {
         let ws = workspace.read(cx);
+        if ws.open_documents().iter().any(|&id| ws.is_loading(id)) {
+            return;
+        }
         ws.open_documents()
             .iter()
             .filter_map(|&id| ws.source_file(id).map(|p| (id, p.to_path_buf())))

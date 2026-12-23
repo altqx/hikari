@@ -47,10 +47,10 @@ pub(crate) fn reopen(window: WindowId, root: &str, file: &Path, cx: &mut App) ->
     ws.update(cx, |ws, cx| ws.activate_window(window, cx));
     let count = session.tabs.len();
     let mut shown: Option<(DocumentId, bool)> = None;
-    let mut for_plugins = Vec::new();
+    let mut loading = Vec::new();
     for mut tab in session.tabs {
         forget_arrangement(&mut tab);
-        let document = open_saved_tab(&tab, &mut for_plugins, cx);
+        let document = open_saved_tab(&tab, &mut loading, cx);
         if tab.active || shown.is_none_or(|(_, active)| !active) {
             shown = Some((document, tab.active));
         }
@@ -58,9 +58,10 @@ pub(crate) fn reopen(window: WindowId, root: &str, file: &Path, cx: &mut App) ->
     }
     if let Some((document, _)) = shown {
         ws.update(cx, |ws, cx| ws.set_active(document, cx));
+        loading.sort_by_key(|&id| id != document);
     }
-    for document in for_plugins {
-        open_with_plugins(document, cx);
+    for document in loading {
+        load_subtitles(document, Asked::WithTheSession, cx);
     }
     crate::banners::changed(cx);
     save_last_session_soon(cx);

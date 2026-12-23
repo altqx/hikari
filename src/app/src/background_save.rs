@@ -945,6 +945,7 @@ pub(crate) mod tests {
     use hikari_task_pool::TaskPool;
 
     use super::*;
+    use crate::background_open::tests::{load_in_background, wait_for_files};
     use crate::document_commands::save_and_then;
 
     /// Runs one save after the other, the first once `started` says so.
@@ -1283,8 +1284,9 @@ pub(crate) mod tests {
     #[gpui::test]
     fn a_reload_during_a_save_reads_what_the_save_wrote(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, _| gpui::Empty);
-        cx.update(|cx| {
+        let (desk, id) = cx.update(|cx| {
             let desk = Desk::new("reload", cx);
+            load_in_background(1, cx);
             window
                 .update(cx, |_, window, cx| {
                     hikari_shell::register_shell_window(window, cx)
@@ -1303,9 +1305,14 @@ pub(crate) mod tests {
             desk.start.send(()).unwrap();
             drain(cx);
             assert_eq!(desk.answers.take(), [("saved", true)]);
+            (desk, id)
+        });
+        wait_for_files(cx);
+        cx.update(|cx| {
             let session = desk.workspace.read(cx).session(id, cx).unwrap();
             let first = session.document().lines().next().unwrap();
             assert_eq!(first.text.as_slice(), b"just saved");
+            assert_eq!(session.history_size(), 1, "the file was read again");
         });
     }
 }
