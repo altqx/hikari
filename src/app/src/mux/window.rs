@@ -2195,7 +2195,9 @@ impl MuxWindow {
                 .items_start()
                 .gap(px(10.0))
                 .p(px(12.0))
-                .max_h(px(180.0))
+                .when(matches!(self.stage, Stage::Editing), |news| {
+                    news.max_h(px(180.0))
+                })
                 .overflow_y_scroll()
                 .rounded(px(5.0))
                 .bg(p.raised)
