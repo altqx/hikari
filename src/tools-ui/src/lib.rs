@@ -128,6 +128,7 @@ pub use script_properties_dialog::{
 pub use select_lines_dialog::{
     SELECT_LINES_COMMAND_ID, SelectLinesDialogEvent, SelectLinesDialogView,
     open_select_lines_window, select_line_from_video, select_lines_visible_on_video,
+    select_lines_with_style,
 };
 pub use shared_problems::{SharedProblems, SharedProblemsChanged, shared_problems};
 pub use shift_times_panel::{

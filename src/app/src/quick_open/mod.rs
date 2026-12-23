@@ -1,7 +1,7 @@
 mod commands;
 mod lists;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::{
@@ -9,7 +9,7 @@ use gpui::{
     Task, Window, div,
 };
 use hikari_automation_ui::{AutomationRuntimeEvent, AutomationRuntimeHandle};
-use hikari_document::{DraftChange, Selection};
+use hikari_document::{DocumentId, DraftChange, Selection};
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{ProjectFileSearch, open_project_file};
 use hikari_panel_video::video_panel_in;
@@ -113,7 +113,12 @@ fn tr_with(id: &str, values: &[&str], count: Option<usize>, cx: &App) -> String 
 
 fn session_in(shell: WindowId, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    workspace.session_entity(workspace.active_in(shell)?)
+    workspace.session_entity(document_in(shell, cx)?)
+}
+
+fn document_in(shell: WindowId, cx: &App) -> Option<DocumentId> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    workspace.active_in(shell)
 }
 
 fn selected_count(shell: WindowId, cx: &App) -> usize {
@@ -396,7 +401,9 @@ impl QuickOpen {
             QuickPickEvent::Secondary(Some(id)) => {
                 if let Some(Target::Style { name, .. }) = self.targets.get(id).cloned() {
                     self.finish(window, cx);
-                    select_lines_with_style(self.shell, &name, cx);
+                    if let Some(document) = document_in(self.shell, cx) {
+                        hikari_tools_ui::select_lines_with_style(document, name.as_bytes(), cx);
+                    }
                 }
             }
             _ => {}
@@ -516,38 +523,6 @@ fn apply_style(shell: WindowId, style: &str, cx: &mut App) {
                 session.commit_draft();
             }
         });
-    });
-}
-
-fn select_lines_with_style(shell: WindowId, style: &str, cx: &mut App) {
-    let Some(session) = session_in(shell, cx) else {
-        return;
-    };
-    let shown = hikari_tools_ui::shown_lines(cx);
-    session.update(cx, |session, cx| {
-        let lines = session.document().lines();
-        let selected: BTreeSet<LineId> = lines
-            .filter(|line| line.style == style.as_bytes())
-            .map(|line| line.id)
-            .filter(|id| shown.as_ref().is_none_or(|shown| shown.contains(id)))
-            .collect();
-        let first = session
-            .document()
-            .lines()
-            .map(|line| line.id)
-            .find(|id| selected.contains(id));
-        let current = session.selection().active;
-        let active = match current {
-            Some(line) if selected.is_empty() || selected.contains(&line) => Some(line),
-            _ => first,
-        };
-        let selection = Selection {
-            active,
-            selected,
-            anchor: active,
-            extent: None,
-        };
-        session.set_selection(selection, cx);
     });
 }
 

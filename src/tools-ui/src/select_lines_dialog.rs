@@ -418,28 +418,6 @@ impl SelectLinesDialogView {
         Some(res)
     }
 
-    /// The lines the grid doesn't hide; `None`, every line, with "Ignore filtering in some actions".
-    fn reachable_lines(&self, document: DocumentId, cx: &App) -> Option<HashSet<LineId>> {
-        let window = document_settings_window(document, cx);
-        let settings = self.settings.read(cx);
-        if settings.boolean(ids::GRID_IGNORE_FILTERING, window) {
-            return None;
-        }
-        let workspace = self.workspace.read(cx);
-        let session = workspace.session_entity(document)?;
-        let shown = (workspace.active_document() == Some(document))
-            .then(|| shown_lines(cx))
-            .flatten();
-        let lines = session.read(cx).document().lines();
-        Some(
-            lines
-                .filter(|line| line.visibility != LineVisibility::Hidden)
-                .map(|line| line.id)
-                .filter(|id| shown.as_ref().is_none_or(|shown| shown.contains(id)))
-                .collect(),
-        )
-    }
-
     pub fn run_with_settings(
         &mut self,
         opts: SelectLinesSettings,
@@ -454,7 +432,7 @@ impl SelectLinesDialogView {
             };
             documents
                 .into_iter()
-                .filter_map(|id| Some((ws.session_entity(id)?, self.reachable_lines(id, cx))))
+                .filter_map(|id| Some((ws.session_entity(id)?, reachable_lines(id, cx))))
                 .collect()
         };
         if sessions.is_empty() {
@@ -628,6 +606,60 @@ pub fn select_lines_visible_on_video(
         }
     });
     true
+}
+
+/// The lines the grid doesn't hide; `None`, every line, with "Ignore filtering in some actions".
+fn reachable_lines(document: DocumentId, cx: &App) -> Option<HashSet<LineId>> {
+    let window = document_settings_window(document, cx);
+    let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
+    if settings.boolean(ids::GRID_IGNORE_FILTERING, window) {
+        return None;
+    }
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let session = workspace.session_entity(document)?;
+    let shown = (workspace.active_document() == Some(document))
+        .then(|| shown_lines(cx))
+        .flatten();
+    let lines = session.read(cx).document().lines();
+    Some(
+        lines
+            .filter(|line| line.visibility != LineVisibility::Hidden)
+            .map(|line| line.id)
+            .filter(|id| shown.as_ref().is_none_or(|shown| shown.contains(id)))
+            .collect(),
+    )
+}
+
+/// Selects `document`'s lines with `style`, leaving out the ones the grid hides.
+pub fn select_lines_with_style(document: DocumentId, style: &[u8], cx: &mut App) {
+    let Some(session) = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).session_entity(document))
+    else {
+        return;
+    };
+    let reachable = reachable_lines(document, cx);
+    session.update(cx, |session, cx| {
+        let found: Vec<LineId> = session
+            .document()
+            .lines()
+            .filter(|line| line.style == style)
+            .map(|line| line.id)
+            .filter(|id| reachable.as_ref().is_none_or(|lines| lines.contains(id)))
+            .collect();
+        let active = session
+            .selection()
+            .active
+            .filter(|line| found.is_empty() || found.contains(line))
+            .or(found.first().copied());
+        let selection = Selection {
+            active,
+            selected: found.into_iter().collect(),
+            anchor: active,
+            extent: None,
+        };
+        session.set_selection(selection, cx);
+    });
 }
 
 /// What the regular expression engine refused, each problem once.

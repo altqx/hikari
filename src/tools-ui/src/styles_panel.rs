@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
-use hikari_document::{Command, Selection};
+use hikari_document::Command;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{ScrollBar, TextField, ToolButton, focus_as_tab, tab_focused};
 use hikari_shell::font_checks::{FontFamiliesAnswered, FontFamilyChecksHandle};
@@ -20,10 +20,11 @@ use hikari_shell::{
     ShowFocusedContextMenu, UiFontStyled as _, WorkspaceEntity, active_theme, colour_to_rgba,
     program_direction,
 };
-use hikari_subtitle::{LineId, StyleValues};
+use hikari_subtitle::StyleValues;
 use hikari_tools::style_manager::{document_styles, set_document_styles};
 use serde_json::json;
 
+use crate::select_lines_dialog::select_lines_with_style;
 use crate::style_manager_panel::STYLE_MANAGER_PANEL_NAME;
 use crate::style_manager_window::StyleManagerEditing;
 use crate::style_row::{RowData, RowMarks, StyleRowOptions, missing_font, style_row};
@@ -248,42 +249,10 @@ impl StylesPanelView {
         let Some(entry) = self.rows.get(row) else {
             return;
         };
-        let needle = entry.style.name.clone();
-        let Some(session_entity) = self.active_session(cx) else {
+        let Some(document) = self.workspace.read(cx).active_document() else {
             return;
         };
-        session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |session| {
-                let matches: Vec<LineId> = session
-                    .document()
-                    .lines()
-                    .filter(|l| l.style == needle)
-                    .map(|l| l.id)
-                    .collect();
-                if matches.is_empty() {
-                    let prev_active = session.selection().active;
-                    session.set_selection(Selection {
-                        active: prev_active,
-                        anchor: prev_active,
-                        extent: None,
-                        selected: BTreeSet::new(),
-                    });
-                    return;
-                }
-                let active = session
-                    .selection()
-                    .active
-                    .filter(|id| matches.contains(id))
-                    .unwrap_or(matches[0]);
-                let selected: BTreeSet<LineId> = matches.into_iter().collect();
-                session.set_selection(Selection {
-                    active: Some(active),
-                    anchor: Some(active),
-                    extent: None,
-                    selected,
-                });
-            });
-        });
+        select_lines_with_style(document, &entry.style.name, cx);
         self.reload(false, cx);
     }
 
