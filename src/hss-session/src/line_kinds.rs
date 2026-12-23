@@ -40,6 +40,10 @@ impl<'a> LineKinds<'a> {
         match self.origin(line) {
             Some(OriginKind::Karaoke { .. }) => LineKind::Karaoke,
             Some(OriginKind::KaraokePart(_)) => LineKind::KaraokePart,
+            Some(OriginKind::Included {
+                shows: shows @ (LineKind::Karaoke | LineKind::KaraokePart),
+                ..
+            }) => *shows,
             Some(OriginKind::Included { shows, .. }) => match self.templates.infer(line) {
                 LineKind::Line | LineKind::Comment => *shows,
                 inferred => inferred,
