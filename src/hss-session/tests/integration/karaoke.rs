@@ -3,6 +3,7 @@ use hikari_document::{
     Command, CommandRefusal, DocumentSession, DraftChange, Selection, SubtitleDocument,
 };
 use hikari_editor_core::{EditorProblem, EditorTextRole, LineEditorState, SplitTimeMode};
+use hikari_grid_core::duplicate_lines;
 use hikari_hss::{GeneratedAssLine, HssId, MadePlace};
 use hikari_hss_session::{GeneratedView, edit_karaoke, with_generated_lines};
 use hikari_subtitle::{DocumentTime, Line, LineId, SharedLine};
@@ -159,6 +160,39 @@ fn a_block_edit_shows_in_its_lines_and_takes_a_kanji_line_in() {
     );
     while session.undo() {}
     assert_eq!(saved(&session), file);
+}
+
+#[test]
+fn a_block_stays_together_when_lines_come_between_or_it_moves() {
+    let mut session = session(FILE);
+    let [main, kanji, translation] = ids(&session);
+    let order = |session: &DocumentSession| -> Vec<LineId> {
+        session.document().lines().map(|line| line.id).collect()
+    };
+    let opened = order(&session);
+    let mut selection = Selection::single(main);
+    selection.selected = [main].into();
+    session.set_selection(selection);
+    duplicate_lines(&mut session, None, false).unwrap();
+    let now = order(&session);
+    assert_eq!(now[..3], [main, kanji, translation]);
+    assert_eq!(now[4..], opened[3..]);
+    let file = saved(&session);
+    let block = &FILE[FILE.find("[karaoke").unwrap()..FILE.find("\n@k3m5x2qa").unwrap()];
+    assert!(
+        file.contains(block) && file.matches("[karaoke ").count() == 2,
+        "{file}"
+    );
+    assert!(session.undo());
+    assert_eq!(saved(&session), FILE);
+
+    assert!(run(&mut session, |doc| doc.move_line(main, None)).is_ok());
+    let moved = [&opened[3..], &[main, kanji, translation]].concat();
+    assert_eq!(order(&session), moved);
+    let file = saved(&session);
+    assert!(file.find("[karaoke").unwrap() > file.find("@m2m2m2m2").unwrap());
+    assert!(session.undo());
+    assert_eq!(saved(&session), FILE);
 }
 
 #[test]

@@ -7,7 +7,7 @@ use hikari_document::SubtitleDocument;
 use hikari_hss::{
     BlockMeta, HssBlock, HssDocument, HssId, KaraokeBlock, KaraokeSources, LineBlock,
 };
-use hikari_subtitle::{GroupMarker, Line, LineFields, LineId, NativeSource, SharedLine};
+use hikari_subtitle::{Arranged, GroupMarker, Line, LineFields, LineId, NativeSource, SharedLine};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -263,6 +263,50 @@ impl HssBinding {
     }
 
     pub(crate) fn take_karaoke_edits(&self, document: &mut SubtitleDocument) {
+        self.take_changed_karaoke(document);
+        let touched = document.touched().iter();
+        let has_new = touched
+            .filter(|&&line| self.origin(line).is_none())
+            .any(|&line| document.line(line).is_some());
+        if document.reordered() || has_new {
+            Self::of(document)
+                .unwrap_or(self)
+                .clone()
+                .keep_parts_beside_their_line(document);
+        }
+    }
+
+    /// Puts the kanji line and the translation of each karaoke block right after its main Line again: the file keeps
+    /// them as one block, so no other Line can be between them.
+    fn keep_parts_beside_their_line(&self, document: &mut SubtitleDocument) {
+        let parts = self.origins().filter_map(|(_, origin)| {
+            matches!(origin.kind, OriginKind::KaraokePart(_)).then_some(&origin.id)
+        });
+        let shown = self.shown_by_id(parts.collect());
+        let mut parts_of: HashMap<LineId, Vec<LineId>> = HashMap::new();
+        for shown in shown.values() {
+            let parts = shown.parts.kanji.into_iter().chain(shown.parts.translation);
+            let present = parts.filter(|&part| document.line(part).is_some());
+            if document.line(shown.main).is_some() {
+                parts_of.insert(shown.main, present.collect());
+            }
+        }
+        if parts_of.is_empty() {
+            return;
+        }
+        let placed: HashSet<LineId> = parts_of.values().flatten().copied().collect();
+        let now: Vec<LineId> = document.lines().map(|line| line.id).collect();
+        let mut order = Vec::with_capacity(now.len());
+        for &line in now.iter().filter(|line| !placed.contains(line)) {
+            order.push(line);
+            order.extend(parts_of.get(&line).into_iter().flatten());
+        }
+        if order != now {
+            document.arrange_lines(order.into_iter().map(Arranged::Keep).collect());
+        }
+    }
+
+    fn take_changed_karaoke(&self, document: &mut SubtitleDocument) {
         let edited: Vec<LineId> = document
             .touched()
             .iter()
