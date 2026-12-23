@@ -1,19 +1,23 @@
 use std::sync::Arc;
 
-use gpui::App;
+use gpui::{App, Entity};
+use hikari_document::DocumentSession;
 use hikari_seams::Timecodes;
-use hikari_shell::{
-    GuideSurface, MediaSessionHandle, ServiceRegistryGlobal, guide_url, open_guide,
-};
+use hikari_settings::WindowId;
+use hikari_shell::{GuideSurface, ServiceRegistryGlobal, guide_url, media_session_in, open_guide};
+use hikari_visual_tools::perspective::{Reader, StyleCache, read_tags};
+use hikari_visual_tools::script_resolution::script_resolution;
 use hikari_visual_tools::{
-    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, PowerPinProblem,
-    ShapesEdition, Tier, TrackedFrames, TrackingOptions, TrackingProblem, apply_tracking,
-    check_tracking, derive_power_pin_track, parse_power_pin, tracked_frames,
+    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, PowerPinProblem, Tier,
+    TrackedFrames, TrackingOptions, TrackingProblem, apply_tracking, check_tracking,
+    derive_power_pin_track, parse_power_pin, tracked_frames,
 };
 
-use crate::controller::VisualToolsHandle;
-use crate::host::{editable_session_entity, session_supports_visual_tools};
-use crate::views::{family_hint_ftl, family_tooltip_ftl, translate, translate_count};
+use crate::controller::VisualToolsController;
+use crate::grid_lines::ShownLines;
+use crate::host::{commit_typed_text, editable_session_entity, session_supports_visual_tools};
+use crate::motion_window::{Kind, Status, general, tr};
+use crate::views::{family_tooltip_ftl, translate, translate_count};
 
 /// Returns the `hikari_shell::GUIDE_LINKS` panel surface ID for `family`.
 pub const fn family_guide_id(family: Family) -> &'static str {
@@ -38,6 +42,7 @@ pub const fn family_guide_id(family: Family) -> &'static str {
 /// Interactive state for the "Apply Power-Pin data" perspective tracking dialog.
 #[derive(Clone, Debug)]
 pub struct PerspectiveTrackingDialogState {
+    shell: WindowId,
     pub visible: bool,
     pub data: String,
     pub fit_flat: bool,
@@ -45,16 +50,16 @@ pub struct PerspectiveTrackingDialogState {
     pub scale_borders: bool,
     pub org_mode: OrgMode,
     pub relative_frame: i32,
-    pub apply_enabled: bool,
-    pub status_text: String,
+    status: Status,
     pub frame_count: i32,
     pub first_frame: i32,
     pub lines: String,
 }
 
-impl Default for PerspectiveTrackingDialogState {
-    fn default() -> Self {
+impl PerspectiveTrackingDialogState {
+    pub fn new(shell: WindowId) -> Self {
         Self {
+            shell,
             visible: false,
             data: String::new(),
             fit_flat: true,
@@ -62,13 +67,41 @@ impl Default for PerspectiveTrackingDialogState {
             scale_borders: true,
             org_mode: OrgMode::Keep,
             relative_frame: 1,
-            apply_enabled: false,
-            status_text: String::new(),
+            status: Status::idle(),
             frame_count: 0,
             first_frame: 0,
             lines: String::new(),
         }
     }
+}
+
+fn shown_frame_of(shell: WindowId, frames: TrackedFrames, cx: &App) -> i32 {
+    media_session_in(shell, cx)
+        .and_then(|media| media.read(cx).current_frame())
+        .and_then(|frame| i32::try_from(frame - i64::from(frames.first)).ok())
+        .filter(|index| (0..frames.count).contains(index))
+        .map_or(1, |index| index + 1)
+}
+
+fn active_line_is_flat(session: &DocumentSession, shown: &ShownLines) -> bool {
+    let selection = session.selection();
+    let document = session.document();
+    let Some(line) = selection
+        .active
+        .filter(|id| selection.selected.contains(id) && shown.contains(*id))
+        .and_then(|id| document.line(id))
+    else {
+        return true;
+    };
+    let resolution = script_resolution(document);
+    let reader = Reader {
+        document: Some(document),
+        width: resolution.width,
+        height: resolution.height,
+        ..Reader::default()
+    };
+    let transform = read_tags(&reader, line, &mut StyleCache::default()).transform;
+    transform.frx == 0.0 && transform.fry == 0.0
 }
 
 fn exact_timebase_from_timecodes(tc: &Timecodes) -> LegacyTimebase {
@@ -91,14 +124,14 @@ fn exact_timebase_from_timecodes(tc: &Timecodes) -> LegacyTimebase {
 
 impl PerspectiveTrackingDialogState {
     /// Checks whether the perspective tracking action is enabled, returning the localized reason if not.
-    pub fn availability(cx: &App) -> Result<TrackedFrames, String> {
-        if !session_supports_visual_tools(cx) {
+    pub fn availability(shell: WindowId, cx: &App) -> Result<TrackedFrames, String> {
+        if !session_supports_visual_tools(shell, cx) {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         }
-        let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
+        let Some(media) = media_session_in(shell, cx) else {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         };
-        let media = media_handle.0.read(cx);
+        let media = media.read(cx);
         let Some(video) = media.timeline().video() else {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         };
@@ -106,30 +139,39 @@ impl PerspectiveTrackingDialogState {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         }
         let timebase = exact_timebase_from_timecodes(media.timeline().timecodes());
-        let Some(session_ent) = editable_session_entity(cx) else {
+        let Some(session_ent) = editable_session_entity(shell, cx) else {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         };
-        Ok(tracked_frames(session_ent.read(cx).session(), &timebase, None).unwrap_or_default())
+        let filter = ShownLines::now(shell, cx);
+        let shown = |id| filter.contains(id);
+        Ok(
+            tracked_frames(session_ent.read(cx).session(), &timebase, Some(&shown))
+                .unwrap_or_default(),
+        )
     }
 
-    /// Opens the dialog and auto-fills Power-Pin data from `clipboard_text` when valid.
+    /// Opens the dialog and fills in the Power-Pin data of `clipboard_text` when it has as many
+    /// frames as the selected lines.
     pub fn open_with_clipboard_text(&mut self, clipboard_text: Option<&str>, cx: &App) -> bool {
-        let Ok(frames) = Self::availability(cx) else {
+        let Ok(frames) = Self::availability(self.shell, cx) else {
             return false;
         };
         self.visible = true;
-        self.fit_flat = true;
         self.frame_count = frames.count;
         self.first_frame = frames.first;
-        self.lines = editable_session_entity(cx)
-            .map(|s| crate::motion_window::lines_label(s.read(cx).session(), cx))
-            .unwrap_or_default();
-        if let Some(clip_text) = clipboard_text
-            && !clip_text.is_empty()
-            && parse_power_pin(clip_text.as_bytes()).is_some()
-        {
-            self.data = clip_text.to_owned();
+        self.relative_frame = shown_frame_of(self.shell, frames, cx);
+        if let Some(entity) = editable_session_entity(self.shell, cx) {
+            let session = entity.read(cx).session();
+            self.lines = crate::motion_window::lines_label(self.shell, session, cx);
+            self.fit_flat = active_line_is_flat(session, &ShownLines::now(self.shell, cx));
         }
+        self.data = clipboard_text
+            .filter(|text| {
+                parse_power_pin(text.as_bytes())
+                    .is_some_and(|pin| pin.frames.len() as i64 == i64::from(frames.count))
+            })
+            .unwrap_or_default()
+            .to_owned();
         self.revalidate(cx);
         true
     }
@@ -150,67 +192,132 @@ impl PerspectiveTrackingDialogState {
     }
 
     pub fn revalidate(&mut self, cx: &App) {
-        let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
-            self.apply_enabled = false;
-            self.status_text = translate(cx, "tracking-open-a-video-first-tracking").to_string();
-            return;
-        };
-        let media = media_handle.0.read(cx);
-        if media.timeline().video().is_none() {
-            self.apply_enabled = false;
-            self.status_text = translate(cx, "tracking-open-a-video-first-tracking").to_string();
-            return;
+        self.status = self.check(cx);
+    }
+
+    pub(crate) fn status(&self) -> &Status {
+        &self.status
+    }
+
+    fn check(&self, cx: &App) -> Status {
+        let error = |text: String| Status::new(Kind::Error, text, false);
+        if self.data.trim().is_empty() {
+            let text = translate(cx, "tracking-paste-the-power-pin-data");
+            return Status::new(Kind::Idle, text, false);
         }
-        let Some(pin) = parse_power_pin(self.data.as_bytes()) else {
-            self.apply_enabled = false;
-            self.status_text = translate(cx, "tracking-this-isn-t-power-pin").to_string();
-            return;
+        let media = media_session_in(self.shell, cx);
+        let media = media.as_ref().map(|media| media.read(cx));
+        let Some((media, video)) = media.and_then(|m| Some((m, m.timeline().video()?))) else {
+            return error(translate(cx, "tracking-open-a-video-first-tracking").to_string());
         };
-        let Some(session_ent) = editable_session_entity(cx) else {
-            self.apply_enabled = false;
-            return;
+        let Some(session) = editable_session_entity(self.shell, cx) else {
+            return Status::idle();
+        };
+        let Some(pin) = parse_power_pin(self.data.as_bytes()) else {
+            return error(translate(cx, "tracking-this-isn-t-power-pin").to_string());
         };
         let timebase = exact_timebase_from_timecodes(media.timeline().timecodes());
+        let filter = ShownLines::now(self.shell, cx);
         let check = check_tracking(
-            session_ent.read(cx).session(),
+            session.read(cx).session(),
             &timebase,
             &pin,
             self.relative_frame,
-            None,
+            Some(&|id| filter.contains(id)),
         );
-        self.frame_count = check.frames.count;
+        let count = Some(pin.frames.len() as i64);
+        let first = check.frames.first.to_string();
+        let last = (check.frames.first + check.frames.count - 1).to_string();
+        let relative = self.relative_frame.to_string();
+        let size = |width: i32, height: i32| [width.to_string(), height.to_string()];
+        let [pin_width, pin_height] = size(pin.width, pin.height);
+        let sized = pin.width > 0 && pin.height > 0;
         match check.problem {
-            None => {
-                self.apply_enabled = true;
-                self.status_text.clear();
+            Some(TrackingProblem::NoLines) => {
+                error(translate(cx, "tracking-select-the-lines-to-track").to_string())
             }
-            Some(TrackingProblem::NoLines)
-            | Some(TrackingProblem::Length)
-            | Some(TrackingProblem::Overlap)
-            | Some(TrackingProblem::NoLineAtFrame) => {
-                self.apply_enabled = false;
-                self.status_text = translate(cx, "tracking-paste-the-power-pin-data").to_string();
+            Some(TrackingProblem::Length) => error(tr(
+                cx,
+                "tracking-the-data-has-frame-s-0ec48f10",
+                count,
+                &[
+                    ("arg1", check.frames.count.to_string()),
+                    ("arg2", first),
+                    ("arg3", last),
+                ],
+            )),
+            Some(TrackingProblem::NoLineAtFrame) => error(tr(
+                cx,
+                "tracking-no-selected-line-is-shown",
+                None,
+                &[("arg1", relative)],
+            )),
+            Some(TrackingProblem::Overlap) => error(tr(
+                cx,
+                "tracking-lines-overlap-but-line-isn",
+                None,
+                &[("arg1", check.row.to_string()), ("arg2", relative)],
+            )),
+            None if sized && (pin.width != video.width || pin.height != video.height) => {
+                let [width, height] = size(video.width, video.height);
+                let text = tr(
+                    cx,
+                    "tracking-tracked-at-but-the-video",
+                    None,
+                    &[
+                        ("arg1", pin_width),
+                        ("arg2", pin_height),
+                        ("arg3", width),
+                        ("arg4", height),
+                    ],
+                );
+                Status::new(Kind::Warning, text, true)
+            }
+            None if sized && pin.fps > 0.0 => {
+                let text = tr(
+                    cx,
+                    "tracking-frame-s-at-fps-tracked",
+                    count,
+                    &[
+                        ("arg1", general(pin.fps, 6)),
+                        ("arg2", pin_width),
+                        ("arg3", pin_height),
+                        ("arg4", first),
+                        ("arg5", last),
+                    ],
+                );
+                Status::new(Kind::Ok, text, true)
+            }
+            None => {
+                let text = tr(
+                    cx,
+                    "tracking-frame-s-covers-the-selection",
+                    count,
+                    &[("arg1", first), ("arg2", last)],
+                );
+                Status::new(Kind::Ok, text, true)
             }
         }
     }
 
     /// Applies the parsed Power-Pin data to the active session in one `"Perspective tracking"` undo step.
     pub fn apply(&mut self, cx: &mut App) -> bool {
+        commit_typed_text(self.shell, cx);
         self.revalidate(cx);
-        if !self.apply_enabled {
+        if !self.status.can_apply {
             return false;
         }
         let Some(pin) = parse_power_pin(self.data.as_bytes()) else {
             return false;
         };
-        let Some(session_ent) = editable_session_entity(cx) else {
+        let Some(session_ent) = editable_session_entity(self.shell, cx) else {
             return false;
         };
-        let Some(media_handle) = cx.try_global::<MediaSessionHandle>().cloned() else {
+        let Some(media) = media_session_in(self.shell, cx) else {
             return false;
         };
         let (video_width, video_height, timebase) = {
-            let media = media_handle.0.read(cx);
+            let media = media.read(cx);
             let Some(video) = media.timeline().video() else {
                 return false;
             };
@@ -240,100 +347,41 @@ impl PerspectiveTrackingDialogState {
             },
         };
 
+        let filter = ShownLines::now(self.shell, cx);
+        let shown = |id| filter.contains(id);
         let result = session_ent.update(cx, |doc_ent, doc_cx| {
             doc_ent.update_session(doc_cx, |session| {
-                apply_tracking(session, &timebase, &pin, &opts, None)
+                apply_tracking(session, &timebase, &pin, &opts, Some(&shown))
             })
         });
         if result.is_ok() {
             self.visible = false;
-            self.status_text.clear();
             true
         } else {
-            self.apply_enabled = false;
-            self.status_text = translate(cx, "tracking-this-isn-t-power-pin").to_string();
+            let text = translate(cx, "tracking-a-line-can-t-be");
+            self.status = Status::new(Kind::Error, text, true);
             false
-        }
-    }
-}
-
-/// Interactive wrapper around [`ShapesEdition`] syncing edits back into [`VisualToolsController`].
-pub struct ShapesEditorState {
-    edition: ShapesEdition,
-}
-
-impl ShapesEditorState {
-    pub fn open(cx: &App) -> Self {
-        let presets = cx
-            .try_global::<VisualToolsHandle>()
-            .map(|h| h.0.read(cx).shape_presets().to_vec())
-            .unwrap_or_else(hikari_visual_tools::default_shape_presets);
-        Self {
-            edition: ShapesEdition::new(presets, 0),
-        }
-    }
-
-    pub fn title(cx: &App) -> String {
-        translate(cx, "visual-tools-edit-shapes-ecc46347").to_string()
-    }
-
-    pub fn edition(&self) -> &ShapesEdition {
-        &self.edition
-    }
-
-    pub fn edition_mut(&mut self) -> &mut ShapesEdition {
-        &mut self.edition
-    }
-
-    pub fn add_shape(&mut self, line_text: &str, tier: Tier, cx: &mut App) {
-        self.edition.add_shape(line_text, tier);
-        self.sync_to_controller(cx);
-    }
-
-    pub fn undo(&mut self, cx: &mut App) -> bool {
-        let changed = self.edition.undo();
-        if changed {
-            self.sync_to_controller(cx);
-        }
-        changed
-    }
-
-    pub fn redo(&mut self, cx: &mut App) -> bool {
-        let changed = self.edition.redo();
-        if changed {
-            self.sync_to_controller(cx);
-        }
-        changed
-    }
-
-    pub fn can_undo(&self) -> bool {
-        self.edition.can_undo()
-    }
-
-    pub fn sync_to_controller(&self, cx: &mut App) {
-        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-            let presets = self.edition.presets().to_vec();
-            handle.0.update(cx, |ctrl, ccx| {
-                ctrl.apply_shape_edition(presets, self.edition.renamed(), ccx);
-            });
         }
     }
 }
 
 /// Interactive wrapper around [`AllTagsEdition`] syncing edits back into [`VisualToolsController`].
 pub struct AllTagsEditorState {
+    tools: Entity<VisualToolsController>,
     edition: AllTagsEdition,
 }
 
 impl AllTagsEditorState {
-    pub fn open(cx: &App) -> Self {
-        let settings = cx
-            .try_global::<VisualToolsHandle>()
-            .map(|h| h.0.read(cx).all_tags_settings().to_vec())
-            .unwrap_or_else(hikari_visual_tools::default_all_tags);
+    pub fn open(tools: Entity<VisualToolsController>, cx: &App) -> Self {
+        let settings = tools.read(cx).all_tags_settings().to_vec();
         Self {
+            tools,
             edition: AllTagsEdition::new(settings, 0),
         }
+    }
+
+    pub(crate) fn tools(&self) -> &Entity<VisualToolsController> {
+        &self.tools
     }
 
     pub fn title(cx: &App) -> String {
@@ -374,12 +422,10 @@ impl AllTagsEditorState {
     }
 
     pub fn sync_to_controller(&self, cx: &mut App) {
-        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-            let settings = self.edition.usable();
-            handle.0.update(cx, |ctrl, ccx| {
-                ctrl.apply_tags_edition(settings, self.edition.renamed(), ccx);
-            });
-        }
+        let settings = self.edition.usable();
+        self.tools.update(cx, |tools, cx| {
+            tools.apply_tags_edition(settings, self.edition.renamed(), cx);
+        });
     }
 }
 
@@ -388,7 +434,6 @@ impl AllTagsEditorState {
 pub struct VisualToolGuideState {
     pub family: Family,
     pub title: String,
-    pub hint: String,
     pub writes_tags: Option<&'static str>,
     pub writes_note: Option<String>,
     pub bullets: Vec<String>,
@@ -399,7 +444,6 @@ impl VisualToolGuideState {
     /// Builds the localized guide card for `family`, resolving its online documentation link via `hikari-shell`.
     pub fn for_family(family: Family, cx: &App) -> Self {
         let title = translate(cx, family_tooltip_ftl(family)).to_string();
-        let hint = translate(cx, family_hint_ftl(family)).to_string();
         let writes_tags: Option<&'static str> = match family {
             Family::Crosshair | Family::Position => Some("\\pos(x,y)"),
             Family::Move => Some("\\move(x1,y1,x2,y2,t1,t2)"),
@@ -510,7 +554,6 @@ impl VisualToolGuideState {
         Self {
             family,
             title,
-            hint,
             writes_tags,
             writes_note,
             bullets,
@@ -533,15 +576,16 @@ fn translate_row(cx: &App, ftl_id: &'static str, row: i32) -> String {
 }
 
 /// Copies the selected lines as CC Power Pin data, returning the toast text or the refusal.
-pub fn copy_power_pin_track(cx: &mut App) -> Result<String, String> {
+pub fn copy_power_pin_track(shell: WindowId, cx: &mut App) -> Result<String, String> {
+    commit_typed_text(shell, cx);
     let open_first = || translate(cx, "tracking-open-a-video-first-tracking").to_string();
-    let Some(session_ent) = editable_session_entity(cx) else {
+    let Some(session_ent) = editable_session_entity(shell, cx) else {
         return Err(open_first());
     };
-    let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
+    let Some(media) = media_session_in(shell, cx) else {
         return Err(open_first());
     };
-    let media = media_handle.0.read(cx);
+    let media = media.read(cx);
     let Some(video) = media.timeline().video() else {
         return Err(open_first());
     };
@@ -566,13 +610,15 @@ pub fn copy_power_pin_track(cx: &mut App) -> Result<String, String> {
         leased: None,
         falls_back_to_leased: None,
     };
+    let filter = ShownLines::now(shell, cx);
+    let shown = |id| filter.contains(id);
     let derived = derive_power_pin_track(
         session_ent.read(cx).session(),
         &timebase,
         fps,
         height,
         measure,
-        None,
+        Some(&shown),
     );
     let text = derived.map_err(|f| match f.problem {
         PowerPinProblem::NoLines => translate(cx, "tracking-select-the-lines-to-copy").to_string(),

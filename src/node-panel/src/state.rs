@@ -55,7 +55,7 @@ pub struct NodeEffects {
     commit_task: Option<Task<()>>,
     timed_edits: u64,
     poll_task: Option<Task<()>>,
-    preview_pushed: bool,
+    preview_shown_in: Option<WindowId>,
     comparison_shown: bool,
     attached: Attached,
     _subscriptions: Vec<Subscription>,
@@ -136,7 +136,7 @@ impl NodeEffects {
             commit_task: None,
             timed_edits: 0,
             poll_task: None,
-            preview_pushed: false,
+            preview_shown_in: None,
             comparison_shown: false,
             attached: Attached::default(),
             _subscriptions: subscriptions,
@@ -652,14 +652,17 @@ impl NodeEffects {
             .session
             .clone()
             .filter(|_| self.controller.video_preview());
-        let source = PreviewSource::NodeEffects(WindowId(0));
-        let Some(session) = session else {
-            if std::mem::take(&mut self.preview_pushed) {
-                hide_from_video(source, cx);
-            }
+        let window = session.as_ref().and_then(|session| {
+            let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+            workspace.window_of(workspace.document_of(session)?)
+        });
+        let shown_in = std::mem::replace(&mut self.preview_shown_in, window);
+        if let Some(left) = shown_in.filter(|_| shown_in != window) {
+            hide_from_video(PreviewSource::NodeEffects(left), cx);
+        }
+        let (Some(session), Some(window)) = (session, window) else {
             return;
         };
-        self.preview_pushed = true;
         let effects = cx.weak_entity();
         let change: VideoChange = Rc::new(move |document, cx| {
             effects
@@ -667,7 +670,7 @@ impl NodeEffects {
                 .and_then(|effects| effects.read(cx).controller.video_document(document))
                 .unwrap_or_else(|| document.clone())
         });
-        show_on_video(source, &session, change, cx);
+        show_on_video(PreviewSource::NodeEffects(window), &session, change, cx);
     }
 }
 

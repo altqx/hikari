@@ -159,6 +159,7 @@ pub struct TextField {
     label: Option<SharedString>,
     description: Option<SharedString>,
     disabled: bool,
+    read_only: bool,
     error: bool,
     invalid: bool,
     align: FieldAlign,
@@ -181,6 +182,7 @@ impl TextField {
             label: None,
             description: None,
             disabled: false,
+            read_only: false,
             error: false,
             invalid: false,
             align: FieldAlign::Left,
@@ -224,6 +226,12 @@ impl TextField {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Qt's `readOnly`: the text can be selected and copied, not changed.
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
         self
     }
 
@@ -312,6 +320,7 @@ impl RenderOnce for TextField {
         let mut input = Input::new(&self.state)
             .appearance(false)
             .disabled(self.disabled)
+            .readonly(self.read_only)
             .dims_disabled(false)
             .selection_colors(rgba(c.accent), rgba(c.on_accent))
             .px(px(0.0))

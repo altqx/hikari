@@ -5,6 +5,7 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::FluentArgs;
+use hikari_settings::WindowId;
 use hikari_shell::controls::{
     ControlColours, HkTooltip as _, control_focus, focus_outline, tab_focused,
 };
@@ -42,9 +43,9 @@ fn signed(number: i64, zero: &str) -> String {
     }
 }
 
-pub(super) fn active_line_number(cx: &App) -> Option<usize> {
+pub(super) fn active_line_number(shell: WindowId, cx: &App) -> Option<usize> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let session = workspace.active_session(cx)?;
+    let session = workspace.active_session_in(shell)?.read(cx).session();
     let row = session.document().row(session.selection().active?)?;
     Some(row + 1)
 }
@@ -105,8 +106,8 @@ impl VideoPanelView {
 
     fn distance_from_active_line(&self, cx: &App) -> Option<String> {
         let shown_ms = self.frame_pts_ms(self.current_frame, cx)?;
-        let (start_ms, end_ms) = active_line_span_ms(cx)?;
-        let line = active_line_number(cx)?;
+        let (start_ms, end_ms) = active_line_span_ms(self.shell, cx)?;
+        let line = active_line_number(self.shell, cx)?;
         let frames = self.current_frame - self.first_frame_at_ms(start_ms, cx);
         let from = |ms: i64| signed(shown_ms - ms / 10 * 10, "0");
         let mut args = FluentArgs::new();
