@@ -6,6 +6,10 @@ use hikari_tools::style_manager::document_styles;
 
 use crate::style_manager_panel::StyleManagerView;
 use crate::style_manager_window::text;
+use crate::style_still::{ScriptInfo, script_info_for_the_picture};
+
+/// The active Line's row and style, and what of the script info changes the preview.
+pub(crate) type SeenBesideStyles = (Option<(usize, Vec<u8>)>, Option<ScriptInfo>);
 
 /// A style told apart from others of the same name by its place among them.
 struct StyleKey<'a> {
@@ -40,35 +44,50 @@ fn rows_of(styles: &[StyleValues], keys: &[StyleKey<'_>]) -> Vec<usize> {
 
 impl StyleManagerView {
     pub(crate) fn watch_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.see_document_styles(cx);
+        self.see_document(cx);
         self.ui.document_sub = self.active_session(cx).map(|session| {
             cx.subscribe_in(
                 &session,
                 window,
                 |this, _, change: &DocumentSessionChanged, window, cx| {
                     if change.diff.document {
-                        this.follow_document_styles(window, cx);
+                        this.follow_document(window, cx);
                     }
                 },
             )
         });
     }
 
-    /// Also after each change made here: only the changes of others are followed.
-    pub(crate) fn see_document_styles(&mut self, cx: &Context<Self>) {
-        self.ui.seen_styles = self
-            .active_session(cx)
-            .and_then(|session| document_styles(session.read(cx).session()))
-            .unwrap_or_default();
+    /// Also after each change made here: only the changes of others are followed. Returns whether
+    /// anything but the styles themselves is shown differently now.
+    pub(crate) fn see_document(&mut self, cx: &Context<Self>) -> bool {
+        let session = self.active_session(cx);
+        let session = session.as_ref().map(|session| session.read(cx).session());
+        let document = session.map(|session| session.document());
+        self.ui.seen_styles = session.and_then(document_styles).unwrap_or_default();
+        let counts_changed = self.ui.style_use.follow(document);
+
+        let active = session.and_then(|session| session.selection().active);
+        let line = active.and_then(|active| {
+            let document = document?;
+            Some((document.row(active)?, document.line(active)?.style.clone()))
+        });
+        let beside_styles = (line, document.map(script_info_for_the_picture));
+        let changed = counts_changed || self.ui.seen_beside_styles != beside_styles;
+        self.ui.seen_beside_styles = beside_styles;
+        changed
     }
 
-    fn follow_document_styles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.notify();
+    fn follow_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let before = std::mem::take(&mut self.ui.seen_styles);
-        self.see_document_styles(cx);
+        let changed = self.see_document(cx);
         if self.ui.seen_styles == before {
+            if changed {
+                cx.notify();
+            }
             return;
         }
+        cx.notify();
         let now = |rows: &[usize]| rows_of(&self.ui.seen_styles, &keys_of(&before, rows));
         let chosen = now(self.selected_rows(false));
         let cursor = self.ui.cursors[0].row;

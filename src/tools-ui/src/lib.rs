@@ -32,6 +32,7 @@ pub mod style_manager_panel;
 pub mod style_manager_window;
 pub(crate) mod style_row;
 mod style_still;
+mod style_use;
 pub mod styles_panel;
 mod styles_panel_actions;
 mod time_field;
