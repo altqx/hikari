@@ -1,5 +1,8 @@
 use crate::{MemoryIncludes, encode, line_of, open};
-use hikari_document::{Command, CommandRefusal, DocumentSession, DraftChange, SubtitleDocument};
+use hikari_document::{
+    Command, CommandRefusal, DocumentSession, DraftChange, Selection, SubtitleDocument,
+};
+use hikari_editor_core::{EditorProblem, EditorTextRole, LineEditorState, SplitTimeMode};
 use hikari_hss::{GeneratedAssLine, HssId, MadePlace};
 use hikari_hss_session::{GeneratedView, edit_karaoke, with_generated_lines};
 use hikari_subtitle::{DocumentTime, Line, LineId, SharedLine};
@@ -185,6 +188,47 @@ fn a_line_that_gets_karaoke_tags_becomes_a_block() {
     assert_eq!(marked, Err(CommandRefusal::LockedLines));
     while session.undo() {}
     assert_eq!(saved(&session), FILE);
+}
+
+#[test]
+fn the_line_editor_types_into_a_karaoke_block_and_splits_it_before_a_syllable() {
+    let block = |id: &str, times: &str, syllables: &str| {
+        format!("\n[karaoke {id}] {times}\nstyle: Romaji\n{syllables}")
+    };
+    let head = "HikariSub Source 1\nseed: q4m7d2xa\n\n[style Romaji]\nfont: 48 Arial\n";
+    let file = format!(
+        "{head}{}",
+        block("r6m2q4za", "5 7", "~ 0 ki\n~ 50 ra\n~ 90 ra\n")
+    );
+    let mut session = session(&file);
+    let line = line_of(session.document(), "r6m2q4za", 0).id;
+    session.set_selection(Selection::single(line));
+    let mut editor = LineEditorState::new();
+    editor.set_show_tags(true, &session);
+    editor.reload_from_session(&session);
+    assert_eq!(editor.problem(), EditorProblem::None);
+
+    assert!(editor.text_edited(&mut session, "{\\k50}ka{\\k40}ra{\\k110}ra", 7));
+    assert!(editor.commit(&mut session));
+    assert_eq!(saved(&session), file.replace("~ 0 ki", "~ 0 ka"));
+    assert!(session.undo());
+    editor.reload_from_session(&session);
+    assert_eq!(saved(&session), file);
+
+    for caret in ["{\\k50}ki", "{\\k50}ki{\\k40}"] {
+        let role = EditorTextRole::Original;
+        assert!(editor.split_line_here(&mut session, role, caret.len(), SplitTimeMode::Keep));
+        let first = block("r6m2q4za", "5 7", "~ 0 ki\n~ 50\n");
+        let now = saved(&session);
+        let second = now.strip_prefix(&format!("{head}{first}")).expect(&now);
+        assert!(
+            second.ends_with("] 5 7\nstyle: Romaji\n~ 0 ra\n~ 40 ra\n~ 150\n"),
+            "{now}"
+        );
+        assert!(session.undo());
+        editor.reload_from_session(&session);
+        assert_eq!(saved(&session), file);
+    }
 }
 
 #[test]

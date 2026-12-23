@@ -1428,7 +1428,7 @@ impl LineEditorState {
 
     fn sync_active_line_fields(&mut self, session: &DocumentSession) {
         let active = session.selection().active;
-        self.line_lock = active.and_then(|line| session.line_lock(line));
+        self.line_lock = active.and_then(|line| session.edit_lock(line));
         let Some(line) = self.active_record(session) else {
             self.has_line = false;
             self.shown_text[0].clear();

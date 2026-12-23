@@ -1133,7 +1133,7 @@ pub fn commit_audio_times(
     if has_field_edit && !session.edit_draft(active, &fields) {
         return Err(if session.is_read_only() {
             CommandRefusal::ReadOnly
-        } else if session.line_lock(active).is_some() {
+        } else if session.edit_lock(active).is_some() {
             CommandRefusal::LockedLines
         } else {
             CommandRefusal::Protected
