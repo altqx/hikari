@@ -40,7 +40,11 @@ pub(crate) fn install_media_tabs(cx: &mut App) {
         return;
     };
     cx.subscribe(&workspace, |_, event: &WindowDocumentChanged, cx| {
-        for_window(event.window, cx, follow_current_tab);
+        for_window(event.window, cx, |cx| {
+            if workspace_document(cx) == event.current {
+                follow_current_tab(cx);
+            }
+        });
     })
     .detach();
 }
