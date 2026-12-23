@@ -1,4 +1,5 @@
 use gpui::{App, Pixels, Styled};
+use unicode_bidi::{Direction, get_base_direction};
 
 use crate::overlays::SheetSide;
 use crate::seams_adapters::I18nHandle;
@@ -8,13 +9,6 @@ pub fn program_direction(cx: &App) -> LayoutDirection {
     cx.try_global::<I18nHandle>()
         .map(|i18n| i18n.0.read(cx).direction())
         .unwrap_or_default()
-}
-
-/// The direction `text` reads in, from its first strong character; left-to-right without one.
-pub fn text_direction(text: &str) -> LayoutDirection {
-    LayoutDirection::from_rtl(
-        unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl,
-    )
 }
 
 /// Horizontal reading and layout direction derived from the active locale.
@@ -131,6 +125,11 @@ pub trait LocaleDirectionExt: Styled + Sized {
 
 impl<T: Styled + Sized> LocaleDirectionExt for T {}
 
+/// The direction of `text` by its first letter; left-to-right without one, as in "10" or a time.
+pub fn text_direction(text: &str) -> LayoutDirection {
+    LayoutDirection::from_rtl(get_base_direction(text) == Direction::Rtl)
+}
+
 /// Returns `true` if `text` carries pseudo-locale markers (`[...~]`, with optional RTL bidi wraps)
 /// or contains no ASCII letters (punctuation, digits, symbols).
 pub fn is_pseudo_localized(text: &str) -> bool {
@@ -163,4 +162,23 @@ where
         "unlocalized UI strings under Pseudo::Accents:\n{}",
         leaks.join("\n")
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_reads_the_way_its_first_letter_does() {
+        for text in [
+            "שלום Alice",
+            "10 مرحبا",
+            "\u{200F}\u{202E}[~Find]\u{202C}\u{200F}",
+        ] {
+            assert_eq!(text_direction(text), LayoutDirection::Rtl, "{text:?}");
+        }
+        for text in ["Alice שלום", "10", "0:00:16.00", ""] {
+            assert_eq!(text_direction(text), LayoutDirection::Ltr, "{text:?}");
+        }
+    }
 }
