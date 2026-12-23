@@ -15,10 +15,10 @@ mod save_as;
 mod styles;
 mod tool_info;
 
-pub use attachments::{AddedFile, MissingFile};
+pub use attachments::{AddedFile, MissingFile, NameOnDisk};
 pub use binding::{
-    HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, UnsupportedEdit,
-    hss_import_hook, open_hss,
+    HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, UnsupportedEdit, open_hss,
+    open_hss_file,
 };
 pub use convert::{
     ConvertCommit, ConvertError, ConvertFile, ConvertPlan, NotCarried, plan_convert,

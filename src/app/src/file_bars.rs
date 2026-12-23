@@ -9,17 +9,19 @@ use hikari_document::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_panel_tabs::DocumentTabBar;
+use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity,
     InlineBarSpec, PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    inline_bar_order, register_inline_bar_source,
+    active_settings_window, inline_bar_order, register_inline_bar_source,
 };
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
 use serde_json::{Value, json};
 
+use crate::background_open::load_options;
+
 mod chooser;
 
-use crate::background_open::load_options;
 use chooser::{Choice, ChoiceRow};
 
 const RELOAD: &str = "app.file_bars.reload";
@@ -71,8 +73,12 @@ fn warn(title: &str, body: &str, cx: &mut App) {
 }
 
 fn active(cx: &App) -> Option<(DocumentId, PathBuf)> {
+    active_in(active_settings_window(cx), cx)
+}
+
+fn active_in(window: WindowId, cx: &App) -> Option<(DocumentId, PathBuf)> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let id = ws.active_document()?;
+    let id = ws.active_in(window)?;
     Some((id, ws.destination(id)?.to_path_buf()))
 }
 
@@ -100,18 +106,20 @@ fn remember(id: DocumentId, keep_encoding: bool, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let (bytes, path) = {
+    let (bytes, path, always_utf8) = {
         let ws = ws.read(cx);
         (
             ws.known_bytes(id).map(<[u8]>::to_vec),
             ws.destination(id).map(Path::to_path_buf),
+            ws.session(id, cx)
+                .is_some_and(|session| session.document().parts().native.is_some()),
         )
     };
     let (Some(bytes), Some(path)) = (bytes, path) else {
         return;
     };
     if !keep_encoding {
-        let suggestion = suggested_encoding(&bytes);
+        let suggestion = suggested_encoding(&bytes).filter(|_| !always_utf8);
         let encodings = &mut cx.global_mut::<FileBars>().encodings;
         match suggestion {
             Some(name) => encodings.insert(id, name),
@@ -187,8 +195,8 @@ fn severity(dirty: bool) -> InlineBarSeverity {
     }
 }
 
-fn disk_change_bar(cx: &App) -> Vec<InlineBarSpec> {
-    let Some((id, path)) = active(cx) else {
+fn disk_change_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
+    let Some((id, path)) = active_in(window, cx) else {
         return Vec::new();
     };
     if !changed_on_disk(id, cx) {
@@ -236,11 +244,11 @@ fn disk_change_bar(cx: &App) -> Vec<InlineBarSpec> {
     }]
 }
 
-fn encoding_bar(cx: &App) -> Vec<InlineBarSpec> {
+fn encoding_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     if !DocumentTabBar::shown(cx) {
         return Vec::new();
     }
-    let Some((id, path)) = active(cx) else {
+    let Some((id, path)) = active_in(window, cx) else {
         return Vec::new();
     };
     let Some(name) = cx.global::<FileBars>().encodings.get(&id) else {
@@ -538,6 +546,7 @@ pub fn install(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document_commands::mixes_encodings;
     use gpui::{AppContext as _, TestAppContext};
     use hikari_document::SubtitleFormat;
     use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
@@ -629,6 +638,35 @@ mod tests {
             run(REOPEN_ENCODING, json!({ "encoding": "Shift_JIS" }), cx);
             assert!(String::from_utf8_lossy(&first_line(cx).1).contains(text));
         }
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn an_encoding_is_never_asked_for_a_hss_file(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hk-hss-encoding-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("folder");
+        cx.update(|cx| {
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            install_shell_globals(cx);
+            cx.set_global(WorkspaceHandle(ws));
+            install(cx);
+            let utf16: Vec<u8> =
+                "\u{feff}HikariSub Source 1\n\n@k3m5x2qa 1 2\nstyle: Default\n> One\n"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect();
+            let mut open = |name: &str| {
+                let path = folder.join(name);
+                fs::write(&path, &utf16).expect("writes");
+                let staged = load_subtitle_file_sync(&path, None, &load_options());
+                let id = activate(staged.expect("opens"), cx).expect("tab");
+                remember(id, false, cx);
+                let suggested = cx.global::<FileBars>().encodings.contains_key(&id);
+                (suggested, mixes_encodings(id, cx))
+            };
+            assert_eq!(open("one.hss"), (false, false));
+            assert!(open("one.ass").0);
+        });
         let _ = fs::remove_dir_all(&folder);
     }
 }

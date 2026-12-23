@@ -10,6 +10,8 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::input::InputState;
+use hikari_fonts::FontServicePort;
+use hikari_fonts_ui::{FontCatalogsHandle, FontServiceGlobal};
 use hikari_matroska::mux::runner::{GuiMessage, MuxJobState, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
     ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, TrackType,
@@ -22,6 +24,10 @@ use hikari_shell::{
 };
 use hikari_tools_ui::is_valid_language_tag;
 
+use super::fonts::{
+    FontCheck, FontCheckError, FontInputs, FontPlace, FontProof, FontTicks, MuxFont, check_fonts,
+    is_ticked, unchecked,
+};
 use super::{Prepared, Script, chosen_folder, find_tools, on_own_thread, prepare, text};
 use crate::lifecycle::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
@@ -81,6 +87,32 @@ enum Stage {
     Finished(Box<MuxRunOutcome>),
 }
 
+enum Fonts {
+    Checking {
+        cancel: Arc<AtomicBool>,
+    },
+    Checked(FontCheck),
+    NotChecked {
+        why: Option<FontCheckError>,
+        attach: FontCheck,
+    },
+}
+
+impl Fonts {
+    fn check(&self) -> Option<&FontCheck> {
+        match self {
+            Self::Checking { .. } => None,
+            Self::Checked(check) | Self::NotChecked { attach: check, .. } => Some(check),
+        }
+    }
+
+    fn stop(&self) {
+        if let Self::Checking { cancel } = self {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 struct TrackFields {
     name: Entity<InputState>,
     language: Entity<InputState>,
@@ -97,6 +129,10 @@ pub(super) struct MuxWindow {
     source: Option<MuxSource>,
     plan: MuxPlan,
     fields: Vec<TrackFields>,
+    fonts: Fonts,
+    font_inputs: Option<Arc<FontInputs>>,
+    font_ticks: FontTicks,
+    fonts_shown: bool,
     title: Entity<InputState>,
     output: Entity<InputState>,
     step: Step,
@@ -143,6 +179,13 @@ impl MuxWindow {
                 source: None,
                 plan: MuxPlan::default(),
                 fields: Vec::new(),
+                fonts: Fonts::NotChecked {
+                    why: None,
+                    attach: FontCheck::default(),
+                },
+                font_inputs: None,
+                font_ticks: FontTicks::new(),
+                fonts_shown: false,
                 title: cx.new(|cx| InputState::new(window, cx)),
                 output: cx.new(|cx| InputState::new(window, cx)),
                 step: Step::Subtitles,
@@ -250,6 +293,65 @@ impl MuxWindow {
         self.video = Some(video);
         self.source = Some(source);
         self.plan = plan;
+        self.font_inputs = None;
+        self.font_ticks.clear();
+        self.check_the_fonts(cx);
+    }
+
+    fn check_the_fonts(&mut self, cx: &mut Context<Self>) {
+        let (Some(tools), Some(source)) = (self.tools.clone(), self.source.clone()) else {
+            return;
+        };
+        self.fonts.stop();
+        let Some(service) = font_service(cx) else {
+            self.fonts = Fonts::NotChecked {
+                why: None,
+                attach: unchecked(&self.script),
+            };
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.fonts = Fonts::Checking {
+            cancel: Arc::clone(&cancel),
+        };
+        let in_folders = cx
+            .try_global::<FontCatalogsHandle>()
+            .map(|catalogs| catalogs.0.read(cx).environment().external_fonts)
+            .unwrap_or_default();
+        let known = self.font_inputs.clone();
+        let plan = self.plan.clone();
+        let script = Arc::clone(&self.script);
+        let stop = Arc::clone(&cancel);
+        let checked = on_own_thread(move || {
+            let inputs = match known {
+                Some(inputs) => inputs,
+                None => Arc::new(FontInputs::read(
+                    &tools, &source, &plan, &script, in_folders, &stop,
+                )?),
+            };
+            let check = check_fonts(service.as_ref(), &inputs, &plan, &stop)?;
+            Ok::<_, FontCheckError>((inputs, check))
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(checked) = checked.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if cancel.load(Ordering::SeqCst) {
+                    return;
+                }
+                this.fonts = match checked {
+                    Ok((inputs, check)) => {
+                        this.font_inputs = Some(inputs);
+                        Fonts::Checked(check)
+                    }
+                    Err(why) => Fonts::NotChecked {
+                        why: Some(why),
+                        attach: unchecked(&this.script),
+                    },
+                };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The plan with what the fields hold now.
@@ -259,6 +361,9 @@ impl MuxWindow {
         for (track, fields) in plan.tracks.iter_mut().zip(&self.fields) {
             track.name = Some(text(&fields.name));
             track.language = Some(text(&fields.language)).filter(|tag| !tag.is_empty());
+        }
+        if let Some(fonts) = self.fonts.check() {
+            fonts.apply(&self.font_ticks, &mut plan);
         }
         plan.title = Some(text(&self.title)).filter(|title| !title.is_empty());
         let output = text(&self.output);
@@ -307,6 +412,7 @@ impl MuxWindow {
     fn can_mux(&self, plan: &MuxPlan, cx: &App) -> bool {
         self.tools.is_some()
             && self.reading.is_none()
+            && self.fonts.check().is_some()
             && STEPS
                 .iter()
                 .all(|(step, _)| self.problem_of(*step, plan, cx).is_none())
@@ -326,16 +432,34 @@ impl MuxWindow {
         };
         let (sender, mut progress) = mpsc::unbounded();
         let script = Arc::clone(&self.script);
+        let proof = match (&self.fonts, &self.font_inputs, font_service(cx)) {
+            (Fonts::Checked(check), Some(inputs), Some(service)) => {
+                FontProof::new(&service, inputs, check, &self.font_ticks, &plan)
+            }
+            _ => None,
+        };
         let outcome = on_own_thread(move || {
             let _keep_until_done = script;
             let mut last = None;
-            run_mkvmerge(&tools, &plan, replace, Some(&cancel), |message| {
+            let report = |message: &GuiMessage| {
                 if let GuiMessage::Progress(percent) = message
                     && last.replace(*percent) != Some(*percent)
                 {
                     let _ = sender.unbounded_send(*percent);
                 }
-            })
+            };
+            let check_the_fonts = |muxed: &Path| match &proof {
+                Some(proof) => proof.check(&tools, muxed, &cancel),
+                None => Ok(Vec::new()),
+            };
+            run_mkvmerge(
+                &tools,
+                &plan,
+                replace,
+                Some(&cancel),
+                report,
+                check_the_fonts,
+            )
         });
         cx.spawn_in(window, async move |this, cx| {
             while let Some(now) = progress.next().await {
@@ -518,7 +642,9 @@ impl MuxWindow {
             }
             Step::Subtitles => {
                 let count = kept(TrackType::Subtitles).count() as i64;
-                tr_count(cx, "matroska-mux-subtitle-tracks", count, &[])
+                let tracks = tr_count(cx, "matroska-mux-subtitle-tracks", count, &[]);
+                let (fonts, _) = self.font_summary(cx);
+                SharedString::from(format!("{tracks} · {fonts}"))
             }
             Step::Chapters => match plan.chapters_choice {
                 ChapterSourceChoice::Video => {
@@ -558,6 +684,7 @@ impl MuxWindow {
             .problem_of(step, plan, cx)
             .filter(|_| is_read || step == Step::Video && self.reading.is_none());
         let summary = (is_read || step == Step::Video).then(|| self.summary(step, plan, cx));
+        let fonts_differ = step == Step::Subtitles && is_read && self.font_summary(cx).1;
         let status = match problem {
             Some(problem) => div()
                 .flex()
@@ -574,6 +701,14 @@ impl MuxWindow {
                 ))
                 .child(problem),
             None if !is_read => div(),
+            None if fonts_differ => div().children(icon(
+                "notice-warning",
+                14.0,
+                p.raw_warning,
+                p.raw_warning,
+                window,
+                cx,
+            )),
             None => div().children(icon(
                 "karaoke-check",
                 14.0,
@@ -627,7 +762,7 @@ impl MuxWindow {
         let body = open.then(|| {
             let body = match step {
                 Step::Video => self.video_step(plan, window, cx),
-                Step::Subtitles => self.subtitles_step(plan, cx),
+                Step::Subtitles => self.subtitles_step(plan, window, cx),
                 Step::Chapters => self.chapters_step(plan, cx),
                 Step::Output => self.output_step(cx),
             };
@@ -672,13 +807,145 @@ impl MuxWindow {
             )
     }
 
-    fn subtitles_step(&self, plan: &MuxPlan, cx: &mut Context<Self>) -> Div {
+    fn subtitles_step(&self, plan: &MuxPlan, window: &Window, cx: &mut Context<Self>) -> Div {
         self.tracks(plan, &|kind| kind == TrackType::Subtitles, cx)
-            .child(
-                div()
-                    .text_color(palette(cx).muted)
-                    .child(tr(cx, "matroska-mux-fonts-not-checked")),
+            .children(self.source.is_some().then(|| self.font_line(window, cx)))
+            .children(self.fonts_shown.then(|| self.font_rows(cx)))
+    }
+
+    /// How the fonts are, and whether that is a warning.
+    fn font_summary(&self, cx: &App) -> (SharedString, bool) {
+        let count = |id: &str, count: usize| tr_count(cx, id, count as i64, &[]);
+        match &self.fonts {
+            Fonts::Checking { .. } => (tr(cx, "matroska-mux-fonts-checking"), false),
+            Fonts::NotChecked { .. } => (tr(cx, "matroska-mux-fonts-not-checked"), true),
+            Fonts::Checked(check) if !check.missing.is_empty() => (
+                count("matroska-mux-fonts-missing", check.missing.len()),
+                true,
+            ),
+            Fonts::Checked(check) if !check.substituted.is_empty() => (
+                count("matroska-mux-fonts-substituted", check.substituted.len()),
+                true,
+            ),
+            Fonts::Checked(check) if !check.without_characters.is_empty() => (
+                count(
+                    "matroska-mux-fonts-without-characters",
+                    check.without_characters.len(),
+                ),
+                true,
+            ),
+            Fonts::Checked(check) if check.waits_for_a_tick(&self.font_ticks) => {
+                (tr(cx, "matroska-mux-fonts-left-out"), true)
+            }
+            Fonts::Checked(check) if check.used() == 0 => {
+                (tr(cx, "matroska-mux-fonts-none-used"), false)
+            }
+            Fonts::Checked(check) if !check.looks_the_same => {
+                (tr(cx, "matroska-mux-fonts-look-different"), true)
+            }
+            Fonts::Checked(check) => (count("matroska-mux-fonts-all-found", check.used()), false),
+        }
+    }
+
+    fn font_line(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let p = palette(cx);
+        let (summary, is_warning) = self.font_summary(cx);
+        let reason = match &self.fonts {
+            Fonts::NotChecked { why: Some(why), .. } => Some(text::font_error(why, cx)),
+            _ => None,
+        };
+        let (role, colour) = if is_warning {
+            ("notice-warning", p.raw_warning)
+        } else {
+            ("karaoke-check", p.raw_accent)
+        };
+        let is_checking = matches!(self.fonts, Fonts::Checking { .. });
+        let status = (!is_checking).then(|| icon(role, 14.0, colour, colour, window, cx));
+        let has_rows = self.fonts.check().is_some_and(FontCheck::has_rows);
+        let weak = cx.entity().downgrade();
+        let show = has_rows.then(|| {
+            let label = if self.fonts_shown {
+                "matroska-mux-fonts-hide"
+            } else {
+                "matroska-mux-fonts-show"
+            };
+            plain_button(
+                "mux-fonts-show",
+                tr(cx, label),
+                true,
+                cx,
+                move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.fonts_shown = !this.fonts_shown;
+                        cx.notify();
+                    });
+                },
             )
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .children(status.flatten())
+            .child(div().text_color(p.muted).child(summary))
+            .children(reason.map(|reason| div().min_w_0().truncate().child(reason)))
+            .children(show)
+    }
+
+    fn font_rows(&self, cx: &mut Context<Self>) -> Div {
+        let p = palette(cx);
+        let mut rows = div().flex().flex_col().gap(px(4.0));
+        let Some(check) = self.fonts.check() else {
+            return rows;
+        };
+        let row = |name: AnyElement, note: SharedString, colour| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(div().w(px(300.0)).min_w_0().truncate().child(name))
+                .child(div().min_w_0().truncate().text_color(colour).child(note))
+        };
+        let (danger, warning) = (p.raw_danger.to_hsla(), p.raw_warning.to_hsla());
+        for family in &check.missing {
+            let name = family.clone().into_any_element();
+            let note = tr(cx, "matroska-mux-font-not-on-this-computer");
+            rows = rows.child(row(name, note, danger));
+        }
+        for family in &check.substituted {
+            let name = family.clone().into_any_element();
+            let note = tr(cx, "matroska-mux-font-drawn-with-another");
+            rows = rows.child(row(name, note, warning));
+        }
+        for (family, characters) in &check.without_characters {
+            let name = family.clone().into_any_element();
+            let note = tr_args(
+                cx,
+                "matroska-mux-font-has-no-characters",
+                &[("characters", characters.clone())],
+            );
+            rows = rows.child(row(name, note, warning));
+        }
+        for (index, font) in check.fonts.iter().enumerate() {
+            let weak = cx.entity().downgrade();
+            let place = font.place.clone();
+            let ticked = is_ticked(font, &self.font_ticks);
+            let name = SharedString::from(font.name.clone());
+            let tick = check_box(("mux-font", index), ticked, name, move |_, cx| {
+                let place = place.clone();
+                let _ = weak.update(cx, |this, cx| {
+                    this.font_ticks.insert(place, !ticked);
+                    cx.notify();
+                });
+            });
+            let colour = if font.used && font.restricted {
+                warning
+            } else {
+                p.muted
+            };
+            rows = rows.child(row(tick.into_any_element(), font_note(font, cx), colour));
+        }
+        rows
     }
 
     fn tracks(
@@ -738,8 +1005,12 @@ impl MuxWindow {
         let weak = cx.entity().downgrade();
         let keep = check_box(("mux-keep", index), track.keep, label, move |_, cx| {
             let _ = weak.update(cx, |this, cx| {
-                if let Some(track) = this.plan.tracks.get_mut(index) {
-                    track.keep = !track.keep;
+                let Some(track) = this.plan.tracks.get_mut(index) else {
+                    return;
+                };
+                track.keep = !track.keep;
+                if track.track_type == TrackType::Subtitles {
+                    this.check_the_fonts(cx);
                 }
                 cx.notify();
             });
@@ -1086,6 +1357,21 @@ impl MuxWindow {
     }
 }
 
+fn font_service(cx: &App) -> Option<Arc<dyn FontServicePort>> {
+    let service = cx.try_global::<FontServiceGlobal>()?;
+    Some(Arc::clone(&service.0))
+}
+
+fn font_note(font: &MuxFont, cx: &App) -> SharedString {
+    let id = match &font.place {
+        _ if !font.used => "matroska-mux-font-unused",
+        _ if font.restricted => "matroska-mux-font-restricted",
+        FontPlace::InVideo(_) => "matroska-mux-font-in-the-video",
+        FontPlace::New(_) => "matroska-mux-font-for-subtitles",
+    };
+    tr(cx, id)
+}
+
 fn with_its_folder(file: &Path) -> String {
     let name = file.file_name().unwrap_or_default();
     let folder = file.parent().and_then(Path::file_name).unwrap_or_default();
@@ -1148,6 +1434,7 @@ fn finished(
 
 impl Drop for MuxWindow {
     fn drop(&mut self) {
+        self.fonts.stop();
         if let Stage::Running { cancel, .. } = &self.stage {
             cancel.store(true, Ordering::SeqCst);
         }

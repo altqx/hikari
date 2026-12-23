@@ -1,4 +1,4 @@
-use crate::decode_thread::{DecodeThread, DecoderSeat, Finished, Order};
+use crate::decode_thread::{BgraPicture, DecodeThread, DecoderSeat, Finished, Order};
 use crate::frame::{
     CpuPlanes, FramePool, FrameStorage, IndexedFrame, VideoDecodeError, VideoDecoder, VideoFrame,
 };
@@ -973,10 +973,9 @@ impl VideoSession {
 
     pub fn set_subtitles(&mut self, ass_bytes: Vec<u8>) -> Result<u64, String> {
         self.ass_bytes = ass_bytes;
-        self.subtitles_enabled = !self.ass_bytes.is_empty();
-        let generation = self.prepare_subtitles()?;
+        let prepared = self.prepare_subtitles();
         self.rerender_current_overlay();
-        Ok(generation)
+        prepared
     }
 
     fn refresh_applied_matrix(&mut self) {
@@ -991,7 +990,8 @@ impl VideoSession {
         }
     }
 
-    fn rerender_current_overlay(&mut self) {
+    /// Draws the shown frame's subtitles again.
+    pub fn rerender_current_overlay(&mut self) {
         if !self.subtitles_enabled {
             if let Some(ref mut p) = self.current_presented {
                 p.overlay = None;
@@ -1020,6 +1020,12 @@ impl VideoSession {
     }
 
     fn prepare_subtitles(&mut self) -> Result<u64, String> {
+        let prepared = self.prepare_script();
+        self.subtitles_enabled = prepared.is_ok() && !self.ass_bytes.is_empty();
+        prepared
+    }
+
+    fn prepare_script(&mut self) -> Result<u64, String> {
         if let Some(renderer) = self.renderer.as_mut() {
             let snap = RenderSnapshot {
                 script: self.ass_bytes.clone(),
@@ -1591,11 +1597,12 @@ impl VideoSession {
     }
 
     fn install_slot(&mut self, slot: ReadySlot) {
-        let overlay = if slot.subtitle_generation == self.subtitle_generation {
-            slot.overlay
-        } else {
-            self.frame_overlay(&slot.frame)
-        };
+        let overlay =
+            if self.subtitles_enabled && slot.subtitle_generation == self.subtitle_generation {
+                slot.overlay
+            } else {
+                self.frame_overlay(&slot.frame)
+            };
         self.install_presented(slot.frame, overlay);
     }
 
@@ -1608,6 +1615,38 @@ impl VideoSession {
         };
         let frame = decoder.decode_frame(frame_index, &mut self.pool)?;
         let overlay = self.frame_overlay(&frame);
+        Ok((frame, overlay))
+    }
+
+    /// Decodes `index` with its whole subtitle picture and leaves the shown frame alone.
+    pub fn picture(
+        &mut self,
+        index: i64,
+        with_subtitles: bool,
+    ) -> Result<(IndexedFrame, Option<OverlayFrame>), VideoDecodeError> {
+        let decoder = self.decoder.as_mut().ok_or(VideoDecodeError::NotOpen)?;
+        let BgraPicture {
+            width,
+            height,
+            stride,
+            bgra,
+        } = decoder.picture(index)?;
+        let pts_us = self.subtitle_time_us(index).unwrap_or_default();
+        let size = overlay_size_for(width as i32, height as i32, None);
+        let overlay = self
+            .renderer
+            .as_mut()
+            .filter(|_| with_subtitles && self.subtitles_enabled)
+            .and_then(|renderer| render_overlay(renderer.as_mut(), pts_us, size).ok());
+        let frame = IndexedFrame {
+            index,
+            pts_us,
+            width,
+            height,
+            stride,
+            bgra: Arc::new(bgra),
+            ycbcr: None,
+        };
         Ok((frame, overlay))
     }
 

@@ -9,7 +9,7 @@ use hikari_seams::{TextMeasurePort, TextMeasureStyle};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity,
-    ServiceRegistryGlobal, SettingsHandle, ToastLevel, WorkspaceHandle,
+    ServiceRegistryGlobal, SettingsHandle, ToastLevel, WorkspaceHandle, ask_question,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::perspective;
@@ -27,6 +27,7 @@ use hikari_video::sources::is_dummy_video;
 use crate::lifecycle::{Answer, Sizes, ask_resolution};
 use crate::media_commands::{post_notice, translate, translate_args};
 use crate::video_wiring::LiveVideoHandle;
+use crate::windows::handle_of;
 
 struct Question {
     spec: MessageBoxSpec,
@@ -119,7 +120,9 @@ impl Shown {
 }
 
 fn ask_all(questions: Vec<Question>, shown: &Shown, cx: &mut App) {
-    let window = shown.window;
+    let over = active_video_panel(cx)
+        .and_then(|panel| panel.read(cx).fullscreen_window())
+        .or_else(|| handle_of(shown.window, cx));
     for question in questions {
         let shown = shown.clone();
         let Question {
@@ -144,7 +147,7 @@ fn ask_all(questions: Vec<Question>, shown: &Shown, cx: &mut App) {
                 apply(shown.document, &[action], cx);
             }
         };
-        crate::shell_messages::ask(window, spec, answered, cx);
+        ask_question(over, spec, cx, answered);
     }
 }
 

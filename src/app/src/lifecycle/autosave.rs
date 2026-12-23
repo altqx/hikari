@@ -15,7 +15,6 @@ use gpui::{
     SharedString, Styled, Subscription, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_ass::load_subtitle;
 use hikari_document::document_files::select_saved_active_line;
 use hikari_document::{
     AutosaveRequest, AutosaveResult, DocumentId, RecoveryContent, RecoveryEntry, RecoveryStore,
@@ -25,7 +24,7 @@ use hikari_settings::{MemoryStorage, Settings, WindowId, ids};
 use hikari_settings_import::SettingsImportStore;
 use hikari_shell::controls::{
     Button, ButtonKind, ComboBox, DatePicker, DatePickerEvent, DateShortcut, FooterRole, Popover,
-    TextField, ToolButton, local_today,
+    ScrollBar, TextField, ToolButton, local_today,
 };
 use hikari_shell::{
     CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
@@ -309,6 +308,7 @@ pub(crate) fn document_saved(
             draft_row: None,
             draft: None,
             frame_rate: None,
+            files: Vec::new(),
         };
         let saves = Arc::clone(&state.saves);
         let key = earlier_save_key(&original);
@@ -369,7 +369,7 @@ fn now_ms() -> i64 {
 /// Qt's `openRecovered`: the copy opens as a new unsaved tab named `title`, its uncommitted
 /// edit restored.
 fn open_recovered(kind: Kind, content: &RecoveryContent, title: String, cx: &mut App) -> bool {
-    let Some(loaded) = load_subtitle(&content.bytes, &content.extension) else {
+    let Some(loaded) = super::hss::load_recovered(content) else {
         return false;
     };
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
@@ -566,6 +566,7 @@ fn open_legacy(file: &Path, cx: &mut App) -> bool {
         draft_row: None,
         draft: None,
         frame_rate: None,
+        files: Vec::new(),
     };
     let title = tr_args(cx, "session-recovered", &[("arg1", name)]).to_string();
     open_recovered(Kind::Legacy, &content, title, cx)
@@ -1034,6 +1035,7 @@ impl AutosavesWindow {
             div().flex_1().min_h_0(),
             "autosaves-list",
             &self.scroll,
+            ScrollBar::vertical("autosaves-list-scroll-bar", &self.scroll),
             0.0,
             rows,
         );
