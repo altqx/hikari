@@ -3913,11 +3913,7 @@ impl NodeEffectsController {
             self.sources.first().copied().or(self.source),
         );
         let mut laid = laid_out_graph(graph);
-        for l in session.document().lines() {
-            if self.targets.contains(&l.id) && is_typesetting_source(l) {
-                laid.sources.push(line_ref_in(session.document(), l));
-            }
-        }
+        self.name_targets(&mut laid, session.document());
         let mut added = None;
         let ok = self.run_graph_command_from(InsertOrigin::Shipped, session, |s| {
             if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
@@ -3931,6 +3927,14 @@ impl NodeEffectsController {
             self.set_current(id, session);
         }
         ok
+    }
+
+    fn name_targets(&self, graph: &mut NodeGraph, doc: &SubtitleDocument) {
+        for line in doc.lines() {
+            if self.targets.contains(&line.id) && is_typesetting_source(line) {
+                graph.sources.push(line_ref_in(doc, line));
+            }
+        }
     }
 
     fn library_folder_of(&self, tier: &str) -> Option<&Path> {
@@ -4016,13 +4020,16 @@ impl NodeEffectsController {
 
     pub fn save_to_library(&mut self, tier: &str, session: &mut DocumentSession) -> bool {
         self.commit(session);
-        let (Some(g), Some(graph), Some(folder)) = (
+        let (Some(g), Some(mut graph), Some(folder)) = (
             self.current_graph().cloned(),
             self.graph.clone(),
             self.library_folder_of(tier).map(Path::to_path_buf),
         ) else {
             return false;
         };
+        for line in graph.sources.iter_mut().chain(&mut graph.skip) {
+            line.id = None;
+        }
         let lua_asks = tier == "user" && !self.trusted();
         let saved = NodeGraphLibrary::new(folder).save(&g.name, &graph, lua_asks);
         self.last_confirmation = Some(if saved {
@@ -4154,7 +4161,10 @@ impl NodeEffectsController {
     ) -> bool {
         let name = free_graph_name(session.document(), title);
         let style = default_style(session.document(), self.source);
-        let laid = laid_out_graph(graph);
+        let mut laid = laid_out_graph(graph);
+        if self.applies_itself && laid.target == GraphTarget::Lines {
+            self.name_targets(&mut laid, session.document());
+        }
         let mut added = None;
         let ok = self.run_graph_command_from(origin, session, |s| {
             if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
