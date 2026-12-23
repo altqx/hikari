@@ -163,7 +163,13 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
     )
     .unwrap();
 
-    let mut panel = Panel::new(parent, &WryWebViewBackend, root.clone());
+    #[cfg(target_os = "windows")]
+    let data = root.with_extension("data");
+    #[cfg(target_os = "windows")]
+    let backend = WryWebViewBackend::keeping_data_in(data.clone());
+    #[cfg(not(target_os = "windows"))]
+    let backend = WryWebViewBackend::default();
+    let mut panel = Panel::new(parent, &backend, root.clone());
     let started = Instant::now();
     panel.show();
     assert_eq!(panel.next_event(), SessionEvent::LimitsChecked(true));
@@ -181,6 +187,8 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
     }
     panel.session.close(&LineCount, None);
     let _ = std::fs::remove_dir_all(&root);
+    #[cfg(target_os = "windows")]
+    assert!(data.join("EBWebView").is_dir());
 
     assert_eq!(panel.keys, ["Escape"], "the page used the first one itself");
     assert_eq!(
