@@ -241,7 +241,7 @@ impl Composer<'_> {
         pieces
     }
 
-    fn shown(&self, records: &[&LineRecord], next: &mut u64) -> Vec<LineRecord> {
+    pub fn shown(&self, records: &[&LineRecord], next: &mut u64) -> Vec<LineRecord> {
         let mut shown = Vec::with_capacity(records.len());
         for piece in self.pieces(records, None, None) {
             match piece {
