@@ -1663,10 +1663,9 @@ impl Render for ListChooser {
         frame = frame.child(div().flex().flex_row().child(list).when(
             self.scrollbar_visible(),
             |row| {
-                row.child(ScrollBar::vertical(
-                    "hikari-list-chooser-scroll",
-                    &self.scroll,
-                ))
+                row.child(
+                    ScrollBar::vertical("hikari-list-chooser-scroll", &self.scroll).always_on(),
+                )
             },
         ));
 

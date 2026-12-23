@@ -41,7 +41,6 @@ pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
     "updates",
 ];
 
-const WINDOW: WindowId = WindowId(0);
 const CHOICE_WIDTH: f32 = 260.0;
 const PICK_WIDTH: f32 = 320.0;
 
@@ -186,9 +185,15 @@ impl SettingsPanelView {
         self.i18n.read(cx).format(id, &args).into()
     }
 
+    /// The shell window Settings opened from, whose Project the Project tab shows and writes.
+    pub(crate) fn set_shell_window(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        self.shell_window = window;
+        self.sync_project_scope(cx);
+    }
+
     /// Follows the window's Project: the scope tabs show only while one is open.
     pub(crate) fn sync_project_scope(&mut self, cx: &mut Context<Self>) {
-        let project = window_project(WINDOW, cx);
+        let project = window_project(self.shell_window, cx);
         let none = project.is_none();
         self.set_project_root(project.map(|p| p.root), cx);
         if none && self.page_state.read(cx).tab == SettingsTab::Project {
@@ -198,7 +203,7 @@ impl SettingsPanelView {
 
     /// "Project: <name>", the Project scope tab's label.
     pub(crate) fn project_scope_label(&self, cx: &App) -> Option<String> {
-        let name = window_project(WINDOW, cx)?.name;
+        let name = window_project(self.shell_window, cx)?.name;
         let mut args = FluentArgs::new();
         args.set("arg1", name);
         Some(self.i18n.read(cx).format("project-project-a2805ad3", &args))
@@ -211,7 +216,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.page_state.read(cx).tab != SettingsTab::Yours
-            || !project_overrides(WINDOW, cx).contains(&setting)
+            || !project_overrides(self.shell_window, cx).contains(&setting)
         {
             return None;
         }
@@ -235,7 +240,7 @@ impl SettingsPanelView {
     }
 
     fn all_project_sections(&self, page: &str, cx: &App) -> Option<Vec<ProjectSection>> {
-        let effective = |id: &str| self.settings.read(cx).value(id, WINDOW);
+        let effective = |id: &str| self.settings.read(cx).value(id, self.shell_window);
         Some(match page {
             "lineEditor" => vec![ProjectSection {
                 key: "lineEditor.translationMode",
@@ -254,7 +259,7 @@ impl SettingsPanelView {
                             let to = self
                                 .settings
                                 .read(cx)
-                                .text(ids::AI_INLINE_TRANSLATE_TO, WINDOW);
+                                .text(ids::AI_INLINE_TRANSLATE_TO, self.shell_window);
                             let to = to.trim();
                             if to.is_empty() {
                                 "English".into()
@@ -446,7 +451,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Vec<ColumnItem>> {
-        project_values(WINDOW, cx)?;
+        project_values(self.shell_window, cx)?;
         let mut column = Vec::new();
         for page in PROJECT_PAGE_IDS {
             let sections = self.project_sections(page, cx).unwrap_or_default();
@@ -493,7 +498,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(values) = project_values(WINDOW, cx) else {
+        let Some(values) = project_values(self.shell_window, cx) else {
             return div().into_any_element();
         };
         let c = ControlColours::active(cx);
@@ -562,7 +567,7 @@ impl SettingsPanelView {
                 && values.sources.get(format!("{id}On").as_str())
                     == Some(&ProjectValueSource::Project);
         let enabled = !place.read_only;
-        let value = Some(self.settings.read(cx).value(&id, WINDOW));
+        let value = Some(self.settings.read(cx).value(&id, self.shell_window));
 
         let reset_ids: Vec<String> = match row.control {
             Control::Script => vec![id.clone(), format!("{id}On")],
@@ -641,9 +646,9 @@ impl SettingsPanelView {
                     .checked(checked)
                     .disabled(!enabled)
                     .on_toggle(move |on, _, cx| {
-                        let _ = panel.update(cx, |_, cx| {
+                        let _ = panel.update(cx, |this, cx| {
                             let _ = put_project_setting(
-                                WINDOW,
+                                this.shell_window,
                                 &put_id,
                                 Some(SettingValue::Bool(on)),
                                 cx,
@@ -707,13 +712,13 @@ impl SettingsPanelView {
     /// Takes `setting` out of the project, so the value of the Yours tab counts again.
     pub(crate) fn use_yours_for(&mut self, setting: &str, cx: &mut Context<Self>) {
         self.show_stored_value(&format!("project:{setting}"));
-        let _ = put_project_setting(WINDOW, setting, None, cx);
+        let _ = put_project_setting(self.shell_window, setting, None, cx);
         cx.notify();
     }
 
     /// The project file that sets `setting`, or their folder while there is none.
     pub(crate) fn project_settings_file(&self, setting: Option<&str>, cx: &App) -> Option<PathBuf> {
-        let file = ProjectFile::open(&window_project(WINDOW, cx)?.root);
+        let file = ProjectFile::open(&window_project(self.shell_window, cx)?.root);
         let kind = setting
             .and_then(find_setting)
             .and_then(|setting| file.source(setting))
@@ -752,7 +757,7 @@ impl SettingsPanelView {
             Control::Script => {
                 let on_id = format!("{id}On");
                 let on = matches!(
-                    Some(&self.settings.read(cx).value(&on_id, WINDOW)),
+                    Some(&self.settings.read(cx).value(&on_id, self.shell_window)),
                     Some(SettingValue::Bool(true))
                 );
                 let write = self.tr("options-write-84819f46", cx);
@@ -762,9 +767,9 @@ impl SettingsPanelView {
                     .checked(on)
                     .disabled(!enabled)
                     .on_toggle(move |checked, _, cx| {
-                        let _ = panel.update(cx, |_, cx| {
+                        let _ = panel.update(cx, |this, cx| {
                             let _ = put_project_setting(
-                                WINDOW,
+                                this.shell_window,
                                 &on_id,
                                 Some(SettingValue::Bool(checked)),
                                 cx,
@@ -817,8 +822,8 @@ impl SettingsPanelView {
                             self.tr("options-open-settings-file", cx),
                         )
                         .icon("folder-open")
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            if let Some(project) = window_project(WINDOW, cx) {
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(project) = window_project(this.shell_window, cx) {
                                 let name = if local {
                                     "project.local.toml"
                                 } else {
@@ -892,8 +897,9 @@ impl SettingsPanelView {
                     .disabled(!enabled)
                     .on_select(move |index, _window, cx| {
                         let value = values[index].clone();
-                        let _ = panel.update(cx, |_, cx| {
-                            let _ = put_project_setting(WINDOW, &put_id, Some(value), cx);
+                        let _ = panel.update(cx, |this, cx| {
+                            let _ =
+                                put_project_setting(this.shell_window, &put_id, Some(value), cx);
                             cx.notify();
                         });
                     }),
@@ -911,7 +917,9 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         let key = format!("project:{setting}");
-        if let Some(existing) = self.row_input(&key, current, window, cx) {
+        if let Some(existing) =
+            self.row_input_with_placeholder(&key, current, &placeholder, window, cx)
+        {
             return existing;
         }
         let initial = current.to_owned();
@@ -925,12 +933,12 @@ impl SettingsPanelView {
         let save: SaveTyped = Rc::new(move |this, raw, cx| {
             this.show_stored_value(&shown_key);
             let text = if trim { raw.trim() } else { raw };
-            let before = project_values(WINDOW, cx)
+            let before = project_values(this.shell_window, cx)
                 .map(|v| text_of(v.values.get(id.as_str())))
                 .unwrap_or_default();
             if before != text {
                 let value = SettingValue::Text(text.to_owned());
-                let _ = put_project_setting(WINDOW, &id, Some(value), cx);
+                let _ = put_project_setting(this.shell_window, &id, Some(value), cx);
             }
             cx.notify();
         });
@@ -964,9 +972,14 @@ pub(crate) fn extra_project_pages(cx: &App) -> Vec<SettingsPageId> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use gpui::TestAppContext;
     use hikari_settings::Defaults;
-    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+    use hikari_shell::{
+        I18nEntity, OpenProject, ProjectsEntity, ProjectsHandle, SettingsEntity,
+        ensure_theme_initialized,
+    };
 
     use super::*;
 
@@ -1005,5 +1018,58 @@ mod tests {
             );
             assert!(left("conversion").is_empty());
         });
+    }
+
+    #[gpui::test]
+    fn the_project_tab_writes_to_the_project_of_the_window_settings_opened_from(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = std::env::temp_dir().join(format!("hikari-project-tab-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let windows = [WindowId(0), WindowId(1)];
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+            let projects = cx.new(|_| ProjectsEntity::new());
+            cx.set_global(ProjectsHandle(projects.clone()));
+            for window in windows {
+                let root = tmp.join(window.0.to_string());
+                fs::create_dir_all(root.join(".hikari")).expect("folder");
+                fs::write(root.join(".hikari/project.toml"), "version = 1\n").expect("project");
+                let project = OpenProject {
+                    name: window.0.to_string(),
+                    root,
+                    trusted: true,
+                };
+                projects.update(cx, |p, cx| p.set_project(window, Some(project), cx));
+            }
+        });
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let (panel, cx) =
+            cx.add_window_view(move |_, cx| SettingsPanelView::new(settings, i18n, cx));
+
+        let setting = ids::TRANSLATION_SOURCE_LANGUAGE;
+        cx.update(|window, cx| {
+            let field = panel.update(cx, |panel, cx| {
+                panel.set_shell_window(windows[1], cx);
+                panel.project_input(setting, "", SharedString::default(), true, window, cx)
+            });
+            field.update(cx, |field, cx| {
+                field.set_value("Japanese", window, cx);
+                cx.emit(InputEvent::Blur);
+            });
+        });
+        cx.run_until_parked();
+
+        let written = cx.update(|_, cx| {
+            windows.map(|window| {
+                let values = project_values(window, cx).expect("a project");
+                values.values.get(setting).cloned()
+            })
+        });
+        let japanese = SettingValue::Text("Japanese".to_owned());
+        assert_eq!(written, [None, Some(japanese)]);
+        fs::remove_dir_all(&tmp).expect("clean up");
     }
 }
