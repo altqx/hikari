@@ -173,21 +173,28 @@ pub(crate) fn motion_block(
     }
 }
 
+/// Whether the block follows the frames of the open video and not a rate of its own.
+pub(crate) fn takes_video_frame_times(motion: &MotionBlock) -> bool {
+    matches!(
+        motion.frame_times.as_deref(),
+        None | Some("video" | "timecodes")
+    )
+}
+
 pub(crate) fn frame_times(
     motion: &MotionBlock,
     inputs: &Inputs,
 ) -> Result<FrameTimes, GeneratorFailure> {
-    match motion.frame_times.as_deref() {
-        None | Some("video" | "timecodes") => inputs
-            .frame_times
-            .clone()
-            .ok_or(GeneratorFailure::NoFrameTimes),
-        Some(fixed) => fixed
-            .strip_prefix("fps ")
-            .and_then(parse_hss_number)
-            .and_then(FrameTimes::from_fps)
-            .ok_or_else(|| field("frame-times")),
+    if takes_video_frame_times(motion) {
+        let of_video = inputs.frame_times.clone();
+        return of_video.ok_or(GeneratorFailure::NoFrameTimes);
     }
+    let fixed = motion.frame_times.as_deref().unwrap_or_default();
+    fixed
+        .strip_prefix("fps ")
+        .and_then(parse_hss_number)
+        .and_then(FrameTimes::from_fps)
+        .ok_or_else(|| field("frame-times"))
 }
 
 fn set_name(seed: u64) -> String {
