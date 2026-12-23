@@ -73,6 +73,40 @@ pub trait LocaleDirectionExt: Styled + Sized {
         }
     }
 
+    /// Aligns a field's text the way it reads, whatever the program language is.
+    fn text_align_by(self, text: &str) -> Self {
+        self.text_align_for(LayoutDirection::from_rtl(starts_right_to_left(text)))
+    }
+
+    /// Padding on the side a line starts.
+    fn ps_for(self, dir: LayoutDirection, length: Pixels) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.pl(length),
+            LayoutDirection::Rtl => self.pr(length),
+        }
+    }
+
+    /// Padding on the side a line ends.
+    fn pe_for(self, dir: LayoutDirection, length: Pixels) -> Self {
+        self.ps_for(dir.flipped(), length)
+    }
+
+    /// Margin on the side a line starts.
+    fn ms_for(self, dir: LayoutDirection, length: Pixels) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.ml(length),
+            LayoutDirection::Rtl => self.mr(length),
+        }
+    }
+
+    /// Places an absolute element `inset` from the side a line ends.
+    fn end_for(self, dir: LayoutDirection, inset: Pixels) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.right(inset),
+            LayoutDirection::Rtl => self.left(inset),
+        }
+    }
+
     fn justify_start_for(self, dir: LayoutDirection) -> Self {
         match dir {
             LayoutDirection::Ltr => self.justify_start(),
@@ -86,25 +120,17 @@ pub trait LocaleDirectionExt: Styled + Sized {
             LayoutDirection::Rtl => self.justify_start(),
         }
     }
-
-    /// A margin on the side a row starts from.
-    fn margin_start_for(self, margin: Pixels, dir: LayoutDirection) -> Self {
-        match dir {
-            LayoutDirection::Ltr => self.ml(margin),
-            LayoutDirection::Rtl => self.mr(margin),
-        }
-    }
-
-    /// Padding on the side a row starts from.
-    fn padding_start_for(self, padding: Pixels, dir: LayoutDirection) -> Self {
-        match dir {
-            LayoutDirection::Ltr => self.pl(padding),
-            LayoutDirection::Rtl => self.pr(padding),
-        }
-    }
 }
 
 impl<T: Styled + Sized> LocaleDirectionExt for T {}
+
+fn starts_right_to_left(text: &str) -> bool {
+    text.chars()
+        .find(|c| c.is_alphabetic() || *c == '\u{200F}')
+        .is_some_and(
+            |c| matches!(c as u32, 0x200F | 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF),
+        )
+}
 
 /// Returns `true` if `text` carries pseudo-locale markers (`[...~]`, with optional RTL bidi wraps)
 /// or contains no ASCII letters (punctuation, digits, symbols).

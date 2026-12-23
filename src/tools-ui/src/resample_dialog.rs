@@ -781,7 +781,7 @@ impl Render for ResampleDialogView {
                         .child(label(a.0).w(near_col))
                         .child(div().w(px(110.0)).child(this.spins[a.1 as usize].clone()))
                         .child(px_label(cx))
-                        .child(label(b.0).margin_start_for(px(12.0), dir).w(far_col))
+                        .child(label(b.0).ms_for(dir, px(12.0)).w(far_col))
                         .child(div().w(px(110.0)).child(this.spins[b.1 as usize].clone()))
                         .child(px_label(cx))
                 };
@@ -893,7 +893,7 @@ impl Render for ResampleDialogView {
             )
             .child(
                 div()
-                    .padding_start_for(px(20.0), dir)
+                    .ps_for(dir, px(20.0))
                     .child(hint(t("conversion-rotated-lines-keep-their-shape", cx), cx)),
             );
         let ok = Button::new("resampleOk", t("conversion-resample", cx))

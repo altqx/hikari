@@ -1493,7 +1493,7 @@ impl StyleManagerView {
         let heading = |label: SharedString| {
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .margin_start_for(px(8.0), dir.flipped())
+                .ms_for(dir.flipped(), px(8.0))
                 .whitespace_nowrap()
                 .child(label)
         };
@@ -1704,7 +1704,7 @@ impl StyleManagerView {
             .flex_row_for(dir)
             .items_center()
             .justify_end()
-            .padding_start_for(px(11.0), dir.flipped())
+            .pe_for(dir, px(11.0))
             .when(mixed, |d| {
                 d.child(several_colours_hatch(roles.field(), roles.muted()))
             })
@@ -2387,10 +2387,7 @@ impl StyleManagerView {
                     .children(preview_note.map(|note| {
                         div()
                             .absolute()
-                            .map(|note| match dir {
-                                LayoutDirection::Ltr => note.left(px(6.0)),
-                                LayoutDirection::Rtl => note.right(px(6.0)),
-                            })
+                            .end_for(dir.flipped(), px(6.0))
                             .bottom(px(6.0))
                             .px(px(6.0))
                             .py(px(2.0))
@@ -2448,7 +2445,7 @@ impl GridCells {
             let right = cells[last].0 + cells[last].1;
             row = row.child(
                 div()
-                    .margin_start_for(px(x - end), self.dir)
+                    .ms_for(self.dir, px(x - end))
                     .flex_none()
                     .w(px(right - x))
                     .child(child),

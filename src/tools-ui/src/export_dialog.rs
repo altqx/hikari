@@ -2580,7 +2580,7 @@ impl ExportDialogView {
             let language_label = t("export-language", cx);
             col = col.child(
                 div()
-                    .padding_start_for(px(20.0), dir)
+                    .ps_for(dir, px(20.0))
                     .flex()
                     .flex_row_for(dir)
                     .items_center()
@@ -2604,7 +2604,7 @@ impl ExportDialogView {
             let fps_label = t("export-frame-rate", cx);
             col = col.child(
                 div()
-                    .padding_start_for(px(20.0), dir)
+                    .ps_for(dir, px(20.0))
                     .flex()
                     .flex_row_for(dir)
                     .items_center()

@@ -249,7 +249,7 @@ impl FormSection {
             .when(!self.summary.is_empty(), |d| {
                 d.child(
                     div()
-                        .margin_start_for(px(4.0), dir)
+                        .ms_for(dir, px(4.0))
                         .text_color(colour_to_rgba(roles.muted()))
                         .whitespace_nowrap()
                         .child(self.summary.clone()),

@@ -15,9 +15,9 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{ScrollBar, TextField, ToolButton, focus_as_tab, tab_focused};
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, EmptyStateView,
-    I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, SettingsChanged,
-    SettingsEntity, ShowFocusedContextMenu, UiFontStyled as _, WorkspaceEntity, active_theme,
-    colour_to_rgba, program_direction,
+    I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsChanged, SettingsEntity,
+    ShowFocusedContextMenu, UiFontStyled as _, WorkspaceEntity, active_theme, colour_to_rgba,
+    program_direction,
 };
 use hikari_subtitle::{LineId, StyleValues};
 use hikari_tools::style_manager::{document_styles, set_document_styles};
@@ -769,10 +769,7 @@ impl Render for StylesPanelView {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .map(|bar| match dir {
-                            LayoutDirection::Ltr => bar.right_0(),
-                            LayoutDirection::Rtl => bar.left_0(),
-                        })
+                        .end_for(dir, px(0.0))
                         .child(ScrollBar::vertical("stylesScrollBar", &self.list_scroll)),
                 )
             });
