@@ -1443,6 +1443,7 @@ impl EntityInputHandler for AssTextInput {
         if self.read_only {
             return;
         }
+        note_used_text_field(window, cx);
         let filtered;
         let unbroken = without_line_breaks(new_text, self.line_break);
         let new_text = match self.kind {

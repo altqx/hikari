@@ -159,7 +159,7 @@ impl NodeEffects {
         Self::in_window(active_shell_window(cx), cx)
     }
 
-    pub(crate) fn in_window(shell: WindowId, cx: &App) -> Option<Entity<Self>> {
+    pub fn in_window(shell: WindowId, cx: &App) -> Option<Entity<Self>> {
         let windows = cx.try_global::<NodeEffectsWindows>()?;
         windows.open.get(&shell)?.upgrade()
     }
