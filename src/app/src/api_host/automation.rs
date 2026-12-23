@@ -168,6 +168,11 @@ pub(super) async fn run_script(script: LuaScript, cx: &mut AsyncApp) -> Result<L
                 ..LuaRun::default()
             }
         }
+        Ok(ApprovedScriptEnd::Cancelled(message)) => LuaRun {
+            outcome: MacroOutcome::Cancelled.as_str().to_owned(),
+            message,
+            ..LuaRun::default()
+        },
         Ok(ApprovedScriptEnd::OtherDocument) => LuaRun {
             outcome: MacroOutcome::Failed.as_str().to_owned(),
             message: "Another document became active while the script loaded, so it didn't run."
