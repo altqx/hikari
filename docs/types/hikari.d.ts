@@ -2095,6 +2095,8 @@ export interface VcsStatusResult {
     }[];
     /** How many files are left out because of ai.exclude. */
     leftOut: number;
+    /** Why all files of a Project are left out, when its settings can't be read. */
+    leftOutBecause?: string;
     branches: {
         name: string;
         current: boolean;
@@ -2135,6 +2137,8 @@ export interface VcsDiffResult {
     leftOut: number;
     /** Some changes didn't fit. */
     shortened: boolean;
+    /** Why all files of a Project are left out, when its settings can't be read. */
+    leftOutBecause?: string;
 }
 
 /** The params of `vcs.log`: The commits of a branch, newest first. */
@@ -2189,6 +2193,8 @@ export interface VcsLineHistoryResult {
     }[];
     /** Why it goes no further back. */
     end: "file_created" | "not_found_before" | "more_before" | "shallow_clone" | "kept_from_ai";
+    /** Why all files of a Project are left out, when its settings can't be read. */
+    leftOutBecause?: string;
 }
 
 /** The params of `vcs.stage`: Stages files for the next commit. A file that still has conflict marks is refused. */
@@ -2424,6 +2430,8 @@ export interface HostsPullRequestResult {
     }[];
     /** How many threads are left out because of ai.exclude. */
     leftOut: number;
+    /** Why all files of a Project are left out, when its settings can't be read. */
+    leftOutBecause?: string;
     /** Its Checks. */
     runs: {
         name: string;

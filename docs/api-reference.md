@@ -2317,6 +2317,7 @@ The state of a Git repository: its branch, conflicts, staged and other changes, 
 | `changes[].path` | string | yes | '/'-separated, from the repository's folder. |
 | `changes[].change` | one of `modified`, `added`, `new`, `deleted`, `renamed` or `conflict` | yes |  |
 | `leftOut` | integer | yes | How many files are left out because of ai.exclude. At least 0. |
+| `leftOutBecause` | string |  | Why all files of a Project are left out, when its settings can't be read. |
 | `branches` | array of objects | yes |  |
 | `branches[].name` | string | yes |  |
 | `branches[].current` | boolean | yes |  |
@@ -2353,6 +2354,7 @@ What changed in a repository's files, told per Line for subtitles and per line f
 | `text` | string | yes | Each file with its changes. #12 is a Line's number. |
 | `leftOut` | integer | yes | How many files are left out because of ai.exclude. At least 0. |
 | `shortened` | boolean | yes | Some changes didn't fit. |
+| `leftOutBecause` | string |  | Why all files of a Project are left out, when its settings can't be read. |
 
 ### `vcs.log`
 
@@ -2409,6 +2411,7 @@ The commits that changed one Line of a Document, newest first, with the Line bef
 | `entries[].before` | string |  |  |
 | `entries[].after` | string | yes |  |
 | `end` | one of `file_created`, `not_found_before`, `more_before`, `shallow_clone` or `kept_from_ai` | yes | Why it goes no further back. |
+| `leftOutBecause` | string |  | Why all files of a Project are left out, when its settings can't be read. |
 
 ### `vcs.stage`
 
@@ -2676,6 +2679,7 @@ One pull request with its text, comments, reviews, threads and Checks. Other peo
 | `threads[].comments[].author` | string | yes |  |
 | `threads[].comments[].text` | string | yes |  |
 | `leftOut` | integer | yes | How many threads are left out because of ai.exclude. At least 0. |
+| `leftOutBecause` | string |  | Why all files of a Project are left out, when its settings can't be read. |
 | `runs` | array of objects | yes | Its Checks. |
 | `runs[].name` | string | yes |  |
 | `runs[].status` | one of `passed`, `failed`, `running` or `neutral` | yes |  |

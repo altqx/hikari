@@ -1376,6 +1376,7 @@ function Change:set_info(key, value) end
 ---@field staged { path: string, change: "modified"|"added"|"new"|"deleted"|"renamed"|"conflict" }[]
 ---@field changes { path: string, change: "modified"|"added"|"new"|"deleted"|"renamed"|"conflict" }[]
 ---@field leftOut integer How many files are left out because of ai.exclude.
+---@field leftOutBecause? string Why all files of a Project are left out, when its settings can't be read.
 ---@field branches { name: string, current: boolean, upstream?: string, ahead?: integer, behind?: integer }[]
 ---@field remotes string[]
 ---@field tags string[]
@@ -1394,6 +1395,7 @@ function Change:set_info(key, value) end
 ---@field text string Each file with its changes. #12 is a Line's number.
 ---@field leftOut integer How many files are left out because of ai.exclude.
 ---@field shortened boolean Some changes didn't fit.
+---@field leftOutBecause? string Why all files of a Project are left out, when its settings can't be read.
 
 ---The params of vcs.log.
 ---@class hikari.VcsLogParams
@@ -1417,6 +1419,7 @@ function Change:set_info(key, value) end
 ---@field uncommitted boolean The Line has changes that aren't committed.
 ---@field entries { commit: string, summary: string, author: string, time: integer, path: string, number: integer, added: boolean, before?: string, after: string }[]
 ---@field end "file_created"|"not_found_before"|"more_before"|"shallow_clone"|"kept_from_ai" Why it goes no further back.
+---@field leftOutBecause? string Why all files of a Project are left out, when its settings can't be read.
 
 ---The params of vcs.stage.
 ---@class hikari.VcsStageParams
@@ -1557,6 +1560,7 @@ function Change:set_info(key, value) end
 ---@field events { author: string, time: integer, kind: "comment"|"review"|"commit"|"note", verdict?: "approved"|"changes_requested"|"commented"|"dismissed", text: string }[]
 ---@field threads { path: string, line?: integer, resolved: boolean, outdated: boolean, comments: { author: string, text: string }[] }[]
 ---@field leftOut integer How many threads are left out because of ai.exclude.
+---@field leftOutBecause? string Why all files of a Project are left out, when its settings can't be read.
 ---@field runs { name: string, status: "passed"|"failed"|"running"|"neutral", url?: string }[] Its Checks.
 
 ---The params of hosts.pull_request_create.
