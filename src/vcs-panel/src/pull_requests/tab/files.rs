@@ -142,7 +142,7 @@ impl PullRequestView {
         cx: &mut Context<Self>,
     ) {
         let repo = self.source_control.read(cx).repository(&self.root);
-        let Some(repo) = repo.filter(|repo| !repo.is_busy) else {
+        let Some(repo) = repo.filter(|repo| !repo.is_busy()) else {
             self.files.changes = Changes::Unread;
             return;
         };

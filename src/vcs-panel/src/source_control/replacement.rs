@@ -14,7 +14,7 @@ use super::text::tr;
 const FAILED: &str = "source-control-commit-failed";
 
 fn can_commit(repo: &Repository) -> bool {
-    !repo.is_busy && repo.side_bar().is_some_and(|bar| bar.can_commit_files())
+    !repo.is_busy() && repo.side_bar().is_some_and(|bar| bar.can_commit_files())
 }
 
 /// The root of the repository that can commit `document`'s file now.

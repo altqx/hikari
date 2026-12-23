@@ -1,6 +1,6 @@
 use std::cell::RefCell;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use hikari_vcs::{GitEngine, GitWork, SettledWork, TrustMode, VcsFailure, VcsProblem, WorkAround};
 use serde_json::{Value, json};
@@ -154,6 +154,33 @@ fn a_conflict_is_merged_by_line_and_only_what_the_user_was_asked_about_is_delete
     let refused = repo.run("vcs.merge_resolve", before_the_edit).unwrap_err();
     assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile);
     let (asked, _) = repo.settled("vcs.merge_resolve", yours);
+    let resolve = GitWork::read("vcs.merge_resolve", &asked).unwrap();
+    let without_trash = |lock: Option<&Path>| {
+        let around = WorkAround {
+            line: None,
+            is_kept_back: &|_| false,
+            trash: &|_| Err(io::ErrorKind::Unsupported.into()),
+        };
+        if let Some(lock) = lock {
+            fs::write(lock, "").unwrap();
+        }
+        let refused = resolve.run(&repo.git, &repo.folder, around).unwrap_err();
+        if let Some(lock) = lock {
+            fs::remove_file(lock).unwrap();
+        }
+        let left = fs::read_to_string(repo.folder.join("ep01.ass")).unwrap();
+        let status = repo.run("vcs.status", json!({})).unwrap();
+        (
+            refused.problem,
+            left,
+            status["conflicts"][0]["path"].clone(),
+        )
+    };
+    let untouched = |problem| (problem, by_hand.clone(), json!("ep01.ass"));
+    let lock = repo.folder.join(".git/index.lock");
+    assert_eq!(without_trash(Some(&lock)), untouched(VcsProblem::Locked));
+    assert_eq!(without_trash(None), untouched(VcsProblem::Failed));
+
     let kept = RefCell::new(Vec::new());
     let around = WorkAround {
         line: None,
@@ -163,9 +190,8 @@ fn a_conflict_is_merged_by_line_and_only_what_the_user_was_asked_about_is_delete
             fs::remove_file(path)
         },
     };
-    let resolve = GitWork::read("vcs.merge_resolve", &asked).unwrap();
     resolve.run(&repo.git, &repo.folder, around).unwrap();
-    assert_eq!(kept.take(), [by_hand]);
+    assert_eq!(kept.take(), [by_hand.clone()]);
     let merged = fs::read_to_string(repo.folder.join("ep01.ass")).unwrap();
     assert_eq!(merged, episode(["one, ours", "two, theirs"]));
     let status = repo.run("vcs.status", json!({})).unwrap();
@@ -222,6 +248,28 @@ fn a_path_reaches_no_file_that_git_doesnt_list_or_the_user_keeps_from_ai() {
 }
 
 #[test]
+fn conflict_marks_are_found_in_a_file_of_any_size_but_not_in_a_video() {
+    let repo = Repo::new("marks-in-a-large-file");
+    let line = "Dialogue: 0,0:00:01.00,0:00:02.00,A,,0,0,0,,signs\n";
+    let filler = line.repeat((17 << 20) / line.len());
+    let marks = "<<<<<<< ours\none\n=======\ntwo\n>>>>>>> theirs\n";
+    let has_marks = |start: &str, end: &str| {
+        fs::write(
+            repo.folder.join("ep01.ass"),
+            format!("{start}{filler}{end}"),
+        )
+        .unwrap();
+        let looks_unmerged = repo.git.looks_unmerged(&repo.folder, "ep01.ass");
+        let has_marks = repo.git.has_conflict_marks(&repo.folder, "ep01.ass");
+        assert_eq!(looks_unmerged, has_marks);
+        has_marks
+    };
+    assert!(has_marks("", marks));
+    assert!(!has_marks("", "<<<<<<< ours\n a >>>>>>> b\n"));
+    assert!(!has_marks("\0", marks));
+}
+
+#[test]
 fn a_push_tells_and_keeps_its_address_and_never_a_token() {
     let repo = Repo::new("push-address");
     let last = repo.commit("notes.txt", b"one", "First");
@@ -238,6 +286,20 @@ fn a_push_tells_and_keeps_its_address_and_never_a_token() {
     git(&["remote", "set-url", "origin", &address("other")]);
     let refused = repo.run("vcs.push", asked).unwrap_err();
     assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile);
+    for name in ["show", "mirror"] {
+        git(&[
+            "remote",
+            "set-url",
+            "--add",
+            "--push",
+            "origin",
+            &address(name),
+        ]);
+    }
+    let (_, settled) = repo.settled("vcs.push", json!({}));
+    let shown = settled.about.iter().find(|it| it.what == "address");
+    let both = "https://git.example/show.git\nhttps://git.example/mirror.git";
+    assert_eq!(shown.unwrap().text, both);
 
     git(&["config", "branch.main.remote", &address("show")]);
     let (asked, settled) = repo.settled("vcs.push", json!({}));

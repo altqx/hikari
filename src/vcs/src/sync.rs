@@ -94,6 +94,14 @@ impl GitEngine {
         }))
     }
 
+    pub(crate) fn push_addresses(&self, repo: &Path, remote: &str) -> Option<String> {
+        let args = svec(&["remote", "get-url", "--push", "--all", "--", remote]);
+        let out = self.run_untrusted(repo, &args, 64 << 10, b"").ok()?;
+        check_output(&out, repo).ok()?;
+        let found = String::from_utf8_lossy(&out.stdout);
+        Some(without_credentials(found.trim_end()))
+    }
+
     fn only_or_first_remote(&self, repo: &Path) -> Result<Option<String>, VcsFailure> {
         let mut names = self.remotes(repo)?.into_iter().map(|remote| remote.name);
         Ok(match (names.next(), names.next()) {

@@ -582,7 +582,7 @@ impl SourceControlPanelView {
     }
 
     fn sync_buttons(&self, repo: &Repository, cx: &Context<Self>) -> [ToolButton; 2] {
-        let bar = repo.side_bar().filter(|_| !repo.is_busy);
+        let bar = repo.side_bar().filter(|_| !repo.is_busy());
         let publishes = bar.is_some_and(|bar| bar.publishes_branch());
         let push = if publishes {
             "source-control-publish-branch"
@@ -618,7 +618,7 @@ impl SourceControlPanelView {
         let Some(notice) = repo.side_bar()?.notice() else {
             return self.cannot_watch_bar(window, cx);
         };
-        let is_busy = repo.is_busy;
+        let is_busy = repo.is_busy();
         let root = repo.root.clone();
         let into = repo.head().unwrap_or_default();
         let (icon, text, button) = match notice {
@@ -713,7 +713,7 @@ impl SourceControlPanelView {
             return div();
         };
         let button = bar.commit_button(&repo.message);
-        let (can_write, is_busy) = (bar.can_write(), repo.is_busy);
+        let (can_write, is_busy) = (bar.can_write(), repo.is_busy());
         let head = repo.head().unwrap_or_default();
         let label = match button.action {
             CommitAction::Commit => "source-control-commit",

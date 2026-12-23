@@ -68,7 +68,7 @@ pub struct Repository {
     /// The AI at work on the message.
     writing_message: Option<Task<()>>,
     /// Something is under way that no other change may cross, such as a commit or a switch.
-    pub is_busy: bool,
+    pub(super) busy: Arc<AtomicBool>,
     /// Where it was just published to, which the snapshot may not show yet.
     published_to: Option<String>,
     /// The branch and texts of a pull request whose push met a conflict.
@@ -83,6 +83,10 @@ fn locked(removed: &Mutex<Vec<DocumentId>>) -> MutexGuard<'_, Vec<DocumentId>> {
 }
 
 impl Repository {
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
+    }
+
     pub fn is_writing_message(&self) -> bool {
         self.writing_message.is_some()
     }
@@ -432,7 +436,7 @@ impl SourceControl {
         self.last_fetch = Some(Instant::now());
         for repo in &self.repositories {
             let can_fetch = repo.side_bar().is_some_and(|bar| bar.can_fetch());
-            if can_fetch && !repo.is_busy && repo.jobs.is_empty() {
+            if can_fetch && !repo.is_busy() && repo.jobs.is_empty() {
                 let answers = Answers {
                     helper: self.app.askpass_helper(),
                     accounts: self.hosts.clone().map(|hosts| (hosts, repo.addresses())),
@@ -692,7 +696,7 @@ impl SourceControl {
             is_unwatched: false,
             message,
             writing_message: None,
-            is_busy: false,
+            busy: Arc::default(),
             published_to: None,
             unsent_request: None,
             jobs: Vec::new(),
@@ -849,7 +853,7 @@ impl SourceControl {
 
     pub(super) fn set_busy(&mut self, root: &Path, is_busy: bool, cx: &mut Context<Self>) {
         if let Some(repo) = self.repository_mut(root) {
-            repo.is_busy = is_busy;
+            repo.busy.store(is_busy, Ordering::SeqCst);
             cx.notify();
         }
     }
