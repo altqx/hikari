@@ -170,20 +170,32 @@ impl ShiftTimesStateEntity {
     }
 }
 
-/// The Audio panel's mark in milliseconds. The app keeps it up to date.
 #[derive(Default)]
-pub struct AudioMark(pub Option<i32>);
+pub(crate) struct AudioMarks(HashMap<WindowId, i32>);
 
-impl Global for AudioMark {}
+impl Global for AudioMarks {}
 
-pub fn audio_mark(cx: &App) -> Option<i32> {
-    cx.try_global::<AudioMark>()?.0
+/// The mark of `window`'s Audio panel in milliseconds.
+pub(crate) fn audio_mark(window: WindowId, cx: &App) -> Option<i32> {
+    cx.try_global::<AudioMarks>()?.0.get(&window).copied()
+}
+
+/// Tells `window`'s Shift times where the mark of its Audio panel is now.
+pub fn set_audio_mark(window: WindowId, mark: Option<i32>, cx: &mut App) {
+    if audio_mark(window, cx) == mark {
+        return;
+    }
+    let marks = &mut cx.default_global::<AudioMarks>().0;
+    match mark {
+        Some(mark) => marks.insert(window, mark),
+        None => marks.remove(&window),
+    };
 }
 
 /// Where a run of Shift times moves the active line to, when it moves to the video or the mark.
 pub fn shift_target(window: WindowId, cx: &mut App) -> Option<i32> {
     let settings = run_settings(ShiftTool::Shift, window, cx);
-    with_shift_context(cx, |context, _| {
+    with_shift_context(window, cx, |context, _| {
         if settings.move_to_video_time && context.video_frame.is_some() {
             if settings.from_start_time {
                 context.video_frame_start_ms
@@ -208,7 +220,11 @@ pub fn has_keyframes(cx: &App) -> bool {
         .is_some_and(|m| !m.0.read(cx).timeline().keyframes().is_empty())
 }
 
-fn with_shift_context<R>(cx: &mut App, run: impl FnOnce(&ShiftContext<'_>, &mut App) -> R) -> R {
+fn with_shift_context<R>(
+    window: WindowId,
+    cx: &mut App,
+    run: impl FnOnce(&ShiftContext<'_>, &mut App) -> R,
+) -> R {
     let media = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone());
     let (timebase, keyframes, video_frame) = match media {
         Some(media) => {
@@ -229,7 +245,7 @@ fn with_shift_context<R>(cx: &mut App, run: impl FnOnce(&ShiftContext<'_>, &mut 
         video_frame,
         video_frame_start_ms: frame_time(|t, f| t.start_time_for(f)),
         video_frame_end_ms: frame_time(|t, f| t.end_time_for(f)),
-        audio_mark_ms: audio_mark(cx),
+        audio_mark_ms: audio_mark(window, cx),
         keyframes: &keyframes,
     };
     run(&context, cx)
@@ -265,7 +281,7 @@ pub fn preview_shift(
     let settings = run_settings(tool, window, cx);
     let shown = shown_lines(cx);
     let visible = |id| shown.as_ref().is_none_or(|lines| lines.contains(&id));
-    with_shift_context(cx, |context, cx| {
+    with_shift_context(window, cx, |context, cx| {
         let session = session.read(cx).session();
         plan_shift(session, &settings, context, Some(&visible))
             .map(|plan| ShiftPreview::new(session, &plan))
@@ -293,7 +309,7 @@ pub fn run_shift(
     );
     let shown = shown_lines(cx);
     let visible = |id| shown.as_ref().is_none_or(|lines| lines.contains(&id));
-    let outcome = with_shift_context(cx, |context, cx| {
+    let outcome = with_shift_context(window, cx, |context, cx| {
         let plan = plan_shift(
             session.read(cx).session(),
             &settings,

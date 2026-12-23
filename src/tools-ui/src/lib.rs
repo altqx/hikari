@@ -130,7 +130,7 @@ pub use shift_times_panel::{
     SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftTimesPanel, ShiftTimesPanelRegistration,
     TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, run_shift_times,
 };
-pub use shift_times_state::{AudioMark, apply_timing_layout_preset};
+pub use shift_times_state::{apply_timing_layout_preset, set_audio_mark};
 pub use style_manager_panel::{
     BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
     STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
