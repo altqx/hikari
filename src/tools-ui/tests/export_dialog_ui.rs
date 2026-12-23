@@ -733,15 +733,21 @@ sound
         d.set_version(HssVersion::NoSoundLines, false, cx);
     });
     run(&dialog, cx);
-    answer(&dialog, "replace", cx);
+    let problem = dialog.read_with(cx, |d, _| d.problem().to_owned());
+    assert!(problem.contains("w.forced.srt"), "{problem}");
+    assert!(!dir.join("w.srt").exists());
+    fs::remove_dir(&blocked).expect("free the name");
+    std::os::unix::fs::symlink(dir.join("gone/w.srt"), &blocked).expect("link to nothing");
+    run(&dialog, cx);
     let failed = dialog.read_with(cx, |d, _| d.write_failed_text().to_owned());
     assert!(
         failed.contains("w.srt") && failed.contains("w.forced.srt"),
         "{failed}"
     );
     assert!(saved("w.srt").contains("First"));
-    fs::remove_dir(&blocked).expect("free the name");
+    fs::remove_file(&blocked).expect("free the name");
     run(&dialog, cx);
+    answer(&dialog, "replace", cx);
     assert!(saved("w.forced.srt").contains("Second"));
 
     #[cfg(unix)]
