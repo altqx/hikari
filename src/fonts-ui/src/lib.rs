@@ -8,6 +8,7 @@ pub mod catalogs;
 pub mod collector;
 mod collector_log;
 pub mod collector_view;
+mod folder_watch;
 pub mod from_subtitles_view;
 pub mod picker;
 mod project_fonts;
@@ -494,8 +495,7 @@ pub fn register_fonts_ui(
     cx.set_global(FontCatalogWindowHandle(catalog_window));
     let from_subtitles = cx.new(|_| FontsFromSubtitlesState::new(catalogs.clone(), i18n.clone()));
     cx.set_global(FontsFromSubtitlesHandle(from_subtitles));
-    let subscriptions = project_fonts::warn_about_unreadable_folders(cx);
-    cx.set_global(FontsUiSubscriptions(subscriptions.into_iter().collect()));
+    cx.set_global(FontsUiSubscriptions(Vec::new()));
 
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {

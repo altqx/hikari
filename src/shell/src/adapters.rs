@@ -1885,7 +1885,9 @@ impl WorkspaceEntity {
                 doc.apply_save_metadata(&completion, status, cx);
             });
         }
-        cx.emit(WorkspaceChanged::Saved(doc_id));
+        if completion.outcome.published() {
+            cx.emit(WorkspaceChanged::Saved(doc_id));
+        }
         cx.notify();
     }
 

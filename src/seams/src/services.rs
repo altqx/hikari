@@ -640,6 +640,7 @@ pub enum MemoryFontSource {
     ExternalDirectory,
     DocumentAttachment,
     MkvAttachment,
+    ProjectFolder,
 }
 
 /// Immutable, SHA-256-deduplicated font payload shared between B7, B3 (`SubtitleRenderer`), and B9.
@@ -947,18 +948,57 @@ pub enum NodeParamValue {
     Json(String),
 }
 
+/// A port of a plugin's node, as its manifest declares it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NodePluginPort {
+    pub name: String,
+    pub port_type: String,
+    /// The JSON value an input has while no wire reaches it.
+    pub fallback_json: Option<String>,
+}
+
 /// Plugin-provided node definition published by Plugins (B11) and consumed by Node Effects (B8).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NodePluginDescriptor {
-    pub id: String,
-    pub name: String,
-    pub category: String,
+    pub plugin: String,
+    pub plugin_name: String,
+    /// The node's id inside its plugin.
+    pub node: String,
+    pub title: String,
     pub summary: String,
-    pub inputs: Vec<String>,
-    pub outputs: Vec<String>,
-    pub params_schema_json: String,
+    pub inputs: Vec<NodePluginPort>,
+    pub outputs: Vec<NodePluginPort>,
     pub lua_source: String,
-    pub trusted: bool,
+}
+
+/// Why none of an installed plugin's nodes can run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NodePluginBlock {
+    /// Turned off, revoked, or signed with another key than the one it was installed with.
+    Off,
+    Unreadable {
+        node: String,
+        file: String,
+    },
+    TooLarge {
+        node: String,
+        file: String,
+    },
+}
+
+/// An installed plugin whose nodes can't run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockedNodePlugin {
+    pub plugin: String,
+    pub plugin_name: String,
+    pub block: NodePluginBlock,
+}
+
+/// Every installed plugin's nodes, and the plugins whose nodes can't run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NodePluginListing {
+    pub nodes: Vec<NodePluginDescriptor>,
+    pub blocked: Vec<BlockedNodePlugin>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -1109,7 +1149,8 @@ pub trait NodePluginProvider: Send + Sync + 'static {
         false
     }
 
-    fn list_nodes(&self) -> Vec<NodePluginDescriptor>;
+    /// Reads every node's code from disk; call it again only when [`Self::generation`] changed.
+    fn list_nodes(&self) -> NodePluginListing;
 
     fn generation(&self) -> u64;
 }
@@ -1122,8 +1163,8 @@ impl NodePluginProvider for NoopNodePluginProvider {
         true
     }
 
-    fn list_nodes(&self) -> Vec<NodePluginDescriptor> {
-        Vec::new()
+    fn list_nodes(&self) -> NodePluginListing {
+        NodePluginListing::default()
     }
 
     fn generation(&self) -> u64 {
