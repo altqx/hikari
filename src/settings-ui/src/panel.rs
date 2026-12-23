@@ -29,6 +29,7 @@ use serde_json::json;
 use crate::catalogue_text;
 use crate::column::{Anchor, ColumnScroll};
 use crate::landing::{Flash, RowFocus};
+use crate::legacy_section::LegacySettings;
 use crate::project_ai_keys::ProjectKeysPage;
 use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
@@ -125,6 +126,7 @@ pub struct SettingsPanelView {
     pub(crate) search_field: Option<Entity<InputState>>,
     pub(crate) landing_note: Option<SharedString>,
     pub(crate) project_keys: Option<ProjectKeysPage>,
+    pub(crate) legacy: Option<LegacySettings>,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
@@ -227,6 +229,7 @@ impl SettingsPanelView {
             search_field: None,
             landing_note: None,
             project_keys: None,
+            legacy: None,
             search_query: String::new(),
             search_result: None,
             plugin_rows: Vec::new(),
