@@ -419,14 +419,14 @@ fn aegisub_sources(file: &HssDocument) -> String {
 #[test]
 fn templates_of_a_hss_make_the_lines_they_make_in_an_ass() {
     let mut h = KtHarness::new();
-    for (name, holds_all_of_the_ass) in [
+    for (name, keeps_the_karaoke_exactly) in [
         ("late-template.ass", true),
-        ("stock-furigana.ass", true),
-        ("stock-inline-fx.ass", true),
-        ("karaok/code-units.ass", true),
+        ("stock-furigana.ass", false),
+        ("stock-inline-fx.ass", false),
+        ("karaok/code-units.ass", false),
         ("karaok/furigana.ass", true),
-        ("karaok/leading-text.ass", true),
-        ("karaok/ln-kara.ass", true),
+        ("karaok/leading-text.ass", false),
+        ("karaok/ln-kara.ass", false),
         ("karaok/style.ass", true),
         ("km-minimal.ass", false),
         ("stock-environment.ass", false),
@@ -440,7 +440,7 @@ fn templates_of_a_hss_make_the_lines_they_make_in_an_ass() {
         let without_chance = text.replace("math.random(", "math.max(");
         let file = hss_of(&without_chance);
         let made = compiled_hss(&file, LuaPermission::Allowed).unwrap();
-        let wanted = if holds_all_of_the_ass {
+        let wanted = if keeps_the_karaoke_exactly {
             golden_of(&path)
         } else {
             h.templated_text(&aegisub_sources(&file), BUILTIN_KARAOKE_TEMPLATER, APPLY)

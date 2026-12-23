@@ -493,17 +493,6 @@ pub struct KaraokeSyllable {
     pub word_break_comments: Vec<String>,
 }
 
-impl KaraokeSyllable {
-    /// Whether it says nothing but where it starts.
-    pub fn is_empty(&self) -> bool {
-        self.text.is_empty()
-            && self.highlights.is_empty()
-            && self.fx.is_none()
-            && !self.word_break_after
-            && self.extra_fields.is_empty()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KanjiGroup {
     pub syllable_count: u32,

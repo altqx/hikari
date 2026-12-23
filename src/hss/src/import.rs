@@ -1,11 +1,12 @@
 use crate::compile::{SOURCE_STAMP_KEY, ass_uu_decode, hex_lower};
 use crate::diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity};
 use crate::id::{HssId, IdError};
+use crate::karaoke::karaoke_of_text;
 use crate::model::{
     AssBlock, AssExtraDataEntry, BlockMeta, CURRENT_VERSION, Collisions, GraphBlock, GroupBlock,
-    HashedFile, HssBlock, HssDocument, HssHeader, KaraokeBlock, KaraokeHighlight, KaraokeSyllable,
-    KaraokeTag, LineBlock, NoteBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock, TemplateClass,
-    TemplateKind, TemplateLoop, TemplaterKind,
+    HashedFile, HssBlock, HssDocument, HssHeader, KaraokeBlock, KaraokeTag, LineBlock, NoteBlock,
+    RUN_ORDER_VERSION, StyleBlock, TemplateBlock, TemplateClass, TemplateKind, TemplateLoop,
+    TemplaterKind,
 };
 use crate::script_paths::{script_paths_of, unmarked_script_paths};
 use crate::time::{canonical_ass_colour, extract_episode_from_filename, parse_hss_number};
@@ -440,8 +441,7 @@ pub fn import_ass(
 
         if !options.generators_as_lines && (is_karaoke_dialogue || is_karaoke_comment) {
             let kid = next_unique_id(&mut used_ids)?;
-            let line_cs = (v.end.microseconds() - v.start.microseconds()).max(0) / 10_000;
-            let (tag, syllables) = parse_ass_karaoke_syllables(&text, line_cs as u64);
+            let (tag, syllables) = karaoke_of_text(&text);
             let kanji_skip = line.extra().any(|(k, _)| k == b"_hikari_kanji_skip");
             content_blocks.push(HssBlock::Karaoke(KaraokeBlock {
                 id: kid,
@@ -1125,8 +1125,8 @@ pub fn has_karaoke_tags(text: &str) -> bool {
     false
 }
 
-fn parse_k_tag_at(text: &str, backslash_idx: usize) -> Option<(KaraokeTag, u64, usize)> {
-    let rest = text[backslash_idx..].strip_prefix('\\')?;
+pub(crate) fn parse_k_tag_at(text: &str, backslash_idx: usize) -> Option<(KaraokeTag, u64, usize)> {
+    let rest = &text[backslash_idx + 1..];
     let (tag, after_name) = if let Some(r) = rest.strip_prefix("kf") {
         (KaraokeTag::Kf, r)
     } else if let Some(r) = rest.strip_prefix("ko") {
@@ -1144,104 +1144,4 @@ fn parse_k_tag_at(text: &str, backslash_idx: usize) -> Option<(KaraokeTag, u64, 
     let dur: u64 = after_name[..digits_len].parse().ok()?;
     let tag_name_len = rest.len() - after_name.len();
     Some((tag, dur, 1 + tag_name_len + digits_len))
-}
-
-/// The syllables of an Aegisub karaoke Line that lasts `line_cs`.
-fn parse_ass_karaoke_syllables(text: &str, line_cs: u64) -> (KaraokeTag, Vec<KaraokeSyllable>) {
-    let mut tag = None;
-    let mut syllables: Vec<KaraokeSyllable> = Vec::new();
-    let mut end_cs = 0u64;
-    let mut rest = text;
-    while !rest.is_empty() {
-        let block = rest.strip_prefix('{').and_then(|r| r.split_once('}'));
-        let Some((block, after)) = block else {
-            let first = rest.chars().next().map_or(0, char::len_utf8);
-            let end = rest[first..].find('{').map_or(rest.len(), |at| at + first);
-            let (sung, after) = rest.split_at(end);
-            sung_text(&mut syllables, sung);
-            rest = after;
-            continue;
-        };
-        rest = after;
-        let mut other_tags = String::new();
-        let mut at = 0;
-        while at < block.len() {
-            let tail = &block[at..];
-            if let Some((kind, duration, length)) = parse_k_tag_at(block, at) {
-                if !other_tags.is_empty() {
-                    push_tags(&mut syllables, &other_tags);
-                    other_tags.clear();
-                }
-                let text_so_far_joins_it = tag.is_none() && !syllables.is_empty();
-                tag.get_or_insert(kind);
-                if !text_so_far_joins_it {
-                    syllables.push(syllable_at(end_cs));
-                }
-                end_cs = end_cs.saturating_add(duration);
-                at += length;
-            } else if let Some(name) = tail.strip_prefix("\\-")
-                && let Some(syllable) = syllables.last_mut()
-            {
-                let length = name.find('\\').unwrap_or(name.len());
-                syllable.fx = Some(name[..length].to_owned());
-                at += 2 + length;
-            } else {
-                let length = tail.chars().next().map_or(1, char::len_utf8);
-                other_tags.push_str(&tail[..length]);
-                at += length;
-            }
-        }
-        if !other_tags.is_empty() {
-            push_tags(&mut syllables, &other_tags);
-        }
-    }
-
-    let mut out: Vec<KaraokeSyllable> = Vec::with_capacity(syllables.len() + 1);
-    for mut syllable in syllables {
-        if let Some(highlight) = syllable.text.strip_prefix('#')
-            && let Some(sung) = out.last_mut()
-        {
-            let reading = highlight.trim_end_matches(' ').strip_prefix('|');
-            sung.highlights.push(KaraokeHighlight {
-                offset_cs: syllable.offset_cs,
-                reading: reading.map(ToOwned::to_owned),
-            });
-            sung.word_break_after |= highlight.ends_with(' ');
-            continue;
-        }
-        let sung = syllable.text.trim_end_matches(' ').len();
-        syllable.word_break_after = sung < syllable.text.len();
-        syllable.text.truncate(sung);
-        out.push(syllable);
-    }
-    if end_cs < line_cs && !out.is_empty() {
-        out.push(syllable_at(end_cs));
-    }
-    (tag.unwrap_or(KaraokeTag::K), out)
-}
-
-fn syllable_at(offset_cs: u64) -> KaraokeSyllable {
-    KaraokeSyllable {
-        offset_cs,
-        text: String::new(),
-        highlights: Vec::new(),
-        fx: None,
-        word_break_after: false,
-        extra_fields: Vec::new(),
-        leading_comments: Vec::new(),
-        word_break_comments: Vec::new(),
-    }
-}
-
-fn sung_text(syllables: &mut Vec<KaraokeSyllable>, text: &str) {
-    if syllables.is_empty() {
-        syllables.push(syllable_at(0));
-    }
-    if let Some(last) = syllables.last_mut() {
-        last.text.push_str(text);
-    }
-}
-
-fn push_tags(syllables: &mut Vec<KaraokeSyllable>, tags: &str) {
-    sung_text(syllables, &format!("{{{tags}}}"));
 }

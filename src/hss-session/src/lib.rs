@@ -10,6 +10,7 @@ mod effects;
 mod fs_includes;
 mod generated;
 mod info;
+mod karaoke;
 mod line_details;
 mod line_kinds;
 mod media;
@@ -34,6 +35,7 @@ pub use effects::{EffectRefusal, effect_of, generator_of, insert_block, set_effe
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{BlockFailure, GeneratedView, SourceState, with_generated_lines};
 pub use hikari_subtitle::LockReason;
+pub use karaoke::{KaraokeEditError, edit_karaoke};
 pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};
 pub use media::LocalPath;

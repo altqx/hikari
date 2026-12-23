@@ -74,7 +74,7 @@ fn run_graph(
         return Err(GeneratorFailure::Stopped);
     }
     let is_error = |problem: &&NodeEffectProblem| problem.severity == ProblemSeverity::Error;
-    let mut errors = run.problems.iter().filter(is_error);
+    let errors = run.problems.iter().filter(is_error);
     if let Some(problem) = errors.clone().find(|problem| problem.line.is_none()) {
         return Err(failure(problem));
     }
@@ -97,7 +97,7 @@ fn run_graph(
             lines.push(generated_line(line));
         }
     }
-    while let Some(problem) = errors.next() {
+    for problem in errors {
         if let Some(source) = problem.line.and_then(|line| block_of.get(&line)) {
             by_source
                 .entry((*source).clone())

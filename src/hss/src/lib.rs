@@ -6,6 +6,7 @@ mod fields;
 mod id;
 mod import;
 mod includes;
+mod karaoke;
 mod merge;
 mod model;
 mod parser;

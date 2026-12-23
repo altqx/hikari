@@ -4,6 +4,7 @@ use hikari_document::SubtitleDocument;
 use hikari_hss::{HssBlock, HssDocument};
 use hikari_subtitle::NativeSource;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HssEditError<E> {
@@ -75,7 +76,7 @@ pub fn edit_hss<E>(
     if binding.hss.is_read_only() {
         return Err(HssEditError::ReadOnly);
     }
-    let mut hss = binding.hss.clone();
+    let mut hss = HssDocument::clone(&binding.hss);
     edit(&mut hss).map_err(HssEditError::Edit)?;
     if !same_beyond_editable(&binding.hss, &hss) {
         return Err(HssEditError::OtherBlocks);
@@ -87,7 +88,7 @@ pub fn edit_hss<E>(
         .zip(other_blocks(&hss))
         .map(|((before, _), (after, _))| (before, after))
         .collect();
-    for origin in changed.origins.values_mut() {
+    for origin in changed.opened_origins_mut() {
         match &mut origin.kind {
             OriginKind::Own { block }
             | OriginKind::Karaoke { block }
@@ -95,7 +96,7 @@ pub fn edit_hss<E>(
             OriginKind::KaraokePart(_) | OriginKind::Included { .. } => {}
         }
     }
-    changed.hss = hss;
+    changed.hss = Arc::new(hss);
     document.set_native(Some(NativeSource::new(changed)));
     Ok(())
 }

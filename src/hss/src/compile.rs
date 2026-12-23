@@ -5,8 +5,8 @@ use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
     AssBlock, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader, KaraokeBlock,
-    KaraokeSyllable, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
-    TemplateClass, TemplateKind, TemplaterKind, TextDirection,
+    LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock, TemplateClass,
+    TemplateKind, TemplaterKind, TextDirection,
 };
 use crate::script_paths::{script_path_fits_ass, script_paths_value};
 use crate::time::format_hss_number;
@@ -1224,16 +1224,7 @@ impl<'a> PlacedGraph<'a> {
 fn shown_styles(source: &HssBlock) -> Vec<&str> {
     match source {
         HssBlock::Line(line) => vec![&line.style],
-        HssBlock::Karaoke(kara) => {
-            let mut styles = vec![kara.style.as_str()];
-            if !kara.kanji.is_empty() {
-                styles.push(kara.kanji_style.as_deref().unwrap_or(&kara.style));
-            }
-            if kara.translation.is_some() {
-                styles.push(kara.translation_style.as_deref().unwrap_or(&kara.style));
-            }
-            styles
-        }
+        HssBlock::Karaoke(kara) => kara.shown_styles().collect(),
         _ => Vec::new(),
     }
 }
@@ -1314,11 +1305,6 @@ fn template_selects_block(t: &TemplateBlock, kara: &KaraokeBlock) -> bool {
 }
 
 impl KaraokeBlock {
-    /// The Aegisub karaoke text of the main line, with `\k` tags, `#` highlights and `\-` inline-fx.
-    pub fn source_text(&self) -> String {
-        build_karaoke_text(self, true)
-    }
-
     /// The main line, the kanji line and the translation as Aegisub karaoke Comment Lines.
     pub fn template_sources(&self) -> Vec<Line> {
         let mut lines: Vec<Line> = compile_karaoke_builtin(self, &HashMap::new())
@@ -1331,6 +1317,9 @@ impl KaraokeBlock {
             })
             .collect();
         lines[0].text = self.source_text().into_bytes();
+        if !self.kanji.is_empty() {
+            lines[1].text = self.kanji_source_text().into_bytes();
+        }
         lines
     }
 
@@ -1350,78 +1339,6 @@ impl KaraokeBlock {
             .into_iter()
             .flatten()
     }
-
-    /// The syllables without an empty last one, which only ends the one before it.
-    fn sung_syllables(&self) -> &[KaraokeSyllable] {
-        match self.syllables.split_last() {
-            Some((last, sung)) if !sung.is_empty() && last.is_empty() => sung,
-            _ => &self.syllables,
-        }
-    }
-
-    fn duration_cs(&self) -> u64 {
-        ((self.end.microseconds() - self.start.microseconds()).max(0) / 10_000) as u64
-    }
-
-    fn offset_of(&self, syllable: usize) -> u64 {
-        self.syllables
-            .get(syllable)
-            .map_or_else(|| self.duration_cs(), |s| s.offset_cs)
-    }
-
-    fn kanji_text(&self) -> String {
-        let tag = self.tag.as_str();
-        let mut out = String::new();
-        let first = self.offset_of(0);
-        if first > 0 && !self.syllables.is_empty() {
-            out.push_str(&format!("{{\\{tag}{first}}}"));
-        }
-        let mut at = 0;
-        for group in &self.kanji {
-            let next = at + group.syllable_count as usize;
-            let duration = self.offset_of(next).saturating_sub(self.offset_of(at));
-            out.push_str(&format!("{{\\{tag}{duration}}}{}", group.text));
-            at = next;
-        }
-        out
-    }
-}
-
-fn build_karaoke_text(kara: &KaraokeBlock, for_templates: bool) -> String {
-    let tag = kara.tag.as_str();
-    let mut out = String::new();
-    let first = kara.offset_of(0);
-    if first > 0 && !kara.syllables.is_empty() {
-        out.push_str(&format!("{{\\{tag}{first}}}"));
-    }
-
-    for (i, syl) in kara.sung_syllables().iter().enumerate() {
-        let syl_end = kara.offset_of(i + 1).max(syl.offset_cs);
-        let highlights: &[_] = if for_templates { &syl.highlights } else { &[] };
-        let own_end = highlights
-            .first()
-            .map_or(syl_end, |h| h.offset_cs.max(syl.offset_cs));
-        let duration = own_end.saturating_sub(syl.offset_cs);
-        let fx = syl.fx.as_ref().filter(|_| for_templates);
-        let fx = fx.map_or_else(String::new, |fx| format!("\\-{fx}"));
-        let text = if for_templates {
-            &syl.text
-        } else {
-            syl.text.split(['|', '｜']).next().unwrap_or_default()
-        };
-        out.push_str(&format!("{{\\{tag}{duration}{fx}}}{text}"));
-        if syl.word_break_after {
-            out.push(' ');
-        }
-        for (h, highlight) in highlights.iter().enumerate() {
-            let end = highlights.get(h + 1).map_or(syl_end, |n| n.offset_cs);
-            let duration = end.saturating_sub(highlight.offset_cs);
-            let reading = highlight.reading.as_ref();
-            let reading = reading.map_or_else(String::new, |r| format!("|{r}"));
-            out.push_str(&format!("{{\\{tag}{duration}}}#{reading}"));
-        }
-    }
-    out
 }
 
 fn compile_karaoke_builtin<'a>(
@@ -1433,7 +1350,7 @@ fn compile_karaoke_builtin<'a>(
         .get(kara.style.as_str())
         .copied()
         .unwrap_or(TextDirection::Auto);
-    let main_text = apply_direction_marks(&build_karaoke_text(kara, false), dir);
+    let main_text = apply_direction_marks(&kara.rendered_text(), dir);
     let main = Line {
         id: LineId(0),
         comment: false,
@@ -1459,7 +1376,7 @@ fn compile_karaoke_builtin<'a>(
             .get(k_style)
             .copied()
             .unwrap_or(TextDirection::Auto);
-        let kanji_text = apply_direction_marks(&kara.kanji_text(), k_dir);
+        let kanji_text = apply_direction_marks(&kara.rendered_kanji_text(), k_dir);
         let mut extradata = Vec::new();
         if kara.kanji_skip {
             extradata.push(Extradata {
@@ -1531,7 +1448,7 @@ fn karaoke_as_source_comment(kara: &KaraokeBlock) -> Line {
         margin_right: int_field(kara.margin_right),
         margin_vertical: int_field(kara.margin_vertical),
         effect: b"karaoke".to_vec(),
-        text: build_karaoke_text(kara, true).into_bytes(),
+        text: kara.source_text().into_bytes(),
         edited: true,
         inserted: true,
         ..Line::default()

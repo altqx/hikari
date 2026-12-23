@@ -343,7 +343,6 @@ translation: Tomorrow, again
 | `kanji-skip` | Flag: the kanji timer skips this block (`_hikari_kanji_skip`) | off |
 | `translation-style:`, `translation:` | A translation of the whole sung line | none |
 
-- **An empty last syllable** only says where the one before it ends, when that is before the block's end. It is no syllable of its own in the output or for templates.
 - **Syllable text** keeps the tags that render, such as `{\c&H0000FF&}`. Offsets must not decrease, and a syllable past the block's end is listed in Problems.
 - **No template selects it:** the block compiles to one Dialogue with `\k` tags, of the `tag:` kind, from the syllables. Highlights fold into their syllable, readings and inline-fx are left out (they don't render), and each word break becomes a space at the end of its syllable. The kanji line compiles the same way, one `\k` for each group, and the translation compiles to a plain Dialogue (Q898).
 - **Once a template selects it,** only the templates' output is written for that line (Q898). Templates see the main line, the kanji line and the translation as karaoke Lines in their own styles, so `$style`, `$actor`, `line.furi`, `syl.highlights` and `syl.inline_fx` work as in Aegisub.
