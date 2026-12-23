@@ -366,16 +366,19 @@ mod tests {
         assert!(started(refused(&with_name, only(&with_name))));
         let other_name = named("actor: Yui\n");
         assert_eq!(refused(&other_name, only(&with_name)), not_allowed);
-        let code = |second| {
-            let mut code = file("", "aegisub", "-- a comment");
-            for block in &mut code.blocks {
-                if let HssBlock::Template(template) = block {
-                    template.kind = TemplateKind::Code;
-                    template.body = second;
-                    break;
-                }
-            }
-            code
+        let code = |body| {
+            let mut file = file("", "aegisub", "{\\an5}");
+            let template = file.blocks.iter().find_map(|block| match block {
+                HssBlock::Template(template) => Some(template.clone()),
+                _ => None,
+            });
+            file.blocks.push(HssBlock::Template(TemplateBlock {
+                id: HssId::parse("t5k2m7qb").unwrap(),
+                kind: TemplateKind::Code,
+                body,
+                ..template.unwrap()
+            }));
+            file
         };
         let one_line = code(vec!["-- a = 1".to_owned()]);
         assert!(started(refused(&one_line, only(&one_line))));
