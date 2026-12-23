@@ -18,7 +18,6 @@ mod local_time;
 mod message_box;
 mod open_video_question;
 mod recent;
-mod release_notes;
 mod report_issue;
 mod resolution_question;
 mod saving;

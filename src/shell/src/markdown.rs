@@ -2,12 +2,13 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, HighlightStyle, InteractiveText, IntoElement,
-    ParentElement, SharedString, Styled, StyledText, UnderlineStyle, div, px,
+    AnyElement, App, Div, ElementId, FontWeight, HighlightStyle, InteractiveText, IntoElement,
+    ParentElement, SharedString, Styled, StyledText, UnderlineStyle, div,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_updates::render_markdown;
 
-use super::dialog_window::{BODY_TEXT_PX, palette};
+use crate::controls::{ControlColours, rgba};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Run {
@@ -251,7 +252,8 @@ fn parse(markdown: &str) -> Vec<Block> {
     .blocks_until("\u{0}")
 }
 
-pub(crate) type OpenLink = Arc<dyn Fn(&str, &mut App)>;
+/// What a click on a link does with its address.
+pub type OpenLink = Arc<dyn Fn(&str, &mut App)>;
 
 struct Renderer<'a> {
     cx: &'a App,
@@ -262,7 +264,7 @@ struct Renderer<'a> {
 
 impl Renderer<'_> {
     fn text(&mut self, runs: &[Run], heading: bool) -> AnyElement {
-        let p = palette(self.cx);
+        let c = ControlColours::active(self.cx);
         let mut text = String::new();
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
         let mut links: Vec<(Range<usize>, String)> = Vec::new();
@@ -278,16 +280,16 @@ impl Renderer<'_> {
                 style.font_weight = Some(FontWeight::SEMIBOLD);
             }
             if heading {
-                style.color = Some(p.muted);
+                style.color = Some(rgba(c.muted).into());
             }
             if run.code {
-                style.background_color = Some(p.raised);
+                style.background_color = Some(rgba(c.raised).into());
             }
             if let Some(url) = &run.link {
-                style.color = Some(p.accent);
+                style.color = Some(rgba(c.accent).into());
                 style.underline = Some(UnderlineStyle {
                     thickness: px(1.0),
-                    color: Some(p.accent),
+                    color: Some(rgba(c.accent).into()),
                     wavy: false,
                 });
                 links.push((range.clone(), url.clone()));
@@ -323,13 +325,13 @@ impl Renderer<'_> {
     }
 
     fn blocks(&mut self, blocks: &[Block]) -> Vec<AnyElement> {
-        let p = palette(self.cx);
+        let c = ControlColours::active(self.cx);
         let mut out = Vec::new();
         for block in blocks {
             out.push(match block {
                 Block::Paragraph { runs, heading } => self.text(runs, *heading),
                 Block::Pre(text) => div()
-                    .bg(p.raised)
+                    .bg(rgba(c.raised))
                     .p(px(6.0))
                     .font_family("monospace")
                     .child(SharedString::from(text.trim_end().to_owned()))
@@ -359,9 +361,9 @@ impl Renderer<'_> {
                     let children = self.blocks(children);
                     div()
                         .border_l_2()
-                        .border_color(p.line)
+                        .border_color(rgba(c.line))
                         .pl(px(10.0))
-                        .text_color(p.muted)
+                        .text_color(rgba(c.muted))
                         .flex()
                         .flex_col()
                         .gap(px(6.0))
@@ -369,7 +371,11 @@ impl Renderer<'_> {
                         .into_any_element()
                 }
                 Block::Table(rows) => {
-                    let mut table = div().flex().flex_col().border_1().border_color(p.line);
+                    let mut table = div()
+                        .flex()
+                        .flex_col()
+                        .border_1()
+                        .border_color(rgba(c.line));
                     for (row_ix, row) in rows.iter().enumerate() {
                         let mut line = div().flex();
                         for cell in row {
@@ -392,30 +398,16 @@ impl Renderer<'_> {
     }
 }
 
-use gpui::prelude::FluentBuilder as _;
-
-/// Renders release-notes Markdown as GPUI elements styled like Qt's `ReleaseNotesView` rich text.
-pub(crate) fn release_notes(
-    prefix: impl Into<SharedString>,
-    markdown: &str,
-    open: OpenLink,
-    cx: &App,
-) -> AnyElement {
-    let blocks = parse(markdown);
+/// Shows Markdown without its images. `prefix` tells its links from those of other texts.
+pub fn markdown(prefix: impl Into<SharedString>, text: &str, open: OpenLink, cx: &App) -> Div {
     let mut renderer = Renderer {
         cx,
         open,
         prefix: prefix.into(),
         next_id: 0,
     };
-    let children = renderer.blocks(&blocks);
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .line_height(px(BODY_TEXT_PX * 1.25))
-        .children(children)
-        .into_any_element()
+    let children = renderer.blocks(&parse(text));
+    div().flex().flex_col().gap(px(6.0)).children(children)
 }
 
 #[cfg(test)]
@@ -423,7 +415,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn release_notes_keep_links_lists_and_headings() {
+    fn links_lists_and_headings_are_kept() {
         let blocks = parse(
             "Intro with [What's new](https://hikarisub.org/n) & <b>raw</b>.\n\n\
              ### New features\n\n- **Home page.** Start here.\n- Second `code`\n",

@@ -82,7 +82,7 @@ pub use side_bar::{
 };
 pub use snapshot::{LocalBranch, OpenOperation, RepoSnapshot, Upstream, UpstreamDistance};
 pub use stash::StashedWork;
-pub use text_diff::{TextHunk, apply_hunks, diff_text, revert_hunks, text_lines};
+pub use text_diff::{TextHunk, apply_hunks, diff_text, revert_hunks, text_lines, with_lines};
 pub use types::{
     BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushTarget,
     RefName, RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit,

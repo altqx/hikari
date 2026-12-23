@@ -11,13 +11,14 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    App, AppContext as _, AsyncApp, BorrowAppContext as _, ClipboardItem, Context, Entity,
+    App, AppContext as _, AsyncApp, BorrowAppContext as _, ClipboardItem, Context, Div, Entity,
     FocusHandle, FontWeight, Global, IntoElement, ParentElement, Render, SharedString, Styled,
     Subscription, Window, div, prelude::*, px,
 };
 use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage, WindowId};
 use hikari_shell::{
     CommandError, CommandRegistry, SettingsChanged, SettingsHandle, ToastHandle, ToastLevel,
+    markdown::{OpenLink, markdown},
 };
 use hikari_updates::{
     BoxedStorage, CheckEvent, DownloadOutcome, ExitAction, InstallerState, OfferInfo, OfferKind,
@@ -32,7 +33,6 @@ use super::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, icon_text_button,
     open_dialog, palette, plain_button, primary_button, tr, tr_args,
 };
-use super::release_notes::{OpenLink, release_notes};
 use crate::update_transport::{HttpsUpdateTransport, ProgressSink, origin_of};
 
 const MIRRORED: [&str; 5] = [
@@ -829,6 +829,10 @@ fn handle_event(entity: &Entity<UpdatesUi>, event: Event, cx: &mut App) {
     }
 }
 
+fn release_notes(prefix: impl Into<SharedString>, notes: &str, cx: &App) -> Div {
+    markdown(prefix, notes, open_link(), cx).line_height(px(BODY_TEXT_PX * 1.25))
+}
+
 fn open_link() -> OpenLink {
     Arc::new(|url: &str, cx: &mut App| {
         if hikari_updates::is_web_link(url) {
@@ -951,12 +955,7 @@ impl Render for UpdateAvailableDialog {
                 .mt(px(2.0))
                 .p(px(6.0))
                 .overflow_y_scroll()
-                .child(release_notes(
-                    "updateNotes",
-                    &release.notes,
-                    open_link(),
-                    cx,
-                ))
+                .child(release_notes("updateNotes", &release.notes, cx))
                 .into_any_element(),
         );
         if !runs {
@@ -1689,7 +1688,6 @@ fn notes_list(snapshot: &WhatsNewSnapshot, cx: &App) -> gpui::AnyElement {
         section = section.child(header).child(release_notes(
             format!("release{index}"),
             &release.notes,
-            open_link(),
             cx,
         ));
         list = list.child(section);

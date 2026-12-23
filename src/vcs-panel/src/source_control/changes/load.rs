@@ -2,15 +2,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hikari_vcs::{
-    AssDiff, Compared, FileChange, FileVersion, GitEngine, HssChanges, TextHunk, VcsFailure,
-    decode_text_bytes, diff_ass, diff_text,
+    AssDiff, Compared, FileChange, FileVersion, GitEngine, HssChanges, LinePlaces, TextHunk,
+    VcsFailure, decode_text_bytes, diff_ass, diff_text,
 };
 
 use super::super::service::Repository;
 
 /// A file's two sides to compare.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in super::super) struct ShownFile {
+pub(crate) struct ShownFile {
     pub root: PathBuf,
     pub path: String,
     pub old_path: Option<String>,
@@ -47,6 +47,8 @@ pub(super) struct Loaded {
     pub hunks: Vec<TextHunk>,
     pub old_text: Vec<String>,
     pub new_text: Vec<String>,
+    /// Where the Lines are on each side, when comments can go on them.
+    pub places: Option<[LinePlaces; 2]>,
 }
 
 impl ShownFile {
@@ -69,7 +71,15 @@ impl ShownFile {
         // MUST KILL: `diff_ass` doesn't show every change, such as one in UTF-16 or to a comment.
         let lines = LineChanges::between(old, new, &self.path)
             .filter(|lines| lines.shown().has_changes() || hunks.is_empty());
+        let can_comment = matches!(self.compared, Compared::Between { .. });
+        let was_at = old_path.unwrap_or(&self.path);
         Ok(Loaded {
+            places: (can_comment && lines.is_some()).then(|| {
+                [
+                    LinePlaces::read(old, was_at),
+                    LinePlaces::read(new, &self.path),
+                ]
+            }),
             lines,
             hunks,
             old_text: shown_lines(old),

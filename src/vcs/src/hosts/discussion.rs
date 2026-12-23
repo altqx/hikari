@@ -69,6 +69,8 @@ pub struct Thread {
     pub path: String,
     /// `None` for the whole file.
     pub line: Option<TextLine>,
+    /// How many text lines it is about, with `line` as the last.
+    pub length: usize,
     /// The commit in which `line` counts, unless that is unknown.
     pub commit: Option<String>,
     /// The line changed after the comment.
@@ -148,7 +150,7 @@ query($owner: String!, $name: String!, $number: Int!,
       reviewThreads(first: 100, after: $threads) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          id isResolved isOutdated path line originalLine diffSide subjectType
+          id isResolved isOutdated path line originalLine startLine originalStartLine diffSide subjectType
           viewerCanResolve viewerCanUnresolve
           comments(first: 100) {
             nodes { author { login } body createdAt originalCommit { oid } }
@@ -240,8 +242,12 @@ fn github_thread(thread: &Value) -> Option<Thread> {
     let now = line(&thread["line"]);
     let number = now.or_else(|| line(&thread["originalLine"]));
     let place = number.filter(|_| thread["subjectType"] != "FILE");
-    let first = nodes(&thread["comments"]).next()?;
-    let commit = first["originalCommit"]["oid"].as_str();
+    let first = line(&thread["startLine"]).or_else(|| line(&thread["originalStartLine"]));
+    let above = number
+        .zip(first)
+        .map(|(last, first)| last.saturating_sub(first));
+    let started = nodes(&thread["comments"]).next()?;
+    let commit = started["originalCommit"]["oid"].as_str();
     Some(Thread {
         id: text(thread, "id"),
         path: text(thread, "path"),
@@ -255,6 +261,7 @@ fn github_thread(thread: &Value) -> Option<Thread> {
                 new: Some(line),
             },
         }),
+        length: above.map_or(1, |above| above as usize + 1),
         commit: commit.filter(|_| now.is_none()).map(str::to_owned),
         is_outdated,
         is_resolved,
@@ -362,6 +369,7 @@ fn gitlab_thread(discussion: &Value, head: &str) -> Option<Thread> {
         id: id.rsplit('/').next().unwrap_or_default().to_owned(),
         path: path?.to_owned(),
         line: (place.old.is_some() || place.new.is_some()).then_some(place),
+        length: 1,
         commit: commit.filter(|_| is_outdated).map(str::to_owned),
         is_outdated,
         is_resolved: discussion["resolved"] == true,
@@ -394,6 +402,7 @@ fn add_forgejo_comment(threads: &mut Vec<Thread>, comment: &Value) {
         id: comment["id"].to_string(),
         path,
         line: Some(place),
+        length: 1,
         commit: None,
         is_outdated: false,
         is_resolved: comment["resolver"].is_object(),

@@ -23,6 +23,8 @@ pub(in super::super) enum Row {
     Text(TextRow),
     /// Unchanged rows that open on a click.
     Fold(Range<usize>),
+    /// What is said about the row above, by its place in the shown remarks.
+    Remark(usize),
 }
 
 impl Row {
@@ -33,7 +35,7 @@ impl Row {
                 diff.is_some_and(|diff| diff.lines[*index].kind != LineDiffKind::Unchanged)
             }
             Self::Text(row) => row.hunk.is_some(),
-            Self::Heading(_) | Self::Fold(_) => false,
+            Self::Heading(_) | Self::Fold(_) | Self::Remark(_) => false,
         }
     }
 }
@@ -56,14 +58,11 @@ enum Run {
     Folded(Range<usize>),
 }
 
-/// Folds the unchanged ones that aren't near a change, unless their first is in `opened`.
-fn fold(changed: &[bool], opened: &BTreeSet<usize>) -> Vec<Run> {
-    let mut near = vec![false; changed.len()];
-    let changes = changed
-        .iter()
-        .enumerate()
-        .filter(|(_, is_change)| **is_change);
-    for (index, _) in changes {
+/// Folds the unchanged ones that aren't near one of `kept`, unless their first is in `opened`.
+fn fold(kept: &[bool], opened: &BTreeSet<usize>) -> Vec<Run> {
+    let mut near = vec![false; kept.len()];
+    let kept = kept.iter().enumerate().filter(|(_, is_kept)| **is_kept);
+    for (index, _) in kept {
         let until = (index + CONTEXT + 1).min(near.len());
         near[index.saturating_sub(CONTEXT)..until].fill(true);
     }
@@ -83,7 +82,12 @@ fn fold(changed: &[bool], opened: &BTreeSet<usize>) -> Vec<Run> {
     runs
 }
 
-pub(in super::super) fn line_rows(diff: &AssDiff, opened: &BTreeSet<usize>) -> Vec<Row> {
+/// `is_kept` says which unchanged Lines to show too, by their place in [`AssDiff::lines`].
+pub(in super::super) fn line_rows(
+    diff: &AssDiff,
+    opened: &BTreeSet<usize>,
+    is_kept: impl Fn(usize) -> bool,
+) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut section = None;
     let mut under = |rows: &mut Vec<Row>, name: &str| {
@@ -100,11 +104,11 @@ pub(in super::super) fn line_rows(diff: &AssDiff, opened: &BTreeSet<usize>) -> V
         under(&mut rows, &style.section);
         rows.push(Row::Style(index));
     }
-    let lines = diff.lines.iter();
-    let changed: Vec<bool> = lines
-        .map(|line| line.kind != LineDiffKind::Unchanged)
+    let lines = diff.lines.iter().enumerate();
+    let kept: Vec<bool> = lines
+        .map(|(index, line)| line.kind != LineDiffKind::Unchanged || is_kept(index))
         .collect();
-    rows.extend(fold(&changed, opened).into_iter().map(|run| match run {
+    rows.extend(fold(&kept, opened).into_iter().map(|run| match run {
         Run::Shown(index) => Row::Line(index),
         Run::Folded(range) => Row::Fold(range),
     }));
@@ -112,12 +116,13 @@ pub(in super::super) fn line_rows(diff: &AssDiff, opened: &BTreeSet<usize>) -> V
 }
 
 /// The rows of two texts of `old_len` lines and of whatever the hunks make of them. Side by side,
-/// a hunk's removed and added lines share rows.
+/// a hunk's removed and added lines share rows. `is_kept` says which unchanged rows to show too.
 pub(in super::super) fn text_rows(
     hunks: &[TextHunk],
     old_len: usize,
     is_side_by_side: bool,
     opened: &BTreeSet<usize>,
+    is_kept: impl Fn(&TextRow) -> bool,
 ) -> Vec<Row> {
     let unchanged = |old: Range<usize>, new: usize| {
         old.enumerate().map(move |(at, old)| TextRow {
@@ -147,8 +152,9 @@ pub(in super::super) fn text_rows(
     }
     all.extend(unchanged(old..old_len, new));
 
-    let changed: Vec<bool> = all.iter().map(|row| row.hunk.is_some()).collect();
-    let runs = fold(&changed, opened).into_iter();
+    let rows = all.iter();
+    let kept: Vec<bool> = rows.map(|row| row.hunk.is_some() || is_kept(row)).collect();
+    let runs = fold(&kept, opened).into_iter();
     runs.map(|run| match run {
         Run::Shown(index) => Row::Text(all[index].clone()),
         Run::Folded(range) => Row::Fold(range),
@@ -185,15 +191,20 @@ mod tests {
         ];
         let closed = BTreeSet::new();
         assert_eq!(
-            shown(&text_rows(&hunks, 20, true, &closed)),
+            shown(&text_rows(&hunks, 20, true, &closed, |_| false)),
             [
                 "0..2", "2 2", "3 3", "4 4", "- 5", "- 6", "5 7", "6 8", "7 9", "8 10", "9 11",
                 "10 12", "11 -", "12 13", "13 14", "14 15", "17..22",
             ]
         );
-        let inline = text_rows(&hunks, 20, false, &BTreeSet::from([0]));
+        let inline = text_rows(&hunks, 20, false, &BTreeSet::from([0]), |_| false);
         let inline = shown(&inline);
         assert_eq!(inline[..3], ["0 0", "1 1", "2 2"]);
         assert_eq!(inline[12..15], ["10 -", "11 -", "- 12"]);
+        let with_a_remark = text_rows(&hunks, 20, true, &closed, |row| row.old == Some(19));
+        assert_eq!(
+            shown(&with_a_remark)[16..],
+            ["15 16", "16 17", "17 18", "18 19", "19 20"]
+        );
     }
 }

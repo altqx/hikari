@@ -15,26 +15,30 @@ use hikari_shell::{
     CommandError, LocaleDirectionExt as _, TabView, ViewTabState, command_window, open_view_tab,
     panel_padding_px,
 };
+use hikari_vcs::hosts::discussion::TextLine;
 use hikari_vcs::{AssDiff, Compared, FileVersion, LineDiffKind};
 use serde_json::Value;
 
 use super::super::actions::{Actions, ChosenPart, PickedPart};
 use super::super::panel::direction;
+use super::super::row_marks::short_name;
 use super::super::rows::can_change;
 use super::super::service::{RepositoryChecked, SourceControl};
 use super::super::text::{tr, tr_args, tr_name};
 use super::cells::{self, Column};
 use super::load::{LineChanges, Loaded, ShownFile};
+use super::remarks::{Remarks, line_of};
 use super::rows::{Row, TextRow, line_rows, step, text_rows};
 
 const ROW_HEIGHT: f32 = 24.0;
 const OVERDRAW: f32 = 400.0;
 const GAP: f32 = 8.0;
-pub(in super::super) const NEXT_CHANGE: &str = "source_control.next_change";
-pub(in super::super) const PREVIOUS_CHANGE: &str = "source_control.previous_change";
+pub(crate) const NEXT_CHANGE: &str = "source_control.next_change";
+pub(crate) const PREVIOUS_CHANGE: &str = "source_control.previous_change";
 
-/// The tab that compares two sides of a file. A window has one for all files it shows.
-pub(in super::super) struct ChangesView {
+/// Compares two sides of a file. A window has one such tab for all files it shows, and a pull
+/// request's tab has one of its own.
+pub(crate) struct ChangesView {
     source_control: Entity<SourceControl>,
     opened_in: WindowId,
     file: ShownFile,
@@ -45,6 +49,7 @@ pub(in super::super) struct ChangesView {
     unfolded: BTreeSet<usize>,
     rows: Vec<Row>,
     columns: Vec<Column>,
+    remarks: Option<Remarks>,
     selected: Option<usize>,
     /// The Line to select once the file is loaded.
     wanted_line: Option<usize>,
@@ -91,7 +96,7 @@ pub(in super::super) fn show_changes_at(
 }
 
 impl ChangesView {
-    fn new(
+    pub fn new(
         source_control: Entity<SourceControl>,
         file: ShownFile,
         opened_in: WindowId,
@@ -114,6 +119,7 @@ impl ChangesView {
             unfolded: BTreeSet::new(),
             rows: Vec::new(),
             columns: Vec::new(),
+            remarks: None,
             selected: None,
             wanted_line: None,
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
@@ -124,7 +130,12 @@ impl ChangesView {
         this
     }
 
-    fn show(&mut self, file: ShownFile, cx: &mut Context<Self>) {
+    pub fn set_remarks(&mut self, remarks: Remarks, cx: &mut Context<Self>) {
+        self.remarks = Some(remarks);
+        self.update_rows(cx);
+    }
+
+    pub fn show(&mut self, file: ShownFile, cx: &mut Context<Self>) {
         if self.file == file {
             return;
         }
@@ -201,15 +212,26 @@ impl ChangesView {
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         let top = self.list.logical_scroll_top();
         self.columns = self.lines().map(cells::columns).unwrap_or_default();
-        self.rows = match (self.lines(), self.shown()) {
-            (Some(diff), _) => line_rows(diff, &self.unfolded),
+        let has_remark = |row: Row| match (&self.remarks, self.shown()) {
+            (Some(remarks), Some(shown)) => remarks.is_on(&row, shown),
+            _ => false,
+        };
+        let rows = match (self.lines(), self.shown()) {
+            (Some(diff), _) => {
+                line_rows(diff, &self.unfolded, |index| has_remark(Row::Line(index)))
+            }
             (None, Some(shown)) => text_rows(
                 &shown.hunks,
                 shown.old_text.len(),
                 self.is_side_by_side,
                 &self.unfolded,
+                |row| has_remark(Row::Text(row.clone())),
             ),
             (None, None) => Vec::new(),
+        };
+        self.rows = match (&self.remarks, self.shown()) {
+            (Some(remarks), Some(shown)) => remarks.among(rows, shown),
+            _ => rows,
         };
         self.selected = self.selected.filter(|index| *index < self.rows.len());
         self.list
@@ -233,7 +255,8 @@ impl ChangesView {
 
     /// Whether this row belongs to the same hunk or block as the one above it.
     fn continues(&self, index: usize) -> bool {
-        let above = index.checked_sub(1).and_then(|above| self.rows.get(above));
+        let mut before = self.rows[..index.min(self.rows.len())].iter().rev();
+        let above = before.find(|row| !matches!(row, Row::Remark(_)));
         match (self.rows.get(index), above) {
             (Some(Row::Text(row)), Some(Row::Text(above))) => {
                 row.hunk.is_some() && row.hunk == above.hunk
@@ -336,19 +359,20 @@ impl ChangesView {
         window.focus(&self.focus, cx);
         match self.rows.get(index) {
             Some(Row::Fold(hidden)) => self.unfold(hidden.start, cx),
+            Some(Row::Remark(_)) | None => {}
             Some(_) => {
                 self.select(index, cx);
                 if event.click_count() == 2 {
                     self.open_at(index, window, cx);
                 }
             }
-            None => {}
         }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform {
+        let is_typing = !self.focus.is_focused(window);
+        if is_typing || modifiers.control || modifiers.alt || modifiers.platform {
             return;
         }
         let last = self.rows.len().saturating_sub(1);
@@ -360,7 +384,13 @@ impl ChangesView {
             ("space", Some(at)) => self.stage_or_unstage(at, window, cx),
             ("enter", Some(at)) => match self.rows.get(at) {
                 Some(Row::Fold(hidden)) => self.unfold(hidden.start, cx),
-                _ => self.open_at(at, window, cx),
+                _ => match self.comment_line(at) {
+                    Some((line, remarks)) => {
+                        let start = remarks.start.clone();
+                        window.defer(cx, move |window, cx| start(line, window, cx));
+                    }
+                    None => self.open_at(at, window, cx),
+                },
             },
             _ => return,
         }
@@ -485,7 +515,9 @@ impl ChangesView {
                 let short: String = commit.chars().take(7).collect();
                 tr_name(cx, "source-control-commit-and-parent", &short)
             }
-            Compared::Between { base, head } => format!("{head} ↔ {base}").into(),
+            Compared::Between { base, head } => {
+                format!("{} ↔ {}", short_name(head), short_name(base)).into()
+            }
         }
     }
 
@@ -645,11 +677,16 @@ impl ChangesView {
             .into_any_element()
     }
 
-    fn row(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
         let (Some(row), Some(shown)) = (self.rows.get(index), self.shown()) else {
             return div().into_any_element();
         };
+        if let (Row::Remark(at), Some(remarks)) = (row, &self.remarks) {
+            let drawn = (remarks.draw)(&remarks.all[*at].id, window, cx);
+            let row = div().w_full().px(px(GAP)).py(px(4.0));
+            return row.child(drawn).into_any_element();
+        }
         let is_selected = self.selected == Some(index);
         let base = div()
             .id(("change", index))
@@ -695,16 +732,41 @@ impl ChangesView {
             ),
             _ => base,
         };
-        base.children(self.row_buttons(index, cx))
-            .into_any_element()
+        let buttons = match self.comment_button(index, cx) {
+            Some(button) => vec![button],
+            None => self.part_buttons(index, cx),
+        };
+        let shown_on_hover = (!buttons.is_empty()).then(|| on_hover(index, buttons, cx));
+        base.children(shown_on_hover).into_any_element()
+    }
+
+    /// Where a comment on this row goes, if it can have one.
+    fn comment_line(&self, index: usize) -> Option<(TextLine, &Remarks)> {
+        let (remarks, shown) = (self.remarks.as_ref()?, self.shown()?);
+        let line = line_of(self.rows.get(index)?, shown)?;
+        remarks.can_start(line, shown).then_some((line, remarks))
+    }
+
+    fn comment_button(&self, index: usize, cx: &App) -> Option<ToolButton> {
+        let (line, remarks) = self.comment_line(index)?;
+        let start = remarks.start.clone();
+        let name = tr(cx, "source-control-pr-comment-here");
+        let button = ToolButton::new(("comment", index), "add", name).no_focus();
+        Some(button.on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            start(line, window, cx);
+        }))
     }
 
     /// The buttons on a changed Line, or on the first row of a hunk.
-    fn row_buttons(&self, index: usize, cx: &mut Context<Self>) -> Option<Div> {
+    fn part_buttons(&self, index: usize, cx: &mut Context<Self>) -> Vec<ToolButton> {
         if self.continues(index) || !self.can_change(cx) {
-            return None;
+            return Vec::new();
         }
-        let is_line = self.part_at(index)?.chosen.is_line();
+        let Some(part) = self.part_at(index) else {
+            return Vec::new();
+        };
+        let is_line = part.chosen.is_line();
         let is_staged = self.file.compared == Compared::Staged;
         let (icon, name) = match (is_staged, is_line) {
             (true, true) => ("unstage", "source-control-unstage-line"),
@@ -718,44 +780,43 @@ impl ChangesView {
                 cx.stop_propagation();
                 this.stage_or_unstage(index, window, cx);
             }));
-        let discard = (!is_staged).then(|| {
-            let name = if is_line {
-                "source-control-discard-line"
-            } else {
-                "source-control-discard-change"
-            };
-            ToolButton::new(("discard-part", index), "discard", tr(cx, name))
-                .no_focus()
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    if let Some(part) = this.part_at(index) {
-                        this.act(window, cx, |it, window, cx| {
-                            it.discard_part(part, window, cx)
-                        });
-                    }
-                }))
-        });
-        let raised = ControlColours::active(cx).raised;
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .map(|buttons| {
-                    if direction(cx).is_rtl() {
-                        buttons.left(px(GAP))
-                    } else {
-                        buttons.right(px(2.0 * GAP))
-                    }
-                })
-                .flex()
-                .flex_row_for(direction(cx))
-                .bg(rgba(raised))
-                .invisible()
-                .group_hover(row_group(index), |buttons| buttons.visible())
-                .children(discard)
-                .child(stage),
-        )
+        if is_staged {
+            return vec![stage];
+        }
+        let name = if is_line {
+            "source-control-discard-line"
+        } else {
+            "source-control-discard-change"
+        };
+        let discard = ToolButton::new(("discard-part", index), "discard", tr(cx, name))
+            .no_focus()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                if let Some(part) = this.part_at(index) {
+                    this.act(window, cx, |it, window, cx| {
+                        it.discard_part(part, window, cx)
+                    });
+                }
+            }));
+        vec![discard, stage]
     }
+}
+
+fn on_hover(index: usize, buttons: Vec<ToolButton>, cx: &App) -> Div {
+    let direction = direction(cx);
+    div()
+        .absolute()
+        .top_0()
+        .map(|it| match direction.is_rtl() {
+            true => it.left(px(GAP)),
+            false => it.right(px(2.0 * GAP)),
+        })
+        .flex()
+        .flex_row_for(direction)
+        .bg(rgba(ControlColours::active(cx).raised))
+        .invisible()
+        .group_hover(row_group(index), |buttons| buttons.visible())
+        .children(buttons)
 }
 
 fn row_group(index: usize) -> SharedString {

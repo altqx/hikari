@@ -36,6 +36,7 @@ pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod line_advance;
 pub mod lua_trust;
+pub mod markdown;
 pub mod menu_bar;
 pub mod menu_data;
 pub mod menu_help;

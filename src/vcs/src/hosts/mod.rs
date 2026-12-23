@@ -11,6 +11,7 @@ pub mod review;
 pub mod shared;
 pub mod sign_in;
 pub mod transport;
+pub mod words;
 
 use std::collections::BTreeMap;
 use std::fmt;

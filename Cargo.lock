@@ -4950,6 +4950,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-updates",
  "hikari-workspace",
  "jiff 1.1.1",
  "notify",

@@ -306,7 +306,7 @@ impl MergeView {
                 let unfolded = this.all.take().map(|it| it.unfolded).unwrap_or_default();
                 this.all = changes.map(|changes| AllChanges {
                     columns: cells::columns(changes.shown()),
-                    rows: line_rows(changes.shown(), &unfolded),
+                    rows: line_rows(changes.shown(), &unfolded, |_| false),
                     changes,
                     unfolded,
                     selected: None,
@@ -330,7 +330,7 @@ impl MergeView {
         };
         if let Row::Fold(hidden) = &all.rows[index] {
             all.unfolded.insert(hidden.start);
-            all.rows = line_rows(all.changes.shown(), &all.unfolded);
+            all.rows = line_rows(all.changes.shown(), &all.unfolded, |_| false);
             all.selected = None;
             self.reset_rows(cx);
         } else {
