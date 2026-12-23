@@ -4,7 +4,8 @@ use gpui::{App, Entity};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::{TextMeasurePort, TextMeasureStyle};
 use hikari_shell::{
-    DocumentSessionEntity, LogNoticeRequest, LogSeverity, ServiceRegistryGlobal, post_notice,
+    DocumentSessionEntity, LogNoticeRequest, LogSeverity, MediaSessionHandle,
+    ServiceRegistryGlobal, post_notice,
 };
 use hikari_tools::perspective;
 use hikari_tools::resample::{ResampleOptions, change_resolution};
@@ -42,6 +43,17 @@ pub fn change_resolution_with_notices(
         .map(|services| Arc::clone(services.0.text_measure()))
         .filter(|port| !port.is_noop())
         .map(Measure);
+    let fonts = cx
+        .try_global::<MediaSessionHandle>()
+        .map(|media| media.0.read(cx).font_environment().clone())
+        .unwrap_or_default();
+    let installed = measure.as_ref().map(|measure| Arc::clone(&measure.0));
+    let leased = |name: &str| fonts.has_face_named(name);
+    let falls_back = |font: &str, bold: bool, italic: bool, text: &str| {
+        installed
+            .as_deref()
+            .is_some_and(|measure| fonts.may_fill_in(measure, font, bold, italic, text))
+    };
     let mut unscaled: Vec<[String; 3]> = Vec::new();
     let mut unadjusted: Vec<String> = Vec::new();
     let mut note_unscaled = |row: i32, value: &str, tag: &str| {
@@ -61,7 +73,8 @@ pub fn change_resolution_with_notices(
                     port: measure
                         .as_mut()
                         .map(|port| port as &mut dyn perspective::TextMeasurePort),
-                    ..Default::default()
+                    leased: Some(&leased),
+                    falls_back_to_leased: Some(&falls_back),
                 },
                 unscaled: Some(&mut note_unscaled),
                 unadjusted: Some(&mut note_unadjusted),
