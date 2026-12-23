@@ -376,7 +376,6 @@ pub(super) fn notes_of(outcome: &MuxRunOutcome, cx: &App) -> Vec<SharedString> {
     notes
 }
 
-/// Names the fonts that go in whole although subsets were asked for.
 pub(super) fn whole_fonts(fonts: &[String], cx: &App) -> Option<SharedString> {
     let args = [("fonts", fonts.join(", "))];
     (!fonts.is_empty()).then(|| tr_args(cx, "matroska-mux-fonts-whole", &args))

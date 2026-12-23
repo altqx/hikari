@@ -777,8 +777,6 @@ fn start(id: u64, cx: &mut App) {
     .detach();
 }
 
-/// What draws the kept tracks again with the fonts of the muxed file, when the window saw them
-/// look right.
 fn font_proof(
     tools: &MkvToolNixTools,
     service: Arc<dyn FontServicePort>,

@@ -8,25 +8,22 @@ use hikari_fonts::subset::{
     FaceRenames, covers_as_much, face_count, face_renames, fonts_named, may_be_subset,
     renamed_script,
 };
+use hikari_matroska::mux::picks::free_name;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxPlan, font_mime_type};
 
 use super::fonts::{Font, FontProof, Text};
 use super::{not_writable, unreadable};
 
-/// A mux whose fonts are ready, with the proof that its tracks look right.
 pub(super) struct WithFonts {
     pub plan: MuxPlan,
     pub proof: Option<FontProof>,
-    /// The fonts that are attached whole although the plan asks for subsets.
     pub whole: Vec<String>,
 }
 
-/// One font file of the plan.
 struct Whole<'a> {
     attachment: &'a MuxAttachmentPlan,
     bytes: Vec<u8>,
-    /// The faces that a script names, or all of a font that none does.
     faces: Vec<(u32, FaceRenames)>,
     names: BTreeSet<String>,
 }
@@ -43,9 +40,7 @@ impl Whole<'_> {
             .collect();
         let names = names_of(&faces);
         let is_named = |renames: &FaceRenames| renames.renames.keys().any(|n| named.contains(n));
-        if faces.iter().any(|(_, renames)| is_named(renames)) {
-            faces.retain(|(_, renames)| is_named(renames));
-        }
+        faces.retain(|(_, renames)| is_named(renames));
         Ok(Whole {
             attachment,
             bytes,
@@ -54,7 +49,6 @@ impl Whole<'_> {
         })
     }
 
-    /// Whether every face that has to be there can be subset.
     fn fits(&self) -> bool {
         let mut faces = self.faces.iter();
         !self.faces.is_empty() && faces.all(|(index, _)| may_be_subset(&self.bytes, *index))
@@ -103,8 +97,6 @@ fn names_of(faces: &[(u32, FaceRenames)]) -> BTreeSet<String> {
     names.cloned().collect()
 }
 
-/// Fonts that keep their names go with every other font that has one of them, so that the bold
-/// face of a family isn't lost to its regular one.
 fn whole_together<'a>(
     whole: &mut Vec<Whole<'a>>,
     subset: &mut Vec<Whole<'a>>,
@@ -125,8 +117,6 @@ fn whole_together<'a>(
 }
 
 impl FontProof {
-    /// Subsets the fonts that `plan` attaches and renames them in its scripts, when the tracks
-    /// still look the same.
     pub(super) fn with_subsets(
         self,
         plan: MuxPlan,
@@ -246,26 +236,36 @@ impl FontProof {
     }
 }
 
-/// `plan` with the subsets in the places of their fonts, and the scripts that name them.
 fn with_files(
     mut plan: MuxPlan,
     made: &[(PathBuf, Vec<Font>)],
     scripts: &[(PathBuf, u64, String)],
     folder: &Path,
 ) -> Result<MuxPlan, MuxError> {
+    let subsets_of = |attachment: &MuxAttachmentPlan| {
+        let mut subsets = made.iter().filter(|_| attachment.is_font);
+        subsets.find(|(whole, _)| *whole == attachment.path)
+    };
+    let others = plan.attachments.iter();
+    let others = others.filter(|other| subsets_of(other).is_none());
+    let in_sources = plan.source_attachments.iter().filter(|own| own.keep);
+    let names = others.map(|other| &other.name);
+    let names = names.chain(in_sources.map(|own| &own.name));
+    let mut taken: BTreeSet<String> = names.map(|name| name.to_lowercase()).collect();
     let mut attachments = Vec::with_capacity(plan.attachments.len());
     for attachment in std::mem::take(&mut plan.attachments) {
-        let subsets = made.iter().find(|(whole, _)| *whole == attachment.path);
-        let Some((_, subsets)) = subsets.filter(|_| attachment.is_font) else {
+        let Some((_, subsets)) = subsets_of(&attachment) else {
             attachments.push(attachment);
             continue;
         };
         for font in subsets {
             let path = folder.join(&font.sha256);
             fs::write(&path, &font.bytes).map_err(not_writable(&path))?;
+            let name = free_name(&font.name, &taken);
+            taken.insert(name.to_lowercase());
             attachments.push(MuxAttachmentPlan {
                 path,
-                name: font.name.clone(),
+                name,
                 mime_type: font_mime_type(&font.name, plan.legacy_font_types).to_owned(),
                 ..attachment.clone()
             });
@@ -283,7 +283,6 @@ fn with_files(
     Ok(plan)
 }
 
-/// What `plan` is muxed with. Without a proof nothing could show that subsets look the same.
 pub(super) fn with_fonts(
     plan: MuxPlan,
     proof: Option<FontProof>,
@@ -310,8 +309,6 @@ pub(super) fn with_fonts(
     })
 }
 
-/// Muxes `plan`, whose input hash is set, with its fonts, and proves that they are right. The
-/// hash is of the whole fonts: subsets of the same ones are the same recipe.
 pub(super) fn run(
     tools: &MkvToolNixTools,
     plan: MuxPlan,

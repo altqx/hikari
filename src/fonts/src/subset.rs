@@ -5,13 +5,12 @@ use skrifa::raw::{CollectionRef, TableProvider};
 use skrifa::{FontRef, MetadataProvider};
 
 use crate::session::sha256_hex;
-use crate::sfnt::{has_symbol_cmap, raw_names};
+use crate::sfnt::{MAX_FACES, has_symbol_cmap, raw_names};
 
 const FAMILY: u16 = 1;
 const UNIQUE_ID: u16 = 3;
 const FULL_NAME: u16 = 4;
 const POSTSCRIPT_NAME: u16 = 6;
-/// Every name that a renderer may know the font by.
 const RENAMED: [u16; 9] = [
     FAMILY,
     UNIQUE_ID,
@@ -45,7 +44,7 @@ pub struct FaceRenames {
 }
 
 pub fn face_count(font: &[u8]) -> u32 {
-    CollectionRef::new(font).map_or(1, |fonts| fonts.len())
+    CollectionRef::new(font).map_or(1, |fonts| fonts.len().min(MAX_FACES))
 }
 
 /// Whether the licence lets a face be subset, and the subset would keep all that shapes its text.

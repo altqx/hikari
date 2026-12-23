@@ -87,6 +87,17 @@ unsafe extern "C" {
     fn hb_subset_or_fail(source: *mut HbFace, input: *const HbSubsetInput) -> *mut HbFace;
 }
 
+/// Vowels that HarfBuzz's Thai, Lao and Khmer shapers split, which Unicode doesn't.
+const SPLIT_BY_SHAPERS: [(c_uint, [c_uint; 2]); 7] = [
+    (0x0E33, [0x0E4D, 0x0E32]),
+    (0x0EB3, [0x0ECD, 0x0EB2]),
+    (0x17BE, [0x17C1, 0x17BE]),
+    (0x17BF, [0x17C1, 0x17BF]),
+    (0x17C0, [0x17C1, 0x17C0]),
+    (0x17C4, [0x17C1, 0x17C4]),
+    (0x17C5, [0x17C1, 0x17C5]),
+];
+
 struct Blob(*mut HbBlob);
 
 impl Blob {
@@ -227,10 +238,15 @@ fn characters_to_keep(text: &str) -> BTreeSet<c_uint> {
         };
         let is_composed = before.is_some_and(is_composed);
         before = Some(if is_composed { composed } else { character });
+        let is_new = keep.insert(character);
         keep.extend(before);
-        if !keep.insert(character) {
+        if !is_new {
             continue;
         }
+        let split = SPLIT_BY_SHAPERS
+            .iter()
+            .find(|(whole, _)| *whole == character);
+        keep.extend(split.into_iter().flat_map(|(_, parts)| parts));
         let mut whole = character;
         loop {
             let (mut first, mut mark) = (0, 0);
@@ -273,4 +289,26 @@ pub fn subset_face(font: &[u8], index: u32, text: &str, names: &SubsetNames) -> 
     }
     let bytes = built.blob().bytes().to_vec();
     (!bytes.is_empty()).then_some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_parts_of_a_letter_are_kept_with_it() {
+        for (text, parts) in [
+            ("\u{0BCA}", &[0x0BC6, 0x0BBE][..]),
+            ("\u{0E33}", &[0x0E4D, 0x0E32]),
+            ("\u{17C4}", &[0x17C1]),
+            ("\u{1EAE}", &[0x0102, 0x0041, 0x0306, 0x0301]),
+            ("A\u{0301}", &[0x00C1]),
+        ] {
+            let kept = characters_to_keep(text);
+            let all = text.chars().map(c_uint::from).chain(parts.iter().copied());
+            for part in all {
+                assert!(kept.contains(&part), "{part:04X} of {text}");
+            }
+        }
+    }
 }

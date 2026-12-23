@@ -560,7 +560,6 @@ pub(super) struct FontProof {
     pub(super) service: Arc<dyn FontServicePort>,
     pub(super) inputs: Arc<FontInputs>,
     pub(super) plan: MuxPlan,
-    /// The scripts that are muxed under other font names, by their tracks.
     pub(super) renamed: Vec<(PathBuf, u64, Vec<u8>)>,
 }
 

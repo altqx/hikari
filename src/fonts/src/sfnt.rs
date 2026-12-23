@@ -13,7 +13,7 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::service::{FontAttachment, NameMatch, SystemFace};
 
-const MAX_FACES: u32 = 256;
+pub(crate) const MAX_FACES: u32 = 256;
 const MAX_NAMES: usize = 4096;
 const MAX_RECORDS: usize = 16384;
 const MAX_NAME_BYTES: usize = 1 << 20;
