@@ -190,6 +190,9 @@ pub fn request_error(failure: &SidecarFailure) -> AiError {
         return AiError::new(ErrorKind::Cancelled);
     }
     if failure.error == SidecarError::Remote && failure.code == rpc::PROVIDER_FAILED {
+        if failure.data.is_null() {
+            return AiError::with_detail(ErrorKind::Server, failure.message.clone());
+        }
         let kind = error_kind_from_id(&str_at(&failure.data, "kind")).unwrap_or(ErrorKind::Server);
         return AiError {
             kind,
@@ -958,5 +961,31 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> RequestsCore
         if let Some(sink) = sink {
             sink(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_provider_failure_keeps_its_reason_with_and_without_data() {
+        let failure = |data: Value| SidecarFailure {
+            error: SidecarError::Remote,
+            code: rpc::PROVIDER_FAILED,
+            message: "the agent can't start at low rights".to_owned(),
+            data,
+        };
+        let bare = request_error(&failure(Value::Null));
+        assert_eq!(bare.kind, ErrorKind::Server);
+        assert_eq!(bare.detail, "the agent can't start at low rights");
+
+        let told = request_error(&failure(json!({
+            "kind": "rateLimited",
+            "httpStatus": 429,
+            "detail": "",
+        })));
+        assert_eq!(told.kind, ErrorKind::RateLimited);
+        assert_eq!((told.http_status, told.detail.as_str()), (429, ""));
     }
 }
