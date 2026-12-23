@@ -99,6 +99,8 @@ pub fn dispatch_global_key(
     let Some(command) = global_command(ks, typing, cx) else {
         return false;
     };
-    let _ = CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx);
+    window.defer(cx, move |window, cx| {
+        let _ = CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx);
+    });
     true
 }
