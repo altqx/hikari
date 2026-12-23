@@ -6,7 +6,7 @@ use crate::media::{LocalPath, Media, unheld_sections};
 use crate::moved::Moved;
 use crate::project::{
     IncludedContent, Origin, OriginKind, Projection, effective_styles, info_pairs, line_data,
-    project, style_records,
+    project, shown_style_name, style_records,
 };
 use crate::reconcile::{
     Slot, StyleNames, apply_line, arrange_line_blocks, is_line_region, kept_line, new_line_block,
@@ -18,7 +18,8 @@ use crate::tool_info::{NewNote, ToolInfo, reconcile_notes, reconcile_srv3};
 use hikari_document::{Loaded, SubtitleDocument};
 use hikari_hss::{
     BlockMeta, GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError,
-    IncludeLimits, IncludeResolver, ReadOnlyReason, encode_block, parse_hss, resolve_includes,
+    IncludeLimits, IncludeResolver, ReadOnlyReason, StyleBlock, encode_block, parse_hss,
+    resolve_includes,
 };
 use hikari_subtitle::{
     DocumentParts, GroupMarker, Line, LineId, LockReason, LockedLine, NativeCopy, NativeFormat,
@@ -359,6 +360,15 @@ impl HssBinding {
     /// The fonts and graphics the file names that couldn't be read.
     pub fn missing_files(&self) -> &[MissingFile] {
         &self.attachments.missing
+    }
+
+    /// Whether only an included file has the style shown as `name`.
+    pub fn is_included_style(&self, name: &[u8]) -> bool {
+        let has = |style: &StyleBlock| shown_style_name(&style.name).as_bytes() == name;
+        let own = |block: &HssBlock| matches!(block, HssBlock::Style(style) if has(style));
+        let included = self.included.as_ref();
+        included.is_some_and(|included| included.styles.iter().any(has))
+            && !self.hss.blocks.iter().any(own)
     }
 
     pub fn read_only(&self) -> &[ReadOnlyReason] {
