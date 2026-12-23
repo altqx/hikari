@@ -19,6 +19,7 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved};
+use crate::lifecycle::{tab_title, tr, tr_args};
 use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
@@ -129,14 +130,15 @@ fn tell_not_written(document: DocumentId, destination: &Path, why: &str, cx: &mu
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut notice = not_saved_notice(&title, why, cx).details(destination.display().to_string());
-    notice.window = workspace_entity(cx)
-        .ok()
-        .and_then(|ws| ws.read(cx).window_of(document));
+    notice.window = window_of(document, cx);
     post_notice(cx, notice);
 }
 
 pub(crate) enum SaveFailure {
+    /// Nothing was written, and the user doesn't know yet.
     Refused(CommandError),
+    /// The document couldn't become ASS, and the user has been told why.
+    NotConverted(CommandError),
     /// The file is as it was, and the user has been told why.
     NotWritten(CommandError),
 }
@@ -144,17 +146,41 @@ pub(crate) enum SaveFailure {
 impl From<SaveFailure> for CommandError {
     fn from(failure: SaveFailure) -> Self {
         match failure {
-            SaveFailure::Refused(err) | SaveFailure::NotWritten(err) => err,
+            SaveFailure::Refused(err)
+            | SaveFailure::NotConverted(err)
+            | SaveFailure::NotWritten(err) => err,
         }
     }
 }
 
+/// Saves as [`try_save_document`] does and tells the user when nothing was saved.
 pub(crate) fn save_document(
     id: DocumentId,
     save_as: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    try_save_document(id, save_as, cx).map_err(CommandError::from)
+    let saved = try_save_document(id, save_as, cx);
+    if let Err(SaveFailure::Refused(_)) = saved {
+        tell_refused(id, cx);
+    }
+    saved.map_err(CommandError::from)
+}
+
+fn tell_refused(id: DocumentId, cx: &mut App) {
+    let name = tab_title(id, cx);
+    let text = tr_args(
+        cx,
+        "documents-could-not-be-saved-d32f0e79",
+        &[("arg1", name)],
+    );
+    let mut notice =
+        LogNoticeRequest::new(LogSeverity::Error, tr(cx, "documents-save-b54d7141"), text);
+    notice.window = window_of(id, cx);
+    post_notice(cx, notice);
+}
+
+fn window_of(id: DocumentId, cx: &App) -> Option<hikari_settings::WindowId> {
+    workspace_entity(cx).ok()?.read(cx).window_of(id)
 }
 
 /// Why a save must leave `destination` alone: another tab has that file, or it isn't what this tab read or saved last.
@@ -218,7 +244,7 @@ pub(crate) fn try_save_document(
                 destination.display()
             ))));
         }
-        crate::lifecycle::convert_for_save(id, &destination, cx).map_err(SaveFailure::Refused)?;
+        crate::lifecycle::convert_for_save(id, &destination, cx)?;
     }
     crate::lifecycle::before_save(id, cx);
     let plan = ws
@@ -228,7 +254,10 @@ pub(crate) fn try_save_document(
                 "cannot save document: {err:?}"
             )))
         })?;
-    let target = save_target_of(&plan.destination).map_err(SaveFailure::Refused)?;
+    let target = save_target_of(&plan.destination).map_err(|err| {
+        tell_not_written(id, &plan.destination, SAVE_FAILED, cx);
+        SaveFailure::NotWritten(err)
+    })?;
     let document = document_with_save_extras(&plan)
         .unwrap_or_else(|| SubtitleDocument::new(plan.snapshot.parts.clone()));
     let (bytes, local_paths) = match encode_for_save(&document, &target) {
