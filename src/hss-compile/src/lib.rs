@@ -3,8 +3,10 @@
 mod fonts;
 mod problem;
 mod source_lines;
+mod tries;
 
 pub use problem::{CompileFailure, Problem, ProblemKind};
+pub use tries::{Reroll, TriedLines};
 
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;

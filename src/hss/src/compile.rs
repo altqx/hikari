@@ -1221,6 +1221,64 @@ fn shown_styles(source: &HssBlock) -> Vec<&str> {
     }
 }
 
+/// Which blocks make Lines from which source.
+pub struct LineMakers<'a> {
+    blocks: &'a [HssBlock],
+    graphs: HashMap<&'a HssId, PlacedGraph<'a>>,
+    by_source: HashMap<&'a HssId, &'a HssBlock>,
+}
+
+impl<'a> LineMakers<'a> {
+    pub fn new(blocks: &'a [HssBlock]) -> Self {
+        let graphs = blocks.iter().filter_map(|block| match block {
+            HssBlock::Graph(graph) => Some((&graph.id, PlacedGraph::new(graph))),
+            _ => None,
+        });
+        let effects = blocks.iter().filter_map(|block| match block {
+            HssBlock::Effect(effect) => Some((block, &effect.sources)),
+            _ => None,
+        });
+        let motions = blocks.iter().filter_map(|block| match block {
+            HssBlock::Motion(motion) => Some((block, &motion.sources)),
+            _ => None,
+        });
+        let mut by_source = HashMap::new();
+        for (block, sources) in effects.chain(motions) {
+            for source in sources {
+                by_source.entry(source).or_insert(block);
+            }
+        }
+        Self {
+            blocks,
+            graphs: graphs.collect(),
+            by_source,
+        }
+    }
+
+    /// The blocks that make Lines from `source`, a Line or karaoke block.
+    pub fn of(&self, source: &HssBlock) -> Vec<&'a HssBlock> {
+        let styles = shown_styles(source);
+        let karaoke = match source {
+            HssBlock::Karaoke(karaoke) if karaoke.comment => return Vec::new(),
+            HssBlock::Karaoke(karaoke) => Some(karaoke),
+            _ => None,
+        };
+        let own = source.id().and_then(|id| self.by_source.get(id).copied());
+        let own = own.filter(|_| karaoke.is_none());
+        let by_style = self.blocks.iter().filter(|block| match block {
+            HssBlock::Template(template) => {
+                karaoke.is_some_and(|karaoke| template_matches_style(template, &karaoke.style))
+            }
+            HssBlock::Graph(graph) => {
+                let placed = self.graphs.get(&graph.id);
+                placed.is_some_and(|placed| styles.iter().any(|style| placed.takes(style)))
+            }
+            _ => false,
+        });
+        own.into_iter().chain(by_style).collect()
+    }
+}
+
 /// Runs the graphs on `source`, whose own events start at `first_event`. What a graph made Lines from no longer
 /// shows, as after Apply in an `.ass`: a Line turns into a comment, and karaoke Lines aren't written.
 #[allow(clippy::too_many_arguments)]
