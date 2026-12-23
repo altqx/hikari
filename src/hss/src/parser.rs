@@ -4169,15 +4169,19 @@ impl<'a> Parser<'a> {
             let HssBlock::Graph(graph) = block else {
                 continue;
             };
-            for line_id in graph.scope().into_chosen() {
-                if generated_lines.contains(&line_id) {
-                    let pos = self.pos_for_offset(graph.meta.span.offset);
-                    let excerpt = line_id.to_string();
+            let scope = graph.scope();
+            for block in &doc.blocks {
+                if let HssBlock::Line(line) = block
+                    && generated_lines.contains(&line.id)
+                    && scope.is_meant_for(line)
+                {
                     self.push_diag(
                         HssSeverity::Warning,
-                        HssDiagnosticKind::DuplicateGeneratorForLine { line_id },
-                        pos,
-                        &excerpt,
+                        HssDiagnosticKind::DuplicateGeneratorForLine {
+                            line_id: line.id.clone(),
+                        },
+                        self.pos_for_offset(graph.meta.span.offset),
+                        line.id.as_str(),
                     );
                 }
             }

@@ -1,5 +1,6 @@
 use crate::id::HssId;
-use crate::model::{GraphBlock, HssBlock, HssDocument};
+use crate::import::has_karaoke_tags;
+use crate::model::{GraphBlock, HssBlock, HssDocument, LineBlock};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -61,23 +62,38 @@ impl GraphScope {
 
     /// Whether the graph may make Lines from `source`. A comment makes none.
     pub fn runs_on(&self, source: &HssBlock) -> bool {
-        let (is_comment, styles) = match source {
-            HssBlock::Line(line) => (line.comment, vec![line.style.as_str()]),
-            HssBlock::Karaoke(kara) => (kara.comment, kara.shown_styles().collect()),
+        let (may_run, styles) = match source {
+            HssBlock::Line(line) => {
+                let is_sung = line.effect.is_empty() || line.effect.contains("araoke");
+                let may_run = !line.comment && (self.targets_lines || is_sung);
+                (may_run, vec![line.style.as_str()])
+            }
+            HssBlock::Karaoke(kara) => (!kara.comment, kara.shown_styles().collect()),
             _ => return false,
         };
-        if is_comment || !styles.iter().any(|style| self.takes_style(style)) {
+        if !may_run || !styles.iter().any(|style| self.takes_style(style)) {
             return false;
         }
-        let is_named = self
-            .named
-            .iter()
-            .flatten()
-            .any(|id| Some(id) == source.id());
         if self.targets_lines {
-            is_named || self.named.contains(&None)
+            self.names(source) || self.named.contains(&None)
         } else {
-            !is_named
+            !self.names(source)
         }
+    }
+
+    /// Whether the graph is meant for this Line: it names it, or takes the karaoke of its style.
+    pub(crate) fn is_meant_for(&self, line: &LineBlock) -> bool {
+        let source = HssBlock::Line(line.clone());
+        let is_meant = if self.targets_lines {
+            self.names(&source)
+        } else {
+            has_karaoke_tags(&line.text)
+        };
+        is_meant && self.runs_on(&source)
+    }
+
+    fn names(&self, source: &HssBlock) -> bool {
+        let mut named = self.named.iter().flatten();
+        named.any(|id| Some(id) == source.id())
     }
 }

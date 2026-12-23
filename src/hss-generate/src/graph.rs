@@ -354,6 +354,15 @@ mod tests {
         let block = both.lines().position(|line| line.starts_with("[graph"));
         assert_eq!(told(&both), [block.expect("a graph") + 1]);
         assert!(told(&effect_only).is_empty());
+        let by_style = file(
+            &SPARKLES.replace("SCOPE", "graph"),
+            &format!("{line}{effect}"),
+        );
+        let by_style = by_style.replace("style: Plain", "style: Romaji");
+        assert!(told(&by_style).is_empty(), "its style may have other Lines");
+        assert_eq!(made(&by_style), made(&both));
+        let sung = by_style.replace("Bakery", "{\\k50}Ba{\\k50}kery");
+        assert_eq!(told(&sung).len(), 1);
     }
 
     #[test]
