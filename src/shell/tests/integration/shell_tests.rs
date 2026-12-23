@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Keystroke, Modifiers,
-    MouseButton, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent, Size,
+    MouseButton, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, Size,
     Styled as _, VisualTestContext, Window, div, point, px,
 };
 use hikari_i18n::I18n;
@@ -712,7 +712,7 @@ impl Render for UnderNotices {
                     ..click.get()
                 });
             })
-            .on_scroll_wheel(move |_, _, _| {
+            .on_scroll(move |_, _, _| {
                 wheel.set(Reached {
                     wheel: true,
                     ..wheel.get()
@@ -754,7 +754,7 @@ fn only_the_space_around_the_notices_lets_the_pointer_through(cx: &mut gpui::Tes
         let position = point(x, y);
         reached.take();
         cx.simulate_mouse_move(position, None, Modifiers::default());
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position,
             delta: ScrollDelta::Pixels(point(px(0.0), px(10.0))),
             ..Default::default()
