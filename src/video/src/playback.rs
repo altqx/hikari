@@ -1358,6 +1358,14 @@ impl VideoSession {
         }
     }
 
+    /// Why playing went back to the slower decoder, told once.
+    pub fn take_fallback_reason(&self) -> Option<String> {
+        match &self.decoder {
+            Some(DecoderSeat::Thread(thread)) => thread.take_fallback_reason(),
+            _ => None,
+        }
+    }
+
     /// Takes in what the decoder thread finished. Fails when it could not decode the frame a seek asked for.
     pub fn receive(&mut self) -> Result<(), VideoDecodeError> {
         self.receive_within(Duration::ZERO)

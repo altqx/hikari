@@ -532,6 +532,11 @@ impl Manifest {
         self.main.is_empty() && self.wasm.is_empty() && self.main_program.is_empty()
     }
 
+    /// Whether its code was written for HikariSub 1.x, which ran Lua and programs in place of WebAssembly.
+    pub fn has_only_old_code(&self) -> bool {
+        self.wasm.is_empty() && !self.data_only()
+    }
+
     pub fn has_qml_panels(&self) -> bool {
         self.panels
             .iter()
@@ -1744,7 +1749,11 @@ pub fn permission_increase(current: &Manifest, next: &Manifest) -> PermissionInc
     };
     for prog in &next.programs {
         let prev = current.program(&prog.id);
-        if prev.is_none_or(|p| prog.network && !p.network) {
+        if prev.is_none_or(|p| {
+            (prog.network && !p.network)
+                || (prog.confinement == Confinement::LowIntegrity
+                    && p.confinement != Confinement::LowIntegrity)
+        }) {
             more.program_ids.push(prog.id.clone());
         }
     }

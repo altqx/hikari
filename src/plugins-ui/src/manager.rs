@@ -89,6 +89,10 @@ impl PluginManagerController {
         }
     }
 
+    pub fn into_installer(self) -> Option<Installer> {
+        self.installer
+    }
+
     pub fn installer(&self) -> Option<&Installer> {
         self.installer.as_ref()
     }

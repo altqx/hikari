@@ -777,6 +777,7 @@ fn install_standard_globals(
         audio_wiring::index_files_in(folders.cache())
     });
     let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    video_wiring::follow_hardware_setting(decoders.hardware_switch(), cx);
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);
@@ -1159,7 +1160,7 @@ impl ShellWindow {
         let win_id = window.window_handle().window_id();
         let shell_window = register_shell_window(window, cx);
         if shell_window != WindowId(0) {
-            projects::attach_window(shell_window, window, cx);
+            projects::open_launch_folders(shell_window, cx);
         }
         cx.observe_window_activation(window, move |_, window, cx| {
             if window.is_window_active()
@@ -1346,6 +1347,12 @@ fn setup_crash_capture(
 }
 
 fn main() -> ExitCode {
+    let code = run();
+    hikari_ffms2::exit_past_drivers(i32::from(code != ExitCode::SUCCESS));
+    code
+}
+
+fn run() -> ExitCode {
     #[cfg(windows)]
     if let Some(code) = lifecycle::windows_process_mode(&app_version()) {
         return ExitCode::from(code as u8);
@@ -1523,7 +1530,7 @@ fn main() -> ExitCode {
             let trace_for_frame = trace_path.clone();
             let old_dictionaries_in = user_folder_for_app.clone();
             let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
-                projects::attach_window(WindowId(0), window, cx);
+                projects::open_launch_folders(WindowId(0), cx);
                 lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     lifecycle::telemetry::app_started(window, start.elapsed(), cx);

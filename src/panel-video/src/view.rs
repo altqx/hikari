@@ -2030,6 +2030,14 @@ impl VideoPanelView {
         if playing && ready {
             self.adopt_presented_frame(cx);
         }
+        if let Some(reason) = self
+            .active_source(cx)
+            .and_then(|s| s.take_fallback_reason())
+        {
+            let title = self.t("video-play-video", cx);
+            let text = self.t1("video-plays-without-graphics-card", &reason, cx);
+            hikari_shell::log_line(cx, hikari_shell::LogSeverity::Info, title, text);
+        }
         if self.playing
             && let Some(frame) = self.active_source(cx).and_then(|s| s.failed_frame())
         {
