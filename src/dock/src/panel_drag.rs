@@ -1,15 +1,16 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Entity, Global, IntoElement,
-    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Render, SharedString,
-    Size, StatefulInteractiveElement, Styled as _, Task, Window, WindowBackgroundAppearance,
-    WindowId, canvas, div, point, prelude::FluentBuilder as _, px,
+    Along as _, AnyElement, AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Entity,
+    Global, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+    Render, SharedString, Size, StatefulInteractiveElement, Styled as _, Task, Window,
+    WindowBackgroundAppearance, WindowId, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::Placement;
 use gpui_component::dock::{AnyDrag, DropTarget, NodeId, PaneNode, PaneRef, PanelId};
 use raw_window_handle::RawWindowHandle;
 
+use crate::chrome::{DockPalette, drop_highlight};
 use crate::error::DockError;
 use crate::floating::{FloatingEntry, FloatingHost, places_windows, with_shadow, without_shadow};
 use crate::focus::workspace_for_window;
@@ -54,14 +55,14 @@ impl DragPress {
     const DISTANCE: f64 = 8.0;
 }
 
-pub type FrontWindowFinder = fn(x: i32, y: i32, except: Option<isize>) -> Option<isize>;
+pub type FrontWindowFinder = fn(x: i32, y: i32, except: Option<isize>) -> Option<Option<isize>>;
 
 struct FrontWindow(FrontWindowFinder);
 
 impl Global for FrontWindow {}
 
 /// Sets how to find the frontmost window of any program at a point in device pixels, leaving out
-/// one window, where gpui doesn't know the order of the windows.
+/// one window. It gives `None` where the system doesn't tell, and gpui's own order is used then.
 pub fn set_front_window_finder(finder: FrontWindowFinder, cx: &mut App) {
     cx.set_global(FrontWindow(finder));
 }
@@ -73,8 +74,10 @@ pub(crate) struct PanelDrag {
     floats: bool,
     window: Option<AnyWindowHandle>,
     grab: Point<Pixels>,
+    size: Size<Pixels>,
     at: ScreenPoint,
     over: Option<AnyWindowHandle>,
+    edge: Option<PanelDrop>,
     asked: Option<AskedMove>,
     passing_on: bool,
     released: bool,
@@ -87,7 +90,7 @@ impl PanelDrag {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct PanelDrop {
     pub(crate) window: AnyWindowHandle,
     pub(crate) node: NodeId,
@@ -110,6 +113,56 @@ impl PanelDrop {
 pub(crate) enum DropSpot {
     Tab(Option<usize>),
     Beside(Placement),
+    Edge(Placement, Pixels),
+}
+
+fn edge_drop(
+    area: &DockArea,
+    position: Point<Pixels>,
+    size: Size<Pixels>,
+) -> Option<(NodeId, DropSpot)> {
+    const STRIP: Pixels = px(24.0);
+    let bounds = middle_bounds(area);
+    let strip = STRIP.min(bounds.size.width.min(bounds.size.height) / 6.0);
+    let (placement, distance) = [
+        (Placement::Left, position.x - bounds.left()),
+        (Placement::Right, bounds.right() - position.x),
+        (Placement::Top, position.y - bounds.top()),
+        (Placement::Bottom, bounds.bottom() - position.y),
+    ]
+    .into_iter()
+    .min_by_key(|(_, distance)| *distance)?;
+    let root = area.layout(DockPlacement::Center)?.root();
+    let PaneRef::Split { axis, children, .. } = root.kind() else {
+        return None;
+    };
+    if distance < px(0.0) || distance >= strip {
+        return None;
+    }
+    let across = placement.axis();
+    let beside = if axis == across { children.len() } else { 1 };
+    let fair = bounds.size.along(across) / (beside + 1) as f32;
+    let length = size.along(across).min(fair);
+    Some((root.id(), DropSpot::Edge(placement, length)))
+}
+
+pub(crate) fn edge_highlight(
+    host: &Entity<FloatingHost>,
+    window: WindowId,
+    cx: &App,
+) -> Option<AnyElement> {
+    let edge = host.read(cx).drag.as_ref()?.edge?;
+    let DropSpot::Edge(placement, length) = edge.spot else {
+        return None;
+    };
+    let strip = drop_highlight(&DockPalette::from_app(cx));
+    let strip = match placement {
+        Placement::Left => strip.left_0().top_0().bottom_0().w(length),
+        Placement::Right => strip.right_0().top_0().bottom_0().w(length),
+        Placement::Top => strip.top_0().left_0().right_0().h(length),
+        Placement::Bottom => strip.bottom_0().left_0().right_0().h(length),
+    };
+    (edge.window.window_id() == window).then(|| strip.into_any_element())
 }
 
 #[derive(Clone, Copy, Default)]
@@ -302,8 +355,10 @@ fn start(source: AnyWindowHandle, dragged: Dragged, cx: &mut App) -> Option<()> 
             floats,
             window: (floats && whole).then_some(source),
             grab,
+            size: frame.size,
             at,
             over: None,
+            edge: None,
             asked: None,
             passing_on: false,
             released: false,
@@ -397,6 +452,9 @@ fn pointer_moved(
         return;
     };
     let target = target_at(host, event.position, window, cx);
+    let edge = target.and_then(|target| edge_at(host, target, event.position, window, cx));
+    show_edge(host, edge, window, cx);
+    let target = target.filter(|_| edge.is_none());
     let target_id = target.map(|w| w.window_id());
     if let Some(left) = before.filter(|w| Some(w.window_id()) != target_id) {
         leave(host, left, cx);
@@ -413,6 +471,58 @@ fn pointer_moved(
         pass_on(host, target, event, cx);
     }
     cx.stop_propagation();
+}
+
+fn edge_at(
+    host: &Entity<FloatingHost>,
+    target: AnyWindowHandle,
+    position: Point<Pixels>,
+    window: &Window,
+    cx: &mut App,
+) -> Option<PanelDrop> {
+    let (at, size) = host
+        .read(cx)
+        .drag
+        .as_ref()
+        .map(|drag| (drag.at, drag.size))?;
+    let ws = workspace_for_window(target.window_id(), cx)?;
+    if !ws.read(cx).shows_docked_panels(target.window_id()) {
+        return None;
+    }
+    let area = host.read(cx).area_in(target.window_id())?;
+    let position = if target == window.window_handle() {
+        position
+    } else {
+        target.update(cx, |_, window, _| at.inside(window)).ok()?
+    };
+    let (node, spot) = edge_drop(area.read(cx), position, size)?;
+    Some(PanelDrop {
+        window: target,
+        node,
+        spot,
+    })
+}
+
+fn show_edge(
+    host: &Entity<FloatingHost>,
+    edge: Option<PanelDrop>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let before = host.update(cx, |host, _| {
+        let drag = host.drag.as_mut()?;
+        std::mem::replace(&mut drag.edge, edge)
+    });
+    if before == edge {
+        return;
+    }
+    for shown in [before, edge].into_iter().flatten() {
+        if shown.window == window.window_handle() {
+            window.refresh();
+        } else {
+            let _ = shown.window.update(cx, |_, window, _| window.refresh());
+        }
+    }
 }
 
 fn holds_still(
@@ -493,6 +603,9 @@ fn pointer_released(
         return;
     };
     let target = target_at(host, event.position, window, cx);
+    let edge = target.and_then(|target| edge_at(host, target, event.position, window, cx));
+    show_edge(host, None, window, cx);
+    let target = target.filter(|_| edge.is_none());
     if let Some(left) = before {
         leave(host, left, cx);
     }
@@ -500,6 +613,7 @@ fn pointer_released(
         if let Some(drag) = &mut host.drag {
             drag.over = None;
             drag.released = true;
+            drag.drop = edge;
         }
     });
     if target.map(|w| w.window_id()) != Some(id) {
@@ -609,6 +723,33 @@ fn target_at(
         return inside.then_some(source);
     }
     let ours = host.read(cx).windows_from_front(cx);
+    frontmost_at(at, dragged, ours, window, cx)
+}
+
+/// The app's window in front at `position` of `window`, and that place in it.
+pub fn window_under(
+    position: Point<Pixels>,
+    window: &Window,
+    cx: &mut App,
+) -> Option<(AnyWindowHandle, Point<Pixels>)> {
+    let at = ScreenPoint::of(position, window);
+    let over = frontmost_at(at, None, cx.windows(), window, cx)?;
+    if over == window.window_handle() {
+        return Some((over, position));
+    }
+    let inside = |window: &mut Window| at.logical(window) - window.bounds().origin;
+    let position = over.update(cx, |_, window, _| inside(window)).ok()?;
+    Some((over, position))
+}
+
+fn frontmost_at(
+    at: ScreenPoint,
+    except: Option<AnyWindowHandle>,
+    ours: Vec<AnyWindowHandle>,
+    window: &Window,
+    cx: &mut App,
+) -> Option<AnyWindowHandle> {
+    let source = window.window_handle();
     if let Some(finder) = cx.try_global::<FrontWindow>().map(|finder| finder.0) {
         let mut native = |handle: &AnyWindowHandle| {
             if handle.window_id() == source.window_id() {
@@ -617,9 +758,12 @@ fn target_at(
                 handle.update(cx, |_, window, _| native_id(window)).ok()?
             }
         };
-        let except = dragged.as_ref().and_then(&mut native);
-        let front = finder(at.x as i32, at.y as i32, except)?;
-        return ours.into_iter().find(|own| native(own) == Some(front));
+        let left_out = except.as_ref().and_then(&mut native);
+        if let Some(front) = finder(at.x as i32, at.y as i32, left_out) {
+            return ours
+                .into_iter()
+                .find(|own| native(own) == front && front.is_some());
+        }
     }
     let front = cx
         .window_stack()
@@ -627,13 +771,13 @@ fn target_at(
         .unwrap_or_else(|| ours.clone());
     front
         .into_iter()
-        .filter(|w| Some(w.window_id()) != dragged.map(|w| w.window_id()))
+        .filter(|w| Some(w.window_id()) != except.map(|w| w.window_id()))
         .find(|w| {
             if w.window_id() == source.window_id() {
                 at.is_on(window)
             } else {
                 w.update(cx, |_, window, _| at.is_on(window))
-                    .unwrap_or(false)
+                    .unwrap_or_default()
             }
         })
         .filter(|w| ours.iter().any(|own| own.window_id() == w.window_id()))
@@ -643,6 +787,7 @@ fn native_id(window: &Window) -> Option<isize> {
     let handle = raw_window_handle::HasWindowHandle::window_handle(window).ok()?;
     match handle.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        RawWindowHandle::Xcb(handle) => Some(handle.window.get() as isize),
         _ => None,
     }
 }
@@ -828,7 +973,7 @@ fn dock(ws: &Entity<DockWorkspace>, drag: &PanelDrag, target: PanelDrop, cx: &mu
             .iter()
             .all(|(id, _)| area.read(cx).panel(*id).is_some()),
     };
-    if !still_there || region_of(area.read(cx), target.node).is_none() {
+    if !still_there || region_of(area.read(cx), target).is_none() {
         return;
     }
     let mut steps = Vec::new();
@@ -879,11 +1024,23 @@ fn dock(ws: &Entity<DockWorkspace>, drag: &PanelDrag, target: PanelDrop, cx: &mu
                         placement,
                         size: None,
                     },
+                    DropSpot::Edge(placement, length) => InsertTarget::Split {
+                        node: target.node,
+                        placement,
+                        size: Some(length),
+                    },
                 };
-                put(area, entry, target.node, insert, window, cx);
+                if let Some(region) = region_of(area, target) {
+                    put(area, entry, region, insert, window, cx);
+                }
+                if let DropSpot::Edge(placement, length) = target.spot {
+                    give_room_at_edge(area, placement, length, window, cx);
+                }
             }
             for (panel, next_to, beside) in steps {
-                let (Some(entry), Some(node)) = (entry_of(panel), group_of(area, next_to)) else {
+                let (Some(entry), Some((region, node))) =
+                    (entry_of(panel), group_of(area, next_to))
+                else {
                     continue;
                 };
                 let insert = match beside {
@@ -898,7 +1055,7 @@ fn dock(ws: &Entity<DockWorkspace>, drag: &PanelDrag, target: PanelDrop, cx: &mu
                         size,
                     },
                 };
-                put(area, entry, node, insert, window, cx);
+                put(area, entry, region, insert, window, cx);
             }
             for panel in &shown {
                 area.select_panel(*panel, window, cx);
@@ -921,14 +1078,51 @@ fn dock(ws: &Entity<DockWorkspace>, drag: &PanelDrag, target: PanelDrop, cx: &mu
     }
 }
 
-fn region_of(area: &DockArea, group: NodeId) -> Option<DockPlacement> {
+fn give_room_at_edge(
+    area: &mut DockArea,
+    placement: Placement,
+    length: Pixels,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let whole = middle_bounds(area).size.along(placement.axis());
+    let Some(root) = area.layout(DockPlacement::Center).map(|tree| tree.root()) else {
+        return;
+    };
+    let PaneRef::Split { sizes, .. } = root.kind() else {
+        return;
+    };
+    let own = match placement {
+        Placement::Left | Placement::Top => 0,
+        Placement::Right | Placement::Bottom => sizes.len() - 1,
+    };
+    let mut lengths: Vec<Pixels> = sizes.iter().map(|size| size.unwrap_or(whole)).collect();
+    lengths[own] = px(0.0);
+    let others: f32 = lengths.iter().map(|length| f32::from(*length)).sum();
+    let scale = f32::from(whole - length) / others.max(1.0);
+    for other in &mut lengths {
+        *other *= scale;
+    }
+    lengths[own] = length;
+    let split = root.id();
+    area.set_split_sizes(split, lengths, window, cx);
+}
+
+fn region_of(area: &DockArea, target: PanelDrop) -> Option<DockPlacement> {
     REGIONS.into_iter().find(|region| {
-        let node = area.layout(*region).and_then(|tree| tree.find_node(group));
-        node.is_some_and(|node| matches!(node.kind(), PaneRef::Tabs { .. }))
+        let node = area
+            .layout(*region)
+            .and_then(|tree| tree.find_node(target.node));
+        node.is_some_and(|node| {
+            matches!(target.spot, DropSpot::Edge(..)) || matches!(node.kind(), PaneRef::Tabs { .. })
+        })
     })
 }
 
 fn stays_put(area: &DockArea, target: PanelDrop, dragged: &[PanelId]) -> bool {
+    if matches!(target.spot, DropSpot::Edge(..)) {
+        return false;
+    }
     let group = REGIONS
         .into_iter()
         .filter_map(|region| area.layout(region))
@@ -958,26 +1152,22 @@ fn group_size(area: &DockArea, names: &[String], cx: &App) -> Option<usize> {
     found
 }
 
-fn group_of(area: &DockArea, panel: PanelId) -> Option<NodeId> {
+fn group_of(area: &DockArea, panel: PanelId) -> Option<(DockPlacement, NodeId)> {
     REGIONS
         .into_iter()
-        .filter_map(|region| area.layout(region))
-        .find_map(|tree| tree.find_panel_node(panel))
+        .find_map(|region| Some((region, area.layout(region)?.find_panel_node(panel)?)))
 }
 
 // MUST KILL: the kit only adds panels to a region's first group, so this moves them on from there.
 fn put(
     area: &mut DockArea,
     entry: &DockPanelEntry,
-    node: NodeId,
+    region: DockPlacement,
     insert: InsertTarget,
     window: &mut Window,
     cx: &mut Context<DockArea>,
 ) {
     let panel = entry.panel_id(cx);
-    let Some(region) = region_of(area, node) else {
-        return;
-    };
     let shown = area.layout(region).map(|tree| shown_panels(tree.root()));
     if area.panel(panel).is_none() {
         area.add_panel_view(entry.panel_view(), region, None, window, cx);
@@ -1058,7 +1248,7 @@ mod tests {
 
         let (main, editors_old_group) = ws.read_with(vcx, |ws, cx| {
             let editor = ws.catalog().get("Editor").unwrap().panel_id(cx);
-            let group = group_of(ws.dock_area().read(cx), editor).expect("docked");
+            let (_, group) = group_of(ws.dock_area().read(cx), editor).expect("docked");
             (ws.main_window(), group)
         });
         grab(vcx, 540.0);
@@ -1073,7 +1263,9 @@ mod tests {
         let own_group = ws.read_with(vcx, |ws, cx| {
             let editor = ws.catalog().get("Editor").unwrap().panel_id(cx);
             let area = ws.floating_host().read(cx).area_in(float.window_id());
-            group_of(area.unwrap().read(cx), editor).expect("floating")
+            group_of(area.unwrap().read(cx), editor)
+                .expect("floating")
+                .1
         });
         for (window, node) in [(main, editors_old_group), (float, own_group)] {
             grab(&mut float_cx, 40.0);
@@ -1137,5 +1329,14 @@ mod tests {
             shows(vcx, "video"),
             "a click with a shaky hand shows the tab"
         );
+        let bottom = point(px(700.0), place(vcx, "Editor").bottom() - px(10.0));
+        let whole_width = ws.read_with(vcx, |ws, cx| middle_bounds(ws.dock_area().read(cx)));
+        grab(vcx, 40.0);
+        release(vcx, bottom);
+        assert_eq!(groups(vcx), "video+Grid | Editor");
+        let editor = place(vcx, "Editor");
+        assert_eq!(editor.size.width, whole_width.size.width);
+        let half = whole_width.size.height / 2.0;
+        assert!((editor.size.height - half).abs() < px(2.0), "{editor:?}");
     }
 }
