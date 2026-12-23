@@ -38,7 +38,8 @@ use super::{
 };
 use crate::lifecycle::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
-    icon_text_button, open_dialog, palette, plain_button, primary_button, tr, tr_args, tr_count,
+    icon_text_button, open_dialog, palette, plain_button, primary_button, retitle_with_language,
+    tr, tr_args, tr_count,
 };
 
 const COMMON_LANGUAGES: [(&str, &str); 24] = [
@@ -150,25 +151,22 @@ pub(super) struct MuxWindow {
     stage: Stage,
     problem: Option<MuxError>,
     chooser_failure: Option<String>,
-    languages: Vec<SharedString>,
 }
 
 impl MuxWindow {
     pub(super) fn open(script: Script, presets: PresetList, video: Option<PathBuf>, cx: &mut App) {
-        let title = tr_args(
-            cx,
-            "matroska-mux-window-title-of",
-            &[("arg1", script.title.clone())],
-        );
+        let named = [("arg1", script.title.clone())];
+        let title = move |cx: &App| tr_args(cx, "matroska-mux-window-title-of", &named);
         let spec = DialogSpec {
             id: "muxToMkv",
-            title,
+            title: title(cx),
             width: 900.0,
             height: 600.0,
             resizable: true,
             activate: true,
         };
         open_dialog(spec, cx, move |window, cx: &mut Context<Self>| {
+            retitle_with_language(title, window, cx);
             let weak = cx.entity().downgrade();
             window.on_window_should_close(cx, move |_, cx| {
                 weak.update(cx, |this, cx| this.may_close(cx))
@@ -176,10 +174,6 @@ impl MuxWindow {
             });
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
-            let languages = COMMON_LANGUAGES
-                .iter()
-                .map(|(tag, name)| SharedString::from(format!("{tag} · {}", tr(cx, name))))
-                .collect();
             let mut this = Self {
                 focus,
                 script: Arc::new(script),
@@ -206,7 +200,6 @@ impl MuxWindow {
                 stage: Stage::Editing,
                 problem: None,
                 chooser_failure: None,
-                languages,
             };
             this.look_for_tools(video, window, cx);
             this
@@ -1133,7 +1126,10 @@ impl MuxWindow {
         let picker = EditableComboBox::new(
             ("mux-language", index),
             &fields.language,
-            self.languages.clone(),
+            COMMON_LANGUAGES
+                .iter()
+                .map(|(tag, name)| SharedString::from(format!("{tag} · {}", tr(cx, name))))
+                .collect::<Vec<_>>(),
         )
         .aria_label(tr(cx, "matroska-mux-field-language"))
         .disabled(!track.keep)
