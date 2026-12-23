@@ -44,6 +44,10 @@ fn combo_chevron(face: Bounds<Pixels>, dir: LayoutDirection) -> Bounds<Pixels> {
     )
 }
 
+fn plain_row_label(text: &SharedString) -> Div {
+    div().flex_1().text_align_by(text).child(text.clone())
+}
+
 fn padded_for<E: Styled>(element: E, dir: LayoutDirection, start: f32, end: f32) -> E {
     element.ps_for(dir, px(start)).pe_for(dir, px(end))
 }
@@ -586,7 +590,7 @@ impl ComboPresets {
         cx: &App,
     ) -> Stateful<Div> {
         let Some(&ComboTier { tier, hidden }) = self.tiers.get(index) else {
-            return row.child(name.clone());
+            return row.child(plain_row_label(name));
         };
         let dir = program_direction(cx);
         let heading = self.heading(index).map(|tier| {
@@ -611,7 +615,7 @@ impl ComboPresets {
             .min_w_0()
             .overflow_hidden()
             .text_ellipsis()
-            .text_align_for(dir)
+            .text_align_by(name)
             .when(hidden, |label| label.italic().text_color(rgba(c.muted)))
             .child(name.clone());
         let chip = self.show_tiers.then(|| {
@@ -830,7 +834,7 @@ impl RenderOnce for ComboBox {
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .text_align_for(dir)
+                .text_align_by(&current_text)
                 .child(current_text),
         )
         .child(
@@ -1410,7 +1414,7 @@ impl RenderOnce for ComboPopupList {
                 });
             row = match &self.presets {
                 Some(presets) => presets.row(row, &self.id, index, text, &c, cx),
-                None => row.child(text.clone()),
+                None => row.child(plain_row_label(text)),
             };
             if Some(index) == current && self.presets.is_none() {
                 row = row.font_weight(FontWeight::SEMIBOLD);

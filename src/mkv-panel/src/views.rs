@@ -2,11 +2,13 @@ use std::borrow::Cow;
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
-    MouseDownEvent, Render, Rgba, SharedString, Subscription, Window, div, prelude::*, px,
+    MouseDownEvent, Render, Rgba, ScrollHandle, SharedString, Subscription, Window, div,
+    prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::I18n;
 use hikari_matroska::mux::runner::MuxJobState;
+use hikari_shell::controls::{ScrollBar, scroll_area};
 use hikari_shell::{
     EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
@@ -81,6 +83,7 @@ pub struct MuxQueuePanelView {
     i18n: Option<Entity<I18nEntity>>,
     controller: MuxQueueController,
     focus_handle: FocusHandle,
+    scroll: ScrollHandle,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -102,6 +105,7 @@ impl MuxQueuePanelView {
             i18n,
             controller: MuxQueueController::new(),
             focus_handle: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             _i18n_sub,
         }
     }
@@ -243,8 +247,9 @@ impl Render for MuxQueuePanelView {
 
         let mut jobs_list = div()
             .id("mkv-queue-jobs-list")
-            .flex_1()
+            .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .gap(px(ThemeMetrics::SPACING[1]));
@@ -383,7 +388,12 @@ impl Render for MuxQueuePanelView {
             jobs_list = jobs_list.child(row);
         }
 
-        root.child(jobs_list).into_any_element()
+        root.child(scroll_area(
+            div().flex_1().min_h_0(),
+            jobs_list,
+            ScrollBar::vertical("mkv-queue-jobs-scroll-bar", &self.scroll),
+        ))
+        .into_any_element()
     }
 }
 
@@ -418,6 +428,7 @@ pub struct ChaptersPanelView {
     i18n: Option<Entity<I18nEntity>>,
     controller: ChaptersController,
     focus_handle: FocusHandle,
+    scroll: ScrollHandle,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -439,6 +450,7 @@ impl ChaptersPanelView {
             i18n,
             controller: ChaptersController::new(),
             focus_handle: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             _i18n_sub,
         }
     }
@@ -548,8 +560,9 @@ impl Render for ChaptersPanelView {
         let hidden_label = tr(&self.i18n, cx, "matroska-mux-chapter-hidden");
         let mut chapters_list = div()
             .id("mkv-chapters-list")
-            .flex_1()
+            .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .gap(px(ThemeMetrics::SPACING[0]));
@@ -591,7 +604,12 @@ impl Render for ChaptersPanelView {
             chapters_list = chapters_list.child(item);
         }
 
-        root.child(chapters_list).into_any_element()
+        root.child(scroll_area(
+            div().flex_1().min_h_0(),
+            chapters_list,
+            ScrollBar::vertical("mkv-chapters-scroll-bar", &self.scroll),
+        ))
+        .into_any_element()
     }
 }
 

@@ -26,8 +26,8 @@ use hikari_tools::{ShiftPreview, ShiftPreviewRow, ShiftTool};
 use serde_json::json;
 
 use crate::shift_parts::{
-    ShiftLines, ShiftPresetBar, beside_scrolled, count_text, measure_width, rule_line, shift_need,
-    shift_preview, text, text_with,
+    ShiftLines, ShiftPresetBar, count_text, measure_width, rule_line, shift_need, shift_preview,
+    text, text_with,
 };
 use crate::shift_times_panel::{SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, focus_grid};
 use crate::shift_times_state::{
@@ -720,10 +720,7 @@ impl TimingPostprocessorPanel {
                     .track_scroll(&self.form_scroll)
                     .child(content),
             )
-            .child(beside_scrolled(
-                ScrollBar::vertical("postprocessor-form-bar", &self.form_scroll),
-                dir,
-            ))
+            .child(ScrollBar::vertical("postprocessor-form-bar", &self.form_scroll).at_edge())
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

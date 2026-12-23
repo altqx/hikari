@@ -552,12 +552,7 @@ impl Render for ClashReview {
                             )
                             .when(overflows, |list| {
                                 list.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .right_0()
-                                        .child(ScrollBar::vertical("clashReviewBar", &self.scroll)),
+                                    ScrollBar::vertical("clashReviewBar", &self.scroll).at_edge(),
                                 )
                             }),
                     ),

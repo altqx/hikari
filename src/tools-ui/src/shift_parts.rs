@@ -1059,23 +1059,9 @@ pub fn shift_preview(
                         .track_scroll(scroll)
                         .children(rows),
                 )
-                .child(beside_scrolled(
-                    ScrollBar::vertical("shift-preview-bar", scroll),
-                    dir,
-                )),
+                .child(ScrollBar::vertical("shift-preview-bar", scroll).at_edge()),
         )
         .children(more)
-}
-
-/// `bar` over the far edge of the scrolled element it shares a relative parent with.
-pub fn beside_scrolled(bar: ScrollBar, dir: LayoutDirection) -> impl IntoElement {
-    let edge = div().absolute().top_0().bottom_0();
-    let edge = if dir.is_rtl() {
-        edge.left_0()
-    } else {
-        edge.right_0()
-    };
-    edge.child(bar)
 }
 
 /// Keeps `width` at the width of the element this is put in, and draws again when it changes.

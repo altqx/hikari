@@ -206,7 +206,7 @@ impl TitleRow<'_> {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_align_for(dir)
+                    .text_align_by(self.title)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(SharedString::from(self.title.to_owned())),
             )

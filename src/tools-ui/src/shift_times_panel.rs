@@ -27,8 +27,8 @@ use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::{ShiftPreview, ShiftTool};
 
 use crate::shift_parts::{
-    ShiftLines, ShiftPresetBar, beside_scrolled, count_text, measure_width, shift_need,
-    shift_preview, text, text_with,
+    ShiftLines, ShiftPresetBar, count_text, measure_width, shift_need, shift_preview, text,
+    text_with,
 };
 use crate::shift_times_state::{
     AudioMarks, ShiftTimesStateEntity, audio_mark, has_exact_timebase, preview_shift, run_shift,
@@ -665,10 +665,7 @@ impl ShiftTimesPanel {
                     })
                     .child(content),
             )
-            .child(beside_scrolled(
-                ScrollBar::vertical("shift-form-bar", &self.form_scroll),
-                dir,
-            ))
+            .child(ScrollBar::vertical("shift-form-bar", &self.form_scroll).at_edge())
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

@@ -3,11 +3,13 @@ use std::ops::Range;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _,
-    Subscription, Window, div, px, uniform_list,
+    Subscription, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, CheckBox, ControlColours, TextField, rgba};
+use hikari_shell::controls::{
+    Button, CheckBox, ControlColours, ScrollBar, TextField, rgba, scroll_area,
+};
 use hikari_shell::{
     AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, Modality, dialog_body,
     dialog_window_handle, show_dialog_window,
@@ -35,6 +37,7 @@ struct AddedWordsView {
     words: Vec<String>,
     checked: Vec<String>,
     filter: Entity<InputState>,
+    scroll: UniformListScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -60,6 +63,7 @@ impl AddedWordsView {
             spelling,
             checked: Vec::new(),
             filter,
+            scroll: UniformListScrollHandle::new(),
             _subs: subs,
         }
     }
@@ -118,7 +122,7 @@ impl AddedWordsView {
                 .into_any_element();
         }
         let this = cx.entity().downgrade();
-        uniform_list(
+        let list = uniform_list(
             "spell-added-words",
             shown.len(),
             cx.processor(move |view, range: Range<usize>, _, _| {
@@ -137,6 +141,15 @@ impl AddedWordsView {
             }),
         )
         .size_full()
+        .track_scroll(&self.scroll);
+        scroll_area(
+            div().size_full(),
+            list,
+            ScrollBar::vertical(
+                "spell-added-words-scroll-bar",
+                &self.scroll.0.borrow().base_handle,
+            ),
+        )
         .into_any_element()
     }
 }

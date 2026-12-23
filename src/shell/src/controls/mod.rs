@@ -13,6 +13,7 @@ mod quick_pick;
 mod range;
 mod style;
 mod surface;
+mod switch;
 mod tier_chip;
 mod tier_save;
 mod tier_transfer;
@@ -49,8 +50,8 @@ pub use quick_frame::QuickPlace;
 pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 pub(crate) use range::window_drag_listeners;
 pub use range::{
-    BusyIcon, ProgressBar, ScrollBar, ScrollBarStyle, Scrolled, Slider, ValueHandler,
-    accessible_slider, scroll_thumb, slider_value_at,
+    BusyIcon, EdgeScrollBar, ProgressBar, ScrollBar, ScrollBarStyle, Scrolled, Slider,
+    ValueHandler, accessible_slider, scroll_area, scroll_thumb, slider_value_at,
 };
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
