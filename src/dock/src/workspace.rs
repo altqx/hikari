@@ -2548,6 +2548,7 @@ mod tests {
                 let view = cx.new(|cx| StubPanel {
                     name: "plugin-webview",
                     focus: cx.focus_handle(),
+                    heard: Rc::default(),
                 });
                 DockPanelEntry::new(DockPanelMeta::new(name, "Notes"), view)
                     .panel_view()
