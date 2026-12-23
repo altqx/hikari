@@ -1,4 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use gpui::{
@@ -15,8 +14,8 @@ use hikari_shell::font_checks::{FontFamiliesAnswered, FontFamilyChecksHandle};
 use hikari_shell::font_scan::FontScanHandle;
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
-    PluginContent, ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsChanged,
-    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, plugin_content,
+    PluginContent, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
+    WorkspaceEntity, WorkspaceHandle, plugin_content,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -202,104 +201,10 @@ pub struct StyleEditorState {
     /// Those of `opened_mixed` that nobody has changed yet.
     pub mixed: u32,
     pub name_focused: bool,
-    pub font_filter: String,
-    pub available_fonts: Vec<String>,
-    pub font_catalogs: BTreeMap<String, Vec<String>>,
-    pub font_catalog_index: usize,
-    pub font_sample_filter_on: bool,
-    pub font_sample_filter_text: String,
-    pub font_sample_supported: BTreeSet<String>,
-    pub font_dropdown_open: bool,
-    pub font_scroll_offset: usize,
-    pub font_face_lookups: usize,
-    pub live_sample_family: String,
     pub colour_popover: StyleColourPopover,
 }
 
 impl StyleEditorState {
-    pub fn font_catalog_choices(&self) -> Vec<String> {
-        crate::with_bundled_i18n(|rt| self.font_catalog_choices_with(rt))
-    }
-
-    pub fn font_catalog_choices_with(&self, i18n: &I18n) -> Vec<String> {
-        let mut out = vec![
-            i18n.get("fonts-all-fonts").into_owned(),
-            i18n.get("fonts-without-catalogue").into_owned(),
-        ];
-        out.extend(self.font_catalogs.keys().cloned());
-        out
-    }
-
-    pub fn current_font_catalog_label(&self) -> String {
-        crate::with_bundled_i18n(|rt| self.current_font_catalog_label_with(rt))
-    }
-
-    pub fn current_font_catalog_label_with(&self, i18n: &I18n) -> String {
-        let choices = self.font_catalog_choices_with(i18n);
-        choices
-            .get(self.font_catalog_index)
-            .cloned()
-            .unwrap_or_else(|| i18n.get("fonts-all-fonts").into_owned())
-    }
-
-    pub fn catalog_filtered_fonts(&self) -> Vec<String> {
-        let mut list: Vec<String> = match self.font_catalog_index {
-            0 => self.available_fonts.clone(),
-            1 => {
-                let assigned: BTreeSet<&str> = self
-                    .font_catalogs
-                    .values()
-                    .flat_map(|v| v.iter().map(String::as_str))
-                    .collect();
-                self.available_fonts
-                    .iter()
-                    .filter(|f| !assigned.contains(f.as_str()))
-                    .cloned()
-                    .collect()
-            }
-            idx => {
-                let Some(name) = self.font_catalogs.keys().nth(idx - 2) else {
-                    return self.available_fonts.clone();
-                };
-                let members: BTreeSet<&str> = self.font_catalogs[name]
-                    .iter()
-                    .map(String::as_str)
-                    .collect();
-                self.available_fonts
-                    .iter()
-                    .filter(|f| members.contains(f.as_str()))
-                    .cloned()
-                    .collect()
-            }
-        };
-        if self.font_sample_filter_on && !self.font_sample_supported.is_empty() {
-            list.retain(|f| self.font_sample_supported.contains(f));
-        }
-        list
-    }
-
-    pub fn filtered_fonts(&self) -> Vec<String> {
-        let base = self.catalog_filtered_fonts();
-        let query = self.font_filter.trim().to_ascii_lowercase();
-        if query.is_empty() {
-            return base;
-        }
-        base.into_iter()
-            .filter(|f| f.to_ascii_lowercase().contains(&query))
-            .collect()
-    }
-
-    pub fn visible_font_rows(&self) -> Vec<String> {
-        if !self.font_dropdown_open {
-            return Vec::new();
-        }
-        const MAX_VISIBLE_ROWS: usize = 20;
-        let all = self.filtered_fonts();
-        let start = self.font_scroll_offset.min(all.len());
-        let end = (start + MAX_VISIBLE_ROWS).min(all.len());
-        all[start..end].to_vec()
-    }
-
     pub fn border_style_index(&self) -> usize {
         BORDER_STYLES
             .iter()
@@ -416,47 +321,20 @@ impl StyleManagerView {
         if !last_catalog.is_empty() && !catalogs.choose(last_catalog.as_bytes()) {
             let _ = catalogs.choose(b"Default");
         }
-        let (preview_text, font_sample_filter_text, font_sample_filter_on) = {
-            let store = settings.read(cx);
-            (
-                store.text(ids::STYLES_PREVIEW_TEXT, WindowId(0)),
-                store.text(ids::STYLES_EDIT_FILTER_TEXT, WindowId(0)),
-                store.boolean(ids::STYLES_EDIT_FILTER_TEXT_ON, WindowId(0)),
-            )
-        };
+        let preview_text = settings
+            .read(cx)
+            .text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
         let _i18n_sub = cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
             this.follow_plugin_catalogs(cx);
         });
         let _plugins_sub = cx.observe_global::<PluginContent>(Self::follow_plugin_catalogs);
         let _settings_sub = cx.subscribe(&settings, |this, entity, event: &SettingsChanged, cx| {
-            let mut changed = false;
             if event.full_reload || event.changed_ids.contains(&ids::STYLES_PREVIEW_TEXT) {
                 let next = entity.read(cx).text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
                 if this.preview_text != next {
                     this.preview_text = next;
-                    changed = true;
+                    cx.notify();
                 }
-            }
-            if event.full_reload || event.changed_ids.contains(&ids::STYLES_EDIT_FILTER_TEXT) {
-                let next = entity
-                    .read(cx)
-                    .text(ids::STYLES_EDIT_FILTER_TEXT, WindowId(0));
-                if this.editor.font_sample_filter_text != next {
-                    this.editor.font_sample_filter_text = next;
-                    changed = true;
-                }
-            }
-            if event.full_reload || event.changed_ids.contains(&ids::STYLES_EDIT_FILTER_TEXT_ON) {
-                let next = entity
-                    .read(cx)
-                    .boolean(ids::STYLES_EDIT_FILTER_TEXT_ON, WindowId(0));
-                if this.editor.font_sample_filter_on != next {
-                    this.editor.font_sample_filter_on = next;
-                    changed = true;
-                }
-            }
-            if changed {
-                cx.notify();
             }
         });
         let projects = cx.try_global::<ProjectsHandle>().map(|p| p.0.clone());
@@ -464,12 +342,7 @@ impl StyleManagerView {
             .try_global::<FontFamilyChecksHandle>()
             .map(|c| c.0.clone());
         let font_scan = cx.try_global::<FontScanHandle>().map(|s| s.0.clone());
-        let editor = StyleEditorState {
-            font_sample_filter_on,
-            font_sample_filter_text,
-            ..StyleEditorState::default()
-        };
-        let mut view = Self {
+        Self {
             focus_handle: cx.focus_handle(),
             workspace,
             document: None,
@@ -478,7 +351,7 @@ impl StyleManagerView {
             catalogs,
             doc_selected: Vec::new(),
             store_selected: Vec::new(),
-            editor,
+            editor: StyleEditorState::default(),
             preview_text,
             visible: false,
             ui: Default::default(),
@@ -494,9 +367,7 @@ impl StyleManagerView {
                     this.show_project_catalogues(cx);
                 })
             }),
-        };
-        view.refresh_fonts(cx);
-        view
+        }
     }
 
     pub fn is_visible(&self) -> bool {
@@ -718,32 +589,6 @@ impl StyleManagerView {
 
     pub fn editor_mut(&mut self) -> &mut StyleEditorState {
         &mut self.editor
-    }
-
-    pub fn refresh_fonts(&mut self, cx: &App) {
-        let mut names = Vec::new();
-        if let Some(services) = cx.try_global::<ServiceRegistryGlobal>() {
-            let resolver = services.font_resolver();
-            for face in resolver.list_faces() {
-                if !names.contains(&face.family) {
-                    names.push(face.family);
-                }
-            }
-        }
-        names.sort_by_key(|f| f.to_ascii_lowercase());
-        self.editor.available_fonts = names;
-    }
-
-    pub fn set_font_families(&mut self, mut families: Vec<String>, cx: &mut Context<Self>) {
-        families.sort_by_key(|f| f.to_ascii_lowercase());
-        families.dedup();
-        self.editor.available_fonts = families;
-        cx.notify();
-    }
-
-    pub fn set_font_filter(&mut self, filter: impl Into<String>, cx: &mut Context<Self>) {
-        self.editor.font_filter = filter.into();
-        cx.notify();
     }
 
     pub fn open_colour_popover(&mut self, slot: StyleColourSlot, cx: &mut Context<Self>) {
@@ -1078,115 +923,6 @@ impl Panel for StyleManagerView {
 }
 
 impl StyleManagerView {
-    pub fn set_font_catalogs(
-        &mut self,
-        catalogs: BTreeMap<String, Vec<String>>,
-        cx: &mut Context<Self>,
-    ) {
-        self.editor.font_catalogs = catalogs;
-        let max_idx = self.editor.font_catalog_choices().len().saturating_sub(1);
-        if self.editor.font_catalog_index > max_idx {
-            self.editor.font_catalog_index = 0;
-        }
-        cx.notify();
-    }
-
-    pub fn choose_font_catalog(&mut self, index: usize, cx: &mut Context<Self>) {
-        let len = self.editor.font_catalog_choices().len();
-        self.editor.font_catalog_index = if index < len { index } else { 0 };
-        cx.notify();
-    }
-
-    pub fn delete_font_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        let was_selected = self
-            .editor
-            .font_catalog_choices()
-            .get(self.editor.font_catalog_index)
-            .is_some_and(|c| c == name);
-        if self.editor.font_catalogs.remove(name).is_none() {
-            return false;
-        }
-        if was_selected
-            || self.editor.font_catalog_index >= self.editor.font_catalog_choices().len()
-        {
-            self.editor.font_catalog_index = 0;
-        }
-        cx.notify();
-        true
-    }
-
-    pub fn font_sample_filter_text(&self) -> &str {
-        &self.editor.font_sample_filter_text
-    }
-
-    pub fn font_sample_filter_on(&self) -> bool {
-        self.editor.font_sample_filter_on
-    }
-
-    pub fn set_font_sample_filter_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        let next = text.into();
-        self.editor.font_sample_filter_text = next.clone();
-        if self
-            .settings
-            .read(cx)
-            .text(ids::STYLES_EDIT_FILTER_TEXT, WindowId(0))
-            != next
-        {
-            let _ = self
-                .settings
-                .update(cx, |s, cx| s.set(ids::STYLES_EDIT_FILTER_TEXT, next, cx));
-        }
-        cx.notify();
-    }
-
-    pub fn set_font_sample_filter(
-        &mut self,
-        enabled: bool,
-        supported: BTreeSet<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.editor.font_sample_filter_on = enabled;
-        self.editor.font_sample_supported = supported;
-        if self
-            .settings
-            .read(cx)
-            .boolean(ids::STYLES_EDIT_FILTER_TEXT_ON, WindowId(0))
-            != enabled
-        {
-            let _ = self.settings.update(cx, |s, cx| {
-                s.set(ids::STYLES_EDIT_FILTER_TEXT_ON, enabled, cx)
-            });
-        }
-        cx.notify();
-    }
-
-    pub fn set_available_fonts(&mut self, families: Vec<String>, cx: &mut Context<Self>) {
-        self.editor.available_fonts = families;
-        cx.notify();
-    }
-
-    pub fn open_font_dropdown(&mut self, cx: &mut Context<Self>) {
-        self.editor.font_dropdown_open = true;
-        self.editor.font_scroll_offset = 0;
-        let visible = self.editor.visible_font_rows();
-        self.editor.font_face_lookups += visible.len();
-        if let Some(first) = visible.first() {
-            self.editor.live_sample_family = first.clone();
-        }
-        cx.notify();
-    }
-
-    pub fn position_font_dropdown_at_end(&mut self, cx: &mut Context<Self>) {
-        let total = self.editor.filtered_fonts().len();
-        self.editor.font_scroll_offset = total.saturating_sub(20);
-        cx.notify();
-    }
-
-    pub fn position_font_dropdown_at_beginning(&mut self, cx: &mut Context<Self>) {
-        self.editor.font_scroll_offset = 0;
-        cx.notify();
-    }
-
     pub fn editor_layout_report(
         &self,
         available_width: f32,
