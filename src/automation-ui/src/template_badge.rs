@@ -111,7 +111,11 @@ impl Render for TemplateCoverView {
 
 fn badge_text(editor: &Entity<TemplateEditor>, cx: &App) -> Option<String> {
     let editor = editor.read(cx);
-    editor.controller().video_badge_text(editor.session(cx)?)
+    let controller = editor.controller();
+    if editor.makes_lines_live() && !controller.preview_kept() {
+        return None;
+    }
+    controller.video_badge_text(editor.source_number(cx), editor.session(cx)?)
 }
 
 fn video_template_badge(
@@ -120,13 +124,7 @@ fn video_template_badge(
     cx: &App,
 ) -> Option<AnyElement> {
     let text = badge_text(editor, cx)?;
-    let editor = editor.read(cx);
-    let kept = editor.controller().preview_kept();
-    if editor.makes_lines_live() && !kept {
-        return None;
-    }
-    let number = editor.source_number(cx);
-    let text = (editor.controller()).video_badge_text(number, editor.session(cx)?)?;
+    let kept = editor.read(cx).controller().preview_kept();
     let c = ControlColours::active(cx);
     let (icon, ink) = if kept {
         ("problem", c.warning)
