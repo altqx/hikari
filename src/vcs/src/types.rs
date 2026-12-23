@@ -44,7 +44,7 @@ impl Default for GitLimits {
             write_timeout_ms: 600_000,
             network_stall_ms: 60_000,
             file_bytes: 16 << 20,
-            list_bytes: 1 << 20,
+            list_bytes: 32 << 20,
             error_bytes: 64 << 10,
         }
     }
@@ -56,6 +56,25 @@ pub struct VcsRef {
     pub name: String,
     pub commit: String,
     pub current: bool,
+}
+
+/// A branch or tag to start from or merge. Each kind can hold the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefName<'a> {
+    Branch(&'a str),
+    RemoteBranch(&'a str),
+    Tag(&'a str),
+}
+
+impl<'a> RefName<'a> {
+    pub(crate) fn short_and_full(self) -> (&'a str, String) {
+        let (short, folder) = match self {
+            Self::Branch(name) => (name, "heads"),
+            Self::RemoteBranch(name) => (name, "remotes"),
+            Self::Tag(name) => (name, "tags"),
+        };
+        (short, format!("refs/{folder}/{short}"))
+    }
 }
 
 /// One commit summary reported by `VcsPort::refs` and `GitEngine::log`.
@@ -123,6 +142,8 @@ pub struct FileStatus {
     pub path: String,
     pub orig_path: Option<String>,
     pub score: Option<u32>,
+    /// Whether the index has another repository here, by its commit.
+    pub is_submodule: bool,
 }
 
 /// Full working-tree status of a repository.
