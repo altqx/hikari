@@ -19,6 +19,8 @@ pub struct VideoToolChrome {
     pub typesetting: FullscreenTypesettingChrome,
 }
 
+pub type FocusLookup = Rc<dyn Fn(&App) -> Option<FocusHandle>>;
+
 /// The panes full-screen typesetting lays around the frame: top bar, named tool rail, tool
 /// inspector, active-line box, and status row.
 #[derive(Clone)]
@@ -28,7 +30,7 @@ pub struct FullscreenTypesettingChrome {
     pub rail_focus: FocusHandle,
     pub inspector: AnyView,
     pub line_box: AnyView,
-    pub line_text_focus: Rc<dyn Fn(&App) -> Option<FocusHandle>>,
+    pub line_text_focus: FocusLookup,
     pub status: AnyView,
 }
 

@@ -633,7 +633,7 @@ impl NamedRail {
         let at = at.unwrap_or(0);
         let next = if down { at + 1 } else { at.saturating_sub(1) };
         self.current = tools[next.min(tools.len() - 1)];
-        let rules = |group: &&[Family]| !group.contains(&self.current);
+        let rules = |group: &&&[Family]| !group.contains(&self.current);
         let rules_above = RAIL_GROUPS.iter().take_while(rules).count();
         self.scroll
             .scroll_to_item(next.min(tools.len() - 1) + rules_above);
