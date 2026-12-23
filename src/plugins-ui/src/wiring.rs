@@ -27,7 +27,7 @@ use crate::events::PluginEvents;
 use crate::files::serve_files;
 use crate::installing::{
     install_dev_folder, install_package_file, pick_dev_folder, pick_plugin_package,
-    plugin_installer,
+    pick_theme_copy_folder, plugin_installer,
 };
 use crate::manager::PluginManagerController;
 use crate::panel::PANEL_PLUGINS;
@@ -43,10 +43,13 @@ use crate::runtime::{
 use crate::settings_page::set_plugin_setting;
 use crate::status_items::{self, StatusItemOutcome};
 use crate::surface::values::text;
+use crate::theme_copy::save_theme_copy;
+use crate::themes::sync_plugin_themes;
 
 pub const COMMAND_PLUGINS: &str = "GLOBAL_PLUGINS";
 pub const COMMAND_INSTALL_FILE: &str = "PLUGINS_INSTALL_FILE";
 pub const COMMAND_INSTALL_DEV: &str = "PLUGINS_INSTALL_DEV";
+pub const COMMAND_SAVE_THEME_COPY: &str = "PLUGINS_SAVE_THEME_COPY";
 pub(crate) const PLUGIN_API_VERSION: i64 = 1;
 
 /// Shows a dock panel by id; supplied by the app, which owns the dock.
@@ -291,6 +294,7 @@ pub fn plugins_changed(cx: &mut App) {
     };
     sync_processes(&rt.with_state(PluginRuntimeState::wanted_processes), cx);
     rt.sync_own_icons_to_bridge(cx);
+    sync_plugin_themes(&rt, cx);
     refresh_plugin_commands(cx);
     watch_dev_plugins(cx);
     cx.update_global::<PluginRuntimeGlobal, _>(|_, _| {});
@@ -308,7 +312,7 @@ pub(crate) fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
     i18n.0.read(cx).runtime().format(id, &fluent)
 }
 
-fn toast(level: ToastLevel, text: String, cx: &mut App) {
+pub(crate) fn toast(level: ToastLevel, text: String, cx: &mut App) {
     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
         toasts.update(cx, |host, cx| {
             host.push(level, text, Some(Duration::from_secs(8)), cx);
@@ -816,7 +820,19 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
                 pick_plugin_package(None, cx)?;
                 Ok(Value::Null)
             });
-            for command in [COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE] {
+            registry.register_handler(COMMAND_SAVE_THEME_COPY, |args, _, cx| {
+                if let Some(parent) = args.get("folder").and_then(Value::as_str) {
+                    save_theme_copy(PathBuf::from(parent), cx);
+                    return Ok(Value::Null);
+                }
+                pick_theme_copy_folder(cx)?;
+                Ok(Value::Null)
+            });
+            for command in [
+                COMMAND_INSTALL_DEV,
+                COMMAND_INSTALL_FILE,
+                COMMAND_SAVE_THEME_COPY,
+            ] {
                 registry.set_availability(command, |cx| {
                     if plugin_installer(cx).is_some() {
                         CommandAvailability::Enabled

@@ -30,6 +30,8 @@ mod stand_in;
 pub mod status_items;
 mod suggestions;
 mod surface;
+mod theme_copy;
+mod themes;
 pub mod widget_panel;
 pub mod wiring;
 

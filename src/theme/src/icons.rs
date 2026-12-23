@@ -388,9 +388,15 @@ impl IconBridge {
         }
     }
 
-    /// Makes exactly `themes` choosable.
-    pub fn set_plugin_themes(&self, themes: Vec<PluginIconTheme>) {
+    /// Makes `themes` choosable and every other one go, except those whose id `stays`.
+    pub fn set_plugin_themes(
+        &self,
+        mut themes: Vec<PluginIconTheme>,
+        stays: impl Fn(&str) -> bool,
+    ) {
         let mut state = self.plugins.write().unwrap_or_else(|e| e.into_inner());
+        let staying = state.themes.iter().filter(|theme| stays(&theme.id));
+        themes.extend(staying.cloned());
         if state.themes == themes {
             return;
         }

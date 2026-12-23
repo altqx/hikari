@@ -29,7 +29,8 @@ use crate::market::{MarketStatus, MarketplaceHandle, setting};
 use crate::market_view::{MarketView, t, text_padding};
 use crate::runtime::PluginRuntimeGlobal;
 use crate::wiring::{
-    COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE, PluginsPanelRequest, set_plugin_enabled,
+    COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE, COMMAND_SAVE_THEME_COPY, PluginsPanelRequest,
+    set_plugin_enabled,
 };
 
 mod details;
@@ -389,6 +390,15 @@ impl Render for PluginsPanelView {
                 )
                 .disabled(!can_install)
                 .on_click(|_, window, cx| run_command(COMMAND_INSTALL_DEV, window, cx)),
+            )
+            .child(
+                ToolButton::new(
+                    "pluginSaveThemeCopy",
+                    "theme",
+                    tr(&self.i18n, cx, "plugins-save-a-copy-as-a"),
+                )
+                .disabled(!can_install)
+                .on_click(|_, window, cx| run_command(COMMAND_SAVE_THEME_COPY, window, cx)),
             )
             .children(market.map(|market| {
                 let loading = *market.read(cx).status() == MarketStatus::Loading;
