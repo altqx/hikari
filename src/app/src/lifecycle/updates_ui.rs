@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,8 +21,11 @@ use hikari_shell::{
 };
 use hikari_updates::{
     BoxedStorage, CheckEvent, DownloadOutcome, ExitAction, InstallerState, OfferInfo, OfferKind,
-    ShownRelease, UpdateChecker, UpdateEnvironment, UpdateFeed, WhatsNew, WhatsNewState,
+    PackageKind, ShownRelease, UpdateChecker, UpdateEnvironment, UpdateFeed, UpdateProblem,
+    WhatsNew, WhatsNewState,
 };
+#[cfg(windows)]
+use hikari_updates::{ShellRun, WindowsHost};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
@@ -29,7 +33,7 @@ use super::dialog_window::{
     open_dialog, palette, plain_button, primary_button, tr, tr_args,
 };
 use super::release_notes::{OpenLink, release_notes};
-use crate::update_transport::{HttpsUpdateTransport, ProgressSink};
+use crate::update_transport::{HttpsUpdateTransport, ProgressSink, origin_of};
 
 const MIRRORED: [&str; 5] = [
     "updater.autoCheck",
@@ -53,10 +57,14 @@ enum Request {
     ShowInFolder,
     OpenReleasePage(String),
     InstallAtExit(mpsc::Sender<ExitAction>),
+    InstallBusy(UnboundedSender<ExitAction>),
 }
 
 enum Event {
-    Notice { message: String, at_start: bool },
+    Notice {
+        problem: UpdateProblem,
+        at_start: bool,
+    },
     Checking(bool),
     Finished(CheckEvent),
     Installer(InstallerSnapshot),
@@ -163,6 +171,11 @@ fn environment(events: &UnboundedSender<Event>) -> UpdateEnvironment {
                 .to_owned();
         }
     }
+    #[cfg(windows)]
+    {
+        env.os_version = hikari_os_hooks::windows_version().unwrap_or_default();
+        env.windows_host = Some(Arc::new(NativeWindowsHost));
+    }
     let open = events.clone();
     env.open_url = Some(Arc::new(move |url: &str| {
         open.unbounded_send(Event::OpenUrl(url.to_owned())).is_ok()
@@ -172,6 +185,35 @@ fn environment(events: &UnboundedSender<Event>) -> UpdateEnvironment {
         let _ = reveal.unbounded_send(Event::Reveal(path.to_path_buf()));
     }));
     env
+}
+
+#[cfg(windows)]
+struct NativeWindowsHost;
+
+#[cfg(windows)]
+impl WindowsHost for NativeWindowsHost {
+    fn is_elevated(&self) -> bool {
+        hikari_os_hooks::single_instance_host::current_process_is_elevated().unwrap_or(false)
+    }
+
+    fn is_protected_from_user(&self, install_dir: &Path) -> bool {
+        hikari_os_hooks::is_protected_from_user(install_dir)
+    }
+
+    fn run_and_wait(
+        &self,
+        program: &str,
+        parameters: &str,
+        elevate: bool,
+        started: &mut dyn FnMut(),
+    ) -> ShellRun {
+        match hikari_os_hooks::run_hidden_and_wait(Path::new(program), parameters, elevate, started)
+        {
+            hikari_os_hooks::ShellRunOutcome::Declined => ShellRun::Declined,
+            hikari_os_hooks::ShellRunOutcome::NotStarted => ShellRun::NotStarted,
+            hikari_os_hooks::ShellRunOutcome::Exited(code) => ShellRun::Exited(code),
+        }
+    }
 }
 
 fn test_feed() -> Option<UpdateFeed> {
@@ -193,6 +235,7 @@ struct Worker {
     checker: UpdateChecker,
     whats_new: WhatsNew,
     events: UnboundedSender<Event>,
+    downloading: Arc<AtomicBool>,
 }
 
 impl Worker {
@@ -235,10 +278,9 @@ impl Worker {
                     if expect_health {
                         self.checker.installer_mut().expect_health_report();
                     }
-                    let message = self.checker.installer_mut().start();
-                    if !message.is_empty() {
+                    if let Some(problem) = self.checker.installer_mut().start() {
                         self.send(Event::Notice {
-                            message,
+                            problem,
                             at_start: true,
                         });
                     }
@@ -276,11 +318,14 @@ impl Worker {
                 }
                 Request::DownloadOffer => {
                     self.send(Event::Progress(0.0));
-                    match self.checker.download_offer() {
-                        DownloadOutcome::Failed { message, report } => {
+                    self.downloading.store(true, Ordering::Relaxed);
+                    let outcome = self.checker.download_offer();
+                    self.downloading.store(false, Ordering::Relaxed);
+                    match outcome {
+                        DownloadOutcome::Failed { problem, report } => {
                             if report {
                                 self.send(Event::Notice {
-                                    message,
+                                    problem,
                                     at_start: false,
                                 });
                             }
@@ -311,6 +356,10 @@ impl Worker {
                     let action = self.checker.installer_mut().install_at_exit(None);
                     let _ = reply.send(action);
                 }
+                Request::InstallBusy(reply) => {
+                    let action = self.checker.installer_mut().install_at_exit(None);
+                    let _ = reply.unbounded_send(action);
+                }
             }
         }
     }
@@ -327,6 +376,10 @@ pub(crate) struct UpdatesUi {
     pub whats_new: WhatsNewSnapshot,
     pub offer: Option<OfferInfo>,
     pub bar_dismissed: bool,
+    page_base: String,
+    package: PackageKind,
+    pkexec: bool,
+    exit_action: Option<ExitAction>,
     values: Arc<Mutex<HashMap<&'static str, SettingValue>>>,
     _settings_sub: Option<Subscription>,
 }
@@ -363,16 +416,24 @@ impl UpdatesUi {
         );
         let aur_command =
             hikari_updates::aur_update_command(&env.aur_helper, env.package.aur_channel);
+        let package = env.package.kind;
+        let pkexec = !env.pkexec.is_empty();
         let worker_values = Arc::clone(&values);
         let worker_events = events_tx.clone();
         let worker_version = version.clone();
-        let test_files = test_feed().map(|_| "file://".to_owned());
+        let test_origin = test_feed().map(|feed| {
+            origin_of(&feed.releases_url)
+                .unwrap_or("file://")
+                .to_owned()
+        });
         let _ = std::thread::Builder::new()
             .name("hikari-updates".to_owned())
             .spawn(move || {
                 let progress_events = worker_events.clone();
+                let downloading = Arc::new(AtomicBool::new(false));
+                let downloading_now = Arc::clone(&downloading);
                 let progress: ProgressSink = Arc::new(move |done, total| {
-                    if total > 0 {
+                    if total > 0 && downloading_now.load(Ordering::Relaxed) {
                         let _ = progress_events
                             .unbounded_send(Event::Progress(done as f64 / total as f64));
                     }
@@ -380,7 +441,7 @@ impl UpdatesUi {
                 let transport = Arc::new(HttpsUpdateTransport::new(
                     &worker_version,
                     Some(progress),
-                    test_files,
+                    test_origin,
                 ));
                 let storage = BoxedStorage::new(MirrorStorage {
                     values: worker_values,
@@ -403,6 +464,7 @@ impl UpdatesUi {
                     checker,
                     whats_new,
                     events: worker_events,
+                    downloading,
                 }
                 .run(requests_rx);
             });
@@ -445,6 +507,10 @@ impl UpdatesUi {
                 whats_new: WhatsNewSnapshot::default(),
                 offer: None,
                 bar_dismissed: false,
+                package,
+                pkexec,
+                exit_action: None,
+                page_base: test_feed().unwrap_or_else(UpdateFeed::github).page_base,
                 values,
                 _settings_sub: settings_sub,
             }
@@ -524,6 +590,9 @@ impl UpdatesUi {
 
     /// Hands the verified update to the installer at quit; blocks for the hand-off like Qt's `installAtExit`.
     pub(crate) fn install_at_exit(&self) -> ExitAction {
+        if let Some(done) = &self.exit_action {
+            return done.clone();
+        }
         let (tx, rx) = mpsc::channel();
         if self.requests.send(Request::InstallAtExit(tx)).is_err() {
             return ExitAction::default();
@@ -532,8 +601,18 @@ impl UpdatesUi {
             .unwrap_or_default()
     }
 
+    fn installs_with_busy_window(&self) -> bool {
+        self.exit_action.is_none()
+            && self.installer.state == InstallerState::Ready
+            && match self.package {
+                PackageKind::Deb | PackageKind::Rpm => self.pkexec,
+                PackageKind::NsisUser | PackageKind::NsisMachine => true,
+                _ => false,
+            }
+    }
+
     pub(crate) fn open_release_page_of(&self, version: &str) {
-        let url = format!("{}v{version}", UpdateFeed::github().page_base);
+        let url = format!("{}v{version}", self.page_base);
         self.request(Request::OpenReleasePage(url));
     }
 
@@ -543,7 +622,6 @@ impl UpdatesUi {
 }
 
 impl UpdatesUi {
-    /// Qt's `UpdateReadyBar` content as JSON for the inline bar strip, or `null` while it is hidden.
     pub(crate) fn ready_bar(&self, cx: &App) -> Value {
         let manual = self.installer.state == InstallerState::Manual;
         if self.bar_dismissed || !(manual || self.installer.state == InstallerState::Ready) {
@@ -562,15 +640,19 @@ impl UpdatesUi {
                 &[("arg1", self.installer.ready_version.clone())],
             )
         };
-        let actions: &[(&str, &str)] = if manual {
+        let actions: &[(&str, &str, &str, &str)] = if manual {
             &[
                 (
                     "app.update_bar.show_in_folder",
                     "main-window-show-in-folder",
+                    "show-in-folder",
+                    "normal",
                 ),
                 (
                     "app.update_bar.copy_command",
                     "main-window-copy-install-command",
+                    "edit-copy",
+                    "normal",
                 ),
             ]
         } else {
@@ -578,19 +660,37 @@ impl UpdatesUi {
                 (
                     "app.update_bar.whats_new",
                     "main-window-what-s-new-9a41af47",
+                    "whats-new",
+                    "flat",
                 ),
-                ("app.update_bar.restart_now", "main-window-restart-now"),
-                ("app.update_bar.dismiss", "main-window-later"),
+                (
+                    "app.update_bar.restart_now",
+                    "main-window-restart-now",
+                    "restart",
+                    "primary",
+                ),
+                ("app.update_bar.dismiss", "main-window-later", "", "normal"),
             ]
         };
         json!({
             "severity": "info",
+            "icon_role": "check-updates",
             "text": text.to_string(),
             "closable": manual,
             "close_command": "app.update_bar.dismiss",
             "actions": actions
                 .iter()
-                .map(|(command, label)| json!({ "command": command, "label": tr(cx, label).to_string() }))
+                .map(|(command, label, icon, kind)| {
+                    let mut action = json!({
+                        "command": command,
+                        "label": tr(cx, label).to_string(),
+                        "kind": kind,
+                    });
+                    if !icon.is_empty() {
+                        action["icon_role"] = json!(icon);
+                    }
+                    action
+                })
                 .collect::<Vec<_>>(),
         })
     }
@@ -648,13 +748,13 @@ fn notice(level: ToastLevel, title: SharedString, text: SharedString, cx: &mut A
 
 fn handle_event(entity: &Entity<UpdatesUi>, event: Event, cx: &mut App) {
     match event {
-        Event::Notice { message, at_start } => {
+        Event::Notice { problem, at_start } => {
             let title = if at_start {
                 tr(cx, "main-window-install-update")
             } else {
                 tr(cx, "main-window-download-and-install")
             };
-            notice(ToastLevel::Error, title, message.into(), cx);
+            notice(ToastLevel::Error, title, problem_text(problem, cx), cx);
         }
         Event::Checking(checking) => entity.update(cx, |ui, cx| {
             ui.checking = checking;
@@ -679,6 +779,7 @@ fn handle_event(entity: &Entity<UpdatesUi>, event: Event, cx: &mut App) {
         }
         Event::Finished(CheckEvent::Silent) => {}
         Event::Installer(snapshot) => {
+            let bar_before = entity.read(cx).ready_bar(cx);
             let ready = matches!(
                 snapshot.state,
                 InstallerState::Ready | InstallerState::Manual
@@ -697,6 +798,14 @@ fn handle_event(entity: &Entity<UpdatesUi>, event: Event, cx: &mut App) {
             });
             if became_ready {
                 super::dialog_window::close("updateAvailable", cx);
+            }
+            if entity.read(cx).ready_bar(cx) != bar_before {
+                let _ = CommandRegistry::dispatch_global(
+                    "app.inline_bars.changed",
+                    &Value::Null,
+                    None,
+                    cx,
+                );
             }
         }
         Event::Progress(progress) => entity.update(cx, |ui, cx| {
@@ -728,10 +837,17 @@ fn open_link() -> OpenLink {
     })
 }
 
+const AVAILABLE_SIZE: (f32, f32) = (600.0, 352.0);
+const ROW_SPACING: f32 = 12.0;
+const PROGRESS_ROW: f32 = 24.0;
+const NOTICE_ROW: f32 = 18.0;
+const AUR_ROWS: f32 = 82.0;
+
 pub(crate) struct UpdateAvailableDialog {
     focus: FocusHandle,
     updates: Entity<UpdatesUi>,
     copied: bool,
+    extra_height: f32,
     _observe: Subscription,
 }
 
@@ -743,8 +859,8 @@ impl UpdateAvailableDialog {
         let spec = DialogSpec {
             id: "updateAvailable",
             title: tr(cx, "main-window-a-new-version-is-available"),
-            width: 600.0,
-            height: 420.0,
+            width: AVAILABLE_SIZE.0,
+            height: AVAILABLE_SIZE.1,
             resizable: true,
             activate: !quiet,
         };
@@ -758,6 +874,7 @@ impl UpdateAvailableDialog {
                 focus,
                 updates,
                 copied: false,
+                extra_height: 0.0,
                 _observe: observe,
             }
         });
@@ -785,6 +902,24 @@ impl Render for UpdateAvailableDialog {
         );
         let command_text = ui.aur_command.clone();
         let updates = self.updates.clone();
+        let extra = [
+            (downloading, PROGRESS_ROW),
+            (!runs, NOTICE_ROW),
+            (aur && !aur_command, NOTICE_ROW),
+            (aur_command, AUR_ROWS),
+        ]
+        .iter()
+        .filter(|(shown, _)| *shown)
+        .map(|(_, height)| height + ROW_SPACING)
+        .sum::<f32>();
+        if extra != self.extra_height {
+            self.extra_height = extra;
+            let width = window.bounds().size.width;
+            let height = px(AVAILABLE_SIZE.1 + extra);
+            if window.bounds().size.height < height {
+                window.resize(gpui::size(width, height));
+            }
+        }
 
         let mut body: Vec<gpui::AnyElement> = Vec::new();
         let mut header = div().flex().items_center().gap(px(14.0)).w_full();
@@ -979,17 +1114,6 @@ impl Render for UpdateAvailableDialog {
                 })
                 .into_any_element(),
             );
-        } else {
-            buttons.push(
-                primary_button(
-                    "updateClose",
-                    tr(cx, "main-window-close"),
-                    true,
-                    cx,
-                    |_, w, _| w.remove_window(),
-                )
-                .into_any_element(),
-            );
         }
         if !downloading {
             let updates = updates.clone();
@@ -1003,6 +1127,21 @@ impl Render for UpdateAvailableDialog {
                         updates.read(cx).request(Request::RemindInAWeek);
                         window.remove_window();
                     },
+                )
+                .into_any_element(),
+            );
+        }
+        if offers {
+            // MUST KILL: Qt's DialogButtonBox kept the hidden Close button's 80 px slot.
+            buttons.push(div().w(px(80.0)).into_any_element());
+        } else {
+            buttons.push(
+                primary_button(
+                    "updateClose",
+                    tr(cx, "main-window-close"),
+                    true,
+                    cx,
+                    |_, w, _| w.remove_window(),
                 )
                 .into_any_element(),
             );
@@ -1056,18 +1195,297 @@ fn warning_row(text: SharedString, window: &Window, cx: &App) -> gpui::AnyElemen
 
 fn progress_bar(progress: f64, cx: &App) -> impl IntoElement {
     let p = palette(cx);
+    let fill = gpui::Hsla {
+        l: (p.accent.l * 1.08).min(1.0),
+        ..p.accent
+    };
     div()
         .flex_1()
-        .h(px(6.0))
-        .rounded(px(3.0))
-        .bg(p.control)
+        .h(px(24.0))
+        .rounded(px(2.0))
+        .bg(p.field)
         .child(
             div()
                 .h_full()
-                .rounded(px(3.0))
-                .bg(p.accent)
+                .rounded(px(2.0))
+                .bg(fill)
                 .w(gpui::relative(progress.clamp(0.0, 1.0) as f32)),
         )
+}
+
+fn problem_text(problem: UpdateProblem, cx: &App) -> SharedString {
+    use UpdateProblem as P;
+    let (id, args) = match problem {
+        P::DownloadFailed { error } => ("cannot-download-the-update", vec![error]),
+        P::WrongChecksum => ("the-downloaded-update-does-not", vec![]),
+        P::CannotWrite { folder } => ("cannot-write-the-update-to", vec![folder]),
+        P::DownloadGone { version } => ("the-download-of-hikarisub-changed", vec![version]),
+        P::OpenInstallFolder { version, file } => {
+            ("hikarisub-is-installed-for-all", vec![version, file])
+        }
+        P::InstallerNotStarted { version, file } => {
+            ("the-installer-of-hikarisub-could", vec![version, file])
+        }
+        P::InstallerNotFinished { version } => ("hikarisub-was-not-installed-its", vec![version]),
+        P::PackageRejected { version } => ("the-downloaded-hikarisub-package-did", vec![version]),
+        P::ReleaseNotChecked { version } => ("hikarisub-could-not-be-checked", vec![version]),
+        P::CannotKeepCopy { image } => ("cannot-keep-a-copy-of", vec![image]),
+        P::CannotReplace { image } => ("cannot-replace-so-the-update", vec![image]),
+        P::PutBack { version } => ("hikarisub-did-not-start-so", vec![version]),
+        P::PackageManagerBusy { version } => ("hikarisub-was-not-installed-because", vec![version]),
+        P::PackageManagerFailed {
+            version,
+            code,
+            file,
+        } => (
+            "the-package-manager-could-not",
+            vec![version, code.to_string(), file],
+        ),
+        P::NotInstalled { version, code } => (
+            "the-update-to-hikarisub-could",
+            vec![version, code.to_string()],
+        ),
+        P::Saved(text) => return text.into(),
+    };
+    let args: Vec<(&str, String)> = ["arg1", "arg2", "arg3"].into_iter().zip(args).collect();
+    tr_args(cx, &format!("main-window-{id}"), &args)
+}
+
+pub(crate) fn quit(cx: &mut App) {
+    let Some(ui) = updates(cx).filter(|ui| ui.read(cx).installs_with_busy_window()) else {
+        cx.quit();
+        return;
+    };
+    crate::windows::begin_quit(cx);
+    let version = ui.read(cx).installer.ready_version.clone();
+    UpdateInstallingWindow::open(version, cx);
+    let (tx, mut rx) = unbounded::<ExitAction>();
+    ui.read(cx).request(Request::InstallBusy(tx));
+    for handle in cx.windows() {
+        if super::dialog_window::id_of(handle, cx) != Some(INSTALLING) {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+    }
+    let weak = ui.downgrade();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let action = rx.next().await.unwrap_or_default();
+        cx.update(|cx| {
+            let _ = weak.update(cx, |ui, _| ui.exit_action = Some(action));
+            cx.quit();
+        });
+    })
+    .detach();
+}
+
+const INSTALLING: &str = "updateInstallingWindow";
+
+struct UpdateInstallingWindow {
+    focus: FocusHandle,
+    version: String,
+    turn: f32,
+}
+
+impl UpdateInstallingWindow {
+    fn open(version: String, cx: &mut App) {
+        let spec = DialogSpec {
+            id: INSTALLING,
+            title: tr(cx, "main-window-install-update"),
+            width: 440.0,
+            height: 120.0,
+            resizable: false,
+            activate: true,
+        };
+        open_dialog(spec, cx, move |window, cx| {
+            window.on_window_should_close(cx, |_, _| false);
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(16))
+                        .await;
+                    if this
+                        .update(cx, |this: &mut Self, cx| {
+                            this.turn = (this.turn + 0.03) % 1.0;
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            Self {
+                focus,
+                version,
+                turn: 0.0,
+            }
+        });
+    }
+}
+
+fn busy_indicator(turn: f32, cx: &App) -> impl IntoElement {
+    let p = palette(cx);
+    let lit = (turn * 8.0) as usize;
+    let mut ring = div().relative().size(px(40.0)).flex_shrink_0();
+    for i in 0..8 {
+        let angle = i as f32 / 8.0 * std::f32::consts::TAU;
+        let (x, y) = (16.0 + 14.0 * angle.cos(), 16.0 + 14.0 * angle.sin());
+        let age = (i + 8 - lit) % 8;
+        ring = ring.child(
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .size(px(8.0))
+                .rounded_full()
+                .bg(p.text.opacity(1.0 - age as f32 / 8.0)),
+        );
+    }
+    ring
+}
+
+impl Render for UpdateInstallingWindow {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let text = if self.version.is_empty() {
+            tr(cx, "main-window-installing-update")
+        } else {
+            tr_args(
+                cx,
+                "main-window-installing-hikarisub",
+                &[("arg1", self.version.clone())],
+            )
+        };
+        let body = div()
+            .flex()
+            .gap(px(16.0))
+            .w(px(392.0))
+            .child(busy_indicator(self.turn, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(BODY_TEXT_PX * 14.0 / 13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text),
+                    )
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .child(tr(cx, "main-window-enter-your-password-when-the")),
+                    ),
+            );
+        dialog_chrome(
+            DialogChrome {
+                body: vec![body.into_any_element()],
+                leading: Vec::new(),
+                buttons: Vec::new(),
+                flush: false,
+            },
+            &self.focus,
+            cx,
+            |_, _| {},
+            |_, _| {},
+        )
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_process_mode(version: &str) -> Option<i32> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let kind = hikari_package_info::detect_current_package_kind().kind;
+    let all_users = kind == PackageKind::NsisMachine;
+    if arguments.first().map(String::as_str) == Some(hikari_updates::APPLY_UPDATE_SWITCH) {
+        return Some(apply_update(version, all_users, &arguments[1..]));
+    }
+    if hikari_os_hooks::setup_running()
+        && matches!(kind, PackageKind::NsisUser | PackageKind::NsisMachine)
+    {
+        hikari_os_hooks::ask_start_after_setup();
+        return Some(0);
+    }
+    None
+}
+
+#[cfg(windows)]
+fn apply_update(version: &str, all_users: bool, arguments: &[String]) -> i32 {
+    use hikari_updates::{APPLY_BAD_ARGUMENTS, APPLY_FAILED};
+    let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let Some(request) = hikari_updates::parse_apply_arguments(&words) else {
+        return APPLY_BAD_ARGUMENTS;
+    };
+    let Some(install_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    else {
+        return APPLY_FAILED;
+    };
+    let staging_parent = if all_users {
+        if !hikari_os_hooks::single_instance_host::current_process_is_elevated().unwrap_or(false) {
+            return APPLY_BAD_ARGUMENTS;
+        }
+        hikari_os_hooks::system_temp_folder()
+    } else {
+        None
+    };
+    let feed = test_feed().map(|f| f.download_base);
+    let sums = Rc::new(RefCell::new(String::new()));
+    let staged = RefCell::new(Vec::new());
+    let mut env = hikari_updates::ApplyEnv {
+        installed: version.to_owned(),
+        install_dir: install_dir.to_string_lossy().into_owned(),
+        all_users,
+        staging_parent,
+        source_override: None,
+        fetch_sums: {
+            let sums = Rc::clone(&sums);
+            Box::new(move |version: &str| {
+                if !hikari_updates::is_release_version(version) {
+                    return None;
+                }
+                let url = match &feed {
+                    Some(base) => format!("{base}v{version}/{}", hikari_updates::SUMS_NAME),
+                    None => hikari_updates::sums_url(version),
+                };
+                let base = feed.clone();
+                let body = hikari_os_hooks::fetch_https_with_policy(
+                    &url,
+                    &move |hop: &str| match &base {
+                        Some(base) => hop.starts_with(base.as_str()),
+                        None => hikari_os_hooks::is_release_host_url(hop),
+                    },
+                    hikari_updates::MAX_SUMS_BYTES,
+                )?;
+                let text = String::from_utf8(body).ok()?;
+                *sums.borrow_mut() = text.clone();
+                Some(text)
+            })
+        },
+        stage_private_copy: Some(Box::new(|source: &Path, parent: &Path, asset: &str| {
+            let expected = hikari_updates::listed_sha256(&sums.borrow(), asset)?;
+            let copy =
+                hikari_os_hooks::stage_private_verified_copy(source, parent, asset, &expected)
+                    .ok()?;
+            let pair = (copy.folder.clone(), copy.file.clone());
+            staged.borrow_mut().push(copy);
+            Some(pair)
+        })),
+        run: Box::new(|installer: &Path, arguments: &str| {
+            let command_line = format!(
+                "{} {arguments}",
+                hikari_updates::quote_windows_arg(&installer.to_string_lossy())
+            );
+            hikari_os_hooks::launch_installer(installer, &command_line)
+        }),
+    };
+    hikari_updates::apply(&request, &mut env)
 }
 
 pub(crate) struct WhatsNewDialog {

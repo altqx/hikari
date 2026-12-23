@@ -12,7 +12,7 @@ use hikari_panel_video::{AspectChoice, video_panel_in};
 use hikari_settings::WindowId;
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, Modality,
-    active_theme, command_window, media_session_in, open_dialog_window,
+    active_theme, command_window, media_session_in, open_dialog_window, program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use hikari_video::view_model::{aspect_from_slider, aspect_label_number, aspect_slider_value};
@@ -209,7 +209,7 @@ impl AspectRatioWindow {
                 px(16.0),
                 roles.text(),
                 roles.accent(),
-                false,
+                program_direction(cx).is_rtl(),
                 window,
             )
         });
@@ -342,6 +342,7 @@ impl Render for AspectRatioWindow {
             return div()
                 .id("aspect-ratio-popover")
                 .occlude()
+                .child(hikari_shell::covers_web_views())
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::on_key))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.accept(cx)))

@@ -30,6 +30,8 @@ pub struct Handover {
     unopened: Rc<RefCell<Option<StartAgain>>>,
 }
 
+impl Global for Handover {}
+
 struct AskedWhileQuitting;
 impl Global for AskedWhileQuitting {}
 
@@ -64,25 +66,38 @@ impl Handover {
 
     /// Keeps what is still unopened when the app quits.
     pub fn install(&self, cx: &mut App) {
-        let this = self.clone();
-        cx.on_app_quit(move |cx| {
-            let late = this.server.take().map(SingleInstanceServer::close);
-            let again = unopened_launches(late.unwrap_or_default(), cx).map(|(files, token)| {
-                let saved = files.is_empty() || save_handed_on(&this.kept, &files);
-                StartAgain {
-                    files: if saved { Vec::new() } else { files },
-                    activation_token: token,
-                    program: this.program_at_start.clone(),
-                }
-            });
-            *this.unopened.borrow_mut() = again;
+        cx.set_global(self.clone());
+        cx.on_app_quit(|cx| {
+            give_up_running_instance(cx);
             async {}
         })
         .detach();
     }
 
+    fn close(&self, cx: &mut App) {
+        let Some(server) = self.server.take() else {
+            return;
+        };
+        let again = unopened_launches(server.close(), cx).map(|(files, token)| {
+            let saved = files.is_empty() || save_handed_on(&self.kept, &files);
+            StartAgain {
+                files: if saved { Vec::new() } else { files },
+                activation_token: token,
+                program: self.program_at_start.clone(),
+            }
+        });
+        *self.unopened.borrow_mut() = again;
+    }
+
     pub fn start_again(&self) -> Option<StartAgain> {
         self.unopened.take()
+    }
+}
+
+/// Keeps what is still unopened, then lets the version an AppImage update starts become the running instance.
+pub fn give_up_running_instance(cx: &mut App) {
+    if let Some(handover) = cx.try_global::<Handover>().cloned() {
+        handover.close(cx);
     }
 }
 
@@ -147,7 +162,37 @@ pub fn when_free(open: fn(&mut App), cx: &mut App) {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+    use hikari_os_hooks::{AcquireOutcome, InstanceEndpoint, acquire_if_free, acquire_or_forward};
     use hikari_shell::ForwardedRequest;
+
+    #[gpui::test]
+    fn a_file_sent_before_an_update_starts_the_next_version_is_kept(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-update-{}", std::process::id()));
+        let endpoint = InstanceEndpoint::for_scope(&folder, "update").expect("an endpoint");
+        let handover = Handover::new(folder.clone(), endpoint.id());
+        let server = acquire_if_free(endpoint.clone(), None).expect("a free endpoint");
+        handover.listen(server.expect("the running instance"));
+        let late = SingleInstancePayload {
+            files: vec!["/late.ass".into()],
+            ..SingleInstancePayload::default()
+        };
+        let sent = acquire_or_forward(endpoint.clone(), &late, None);
+        assert!(matches!(sent, Ok(AcquireOutcome::Forwarded)));
+
+        cx.update(|cx| {
+            handover.install(cx);
+            give_up_running_instance(cx);
+            let next_version = acquire_if_free(endpoint, None).expect("the endpoint is free");
+            assert!(next_version.is_some());
+            give_up_running_instance(cx);
+        });
+        let again = handover.start_again().expect("starts again");
+        assert_eq!(again.files, Vec::<String>::new());
+        let mut files = Vec::new();
+        handover.take_kept(&mut files);
+        assert_eq!(files, ["/late.ass"]);
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     #[gpui::test]
     fn launches_that_come_while_closing_open_in_the_next_start(cx: &mut TestAppContext) {

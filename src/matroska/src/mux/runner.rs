@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::path::{self, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -7,7 +7,7 @@ use crc32fast::Hasher as Crc32Hasher;
 use serde::{Deserialize, Serialize};
 
 use crate::mux::check::check_against_plan;
-use crate::mux::error::{not_writable, unreadable};
+use crate::mux::error::{not_writable, refuse_redirected_messages, unreadable};
 use crate::mux::input_hash::tags_xml;
 use crate::mux::recipes::build_mkvmerge_options;
 use crate::mux::tool::{
@@ -78,14 +78,17 @@ const MOST_LOG_LINES: usize = 20_000;
 /// Runs `mkvmerge` into `<name>.partial.mkv`, checks that file against the plan, and only then
 /// puts it in the output's place (Q939/Q944/Q952).
 ///
-/// A file that is already there stays untouched until that last step. A failed run or check keeps
-/// the partial file, and a cancelled one removes it.
+/// A file that is already there stays untouched until that last step. When the output is a link,
+/// the file it leads to is written and the link stays. A failed run or check keeps the partial
+/// file, and a cancelled one removes it. `check_further` gets the partial file when it is as
+/// planned, for checks this crate can't do.
 pub fn run_mkvmerge(
     tools: &MkvToolNixTools,
     plan: &MuxPlan,
     allow_overwrite: bool,
     cancel: Option<&AtomicBool>,
     on_message: impl FnMut(&GuiMessage),
+    check_further: impl FnOnce(&Path) -> Result<Vec<MuxMismatch>, MuxError>,
 ) -> Result<MuxRunOutcome, MuxError> {
     if plan.output_path.as_os_str().is_empty() {
         return Err(MuxError::NoOutput);
@@ -96,7 +99,7 @@ pub fn run_mkvmerge(
         refuse_existing(&output)?;
     }
 
-    let partial = partial_output_path(&output);
+    let partial = partial_output_path(&follow_links(&output)?);
     let mut staged_plan = plan.clone();
     staged_plan.output_path = partial.clone();
     let mut options = build_mkvmerge_options(&staged_plan, tools.version)?;
@@ -136,7 +139,7 @@ pub fn run_mkvmerge(
         allow_overwrite,
         cancel,
     };
-    let result = job.run(on_message);
+    let result = job.run(on_message, check_further);
     if matches!(&result, Err(MuxError::Cancelled)) {
         let _ = fs::remove_file(&job.partial);
     }
@@ -155,7 +158,11 @@ struct StagedMux<'a> {
 }
 
 impl StagedMux<'_> {
-    fn run(&self, mut on_message: impl FnMut(&GuiMessage)) -> Result<MuxRunOutcome, MuxError> {
+    fn run(
+        &self,
+        mut on_message: impl FnMut(&GuiMessage),
+        check_further: impl FnOnce(&Path) -> Result<Vec<MuxMismatch>, MuxError>,
+    ) -> Result<MuxRunOutcome, MuxError> {
         let options = serde_json::to_vec_pretty(self.options).map_err(|e| MuxError::BadRecipe {
             reason: e.to_string(),
         })?;
@@ -198,6 +205,12 @@ impl StagedMux<'_> {
         if exit_code <= DONE_WITH_WARNINGS {
             outcome.mismatches =
                 check_against_plan(self.tools, self.plan, &self.partial, self.cancel)?;
+            if outcome.mismatches.is_empty() {
+                outcome.mismatches = match check_further(&self.partial) {
+                    Err(e) if e != MuxError::Cancelled => vec![MuxMismatch::CouldNotCheck(e)],
+                    result => result?,
+                };
+            }
         }
         if outcome.state() == MuxJobState::Failed {
             outcome.partial_output = self.partial.is_file().then(|| self.partial.clone());
@@ -222,15 +235,30 @@ impl StagedMux<'_> {
         if !self.allow_overwrite {
             refuse_existing(output)?;
         }
-        if output.exists() {
+        let target = follow_links(output)?;
+        if target.exists() {
             fs::OpenOptions::new()
                 .write(true)
                 .open(&self.partial)
                 .and_then(|file| file.sync_all())
                 .map_err(not_writable(&self.partial))?;
         }
-        fs::rename(&self.partial, output).map_err(not_writable(output))
+        fs::rename(&self.partial, &target).map_err(not_writable(&target))
     }
+}
+
+fn follow_links(output: &Path) -> Result<PathBuf, MuxError> {
+    const MOST_LINKS: usize = 40;
+    let mut target = output.to_path_buf();
+    for _ in 0..MOST_LINKS {
+        let Ok(link) = fs::read_link(&target) else {
+            return Ok(target);
+        };
+        target = target.parent().unwrap_or(Path::new("")).join(link);
+    }
+    Err(not_writable(output)(io::Error::from(
+        ErrorKind::InvalidInput,
+    )))
 }
 
 fn refuse_existing(output: &Path) -> Result<(), MuxError> {
@@ -532,6 +560,7 @@ pub fn run_mkvpropedit_in_place(
 
 fn run_propedit(tools: &MkvToolNixTools, args: &[String]) -> Result<(), MuxError> {
     let program = tools.mkvpropedit.as_deref().ok_or(MuxError::ToolMissing)?;
+    refuse_redirected_messages(args)?;
     let out = run_to_its_end(program, args)?;
     if out.exit_code > DONE_WITH_WARNINGS {
         return Err(MuxError::ToolFailed {

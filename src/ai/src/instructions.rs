@@ -45,6 +45,12 @@ pub fn agents_file_text(folder: &Path) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// The user's own AGENTS.md, then that of the Project folder `project` (empty: none).
+pub fn agent_instructions(user_folder: Option<&Path>, project: &str) -> String {
+    let user = user_folder.map(agents_file_text).unwrap_or_default();
+    join_instructions(&user, &agents_file_text(Path::new(project)))
+}
+
 pub fn join_instructions(user: &str, project: &str) -> String {
     let mut out = String::new();
     let mut add = |heading: &str, text: &str| {

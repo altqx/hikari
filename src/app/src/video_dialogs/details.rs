@@ -14,6 +14,7 @@ use hikari_video::frame::PixelFormat;
 use hikari_video::sources::{Ratio, is_dummy_video, length_text, rate_decimal, rate_is_rounded};
 
 use super::kit::{DialogHandle, Palette, Tip, push_button, tr, tr_args};
+use crate::media_tabs::shown_media;
 use crate::video_wiring::LiveVideoHandle;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -21,6 +22,7 @@ struct Details {
     file: String,
     resolution: String,
     frame_rate: String,
+    frame_times_from: Option<String>,
     length: String,
     colour_space: String,
     pixel_format: String,
@@ -227,6 +229,9 @@ fn gather(cx: &App) -> Option<Details> {
         file,
         resolution,
         frame_rate,
+        frame_times_from: shown_media(cx)
+            .filter(|media| media.frame_times.is_some())
+            .map(|media| media.timecodes.clone()),
         length,
         colour_space,
         pixel_format,
@@ -282,10 +287,20 @@ impl Render for VideoDetailsWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let d = &self.details;
+        let rate_name = if d.frame_times_from.is_some() {
+            "video-video-stream-frame-rate"
+        } else {
+            "video-frame-rate"
+        };
         let mut rows: Vec<(SharedString, String, Option<String>)> = vec![
             (tr(cx, "video-file"), d.file.clone(), None),
             (tr(cx, "video-resolution"), d.resolution.clone(), None),
-            (tr(cx, "video-frame-rate"), d.frame_rate.clone(), None),
+            (tr(cx, rate_name), d.frame_rate.clone(), None),
+        ];
+        if let Some(file) = &d.frame_times_from {
+            rows.push((tr(cx, "video-frame-times-from"), file.clone(), None));
+        }
+        rows.extend([
             (tr(cx, "video-length"), d.length.clone(), None),
             (
                 tr(cx, "video-colour-space"),
@@ -293,7 +308,7 @@ impl Render for VideoDetailsWindow {
                 (!d.pixel_format.is_empty()).then(|| d.pixel_format.clone()),
             ),
             (tr(cx, "video-colour-matrix"), d.matrix.clone(), None),
-        ];
+        ]);
         if !d.script_matrix.is_empty() {
             rows.push((
                 tr(cx, "video-used-for-the-subtitles"),

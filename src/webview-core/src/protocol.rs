@@ -2,7 +2,10 @@ use hikari_plugin_protocol::{
     AssetError, PLUGIN_CSP, WebViewPanelSpec, is_same_origin_navigation, plugin_origin_url,
     resolve_plugin_asset,
 };
+use std::cell::Cell;
 use std::path::Path;
+
+use crate::limits::{check_file, is_check_host, is_check_page};
 
 pub const PLUGIN_SCHEME: &str = "hikari-plugin";
 pub const MAX_ASSET_BYTES: usize = 16 * 1024 * 1024;
@@ -31,8 +34,24 @@ pub fn plugin_url(plugin_id: &str, path: &str, https_scheme: bool) -> String {
     plugin_origin_url(plugin_id, path, https_scheme)
 }
 
-pub fn allow_navigation(plugin_id: &str, uri: &str) -> bool {
-    is_same_origin_navigation(plugin_id, uri)
+/// Keeps a web view on its plugin's own pages. The limits check page opens only as the first page.
+pub struct AllowedNavigation {
+    plugin_id: String,
+    check_page_next: Cell<bool>,
+}
+
+impl AllowedNavigation {
+    pub fn new(plugin_id: &str, initial_url: &str) -> Self {
+        Self {
+            plugin_id: plugin_id.to_owned(),
+            check_page_next: Cell::new(is_check_page(initial_url)),
+        }
+    }
+
+    pub fn allows(&self, uri: &str) -> bool {
+        let first = self.check_page_next.take();
+        is_same_origin_navigation(&self.plugin_id, uri) || (first && is_check_page(uri))
+    }
 }
 
 pub fn allow_new_window(_uri: &str) -> bool {
@@ -83,6 +102,10 @@ pub fn serve_plugin_request(
     request_host: Option<&str>,
     request_path: &str,
 ) -> ProtocolResponse {
+    if request_host.is_some_and(is_check_host) {
+        return check_file(request_path)
+            .unwrap_or_else(|| ProtocolResponse::error(404, b"not found"));
+    }
     let expected_win_host = format!("{PLUGIN_SCHEME}.{expected_plugin_id}");
     match request_host {
         Some(h) if h == expected_plugin_id || h == expected_win_host => {}
@@ -151,6 +174,21 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_check_page_opens_once_and_only_as_the_first_page() {
+        let check = "https://hikari-plugin.limits-check/limits.html#1-2";
+        let page = "https://hikari-plugin.com.example.board/panel.html";
+
+        let checked = AllowedNavigation::new("com.example.board", check);
+        assert!(checked.allows(check));
+        assert!(checked.allows(page));
+        assert!(!checked.allows(check));
+
+        let direct = AllowedNavigation::new("com.example.board", page);
+        assert!(!direct.allows(check));
+        assert!(!direct.allows("https://example.com/"));
     }
 
     #[test]

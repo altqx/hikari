@@ -669,7 +669,7 @@ fn an_output_that_is_an_input_in_another_case_is_refused() {
         version: NEWEST,
         bundled: false,
     };
-    let refused = run_mkvmerge(&tools, &plan, true, None, |_| {}).unwrap_err();
+    let refused = run_mkvmerge(&tools, &plan, true, None, |_| {}, |_| Ok(Vec::new())).unwrap_err();
     assert_eq!(refused, MuxError::OutputReplacesInput);
     assert_eq!(fs::read(&source).unwrap(), b"SOURCE");
 }

@@ -10,7 +10,7 @@ use gpui::{
 };
 use hikari_shell::{
     ContextMenuEvent, ContextMenuSpec, active_theme, colour_to_rgba, context_menu_for,
-    show_context_menu,
+    program_direction, show_context_menu,
 };
 use hikari_theme::{Colour, IconBridge, Roles, ThemeMetrics};
 
@@ -77,7 +77,8 @@ impl Render for Tip {
             .text_color(p.text)
             .text_size(px(12.0))
             .flex()
-            .flex_col();
+            .flex_col()
+            .child(hikari_shell::cuts_into_web_views());
         for line in self.text.split('\n') {
             body = body.child(SharedString::from(line.to_owned()));
         }
@@ -108,7 +109,14 @@ pub(crate) fn icon(
     let bridge = IconBridge::try_global(cx)?;
     let accent = active_theme(cx).roles.accent();
     bridge
-        .icon_element(role, px(size), tint, accent, false, window)
+        .icon_element(
+            role,
+            px(size),
+            tint,
+            accent,
+            program_direction(cx).is_rtl(),
+            window,
+        )
         .map(IntoElement::into_any_element)
 }
 
@@ -270,6 +278,7 @@ pub(crate) fn popup_menu(
     let mut list = div()
         .id(id)
         .occlude()
+        .child(hikari_shell::covers_web_views())
         .min_w(px(200.0))
         .max_w(px(480.0))
         .py(px(4.0))
@@ -508,6 +517,7 @@ pub(crate) fn combo_list(
     let mut list = div()
         .id("visual-option-combo")
         .occlude()
+        .child(hikari_shell::covers_web_views())
         .min_w(width)
         .py(px(1.0))
         .rounded(px(ThemeMetrics::RADIUS))
