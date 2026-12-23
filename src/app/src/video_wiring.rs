@@ -775,8 +775,8 @@ mod tests {
     };
     use hikari_settings::{Defaults, SettingValue};
     use hikari_shell::{
-        MediaSessionHandle, PanelRegistration as _, PreviewSource, VideoChange, hide_from_video,
-        register_shell_window, show_on_video,
+        LineLoop, MediaSessionHandle, PanelRegistration as _, PreviewSource, VideoChange,
+        hide_from_video, register_shell_window, show_on_video,
     };
     use hikari_video::sources::DummyVideoDecoder;
 
@@ -1216,6 +1216,17 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(is_playing(cx), playing);
         }
+
+        let mut loops = [first.0, second.0].map(LineLoop::new);
+        for (looped, looping) in [(1, [false, true]), (0, [true, false])] {
+            cx.update(|cx| loops[looped].start((0, 1_000), cx));
+            cx.run_until_parked();
+            assert_eq!(is_playing(cx), looping);
+            cx.update(|cx| assert_eq!(loops.each_ref().map(|line| line.is_looping(cx)), looping));
+        }
+        cx.update(|cx| loops[1].follow(None, cx));
+        cx.run_until_parked();
+        assert_eq!(is_playing(cx), [true, false]);
 
         windows[1]
             .update(cx, |_, window, _| window.remove_window())
