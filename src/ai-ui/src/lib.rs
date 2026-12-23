@@ -15,7 +15,6 @@ pub mod restore_dialog;
 pub mod review;
 pub mod review_panel;
 pub mod review_strip;
-pub mod search_suggestions;
 pub mod settings_bridge;
 pub mod settings_page;
 mod translation_run;
@@ -76,7 +75,6 @@ pub use review::{
 };
 pub use review_panel::{ReviewPanelRegistration, ReviewPanelView};
 pub use review_strip::{ReviewStripView, review_strip, word_diff_runs};
-pub use search_suggestions::{SearchSuggestionActivated, SearchSuggestionsView};
 pub use settings_bridge::{
     AI_BRIDGED_SETTING_IDS, AiSettingsBridge, AiSettingsBridgeHandle, AiSettingsTargets,
     flush_ai_settings_outbound, is_ai_bridged_setting, new_ai_settings_store,

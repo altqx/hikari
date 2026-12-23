@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, ElementId, FontWeight,
     HighlightStyle, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Rgba, SharedString, StyledText, Window, anchored, deferred, div, img, point,
-    prelude::*, px, rgb,
+    Pixels, Point, Rgba, SharedString, StyledText, Window, accesskit, anchored, deferred, div, img,
+    point, prelude::*, px, rgb,
 };
 use hikari_ai::cited_answer::{CitationSpan, CitedSegment, cited_segments};
 use hikari_ai::search_suggestions::parse_search_suggestions;
@@ -602,6 +602,10 @@ impl AgentPanelView {
                             format!("searchSuggestion_{index}").into(),
                             n as u64,
                         ))
+                        .role(accesskit::Role::Link)
+                        .aria_label(chip.text.clone())
+                        .tab_index(0)
+                        .focus_visible(move |s| s.bg(hover))
                         .px(px(16.0))
                         .py(px(5.0))
                         .rounded(px(16.0))
