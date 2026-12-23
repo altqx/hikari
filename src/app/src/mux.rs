@@ -1,3 +1,4 @@
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -449,8 +450,14 @@ pub(crate) fn chosen_folder(cx: &App) -> Option<PathBuf> {
     (!folder.is_empty()).then(|| PathBuf::from(folder))
 }
 
-fn find_tools(folder: Option<&Path>) -> Result<MkvToolNixTools, MuxError> {
-    find_mkvtoolnix(folder, None)
+/// The MKVToolNix that the Windows package has beside the program.
+fn bundled_folder() -> Option<PathBuf> {
+    let program = env::current_exe().ok().filter(|_| cfg!(windows))?;
+    Some(program.parent()?.join("mkvtoolnix"))
+}
+
+pub(crate) fn find_tools(folder: Option<&Path>) -> Result<MkvToolNixTools, MuxError> {
+    find_mkvtoolnix(folder, bundled_folder().as_deref())
 }
 
 /// A read video and what the name parts of its output and title stand for.

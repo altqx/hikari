@@ -19,7 +19,7 @@ use hikari_matroska::mux::chapters::{
     ChapterAtom, ChapterDisplay, ChapterEdition, ChapterSet, chapters_every_interval,
     chapters_from_marked_lines, parse_chapters_ogm, parse_chapters_xml,
 };
-use hikari_matroska::mux::{MuxError, find_mkvtoolnix, read_chapters};
+use hikari_matroska::mux::{MuxError, read_chapters};
 use hikari_mkv_panel::chapters::{
     all_chapter_rows, change_chapters, chapter_rows, chapters_in, drop_empty_names, join_chapters,
     names_language, replace_chapters, replaced_by, snap_times,
@@ -39,7 +39,7 @@ use hikari_text_encoding::{suggested_encoding, utf8_from};
 use serde_json::Value;
 
 use super::{can_add, has_chapters_file, session_in, tr};
-use crate::mux::{chosen_folder, error_text};
+use crate::mux::{chosen_folder, error_text, find_tools};
 use crate::panels::in_shell_window;
 use crate::window_media::{for_window, window_session};
 
@@ -247,8 +247,8 @@ fn from_video(window: WindowId, session: Entity<DocumentSessionEntity>, cx: &mut
     };
     let folder = chosen_folder(cx);
     let read = move || {
-        let whole = find_mkvtoolnix(folder.as_deref(), None)
-            .and_then(|tools| read_chapters(&tools, &video, None));
+        let whole =
+            find_tools(folder.as_deref()).and_then(|tools| read_chapters(&tools, &video, None));
         Ok(whole.ok().filter(|set| !set.is_empty()).unwrap_or(known))
     };
     bring_in_when_read(window, session, read, cx);
