@@ -712,11 +712,40 @@ impl SourceControlPanelView {
         column()
             .gap(px(SMALL_GAP))
             .child(
-                TextArea::new("commit-message", &self.message)
-                    .aria_label(tr(cx, "source-control-message"))
-                    .disabled(!can_write),
+                div()
+                    .relative()
+                    .child(
+                        TextArea::new("commit-message", &self.message)
+                            .aria_label(tr(cx, "source-control-message"))
+                            .disabled(!can_write),
+                    )
+                    .children(self.write_message_button(cx)),
             )
             .child(split)
+    }
+
+    fn write_message_button(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let actions = self.actions();
+        let is_writing = actions.current(cx)?.is_writing_message();
+        if !is_writing && !actions.can_write_message(cx) {
+            return None;
+        }
+        let (icon, label) = if is_writing {
+            ("media-stop", "source-control-stop-writing-message")
+        } else {
+            ("ai-assistant", "source-control-write-message")
+        };
+        let button = ToolButton::new("write-message", icon, tr(cx, label))
+            .side(20.0)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.actions().write_message(window, cx);
+            }));
+        let corner = div().absolute().top(px(2.0));
+        let corner = match direction(cx) {
+            LayoutDirection::Ltr => corner.right(px(2.0)),
+            LayoutDirection::Rtl => corner.left(px(2.0)),
+        };
+        Some(corner.child(button))
     }
 
     fn job_row(&self, cx: &mut Context<Self>) -> Option<Div> {

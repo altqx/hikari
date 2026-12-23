@@ -3,11 +3,20 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{App, Window};
+use gpui::{App, Task, Window};
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 
 pub type Trash = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 pub type FolderChosen = Box<dyn FnOnce(PathBuf, &mut App)>;
+
+/// Whether the user keeps a file, by its path in the repository, from AI.
+pub type KeptFromAi = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiQuestion {
+    pub rules: &'static str,
+    pub data: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsavedDocument {
@@ -51,4 +60,11 @@ pub trait SourceControlApp {
     /// restart. `None` when Git can't start HikariSub.
     fn driver_program(&self) -> Option<PathBuf>;
     fn choose_git(&self, window: &mut Window, cx: &mut App);
+
+    /// Whether AI is on and has a model to ask.
+    fn can_ask_ai(&self, cx: &App) -> bool;
+    fn kept_from_ai(&self, repository: &Path, cx: &App) -> KeptFromAi;
+    /// The answer, or what to tell the user about why there is none. Dropping the task takes the
+    /// question back.
+    fn ask_ai(&self, question: AiQuestion, cx: &mut App) -> Task<Result<String, String>>;
 }

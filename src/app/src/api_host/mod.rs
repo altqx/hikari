@@ -51,10 +51,10 @@ use grid::ShownInGrid;
 use karaoke::KaraokePort;
 use media::{KeyframesPort, MediaPort, OpenVideo, RenderPort};
 use panels::{PanelsPort, watch_panels};
-pub(crate) use ports::app_places;
 use ports::{
     AppCell, DocumentsPort, FilesPort, ProjectPort, ReviewPort, SettingsPort, TranslationPort,
 };
+pub(crate) use ports::{app_places, project_ai_exclude};
 use slow::{SlowWork, Studio};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {

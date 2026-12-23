@@ -59,6 +59,8 @@ pub struct Repository {
     pub is_unwatched: bool,
     /// The commit message being written.
     pub message: String,
+    /// The AI at work on the message.
+    writing_message: Option<Task<()>>,
     /// Something is under way that no other change may cross, such as a commit or a switch.
     pub is_busy: bool,
     /// Where it was just published to, which the snapshot may not show yet.
@@ -69,6 +71,10 @@ pub struct Repository {
 }
 
 impl Repository {
+    pub fn is_writing_message(&self) -> bool {
+        self.writing_message.is_some()
+    }
+
     pub fn name(&self) -> String {
         let name = self.root.file_name().unwrap_or(self.root.as_os_str());
         name.to_string_lossy().into_owned()
@@ -305,6 +311,27 @@ impl SourceControl {
             repo.message = message;
             cx.notify();
         }
+    }
+
+    pub(super) fn set_writing_message(
+        &mut self,
+        root: &Path,
+        writing: Task<()>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(repo) = self.repository_mut(root) {
+            repo.writing_message = Some(writing);
+            cx.notify();
+        }
+    }
+
+    /// Whether there was something to stop.
+    pub(super) fn stop_writing_message(&mut self, root: &Path, cx: &mut Context<Self>) -> bool {
+        let writing = self
+            .repository_mut(root)
+            .and_then(|repo| repo.writing_message.take());
+        cx.notify();
+        writing.is_some()
     }
 
     /// Uses the Git at `path`, or finds one when it is `None`.
@@ -630,6 +657,7 @@ impl SourceControl {
             cannot_read: None,
             is_unwatched: false,
             message,
+            writing_message: None,
             is_busy: false,
             published_to: None,
             jobs: Vec::new(),

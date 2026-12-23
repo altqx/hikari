@@ -8,6 +8,7 @@ mod agent_host;
 mod ai_agents;
 mod ai_channel;
 mod ai_ports;
+mod ai_questions;
 mod ai_review;
 #[cfg(all(test, target_os = "linux"))]
 mod ai_sandbox;
@@ -516,6 +517,7 @@ fn install_ai_runtime(
     );
     agent_host::bind_agent_host(agent_host, agent_controller.clone(), agent_openings, cx);
     api_host::watch_proposals(agent_controller.clone(), cx);
+    ai_questions::install(features.clone(), agent_controller.clone(), cx);
     let ai_review = ai_review::install_ai_review(
         features.clone(),
         Arc::clone(&settings),

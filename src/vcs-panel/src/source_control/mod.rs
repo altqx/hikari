@@ -22,6 +22,7 @@ mod sync;
 #[cfg(test)]
 mod tests;
 mod text;
+mod write_message;
 
 pub(crate) use actions::Actions;
 pub(crate) use changes::{ChangesView, NEXT_CHANGE, PREVIOUS_CHANGE, Remark, Remarks, ShownFile};
@@ -34,7 +35,7 @@ pub(crate) use questions::{GO, button, danger, labelled};
 pub(crate) use sign_in::close_dialog;
 pub(crate) use text::{tr, tr_args, tr_name};
 
-pub use app::{FolderChosen, SourceControlApp, Trash, UnsavedDocument};
+pub use app::{AiQuestion, FolderChosen, KeptFromAi, SourceControlApp, Trash, UnsavedDocument};
 pub use commands::install_source_control_commands;
 pub use line_history::{install_line_history, last_change_of_line};
 pub use panel::{PANEL_SOURCE_CONTROL, SourceControlPanelRegistration, SourceControlPanelView};

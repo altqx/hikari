@@ -362,6 +362,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("source_control.start_repository", "repository-new"),
     ("source_control.stash", "stash"),
     ("source_control.switch_branch", "branch"),
+    ("source_control.write_message", "ai-assistant"),
     ("qc_notes.delete_all", "delete"),
     ("qc_notes.export", "export"),
     ("qc_notes.import", "import"),

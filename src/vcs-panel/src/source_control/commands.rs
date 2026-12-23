@@ -59,6 +59,7 @@ pub(super) const OPEN_PULL_REQUEST: &str = "source_control.open_pull_request";
 const CREATE_PULL_REQUEST: &str = "source_control.create_pull_request";
 const NEW_BRANCH: &str = "source_control.new_branch";
 const SHOW_IN_FOLDER: &str = "source_control.show_in_folder";
+const WRITE_MESSAGE: &str = "source_control.write_message";
 const REFRESH: &str = "source_control.refresh";
 const SET_UP_DRIVERS: &str = "source_control.set_up_drivers";
 const OPEN_CHANGES: &str = "source_control.open_changes";
@@ -139,6 +140,13 @@ const COMMANDS: &[Command] = &[
         icon: "commit-amend",
         needs: Needs::Idle(|repo, bar| bar.can_amend(&repo.message)),
         run: |it, window, cx| it.amend(window, cx),
+    },
+    Command {
+        id: WRITE_MESSAGE,
+        name_ftl: "source-control-write-message",
+        icon: "ai-assistant",
+        needs: Needs::Allowed(|it, cx| it.can_write_message(cx)),
+        run: |it, window, cx| it.write_message(window, cx),
     },
     Command {
         id: UNDO_COMMIT,

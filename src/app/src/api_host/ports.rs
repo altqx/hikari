@@ -182,19 +182,23 @@ impl ProjectHost for ProjectPort<'_, '_> {
         if project_root.is_empty() {
             return Vec::new();
         }
-        let Some(setting) = find_setting(ids::AI_EXCLUDE) else {
-            return Vec::new();
-        };
-        let hikari = Path::new(project_root).join(".hikari");
-        for name in ["project.local.toml", "project.toml"] {
-            if let Ok(storage) = load_project_file(&hikari.join(name))
-                && let Some(SettingValue::List(globs)) = storage.read(setting)
-            {
-                return globs;
-            }
-        }
-        Vec::new()
+        project_ai_exclude(Path::new(project_root))
     }
+}
+
+pub(crate) fn project_ai_exclude(root: &Path) -> Vec<String> {
+    let Some(setting) = find_setting(ids::AI_EXCLUDE) else {
+        return Vec::new();
+    };
+    let hikari = root.join(".hikari");
+    for name in ["project.local.toml", "project.toml"] {
+        if let Ok(storage) = load_project_file(&hikari.join(name))
+            && let Some(SettingValue::List(globs)) = storage.read(setting)
+        {
+            return globs;
+        }
+    }
+    Vec::new()
 }
 
 pub(super) struct TranslationPort<'a, 'b> {

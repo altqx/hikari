@@ -134,6 +134,18 @@ source-control-abort-merge = Abort merge…
 source-control-abort-rebase = Abort rebase…
 
 source-control-message = Commit message
+source-control-write-message = Write commit message
+source-control-stop-writing-message = Stop writing the message
+source-control-writing-message = Reading the changes…
+source-control-write-message-failed = Couldn’t write the message
+source-control-message-all-kept = Nothing was sent. Every changed file is on the list of files kept from AI.
+source-control-message-files-kept =
+    { $count ->
+        [one] { $count } file was kept from the AI
+       *[other] { $count } files were kept from the AI
+    }
+source-control-ai-said-nothing = The answer was empty. Try again.
+source-control-ai-no-answer = There was no answer. Try again.
 source-control-message-placeholder = Message ({ $key } to commit on { $branch })
 source-control-commit-and-push = Commit and push
 source-control-continue-rebase = Continue the rebase

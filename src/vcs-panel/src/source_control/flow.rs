@@ -111,7 +111,7 @@ pub(crate) fn show_failure(title: &'static str, failure: &VcsFailure, cx: &mut A
 }
 
 impl Flow {
-    fn new(
+    pub(super) fn new(
         (source_control, place): (&Entity<SourceControl>, Where<'_>),
         action: Action,
         cx: &App,

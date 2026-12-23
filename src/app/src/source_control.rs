@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::{env, fs};
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Window};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Task, Window};
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_i18n::FluentArgs;
 use hikari_package_info::{PackageKind, detect_current_package_kind};
@@ -26,7 +26,7 @@ use hikari_vcs::{GitEngine, GitVersion, MIN_GIT_VERSION};
 use hikari_vcs_panel::accounts::{
     Accounts, AccountsHandle, AccountsPageRegistration, saved_instances,
 };
-use hikari_vcs_panel::source_control::{FolderChosen, Trash};
+use hikari_vcs_panel::source_control::{AiQuestion, FolderChosen, KeptFromAi, Trash};
 use hikari_vcs_panel::{
     GitState, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL, PullRequests, PullRequestsHandle,
     PullRequestsPanelRegistration, SourceControl, SourceControlApp, SourceControlHandle,
@@ -38,7 +38,7 @@ use hikari_workspace::folder_trusted;
 use serde_json::{Value, json};
 
 use crate::document_commands::{SaveFailure, try_save_document};
-use crate::{background_open, file_bars, panels, projects};
+use crate::{ai_questions, background_open, file_bars, panels, projects};
 
 const ANY_WINDOW: WindowId = WindowId(0);
 
@@ -219,6 +219,18 @@ impl SourceControlApp for AppAround {
                 }
             }),
         );
+    }
+
+    fn can_ask_ai(&self, cx: &App) -> bool {
+        ai_questions::can_ask(cx)
+    }
+
+    fn kept_from_ai(&self, repository: &Path, cx: &App) -> KeptFromAi {
+        ai_questions::kept_from_ai(repository, cx)
+    }
+
+    fn ask_ai(&self, question: AiQuestion, cx: &mut App) -> Task<Result<String, String>> {
+        ai_questions::ask(question, cx)
     }
 }
 

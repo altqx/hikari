@@ -8,7 +8,7 @@ use std::{env, fs, process};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{App, AppContext as _, Entity, Window};
+use gpui::{App, AppContext as _, Entity, Task, Window};
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_settings::WindowId;
 use hikari_shell::install_shell_globals;
@@ -17,7 +17,8 @@ use hikari_vcs::{GitEngine, TrustMode};
 
 use super::actions::Actions;
 use super::{
-    FolderChosen, Repository, SourceControl, SourceControlApp, SourceControlPanelView, Trash,
+    AiQuestion, FolderChosen, KeptFromAi, Repository, SourceControl, SourceControlApp,
+    SourceControlPanelView, Trash,
 };
 
 const SHELL: WindowId = WindowId(0);
@@ -55,6 +56,15 @@ impl SourceControlApp for TestApp {
         PathBuf::new()
     }
     fn choose_folder(&self, _: FolderChosen, _: &mut App) {}
+    fn can_ask_ai(&self, _: &App) -> bool {
+        false
+    }
+    fn kept_from_ai(&self, _: &Path, _: &App) -> KeptFromAi {
+        Arc::new(|_| true)
+    }
+    fn ask_ai(&self, _: AiQuestion, _: &mut App) -> Task<Result<String, String>> {
+        Task::ready(Err(String::new()))
+    }
     fn askpass_helper(&self) -> Option<PathBuf> {
         None
     }
