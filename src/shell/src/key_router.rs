@@ -24,6 +24,10 @@ const COMPONENT_INPUT_KEY_CONTEXT: &str = "Input";
 /// F6 panel cycling and the menu bar's keys stand aside.
 pub const RECORDS_KEYS_CONTEXT: &str = "HikariRecordsKeys";
 
+/// Added with a value, such as `OwnAltLetters=cs`, to the key context of an element that takes
+/// these letters with Alt before the menu bar does.
+pub const OWN_ALT_LETTERS_CONTEXT: &str = "OwnAltLetters";
+
 const SCOPES: [(&str, HotkeyWindow); 5] = [
     (GRID_KEY_CONTEXT, HotkeyWindow::Grid),
     (EDITOR_KEY_CONTEXT, HotkeyWindow::Editor),
@@ -150,7 +154,12 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     }
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
     let alt_letter = m.alt && !m.control && !m.platform && !m.shift && ks.key.chars().count() == 1;
-    if alt_letter && resolve(ks, key_ctx, cx).is_none() {
+    let taken_by_focus = window
+        .context_stack()
+        .iter()
+        .filter_map(|ctx| ctx.get(OWN_ALT_LETTERS_CONTEXT))
+        .any(|letters| letters.contains(&ks.key));
+    if alt_letter && !taken_by_focus && resolve(ks, key_ctx, cx).is_none() {
         let ch = ks.key.chars().next().unwrap_or_default();
         return bar.update(cx, |bar, cx| bar.activate_mnemonic(ch, cx));
     }
