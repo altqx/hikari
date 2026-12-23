@@ -1,8 +1,6 @@
-mod common;
-
 use std::fs;
 
-use common::{TempDir, TestSigner};
+use crate::common::{TempDir, TestSigner};
 use hikari_minisign::Refusal;
 use hikari_plugin_protocol::registry::FolderGrantRecord;
 use hikari_plugin_runtime::installer::{Change, InstallRefusalKind, Installer, PluginFolders};
