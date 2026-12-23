@@ -654,6 +654,7 @@ impl Render for StylesPanelView {
             .size_0()
         };
         let list_label = self.t("styles-styles", cx);
+        let scroll_bar = ScrollBar::vertical("stylesScrollBar", &self.list_scroll).always_on();
         let list = div()
             .relative()
             .flex_1()
@@ -682,7 +683,7 @@ impl Render for StylesPanelView {
                         .top_0()
                         .bottom_0()
                         .right_0()
-                        .child(ScrollBar::vertical("stylesScrollBar", &self.list_scroll)),
+                        .child(scroll_bar),
                 )
             });
 

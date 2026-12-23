@@ -1084,7 +1084,7 @@ impl Render for WindowChrome {
             .relative()
             .role(accesskit::Role::TitleBar)
             .aria_label(if custom {
-                crate::projects::window_title(WindowId(0), cx)
+                crate::windows::title_of(window, cx)
             } else {
                 cx.global::<I18nHandle>()
                     .0

@@ -63,7 +63,7 @@ fn tab_arg(args: &Value) -> Result<TabId, CommandError> {
         .ok_or_else(|| CommandError::InvalidArgs("missing numeric `document` or `view`".into()))
 }
 
-fn window_arg(args: &Value) -> Result<WindowId, CommandError> {
+pub(crate) fn window_arg(args: &Value) -> Result<WindowId, CommandError> {
     args.get("window")
         .and_then(Value::as_u64)
         .and_then(|window| u32::try_from(window).ok())

@@ -50,7 +50,7 @@ fn short_time(ms: i64) -> String {
     format!("{:02}:{:02}", zoned.hour(), zoned.minute())
 }
 
-fn str_of<'a>(item: &'a Value, key: &str) -> &'a str {
+pub(super) fn str_of<'a>(item: &'a Value, key: &str) -> &'a str {
     item.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
