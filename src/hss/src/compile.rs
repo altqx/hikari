@@ -885,52 +885,59 @@ pub struct LiveBlocks {
     doc: HssDocument,
     styles: Vec<StyleBlock>,
     blocks: Vec<HssBlock>,
+    /// The same blocks without their comments and places in the file, to compare.
+    bare_styles: Vec<StyleBlock>,
+    bare: Vec<HssBlock>,
 }
 
 impl LiveBlocks {
     pub fn new(
-        mut doc: HssDocument,
+        doc: HssDocument,
         includes: Option<&dyn IncludeResolver>,
         options: &CompileOptions<'_>,
     ) -> Result<Self, CompileError> {
         if !doc.can_compile() {
             return Err(CompileError::CannotCompile(doc.read_only.clone()));
         }
-        let InEffect {
-            mut styles,
-            mut blocks,
-            ..
-        } = in_effect(&doc, includes, options)?;
-        let blocks_of_doc = doc.blocks.iter_mut();
-        for meta in blocks_of_doc
-            .chain(&mut blocks)
-            .filter_map(HssBlock::meta_mut)
-        {
+        let InEffect { styles, blocks, .. } = in_effect(&doc, includes, options)?;
+        let mut bare = blocks.clone();
+        for meta in bare.iter_mut().filter_map(HssBlock::meta_mut) {
             *meta = BlockMeta::default();
         }
-        for style in &mut styles {
+        let mut bare_styles = styles.clone();
+        for style in &mut bare_styles {
             style.meta = BlockMeta::default();
         }
         Ok(Self {
             doc,
             styles,
             blocks,
+            bare_styles,
+            bare,
         })
+    }
+
+    pub fn file(&self) -> GeneratorFile<'_> {
+        GeneratorFile {
+            doc: &self.doc,
+            styles: &self.styles,
+            blocks: &self.blocks,
+        }
     }
 
     /// Whether everything but the sources and their effect and motion blocks is the same.
     pub fn has_same_setup(&self, other: &Self) -> bool {
         self.doc.header == other.doc.header
-            && self.styles == other.styles
-            && shared_blocks(&self.blocks).eq(shared_blocks(&other.blocks))
+            && self.bare_styles == other.bare_styles
+            && shared_blocks(&self.bare).eq(shared_blocks(&other.bare))
     }
 
     pub fn has_same_karaoke(&self, other: &Self) -> bool {
-        karaoke_blocks(&self.blocks).eq(karaoke_blocks(&other.blocks))
+        karaoke_blocks(&self.bare).eq(karaoke_blocks(&other.bare))
     }
 
     pub fn has_same_blocks(&self, other: &Self) -> bool {
-        self.blocks == other.blocks
+        self.bare == other.bare
     }
 
     pub fn maker<'a>(
@@ -940,6 +947,7 @@ impl LiveBlocks {
     ) -> LineMaker<'a> {
         LineMaker {
             plan: Plan::new(&self.doc, &self.styles, &self.blocks, run, options),
+            bare: Plan::new(&self.doc, &self.bare_styles, &self.bare, run, options),
         }
     }
 }
@@ -961,44 +969,61 @@ fn karaoke_blocks(blocks: &[HssBlock]) -> impl Iterator<Item = &HssBlock> {
 /// Makes the Lines of the sources of [`LiveBlocks`].
 pub struct LineMaker<'a> {
     plan: Plan<'a>,
+    bare: Plan<'a>,
+}
+
+/// A block that others make Lines of.
+#[derive(Clone, Copy)]
+pub struct LiveSource<'a> {
+    pub id: &'a HssId,
+    block: &'a HssBlock,
+    /// The block, its effect and its motion without their comments and places, to compare.
+    pub bare: (
+        &'a HssBlock,
+        Option<&'a EffectBlock>,
+        Option<&'a MotionBlock>,
+    ),
 }
 
 impl<'a> LineMaker<'a> {
     /// The blocks that others make Lines of, in file order.
-    pub fn sources(&self) -> impl Iterator<Item = &'a HssBlock> {
-        let blocks = self.plan.blocks.iter();
-        blocks.filter(|block| self.plan.takes(block))
+    pub fn sources(&self) -> impl Iterator<Item = LiveSource<'a>> {
+        let blocks = self.plan.blocks.iter().zip(self.bare.blocks);
+        blocks
+            .filter(|(block, _)| self.plan.takes(block))
+            .filter_map(|(block, bare)| {
+                let id = block.id()?;
+                let effect = self.bare.effect_by_source.get(id).copied();
+                let motion = self.bare.motion_by_source.get(id).copied();
+                Some(LiveSource {
+                    id,
+                    block,
+                    bare: (bare, effect, motion),
+                })
+            })
     }
 
-    pub fn made_from(&self, source: &HssBlock) -> MadeFrom {
-        let styles = shown_styles(source);
+    pub fn made_from(&self, source: &LiveSource<'_>) -> MadeFrom {
+        let styles = shown_styles(source.block);
         let mut graphs = self.plan.graphs.iter();
         if graphs.any(|graph| styles.iter().any(|style| graph.takes(style))) {
             MadeFrom::File
-        } else if matches!(source, HssBlock::Karaoke(_)) {
+        } else if matches!(source.block, HssBlock::Karaoke(_)) {
             MadeFrom::Karaoke
         } else {
             MadeFrom::Source
         }
     }
 
-    /// The effect and motion blocks that make Lines of `source`.
-    pub fn own_makers(&self, source: &HssId) -> (Option<&'a EffectBlock>, Option<&'a MotionBlock>) {
-        (
-            self.plan.effect_by_source.get(source).copied(),
-            self.plan.motion_by_source.get(source).copied(),
-        )
-    }
-
     pub fn make(
         &self,
-        source: &HssBlock,
+        source: &LiveSource<'_>,
         generators: &dyn GeneratorProvider,
     ) -> Result<SourceLines, CompileError> {
         let mut events = Vec::new();
         let mut not_run = HashSet::new();
         self.plan
-            .events_of(source, generators, &mut events, &mut not_run)?;
+            .events_of(source.block, generators, &mut events, &mut not_run)?;
         let mut made = SourceLines::default();
         for event in events {
             if event.generated {
