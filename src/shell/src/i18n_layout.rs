@@ -1,4 +1,5 @@
 use gpui::{App, Pixels, Styled};
+use unicode_bidi::{Direction, get_base_direction};
 
 use crate::overlays::SheetSide;
 use crate::seams_adapters::I18nHandle;
@@ -73,6 +74,32 @@ pub trait LocaleDirectionExt: Styled + Sized {
         }
     }
 
+    /// Aligns a field's text the way it reads, whatever the program language is.
+    fn text_align_by(self, text: &str) -> Self {
+        self.text_align_for(text_direction(text))
+    }
+
+    /// Padding on the side a line starts.
+    fn ps_for(self, dir: LayoutDirection, length: Pixels) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.pl(length),
+            LayoutDirection::Rtl => self.pr(length),
+        }
+    }
+
+    /// Padding on the side a line ends.
+    fn pe_for(self, dir: LayoutDirection, length: Pixels) -> Self {
+        self.ps_for(dir.flipped(), length)
+    }
+
+    /// Margin on the side a line starts.
+    fn ms_for(self, dir: LayoutDirection, length: Pixels) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.ml(length),
+            LayoutDirection::Rtl => self.mr(length),
+        }
+    }
+
     fn justify_start_for(self, dir: LayoutDirection) -> Self {
         match dir {
             LayoutDirection::Ltr => self.justify_start(),
@@ -97,6 +124,11 @@ pub trait LocaleDirectionExt: Styled + Sized {
 }
 
 impl<T: Styled + Sized> LocaleDirectionExt for T {}
+
+/// The direction of `text` by its first letter; left-to-right without one, as in "10" or a time.
+pub fn text_direction(text: &str) -> LayoutDirection {
+    LayoutDirection::from_rtl(get_base_direction(text) == Direction::Rtl)
+}
 
 /// Returns `true` if `text` carries pseudo-locale markers (`[...~]`, with optional RTL bidi wraps)
 /// or contains no ASCII letters (punctuation, digits, symbols).
@@ -130,4 +162,23 @@ where
         "unlocalized UI strings under Pseudo::Accents:\n{}",
         leaks.join("\n")
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_reads_the_way_its_first_letter_does() {
+        for text in [
+            "שלום Alice",
+            "10 مرحبا",
+            "\u{200F}\u{202E}[~Find]\u{202C}\u{200F}",
+        ] {
+            assert_eq!(text_direction(text), LayoutDirection::Rtl, "{text:?}");
+        }
+        for text in ["Alice שלום", "10", "0:00:16.00", ""] {
+            assert_eq!(text_direction(text), LayoutDirection::Ltr, "{text:?}");
+        }
+    }
 }

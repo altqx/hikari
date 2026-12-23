@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedSender};
+use futures::channel::oneshot;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, SharedString, Task,
 };
@@ -24,6 +25,7 @@ use hikari_shell::{
 };
 use hikari_task_pool::TaskPool;
 use hikari_text_encoding::{detect_lyrics_encoding, lyrics_utf8};
+use hikari_tools_ui::{OpenFoundFile, OpenedFound};
 use hikari_workspace::{
     BackgroundOpenCoordinator, OpenEntryPoint, OpenJobId, PROGRESS_TOAST_DELAY, TabMediaPaths,
 };
@@ -87,10 +89,14 @@ enum LoadedFile {
     Cancelled,
 }
 
+/// Gets the last document that opened; dropped when nothing did.
+type OpenedSender = Option<oneshot::Sender<DocumentId>>;
+
 struct OpenRequest {
     jobs: Vec<OpenJobId>,
     done: HashMap<OpenJobId, LoadedFile>,
     target: OpenTarget,
+    opened: OpenedSender,
 }
 
 struct StagedFiles {
@@ -99,6 +105,7 @@ struct StagedFiles {
     replaces: Option<DocumentId>,
     video: Option<VideoToOpen>,
     tab_videos: Vec<PathBuf>,
+    opened: OpenedSender,
 }
 
 /// Global GPUI handle for the desktop app's background subtitle open coordinator (#1664).
@@ -246,6 +253,7 @@ impl BackgroundOpenService {
                 jobs: jobs.clone(),
                 done: HashMap::new(),
                 target,
+                opened: None,
             });
         }
         jobs
@@ -308,6 +316,7 @@ impl BackgroundOpenService {
                     jobs: vec![*job],
                     done: HashMap::from([(*job, file)]),
                     target: OpenTarget::default(),
+                    opened: None,
                 });
             }
         }
@@ -482,10 +491,11 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
     if files.is_empty() && target.tab_videos.is_empty() {
         return;
     }
-    after_review(move |cx| place_files(files, target, cx), cx);
+    let opened = request.opened;
+    after_review(move |cx| place_files(files, target, opened, cx), cx);
 }
 
-fn place_files(files: Vec<StagedOpen>, target: OpenTarget, cx: &mut App) {
+fn place_files(files: Vec<StagedOpen>, target: OpenTarget, opened: OpenedSender, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -506,6 +516,7 @@ fn place_files(files: Vec<StagedOpen>, target: OpenTarget, cx: &mut App) {
         replaces,
         video: target.video,
         tab_videos: target.tab_videos,
+        opened,
     };
     match unsaved {
         Some(document) => {
@@ -565,6 +576,37 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     if let Some(video) = staged.video.filter(|_| last.is_some()) {
         crate::file_io::open_video(video.path, video.full_screen, staged.window, cx);
     }
+    if let (Some(opened), Some(id)) = (staged.opened, last) {
+        let _ = opened.send(id);
+    }
+}
+
+/// Opens a file Find found something in, as qt-final's `FindHost::openFile`: in the untitled tab
+/// `window` shows, or else in a new one.
+fn open_found_file(path: PathBuf, window: WindowId, then: OpenedFound, cx: &mut App) {
+    let Some(handle) = cx.try_global::<BackgroundOpenHandle>().map(|h| h.0.clone()) else {
+        then(None, cx);
+        return;
+    };
+    let (sender, opened) = oneshot::channel();
+    handle.update(cx, |service, cx| {
+        let target = OpenTarget {
+            window: Some(window),
+            place: OpenPlace::UntitledTab,
+            ..OpenTarget::default()
+        };
+        let jobs = service.open_files(vec![path], OpenEntryPoint::FileOpen, target, cx);
+        if !jobs.is_empty()
+            && let Some(request) = service.requests.last_mut()
+        {
+            request.opened = Some(sender);
+        }
+    });
+    cx.spawn(async move |cx| {
+        let document = opened.await.ok();
+        cx.update(|cx| then(document, cx));
+    })
+    .detach();
 }
 
 /// Installs [`BackgroundOpenHandle`], registers `GLOBAL_OPEN_SUBS`, and cancels in-flight opens on app quit.
@@ -573,6 +615,7 @@ pub fn install_background_open(cx: &mut App) {
         let entity = cx.new(BackgroundOpenService::new);
         cx.set_global(BackgroundOpenHandle(entity));
     }
+    cx.set_global(OpenFoundFile(open_found_file));
 
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|reg, _| {
@@ -678,7 +721,7 @@ pub fn open_subtitles(
         return;
     }
     if paths.is_empty() {
-        after_review(move |cx| place_files(Vec::new(), target, cx), cx);
+        after_review(move |cx| place_files(Vec::new(), target, None, cx), cx);
         return;
     }
     if entry_point != OpenEntryPoint::CommandLine

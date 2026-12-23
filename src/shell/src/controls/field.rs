@@ -45,11 +45,7 @@ fn combo_chevron(face: Bounds<Pixels>, dir: LayoutDirection) -> Bounds<Pixels> {
 }
 
 fn padded_for<E: Styled>(element: E, dir: LayoutDirection, start: f32, end: f32) -> E {
-    if dir.is_rtl() {
-        element.pr(px(start)).pl(px(end))
-    } else {
-        element.pl(px(start)).pr(px(end))
-    }
+    element.ps_for(dir, px(start)).pe_for(dir, px(end))
 }
 
 /// What a [`field_frame`] shows: Qt's `FieldBackground` states.
@@ -105,8 +101,9 @@ pub fn field_frame(look: FieldLook, colours: &ControlColours) -> Div {
 /// Horizontal placement of a [`TextField`]'s text, Qt's `horizontalAlignment`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FieldAlign {
+    /// The side the text itself starts from, as Qt aligns a field that names no side.
     #[default]
-    Left,
+    Natural,
     Centre,
     Right,
 }
@@ -165,9 +162,9 @@ pub struct TextField {
     font: Option<(SharedString, f32)>,
     italic: bool,
     filter: Option<InputFilter>,
-    left_padding: f32,
+    start_padding: f32,
     height: Option<f32>,
-    right_padding: f32,
+    end_padding: f32,
     leading: Option<(AnyElement, f32)>,
     trailing: Option<AnyElement>,
     text_menu: Option<TextMenu<InputState>>,
@@ -183,31 +180,31 @@ impl TextField {
             disabled: false,
             error: false,
             invalid: false,
-            align: FieldAlign::Left,
+            align: FieldAlign::Natural,
             font: None,
             italic: false,
             filter: None,
-            left_padding: 8.0,
+            start_padding: 8.0,
             height: None,
-            right_padding: 8.0,
+            end_padding: 8.0,
             leading: None,
             trailing: None,
             text_menu: None,
         }
     }
 
-    /// Puts `element` `x` px inside the field's left edge, as qt-final's filter fields do with
-    /// their search icon, and starts the text `left_padding` px in.
-    pub fn leading(mut self, element: impl IntoElement, x: f32, left_padding: f32) -> Self {
+    /// Puts `element` `x` px inside the field's near edge, as qt-final's filter fields do with
+    /// their search icon, and starts the text `start_padding` px in.
+    pub fn leading(mut self, element: impl IntoElement, x: f32, start_padding: f32) -> Self {
         self.leading = Some((element.into_any_element(), x));
-        self.left_padding = left_padding;
+        self.start_padding = start_padding;
         self
     }
 
-    /// Puts `element` inside the field's right edge, as Qt's `DatePicker` does with its calendar button.
-    pub fn trailing(mut self, element: impl IntoElement, right_padding: f32) -> Self {
+    /// Puts `element` inside the field's far edge, as Qt's `DatePicker` does with its calendar button.
+    pub fn trailing(mut self, element: impl IntoElement, end_padding: f32) -> Self {
         self.trailing = Some(element.into_any_element());
-        self.right_padding = right_padding;
+        self.end_padding = end_padding;
         self
     }
 
@@ -248,7 +245,7 @@ impl TextField {
         self.align(if centred {
             FieldAlign::Centre
         } else {
-            FieldAlign::Left
+            FieldAlign::Natural
         })
     }
 
@@ -332,7 +329,16 @@ impl RenderOnce for TextField {
             input = input.italic();
         }
         input = match self.align {
-            FieldAlign::Left => input,
+            FieldAlign::Natural => {
+                let state = self.state.read(cx);
+                let typed = state.value();
+                let shown = if typed.is_empty() {
+                    state.presentation().placeholder().clone()
+                } else {
+                    typed
+                };
+                input.text_align_by(&shown)
+            }
             FieldAlign::Centre => input.text_center(),
             FieldAlign::Right => input.text_right(),
         };
@@ -353,12 +359,9 @@ impl RenderOnce for TextField {
         if let Some(height) = self.height {
             frame = frame.h(px(height));
         }
-        let mut frame = frame
-            .id(self.id)
-            .relative()
-            .pl(px(self.left_padding))
-            .pr(px(self.right_padding))
-            .child(input);
+        let mut frame = frame.id(self.id).relative().child(input);
+        let dir = program_direction(cx);
+        frame = padded_for(frame, dir, self.start_padding, self.end_padding);
         if self.invalid {
             frame = frame.child(
                 div()
@@ -373,9 +376,9 @@ impl RenderOnce for TextField {
             frame = frame.child(
                 div()
                     .absolute()
+                    .end_for(dir.flipped(), px(x))
                     .top_0()
                     .bottom_0()
-                    .left(px(x))
                     .flex()
                     .items_center()
                     .child(leading),
@@ -385,9 +388,9 @@ impl RenderOnce for TextField {
             frame = frame.child(
                 div()
                     .absolute()
+                    .end_for(dir, px(2.0))
                     .top_0()
                     .bottom_0()
-                    .right(px(2.0))
                     .flex()
                     .items_center()
                     .child(trailing),

@@ -4,6 +4,8 @@ pub mod attachments_window;
 pub mod dialog_window;
 pub mod export_dialog;
 pub mod external_problems;
+mod find_files;
+mod find_questions;
 pub mod find_replace_panel;
 mod minor_dialogs;
 mod original_text_tools;
@@ -47,7 +49,7 @@ use hikari_tools::export_steps::{
     ExportStepState, ExportStepsContext, available_steps, new_step_list, run_export_steps,
 };
 use hikari_tools::find_replace::{
-    FindAnswer, FindField, FindInText, FindLines, FindLog, FindLogKind, FindQuestion,
+    FileWrite, FindAnswer, FindField, FindInText, FindLines, FindLog, FindLogKind, FindQuestion,
     FindQuestionInfo, FindReplace, FindReplaceHost, FindReplaceSettings, FindScope,
 };
 use serde_json::{Value, json};
@@ -86,7 +88,8 @@ pub use external_problems::{
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
-    FindReplacePanelRegistration, FindReplacePanelView, SEARCH_COMMAND_ID, format_find_question,
+    FindReplacePanelRegistration, FindReplacePanelView, OpenFoundFile, OpenedFound,
+    SEARCH_COMMAND_ID,
 };
 pub use hikari_shell::{ShownLines, shown_lines};
 pub use minor_dialogs::{
@@ -228,7 +231,11 @@ impl FindReplaceHost for ActiveDocReadHost<'_> {
         false
     }
 
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> bool {
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
+        FileWrite::Failed
+    }
+
+    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
         false
     }
 
@@ -319,7 +326,11 @@ impl FindReplaceHost for ActiveDocMutHost<'_> {
         false
     }
 
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> bool {
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
+        FileWrite::Failed
+    }
+
+    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
         false
     }
 
@@ -414,7 +425,7 @@ pub fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, Com
     if replace_all {
         let (replaced, revision, err) = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
-                let mut engine = FindReplace::new(regex_engine, None);
+                let mut engine = FindReplace::new(regex_engine);
                 let mut host = ActiveDocMutHost {
                     id: doc_id,
                     name,
@@ -438,7 +449,7 @@ pub fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, Com
     } else {
         let (matches, revision, err) = {
             let doc = session_entity.read(cx);
-            let mut engine = FindReplace::new(regex_engine, None);
+            let mut engine = FindReplace::new(regex_engine);
             let mut host = ActiveDocReadHost {
                 id: doc_id,
                 name,

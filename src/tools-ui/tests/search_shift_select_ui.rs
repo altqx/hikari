@@ -2,18 +2,23 @@
 
 mod common;
 
+use std::collections::HashSet;
+use std::path::PathBuf;
+
 use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{App, AppContext as _, TestAppContext, VisualTestContext};
-use hikari_document::Selection;
+use hikari_document::{LineId, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{CommandAvailability, CommandRegistry, WorkspaceHandle};
-use hikari_tools::find_replace::{FindReplaceSettings, FindScope, find_replace_options};
+use hikari_tools::find_replace::{
+    FindAnswer, FindReplaceSettings, FindScope, find_replace_options,
+};
 use hikari_tools::select_lines::SelectAction;
 use hikari_tools::style_manager::document_styles;
 use hikari_tools_ui::{
-    EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView, ProblemsPanelView,
-    RESAMPLE_COMMAND_ID, SCRIPT_PROPERTIES_COMMAND_ID, SELECT_LINES_COMMAND_ID,
+    EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView, OpenFoundFile, OpenedFound,
+    ProblemsPanelView, RESAMPLE_COMMAND_ID, SCRIPT_PROPERTIES_COMMAND_ID, SELECT_LINES_COMMAND_ID,
     STYLE_MANAGER_COMMAND_ID, ScriptPropertiesDialogView, SelectLinesDialogView, ShownLines,
     StyleManagerView, StyleStep,
 };
@@ -60,22 +65,186 @@ fn folder_find_skips_symlink_loops_and_symlink_files(cx: &mut TestAppContext) {
             )
         });
         panel.update(cx, |p, cx| {
-            p.open_find(true, None, cx);
+            p.open_find(true, cx);
             p.set_find_text("needle", cx);
             p.set_replace_text("replaced", cx);
             p.set_scope(FindScope::Folder, cx);
-            p.click_folder_arrow_and_type(&dir.to_string_lossy(), cx);
-            p.click_filters_arrow_and_type("*.ass", cx);
+            p.set_folder(&dir.to_string_lossy(), cx);
+            p.set_filters("*.srt; *.ass", cx);
+            p.set_subfolders(true, cx);
             p.find_all(cx);
             let match_rows: Vec<_> = p.results().iter().filter(|r| !r.header).collect();
-            assert_eq!(match_rows.len(), 1);
+            assert_eq!(match_rows.len(), 1, "only real.ass, once");
             p.replace_all(cx);
+            assert!(p.busy(), "replacing in files asks first");
+            p.answer(FindAnswer::Yes, cx);
         });
+        assert_eq!(
+            std::fs::read_to_string(dir.join("real.ass"))
+                .expect("real file")
+                .matches("replaced")
+                .count(),
+            1
+        );
     });
     assert_eq!(
         std::fs::read_to_string(&secret).expect("outside untouched"),
         "needle outside\n"
     );
+}
+
+fn open_in_tests(path: PathBuf, _: WindowId, then: OpenedFound, cx: &mut App) {
+    let workspace = cx.global::<WorkspaceHandle>().0.clone();
+    let content = std::fs::read_to_string(&path).expect("a found file");
+    let dir = path.parent().expect("a folder");
+    let name = path.file_name().expect("a name").to_string_lossy();
+    let (document, _) = open_ass_in_workspace(&workspace, dir, &name, &content, cx);
+    then(Some(document), cx);
+}
+
+#[gpui::test]
+fn a_result_in_a_closed_file_opens_it_once_at_the_found_line(cx: &mut TestAppContext) {
+    let dir = temp_dir("find-open-result");
+    std::fs::write(dir.join("found.ass"), K_EPISODE).expect("found file");
+    let (env, panel) = cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        cx.set_global(OpenFoundFile(open_in_tests));
+        let panel = cx.new(|cx| {
+            FindReplacePanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.set_find_text("two", cx);
+            p.set_scope(FindScope::Folder, cx);
+            p.set_folder(&dir.to_string_lossy(), cx);
+            p.set_filters("*.ass", cx);
+            p.find_all(cx);
+        });
+        (env, panel)
+    });
+    let row = panel.read_with(cx, |p, _| p.results().iter().position(|r| !r.header));
+    let row = row.expect("a result");
+
+    for _ in 0..2 {
+        panel.update(cx, |p, cx| p.show_result(row, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(!panel.read(cx).busy());
+            let workspace = env.workspace.read(cx);
+            assert_eq!(workspace.open_documents().len(), 1);
+            let session = workspace.active_session(cx).expect("the found file");
+            let active = session
+                .selection()
+                .active
+                .and_then(|id| session.document().line(id));
+            assert_eq!(active.map(|line| line.text.clone()), Some(b"two".to_vec()));
+        });
+    }
+}
+
+fn all_but_the_last_line(cx: &App) -> Option<HashSet<LineId>> {
+    let session = cx
+        .global::<WorkspaceHandle>()
+        .0
+        .read(cx)
+        .active_session(cx)?;
+    let mut lines: Vec<LineId> = session.document().lines().map(|line| line.id).collect();
+    lines.pop();
+    Some(lines.into_iter().collect())
+}
+
+#[gpui::test]
+fn replace_all_waits_for_the_style_question_and_skips_filtered_lines(cx: &mut TestAppContext) {
+    let dir = temp_dir("find-style-question");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let (document, _) =
+            open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        cx.set_global(ShownLines(all_but_the_last_line));
+        let texts = |cx: &App| -> Vec<Vec<u8>> {
+            let session = env.workspace.read(cx).session(document, cx).expect("open");
+            session
+                .document()
+                .lines()
+                .map(|line| line.text.clone())
+                .collect()
+        };
+        let panel = cx.new(|cx| {
+            FindReplacePanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.open_find(true, cx);
+            p.set_find_text("o", cx);
+            p.set_replace_text("0", cx);
+            p.set_styles_filter("Default,Gone", cx);
+            p.replace_all(cx);
+            assert!(p.busy());
+            p.find_next_again(cx);
+        });
+        assert_eq!(texts(cx), [b"one".to_vec(), b"two".to_vec()]);
+
+        panel.update(cx, |p, cx| {
+            p.answer(FindAnswer::Ok, cx);
+            assert!(!p.busy());
+            assert_eq!(p.settings().styles, b"Default");
+        });
+        assert_eq!(texts(cx), [b"0ne".to_vec(), b"two".to_vec()]);
+    });
+}
+
+#[gpui::test]
+fn replacing_in_open_documents_never_writes_the_reference(cx: &mut TestAppContext) {
+    let dir = temp_dir("find-reference");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let (reference, _) =
+            open_ass_in_workspace(&env.workspace, &dir, "reference.ass", K_EPISODE, cx);
+        let (edited, _) = open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        assert!(
+            env.workspace
+                .update(cx, |ws, cx| ws.set_tab_reference(reference, cx))
+        );
+        let first_text = |id, cx: &App| {
+            let session = env.workspace.read(cx).session(id, cx).expect("open");
+            session.document().lines().next().map(|l| l.text.clone())
+        };
+        let panel = cx.new(|cx| {
+            FindReplacePanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.open_find(true, cx);
+            p.set_scope(FindScope::OpenDocuments, cx);
+            p.set_find_text("one", cx);
+            p.set_replace_text("1", cx);
+            p.replace_all(cx);
+        });
+        assert_eq!(first_text(edited, cx), Some(b"1".to_vec()));
+        assert_eq!(first_text(reference, cx), Some(b"one".to_vec()));
+
+        panel.update(cx, |p, cx| {
+            p.find_all(cx);
+            assert!(p.results().iter().any(|r| r.document == Some(reference)));
+            p.replace_checked(cx);
+        });
+        assert_eq!(first_text(reference, cx), Some(b"one".to_vec()));
+    });
 }
 
 #[gpui::test]

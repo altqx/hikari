@@ -2280,9 +2280,12 @@ impl EditorPanel {
     }
 
     fn line_text_role(&self, text: LineText) -> EditorTextRole {
-        let translating = self.state.translation_mode();
-        let untranslated = self.state.raw_text(EditorTextRole::Translation).is_empty();
-        if translating && (text == LineText::Edited || !untranslated) {
+        let on_translation = match text {
+            LineText::Edited => true,
+            LineText::OnVideo => !self.state.raw_text(EditorTextRole::Translation).is_empty(),
+            LineText::Original => false,
+        };
+        if on_translation && self.state.translation_mode() {
             EditorTextRole::Translation
         } else {
             EditorTextRole::Original
@@ -2295,10 +2298,12 @@ impl EditorPanel {
         }
         let session = self.active_session.as_ref()?.read(cx).session();
         let role = self.line_text_role(text);
-        let shown_utf16 = self.input_for(role).read(cx).selected_range_utf16();
+        let input = self.input_for(role).read(cx);
+        let shown_utf16 = input.selected_range_utf16();
         Some(LineSelection {
             raw_utf16: self.state.raw_span(session, role, shown_utf16.clone()),
             shown_utf16,
+            shown_text: input.selected_text().to_owned(),
         })
     }
 
@@ -3801,14 +3806,24 @@ impl EditorPanel {
             EditorField::Translation => EditorTextRole::Translation,
             _ => EditorTextRole::Original,
         };
-        self.active_role = role;
+        let box_input = match req.field {
+            EditorField::Actor => self.field_input(EditorFocusField::Actor),
+            EditorField::Effect => self.field_input(EditorFocusField::Effect),
+            _ => None,
+        };
+        let in_box = box_input.is_some();
+        if in_box {
+            self.mirror_field_inputs(window, cx);
+        } else {
+            self.active_role = role;
+        }
         let raw_utf16 = req
             .byte_range
             .clone()
-            .filter(|_| req.space == TextOffsetSpace::RawUtf16)
+            .filter(|_| req.space == TextOffsetSpace::RawUtf16 && !in_box)
             .zip(self.active_session.clone())
             .map(|(raw, session)| self.state.shown_span(session.read(cx).session(), role, raw));
-        let input = self.input_for(role).clone();
+        let input = box_input.unwrap_or_else(|| self.input_for(role).clone());
         input.update(cx, |view, cx| {
             if req.take_focus {
                 view.focus(window, cx);
@@ -3827,7 +3842,7 @@ impl EditorPanel {
                     }
                     TextOffsetSpace::RawUtf8 => {
                         let raw = self.state.raw_text(role);
-                        if self.state.show_tags() {
+                        if in_box || self.state.show_tags() {
                             view.select_utf8(range.clone(), Some(window), cx);
                         } else {
                             let s16 = raw[..range.start.min(raw.len())].encode_utf16().count();
