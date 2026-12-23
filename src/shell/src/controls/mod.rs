@@ -30,8 +30,8 @@ pub use date_picker::{
 };
 pub use field::{
     ComboBox, ComboPopupList, ComboTier, DismissHandler, EditableComboBox, FieldAlign, FieldInput,
-    FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TextArea, TextField, field_frame, int_input,
-    number_format, padded_text_area, spin_box_height,
+    FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextArea, TextField,
+    field_frame, int_input, number_format, padded_text_area, spin_box_height,
 };
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,

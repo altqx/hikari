@@ -5,6 +5,7 @@ pub mod commands;
 pub mod dialog_memory;
 pub mod document_scripts_ui;
 pub mod hotkeys_ui;
+mod karaoke_report;
 pub mod manager_view;
 pub mod packages;
 pub mod panel;
@@ -14,9 +15,12 @@ pub mod resolution_ui;
 pub mod runtime;
 pub mod script_dialog;
 pub mod services_ui;
+pub mod template_badge;
 pub mod template_editor;
+pub mod template_panel;
 pub mod template_presets;
 pub mod template_state;
+pub mod template_view;
 mod widgets;
 pub mod wiring;
 
@@ -82,6 +86,7 @@ pub use services_ui::{
     AutomationClipboardPort, AutomationFilePickerController, FilePickerReply, FontFaceMetrics,
     ScaledTextMeasurePort, name_filters_of,
 };
+pub use template_badge::video_template_badge;
 pub use template_editor::{
     PANEL_TEMPLATE_EDITOR, PreviewLineRow, SharedTemplater, TEMPLATE_EDITOR_FOLD_WIDTH,
     TemplateApplyOutcome, TemplateApplySummary, TemplateEditorController, TemplateIssue,
@@ -93,7 +98,10 @@ pub use template_presets::{
     effect_with_class, effect_with_modifier, has_modifier, list_presets, load_preset_at,
     lua_message, stock_effect_of, strip_ass_tags_plain,
 };
-pub use template_state::{TemplateEditor, TemplateEditorEvent, set_up_template_editor};
+pub use template_state::{
+    TemplateEditor, TemplateEditorEvent, TemplateRunProgress, set_up_template_editor,
+};
+pub use template_view::{TemplateEditorRegistration, TemplateEditorView};
 pub use wiring::{
     MACRO_COMMAND_PREFIX, ShowPanelHook, macro_command_id, register_automation_runtime,
 };

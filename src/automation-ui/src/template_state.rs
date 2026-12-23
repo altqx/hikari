@@ -12,19 +12,26 @@ use gpui::{
     Window,
 };
 use hikari_automation::{
-    BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, KaraokeTemplaterPort, PreviewRun,
-    measure_service_handler,
+    BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, KaraokeTemplaterPort, PreviewRun, RunOutcome,
+    TemplatePreviewWindow, TemplaterRun, apply_macro_result, measure_service_handler,
+    read_karaoke_report, snapshot_for_macro,
 };
-use hikari_document::{DocumentSession, SessionSerial};
+use hikari_document::{CommandRefusal, DocumentSession, SessionSerial};
 use hikari_lua_protocol::MacroSnapshot;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged,
-    LuaTrustGlobal, ServiceRegistryGlobal, WindowDocumentChanged, WorkspaceHandle, lua_trust,
-    lua_trust_given, shell_window_of,
+    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
+    I18nHandle, LocaleChanged, LogSeverity, LuaTrustGlobal, MediaSessionChanged,
+    MediaSessionHandle, PreviewSource, ServiceRegistryGlobal, VideoChange, WindowDocumentChanged,
+    WorkspaceChanged, WorkspaceHandle, hide_from_video, log_line, lua_trust, lua_trust_given,
+    media_session_in, shell_window_of, show_on_video, show_status_message,
 };
+use hikari_subtitle::LineId;
 
+use crate::karaoke_report;
 use crate::template_editor::TemplateEditorController;
+
+const STATUS_TIME: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TemplateEditorEvent {
@@ -32,8 +39,15 @@ pub enum TemplateEditorEvent {
     Changed,
     /// What the preview shows on the video changed.
     VideoChanged,
-    /// Run the templater on the document now; every pending edit is in it.
-    ApplyRequested { selected_only: bool },
+    /// Show the log of this run.
+    DetailsRequested { run_id: i32 },
+}
+
+/// How far a templater run is.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TemplateRunProgress {
+    pub percent: Option<f64>,
+    pub stopping: bool,
 }
 
 /// One per shell window: the template editor's controller and the document it edits. Its window's
@@ -42,16 +56,48 @@ pub struct TemplateEditor {
     window: Option<WindowId>,
     controller: TemplateEditorController,
     preview: Rc<RefCell<PreviewPort>>,
+    results: mpsc::UnboundedSender<FromHelper>,
     session: Option<Entity<DocumentSessionEntity>>,
+    run: Option<ApplyRun>,
     commit_timer: Timer,
     preview_timer: Timer,
     video_changes: u64,
+    on_video: Option<OnVideo>,
+    follows_media: bool,
     flush_hook: Option<u64>,
     _results: Task<()>,
     follows_workspace: bool,
     follows_i18n: bool,
     _session_sub: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A templater run on a document, which is read-only until the run ends.
+struct ApplyRun {
+    runner: KaraokePreviewRunner,
+    session: WeakEntity<DocumentSessionEntity>,
+    document: SessionSerial,
+    snapshot: MacroSnapshot,
+    progress: TemplateRunProgress,
+}
+
+/// What the change last put on the video was made from.
+#[derive(PartialEq)]
+struct OnVideo {
+    document: SessionSerial,
+    changes: u64,
+    window: TemplatePreviewWindow,
+}
+
+fn media_time(window: WindowId, cx: &App) -> (i64, bool) {
+    media_session_in(window, cx).map_or((0, false), |media| {
+        let media = media.read(cx);
+        let time_ms = media
+            .current_frame()
+            .and_then(|frame| media.timeline().ms_at_frame(frame))
+            .unwrap_or(0);
+        (time_ms, media.is_playing())
+    })
 }
 
 #[derive(Default)]
@@ -64,7 +110,9 @@ impl EventEmitter<TemplateEditorEvent> for TemplateEditor {}
 
 enum FromHelper {
     Ready,
-    Ran { run: u64, preview: Box<PreviewRun> },
+    Ran { run: u64, preview: PreviewRun },
+    Progress(f64),
+    Applied(TemplaterRun),
 }
 
 type PreviewDone = Box<dyn FnOnce(PreviewRun)>;
@@ -89,10 +137,7 @@ impl KaraokeTemplaterPort for PreviewPort {
         self.runner.run(
             snapshot.clone(),
             Box::new(move |preview| {
-                let _ = results.unbounded_send(FromHelper::Ran {
-                    run,
-                    preview: Box::new(preview),
-                });
+                let _ = results.unbounded_send(FromHelper::Ran { run, preview });
             }),
         );
     }
@@ -103,10 +148,7 @@ impl KaraokeTemplaterPort for PreviewPort {
     }
 }
 
-fn preview_runner(
-    results: mpsc::UnboundedSender<FromHelper>,
-    cx: &mut Context<TemplateEditor>,
-) -> KaraokePreviewRunner {
+fn templater_runner(cx: &mut Context<TemplateEditor>) -> KaraokePreviewRunner {
     let windows = cx.default_global::<TemplateEditorWindows>();
     let runner = KaraokePreviewRunner::new(
         windows.helper.clone(),
@@ -117,6 +159,14 @@ fn preview_runner(
         services.map(|s| Arc::clone(s.text_measure())),
         services.map(|s| Arc::clone(s.glyph_outlines())),
     ));
+    runner
+}
+
+fn preview_runner(
+    results: mpsc::UnboundedSender<FromHelper>,
+    cx: &mut Context<TemplateEditor>,
+) -> KaraokePreviewRunner {
+    let runner = templater_runner(cx);
     runner.on_ready_changed(Arc::new(move || {
         let _ = results.unbounded_send(FromHelper::Ready);
     }));
@@ -169,6 +219,11 @@ impl TemplateEditor {
         Self::in_window(shell_window_of(window.window_handle().window_id(), cx)?, cx)
     }
 
+    /// The template editor of the window that has the keyboard.
+    pub fn active(cx: &App) -> Option<Entity<Self>> {
+        Self::in_window(shell_window_of(cx.active_window()?.window_id(), cx)?, cx)
+    }
+
     fn in_window(shell: WindowId, cx: &App) -> Option<Entity<Self>> {
         let windows = cx.try_global::<TemplateEditorWindows>()?;
         windows.open.get(&shell)?.upgrade()
@@ -180,7 +235,7 @@ impl TemplateEditor {
         controller.set_editable(true);
         let preview = Rc::new(RefCell::new(PreviewPort {
             runner: preview_runner(results.clone(), cx),
-            results,
+            results: results.clone(),
             waiting: None,
             runs: 0,
         }));
@@ -188,18 +243,29 @@ impl TemplateEditor {
         let subscriptions = vec![
             cx.observe_global::<WorkspaceHandle>(Self::follow_globals),
             cx.observe_global::<I18nHandle>(Self::follow_globals),
+            cx.observe_global::<MediaSessionHandle>(Self::follow_globals),
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.edit(cx, |c, session| c.trust_changed(session));
+            }),
+            cx.on_release(|this, cx| {
+                this.take_off_video(cx);
+                if let Some(run) = this.run.take() {
+                    run.release_document(cx);
+                }
             }),
         ];
         let mut this = Self {
             window,
             controller,
             preview,
+            results,
             session: None,
+            run: None,
             commit_timer: Timer::default(),
             preview_timer: Timer::default(),
             video_changes: 0,
+            on_video: None,
+            follows_media: false,
             flush_hook: None,
             _results: cx.spawn(async move |this, cx| {
                 while let Some(message) = from_helper.next().await {
@@ -229,6 +295,19 @@ impl TemplateEditor {
                     this.after_change(cx);
                 }));
         }
+        if !self.follows_media
+            && let Some(media) = self.window.and_then(|window| media_session_in(window, cx))
+        {
+            self.follows_media = true;
+            self._subscriptions.push(cx.subscribe(
+                &media,
+                |this, _, event: &MediaSessionChanged, cx| {
+                    if (event.clock_changed || event.timeline_changed) && !event.preview_changed {
+                        this.push_to_video(cx);
+                    }
+                },
+            ));
+        }
         if !self.follows_workspace
             && let Some(window) = self.window
             && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
@@ -242,9 +321,36 @@ impl TemplateEditor {
                     }
                 },
             ));
+            self._subscriptions.push(
+                cx.subscribe(&workspace, |this, _, _: &ActiveDocumentChanged, cx| {
+                    this.push_to_video(cx)
+                }),
+            );
+            self._subscriptions.push(cx.subscribe(
+                &workspace,
+                |this, _, event: &WorkspaceChanged, cx| {
+                    if matches!(event, WorkspaceChanged::Reference(_)) {
+                        this.follow_reference(cx);
+                        this.after_change(cx);
+                    }
+                },
+            ));
             let session = workspace.read(cx).active_session_in(window);
             self.bind_session(session, cx);
         }
+    }
+
+    /// The reference may be shown in another window than the active one; it can't be edited there.
+    fn follow_reference(&mut self, cx: &App) {
+        let shown_as_reference = cx
+            .try_global::<WorkspaceHandle>()
+            .zip(self.window)
+            .is_some_and(|(workspace, window)| {
+                let workspace = workspace.0.read(cx);
+                workspace.reference().is_some()
+                    && workspace.reference() == workspace.active_in(window)
+            });
+        self.controller.set_editable(!shown_as_reference);
     }
 
     pub fn controller(&self) -> &TemplateEditorController {
@@ -281,6 +387,7 @@ impl TemplateEditor {
             })
         });
         self.session = session;
+        self.follow_reference(cx);
         if self.session.is_some() {
             self.edit(cx, TemplateEditorController::refresh);
         } else {
@@ -325,34 +432,109 @@ impl TemplateEditor {
         lua_trust_given(cx);
     }
 
-    /// Asks for a templater run with every pending edit in the document.
+    /// Runs the templater on the document, with every pending edit in it.
     pub fn apply(&mut self, selected_only: bool, cx: &mut Context<Self>) {
-        if self.edit(cx, |c, session| c.ready_to_apply(selected_only, session)) == Some(true) {
-            cx.emit(TemplateEditorEvent::ApplyRequested { selected_only });
+        if self.start_run(selected_only, cx).is_none() {
+            return;
+        }
+        let Some(run) = &self.run else {
+            return;
+        };
+        let results = self.results.clone();
+        run.runner.on_progress(Arc::new(move |percent| {
+            let _ = results.unbounded_send(FromHelper::Progress(percent));
+        }));
+        let results = self.results.clone();
+        run.runner.apply(
+            selected_only,
+            run.snapshot.clone(),
+            Box::new(move |run| {
+                let _ = results.unbounded_send(FromHelper::Applied(run));
+            }),
+        );
+        run.runner.set_script(BUILTIN_KARAOKE_TEMPLATER);
+    }
+
+    fn start_run(&mut self, selected_only: bool, cx: &mut Context<Self>) -> Option<()> {
+        if self.run.is_some()
+            || self.edit(cx, |c, session| c.ready_to_apply(selected_only, session)) != Some(true)
+        {
+            return None;
+        }
+        let session = self.session.clone()?;
+        let (snapshot, document) = session.update(cx, |s, cx| {
+            cx.notify();
+            s.update_session(cx, |s| {
+                let snapshot = snapshot_for_macro(s).ok()?;
+                s.set_read_only(true);
+                Some((snapshot, s.serial()))
+            })
+        })?;
+        self.run = Some(ApplyRun {
+            runner: templater_runner(cx),
+            session: session.downgrade(),
+            document,
+            snapshot,
+            progress: TemplateRunProgress::default(),
+        });
+        self.controller.run_started(document);
+        self.after_change(cx);
+        Some(())
+    }
+
+    /// Stops the templater run; the document stays as it was.
+    pub fn stop_run(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = &mut self.run {
+            run.progress.stopping = true;
+            run.runner.stop();
+            cx.emit(TemplateEditorEvent::Changed);
+            cx.notify();
         }
     }
 
-    pub fn run_started(&mut self, document: SessionSerial, cx: &mut Context<Self>) {
-        self.controller.run_started(document);
-        self.after_change(cx);
+    /// The progress of the templater run on this document, while there is one.
+    pub fn run_progress(&self) -> Option<TemplateRunProgress> {
+        let run = self.run.as_ref().filter(|_| self.controller.applying())?;
+        Some(run.progress)
     }
 
-    /// Takes the report of a templater run that finished on `document`.
-    pub fn applied(&mut self, report: &str, document: SessionSerial, cx: &mut Context<Self>) {
-        self.edit(cx, |c, session| c.applied(report, Some(document), session));
-    }
-
-    pub fn run_ended(
-        &mut self,
-        ended: &str,
-        text: &str,
-        run_id: i32,
-        document: SessionSerial,
-        cx: &mut Context<Self>,
-    ) {
-        self.edit(cx, |c, session| {
-            c.run_ended(ended, text, run_id, document, session);
+    fn run_finished(&mut self, ran: TemplaterRun, cx: &mut Context<Self>) {
+        let Some(run) = self.run.take() else {
+            return;
+        };
+        run.release_document(cx);
+        let document = run.document;
+        let (ended, text_id) = match ran.outcome {
+            RunOutcome::Ok => match run.write(&ran, cx) {
+                Ok(report) => {
+                    show_report(&report, cx);
+                    self.edit(cx, |c, session| {
+                        c.applied(&report, Some(document), session);
+                    });
+                    ("applied", None)
+                }
+                Err(refused) => ("refused", Some(refused)),
+            },
+            RunOutcome::Failed | RunOutcome::NotValid => ("failed", None),
+            RunOutcome::Cancelled => ("cancelled", None),
+            RunOutcome::HelperLost => ("lost", Some("automation-the-script-s-helper-ended")),
+            RunOutcome::ForceStopped => ("stopped", Some("automation-the-macro-was-force-stopped")),
+        };
+        let text = text_id.map_or(ran.message, |id| {
+            cx.try_global::<I18nHandle>()
+                .map(|i18n| i18n.0.read(cx).get(id).into_owned())
+                .unwrap_or_default()
         });
+        self.edit(cx, |c, session| {
+            c.run_ended(ended, &text, 0, document, session);
+        });
+    }
+
+    /// Makes `line` the active line of the document.
+    pub fn show_line(&self, line: LineId, cx: &mut Context<Self>) {
+        if let Some(session) = self.session.clone() {
+            session.update(cx, |s, cx| s.navigate_to(line, cx));
+        }
     }
 
     fn heard(&mut self, message: FromHelper, cx: &mut Context<Self>) {
@@ -361,9 +543,74 @@ impl TemplateEditor {
                 self.edit(cx, TemplateEditorController::refresh);
             }
             FromHelper::Ran { run, preview } => {
-                self.preview.borrow_mut().finished(run, *preview);
+                self.preview.borrow_mut().finished(run, preview);
                 self.edit(cx, |c, session| c.poll_completions(session));
             }
+            FromHelper::Progress(percent) => {
+                if let Some(run) = &mut self.run {
+                    run.progress.percent = Some(percent);
+                    cx.emit(TemplateEditorEvent::Changed);
+                    cx.notify();
+                }
+            }
+            FromHelper::Applied(run) => self.run_finished(run, cx),
+        }
+    }
+
+    /// Puts the previewed lines on the video, or takes them off it.
+    fn push_to_video(&mut self, cx: &mut Context<Self>) {
+        let active = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|workspace| workspace.0.read(cx).active_session_entity());
+        let session = self
+            .session
+            .clone()
+            .filter(|session| active.as_ref() == Some(session));
+        let now = self
+            .window
+            .zip(session.as_ref())
+            .and_then(|(window, session)| {
+                let session = session.read(cx).session();
+                let (time_ms, playing) = media_time(window, cx);
+                self.controller.video_preview(session).then(|| OnVideo {
+                    document: session.serial(),
+                    changes: self.controller.video_changed_count(),
+                    window: self.controller.video_window(time_ms, playing, session),
+                })
+            });
+        if now == self.on_video {
+            return;
+        }
+        let (Some(window), Some(session), true) = (self.window, session, now.is_some()) else {
+            self.take_off_video(cx);
+            return;
+        };
+        self.on_video = now;
+        let editor = cx.weak_entity();
+        let of = session.downgrade();
+        let change: VideoChange = Rc::new(move |document, cx| {
+            let (time_ms, playing) = media_time(window, cx);
+            editor
+                .upgrade()
+                .zip(of.upgrade())
+                .and_then(|(editor, session)| {
+                    editor.read(cx).controller.video_document(
+                        document,
+                        time_ms,
+                        playing,
+                        session.read(cx).session(),
+                    )
+                })
+                .unwrap_or_else(|| document.clone())
+        });
+        show_on_video(PreviewSource::TemplateEditor(window), &session, change, cx);
+    }
+
+    fn take_off_video(&mut self, cx: &mut App) {
+        if self.on_video.take().is_some()
+            && let Some(window) = self.window
+        {
+            hide_from_video(PreviewSource::TemplateEditor(window), cx);
         }
     }
 
@@ -388,8 +635,73 @@ impl TemplateEditor {
             self.video_changes = video_changes;
             cx.emit(TemplateEditorEvent::VideoChanged);
         }
+        self.push_to_video(cx);
         cx.emit(TemplateEditorEvent::Changed);
         cx.notify();
+    }
+}
+
+fn show_report(report: &str, cx: &mut App) {
+    let Some(report) = read_karaoke_report(report) else {
+        return;
+    };
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let runtime = i18n.read(cx).runtime();
+    let summary = karaoke_report::summary(runtime, &report);
+    let details = karaoke_report::details(runtime, &report);
+    show_status_message(summary, STATUS_TIME, cx);
+    log_line(cx, LogSeverity::Info, "", details);
+}
+
+impl ApplyRun {
+    fn release_document(&self, cx: &mut App) {
+        let _ = self.session.update(cx, |s, cx| {
+            cx.notify();
+            s.update_session(cx, |s| {
+                if s.serial() == self.document {
+                    s.set_read_only(false);
+                }
+            });
+        });
+    }
+
+    /// Writes what the run made, as one undo step, and gives its report. A document that is still
+    /// trusted stays so. The error is the id of the reason it can't be written.
+    fn write(&self, ran: &TemplaterRun, cx: &mut App) -> Result<String, &'static str> {
+        let result = ran
+            .result
+            .as_ref()
+            .ok_or("automation-the-macro-s-changes-could")?;
+        let trust = lua_trust(cx);
+        let written = self.session.update(cx, |s, cx| {
+            s.update_session(cx, |s| {
+                if s.serial() != self.document {
+                    return Err("automation-the-subtitles-were-reloaded-while");
+                }
+                let trusted = trust.borrow().trusts(s);
+                apply_macro_result(s, &self.snapshot, result, &ran.macro_name, "").map_err(
+                    |failure| match failure.refusal {
+                        Some(CommandRefusal::StaleRevision) => {
+                            "automation-the-document-changed-while-the"
+                        }
+                        Some(CommandRefusal::Protected) => {
+                            "automation-the-protected-reference-can-t"
+                        }
+                        _ => "automation-the-macro-s-changes-could",
+                    },
+                )?;
+                if trusted {
+                    trust.borrow_mut().trust(s);
+                }
+                Ok(())
+            })
+        });
+        match written {
+            Ok(written) => written.map(|()| result.report.clone()),
+            Err(_) => Err("automation-its-document-was-closed-while"),
+        }
     }
 }
 
@@ -419,10 +731,167 @@ impl Timer {
 #[cfg(test)]
 mod tests {
     use gpui::{Empty, TestAppContext};
-    use hikari_ass::{SaveOptions, encode_ass};
-    use hikari_shell::{WorkspaceEntity, commit_pending_edits, register_shell_window};
+    use hikari_ass::{SaveOptions, encode_ass, load_ass};
+    use hikari_document::SubtitleDocument;
+    use hikari_lua_protocol::{MacroDialogueLine, MacroResult};
+    use hikari_shell::{
+        MediaSessionEntity, WorkspaceEntity, commit_pending_edits, document_on_video,
+        register_shell_window,
+    };
 
     use super::*;
+
+    struct OneLineTemplater;
+
+    impl KaraokeTemplaterPort for OneLineTemplater {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn preview(&mut self, snapshot: &MacroSnapshot, done: Box<dyn FnOnce(PreviewRun)>) {
+            let source = snapshot.dialogues.iter().find(|d| d.effect == "karaoke");
+            let made = source.map(|source| MacroDialogueLine {
+                id: 0,
+                generated_from: source.id,
+                effect: "fx".to_owned(),
+                text: "previewed".to_owned(),
+                ..source.clone()
+            });
+            done(PreviewRun {
+                result: Some(MacroResult {
+                    dialogues: made.into_iter().collect(),
+                    report: r#"{"report":"karaoke-templater"}"#.to_owned(),
+                    ..MacroResult::default()
+                }),
+                error: String::new(),
+            });
+        }
+
+        fn cancel_preview(&mut self) {}
+    }
+
+    #[gpui::test]
+    fn the_preview_is_on_the_video_unless_node_effects_shows_one(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        let media = cx.new(|_| MediaSessionEntity::new());
+        cx.update(|cx| {
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(MediaSessionHandle(media));
+        });
+        let editor = open_window(cx);
+        let document = workspace.update(cx, |w, cx| w.create_new_in(WindowId(0), cx));
+        cx.run_until_parked();
+        let session = workspace
+            .read_with(cx, |w, _| w.session_entity(document))
+            .expect("open");
+        let script = b"[Events]\n\
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha\n\
+            Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\blur2}\n";
+        session.update(cx, |s, cx| {
+            let loaded =
+                DocumentSession::new(SubtitleDocument::new(load_ass(script).document), false);
+            s.replace_session(loaded, cx);
+        });
+        cx.run_until_parked();
+        let on_video = |cx: &mut TestAppContext| {
+            let plain = session.read_with(cx, |s, _| s.document().clone());
+            let shown = cx.update(|cx| document_on_video(document, plain, cx));
+            shown
+                .lines()
+                .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+                .collect::<String>()
+        };
+
+        editor.update(cx, |e, cx| {
+            e.edit(cx, |c, s| {
+                c.set_templater(Some(Rc::new(RefCell::new(OneLineTemplater))));
+                c.trust_document(s);
+                c.set_shown(true, s);
+                c.set_preview_on_video(true);
+                c.flush_preview_timer(s);
+            });
+        });
+        assert!(on_video(cx).contains("previewed"));
+
+        let node_effects = PreviewSource::NodeEffects(WindowId(0));
+        let nothing: VideoChange = Rc::new(|_, _| SubtitleDocument::new(load_ass(b"").document));
+        cx.update(|cx| show_on_video(node_effects, &session, nothing, cx));
+        assert_eq!(on_video(cx), "");
+        cx.update(|cx| hide_from_video(node_effects, cx));
+        assert!(on_video(cx).contains("previewed"));
+
+        editor.update(cx, |e, cx| e.edit(cx, |c, s| c.set_shown(false, s)));
+        assert!(!on_video(cx).contains("previewed"));
+    }
+
+    #[gpui::test]
+    fn a_run_is_one_undo_step_and_the_document_is_read_only_only_while_it_runs(
+        cx: &mut TestAppContext,
+    ) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
+        let editor = open_window(cx);
+        let document = workspace.update(cx, |w, cx| w.create_new_in(WindowId(0), cx));
+        cx.run_until_parked();
+        let session = workspace
+            .read_with(cx, |w, _| w.session_entity(document))
+            .expect("open");
+        editor.update(cx, |e, cx| {
+            e.edit(cx, |c, s| {
+                c.set_templater(Some(Rc::new(RefCell::new(OneLineTemplater))));
+                c.set_shown(true, s);
+                assert!(c.insert_template("template syl", s));
+                c.flush_preview_timer(s);
+            });
+        });
+        let lines =
+            |cx: &mut TestAppContext| session.read_with(cx, |s, _| s.document().lines().count());
+        let read_only =
+            |cx: &mut TestAppContext| session.read_with(cx, |s, _| s.session().is_read_only());
+        let before = lines(cx);
+        let ends = |outcome, cx: &mut TestAppContext| {
+            editor.update(cx, |e, cx| {
+                assert!(e.start_run(false, cx).is_some());
+                let run = e.run.as_ref().expect("runs");
+                let mut dialogues = run.snapshot.dialogues.clone();
+                dialogues.push(MacroDialogueLine {
+                    id: 0,
+                    effect: "fx".to_owned(),
+                    ..MacroDialogueLine::default()
+                });
+                assert!(e.session(cx).expect("open").is_read_only());
+                let result = MacroResult {
+                    dialogues,
+                    info: run.snapshot.info.clone(),
+                    styles: run.snapshot.styles.clone(),
+                    ..MacroResult::default()
+                };
+                let run = TemplaterRun {
+                    outcome,
+                    macro_name: "Apply karaoke template".to_owned(),
+                    result: (outcome == RunOutcome::Ok).then_some(result),
+                    message: String::new(),
+                };
+                e.run_finished(run, cx);
+            });
+        };
+
+        ends(RunOutcome::HelperLost, cx);
+        assert!(!read_only(cx));
+        assert_eq!(lines(cx), before);
+
+        ends(RunOutcome::Ok, cx);
+        assert!(!read_only(cx));
+        editor.read_with(cx, |e, cx| {
+            assert!(e.controller().trusted(e.session(cx).expect("open")));
+        });
+        assert_eq!(lines(cx), before + 1);
+        session.update(cx, |s, cx| {
+            assert!(s.update_session(cx, DocumentSession::undo))
+        });
+        assert_eq!(lines(cx), before);
+    }
 
     fn open_window(cx: &mut TestAppContext) -> Entity<TemplateEditor> {
         cx.add_window(|_, _| Empty)

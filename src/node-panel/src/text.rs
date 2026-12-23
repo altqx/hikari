@@ -2,6 +2,7 @@ use gpui::{App, Keystroke, Window};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{CommandRegistry, HotkeyWindow, I18nHandle, KeymapHandle};
 
+use crate::catalogue_text::field_display_name;
 use crate::controller::{WireProblem, port_type_title_id};
 use crate::with_bundled_i18n;
 
@@ -15,6 +16,11 @@ fn with<R>(cx: &App, f: impl FnOnce(&hikari_i18n::I18n) -> R) -> R {
 /// The current locale's text for `id`.
 pub fn tr(cx: &App, id: &str) -> String {
     with(cx, |i18n| i18n.get(id).into_owned())
+}
+
+/// What the Inspector and the cards call the node field `name`.
+pub fn field_title(cx: &App, name: &str) -> String {
+    with(cx, |i18n| field_display_name(name, Some(i18n)))
 }
 
 /// `id` formatted with `$arg1`, `$arg2`… in order.

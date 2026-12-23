@@ -27,6 +27,8 @@ use super::tier_chip::TierChip;
 use super::tooltip::with_tooltip;
 use crate::adapters::I18nEntity;
 
+/// The frame's border, which qt-final counts in a field's padding.
+const FRAME_WIDTH: f32 = 1.0;
 const COMBO_TEXT_LEFT: f32 = 11.0;
 const COMBO_TEXT_RIGHT: f32 = 29.0;
 
@@ -356,8 +358,8 @@ impl RenderOnce for TextField {
         let mut frame = frame
             .id(self.id)
             .relative()
-            .pl(px(self.left_padding))
-            .pr(px(self.right_padding))
+            .pl(px(self.left_padding - FRAME_WIDTH))
+            .pr(px(self.right_padding - FRAME_WIDTH))
             .child(input);
         if self.invalid {
             frame = frame.child(
@@ -375,7 +377,7 @@ impl RenderOnce for TextField {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .left(px(x))
+                    .left(px(x - FRAME_WIDTH))
                     .flex()
                     .items_center()
                     .child(leading),
@@ -396,6 +398,9 @@ impl RenderOnce for TextField {
         frame
     }
 }
+
+/// What the kit keeps free right of a text area's wrapped lines; Qt keeps nothing.
+pub const TEXT_AREA_WRAP_ROOM: f32 = 10.0;
 
 /// Puts qt-final's 8 px beside `input`'s text and 6 px above and below it. The small input brings
 /// 8 px and 2 px of its own.
@@ -503,9 +508,16 @@ impl RenderOnce for TextArea {
             frame = menu.attach(frame, cx);
         }
         let frame = frame.id(self.id).items_start();
+        let body = div()
+            .flex_1()
+            .min_w_0()
+            .m(px(-FRAME_WIDTH))
+            .mr(px(-FRAME_WIDTH - TEXT_AREA_WRAP_ROOM));
         match self.height {
-            Some(height) => frame.h(px(height)).child(input.h_full()),
-            None => frame.h_auto().child(input),
+            Some(height) => frame
+                .h(px(height))
+                .child(body.h(px(height)).child(input.h_full())),
+            None => frame.h_auto().child(body.child(input)),
         }
     }
 }

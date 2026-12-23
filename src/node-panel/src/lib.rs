@@ -15,7 +15,6 @@ pub mod panels;
 pub mod sources_view;
 pub mod state;
 pub mod text;
-pub mod trust_bar;
 pub mod video_badge;
 pub mod widgets;
 

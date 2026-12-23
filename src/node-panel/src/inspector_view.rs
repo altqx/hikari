@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 
 use crate::controller::{FormFieldRow, FormModel, FormTagRow, InspectorModel, WiredInputRow};
 use crate::state::{NodeEffects, NodeEffectsEvent};
-use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
+use crate::text::{dispatch_global_key, field_title, tr, tr_args, tr_count};
 use crate::widgets::{
     BorderPx as _, CONTROL_HEIGHT, Menu, MenuKey, Pal, RADIUS, TextInput, TextKey, alpha, button,
     code_spans, combo, icon, menu_popup, port_marker, tool_button,
@@ -170,6 +170,12 @@ pub struct NodeInspectorView {
 }
 
 impl EventEmitter<PanelEvent> for NodeInspectorView {}
+
+fn row_title(f: &FormFieldRow, cx: &App) -> String {
+    f.label
+        .as_deref()
+        .map_or_else(|| field_title(cx, &f.name), label_text)
+}
 
 fn label_text(name: &str) -> String {
     let spaced = name.replace('_', " ");
@@ -2245,7 +2251,7 @@ impl NodeInspectorView {
         pal: &Pal,
         cx: &App,
     ) -> AnyElement {
-        let title = label_text(f.label.as_deref().unwrap_or(&f.name));
+        let title = row_title(f, cx);
         let mut inner = div()
             .flex_1()
             .min_w_0()
@@ -2923,14 +2929,10 @@ impl Render for NodeInspectorView {
             } else {
                 ""
             };
-            probe(
-                &label_text(f.label.as_deref().unwrap_or(&f.name)),
-                port,
-                10.0,
-            );
+            probe(&row_title(f, cx), port, 10.0);
         }
         for w in &wired_rows {
-            probe(&label_text(&w.name), "", 10.0);
+            probe(&field_title(cx, &w.name), "", 10.0);
         }
         if let Some(i) = insp.as_ref().filter(|_| one) {
             for (p, _) in &i.values {
@@ -3354,7 +3356,7 @@ impl Render for NodeInspectorView {
                     text = text.child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(SharedString::from(label_text(&w.port))),
+                            .child(SharedString::from(field_title(cx, &w.port))),
                     );
                 }
                 text = text.child(
