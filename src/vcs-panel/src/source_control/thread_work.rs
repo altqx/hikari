@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::app::KeptFromAi;
 use super::service::{SourceControl, SourceControlHandle};
 use super::sync::{FETCH, PULL, PUSH};
+use super::text::tr;
 use crate::pull_requests::{Hosted, Whereabouts, pull_requests};
 
 const CHANGING: &str = "source-control-thread-changes";
