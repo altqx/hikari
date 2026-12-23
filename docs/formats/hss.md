@@ -535,10 +535,10 @@ The others say what is different. Only what the user changed is written, after t
 | --- | --- |
 | `[template]` | `kanji` or `translation` when it is made from that line of the karaoke block. Then `syl`, `word`, `furi` or `highlight` and its number in the karaoke line, and `char` and its number in that unit, or in the line when there is none. Then `loop` for each loop, the outer one first; a named loop is `loop:name` |
 | `[graph]` | The same units, then `loop:` with the node's id for each node that makes several of one, the outer one first: `loop:petals 3`. So a node added between them doesn't move a change to another Line |
-| `[effect]` `gradient` | `along` and a point from 0 to 1 on the gradient's way: the strip that covers it. With `mode: by-char`, `char`. None when there is one Line |
+| `[effect]` `gradient` | `along` and a point from 0 to 1 on the gradient's way: the strip that covers it. None when there is one Line, as with `mode: by-char` |
 | `[effect]` `layers` | `glow` and its number in the block, `second-border`, `border`, `shadow` and its step, the nearest first, or `text` for the source as the effect leaves it |
 | `[effect]` `frames` | `time` and a number of seconds from the source's start: the Line shown at that moment |
-| `[motion]` | `frame` and its number in the track, as `reference:` counts. None when the motion is linear |
+| `[motion]` | `frame` and its number in the track, as `reference:` counts: the first one the Line shows. A change goes to the Line that shows that frame. None when the motion is linear |
 
 - **`nth`** and a number is the last part, for Lines that are the same in all of this: `nth 2` is the second of them. The first has no `nth`.
 - **Points.** `along` and `time` name a point inside the Line, not its number. So a change stays where it is in the picture when strips get wider or a Line is trimmed. HikariSub writes the middle of the Line.
@@ -832,7 +832,8 @@ hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-
 | The block's settings, a template or a graph, Reroll, Update rules | Stay, and find their Lines by the rules above |
 | The source's text or times | Stay. `at:`, `unit:` and `source-times:` follow a syllable or character that was moved, renamed or retimed in the app |
 | The source is deleted or cut | Go with it, and come back with undo |
-| Its effect is removed, or the template or graph is deleted | Go with it, and the notice says how many |
+| Its effect is removed with **Remove effect** | Go with it, and the notice says how many |
+| A template or graph is deleted, or a tool takes its block away | Stay without a Line, so Problems lists them |
 | Duplicate, copy and paste | Copied with new ids. `source:` and `by:` name the pasted blocks, or the same template or graph as before. When that block isn't in the file pasted into, they are left out and the notice says how many |
 | Split | A change goes to the part that has its unit, or its moment for `time`. Any other is copied to both parts |
 | Join | The first Line's stay. The second's come along, counted on from the first's, when the same block makes the joined Line's output and their place is a unit or a `time`. The others go, and the notice says how many |

@@ -37,6 +37,7 @@ use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::net::{PluginHttpRelay, UreqTransport};
 use hikari_plugin_runtime::package::this_platform;
 use hikari_plugin_runtime::process::ProcessState;
+use hikari_plugin_runtime::program_clean_up::ProgramCleanUp;
 use hikari_plugin_runtime::program_downloads::PluginProgramDownloads;
 use hikari_plugin_runtime::programs::{
     PluginProgramContext, PluginPrograms, ProgramError, ProgramEvent,
@@ -46,8 +47,9 @@ use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
     PluginApiFallback, PluginFileAccessHandle, PluginFilesGuard, PluginProgram,
     PluginProgramControl, PluginProgramControls, PluginProgramState, PluginRuntimeGlobal,
-    StoppedServer, emit_plugin_event, emit_program_event, let_plugins_start, plugin_process_state,
-    plugin_secrets, report_program_refusal, set_start_settings, start_plugin,
+    StoppedServer, emit_plugin_event, emit_program_event, let_plugins_start, on_plugins_changed,
+    plugin_installer, plugin_process_state, plugin_secrets, report_program_refusal,
+    set_start_settings, start_plugin,
 };
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
@@ -120,6 +122,7 @@ struct Shared {
     problems: LanguageProblemsStore,
     problems_dirty: AtomicBool,
     fetching: Mutex<BTreeSet<String>>,
+    cleaning_up: AtomicBool,
     download_problems: Mutex<BTreeMap<String, String>>,
     downloads_done: Mutex<Vec<(String, Option<String>)>>,
     stopped_servers: Mutex<BTreeMap<String, Vec<StoppedLanguageServer>>>,
@@ -189,6 +192,7 @@ pub struct PluginProgramsGlobal {
     shared: Arc<Shared>,
     installed: Arc<PluginProgramDownloads>,
     downloads: Arc<Mutex<PluginProgramDownloads>>,
+    clean_up: Arc<ProgramCleanUp>,
 }
 
 impl Global for PluginProgramsGlobal {}
@@ -274,6 +278,7 @@ pub fn install(user_folder: Option<PathBuf>, transport: Arc<UreqTransport>, cx: 
         programs_root.clone(),
         transport.clone(),
     ));
+    let clean_up = Arc::new(ProgramCleanUp::new(programs_root.clone()));
     let relay = Arc::new(PluginHttpRelay::new(transport.clone()));
     let resolver = Arc::clone(&installed);
     let downloads = Arc::new(Mutex::new(PluginProgramDownloads::new(
@@ -326,7 +331,11 @@ pub fn install(user_folder: Option<PathBuf>, transport: Arc<UreqTransport>, cx: 
             let _ = news.unbounded_send(PluginNews::Event(event));
         },
     );
-    let programs = Arc::new(programs.with_secret_mask(secret_mask));
+    let programs = Arc::new(
+        programs
+            .with_secret_mask(secret_mask)
+            .with_clean_up(clean_up.clone()),
+    );
     plugin_mcp::start_through(&programs, &shared, cx);
 
     let servers_shared = shared.clone();
@@ -368,7 +377,11 @@ pub fn install(user_folder: Option<PathBuf>, transport: Arc<UreqTransport>, cx: 
         shared,
         installed,
         downloads,
+        clean_up: clean_up.clone(),
     };
+    if let Some(watch) = on_plugins_changed(cx, move |_| clean_up.ask()) {
+        watch.detach();
+    }
     cx.set_global(global.clone());
     cx.set_global(PluginProgramControls(Rc::new(global.clone())));
     let guarded = global.clone();
@@ -515,6 +528,30 @@ fn fetch_programs(global: &PluginProgramsGlobal, plugin: &str, manifest: &Manife
     thread::spawn(move || {
         let result = lock(&downloads).fetch(&plugin, &manifest, network);
         lock(&shared.downloads_done).push((plugin, result.err()));
+    });
+}
+
+/// Removes the downloaded programs nothing needs any more, in the background.
+fn remove_unneeded_programs(global: &PluginProgramsGlobal, cx: &App) {
+    if global.shared.cleaning_up.load(Ordering::SeqCst) || !global.clean_up.take_due() {
+        return;
+    }
+    let Some(installer) = plugin_installer(cx) else {
+        return;
+    };
+    let (shared, clean_up) = (global.shared.clone(), global.clean_up.clone());
+    let downloads = global.downloads.clone();
+    shared.cleaning_up.store(true, Ordering::SeqCst);
+    thread::spawn(move || {
+        let _not_downloading = lock(&downloads);
+        let _ = installer.with_needed_downloads(|mut needed| {
+            for (plugin, loaded) in lock(&shared.plugins).iter() {
+                needed.add(plugin, PluginProgramDownloads::hashes(&loaded.manifest));
+            }
+            clean_up.set_aside(&needed);
+        });
+        clean_up.delete_set_aside();
+        shared.cleaning_up.store(false, Ordering::SeqCst);
     });
 }
 
@@ -673,6 +710,7 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
     }
     let resettled = sync_plugins(global, tracked, cx);
     finish_downloads(global, tracked, cx);
+    remove_unneeded_programs(global, cx);
     let docs_changed = sync_documents(global, tracked, cx);
     if docs_changed {
         let _ = global.servers.send(ServersNews::Documents);
@@ -859,6 +897,12 @@ fn sync_plugins(
         if !wanted.contains(id) {
             global.programs.end(id);
         }
+    }
+    let downloads = |(_, entry): &(String, PluginEntry)| {
+        !PluginProgramDownloads::hashes(&entry.manifest).is_empty()
+    };
+    if plugins.iter().any(downloads) {
+        global.clean_up.join_copies();
     }
     *lock(&global.shared.plugins) = plugins.iter().cloned().collect();
     for (id, entry) in &plugins {

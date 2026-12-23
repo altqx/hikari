@@ -1,4 +1,6 @@
 use crate::binding::HssBinding;
+use crate::change_follow::note_left_out;
+use crate::changes::{changes_in_lines, take_changes};
 use crate::edit::{HssEditError, edit_hss};
 use crate::effects::release_sources;
 use crate::generated::{GeneratedView, SourceState, add_used_styles};
@@ -8,8 +10,8 @@ use crate::rows::GeneratedLines;
 use hikari_ass::KARA_FROM_KEY;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    CURRENT_ENGINE, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, GraphBlock, HssBlock,
-    HssDocument, HssId, IdError, KaraokeBlock, TextDirection,
+    CURRENT_ENGINE, ChangeBlock, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, GraphBlock,
+    HssBlock, HssDocument, HssId, IdError, KaraokeBlock, TextDirection,
 };
 use hikari_subtitle::{Arranged, Extradata, Line, LineId, LineVisibility, SharedLine};
 use std::collections::{HashMap, HashSet};
@@ -26,6 +28,8 @@ pub enum GeneratedEditError {
     NothingGenerated(LineId),
     /// The Lines of this source aren't made for the Document as it is now, so baking could lose some.
     NotMade(HssId),
+    /// The block can't say which of its Lines this is, so a change of it alone couldn't be kept.
+    NoPlace(LineId),
     Id(IdError),
 }
 
@@ -65,7 +69,7 @@ impl Baked {
 }
 
 /// The effect or motion block that makes each Line's output: the first effect that names it, else the first motion.
-fn generators(hss: &HssDocument) -> HashMap<&HssId, usize> {
+pub(crate) fn generators(hss: &HssDocument) -> HashMap<&HssId, usize> {
     let mut found = HashMap::new();
     let effects = hss.blocks.iter().enumerate().filter_map(|(at, b)| match b {
         HssBlock::Effect(effect) => Some((at, &effect.sources)),
@@ -191,7 +195,7 @@ impl<'a> Planner<'a> {
     }
 }
 
-fn without_direction_marks(text: &str, direction: TextDirection) -> String {
+pub(crate) fn without_direction_marks(text: &str, direction: TextDirection) -> String {
     let mark = match direction {
         TextDirection::Auto => return text.to_owned(),
         TextDirection::Ltr => '\u{200e}',
@@ -320,10 +324,16 @@ fn apply(
         after.insert(source.id, baked);
     }
 
+    let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
+    let sources = plan.sources.iter();
+    let changes: HashSet<HssId> = sources
+        .flat_map(|source| changes_in_lines(binding, view, source))
+        .collect();
     edit_hss(document, |hss| {
         remove_blocks(hss, &plan.blocks);
         let baked: Vec<HssId> = plan.sources.iter().cloned().collect();
         release_sources(hss, &baked, |_| true);
+        take_changes(hss, &changes);
         Ok(())
     })?;
     let baked = plan.sources.iter().filter_map(|id| view.lines.get(id));
@@ -456,7 +466,8 @@ pub fn bake_all(
 }
 
 /// Removes the effects of `sources`, which stay as ordinary Lines, and takes them out of their motion blocks, whose
-/// other Lines keep moving. Gives how many blocks changed.
+/// other Lines keep moving. The changes of their generated Lines go too, see [`HssBinding::left_out`]. Gives how many
+/// blocks changed.
 pub fn remove_effects(
     document: &mut SubtitleDocument,
     sources: &[LineId],
@@ -474,11 +485,22 @@ pub fn remove_effects(
     let is_motion = |block: &HssBlock| matches!(block, HssBlock::Motion(_));
     let moves = |id: &HssId| is_motion(&binding.hss.blocks[generators[id]]);
     let still: Vec<HssId> = ids.iter().map(|(_, id)| id.clone()).filter(moves).collect();
+    let id_at = |at: usize| binding.hss.blocks[at].id();
+    let removed: HashSet<&HssId> = blocks.iter().filter_map(|at| id_at(*at)).collect();
+    let is_of_removed = |change: &&ChangeBlock| {
+        let maker = generators.get(&change.source).and_then(|at| id_at(*at));
+        removed.contains(&change.by)
+            || (still.contains(&change.source) && maker == Some(&change.by))
+    };
+    let changes = binding.changes().filter(is_of_removed);
+    let changes: HashSet<HssId> = changes.map(|change| change.id.clone()).collect();
     edit_hss(document, |hss| {
         remove_blocks(hss, &blocks);
         release_sources(hss, &still, is_motion);
+        take_changes(hss, &changes);
         Ok(())
     })?;
+    note_left_out(document, changes.len());
     Ok(count)
 }
 
@@ -492,7 +514,7 @@ fn seed_of(block: &mut HssBlock) -> Option<&mut Option<HssId>> {
 }
 
 impl HssBinding {
-    fn directions(&self) -> HashMap<String, TextDirection> {
+    pub(crate) fn directions(&self) -> HashMap<String, TextDirection> {
         let included = self.included.iter().flat_map(|included| &included.styles);
         let own = self.hss.blocks.iter().filter_map(|block| match block {
             HssBlock::Style(style) => Some(style),

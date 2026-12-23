@@ -150,6 +150,15 @@ pub(super) fn show_row_menu(
                 }
             }
             menu.separator();
+            if let Some(in_project) = source_control.in_project(within.1, &full) {
+                let app = Rc::clone(&app);
+                menu.row(
+                    "source-control-show-in-explorer",
+                    "explorer",
+                    true,
+                    move |_, window, cx| app.show_in_explorer(&in_project, window, cx),
+                );
+            }
             let copied = full.to_string_lossy().into_owned();
             menu.row(
                 "source-control-copy-path",
@@ -191,6 +200,14 @@ pub(super) fn show_row_menu(
         Row::Tag(tag) => ref_rows(&mut menu, &PickedRef::Tag(tag.name.clone()), false),
         Row::Stash(stash) => {
             let (applied, popped, dropped) = (stash.clone(), stash.clone(), stash.clone());
+            let shown = stash.clone();
+            menu.row(
+                "source-control-stash-show",
+                "changes",
+                true,
+                move |it, _, cx| it.show_stash(&shown, cx),
+            );
+            menu.separator();
             menu.change(
                 "source-control-stash-apply",
                 "stash-apply",

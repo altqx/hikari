@@ -9,6 +9,7 @@ pub const BAKE_GENERATED: &str = "GRID_BAKE_GENERATED_LINES";
 pub const REROLL_GENERATED: &str = "GRID_REROLL_GENERATED_LINES";
 pub const REMOVE_EFFECT: &str = "GRID_REMOVE_LINE_EFFECT";
 pub const EDIT_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
+pub const UNDO_GENERATED_CHANGES: &str = "hss.generated.undo_changes";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
 pub const GROUP_SELECT: &str = "grid.menu.group.select";
@@ -72,16 +73,21 @@ pub struct GeneratedMenu {
     /// `None` when the block is in an included file.
     pub kind: Option<GeneratorKind>,
     pub uses_chance: bool,
+    /// The user changed one of the Lines it makes.
+    pub has_changes: bool,
 }
 
 impl GeneratedMenu {
-    fn rows(self) -> Vec<MenuItem> {
+    fn rows(self, i18n: &I18n) -> Vec<MenuItem> {
+        let undo = i18n.get("hss-undo-its-changes");
+        let undo = LiteralMenuItem::new(UNDO_GENERATED_CHANGES, undo.into_owned());
         let edit = self.kind.and_then(GeneratorKind::edit_label);
         let remove = self.kind.and_then(GeneratorKind::remove_label);
         let rows = [
             edit.map(|label| MenuItem::command(EDIT_EFFECT, label)),
             (self.uses_chance).then(|| MenuItem::command(REROLL_GENERATED, "hss-generated-reroll")),
             Some(MenuItem::command(BAKE_GENERATED, "hss-generated-bake")),
+            (self.has_changes).then(|| undo.into()),
             remove.map(|label| MenuItem::command(REMOVE_EFFECT, label)),
             Some(MenuItem::Separator),
         ];
@@ -151,7 +157,8 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             M::Separator,
         ]);
     }
-    items.extend(toggles.generated.into_iter().flat_map(GeneratedMenu::rows));
+    let generated = toggles.generated.into_iter();
+    items.extend(generated.flat_map(|generated| generated.rows(i18n)));
     items.extend([
         M::submenu(
             "grid-insert",

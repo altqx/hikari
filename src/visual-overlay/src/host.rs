@@ -7,7 +7,7 @@ use gpui::{App, Entity};
 use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection};
 use hikari_hss_generate::{kept_gradients, set_gradient};
 use hikari_hss_session::HssBinding;
-use hikari_seams::TextMeasurePort;
+use hikari_seams::{FontEnvironment, TextMeasurePort};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, LineSpan, LineText, LogSeverity, PreviewSource, ServiceRegistryGlobal,
@@ -52,7 +52,7 @@ pub(crate) struct VisualHostState {
     pub video_time_ms: i64,
     pub has_video: bool,
     pub playing: bool,
-    pub font_reloads: u64,
+    pub fonts: FontEnvironment,
     pub dirty_overlay: bool,
     pub dirty_preview: bool,
     pub preview_active: bool,
@@ -83,7 +83,7 @@ impl VisualHostState {
             video_time_ms: 0,
             has_video: false,
             playing: false,
-            font_reloads: 0,
+            fonts: FontEnvironment::default(),
             dirty_overlay: true,
             dirty_preview: false,
             preview_active: false,
@@ -165,7 +165,9 @@ impl VisualHostState {
                 self.timebase = LegacyTimebase::from_timecodes(media.timeline().timecodes());
                 self.timeline_generation = generation;
             }
-            self.font_reloads = media.font_environment().generation;
+            if self.fonts.generation != media.font_environment().generation {
+                self.fonts = media.font_environment().clone();
+            }
         }
 
         if let Some(settings_handle) = cx.try_global::<SettingsHandle>() {
@@ -503,7 +505,19 @@ impl VisualHost for VisualHostBridge<'_> {
     }
 
     fn font_reloads(&self) -> u64 {
-        self.state.font_reloads
+        self.state.fonts.generation
+    }
+
+    fn font_leased(&self, name: &str) -> bool {
+        self.state.fonts.has_face_named(name)
+    }
+
+    fn falls_back_to_leased(&self, font: &str, bold: bool, italic: bool, text: &str) -> bool {
+        self.text_measure.as_deref().is_some_and(|measure| {
+            self.state
+                .fonts
+                .may_fill_in(measure, font, bold, italic, text)
+        })
     }
 
     fn ignore_filtered(&self) -> bool {

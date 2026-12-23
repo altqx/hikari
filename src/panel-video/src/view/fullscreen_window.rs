@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Global, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, point, rgba,
+    AnyView, Global, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, point,
+    rgba,
 };
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, DialogHost, adopt_window, move_focus_by_tab,
@@ -210,6 +211,17 @@ impl Render for VideoFullscreenRoot {
             .on_key_down(move |ev: &KeyDownEvent, window, cx| {
                 let on_control = window.focused(cx).is_some_and(|focus| focus != picture);
                 if on_control && move_focus_by_tab(ev, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                let chrome = panel_key_down.update(cx, |panel, cx| {
+                    let typesetting = panel.is_typesetting_fullscreen();
+                    let chrome = typesetting.then(|| panel.tool_chrome(cx)).flatten()?;
+                    Some((panel.typesetting_regions.clone(), chrome.typesetting))
+                });
+                if let Some((regions, chrome)) = chrome
+                    && regions.take_key(&ev.keystroke, &chrome, &picture, window, cx)
+                {
                     cx.stop_propagation();
                     return;
                 }
@@ -512,6 +524,10 @@ impl VideoPanelView {
                 let Some(chrome) = self.tool_chrome(cx).map(|chrome| chrome.typesetting) else {
                     return root.child(stage_wrap.children(hint));
                 };
+                let regions = &self.typesetting_regions;
+                let region = |focus: &FocusHandle, pane: AnyView| {
+                    div().flex_shrink_0().track_focus(focus).child(pane)
+                };
                 let split = || div().flex_shrink_0().bg(pal.line);
                 let picture = div()
                     .flex()
@@ -521,7 +537,7 @@ impl VideoPanelView {
                     .h_full()
                     .child(stage_wrap.children(hint).min_h_0())
                     .child(split().h(px(1.0)).w_full())
-                    .child(chrome.line_box);
+                    .child(region(&regions.line_box, chrome.line_box));
                 let body = div()
                     .flex()
                     .flex_row_for(program_direction(cx))
@@ -532,13 +548,13 @@ impl VideoPanelView {
                     .child(split().w(px(1.0)).h_full())
                     .child(picture)
                     .child(split().w(px(1.0)).h_full())
-                    .child(chrome.inspector);
+                    .child(region(&regions.inspector, chrome.inspector).h_full());
                 root.bg(pal.panel)
-                    .child(chrome.top)
+                    .child(region(&regions.top, chrome.top))
                     .child(split().h(px(1.0)).w_full())
                     .child(body)
                     .child(split().h(px(1.0)).w_full())
-                    .child(chrome.status)
+                    .child(region(&regions.status, chrome.status))
             }
             FullscreenMode::Simple => root.child(stage_wrap.children(hint)),
         }

@@ -1,10 +1,13 @@
 use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::common::{TempDir, TestSigner};
 use hikari_minisign::Refusal;
 use hikari_plugin_protocol::registry::FolderGrantRecord;
 use hikari_plugin_runtime::installer::{Change, InstallRefusalKind, Installer, PluginFolders};
 use hikari_plugin_runtime::package::{PackageFile, PackageProblemKind};
+use hikari_plugin_runtime::program_clean_up::ProgramCleanUp;
 use serde_json::json;
 
 fn make_installer(root: &TempDir) -> Installer {
@@ -400,4 +403,86 @@ fn changes_made_at_the_same_time_are_all_kept() {
     let kept = inst.registry().unwrap();
     assert_eq!(kept.len(), ids.len());
     assert!(kept.values().all(|plugin| plugin.installed >= 21));
+}
+
+#[test]
+fn only_downloads_nothing_needs_are_removed_and_nothing_outside_their_folder() {
+    let dir = TempDir::new("inst-downloads");
+    let inst = make_installer(&dir);
+    let id = "com.example.hello";
+    let platform = hikari_plugin_runtime::package::this_platform();
+    let [previous, installed, old, running] = ["a", "b", "c", "d"].map(|c| c.repeat(64));
+    for (version, sha256) in [("1.0.0", &previous), ("1.1.0", &installed)] {
+        let download = json!({"url": "https://example.com/tool", "sha256": sha256, "size": 4});
+        let tool =
+            json!({"id": "tool", "title": "Tool", "platforms": {platform: {"download": download}}});
+        let extra = format!(
+            r#", "permissions": {{"programs": "Runs it"}}, "contributes": {{"programs": [{tool}]}}"#
+        );
+        let files = package_files(id, version, &extra);
+        let review = inst.review(&package_bytes(id, version), files, None);
+        inst.install(&review.expect("reviews"), false)
+            .expect("installs");
+    }
+
+    let root = dir.path.join("plugin-programs");
+    let gone = "com.example.gone";
+    let program = |folder: PathBuf| {
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("tool"), b"tool").unwrap();
+        folder.join("tool")
+    };
+    let kept = [&previous, &installed].map(|sha256| program(root.join(id).join(sha256)));
+    let unneeded = [root.join(id).join(&old), root.join(gone).join(&old)].map(program);
+    let in_use = program(root.join(gone).join(&running));
+    let outside = [
+        program(dir.path.join("documents").join(&old)),
+        program(dir.path.join("plugin-data").join(gone)),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let documents = dir.path.join("documents");
+        symlink(&documents, root.join("com.example.linked")).unwrap();
+        symlink(documents.join(&old), root.join(gone).join("e".repeat(64))).unwrap();
+        symlink(&documents, root.join(".gone-1-1")).unwrap();
+        symlink(&documents, unneeded[0].with_file_name("inner")).unwrap();
+    }
+    let clean = |copy: &ProgramCleanUp| {
+        inst.with_needed_downloads(|needed| copy.set_aside(&needed))
+            .expect("reads the plugins file");
+        copy.delete_set_aside();
+    };
+
+    let this_copy = Arc::new(ProgramCleanUp::new(root.clone()));
+    let other_copy = ProgramCleanUp::new(root.clone());
+    other_copy.join_copies();
+    clean(&this_copy);
+    assert!(unneeded.iter().all(|file| file.is_file()));
+    drop(other_copy);
+
+    let program_runs = this_copy.hold(gone, &running);
+    this_copy.take_due();
+    clean(&this_copy);
+    assert!(unneeded.iter().all(|file| !file.exists()));
+    assert!(in_use.is_file());
+
+    drop(program_runs);
+    assert!(this_copy.take_due());
+    clean(&this_copy);
+    assert!(!in_use.exists());
+    assert!(kept.iter().chain(&outside).all(|file| file.is_file()));
+
+    #[cfg(unix)]
+    {
+        let linked_root = dir.path.join("linked-programs");
+        std::os::unix::fs::symlink(dir.path.join("elsewhere"), &linked_root).unwrap();
+        let elsewhere = program(dir.path.join("elsewhere").join(gone).join(&old));
+        clean(&ProgramCleanUp::new(linked_root));
+        assert!(elsewhere.is_file());
+    }
+
+    fs::write(&inst.folders().registry, "{").unwrap();
+    let unread = inst.with_needed_downloads(|needed| this_copy.set_aside(&needed));
+    assert!(unread.is_err() && kept.iter().all(|file| file.is_file()));
 }

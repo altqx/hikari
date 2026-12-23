@@ -3,7 +3,7 @@ use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::channel::oneshot;
@@ -150,15 +150,16 @@ pub struct GrammarGroupInfo {
 
 /// Returns localized metadata for all 15 grammar rule groups (961 total rules).
 pub fn grammar_groups_metadata(groups_on: &[bool; 15], i18n: &I18n) -> Vec<GrammarGroupInfo> {
-    let ids = group_ids();
-    let mut counts = [0usize; 15];
-    for rule in rules() {
-        if let Some(idx) = group_of_rule(rule.name)
-            && idx < counts.len()
-        {
-            counts[idx] += 1;
+    static COUNTS: LazyLock<[usize; 15]> = LazyLock::new(|| {
+        let mut counts = [0; 15];
+        for rule in rules() {
+            if let Some(count) = group_of_rule(rule.name).and_then(|at| counts.get_mut(at)) {
+                *count += 1;
+            }
         }
-    }
+        counts
+    });
+    let ids = group_ids();
     (0..15)
         .map(|index| GrammarGroupInfo {
             index,
@@ -168,7 +169,7 @@ pub fn grammar_groups_metadata(groups_on: &[bool; 15], i18n: &I18n) -> Vec<Gramm
             description_ftl: GROUP_DESC_FTL[index],
             title: i18n.get(GROUP_TITLE_FTL[index]).into_owned(),
             description: i18n.get(GROUP_DESC_FTL[index]).into_owned(),
-            rule_count: counts[index],
+            rule_count: COUNTS[index],
             enabled: groups_on[index],
         })
         .collect()

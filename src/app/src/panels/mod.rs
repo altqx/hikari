@@ -214,8 +214,11 @@ fn build_entry(
     if entry.icon().is_none() || ids::icon(name) != "panels" {
         entry = entry.with_icon(ids::icon(name));
     }
-    catalog.insert(entry.clone());
-    Some(entry)
+    catalog.insert(entry);
+    if is_plugin_panel(name) {
+        plugin_panels::name_in(catalog, i18n, cx);
+    }
+    catalog.get(name)
 }
 
 /// What each floating window draws over its panels: the edges that resize it, its menus and its
@@ -423,12 +426,15 @@ pub(crate) fn build_dock(
         notices: panel_notices,
         locked: layout_locked,
     } = read_layout(folder.as_deref().filter(|_| first));
-    let by_qt_final = first && !matches!(saved, Some((Arrangement::Envelope(_), _)));
+    let docked = |panel: &str| match &saved {
+        Some((Arrangement::Envelope(layout), _)) => layout.contains(&format!("\"{panel}\"")),
+        _ => false,
+    };
     let default_side_bars = default_side_bars(false, window_width, cx);
-    let mut sidebars = side_bars::read(default_side_bars, by_qt_final, cx);
+    let (mut sidebars, outdated) = side_bars::read(default_side_bars, docked, cx);
     sidebars.rtl = rtl;
     let area = middle_area(window, &sidebars, 0.0, cx);
-    let saved_side_bars = (!by_qt_final).then(|| sidebars.clone());
+    let saved_side_bars = (!first || !outdated).then(|| sidebars.clone());
     let preset = saved
         .as_ref()
         .and_then(|(arrangement, _)| arrangement.preset())
@@ -588,6 +594,7 @@ fn install_shared(i18n: &Entity<I18nEntity>, cx: &mut App) {
         for panels in cx.global::<ShellPanels>().windows.values() {
             let catalog = panels.dock.read(cx).catalog();
             store.translate_titles(catalog, i18n.read(cx).runtime());
+            plugin_panels::name_in(catalog, &i18n, cx);
         }
     })
     .detach();
@@ -979,7 +986,9 @@ fn open_at_first_place(
                         giver: None,
                     }),
                 }
-            } else if let Some(column) = grid_node.and_then(|node| column_right_of(tree, node)) {
+            } else if name != ids::EXPLORER
+                && let Some(column) = grid_node.and_then(|node| column_right_of(tree, node))
+            {
                 FirstPlace::TabOf(column)
             } else {
                 let node = grid_node.unwrap_or_else(|| tree.root().id());
@@ -988,10 +997,16 @@ fn open_at_first_place(
                 let own = least
                     .get(&panel_id)
                     .map_or(TAB_GROUP_LEAST, |size| f32::from(size.width));
+                let room = f32::from(room);
+                let (side, wanted) = if name == ids::EXPLORER {
+                    (Placement::Left, own.max((room / 5.0).round()))
+                } else {
+                    (Placement::Right, own.min((room / 3.0).round()))
+                };
                 FirstPlace::Beside(Slot {
                     node,
-                    side: Placement::Right,
-                    wanted: own.min((f32::from(room) / 3.0).round()),
+                    side,
+                    wanted,
                     giver: None,
                 })
             }
@@ -1085,7 +1100,7 @@ fn split_left_of_column(
                 .map(|size| f32::from(size.height))
                 .collect();
             let rows =
-                joined_slots(tree, *top, Axis::Vertical, container).map(|(_, ix, mut rows)| {
+                joined_slots(tree, *top, Placement::Top, container).map(|(_, ix, mut rows)| {
                     rows.splice(ix..ix + column.len(), [heights.iter().sum()]);
                     rows
                 });
@@ -1169,16 +1184,21 @@ fn column_right_of(tree: &PaneTree, node: NodeId) -> Option<NodeId> {
 fn joined_slots(
     tree: &PaneTree,
     node: NodeId,
-    wanted_axis: Axis,
+    side: Placement,
     container: Size<Pixels>,
 ) -> Option<(NodeId, usize, Vec<f32>)> {
+    let wanted_axis = side.axis();
     let root = tree.root();
     let (split, ix, total) = if root.id() == node {
         let PaneRef::Split { children, .. } = root.kind() else {
             return None;
         };
         let total = container.along(wanted_axis);
-        (root, children.len().checked_sub(1)?, f32::from(total))
+        let ix = match side {
+            Placement::Left | Placement::Top => 0,
+            _ => children.len().checked_sub(1)?,
+        };
+        (root, ix, f32::from(total))
     } else {
         let mut found = None;
         find_deepest_split(root, node, wanted_axis, container, &mut found);
@@ -1216,7 +1236,7 @@ fn split_beside(
     let container = placement_container_size(area, DockPlacement::Center);
     let (joined, room) = area.layout(DockPlacement::Center).map(|tree| {
         let room = node_size_in_tree(tree.root(), node, container);
-        (joined_slots(tree, node, axis, container), room)
+        (joined_slots(tree, node, side, container), room)
     })?;
     area.move_panel(
         panel,
@@ -1363,6 +1383,18 @@ pub(crate) fn close_panel(
         cx.emit(DockWorkspaceEvent::SideBarsChanged);
     });
     stop_closed_check(dock, name, cx);
+}
+
+/// Closes a docked or floating panel. One in a side bar keeps its icon, as in qt-final.
+pub(crate) fn close_unless_in_side_bar(
+    dock: &Entity<DockWorkspace>,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if dock.read(cx).sidebars().contains_panel(name).is_none() {
+        close_panel(dock, name, window, cx);
+    }
 }
 
 fn stop_check_without_panel(shell: WindowId, cx: &mut App) {
@@ -1936,10 +1968,11 @@ pub(crate) fn update_side_bars(
 }
 
 pub(crate) fn reset_side_bars(shell: WindowId, cx: &mut App) {
-    in_shell_window(shell, cx, |dock, window, cx| {
+    let project = window_project(shell, cx).is_some();
+    in_shell_window(shell, cx, move |dock, window, cx| {
         let width = f32::from(window.bounds().size.width);
         let rtl = dock.read(cx).sidebars().rtl;
-        let mut state = default_side_bars(false, width, cx);
+        let mut state = default_side_bars(project, width, cx);
         state.rtl = rtl;
         for name in state.left.panels.iter().chain(state.right.panels.iter()) {
             if dock.read(cx).floating_host().read(cx).is_floating(name) {
@@ -2820,13 +2853,19 @@ mod tests {
                     };
                     let before = sizes(cx);
                     show_panel_without_focus(&dock, panel, window, cx);
-                    let names = [ids::AUDIO, ids::EDITOR, ids::GRID, ids::VIDEO]
-                        .into_iter()
-                        .filter_map(|name| {
-                            let entry = dock.read(cx).catalog().get(name)?;
-                            Some((entry.panel_id(cx), name.to_owned()))
-                        })
-                        .collect();
+                    let names = [
+                        ids::AUDIO,
+                        ids::EDITOR,
+                        ids::GRID,
+                        ids::VIDEO,
+                        ids::EXPLORER,
+                    ]
+                    .into_iter()
+                    .filter_map(|name| {
+                        let entry = dock.read(cx).catalog().get(name)?;
+                        Some((entry.panel_id(cx), name.to_owned()))
+                    })
+                    .collect();
                     let area = dock.read(cx).dock_area().read(cx);
                     let tree = area.layout(DockPlacement::Center).expect("a middle");
                     (outline(tree.root(), &names), before, sizes(cx))
@@ -2846,9 +2885,56 @@ mod tests {
             let (tree, before, after) = opened(PRESET_TYPESETTING, ids::AUDIO)?;
             assert_eq!(tree, format!("({video}/(({audio}/{editor})|{grid}))"));
             assert_eq!(before[2], after[2], "the Grid keeps its room");
+
+            let explorer = ids::EXPLORER;
+            session.update_window(main, |_, window, cx| {
+                let dock = dock(WindowId(0), cx).expect("the window has a dock");
+                close_panel(&dock, explorer, window, cx);
+            })?;
+            let (tree, ..) = opened(PRESET_TIMING, explorer)?;
+            assert_eq!(tree, format!("({audio}/{editor}/({explorer}|{grid}))"));
             Ok(())
         })
         .expect("the panels open in a headless window");
+    }
+
+    #[test]
+    fn closing_a_project_keeps_the_explorer_in_its_side_bar() {
+        run_headless_no_gpu(|session| async move {
+            let main = open_shell(&session).await?;
+            let explorer = ids::EXPLORER;
+            let project_closed = |arrange: fn(&Entity<DockWorkspace>, &mut Window, &mut App)| {
+                session.update_window(main, |_, window, cx| {
+                    let dock = dock(WindowId(0), cx).expect("the window has a dock");
+                    arrange(&dock, window, cx);
+                    show_panel(&dock, ids::EXPLORER, window, cx);
+                })?;
+                session.update(|cx| {
+                    crate::secondary_panels::explorer_follows_project(WindowId(0), cx)
+                });
+                session.update_window(main, |_, _, cx| {
+                    let dock = dock(WindowId(0), cx).expect("the window has a dock");
+                    let dock = dock.read(cx);
+                    let bars = dock.sidebars();
+                    let edge = bars.contains_panel(explorer);
+                    let place = edge.and_then(|edge| {
+                        let panels = &bars.slot(edge).panels;
+                        panels.iter().position(|name| name == explorer)
+                    });
+                    (place, dock.is_panel_shown(explorer, cx))
+                })
+            };
+            assert_eq!(project_closed(|_, _, _| {})?, (Some(0), true));
+            assert_eq!(
+                project_closed(|dock, window, cx| {
+                    close_panel(dock, ids::EXPLORER, window, cx);
+                })?,
+                (None, false),
+                "an Explorer in the middle closes with the project"
+            );
+            Ok(())
+        })
+        .expect("the Explorer follows the project in a headless window");
     }
 
     #[test]

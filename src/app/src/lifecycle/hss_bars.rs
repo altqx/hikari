@@ -458,6 +458,7 @@ mod tests {
     use hikari_document::CommandRefusal;
 
     use super::*;
+    use crate::background_open::tests::{load_in_background, wait_for_files};
     use crate::background_save::tests::Desk;
 
     const GOOD: &str =
@@ -495,6 +496,7 @@ mod tests {
         );
         let (desk, id, other) = cx.update(|cx| {
             let desk = Desk::new("read-only-hss", cx);
+            load_in_background(1, cx);
             let open = |name: &str, text: &str, cx: &mut App| {
                 let file = desk.folder.join(name);
                 fs::write(&file, text).unwrap();
@@ -537,7 +539,7 @@ mod tests {
             CommandRegistry::dispatch_global("app.file_bars.reload", &Value::Null, None, cx)
                 .unwrap();
         });
-        cx.run_until_parked();
+        wait_for_files(cx);
         cx.update(|cx| {
             assert_eq!(shown(id, cx), None);
             assert_eq!(edit(id, &desk, cx), Ok(()));
