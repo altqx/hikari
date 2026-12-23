@@ -5,13 +5,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, Global, KeyDownEvent, ListAlignment, ListState, Render,
-    SharedString, Subscription, Window, accesskit, div, list, prelude::*, px,
+    FocusHandle, Focusable, FontWeight, Global, HighlightStyle, KeyDownEvent, ListAlignment,
+    ListState, MouseButton, MouseDownEvent, Render, SharedString, Subscription, Window, accesskit,
+    div, list, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::I18n;
-use hikari_shell::controls::{Button, TextField, ToolButton, tinted_icon};
+use hikari_shell::controls::{
+    Button, ScrollBar, SelectableText, TextField, TextSelection, ToolButton, expect_row_height,
+    reveal_row, tinted_icon,
+};
 use hikari_shell::{
     EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
     LogNoticeRequest, LogPost, PanelDescriptor, PanelRegistration, ToastHandle, ToastLevel,
@@ -22,6 +26,7 @@ use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled};
 pub const PANEL_LOG: &str = "Log";
 pub const MAX_LOG_ENTRIES: usize = 10_000;
 pub const MAX_UNSHOWN_NOTICES: usize = 10;
+const ENTRY_HEIGHT: f32 = 22.0;
 
 pub use hikari_shell::LogSeverity;
 
@@ -526,6 +531,29 @@ fn pop_notice(request: &LogNoticeRequest, entry: Option<i32>, cx: &mut App) {
     });
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LogText {
+    Message,
+    Details,
+}
+
+impl LogText {
+    fn of(self, entry: &LogEntry) -> String {
+        match self {
+            Self::Details => entry.details.clone(),
+            Self::Message if entry.title.is_empty() => entry.text.clone(),
+            Self::Message => format!("{} {}", entry.title, entry.text),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LogSelection {
+    entry: i32,
+    text: LogText,
+    span: TextSelection,
+}
+
 /// GPUI Dock panel rendering the application [`LogController`].
 pub struct LogPanelView {
     title: SharedString,
@@ -537,7 +565,10 @@ pub struct LogPanelView {
     filter: Entity<InputState>,
     filter_placeholder: SharedString,
     rows: ListState,
+    list_focus: FocusHandle,
     shown_ids: Vec<i32>,
+    current: Option<i32>,
+    selection: Option<LogSelection>,
     revealed_mark: i32,
     _i18n_sub: Option<Subscription>,
     _filter_sub: Subscription,
@@ -593,7 +624,10 @@ impl LogPanelView {
             filter,
             filter_placeholder: SharedString::default(),
             rows: ListState::new(0, ListAlignment::Top, px(200.0)),
+            list_focus: cx.focus_handle().tab_stop(true),
             shown_ids: Vec::new(),
+            current: None,
+            selection: None,
             revealed_mark: 0,
             _i18n_sub: i18n_sub,
             _filter_sub: filter_sub,
@@ -691,6 +725,7 @@ impl LogPanelView {
             }
             _ => self.rows.reset(ids.len()),
         }
+        expect_row_height(&self.rows, px(ENTRY_HEIGHT));
         self.shown_ids = ids;
     }
 
@@ -701,8 +736,88 @@ impl LogPanelView {
         }
         self.revealed_mark = marked;
         if let Some(row) = self.shown_ids.iter().position(|id| *id == marked) {
-            self.rows.scroll_to_reveal_item(row);
+            self.current = Some(marked);
+            reveal_row(&self.rows, row);
         }
+    }
+
+    fn list_has_keyboard(&self, window: &Window) -> bool {
+        self.list_focus.is_focused(window) || self.focus_handle.is_focused(window)
+    }
+
+    fn current_row(&self) -> Option<usize> {
+        let current = self.current?;
+        self.shown_ids.iter().position(|id| *id == current)
+    }
+
+    fn go_to_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.shown_ids.get(row) else {
+            return;
+        };
+        self.current = Some(*id);
+        self.selection = None;
+        reveal_row(&self.rows, row);
+        cx.notify();
+    }
+
+    fn copied_text(&self) -> Option<String> {
+        let log = self.log.lock();
+        let chosen = self.selection.and_then(|selection| {
+            let text = selection.text.of(log.find(selection.entry)?);
+            selection.span.of(&text).map(str::to_owned)
+        });
+        chosen.or_else(|| {
+            let row = self.current_row()?;
+            log.find(self.shown_ids[row]).map(LogController::line_of)
+        })
+    }
+
+    fn on_list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.secondary(cx) && key == "c" {
+            let Some(text) = self.copied_text() else {
+                return false;
+            };
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            return true;
+        }
+        if modifiers.modified() {
+            return false;
+        }
+        let row = self.current_row();
+        let target = match key {
+            "up" => row.map_or(0, |row| row.saturating_sub(1)),
+            "down" => row.map_or(0, |row| row + 1),
+            "home" => 0,
+            "end" => self.shown_ids.len().saturating_sub(1),
+            _ => return false,
+        };
+        self.go_to_row(target, cx);
+        true
+    }
+
+    fn selectable(&self, entry: &LogEntry, text: LogText, cx: &Context<Self>) -> SelectableText {
+        let id = entry.id;
+        let span = self
+            .selection
+            .filter(|s| s.entry == id && s.text == text)
+            .map(|s| s.span);
+        let name = match text {
+            LogText::Message => "logEntryText",
+            LogText::Details => "logEntryDetails",
+        };
+        let view = cx.weak_entity();
+        SelectableText::new(name, text.of(entry), span, move |span, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.selection = Some(LogSelection {
+                    entry: id,
+                    text,
+                    span,
+                });
+                cx.notify();
+            });
+        })
     }
 
     fn render_entry(
@@ -721,15 +836,18 @@ impl LogPanelView {
         let dir = self.layout_direction(cx);
         let (ink, accent) = severity_ink(entry.severity, &roles);
         let is_marked = entry.id == controller.marked();
-        let mut text = div().flex().flex_wrap().gap_x(px(4.0));
-        if !entry.title.is_empty() {
-            text = text.child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .child(SharedString::from(entry.title.clone())),
-            );
-        }
-        text = text.child(SharedString::from(entry.text.clone()));
+        let id = entry.id;
+        let is_current = self.current == Some(id);
+        let bold = HighlightStyle {
+            font_weight: Some(FontWeight::BOLD),
+            ..HighlightStyle::default()
+        };
+        let message = self
+            .selectable(entry, LogText::Message, cx)
+            .highlight(0..entry.title.len(), bold);
+        let details = (!entry.details.is_empty())
+            .then(|| self.selectable(entry, LogText::Details, cx))
+            .map(|details| div().pl(px(14.0)).text_color(muted).child(details));
         let spoken = [&entry.title, &entry.text, &entry.details]
             .into_iter()
             .filter(|part| !part.is_empty())
@@ -740,6 +858,15 @@ impl LogPanelView {
             .id(("log-entry", entry.id as usize))
             .role(accesskit::Role::ListItem)
             .aria_label(spoken)
+            .aria_selected(is_current)
+            .when(is_current, |row| row.aria_active_descendant())
+            .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    this.current = Some(id);
+                    this.selection = None;
+                    cx.notify();
+                }
+            }))
             .relative()
             .flex()
             .flex_row_for(dir)
@@ -747,8 +874,12 @@ impl LogPanelView {
             .gap(px(8.0))
             .px(px(10.0))
             .py(px(3.0))
+            .when(
+                is_marked || is_current && self.list_has_keyboard(window),
+                |d| d.bg(colour_to_rgba(roles.select())),
+            )
             .when(is_marked, |d| {
-                d.bg(colour_to_rgba(roles.select())).child(
+                d.child(
                     div()
                         .absolute()
                         .left_0()
@@ -771,21 +902,25 @@ impl LogPanelView {
                 window,
                 cx,
             )))
-            .child(div().flex_1().min_w_0().flex().flex_col().child(text).when(
-                !entry.details.is_empty(),
-                |d| {
-                    d.child(
-                        div()
-                            .pl(px(14.0))
-                            .text_color(muted)
-                            .child(SharedString::from(entry.details.clone())),
-                    )
-                },
-            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(message)
+                    .children(details),
+            )
             .into_any_element()
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list_has_keyboard(window) {
+            if self.on_list_key(event, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
         let filter = self.filter.read(cx);
         if event.keystroke.key != "escape"
             || !filter.focus_handle(cx).is_focused(window)
@@ -948,14 +1083,21 @@ impl Render for LogPanelView {
                 div()
                     .flex_1()
                     .min_h_0()
+                    .relative()
                     .p(px(1.0))
                     .bg(colour_to_rgba(roles.field()))
                     .border_1()
                     .border_color(colour_to_rgba(roles.line()))
                     .id("log-list")
+                    .track_focus(&self.list_focus)
                     .role(accesskit::Role::List)
                     .aria_label(self.title.clone())
-                    .child(list),
+                    .child(list)
+                    .child(
+                        ScrollBar::vertical("logScrollBar", &self.rows)
+                            .always_on()
+                            .at_edge(),
+                    ),
             )
     }
 }
