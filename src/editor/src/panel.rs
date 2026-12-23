@@ -116,7 +116,7 @@ pub struct EditorPanel {
     focus_handle: FocusHandle,
     controls_focus: FocusHandle,
     tab_entry: FocusHandle,
-    i18n: Entity<I18nEntity>,
+    pub(crate) i18n: Entity<I18nEntity>,
     settings: Entity<SettingsEntity>,
     pub(crate) settings_window: WindowId,
     pub(crate) active_session: Option<Entity<DocumentSessionEntity>>,

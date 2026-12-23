@@ -144,7 +144,7 @@ impl EditorPanel {
                 if !list.deliver_completions(query.request_id, rows) {
                     return;
                 }
-                if this.active_role != role {
+                if this.active_role() != role {
                     return this.close_tag_list(cx);
                 }
                 let caret = this.input_for(role).read(cx).caret_bounds();
