@@ -21,8 +21,8 @@ use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaIndex, MediaTimeline};
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
-    PanelRegistrationStore, TimingKeys, active_shell_window, media_session_in, shell_window_of,
-    window_of_panel, window_value, windows_with_value,
+    PanelRegistrationStore, TimingKeys, active_shell_window, media_session_in,
+    register_panel_commands, shell_window_of, window_of_panel, window_value, windows_with_value,
 };
 use hikari_tools_ui::set_audio_mark;
 use serde_json::{Value, json};
@@ -661,6 +661,7 @@ pub fn register_app_audio_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
+    register_panel_commands::<AudioPanelView>(cx);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("audio.open", |args: &Value, window, cx| {
             let path = args

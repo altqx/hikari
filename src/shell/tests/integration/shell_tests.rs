@@ -131,6 +131,19 @@ fn keymap_defaults_overrides_and_scope_resolution() {
         keymap.resolve_keystroke(HotkeyWindow::Grid, &ctrl_t, false, false),
         Some("GLOBAL_ADD_PAGE")
     );
+    for (key, in_text_field, command) in [
+        ("V", false, Some("AUDIO_LEAD_OUT")),
+        ("V", true, None),
+        (";", false, Some("VIDEO_5_SECONDS_BACKWARD")),
+        ("Down", false, None),
+    ] {
+        let pressed = parse_accel(key).unwrap();
+        assert_eq!(
+            keymap.resolve_keystroke(HotkeyWindow::Grid, &pressed, in_text_field, false),
+            command,
+            "{key} in the Grid"
+        );
+    }
 
     let g_key = parse_accel("G").unwrap();
     assert_eq!(
