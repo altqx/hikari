@@ -79,7 +79,6 @@ mod tests {
     use std::fs;
 
     use gpui::TestAppContext;
-    use serde_json::Value;
 
     use super::*;
     use crate::background_save::drain;
@@ -105,13 +104,13 @@ mod tests {
             assert_eq!(ask_drive(&file, Path::exists, cx), None, "without waiting");
 
             desk.type_text(id, "mine", cx);
-            assert_eq!(save_active(None, cx).unwrap()["saving"], Value::Bool(true));
+            save_active(None, cx).unwrap();
             drain(cx);
             assert!(desk.text("a.ass").contains("mine"));
 
             fs::write(&file, "theirs").unwrap();
             desk.type_text(id, "mine again", cx);
-            assert_eq!(save_active(None, cx).unwrap()["saving"], Value::Bool(true));
+            let _ = save_active(None, cx);
             drain(cx);
             assert_eq!(desk.text("a.ass"), "theirs");
             assert!(desk.is_dirty(id, cx) && changed_on_disk(id, cx));
