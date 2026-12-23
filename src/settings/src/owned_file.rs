@@ -295,6 +295,21 @@ pub fn load_owned_file(
     path: &Path,
     parse: impl FnOnce(&str) -> Result<(), ParseFailure>,
 ) -> FileLoad {
+    let mut load = load_owned_file_in_place(path, parse);
+    if let Some(problem) = &mut load.problem
+        && fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+    {
+        let kept = broken_name(path);
+        problem.kept_as = fs::rename(path, &kept).ok().map(|()| kept);
+    }
+    load
+}
+
+/// Loads `path` through `parse`, and leaves a file that can't be read where it is.
+pub fn load_owned_file_in_place(
+    path: &Path,
+    parse: impl FnOnce(&str) -> Result<(), ParseFailure>,
+) -> FileLoad {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return FileLoad {
             state: FileState::Missing,
@@ -323,17 +338,11 @@ pub fn load_owned_file(
             problem: None,
         };
     };
-    let kept_as = if meta.is_file() {
-        let kept = broken_name(path);
-        fs::rename(path, &kept).ok().map(|()| kept)
-    } else {
-        None
-    };
     FileLoad {
         state: FileState::Broken,
         problem: Some(FileProblem {
             file: path.to_path_buf(),
-            kept_as,
+            kept_as: None,
             failure,
         }),
     }
