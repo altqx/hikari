@@ -1,0 +1,243 @@
+use std::path::Path;
+
+use gpui::{App, SharedString};
+use hikari_fonts::FontError;
+use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, TrackType};
+
+use super::fonts::FontCheckError;
+use crate::lifecycle::dialog_window::{tr, tr_args};
+
+fn name(file: &Path) -> String {
+    file.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn gigabytes(bytes: u64) -> String {
+    format!("{:.1}", bytes as f64 / 1e9)
+}
+
+pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
+    let with = |id: &str, args: &[(&str, String)]| tr_args(cx, id, args);
+    match error {
+        MuxError::ToolMissing => tr(cx, "matroska-mux-error-tool-missing"),
+        MuxError::ToolTooOld { found, needed } => with(
+            "matroska-mux-error-tool-too-old",
+            &[("found", found.to_string()), ("needed", needed.to_string())],
+        ),
+        MuxError::ToolNotStarted { tool, reason } => with(
+            "matroska-mux-error-tool-not-started",
+            &[("tool", tool.clone()), ("reason", reason.clone())],
+        ),
+        MuxError::ToolFailed { tool, said } => with(
+            "matroska-mux-error-tool-failed",
+            &[("tool", tool.clone()), ("said", said.clone())],
+        ),
+        MuxError::ToolTimedOut { tool } => with(
+            "matroska-mux-error-tool-timed-out",
+            &[("tool", tool.clone())],
+        ),
+        MuxError::NoVideo => tr(cx, "matroska-mux-error-no-video"),
+        MuxError::NoOutput => tr(cx, "matroska-mux-error-choose-output"),
+        MuxError::OutputReplacesInput => tr(cx, "matroska-mux-error-output-replaces-input"),
+        MuxError::OutputExists { file } => {
+            with("matroska-mux-error-output-exists", &[("file", name(file))])
+        }
+        MuxError::NotEnoughSpace { needed, free } => with(
+            "matroska-mux-error-not-enough-space",
+            &[("needed", gigabytes(*needed)), ("free", gigabytes(*free))],
+        ),
+        MuxError::HssForbidden { .. } => tr(cx, "matroska-mux-error-hss-forbidden"),
+        MuxError::UnsupportedSource { file } => with(
+            "matroska-mux-error-unsupported-source",
+            &[("file", name(file))],
+        ),
+        MuxError::Unreadable { file, reason } => with(
+            "matroska-mux-error-unreadable",
+            &[
+                ("file", file.display().to_string()),
+                ("reason", reason.clone()),
+            ],
+        ),
+        MuxError::NotWritable { file, reason } => with(
+            "matroska-mux-error-not-writable",
+            &[
+                ("file", file.display().to_string()),
+                ("reason", reason.clone()),
+            ],
+        ),
+        MuxError::UnknownNamePart { part } => with(
+            "matroska-mux-error-unknown-name-part",
+            &[("part", format!("{{{part}}}"))],
+        ),
+        MuxError::SplittingUnsupported => tr(cx, "matroska-mux-error-no-splitting"),
+        MuxError::MessagesRedirected => tr(cx, "matroska-mux-error-messages-redirected"),
+        MuxError::UnknownTrackProperty { name } => with(
+            "matroska-mux-error-unknown-track-property",
+            &[("name", name.clone())],
+        ),
+        MuxError::BadChapters { reason } => with(
+            "matroska-mux-error-bad-chapters",
+            &[("reason", reason.clone())],
+        ),
+        MuxError::BadRecipe { reason } => with(
+            "matroska-mux-error-bad-recipe",
+            &[("reason", reason.clone())],
+        ),
+        MuxError::BadMtxcfg { reason } => with(
+            "matroska-mux-error-bad-mtxcfg",
+            &[("reason", reason.clone())],
+        ),
+        MuxError::UnsupportedMtxcfgVersion { version } => with(
+            "matroska-mux-error-mtxcfg-version",
+            &[("version", version.to_string())],
+        ),
+        MuxError::BadQueueFile { reason } => with(
+            "matroska-mux-error-bad-queue",
+            &[("reason", reason.clone())],
+        ),
+        MuxError::BadArgument { argument } => with(
+            "matroska-mux-error-bad-argument",
+            &[("argument", argument.clone())],
+        ),
+        MuxError::MissingArgument { after } => with(
+            "matroska-mux-error-missing-argument",
+            &[("after", after.clone())],
+        ),
+        MuxError::Cancelled => tr(cx, "matroska-mux-error-cancelled"),
+    }
+}
+
+pub(super) fn font_error(why: &FontCheckError, cx: &App) -> SharedString {
+    match why {
+        FontCheckError::Mux(why) => error(why, cx),
+        FontCheckError::Renderer(FontError::RendererUnavailable) => {
+            tr(cx, "matroska-mux-error-no-renderer")
+        }
+        FontCheckError::Renderer(FontError::InvalidInput) => {
+            tr(cx, "matroska-mux-error-not-drawable")
+        }
+        FontCheckError::Renderer(FontError::Cancelled) => tr(cx, "matroska-mux-error-cancelled"),
+        FontCheckError::Renderer(FontError::Io(said)) => SharedString::from(said.clone()),
+    }
+}
+
+pub(super) fn track_type(kind: TrackType) -> &'static str {
+    match kind {
+        TrackType::Video => "matroska-mux-type-video",
+        TrackType::Audio => "matroska-mux-type-audio",
+        TrackType::Subtitles => "matroska-mux-type-subtitles",
+        TrackType::Buttons => "matroska-mux-type-buttons",
+    }
+}
+
+fn flag(flag: TrackFlag) -> &'static str {
+    match flag {
+        TrackFlag::Default => "matroska-mux-flag-default",
+        TrackFlag::Enabled => "matroska-mux-flag-enabled",
+        TrackFlag::Forced => "matroska-mux-flag-forced",
+        TrackFlag::HearingImpaired => "matroska-mux-flag-hearing-impaired",
+        TrackFlag::VisualImpaired => "matroska-mux-flag-visual-impaired",
+        TrackFlag::TextDescriptions => "matroska-mux-flag-text-descriptions",
+        TrackFlag::Original => "matroska-mux-flag-original",
+        TrackFlag::Commentary => "matroska-mux-flag-commentary",
+    }
+}
+
+pub(super) fn mismatch(mismatch: &MuxMismatch, cx: &App) -> SharedString {
+    let differs = |id: &str, expected: String, found: String| {
+        tr_args(cx, id, &[("expected", expected), ("found", found)])
+    };
+    match mismatch {
+        MuxMismatch::CouldNotCheck(why) => tr_args(
+            cx,
+            "matroska-mux-check-not-possible",
+            &[("reason", error(why, cx).to_string())],
+        ),
+        MuxMismatch::Title { expected, found } => {
+            differs("matroska-mux-check-title", expected.clone(), found.clone())
+        }
+        MuxMismatch::TrackCount { expected, found } => differs(
+            "matroska-mux-check-track-count",
+            expected.to_string(),
+            found.to_string(),
+        ),
+        MuxMismatch::EditionCount { expected, found } => differs(
+            "matroska-mux-check-edition-count",
+            expected.to_string(),
+            found.to_string(),
+        ),
+        MuxMismatch::Track { number, what } => track(*number, what, cx),
+        MuxMismatch::AttachmentMissing { name } => tr_args(
+            cx,
+            "matroska-mux-check-attachment-missing",
+            &[("name", name.clone())],
+        ),
+        MuxMismatch::AttachmentDiffers { name } => tr_args(
+            cx,
+            "matroska-mux-check-attachment-differs",
+            &[("name", name.clone())],
+        ),
+        MuxMismatch::AttachmentNotLeftOut { name } => tr_args(
+            cx,
+            "matroska-mux-check-attachment-not-left-out",
+            &[("name", name.clone())],
+        ),
+        MuxMismatch::Edition { number } => tr_args(
+            cx,
+            "matroska-mux-check-edition",
+            &[("number", number.to_string())],
+        ),
+        MuxMismatch::Fonts { number } => tr_args(
+            cx,
+            "matroska-mux-check-fonts",
+            &[("number", number.to_string())],
+        ),
+        MuxMismatch::InputHash => tr(cx, "matroska-mux-check-input-hash"),
+    }
+}
+
+fn track(number: usize, what: &TrackMismatch, cx: &App) -> SharedString {
+    let on_off = |on: bool| {
+        let id = if on {
+            "matroska-mux-flag-on"
+        } else {
+            "matroska-mux-flag-off"
+        };
+        tr(cx, id).to_string()
+    };
+    let (what, expected, found) = match what {
+        TrackMismatch::Type { expected, found } => (
+            "matroska-mux-field-type",
+            tr(cx, track_type(*expected)).to_string(),
+            tr(cx, track_type(*found)).to_string(),
+        ),
+        TrackMismatch::Codec { expected, found } => {
+            ("matroska-mux-field-codec", expected.clone(), found.clone())
+        }
+        TrackMismatch::Name { expected, found } => {
+            ("matroska-mux-field-name", expected.clone(), found.clone())
+        }
+        TrackMismatch::Language { expected, found } => (
+            "matroska-mux-field-language",
+            expected.clone(),
+            found.clone(),
+        ),
+        TrackMismatch::Flag {
+            flag: which,
+            expected,
+            found,
+        } => (flag(*which), on_off(*expected), on_off(*found)),
+    };
+    tr_args(
+        cx,
+        "matroska-mux-check-track",
+        &[
+            ("number", number.to_string()),
+            ("what", tr(cx, what).to_string()),
+            ("expected", expected),
+            ("found", found),
+        ],
+    )
+}

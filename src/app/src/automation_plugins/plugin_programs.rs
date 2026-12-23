@@ -37,14 +37,15 @@ use hikari_plugin_runtime::programs::{
 use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
-    PluginApiFallback, PluginRuntimeGlobal, emit_plugin_event, emit_program_event,
-    plugin_process_state, plugin_secrets, report_program_refusal, set_start_settings, start_plugin,
+    PluginApiFallback, PluginFilesGuard, PluginRuntimeGlobal, emit_plugin_event,
+    emit_program_event, plugin_process_state, plugin_secrets, report_program_refusal,
+    set_start_settings, start_plugin,
 };
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    I18nHandle, LogSeverity, ProblemsHandle, ProjectsHandle, SettingsHandle, ToastHandle,
-    ToastLevel, WorkspaceHandle, log_line, window_project,
+    I18nHandle, LogSeverity, ProblemsHandle, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceHandle, active_settings_window, log_line, window_project,
 };
 use hikari_tools::problems::{Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity};
 use hikari_tools_ui::{ExternalProblems, ExternalProblemsHandle, ExternalSet, ExternalSetKey};
@@ -91,6 +92,7 @@ struct Shared {
     problems: LanguageProblemsStore,
     problems_dirty: AtomicBool,
     downloads_done: Mutex<Vec<(String, Option<String>)>>,
+    replaced: Mutex<BTreeSet<String>>,
     network_allowed: AtomicBool,
     sandbox_refusals: Mutex<Vec<(String, String)>>,
     revision: AtomicU64,
@@ -258,6 +260,10 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
         downloads,
     };
     cx.set_global(global.clone());
+    let guarded = global.clone();
+    cx.set_global(PluginFilesGuard(Rc::new(move |plugin, _| {
+        let_go(&guarded, plugin)
+    })));
     let names = global.shared.clone();
     cx.spawn(async move |cx| {
         while let Some(news) = heard.next().await {
@@ -315,9 +321,17 @@ fn log_missing_sandbox(cx: &mut App) {
     let mut missing = FluentArgs::new();
     missing.set("arg1", coverage.missing);
     let i18n = i18n.read(cx).runtime();
-    let title = i18n.get("plugins-plugins").into_owned();
-    let text = i18n.format("plugins-plugins-run-without-a-complete", &missing);
-    log_line(cx, LogSeverity::Warning, title, text);
+    let lines = [
+        ("plugins-plugins", "plugins-plugins-run-without-a-complete"),
+        (
+            "node-effects-node-effects",
+            "node-effects-lua-nodes-run-without-a-complete",
+        ),
+    ]
+    .map(|(title, text)| (i18n.get(title).into_owned(), i18n.format(text, &missing)));
+    for (title, text) in lines {
+        log_line(cx, LogSeverity::Warning, title, text);
+    }
 }
 
 /// Starting a language server sets up its sandbox, which takes too long for the UI thread.
@@ -474,13 +488,6 @@ fn start_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut 
     }
 }
 
-fn active_settings_window(cx: &App) -> WindowId {
-    match (cx.active_window(), cx.try_global::<ProjectsHandle>()) {
-        (Some(handle), Some(projects)) => projects.0.read(cx).settings_window(handle.window_id()),
-        _ => WindowId(0),
-    }
-}
-
 fn active_project_plugins<'a>(tracked: &'a mut Tracked, cx: &App) -> Option<&'a ProjectPlugins> {
     let window = active_settings_window(cx);
     let open = window_project(window, cx);
@@ -525,6 +532,14 @@ fn effective_settings(
     secrets.fill(manifest, resolved)
 }
 
+/// Ends the programs and language servers of a plugin whose files are about to change.
+fn let_go(global: &PluginProgramsGlobal, plugin: &str) {
+    lock(&global.shared.plugins).remove(plugin);
+    lock(&global.shared.replaced).insert(plugin.to_owned());
+    let _ = global.servers.send(ServersNews::Plugins);
+    global.programs.end(plugin);
+}
+
 fn changed_settings(old: &Map<String, Value>, new: &Map<String, Value>) -> Vec<String> {
     let ids: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
     ids.into_iter()
@@ -566,9 +581,14 @@ fn sync_plugins(
             (id, version, root, settings)
         })
         .collect();
-    if key == tracked.key {
+    let replaced = std::mem::take(&mut *lock(&global.shared.replaced));
+    if key == tracked.key && replaced.is_empty() {
         return Vec::new();
     }
+    for id in &replaced {
+        tracked.fetching.remove(id);
+    }
+    tracked.plugins.retain(|(id, _)| !replaced.contains(id));
     let effective_by_id: BTreeMap<String, Map<String, Value>> = key
         .iter()
         .map(|(id, _, _, settings)| (id.clone(), settings.clone()))
@@ -604,6 +624,9 @@ fn sync_plugins(
             .collect()
     });
     let wanted: BTreeSet<String> = plugins.iter().map(|(id, _)| id.clone()).collect();
+    tracked
+        .started
+        .retain(|id| wanted.contains(id) && !replaced.contains(id));
     for (id, _) in &tracked.plugins {
         if !wanted.contains(id) {
             tracked.started.remove(id);

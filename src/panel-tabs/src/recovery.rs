@@ -549,6 +549,7 @@ impl RecoveryCoordinator {
                 draft_row: None,
                 draft: None,
                 frame_rate: None,
+                files: Vec::new(),
             };
             let _ = earlier_store.write(&key, &content);
         }
@@ -618,6 +619,7 @@ impl RecoveryCoordinator {
                 draft_row: req.draft_row,
                 draft: req.draft,
                 frame_rate,
+                files: Vec::new(),
             };
             if self
                 .recovery_store_for_write()
@@ -708,6 +710,7 @@ impl RecoveryCoordinator {
                     draft_row: req.draft_row,
                     draft: req.draft,
                     frame_rate,
+                    files: Vec::new(),
                 };
                 let status = match store.write(&req.key, &content) {
                     Ok(generation) => hikari_document::AutosaveStatus::Written { generation },

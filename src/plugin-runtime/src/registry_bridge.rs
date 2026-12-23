@@ -1,16 +1,22 @@
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
 
-use hikari_plugin_protocol::grants::{GrantScope, GrantSet};
-use hikari_plugin_protocol::manifest::{Manifest, TrustTier};
+use hikari_minisign::parse_public_key;
+use hikari_plugin_protocol::grants::{GrantScope, GrantSet, path_inside};
+use hikari_plugin_protocol::manifest::{Manifest, NodeContribution, NodePort};
 use hikari_plugin_protocol::rpc::{PluginApiBridge, PluginRpcError, check_rpc_grant};
 use hikari_seams::{
-    CompletionItem, EditorCompletionProvider, EditorField, HoverInfo, NodePluginDescriptor,
-    NodePluginProvider,
+    BlockedNodePlugin, CompletionItem, EditorCompletionProvider, EditorField, HoverInfo,
+    NodePluginBlock, NodePluginDescriptor, NodePluginListing, NodePluginPort, NodePluginProvider,
 };
 use serde_json::Value;
+
+use crate::protocol_public_key;
+
+const MAX_NODE_CODE_BYTES: u64 = 1 << 20;
 
 fn grants_for_manifest(manifest: &Manifest) -> GrantSet {
     let mut grants = GrantSet::default();
@@ -45,6 +51,7 @@ type RpcHandler = Arc<dyn Fn(&str, &str, Value) -> Result<Value, PluginRpcError>
 /// L0 bridge tying enabled plugin manifests to `hikari_seams::{NodePluginProvider, EditorCompletionProvider}` and `PluginApiBridge`.
 pub struct PluginRegistryBridge {
     manifests: RwLock<BTreeMap<String, (Manifest, PathBuf)>>,
+    nodes_off: RwLock<BTreeMap<String, String>>,
     generation: AtomicU64,
     rpc_handler: RwLock<Option<RpcHandler>>,
     panel_events: Mutex<Vec<(String, String, &'static str)>>,
@@ -61,6 +68,7 @@ impl PluginRegistryBridge {
     pub fn new() -> Self {
         Self {
             manifests: RwLock::new(BTreeMap::new()),
+            nodes_off: RwLock::new(BTreeMap::new()),
             generation: AtomicU64::new(1),
             rpc_handler: RwLock::new(None),
             panel_events: Mutex::new(Vec::new()),
@@ -74,6 +82,7 @@ impl PluginRegistryBridge {
     }
 
     pub fn upsert_manifest(&self, manifest: Manifest, root: PathBuf) {
+        self.nodes_off().remove(&manifest.id);
         let mut guard = self.manifests.write().unwrap_or_else(|e| e.into_inner());
         guard.insert(manifest.id.clone(), (manifest, root));
         self.generation.fetch_add(1, Ordering::SeqCst);
@@ -81,9 +90,23 @@ impl PluginRegistryBridge {
 
     pub fn remove_manifest(&self, plugin_id: &str) {
         let mut guard = self.manifests.write().unwrap_or_else(|e| e.into_inner());
-        if guard.remove(plugin_id).is_some() {
+        let nodes_were_off = self.nodes_off().remove(plugin_id).is_some();
+        if guard.remove(plugin_id).is_some() || nodes_were_off {
             self.generation.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// Lists an installed plugin's nodes as not running, until its manifest is set again or removed.
+    pub fn turn_nodes_off(&self, manifest: &Manifest) {
+        if !manifest.nodes.is_empty() {
+            self.nodes_off()
+                .insert(manifest.id.clone(), manifest.name.clone());
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn nodes_off(&self) -> RwLockWriteGuard<'_, BTreeMap<String, String>> {
+        self.nodes_off.write().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Refuses an operation that the plugin's manifest has no permission for.
@@ -104,43 +127,100 @@ impl PluginRegistryBridge {
         let mut guard = self.panel_events.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *guard)
     }
+}
 
-    fn read_node_lua(root: &Path, entry: &str) -> String {
-        if entry.is_empty() {
-            return String::new();
-        }
-        std::fs::read_to_string(root.join(entry)).unwrap_or_default()
+/// Whether the nodes of an installed plugin run. Its tier doesn't matter, because their Lua runs
+/// in the sandbox either way.
+pub fn plugin_nodes_run(
+    manifest: &Manifest,
+    enabled: bool,
+    revoked: bool,
+    installed_key: Option<&str>,
+) -> bool {
+    let signed_as_installed = installed_key
+        .and_then(parse_public_key)
+        .is_none_or(|key| manifest.public_key.as_ref().map(protocol_public_key) == Some(key));
+    enabled && !revoked && signed_as_installed
+}
+
+fn node_descriptors(
+    manifest: &Manifest,
+    root: &Path,
+) -> Result<Vec<NodePluginDescriptor>, NodePluginBlock> {
+    let ports = |ports: &[NodePort]| {
+        ports
+            .iter()
+            .map(|port| NodePluginPort {
+                name: port.name.clone(),
+                port_type: port.port_type.clone(),
+                fallback_json: (!port.fallback.is_null()).then(|| port.fallback.to_string()),
+            })
+            .collect()
+    };
+    manifest
+        .nodes
+        .iter()
+        .map(|node| {
+            Ok(NodePluginDescriptor {
+                plugin: manifest.id.clone(),
+                plugin_name: manifest.name.clone(),
+                node: node.id.clone(),
+                title: node.title.clone(),
+                summary: node.summary.clone(),
+                inputs: ports(&node.inputs),
+                outputs: ports(&node.outputs),
+                lua_source: read_node_code(root, node)?,
+            })
+        })
+        .collect()
+}
+
+fn read_node_code(root: &Path, node: &NodeContribution) -> Result<String, NodePluginBlock> {
+    let unreadable = || NodePluginBlock::Unreadable {
+        node: node.id.clone(),
+        file: node.file.clone(),
+    };
+    let path = path_inside(root, &node.file).map_err(|_| unreadable())?;
+    let mut code = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_NODE_CODE_BYTES + 1).read_to_end(&mut code))
+        .map_err(|_| unreadable())?;
+    if code.len() as u64 > MAX_NODE_CODE_BYTES {
+        return Err(NodePluginBlock::TooLarge {
+            node: node.id.clone(),
+            file: node.file.clone(),
+        });
     }
+    Ok(String::from_utf8_lossy(&code).into_owned())
 }
 
 impl NodePluginProvider for PluginRegistryBridge {
-    fn list_nodes(&self) -> Vec<NodePluginDescriptor> {
-        let guard = self.manifests.read().unwrap_or_else(|e| e.into_inner());
-        let mut out = Vec::new();
-        for (manifest, root) in guard.values() {
-            let trusted = manifest.tier == TrustTier::Unrestricted;
-            for node in &manifest.nodes {
-                let inputs = node.inputs.iter().map(|p| p.name.clone()).collect();
-                let outputs = node.outputs.iter().map(|p| p.name.clone()).collect();
-                let entry = if node.file.is_empty() {
-                    manifest.main.as_str()
-                } else {
-                    node.file.as_str()
-                };
-                out.push(NodePluginDescriptor {
-                    id: format!("{}:{}", manifest.id, node.id),
-                    name: node.title.clone(),
-                    category: manifest.name.clone(),
-                    summary: node.summary.clone(),
-                    inputs,
-                    outputs,
-                    params_schema_json: "[]".to_owned(),
-                    lua_source: Self::read_node_lua(root, entry),
-                    trusted,
-                });
+    fn list_nodes(&self) -> NodePluginListing {
+        let manifests = self.manifests.read().unwrap_or_else(|e| e.into_inner());
+        let off = self.nodes_off().clone();
+        let mut listing = NodePluginListing::default();
+        for (manifest, root) in manifests.values() {
+            if off.contains_key(&manifest.id) {
+                continue;
+            }
+            match node_descriptors(manifest, root) {
+                Ok(nodes) => listing.nodes.extend(nodes),
+                Err(block) => listing.blocked.push(BlockedNodePlugin {
+                    plugin: manifest.id.clone(),
+                    plugin_name: manifest.name.clone(),
+                    block,
+                }),
             }
         }
-        out
+        listing.blocked.extend(
+            off.into_iter()
+                .map(|(plugin, plugin_name)| BlockedNodePlugin {
+                    plugin,
+                    plugin_name,
+                    block: NodePluginBlock::Off,
+                }),
+        );
+        listing
     }
 
     fn generation(&self) -> u64 {
