@@ -30,11 +30,11 @@ use hikari_shell::menu_bar::{LiteralMenuItem, MenuItem};
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{FrameMode, current_desktop, granted_frame, resize_edges};
 use hikari_shell::{
-    CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost, I18nHandle,
-    KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
-    MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
-    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button,
-    keep_shell_keys_reachable, text_tooltip, type_role_size,
+    CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, I18nHandle, KeymapHandle,
+    LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent, MenuBarHost,
+    SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId, WorkspaceChanged,
+    WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button, keep_shell_keys_reachable,
+    text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -72,14 +72,9 @@ fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
 
 struct ChromeHandle {
     quick_open: WeakEntity<QuickOpenPopupView>,
-    dialogs: WeakEntity<DialogHost>,
 }
 
 impl Global for ChromeHandle {}
-
-pub(crate) fn dialog_host(cx: &App) -> Option<Entity<DialogHost>> {
-    cx.try_global::<ChromeHandle>()?.dialogs.upgrade()
-}
 
 fn register_chrome_commands(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
@@ -336,7 +331,6 @@ impl WindowChrome {
         dock: Entity<DockWorkspace>,
         menu_bar: Entity<MenuBarHost>,
         context_menu: Entity<ContextMenuHost>,
-        dialogs: Entity<DialogHost>,
         version: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -354,7 +348,6 @@ impl WindowChrome {
             cx.new(|cx| QuickOpenPopupView::new(new_quick_open_controller(cx), window, cx));
         cx.set_global(ChromeHandle {
             quick_open: quick_open.downgrade(),
-            dialogs: dialogs.downgrade(),
         });
         let mut subscriptions = vec![
             cx.subscribe(&tabs, |this, _, event, cx| match event {
