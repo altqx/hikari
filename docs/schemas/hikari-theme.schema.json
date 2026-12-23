@@ -122,7 +122,7 @@
           }
         },
         "ports": {
-          "description": "Node-effect port types.",
+          "description": "Node-effect port types. Without texture, texture ports have drawing's colour.",
           "type": "object",
           "required": ["units", "tags", "number", "text", "colour", "point", "bool", "drawing"],
           "additionalProperties": false,
@@ -134,7 +134,8 @@
             "colour": {"$ref": "#/$defs/Opaque"},
             "point": {"$ref": "#/$defs/Opaque"},
             "bool": {"$ref": "#/$defs/Opaque"},
-            "drawing": {"$ref": "#/$defs/Opaque"}
+            "drawing": {"$ref": "#/$defs/Opaque"},
+            "texture": {"$ref": "#/$defs/Opaque"}
           }
         },
         "audio": {
