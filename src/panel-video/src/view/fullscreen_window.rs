@@ -476,6 +476,7 @@ impl VideoPanelView {
 
         let mut stage_wrap = self
             .render_stage_wrap(&pal, has_video, cx)
+            .children(self.render_seeking(cx))
             .children(self.render_undecodable_frame(window, cx))
             .children(self.render_fullscreen_progress(window, cx));
         let hint = self.render_fullscreen_hint(cx);
