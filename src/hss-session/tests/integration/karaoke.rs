@@ -2,7 +2,9 @@ use crate::{MemoryIncludes, encode, line_of, open};
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, DraftChange, Selection, SubtitleDocument,
 };
-use hikari_editor_core::{EditorProblem, EditorTextRole, LineEditorState, SplitTimeMode};
+use hikari_editor_core::{
+    EditorProblem, EditorTextRole, LineEditorState, SplitTimeMode, TimeFieldRole,
+};
 use hikari_grid_core::duplicate_lines;
 use hikari_hss::{GeneratedAssLine, HssId, MadePlace};
 use hikari_hss_session::{GeneratedView, edit_karaoke, with_generated_lines};
@@ -276,7 +278,7 @@ fn the_line_editor_types_into_a_karaoke_block_and_splits_it_before_a_syllable() 
     editor.reload_from_session(&session);
     assert_eq!(saved(&session), file);
 
-    for caret in ["{\\k50}ki", "{\\k50}ki{\\k40}"] {
+    for caret in ["ki", "ki|"] {
         let role = EditorTextRole::Original;
         assert!(editor.split_line_here(&mut session, role, caret.len(), SplitTimeMode::Keep));
         let first = block("r6m2q4za", "5 7", "~ 0 ki\n~ 50\n");
@@ -324,4 +326,88 @@ fn a_generated_line_names_the_line_of_its_own_part() {
     let shown = with_generated_lines(session.document(), &view, &BTreeSet::new());
     let sources: Vec<LineId> = shown.lines().map(|line| line.generated_from).collect();
     assert_eq!(sources[..3], ids(&session));
+}
+
+fn edit(file: &str, nth: usize) -> (DocumentSession, LineEditorState) {
+    let mut session = session(file);
+    let line = ids(&session)[nth];
+    session.set_selection(Selection::single(line));
+    let mut editor = LineEditorState::new();
+    editor.set_editable(true);
+    editor.reload_from_session(&session);
+    (session, editor)
+}
+
+fn retype(session: &mut DocumentSession, editor: &mut LineEditorState, text: &str) {
+    assert!(editor.text_edited(session, text, 0), "{text}");
+    assert_eq!(editor.text(), text, "the field keeps what is typed");
+}
+
+#[test]
+fn the_line_editor_edits_a_block_as_syllable_text() {
+    let (mut session, mut editor) = edit(FILE, 0);
+    assert_eq!(editor.text(), "a[あ]|ta_|no");
+
+    for typing in [
+        "a[あ]|ta_|n|o",
+        "a[あ]|ta_|n[|o",
+        "a[あ]|ta_|n[ん|o",
+        "a[あ]|ta_|n[ん]|o",
+    ] {
+        retype(&mut session, &mut editor, typing);
+    }
+    assert!(editor.set_time(&mut session, TimeFieldRole::End, "0:00:07.40"));
+    assert!(editor.commit(&mut session));
+    let split = FILE
+        .replace("] 5 7\n", "] 5 7.4\n")
+        .replace("~ 100 no\n", "~ 100 n|ん\n~ 150 o\n")
+        .replace("  1 の\n", "  2 の\n");
+    assert_eq!(saved(&session), split);
+
+    retype(&mut session, &mut editor, "ata_|n[ん]|o");
+    retype(&mut session, &mut editor, "a[あ]|ta_|n[ん]|o");
+    editor.commit(&mut session);
+    assert_eq!(
+        saved(&session),
+        split,
+        "a separator typed again has its time back"
+    );
+
+    assert!(session.undo());
+    assert_eq!(saved(&session), FILE);
+    editor.reload_from_session(&session);
+    assert_eq!(editor.text(), "a[あ]|ta_|no");
+}
+
+#[test]
+fn a_split_in_the_line_editor_leaves_both_parts_their_syllables_and_times() {
+    let role = EditorTextRole::Original;
+    let (mut session, mut editor) = edit(FILE, 0);
+    assert!(!editor.can_split_here(role, 6), "inside a syllable");
+    for beside_the_separator in [8, 9] {
+        assert!(editor.can_split_here(role, beside_the_separator));
+        let estimate = SplitTimeMode::Estimate;
+        assert!(editor.split_line_here(&mut session, role, beside_the_separator, estimate));
+        let split = saved(&session);
+        let first = "] 5 6\nstyle: Romaji\ntag: kf\n~ 20 a|あ\n  + 50 |し\n~ 80 ta\n";
+        assert!(split.contains(first), "{split}");
+        let second = "] 6 7\nstyle: Romaji\ntag: kf\n~ 0 no\n";
+        assert!(split.contains(second), "{split}");
+        for kept in ["  2 明日\n", "の\n", "translation: Tomorrow\n"] {
+            assert_eq!(split.matches(kept).count(), 1, "{split}");
+        }
+        assert!(session.undo());
+        assert_eq!(saved(&session), FILE);
+        editor.reload_from_session(&session);
+    }
+}
+
+#[test]
+fn only_the_main_line_of_a_block_is_syllable_text() {
+    let (mut session, mut editor) = edit(FILE, 1);
+    assert_eq!(editor.text(), "{\\kf20}{\\kf80}明日{\\kf100}の");
+    assert!(editor.editable());
+    retype(&mut session, &mut editor, "{\\kf20}{\\kf80}今日{\\kf100}の");
+    assert!(editor.commit(&mut session));
+    assert_eq!(saved(&session), FILE.replace("明日", "今日"));
 }
