@@ -24,7 +24,7 @@ mod tooltip;
 pub use busy_ring::busy_ring;
 pub use button::{
     Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, drawn_button,
-    icon_element, theme_icon, tinted_icon,
+    drawn_button_with_focus, icon_element, theme_icon, tinted_icon,
 };
 pub use choice_list::{ChoiceDetail, ChoiceSearch};
 pub use date_picker::{

@@ -70,6 +70,7 @@ use recipes::RecipeStore;
 use report::ReportList;
 pub use report::{ExportLossGroup, ExportReport};
 use run::{ExportJob, ExportOutcome, PROGRESS_INTERVAL, RunSignals, RunningExport, WrittenExport};
+use srv3_table::Srv3Colours;
 use versions::HssChoices;
 
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
@@ -676,29 +677,6 @@ pub enum Srv3ColourSlot {
     Shadow,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Srv3ColourPopoverState {
-    pub opened: bool,
-    pub row_index: usize,
-    pub slot: Srv3ColourSlot,
-    pub has_alpha: bool,
-    pub can_clear: bool,
-    pub hex: String,
-}
-
-impl Default for Srv3ColourPopoverState {
-    fn default() -> Self {
-        Self {
-            opened: false,
-            row_index: 0,
-            slot: Srv3ColourSlot::Text,
-            has_alpha: false,
-            can_clear: true,
-            hex: String::new(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Srv3StyleUse {
     pub all: bool,
@@ -743,6 +721,14 @@ impl Srv3StyleRowState {
         }
     }
 
+    fn set_colour(&mut self, slot: Srv3ColourSlot, colour: Option<u32>) {
+        match slot {
+            Srv3ColourSlot::Text => self.options.current_word_text = colour,
+            Srv3ColourSlot::Outline => self.options.current_word_outline = colour,
+            Srv3ColourSlot::Shadow => self.options.current_word_shadow = colour,
+        }
+    }
+
     pub fn colour_enabled(&self, slot: Srv3ColourSlot) -> bool {
         match slot {
             Srv3ColourSlot::Text | Srv3ColourSlot::Outline | Srv3ColourSlot::Shadow => {
@@ -784,7 +770,7 @@ pub struct ExportDialogView {
     srv3_rows: Vec<Srv3StyleRowState>,
     srv3_focus: Vec<srv3_table::Srv3RowFocus>,
     srv3_show_all: bool,
-    srv3_popover: Srv3ColourPopoverState,
+    srv3_colours: Srv3Colours,
     before_export: BeforeExportState,
     recipes: RecipeStore,
     steps_ui: StepsUi,
@@ -855,7 +841,7 @@ impl ExportDialogView {
             srv3_rows: Vec::new(),
             srv3_focus: Vec::new(),
             srv3_show_all: false,
-            srv3_popover: Srv3ColourPopoverState::default(),
+            srv3_colours: Srv3Colours::default(),
             before_export: BeforeExportState::default(),
             recipes: RecipeStore::default(),
             steps_ui: StepsUi::default(),
@@ -997,10 +983,6 @@ impl ExportDialogView {
             .is_some_and(|row| self.srv3_show_all || row.used.in_scope(self.line_scope))
     }
 
-    pub fn srv3_popover(&self) -> &Srv3ColourPopoverState {
-        &self.srv3_popover
-    }
-
     pub fn options(&self) -> &ExportOptions {
         &self.options
     }
@@ -1124,7 +1106,7 @@ impl ExportDialogView {
         self.language_text.clear();
         self.encoding_index = 0;
         self.srv3_show_all = false;
-        self.srv3_popover = Srv3ColourPopoverState::default();
+        self.srv3_colours = Srv3Colours::default();
         self.load_before_export(doc_id, cx);
         self.mux = false;
         self.hss_choices = HssChoices::default();
@@ -1332,7 +1314,7 @@ impl ExportDialogView {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
         self.question = None;
-        self.srv3_popover.opened = false;
+        self.srv3_colours = Srv3Colours::default();
         cx.emit(ExportDialogEvent::Closed);
         cx.notify();
     }
@@ -1465,67 +1447,6 @@ impl ExportDialogView {
             return;
         };
         row.options = row.defaults.clone();
-        cx.notify();
-    }
-
-    pub fn open_srv3_colour_popover(
-        &mut self,
-        row_index: usize,
-        slot: Srv3ColourSlot,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(row) = self.srv3_rows.get(row_index) else {
-            return false;
-        };
-        if !row.colour_enabled(slot) {
-            return false;
-        }
-        let current = row.colour(slot);
-        self.srv3_popover = Srv3ColourPopoverState {
-            opened: true,
-            row_index,
-            slot,
-            has_alpha: false,
-            can_clear: true,
-            hex: format_hex_rgb(current),
-        };
-        cx.notify();
-        true
-    }
-
-    pub fn set_srv3_popover_hex(&mut self, hex: impl Into<String>, cx: &mut Context<Self>) {
-        self.srv3_popover.hex = hex.into();
-        cx.notify();
-    }
-
-    pub fn accept_srv3_popover(&mut self, cx: &mut Context<Self>) {
-        if !self.srv3_popover.opened {
-            return;
-        }
-        let parsed = parse_hex_rgb(&self.srv3_popover.hex);
-        if let Some(row) = self.srv3_rows.get_mut(self.srv3_popover.row_index) {
-            match self.srv3_popover.slot {
-                Srv3ColourSlot::Text => row.options.current_word_text = parsed,
-                Srv3ColourSlot::Outline => row.options.current_word_outline = parsed,
-                Srv3ColourSlot::Shadow => row.options.current_word_shadow = parsed,
-            }
-        }
-        self.srv3_popover.opened = false;
-        cx.notify();
-    }
-
-    pub fn clear_srv3_popover(&mut self, cx: &mut Context<Self>) {
-        if !self.srv3_popover.opened {
-            return;
-        }
-        if let Some(row) = self.srv3_rows.get_mut(self.srv3_popover.row_index) {
-            match self.srv3_popover.slot {
-                Srv3ColourSlot::Text => row.options.current_word_text = None,
-                Srv3ColourSlot::Outline => row.options.current_word_outline = None,
-                Srv3ColourSlot::Shadow => row.options.current_word_shadow = None,
-            }
-        }
-        self.srv3_popover.opened = false;
         cx.notify();
     }
 
@@ -2020,14 +1941,6 @@ fn save_srv3_options(
         })
     });
     if saved { options.len() } else { 0 }
-}
-
-fn parse_hex_rgb(text: &str) -> Option<u32> {
-    let trimmed = text.trim().trim_start_matches('#');
-    if trimmed.len() != 6 {
-        return None;
-    }
-    u32::from_str_radix(trimmed, 16).ok()
 }
 
 fn format_hex_rgb(rgb: Option<u32>) -> String {
@@ -3083,7 +2996,7 @@ impl Render for ExportDialogView {
                 if this.reported {
                     this.close(cx);
                     window.remove_window();
-                } else if this.question.is_none() {
+                } else if this.question.is_none() && !this.srv3_colours.picking(cx) {
                     this.run_export(cx);
                 }
             },
