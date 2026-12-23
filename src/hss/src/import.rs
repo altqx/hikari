@@ -417,7 +417,9 @@ pub fn import_ass(
             && let Some(gname) = effect.strip_prefix("graph ")
         {
             let gid = next_unique_id(&mut used_ids)?;
-            let body: Vec<String> = text.split('\n').map(ToOwned::to_owned).collect();
+            let body = serde_json::from_str::<serde_json::Value>(&text)
+                .map_or_else(|_| text.clone(), |graph| format!("{graph:#}"));
+            let body = body.split('\n').map(ToOwned::to_owned).collect();
             graph_blocks.push(GraphBlock {
                 id: gid,
                 name: gname.trim().to_owned(),
