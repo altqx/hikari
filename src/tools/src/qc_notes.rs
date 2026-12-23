@@ -5,6 +5,8 @@ use hikari_document::SubtitleDocument;
 use hikari_settings::{Hub, SetError, Settings, SettingsStorage, WindowId, ids};
 use hikari_subtitle::{Line, LineId, PropertyRecord, PropertySlot, Record, SectionKind};
 
+use crate::line_runs::RunCache;
+
 /// Default section for QC notes written before any `[Section]` header.
 pub const QC_GENERAL_SECTION: &[u8] = b"General";
 
@@ -506,15 +508,45 @@ pub struct QcNoteLine {
     pub end_ms: i64,
 }
 
-/// [`qc_note_line`] for every note time in `times`, which must be sorted, in one pass over `lines`.
-pub fn qc_note_lines<'a>(
+/// The best Lines for one note so far: the one on screen, and the one that starts nearest.
+#[derive(Clone, Copy, Default)]
+struct BestLine {
+    shown: Option<QcNoteLine>,
+    nearest: Option<QcNoteLine>,
+}
+
+impl BestLine {
+    fn offer_shown(&mut self, at: QcNoteLine) {
+        if self.shown.is_none_or(|best| at.start_ms > best.start_ms) {
+            self.shown = Some(at);
+        }
+    }
+
+    fn offer_nearest(&mut self, at: QcNoteLine, time: i64) {
+        let distance = (at.start_ms - time).abs();
+        if self
+            .nearest
+            .is_none_or(|best| distance < (best.start_ms - time).abs())
+        {
+            self.nearest = Some(at);
+        }
+    }
+
+    fn line(self) -> Option<QcNoteLine> {
+        self.shown.or(self.nearest)
+    }
+}
+
+/// The best line for every note time in `times`, and how many lines there were.
+fn best_lines<'a>(
     lines: impl IntoIterator<Item = &'a Line>,
     times: &[i64],
-) -> Vec<Option<QcNoteLine>> {
+) -> (Vec<BestLine>, usize) {
     debug_assert!(times.is_sorted());
-    let mut shown: Vec<Option<QcNoteLine>> = vec![None; times.len()];
-    let mut nearest = shown.clone();
+    let mut best = vec![BestLine::default(); times.len()];
+    let mut rows = 0;
     for (row, line) in lines.into_iter().enumerate() {
+        rows = row + 1;
         if line.comment || line.unparsed {
             continue;
         }
@@ -526,25 +558,77 @@ pub fn qc_note_lines<'a>(
         };
         let first_from = |ms: i64| times.partition_point(|&time| time < ms);
         let from = first_from(at.start_ms);
-        for best in shown[from..first_from(at.end_ms).max(from)].iter_mut() {
-            if best.is_none_or(|best| at.start_ms > best.start_ms) {
-                *best = Some(at);
-            }
+        for best in &mut best[from..first_from(at.end_ms).max(from)] {
+            best.offer_shown(at);
         }
         let near = first_from(at.start_ms - NEAREST_START_LIMIT_MS + 1)
             ..first_from(at.start_ms + NEAREST_START_LIMIT_MS);
-        for (best, time) in nearest[near.clone()].iter_mut().zip(&times[near]) {
-            let distance = (at.start_ms - time).abs();
-            if best.is_none_or(|best| distance < (best.start_ms - time).abs()) {
-                *best = Some(at);
-            }
+        for (best, &time) in best[near.clone()].iter_mut().zip(&times[near]) {
+            best.offer_nearest(at, time);
         }
     }
-    shown
-        .into_iter()
-        .zip(nearest)
-        .map(|(shown, nearest)| shown.or(nearest))
-        .collect()
+    (best, rows)
+}
+
+/// [`qc_note_line`] for every note time in `times`, which must be sorted, in one pass over `lines`.
+pub fn qc_note_lines<'a>(
+    lines: impl IntoIterator<Item = &'a Line>,
+    times: &[i64],
+) -> Vec<Option<QcNoteLine>> {
+    let (best, _) = best_lines(lines, times);
+    best.into_iter().map(BestLine::line).collect()
+}
+
+struct RunBest {
+    rows: usize,
+    notes: Vec<(usize, BestLine)>,
+}
+
+/// [`qc_note_lines`] of a Document that is asked for again after each edit.
+#[derive(Default)]
+pub struct QcNoteLines {
+    times: Vec<i64>,
+    runs: RunCache<RunBest>,
+}
+
+impl QcNoteLines {
+    pub fn find(
+        &mut self,
+        document: &SubtitleDocument,
+        times: Vec<i64>,
+    ) -> Vec<Option<QcNoteLine>> {
+        if times != self.times {
+            self.runs.clear();
+            self.times = times;
+        }
+        let times = &self.times;
+        let mut best = vec![BestLine::default(); times.len()];
+        let mut first_row = 0;
+        for run in self.runs.refresh(document, |lines| {
+            let (best, rows) = best_lines(lines, times);
+            let notes = best
+                .into_iter()
+                .enumerate()
+                .filter(|(_, best)| best.line().is_some())
+                .collect();
+            RunBest { rows, notes }
+        }) {
+            let in_document = |at: QcNoteLine| QcNoteLine {
+                row: first_row + at.row,
+                ..at
+            };
+            for (note, found) in &run.notes {
+                if let Some(at) = found.shown {
+                    best[*note].offer_shown(in_document(at));
+                }
+                if let Some(at) = found.nearest {
+                    best[*note].offer_nearest(in_document(at), times[*note]);
+                }
+            }
+            first_row += run.rows;
+        }
+        best.into_iter().map(BestLine::line).collect()
+    }
 }
 
 /// Formats `ms` as `h:mm:ss` for whole seconds, or `h:mm:ss.cc` otherwise.

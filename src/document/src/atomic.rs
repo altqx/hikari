@@ -1,5 +1,7 @@
 use crate::state::{LoadError, SaveError, WriteOutcome};
-use hikari_file_port::{Durability, PermitId, WriteError, WriteOptions, write_file};
+use hikari_file_port::{
+    BeforePublishFn, Durability, PermitId, WriteError, WriteOptions, write_file,
+};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -40,6 +42,38 @@ pub fn atomic_write(
     bytes: &[u8],
     permissions_of: Option<&Path>,
 ) -> Result<WriteOutcome, SaveError> {
+    let options = WriteOptions::default();
+    replace_file(
+        path,
+        bytes,
+        permissions_of,
+        &AtomicBool::new(false),
+        &options,
+    )
+}
+
+/// As [`atomic_write`], but gives [`WriteOutcome::Cancelled`] and leaves `path` alone once `stop` is set.
+/// `before_publish` may still set it: it runs when `bytes` are on the drive and `path` is about to be replaced.
+pub fn atomic_write_unless(
+    path: &Path,
+    bytes: &[u8],
+    stop: &AtomicBool,
+    before_publish: BeforePublishFn,
+) -> Result<WriteOutcome, SaveError> {
+    let options = WriteOptions {
+        before_publish: Some(before_publish),
+        ..WriteOptions::default()
+    };
+    replace_file(path, bytes, None, stop, &options)
+}
+
+fn replace_file(
+    path: &Path,
+    bytes: &[u8],
+    permissions_of: Option<&Path>,
+    stop: &AtomicBool,
+    options: &WriteOptions,
+) -> Result<WriteOutcome, SaveError> {
     let failed = |err: std::io::Error| SaveError::Io(err.to_string());
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -51,11 +85,10 @@ pub fn atomic_write(
         .and_then(|source| fs::metadata(source).ok())
         .filter(fs::Metadata::is_file);
 
-    let options = WriteOptions::default();
     let mut attempt = 1;
     let durability = loop {
         let permit = PermitId(TEMP_SEQ.fetch_add(1, Ordering::Relaxed));
-        match write_file(permit, path, bytes, &AtomicBool::new(false), &options) {
+        match write_file(permit, path, bytes, stop, options) {
             Ok(durability) => break durability,
             Err(WriteError::Io(err))
                 if err.kind() == ErrorKind::AlreadyExists && attempt < MAX_TEMP_ATTEMPTS =>
@@ -63,7 +96,7 @@ pub fn atomic_write(
                 attempt += 1;
             }
             Err(WriteError::Io(err)) => return Err(failed(err)),
-            Err(WriteError::Cancelled) => unreachable!("nothing cancels this write"),
+            Err(WriteError::Cancelled) => return Ok(WriteOutcome::Cancelled),
         }
     };
     if let Some(meta) = borrowed {

@@ -1,4 +1,5 @@
 mod plugin_formats;
+mod report;
 mod run;
 mod srv3_table;
 
@@ -37,6 +38,7 @@ use hikari_shell::{
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
+use crate::hss_export::{HssExport, srv3_options_to_save};
 use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::AegisubFrameTimes;
@@ -53,6 +55,8 @@ use plugin_formats::plugin_formats;
 pub use plugin_formats::{
     PluginExport, PluginExportDone, PluginExportFormat, PluginExported, PluginExports,
 };
+use report::ReportList;
+pub use report::{ExportLossGroup, ExportReport};
 use run::{ExportJob, ExportOutcome, PROGRESS_INTERVAL, RunSignals, RunningExport, WrittenExport};
 
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
@@ -534,33 +538,6 @@ pub fn loss_kind_label(loss: ExportLoss) -> &'static str {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExportReportLineNote {
-    pub line_id: LineId,
-    pub number: usize,
-    pub losses: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExportReportLossRow {
-    pub group: String,
-    pub line_id: LineId,
-    pub number: usize,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ExportReport {
-    pub summary: String,
-    pub skipped: String,
-    pub nothing_lost_text: String,
-    pub ran_before: String,
-    pub srv3_saved: String,
-    pub notes: Vec<ExportReportLineNote>,
-    pub lost: Vec<ExportReportLossRow>,
-    pub lines_written: usize,
-    pub nothing_lost: bool,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportLineScope {
     All,
@@ -1002,6 +979,7 @@ pub struct ExportDialogView {
     problem_details: String,
     reported: bool,
     report: ExportReport,
+    report_list: ReportList,
     running: Option<RunningExport>,
     stopped: bool,
 
@@ -1064,6 +1042,7 @@ impl ExportDialogView {
             problem_details: String::new(),
             reported: false,
             report: ExportReport::default(),
+            report_list: ReportList::new(cx),
             running: None,
             stopped: false,
             dialog_height_px: BASE_DIALOG_HEIGHT_PX,
@@ -1772,10 +1751,9 @@ impl ExportDialogView {
     }
 
     pub fn click_loss_row(&mut self, row_index: usize, cx: &mut Context<Self>) -> bool {
-        let Some(row) = self.report.lost.get(row_index) else {
+        let Some((line_id, _)) = self.report.line(row_index) else {
             return false;
         };
-        let line_id = row.line_id;
         let Some(session_entity) = self.target_session(cx) else {
             return false;
         };
@@ -1876,7 +1854,8 @@ impl ExportDialogView {
         let Some(session_entity) = self.target_session(cx) else {
             return Err(text("export-there-is-nothing-to-export", cx));
         };
-        if self.format == ExportFormat::Ass
+        let hss = self.document_id.and_then(|id| HssExport::of(id, cx));
+        if (self.format == ExportFormat::Ass || hss.is_some())
             && let Some(document) = self.document_id
             && is_own_file(self.workspace.read(cx), document, &destination)
         {
@@ -1900,13 +1879,15 @@ impl ExportDialogView {
 
         let mut document = document_with_draft(session_entity.read(cx));
         let srv3_changed = self.changed_srv3_options(&document);
-        if let Some(changed) = &srv3_changed
+        if hss.is_none()
+            && let Some(changed) = &srv3_changed
             && !set_srv3_style_options(&mut document, changed)
         {
             return Err(text("export-the-style-options-can-t", cx));
         }
         Ok(ExportJob {
             document,
+            hss,
             destination,
             format: self.format,
             encoding: self.encoding_name(),
@@ -1968,6 +1949,7 @@ impl ExportDialogView {
         self.end_run(cx);
         self.destination = job.destination.to_string_lossy().into_owned();
         match outcome {
+            ExportOutcome::NotCompiled(why) => self.problem = why.text(cx),
             ExportOutcome::StepsFailed(steps) => self.show_failed_step(&steps, cx),
             ExportOutcome::Stopped => self.stopped = true,
             ExportOutcome::Refused(reason) => self.problem = refusal_text(&reason, cx),
@@ -2029,9 +2011,12 @@ impl ExportDialogView {
         };
         self.save_remembered_choice(cx);
         self.record_export_filters(&job.recipe, cx);
+        self.report_list.show_from_start();
+        let mut numbered = vec![&written.document];
+        numbered.extend(job.hss.is_some().then_some(&job.document));
         self.report = crate::with_app_i18n(cx, |rt| {
             build_export_report(
-                &written.document,
+                &numbered,
                 &job.destination,
                 job.format,
                 &written.result,
@@ -2196,6 +2181,11 @@ fn save_srv3_options(
     session_entity: &Entity<DocumentSessionEntity>,
     cx: &mut Context<ExportDialogView>,
 ) -> usize {
+    let document = session_entity.read(cx).document();
+    let options = srv3_options_to_save(document, options);
+    if options == srv3_style_options(document) {
+        return 0;
+    }
     let step_name = crate::with_app_i18n(cx, |rt| rt.get("export-srv3-style-options").into_owned());
     let saved = session_entity.update(cx, |entity, cx| {
         entity.update_session(cx, |session| {
@@ -2205,7 +2195,7 @@ fn save_srv3_options(
                     session.revision(),
                     BTreeSet::new(),
                     false,
-                    |doc| set_srv3_style_options(doc, options),
+                    |doc| set_srv3_style_options(doc, &options),
                 ))
                 .is_ok()
         })
@@ -2275,7 +2265,7 @@ fn remembered_row(rows: &[String], key: &str) -> Option<Value> {
 }
 
 fn build_export_report(
-    doc: &SubtitleDocument,
+    numbered: &[&SubtitleDocument],
     dest: &Path,
     format: ExportFormat,
     exported: &ExportResult,
@@ -2283,79 +2273,66 @@ fn build_export_report(
     srv3_saved_count: usize,
     i18n: &I18n,
 ) -> ExportReport {
-    let mut line_numbers = BTreeMap::new();
-    for (idx, line) in doc.lines().enumerate() {
-        line_numbers.insert(line.id, idx + 1);
-    }
-
-    let mut notes = Vec::new();
-    let mut grouped: BTreeMap<usize, Vec<(LineId, usize)>> = BTreeMap::new();
-    for note in &exported.notes {
-        let Some(&number) = line_numbers.get(&note.line) else {
-            continue;
-        };
-        let mut parts = Vec::new();
-        for (loss_idx, &loss) in ALL_LOSSES.iter().enumerate() {
-            if note.has(loss) {
-                parts.push(loss_description_with(loss, format, i18n));
-                grouped
-                    .entry(loss_idx)
-                    .or_default()
-                    .push((note.line, number));
-            }
-        }
-        if !parts.is_empty() {
-            notes.push(ExportReportLineNote {
-                line_id: note.line,
-                number,
-                losses: parts.join("; "),
-            });
-        }
-    }
-
+    let line_numbers: HashMap<LineId, usize> = (numbered.iter())
+        .flat_map(|document| document.lines().enumerate())
+        .map(|(at, line)| (line.id, at + 1))
+        .collect();
     let mut lost = Vec::new();
-    for (loss_idx, entries) in grouped {
-        let kind = loss_kind_label_with(ALL_LOSSES[loss_idx], i18n);
-        let group = format!("{kind} · {}", entries.len());
-        for (line_id, number) in entries {
-            lost.push(ExportReportLossRow {
-                group: group.clone(),
-                line_id,
-                number,
+    for loss in ALL_LOSSES {
+        let lines: Vec<(LineId, usize)> = (exported.notes.iter())
+            .filter(|note| note.has(loss))
+            .filter_map(|note| Some((note.line, *line_numbers.get(&note.line)?)))
+            .collect();
+        if !lines.is_empty() {
+            let kind = loss_kind_label_with(loss, i18n);
+            lost.push(ExportLossGroup {
+                heading: format!("{kind} · {}", lines.len()).into(),
+                text: loss_description_with(loss, format, i18n).into(),
+                lines,
             });
         }
     }
+    let lost_lines = if lost.is_empty() {
+        0
+    } else {
+        exported.notes.len()
+    };
 
     let format_name = if format == ExportFormat::PlainText {
         i18n.get("export-plain-text-9a04a9b5").into_owned()
     } else {
         format_meta(format).display_name.to_owned()
     };
-    let nothing_lost =
-        notes.is_empty() && exported.comments_skipped == 0 && exported.empty_skipped == 0;
+    let nothing_lost = lost.is_empty();
     let file_name = dest
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    let summary = if notes.is_empty() {
+    let summary = if nothing_lost {
         let mut args = FluentArgs::new();
         args.set("arg1", FluentValue::from(file_name.as_str()));
         i18n.format("export-saved-file", &args)
     } else {
         let mut args = FluentArgs::new();
-        args.set("count", FluentValue::from(notes.len() as i64));
+        args.set("count", FluentValue::from(lost_lines as i64));
         args.set("arg1", FluentValue::from(format_name.as_str()));
         i18n.format("export-saved-line-s-lost-something", &args)
     };
 
-    let skipped = if exported.comments_skipped == 0 {
-        String::new()
-    } else {
+    let skipped = [
+        (exported.comments_skipped, "export-comment-line-s-skipped"),
+        (exported.empty_skipped, "export-line-s-with-nothing-to"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, key)| {
         let mut args = FluentArgs::new();
-        args.set("count", FluentValue::from(exported.comments_skipped as i64));
-        i18n.format("export-comment-line-s-skipped", &args)
-    };
+        args.set("count", FluentValue::from(count as i64));
+        i18n.format(key, &args)
+    })
+    .collect::<Vec<_>>()
+    .join(" ");
 
     let nothing_lost_text = if nothing_lost {
         let mut args = FluentArgs::new();
@@ -2388,7 +2365,6 @@ fn build_export_report(
         nothing_lost_text,
         ran_before: ran_before_text,
         srv3_saved,
-        notes,
         lost,
         lines_written: exported.lines_written,
         nothing_lost,
@@ -3293,50 +3269,15 @@ impl Render for ExportDialogView {
             );
         }
         if self.reported {
-            let report = self.report.clone();
-            let mut col = div().flex().flex_col().gap(px(6.0)).w(px(712.0));
-            if report.nothing_lost {
-                col = col.child(
+            layout = layout.child(self.report_panel(window, cx));
+            if !self.report.lost.is_empty() {
+                layout = layout.leading(
                     div()
-                        .h(px(NOTHING_LOST_BANNER_HEIGHT_PX))
-                        .px(px(12.0))
-                        .flex()
-                        .flex_row_for(dir)
-                        .items_center()
-                        .rounded(px(6.0))
-                        .bg(colour_to_rgba(active_theme(cx).success_fill()))
-                        .child(report.nothing_lost_text.clone()),
+                        .text_size(role_px(TypeRole::SMALL, cx))
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(t("export-choose-a-line-to-select", cx)),
                 );
-            } else {
-                col = col.child(div().child(report.summary.clone()));
-                for (i, lost) in report.lost.iter().enumerate() {
-                    col = col.child(
-                        div()
-                            .id(("exportLostRow", i))
-                            .h(px(24.0))
-                            .px(px(8.0))
-                            .flex()
-                            .flex_row_for(dir)
-                            .items_center()
-                            .rounded(px(4.0))
-                            .cursor_pointer()
-                            .hover({
-                                let hover = colour_to_rgba(roles.hover());
-                                move |s| s.bg(hover)
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.click_loss_row(i, cx);
-                            }))
-                            .child(format!("{} · {}", lost.number, lost.group)),
-                    );
-                }
             }
-            for extra in [&report.skipped, &report.ran_before, &report.srv3_saved] {
-                if !extra.is_empty() {
-                    col = col.child(export_hint(extra.clone(), cx));
-                }
-            }
-            layout = layout.child(col);
         }
         // MUST KILL: empty child copies the 12 px gap qt-final's idle LazyMessageBox loader takes
         layout = layout.child(div());

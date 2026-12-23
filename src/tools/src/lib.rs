@@ -8,6 +8,7 @@ pub mod conversion;
 pub mod export_steps;
 pub mod find_replace;
 pub mod interpolate;
+pub mod line_runs;
 pub mod matrix_conversion;
 pub mod perspective;
 pub mod problems;

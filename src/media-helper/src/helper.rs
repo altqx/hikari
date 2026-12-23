@@ -232,6 +232,7 @@ fn malformed(command: Command, r: &mut Responder<'_>) {
 
 impl<B: MediaBackend> MediaHelper<B> {
     fn answer(&mut self, request: Request<'_>, r: &mut Responder<'_>) {
+        let probed = self.probed.take();
         match request {
             Request::Open {
                 path,
@@ -311,7 +312,7 @@ impl<B: MediaBackend> MediaHelper<B> {
                 index_file,
                 handoff_file,
             } => {
-                let probed = self.probed.take().filter(|(probed, _)| probed == path);
+                let probed = probed.filter(|(probed, _)| probed == path);
                 let probed = probed.map(|(_, indexer)| indexer);
                 let backend = &*self.backend;
                 let indexed = read_or_index(
@@ -795,7 +796,10 @@ impl<B: MediaBackend> MediaHelper<B> {
                 ));
             }
         }
-        self.probed = Some((path.to_vec(), indexer));
+        let may_ask_for_a_track = texts.len() > 1;
+        if !may_ask_for_a_track {
+            self.probed = Some((path.to_vec(), indexer));
+        }
         let tracks: Vec<ProbedTrack<'_>> = texts
             .iter()
             .map(|(track, name, language, codec)| ProbedTrack {

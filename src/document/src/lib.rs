@@ -16,8 +16,8 @@ pub mod text_import;
 mod write_coordinator;
 
 pub use atomic::{
-    MAX_SUBTITLE_LOAD_BYTES, READ_CHUNK_BYTES, SaveTarget, atomic_write, read_file_cancellable,
-    read_file_cancellable_bounded,
+    MAX_SUBTITLE_LOAD_BYTES, READ_CHUNK_BYTES, SaveTarget, atomic_write, atomic_write_unless,
+    read_file_cancellable, read_file_cancellable_bounded,
 };
 pub use attachments::{
     AttachmentFile, AttachmentRow, AttachmentWarning, AttachmentWindowModel, ExtractOutcome,
@@ -39,7 +39,7 @@ pub use loader::{
     StagedOpen, WakeFn, load_ass_file_sync, load_subtitle_file_sync, parse_subtitle_file,
     start_background_load, start_background_load_with_options,
 };
-pub use save_queue::{EndedSave, SaveJob, SaveQueue, SaveTicket};
+pub use save_queue::{EndedSave, LeftBehind, RunFn, SaveJob, SaveQueue, SaveTicket};
 pub use session::{
     Command, CommandRefusal, Companion, DEFAULT_ASS_SCRIPT, DocumentSession, HistoryStep,
     SaveSnapshot, SubtitleDocument,

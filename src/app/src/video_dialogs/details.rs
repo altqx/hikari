@@ -5,14 +5,16 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
+use hikari_shell::controls::{ControlColours, rgba, with_tooltip};
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, Modality,
-    WorkspaceHandle, open_dialog_window,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _,
+    MediaSessionChanged, Modality, WorkspaceHandle, dialog_body, open_dialog_window,
+    program_direction,
 };
 use hikari_video::frame::PixelFormat;
 use hikari_video::sources::{Ratio, is_dummy_video, length_text, rate_decimal, rate_is_rounded};
 
-use super::kit::{DialogHandle, Palette, Tip, push_button, tr, tr_args};
+use super::kit::{DialogHandle, column, push_button, tr, tr_args};
 use crate::media_tabs::shown_media;
 use crate::video_wiring::live_video;
 use crate::window_media::{
@@ -281,7 +283,8 @@ impl VideoDetailsWindow {
 
 impl Render for VideoDetailsWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::of(cx);
+        let dir = program_direction(cx);
+        let muted = rgba(ControlColours::active(cx).muted);
         let d = &self.details;
         let rate_name = if d.frame_times_from.is_some() {
             "video-video-stream-frame-rate"
@@ -312,46 +315,33 @@ impl Render for VideoDetailsWindow {
                 None,
             ));
         }
-        let mut names = div().flex().flex_col().gap(px(4.0));
-        let mut values = div().flex_1().min_w_0().flex().flex_col().gap(px(4.0));
+        let line = || div().h(px(24.0)).pt(px(4.0)).whitespace_nowrap();
+        let mut names = column(4.0, dir).flex_none().text_color(muted);
+        let mut values = column(4.0, dir).flex_1().min_w_0();
         for (ix, (name, value, tip)) in rows.into_iter().enumerate() {
-            names = names.child(
-                div()
-                    .h(px(24.0))
-                    .pt(px(4.0))
-                    .text_color(p.muted)
-                    .whitespace_nowrap()
-                    .child(name),
-            );
-            let mut cell = div()
+            names = names.child(line().child(name));
+            let value = line()
                 .id(("video-detail", ix))
-                .h(px(24.0))
-                .pt(px(4.0))
+                .max_w_full()
                 .overflow_hidden()
-                .whitespace_nowrap()
                 .text_ellipsis_start()
                 .child(SharedString::from(value));
-            if let Some(tip) = tip {
-                let tip = SharedString::from(tip);
-                cell = cell.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into());
-            }
-            values = values.child(cell);
+            values = values.child(with_tooltip(value, tip.map(SharedString::from)));
         }
-        div()
-            .w(px(460.0))
+        let table = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .gap(px(16.0))
             .child(names)
-            .child(values)
+            .child(values);
+        dialog_body(460.0, table)
     }
 }
 
 impl DialogContent for VideoDetailsWindow {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
         let accept = self.handle.clone();
-        let close = push_button("video-details-close", tr(cx, "video-close"), true, true, &p)
+        let close = push_button("video-details-close", tr(cx, "video-close"), true, true)
             .track_focus(&self.close_focus)
             .on_click(move |_, _, cx| {
                 if let Some(handle) = accept.borrow().clone() {

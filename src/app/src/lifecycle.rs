@@ -25,26 +25,34 @@ mod message_box;
 mod open_video_question;
 pub(crate) mod recent;
 mod report_issue;
+mod report_log;
 mod resolution_question;
 mod saving;
 pub(crate) mod session;
 mod star_prompt;
+mod still_saving;
 pub(crate) mod telemetry;
 mod updates_ui;
 mod view_close;
 
 pub(crate) use ass_conversion::{convert_for_save, video_frame_ms};
+#[cfg(test)]
+pub(crate) use autosave::{autosaved_texts, wait_for_autosaves};
 pub(crate) use crash_window::ai_component_rolled_back;
 pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
+#[cfg(test)]
+pub(crate) use file_menu::register as register_file_menu;
 pub(crate) use file_menu::{
-    Wording, admit_window_close, after_review, is_quit_review_open, review_tabs_then, review_then,
+    Wording, admit_window_close, after_review, is_close_under_way, is_quit_review_open,
+    review_tabs_then, review_then,
 };
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use open_video_question::ask_open_both;
 pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
 pub(crate) use saving::{save_active, tab_title};
+pub(crate) use still_saving::offer_to_save_elsewhere;
 pub(crate) use updates_ui::quit;
 #[cfg(windows)]
 pub(crate) use updates_ui::windows_process_mode;
@@ -299,8 +307,28 @@ pub(crate) fn before_save(id: hikari_document::DocumentId, cx: &mut App) {
     saving::apply_script_info_on_save(id, cx);
 }
 
-pub(crate) fn earlier_save_source(destination: &std::path::Path, cx: &App) -> Option<Vec<u8>> {
-    autosave::earlier_save_source(destination, cx)
+#[cfg(test)]
+pub(crate) fn install_autosave(folder: &std::path::Path, cx: &mut App) {
+    autosave::install(Some(folder), cx);
+}
+
+pub(crate) async fn keep_as_autosave(
+    id: hikari_document::DocumentId,
+    cx: &mut gpui::AsyncApp,
+) -> Option<u64> {
+    autosave::keep(id, cx).await
+}
+
+pub(crate) fn tell_not_kept(id: hikari_document::DocumentId, cx: &mut App) {
+    autosave::tell_not_kept(id, cx);
+}
+
+pub(crate) fn discard_autosave(id: hikari_document::DocumentId, cx: &mut App) {
+    autosave::discard(id, cx);
+}
+
+pub(crate) fn keeps_earlier_saves(cx: &App) -> bool {
+    autosave::keeps_earlier_saves(cx)
 }
 
 pub(crate) fn document_saved(

@@ -449,3 +449,11 @@ export-hide = Hide
 export-open = Open
 
 export-saved-file = Saved { $arg1 }.
+
+export-hss-has-generated-lines = Not exported: this file has templates, graphs or effects that HikariSub can’t turn into lines yet.
+
+export-hss-has-a-problem = Not exported: there is a problem in line { $line } of { $file }.
+
+export-hss-not-saveable = Not exported: a .hss file can’t hold some of the changes. Save it to see which.
+
+export-hss-is-read-only = Not exported: this file has a problem, so it is open read-only.

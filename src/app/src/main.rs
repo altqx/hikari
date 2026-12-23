@@ -23,6 +23,7 @@ mod audio_player;
 mod audio_wiring;
 mod automation_plugins;
 mod background_open;
+mod background_save;
 mod banners;
 mod bundled_files;
 mod chapters_wiring;
@@ -165,6 +166,7 @@ use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 mod docs_export;
 
 use ai_agents::ProjectFolders;
+use background_save::Awaited;
 use mcp_switch::McpSwitch;
 
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
@@ -794,6 +796,7 @@ fn install_standard_globals(
     if !cx.has_global::<TaskPoolGlobal>() {
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
     }
+    background_save::install_threads(cx);
     if !cx.has_global::<SettingsHandle>() {
         let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&app_version()));
         let settings = match user_folder {
@@ -963,6 +966,7 @@ fn install_standard_globals(
     let style_catalog_dir = user_folder
         .map(|folder| folder.join("catalogs"))
         .unwrap_or_else(|| env::temp_dir().join("hikarisub-catalogs"));
+    cx.set_global(hikari_tools_ui::hss_export::AppVersion(app_version()));
     hikari_tools_ui::register_tools_ui(cx, style_catalog_dir);
     assistant_wiring::register_assistant_commands(cx);
     minor_dialogs::install(cx);
@@ -1134,6 +1138,17 @@ impl PerfCommandRunner {
             }
         }
 
+        if !background_save::are_over(&Awaited::All, cx) {
+            let window = window.window_handle();
+            let step = move |cx: &mut App| {
+                let saved_ns = self.start.elapsed().as_nanos();
+                write_trace(&self.trace_path, &format!("saved {saved_ns}"));
+                let _ = window.update(cx, |_, window, cx| self.step(window, cx));
+            };
+            background_save::after_saves(Awaited::All, step, cx);
+            return;
+        }
+
         while self.next_index < self.requests.len() {
             let req = self.requests[self.next_index].clone();
             self.next_index += 1;
@@ -1143,6 +1158,10 @@ impl PerfCommandRunner {
                 self.pending_settle = req.settle_frames;
                 window.refresh();
                 window.on_next_frame(move |window, cx| self.step(window, cx));
+                return;
+            }
+            if !background_save::are_over(&Awaited::All, cx) {
+                self.step(window, cx);
                 return;
             }
         }
@@ -1758,7 +1777,7 @@ fn run() -> ExitCode {
                             }
 
                             if quit_after_first && idle_ms == 0 {
-                                cx.quit();
+                                background_save::quit_after_saves(cx);
                             } else if idle_ms > 0 {
                                 let trace_for_idle = trace_for_idle.clone();
                                 cx.spawn(async move |cx: &mut AsyncApp| {
@@ -1796,7 +1815,7 @@ fn run() -> ExitCode {
                                             idle_mem.pss_bytes,
                                             cx,
                                         );
-                                        cx.quit();
+                                        background_save::quit_after_saves(cx);
                                     });
                                 })
                                 .detach();

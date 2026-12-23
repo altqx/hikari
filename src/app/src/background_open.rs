@@ -37,6 +37,7 @@ use crate::automation_plugins::formats::{
     import_candidates, import_file, only_plugins_open, open_filters, plugin_extensions,
     set_file_format,
 };
+use crate::background_save::{Awaited, after_saves, target_of, was_written_since, writes_so_far};
 use crate::lifecycle::hss::{is_hss_extension, load_hss};
 use crate::lifecycle::session::select_row;
 use crate::lifecycle::{Wording, after_review, review_then};
@@ -105,16 +106,17 @@ struct OpenRequest {
     done: HashMap<OpenJobId, LoadedFile>,
     target: OpenTarget,
     opened: OpenedSender,
+    /// What saves had written when the files began to load.
+    writes: u64,
 }
 
 struct StagedFiles {
     files: Vec<StagedOpen>,
     window: WindowId,
     replaces: Option<DocumentId>,
-    video: Option<VideoToOpen>,
-    tab_videos: Vec<PathBuf>,
-    row: Option<i64>,
+    target: OpenTarget,
     opened: OpenedSender,
+    writes: u64,
 }
 
 /// Global GPUI handle for the desktop app's background subtitle open coordinator (#1664).
@@ -258,6 +260,7 @@ impl BackgroundOpenService {
         target: OpenTarget,
         cx: &mut Context<Self>,
     ) -> Vec<OpenJobId> {
+        let writes = writes_so_far(cx);
         let mut jobs = Vec::with_capacity(paths.len());
         for path in paths {
             let job = self.open_file(path, entry_point, cx);
@@ -271,6 +274,7 @@ impl BackgroundOpenService {
                 done: HashMap::new(),
                 target,
                 opened: None,
+                writes,
             });
         }
         jobs
@@ -364,6 +368,7 @@ impl BackgroundOpenService {
                 done: HashMap::from([(job, file)]),
                 target: OpenTarget::default(),
                 opened: None,
+                writes: writes_so_far(cx),
             });
         }
     }
@@ -570,11 +575,17 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
     if files.is_empty() && target.tab_videos.is_empty() {
         return;
     }
-    let opened = request.opened;
-    after_review(move |cx| place_files(files, target, opened, cx), cx);
+    let (opened, writes) = (request.opened, request.writes);
+    after_review(move |cx| place_files(files, target, opened, writes, cx), cx);
 }
 
-fn place_files(files: Vec<StagedOpen>, target: OpenTarget, opened: OpenedSender, cx: &mut App) {
+fn place_files(
+    files: Vec<StagedOpen>,
+    target: OpenTarget,
+    opened: OpenedSender,
+    writes: u64,
+    cx: &mut App,
+) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -583,7 +594,6 @@ fn place_files(files: Vec<StagedOpen>, target: OpenTarget, opened: OpenedSender,
         .filter(|&w| is_shell_window_open(w, cx))
         .unwrap_or_else(|| ws.read(cx).active_window());
     let replaces = replaced_tab(target.place, window, cx);
-    let unsaved = replaces.filter(|&id| ws.read(cx).session(id, cx).is_some_and(|s| s.is_dirty()));
     let wording = if files.len() == 1 && target.tab_videos.is_empty() {
         Wording::Open
     } else {
@@ -593,14 +603,14 @@ fn place_files(files: Vec<StagedOpen>, target: OpenTarget, opened: OpenedSender,
         files,
         window,
         replaces,
-        video: target.video,
-        tab_videos: target.tab_videos,
-        row: target.row,
+        target,
         opened,
+        writes,
     };
-    match unsaved {
+    match replaces {
         Some(document) => {
-            review_then(&[document], wording, |cx| show_staged(staged, cx), cx);
+            let listed = move |_: &App| vec![document];
+            review_then(listed, wording, |cx| show_staged(staged, cx), cx);
         }
         None => show_staged(staged, cx),
     }
@@ -610,9 +620,17 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let mut replaces = staged.replaces;
+    let mut paths = staged.files.iter().map(|file| file.path.clone());
+    if paths.any(|path| was_written_since(&path, staged.writes, cx)) {
+        load_again(staged, cx);
+        return;
+    }
+    let (video, tab_videos) = (staged.target.video, staged.target.tab_videos);
+    let mut replaces = staged
+        .replaces
+        .filter(|&id| ws.read(cx).session(id, cx).is_some());
     let mut last = None;
-    let mut videos = staged.tab_videos.into_iter();
+    let mut videos = tab_videos.into_iter();
     let several = staged.files.len() > 1;
     let mut files = staged.files.into_iter();
     for _ in 0..files.len().max(videos.len()) {
@@ -638,14 +656,14 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
         }
         if let Some(video) = videos.next() {
             give_tab_video(id, video, cx);
-        } else if (replaced.is_some() || several) && staged.video.is_none() {
+        } else if (replaced.is_some() || several) && video.is_none() {
             offer_associations(id, cx);
         }
         last = Some(id);
     }
     if let Some(id) = last {
         ws.update(cx, |w, cx| w.set_active(id, cx));
-        if let Some(row) = staged.row {
+        if let Some(row) = staged.target.row {
             select_row(id, row, cx);
         }
     }
@@ -656,12 +674,35 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     {
         let _ = live.set_subtitles(shown_script(id, session, cx));
     }
-    if let Some(video) = staged.video.filter(|_| last.is_some()) {
+    if let Some(video) = video.filter(|_| last.is_some()) {
         crate::file_io::open_video(video.path, video.full_screen, staged.window, cx);
     }
     if let (Some(opened), Some(id)) = (staged.opened, last) {
         let _ = opened.send(id);
     }
+}
+
+/// Loads the files again once no save writes them, as they were read before one did.
+fn load_again(staged: StagedFiles, cx: &mut App) {
+    let paths: Vec<PathBuf> = staged.files.into_iter().map(|file| file.path).collect();
+    let targets = paths.iter().map(|path| target_of(path, cx)).collect();
+    let target = OpenTarget {
+        window: Some(staged.window),
+        ..staged.target
+    };
+    let opened = staged.opened;
+    let load = move |cx: &mut App| {
+        let Some(handle) = cx.try_global::<BackgroundOpenHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        handle.update(cx, |service, cx| {
+            service.open_files(paths, OpenEntryPoint::FileOpen, target, cx);
+            if let Some(request) = service.requests.last_mut() {
+                request.opened = opened;
+            }
+        });
+    };
+    cx.defer(move |cx| after_saves(Awaited::Files(targets), load, cx));
 }
 
 /// Opens a file Find found something in, as qt-final's `FindHost::openFile`: in the untitled tab
@@ -813,7 +854,7 @@ pub fn open_subtitles(
         return;
     }
     if paths.is_empty() {
-        after_review(move |cx| place_files(Vec::new(), target, None, cx), cx);
+        after_review(move |cx| place_files(Vec::new(), target, None, 0, cx), cx);
         return;
     }
     if entry_point != OpenEntryPoint::CommandLine

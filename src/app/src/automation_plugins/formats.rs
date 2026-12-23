@@ -8,12 +8,14 @@ use hikari_api::host::WorkspaceDocument;
 use hikari_api::{DocumentCopy, built_in_formats, document_from_import};
 use hikari_ass::Loaded;
 use hikari_document::{DocumentId, LineId, StagedOpen};
+use hikari_export::{ExportFormat, ExportOptions};
 use hikari_hss_session::is_new_hss;
 use hikari_plugins_ui::{
     FormatProblem, PluginFormat, export_through_plugin, import_through_plugin,
     once_plugins_may_start, plugin_formats,
 };
 use hikari_shell::{FileFilter, WorkspaceHandle, document_settings_window, media_session_in};
+use hikari_tools_ui::hss_export::{HssExport, HssNotExported};
 use hikari_tools_ui::{
     PluginExport, PluginExportDone, PluginExportFormat, PluginExported, PluginExports,
 };
@@ -315,18 +317,24 @@ struct Copied {
     lines: usize,
 }
 
+enum NotCopied {
+    Unreadable,
+    Hss(HssNotExported),
+}
+
 /// Copies the document as it is now, with all lines or only `lines`; the text is made in the
 /// background, because that takes a while for a long document.
 fn copy_document(
     document: DocumentId,
-    lines: Option<BTreeSet<LineId>>,
+    mut lines: Option<BTreeSet<LineId>>,
+    compiled_for: Option<(HssExport, PathBuf)>,
     cx: &App,
-) -> Option<Task<Option<Copied>>> {
+) -> Option<Task<Result<Copied, NotCopied>>> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let session = workspace.session(document, cx)?;
     let path = workspace.destination(document);
     let name = workspace.name(document);
-    let copy = DocumentCopy {
+    let mut copy = DocumentCopy {
         document: session.document().clone(),
         revision: session.revision(),
         listed: WorkspaceDocument {
@@ -337,10 +345,21 @@ fn copy_document(
         },
     };
     Some(cx.background_executor().spawn(async move {
-        let copy = copy.for_exporter(lines.as_ref()).ok()?;
+        if let Some((hss, output)) = compiled_for {
+            let options = ExportOptions {
+                lines: lines.take(),
+                ..ExportOptions::default()
+            };
+            let made = hss.compile(&copy.document, &output, ExportFormat::Ass, &options);
+            let (document, options) = made.map_err(NotCopied::Hss)?;
+            copy.document = document;
+            lines = options.lines;
+        }
+        let copy = copy.for_exporter(lines.as_ref());
+        let copy = copy.map_err(|_| NotCopied::Unreadable)?;
         let lines = copy["lines"].as_array().map_or(0, Vec::len);
         let json = copy.to_string();
-        Some(Copied { json, lines })
+        Ok(Copied { json, lines })
     }))
 }
 
@@ -376,7 +395,7 @@ pub(crate) fn bytes_to_save(
         done(Err(why), cx);
         return;
     };
-    let copy = copy_document(document, None, cx);
+    let copy = copy_document(document, None, None, cx);
     let options = export_options(document, None, path, cx);
     let plugin = format.plugin_name.clone();
     let written = move |bytes: Result<Vec<u8>, FormatProblem>, cx: &mut App| {
@@ -391,13 +410,13 @@ pub(crate) fn bytes_to_save(
     cx.spawn(async move |cx| {
         let copied = match copy {
             Some(copy) => copy.await,
-            None => None,
+            None => Err(NotCopied::Unreadable),
         };
         cx.update(|cx| match copied {
-            Some(copied) => {
+            Ok(copied) => {
                 export_through_plugin(&format, copied.json, options, Box::new(written), cx);
             }
-            None => {
+            Err(_) => {
                 let why = tr(cx, "documents-the-document-couldn-t-be");
                 written(Err(FormatProblem::Failed(why.to_string())), cx);
             }
@@ -426,18 +445,26 @@ pub(super) fn install(cx: &mut App) {
 fn export_as(export: PluginExport, done: PluginExportDone, cx: &mut App) {
     let mut formats = exporting_formats(cx).into_iter();
     let format = formats.find(|format| format.id == export.format);
-    let copy = copy_document(export.document, export.lines, cx);
+    let hss = HssExport::of(export.document, cx).map(|hss| (hss, export.destination.clone()));
+    let copy = copy_document(export.document, export.lines, hss, cx);
     let options = export_options(export.document, export.frame_rate, &export.destination, cx);
     cx.spawn(async move |cx| {
         let copied = match copy {
             Some(copy) => copy.await,
-            None => None,
+            None => Err(NotCopied::Unreadable),
         };
         cx.update(|cx| {
-            let (Some(format), Some(copied)) = (format, copied) else {
-                let why = tr(cx, "export-there-is-nothing-to-export");
-                done(Err(why.to_string()), cx);
-                return;
+            let (format, copied) = match (format, copied) {
+                (Some(format), Ok(copied)) => (format, copied),
+                (Some(_), Err(NotCopied::Hss(why))) => {
+                    done(Err(why.text(cx)), cx);
+                    return;
+                }
+                _ => {
+                    let why = tr(cx, "export-there-is-nothing-to-export");
+                    done(Err(why.to_string()), cx);
+                    return;
+                }
             };
             let lines = copied.lines;
             let plugin = ("arg1", format.plugin_name.clone());

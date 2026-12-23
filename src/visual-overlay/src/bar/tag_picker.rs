@@ -4,6 +4,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::TextField;
+use hikari_shell::{LayoutDirection, LocaleDirectionExt as _};
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::ToolOption;
 
@@ -191,13 +192,18 @@ impl TagPicker {
             .id(SharedString::from(format!("visual-tag-section-{name}")))
             .h(px(ROW))
             .flex_none()
-            .pl(px(8.0))
-            .pr(px(10.0))
+            .ps_for(p.dir, px(8.0))
+            .pe_for(p.dir, px(10.0))
             .flex()
+            .flex_row_for(p.dir)
             .items_center()
             .gap(px(6.0))
             .text_color(p.muted)
-            .child(div().w(px(14.0)).child(if open { "▾" } else { "▸" }))
+            .child(div().w(px(14.0)).child(match (open, p.dir) {
+                (true, _) => "▾",
+                (false, LayoutDirection::Ltr) => "▸",
+                (false, LayoutDirection::Rtl) => "◂",
+            }))
             .child(
                 div()
                     .flex_1()
@@ -229,9 +235,10 @@ impl TagPicker {
             .h(px(ROW))
             .flex_none()
             .mx(px(2.0))
-            .pl(px(6.0))
-            .pr(px(8.0))
+            .ps_for(p.dir, px(6.0))
+            .pe_for(p.dir, px(8.0))
             .flex()
+            .flex_row_for(p.dir)
             .items_center()
             .gap(px(6.0))
             .rounded(px(2.0))
@@ -278,6 +285,7 @@ impl Render for TagPicker {
         let edit_text = translate(cx, "visual-tools-edit-tags-cf44bd47");
         div()
             .id("visual-tag-picker")
+            .text_align_for(p.dir)
             .occlude()
             .child(hikari_shell::covers_web_views())
             .w(px(268.0))
@@ -311,19 +319,20 @@ impl Render for TagPicker {
                     .m(px(2.0))
                     .h(px(ROW))
                     .flex()
+                    .flex_row_for(p.dir)
                     .items_center()
                     .gap(px(6.0))
                     .rounded(px(2.0))
                     .hover(move |row| row.bg(select))
                     .role(gpui::accesskit::Role::MenuItem)
                     .aria_label(edit_text.clone())
-                    .child(div().ml(px(4.0)).w(px(16.0)).flex_shrink_0().children(icon(
-                        "tag-edit",
-                        16.0,
-                        p.roles.text(),
-                        window,
-                        cx,
-                    )))
+                    .child(
+                        div()
+                            .ms_for(p.dir, px(4.0))
+                            .w(px(16.0))
+                            .flex_shrink_0()
+                            .children(icon("tag-edit", 16.0, p.roles.text(), window, cx)),
+                    )
                     .child(div().flex_1().child(edit_text))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TagPicked::EditTags))),
             )
