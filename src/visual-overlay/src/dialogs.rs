@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui::{App, Entity};
 use hikari_document::DocumentSession;
-use hikari_seams::Timecodes;
+use hikari_seams::{FontEnvironment, Timecodes};
 use hikari_settings::WindowId;
 use hikari_shell::{GuideSurface, ServiceRegistryGlobal, guide_url, media_session_in, open_guide};
 use hikari_visual_tools::perspective::{Reader, StyleCache, read_tags};
@@ -332,6 +332,14 @@ impl PerspectiveTrackingDialogState {
             .map(|reg| Arc::clone(reg.text_measure()))
             .filter(|tm| !tm.is_noop());
 
+        let fonts = session_fonts(self.shell, cx);
+        let leased = |name: &str| fonts.has_face_named(name);
+        let falls_back = |font: &str, bold: bool, italic: bool, text: &str| {
+            text_measure
+                .as_deref()
+                .is_some_and(|measure| fonts.may_fill_in(measure, font, bold, italic, text))
+        };
+
         let opts = TrackingOptions {
             relative_frame: self.relative_frame,
             org_mode: self.org_mode,
@@ -342,8 +350,8 @@ impl PerspectiveTrackingDialogState {
             video_height,
             measure: PerspectiveTextMeasure {
                 port: text_measure.as_deref(),
-                leased: None,
-                falls_back_to_leased: None,
+                leased: Some(&leased),
+                falls_back_to_leased: Some(&falls_back),
             },
         };
 
@@ -575,6 +583,12 @@ fn translate_row(cx: &App, ftl_id: &'static str, row: i32) -> String {
     i18n.0.read(cx).format(ftl_id, &args)
 }
 
+fn session_fonts(shell: WindowId, cx: &App) -> FontEnvironment {
+    media_session_in(shell, cx)
+        .map(|media| media.read(cx).font_environment().clone())
+        .unwrap_or_default()
+}
+
 /// Copies the selected lines as CC Power Pin data, returning the toast text or the refusal.
 pub fn copy_power_pin_track(shell: WindowId, cx: &mut App) -> Result<String, String> {
     commit_typed_text(shell, cx);
@@ -605,10 +619,17 @@ pub fn copy_power_pin_track(shell: WindowId, cx: &mut App) -> Result<String, Str
         .try_global::<ServiceRegistryGlobal>()
         .map(|reg| Arc::clone(reg.text_measure()))
         .filter(|tm| !tm.is_noop());
+    let fonts = session_fonts(shell, cx);
+    let leased = |name: &str| fonts.has_face_named(name);
+    let falls_back = |font: &str, bold: bool, italic: bool, text: &str| {
+        text_measure
+            .as_deref()
+            .is_some_and(|measure| fonts.may_fill_in(measure, font, bold, italic, text))
+    };
     let measure = PerspectiveTextMeasure {
         port: text_measure.as_deref(),
-        leased: None,
-        falls_back_to_leased: None,
+        leased: Some(&leased),
+        falls_back_to_leased: Some(&falls_back),
     };
     let filter = ShownLines::now(shell, cx);
     let shown = |id| filter.contains(id);

@@ -1,0 +1,318 @@
+//! The finished `.ass` of an open `.hss`: its generated Lines are used again, and the bar over one that was edited.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui::{App, BorrowAppContext as _, Global};
+use hikari_document::{Command, DocumentId, SubtitleDocument};
+use hikari_hss::{HssBlock, HssId};
+use hikari_hss_compile::finished_lines;
+use hikari_hss_generate::{CacheSetup, FinishedLines};
+use hikari_hss_session::{GeneratedView, HssBinding, bake_all};
+use hikari_settings::ids;
+use hikari_shell::{
+    BarCommand, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
+    LogNoticeRequest, LogSeverity, PushButtonKind, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceHandle, document_settings_window, post_notice,
+};
+use hikari_tools_ui::hss_export::finished_ass_of;
+use hikari_workspace::nearest_project_root;
+use serde_json::Value;
+
+use super::dialog_window::{tr, tr_args, tr_count};
+use super::hss_saved::{ass_beside, let_replace};
+use super::message_box::{DefaultButton, Message, Severity, ask};
+use crate::background_save::digest;
+use crate::document_commands::{document_to_save, window_of};
+
+const BAKE_EDITS: &str = "app.hss.bake_edits";
+const MAKE_AGAIN: &str = "app.hss.make_lines_again";
+const CLOSE_BAR: &str = "app.hss.close_edited_ass_bar";
+const ALWAYS_MAKE_AGAIN: i64 = 1;
+const MOST_BYTES_OF_AN_ASS: u64 = 256 << 20;
+
+struct EditedAss {
+    ass: PathBuf,
+    content: [u8; 20],
+    lines: Option<Arc<FinishedLines>>,
+    is_closed: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct FinishedAss {
+    lines: HashMap<DocumentId, Arc<FinishedLines>>,
+    edited: HashMap<DocumentId, EditedAss>,
+}
+
+impl Global for FinishedAss {}
+
+/// Where the finished Lines of a `.hss` may be.
+pub(crate) struct FinishedFiles {
+    hss: PathBuf,
+    ass: Vec<PathBuf>,
+}
+
+pub(crate) struct Found {
+    ass: PathBuf,
+    content: [u8; 20],
+    lines: FinishedLines,
+}
+
+pub(crate) fn may_use_finished_lines(id: DocumentId, cx: &App) -> bool {
+    let window = document_settings_window(id, cx);
+    let settings = cx.try_global::<SettingsHandle>();
+    let choice = settings.map(|settings| {
+        let settings = settings.0.read(cx);
+        settings.integer(ids::DOCUMENTS_GENERATED_LINES, window)
+    });
+    choice != Some(ALWAYS_MAKE_AGAIN)
+}
+
+/// `None` when the user wants every Line made again.
+pub(crate) fn finished_files(id: DocumentId, hss: &Path, cx: &App) -> Option<FinishedFiles> {
+    if !may_use_finished_lines(id, cx) {
+        return None;
+    }
+    let mut ass = vec![ass_beside(hss)];
+    ass.extend(finished_ass_of(hss, cx).filter(|other| *other != ass[0]));
+    Some(FinishedFiles {
+        hss: hss.to_path_buf(),
+        ass,
+    })
+}
+
+impl FinishedFiles {
+    /// Reads the files, so not on the UI thread. One that nobody edited comes first.
+    pub(crate) fn read(&self, document: &SubtitleDocument, setup: CacheSetup<'_>) -> Option<Found> {
+        let project = nearest_project_root(&self.hss);
+        let found = self.ass.iter().filter_map(|ass| {
+            let size = fs::metadata(ass).ok()?.len();
+            let bytes = (size <= MOST_BYTES_OF_AN_ASS).then(|| fs::read(ass).ok())??;
+            let lines = finished_lines(document, &self.hss, project.as_deref(), setup, &bytes)?;
+            Some(Found {
+                ass: ass.clone(),
+                content: digest(&bytes),
+                lines,
+            })
+        });
+        let mut found: Vec<Found> = found.collect();
+        found.sort_by_key(|found| found.lines.is_edited());
+        found.into_iter().next()
+    }
+}
+
+pub(crate) fn lines_of(id: DocumentId, cx: &App) -> Option<Arc<FinishedLines>> {
+    let finished = cx.try_global::<FinishedAss>()?;
+    finished.lines.get(&id).cloned()
+}
+
+pub(crate) fn set_found(id: DocumentId, found: Option<Found>, cx: &mut App) {
+    let open = cx.global::<WorkspaceHandle>().0.read(cx).open_documents();
+    let open = open.to_vec();
+    cx.default_global::<FinishedAss>();
+    cx.update_global::<FinishedAss, _>(|finished, _| {
+        finished.lines.retain(|id, _| open.contains(id));
+        finished.edited.retain(|id, _| open.contains(id));
+        finished.lines.remove(&id);
+        finished.edited.remove(&id);
+        let Some(found) = found else {
+            return;
+        };
+        let lines = Arc::new(found.lines);
+        if lines.is_edited() {
+            let edited = EditedAss {
+                ass: found.ass,
+                content: found.content,
+                lines: Some(Arc::clone(&lines)),
+                is_closed: false,
+            };
+            finished.edited.insert(id, edited);
+        }
+        finished.lines.insert(id, lines);
+    });
+}
+
+/// A save found that `ass` was edited, and left it alone.
+pub(super) fn found_by_save(id: DocumentId, ass: &Path, content: [u8; 20], cx: &mut App) {
+    let finished = cx.default_global::<FinishedAss>();
+    let known = finished.edited.get(&id);
+    if known.is_none_or(|known| known.content != content || known.ass != ass) {
+        let edited = EditedAss {
+            ass: ass.to_path_buf(),
+            content,
+            lines: None,
+            is_closed: false,
+        };
+        finished.edited.insert(id, edited);
+    }
+}
+
+pub(super) fn replaced_by_save(id: DocumentId, ass: &Path, cx: &mut App) {
+    let finished = cx.default_global::<FinishedAss>();
+    if finished
+        .edited
+        .get(&id)
+        .is_some_and(|edited| edited.ass == ass)
+    {
+        finished.edited.remove(&id);
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+fn edited(id: DocumentId, cx: &App) -> Option<&EditedAss> {
+    cx.try_global::<FinishedAss>()?.edited.get(&id)
+}
+
+pub(super) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
+    let edited = edited(id, cx).filter(|edited| !edited.is_closed)?;
+    let button = |label, command| InlineBarAction {
+        icon_role: None,
+        label: tr(cx, label).to_string(),
+        kind: PushButtonKind::Normal,
+        enabled: true,
+        command: BarCommand::new(command),
+    };
+    let bake = edited.lines.is_some();
+    let bake = bake.then(|| button("hss-bar-bake-the-edits", BAKE_EDITS));
+    let again = button("hss-bar-make-them-again", MAKE_AGAIN);
+    Some(InlineBarSpec {
+        key: "hss-file-bar".into(),
+        severity: InlineBarSeverity::Warning,
+        icon_role: None,
+        text: tr_args(
+            cx,
+            "hss-bar-ass-was-changed",
+            &[("ass", name_of(&edited.ass))],
+        )
+        .to_string(),
+        progress: None,
+        actions: bake.into_iter().chain([again]).collect(),
+        close: Some(BarCommand::new(CLOSE_BAR)),
+    })
+}
+
+/// The edits aren't needed any more: the next save may replace the file.
+pub(super) fn settle(id: DocumentId, baked: BTreeSet<HssId>, cx: &mut App) {
+    let settled = cx.update_global::<FinishedAss, _>(|finished, _| {
+        finished.lines.remove(&id);
+        finished.edited.remove(&id)
+    });
+    if let Some(edited) = settled {
+        let_replace(&edited.ass, edited.content, baked, cx);
+        crate::generated_lines::make_all_again(id, cx);
+    }
+}
+
+fn make_again(id: DocumentId, cx: &mut App) {
+    let Some(edited) = edited(id, cx) else {
+        return;
+    };
+    let ass = name_of(&edited.ass);
+    let message = Message {
+        id: "hssMakeLinesAgain",
+        severity: Severity::Warning,
+        title: tr(cx, "hss-make-the-lines-again"),
+        text: tr_args(cx, "hss-changes-in-the-ass-are-lost", &[("ass", ass)]),
+        detail: Vec::new(),
+        accept: tr(cx, "hss-make-them-again"),
+        reject: Some(tr(cx, "documents-cancel")),
+        default: DefaultButton::Reject,
+        destructive: true,
+    };
+    let answered = move |yes, cx: &mut App| {
+        if yes {
+            settle(id, BTreeSet::new(), cx);
+        }
+    };
+    ask(message, Box::new(answered), cx);
+}
+
+pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
+    let workspace = cx.global::<WorkspaceHandle>().0.clone();
+    let lines = edited(id, cx).and_then(|edited| edited.lines.clone());
+    let Some((lines, session)) = lines.zip(workspace.read(cx).session_entity(id)) else {
+        return;
+    };
+    let made = lines.output();
+    let mut own_sources = BTreeSet::new();
+    let mut baked = None;
+    let mut bake = |document: &mut SubtitleDocument| {
+        let view = GeneratedView {
+            styles: Arc::new(made.styles.clone()),
+            ..GeneratedView::read_back(document, made.lines.clone())
+        };
+        baked = bake_all(document, &view).ok();
+        if let Some(binding) = HssBinding::of(document) {
+            let own = binding.hss().blocks.iter().filter_map(HssBlock::id);
+            own_sources = own
+                .filter(|id| made.lines.contains_key(*id))
+                .cloned()
+                .collect();
+        }
+        baked.is_some()
+    };
+    let name = tr(cx, "hss-bar-bake-the-edits").to_string();
+    let ran = session.update(cx, |session, cx| {
+        let revision = session.session().revision();
+        let command = Command::new(name, revision, Default::default(), true, &mut bake);
+        session.run(command, cx)
+    });
+    match baked.filter(|_| ran.is_ok()) {
+        Some(baked) => {
+            settle(id, own_sources, cx);
+            tell_baked(baked.line_count(), cx);
+        }
+        None => {
+            let title = tr(cx, "hss-edits-not-baked");
+            let text = tr(cx, "hss-file-and-ass-are-unchanged");
+            let mut notice = LogNoticeRequest::new(LogSeverity::Error, title.to_string(), text);
+            notice.window = window_of(id, cx);
+            post_notice(cx, notice);
+        }
+    }
+}
+
+fn tell_baked(count: usize, cx: &mut App) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let count = i64::try_from(count).unwrap_or(i64::MAX);
+    let title = tr_count(cx, "hss-baked-lines", count, &[]);
+    toasts.update(cx, |host, cx| {
+        host.push_notice_with_actions(ToastLevel::Success, title, "", Vec::new(), cx);
+    });
+}
+
+fn close_bar(id: DocumentId, cx: &mut App) {
+    cx.update_global::<FinishedAss, _>(|finished, _| {
+        if let Some(edited) = finished.edited.get_mut(&id) {
+            edited.is_closed = true;
+        }
+    });
+}
+
+type TabCommand = fn(DocumentId, &mut App);
+
+pub(super) fn register(cx: &mut App) {
+    cx.default_global::<FinishedAss>();
+    let commands: [(&str, TabCommand); 3] = [
+        (BAKE_EDITS, bake_edits),
+        (MAKE_AGAIN, make_again),
+        (CLOSE_BAR, close_bar),
+    ];
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        for (command, run) in commands {
+            registry.register_handler(command, move |_, window, cx| {
+                let id = document_to_save(window.as_deref(), cx)?;
+                run(id, cx);
+                Ok(Value::Null)
+            });
+        }
+    });
+}

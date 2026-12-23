@@ -1319,6 +1319,7 @@ fn site_with_a_discussion(
     sent: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
 ) -> FakeHttpServer {
     let made_at = "2026-03-01T00:00:00Z";
+    let last = "2026-04-01T00:00:00Z";
     let made = AtomicUsize::new(0);
     let list = |nodes: serde_json::Value| json!({"pageInfo": {}, "nodes": nodes});
     let github_thread = |line: serde_json::Value, side: &str| {
@@ -1336,6 +1337,8 @@ fn site_with_a_discussion(
             "comments": list(json!([{"body": "Hi", "createdAt": made_at}])),
             "reviews": list(json!([{"state": "PENDING"}, {"state": "CHANGES_REQUESTED",
                 "submittedAt": "2026-02-01T00:00:00Z"}])),
+            "commits": list(json!([{"commit": {"oid": "head", "messageHeadline": "Signs",
+                "committedDate": last, "signature": {"isValid": true}}}])),
             "reviewThreads": list(json!([github_thread(json!(3), "LEFT"),
                 github_thread(json!(null), "RIGHT")]))}}}});
     let note = |head: &str| {
@@ -1353,6 +1356,8 @@ fn site_with_a_discussion(
         "detailedMergeStatus": "REQUESTED_CHANGES", "userPermissions": {"canMerge": true},
         "diffHeadSha": "head",
         "diffRefs": {"baseSha": "base", "startSha": "start", "headSha": "head"},
+        "commitsWithoutMergeCommits": list(json!([{"sha": "head", "title": "Signs",
+            "authoredDate": last, "signature": {"verificationStatus": "VERIFIED"}}])),
         "discussions": list(json!([note("head"), note("old"), words("Hi", false, made_at),
             words("requested changes", true, "2026-02-01T00:00:00Z")]))}}}});
     FakeHttpServer::start(move |method, path, _, body| {
@@ -1388,7 +1393,11 @@ fn site_with_a_discussion(
                 json!([{"id": 5, "state": "REQUEST_CHANGES", "comments_count": 3,
                     "submitted_at": "2026-02-01T00:00:00Z", "user": {"login": "ana"}}])
             }
-            (HostKind::Forgejo, "GET", "commits") => json!([]),
+            (HostKind::Forgejo, "GET", "commits") => {
+                json!([{"sha": "head", "created": last, "commit": {"message": "Signs",
+                    "committer": {"date": last}, "author": {"date": last},
+                    "verification": {"verified": true}}}])
+            }
             (_, "GET", _) => json!({}),
             _ => {
                 let body = serde_json::from_slice(body).unwrap_or(json!(null));
@@ -1470,6 +1479,11 @@ fn a_review_reaches_each_site_in_one_piece_and_a_merge_names_the_commit_that_was
         let client = RestHostClient::new(site, LoopbackTransport, sign_ins);
 
         let about = client.discussion(&repo, 7).unwrap();
+        let signed = EventKind::Commit {
+            commit: "head".to_owned(),
+            summary: "Signs".to_owned(),
+            is_verified: true,
+        };
         let lines: Vec<_> = about.threads.iter().map(|thread| thread.line).collect();
         assert_eq!(
             lines,
@@ -1485,7 +1499,7 @@ fn a_review_reaches_each_site_in_one_piece_and_a_merge_names_the_commit_that_was
                     ..
                 }
             ) && about.events[1].kind == EventKind::Comment("Hi".to_owned())
-                && about.events.len() == 2,
+                && about.events[2..].iter().map(|it| &it.kind).eq([&signed]),
             "{kind:?}: {:?}",
             about.events
         );

@@ -2762,6 +2762,67 @@ export interface BlocksListResult {
     blocks: Block[];
 }
 
+/** The params of `generated.bake`: Turns generated Lines of a .hss into ordinary Lines, in the place they show, as one undo step. A karaoke block they came from becomes a comment; an effect or motion block goes, with its other sources baked too. */
+export interface GeneratedBakeParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** The source Lines. Without it, every source of the file whose Lines are made and that no included file has. */
+    lines?: LineId[];
+}
+
+/** The result of `generated.bake`. */
+export interface GeneratedBakeResult {
+    revision: Revision;
+    /** The new Lines of each source, in the order they were generated. */
+    baked: {
+        source: LineId;
+        lines: LineId[];
+    }[];
+    /** How many sources with generated Lines weren't baked. */
+    left: number;
+}
+
+/** The params of `generated.remove`: Removes the effect and motion blocks of these Lines of a .hss as one undo step. The Lines stay as ordinary ones. */
+export interface GeneratedRemoveParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** The source Lines. */
+    lines: LineId[];
+}
+
+/** The result of `generated.remove`. */
+export interface GeneratedRemoveResult {
+    revision: Revision;
+    /** How many blocks went. */
+    removed: number;
+}
+
+/** The params of `generated.reroll`: Gives the blocks that make Lines in a .hss a new seed as one undo step, so what they draw at random changes. */
+export interface GeneratedRerollParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** The source Lines. A block's other sources change too. Without it, the file's own seed and that of each block that has one. */
+    lines?: LineId[];
+}
+
+/** The result of `generated.reroll`. */
+export interface GeneratedRerollResult {
+    revision: Revision;
+}
+
+/** The params of `generated.update_rules`: Moves a .hss to this version's rules for generated Lines as one undo step. */
+export interface GeneratedUpdateRulesParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+}
+
+/** The result of `generated.update_rules`. */
+export interface GeneratedUpdateRulesResult {
+    revision: Revision;
+    /** False when the file has them already. */
+    changed: boolean;
+}
+
 /** Every Hikari API operation: a method of its own name, with its params and result. */
 export interface Operations {
     "documents.list": { params: DocumentsListParams; result: DocumentsListResult };
@@ -2891,6 +2952,10 @@ export interface Operations {
     "hosts.checks": { params: HostsChecksParams; result: HostsChecksResult };
     "hosts.checks_rerun": { params: HostsChecksRerunParams; result: HostsChecksRerunResult };
     "blocks.list": { params: BlocksListParams; result: BlocksListResult };
+    "generated.bake": { params: GeneratedBakeParams; result: GeneratedBakeResult };
+    "generated.remove": { params: GeneratedRemoveParams; result: GeneratedRemoveResult };
+    "generated.reroll": { params: GeneratedRerollParams; result: GeneratedRerollResult };
+    "generated.update_rules": { params: GeneratedUpdateRulesParams; result: GeneratedUpdateRulesResult };
 }
 
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */

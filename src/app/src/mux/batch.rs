@@ -17,6 +17,8 @@ use hikari_matroska::mux::{
 use hikari_shell::OpenProject;
 use hikari_subtitle::Document;
 
+use crate::line_generators::LineGenerators;
+
 use super::fonts::{FontCheck, FontCheckError, FontInputs, FontProof, check_fonts, unchecked};
 use super::hashes::input_hash;
 use super::hss::NotCompiled;
@@ -79,7 +81,6 @@ pub(super) enum NotQueued {
     NotAdded(PathBuf, NotAdded),
     TracksGone(Vec<String>),
     ChoicesLeftOut,
-    EffectsLeftOut(Vec<String>),
     SameOutput,
     SeriesUnread(IncludeError),
     NotOurs(Vec<PathBuf>),
@@ -153,10 +154,6 @@ impl Batch {
         if prepared.leaves_something_out() {
             return Err(NotQueued::ChoicesLeftOut);
         }
-        let effects = prepared.files_with_effects();
-        if !effects.is_empty() {
-            return Err(NotQueued::EffectsLeftOut(effects));
-        }
         if self.made_twice.contains(&OutputPlaces::of(&prepared.plan)) {
             return Err(NotQueued::SameOutput);
         }
@@ -216,7 +213,12 @@ impl Batch {
                 let unread = picks.series_unread;
                 return unread.map_or(Ok(None), |why| Err(NotQueued::SeriesUnread(why)));
             }
-            let script = Script::of_hss(&document, name.into_owned(), Some(file.to_path_buf()));
+            let script = Script::of_hss(
+                &document,
+                name.into_owned(),
+                Some(file.to_path_buf()),
+                &LineGenerators::default(),
+            );
             (script.map_err(not_copied)?, picks)
         } else {
             let picks = FilePicks::of_saved_file(file, &self.project)
@@ -351,18 +353,8 @@ impl Prepared {
 
     pub(super) fn left_out(&self, cx: &App) -> Vec<SharedString> {
         let mut notes = text::left_out(self.preset_left_out, &self.picks_left_out, cx);
-        let effects = &self.video.effects_left_out;
-        notes.extend(text::hss_left_out(self.script.hss.as_ref(), effects, cx));
+        notes.extend(text::hss_left_out(self.script.hss.as_ref(), cx));
         notes
-    }
-
-    fn files_with_effects(&self) -> Vec<String> {
-        let hss = self.script.hss.as_ref();
-        let own = hss.filter(|hss| hss.effects_left_out > 0);
-        let own = own.map(|_| self.script.title.clone());
-        let others = self.video.effects_left_out.iter();
-        let others = others.map(|(file, _)| text::name(file));
-        own.into_iter().chain(others).collect()
     }
 
     pub(super) fn set_output(&mut self, output: PathBuf) {
@@ -545,10 +537,10 @@ exit 2
 
         let effect = "[effect e2a3b4c5] gradient\nsource: aaaaaaaa\nmode: rect\n\n";
         let effect = script("ep04.hss", &format!("{effect}{}", to("mux/ep04.mkv")));
-        let Err(NotQueued::EffectsLeftOut(files)) = look_at(&effect) else {
+        let Err(NotQueued::NotCompiled(NotCompiled::Error { file, .. })) = look_at(&effect) else {
             panic!("the effect is not named");
         };
-        assert_eq!(files, ["ep04.hss"]);
+        assert_eq!(file.file_name().unwrap_or_default(), "ep04.hss");
 
         let plain = look_at(&script("ep04.hss", &to("mux/ep04.mkv")));
         assert!(matches!(plain, Ok(Looked::ToMux(_))));

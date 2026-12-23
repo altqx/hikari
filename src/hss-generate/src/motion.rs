@@ -1,9 +1,10 @@
 use crate::{Inputs, Made, generated_line, source_document};
 use hikari_hss::{
-    BlockMeta, GeneratorContext, GeneratorFailure, HssBlock, HssId, MotionBlock, MotionFrame,
-    parse_hss_number,
+    BlockMeta, GeneratorContext, GeneratorFailure, HssBlock, HssId, MadePlace, MotionBlock,
+    MotionFrame, parse_hss_number,
 };
 use hikari_motion_data::{FrameTimes, MotionFollow, MotionOptions, Track, follow_track};
+use hikari_subtitle::DocumentTime;
 
 const VERSION: u32 = 1;
 const NOT_COVERED: &str = "tracking-the-data-doesn-t-cover";
@@ -119,7 +120,7 @@ pub(crate) fn track_of(
     })
 }
 
-fn frames_of(track: &Track) -> Vec<MotionFrame> {
+pub(crate) fn frames_of(track: &Track) -> Vec<MotionFrame> {
     (0..track.x.len())
         .map(|i| MotionFrame {
             x: track.x[i],
@@ -172,7 +173,10 @@ pub(crate) fn motion_block(
     }
 }
 
-fn frame_times(motion: &MotionBlock, inputs: &Inputs) -> Result<FrameTimes, GeneratorFailure> {
+pub(crate) fn frame_times(
+    motion: &MotionBlock,
+    inputs: &Inputs,
+) -> Result<FrameTimes, GeneratorFailure> {
     match motion.frame_times.as_deref() {
         None | Some("video" | "timecodes") => inputs
             .frame_times
@@ -228,11 +232,59 @@ pub(crate) fn lines(
     let set = set_name(ctx.derived_seed);
     let followed = follow_track(&document, line, first, &times, &track, &options, &set)
         .ok_or(GeneratorFailure::Tool(NOT_COVERED))?;
+    let number_at = |time: DocumentTime| {
+        let number = times.frame_from_ms(time.microseconds() / 1000) - first + 1;
+        usize::try_from(number).unwrap_or_default()
+    };
+    let is_one_line = options.linear && followed.len() == 1;
     let mut made: Vec<_> = followed.iter().map(generated_line).collect();
+    for line in &mut made {
+        let place = MadePlace::new(motion.id.clone());
+        line.place = Some(if is_one_line {
+            place
+        } else {
+            let (from, to) = (number_at(line.start), number_at(line.end));
+            place.run("frame", from, to.saturating_sub(1).max(from))
+        });
+    }
     if !ctx.include_sources_for_aegisub {
         for line in &mut made {
             line.extradata.retain(|(key, _)| key != SET_KEY);
         }
     }
     Ok(Some(made))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Generators, Inputs};
+    use hikari_hss::{CompileOptions, HssDiagnosticKind, compile_to_ass, parse_hss};
+    use std::path::Path;
+
+    #[test]
+    fn changes_are_laid_over_the_lines_and_a_lost_one_is_told() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/hss");
+        let read = |name| std::fs::read(folder.join(name)).expect("the conformance file");
+        let parsed = parse_hss(&read("compile-changes.hss"));
+        assert_eq!(parsed.diagnostics, []);
+        let generators = Generators {
+            inputs: Inputs::default(),
+        };
+        let options = CompileOptions {
+            app_version: "1.0.0-test",
+            ..CompileOptions::default()
+        };
+        let compiled = compile_to_ass(&parsed.document, None, &generators, &options);
+        let compiled = compiled.expect("it compiles");
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n");
+        assert_eq!(
+            text(&compiled.ass_bytes),
+            text(&read("compile-changes.ass"))
+        );
+        let told: Vec<_> = compiled.diagnostics.iter().map(|told| &told.kind).collect();
+        assert!(
+            matches!(told[..], [HssDiagnosticKind::ChangeWithoutLine { change, .. }] if change.as_str() == "c3p6m2qd"),
+            "{told:?}"
+        );
+    }
 }

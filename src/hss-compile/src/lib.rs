@@ -1,22 +1,26 @@
 #![forbid(unsafe_code)]
 
 mod fonts;
+mod live;
 mod problem;
 mod source_lines;
 
+pub use live::LiveLines;
 pub use problem::{CompileFailure, Problem, ProblemKind};
 
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
 use hikari_hss::{
-    CompileOptions, CompiledAss, GeneratorProvider, HssId, HssSeverity, IncludeError,
-    IncludeResolver, StyleBlock, TextDirection, compile_to_ass, parse_hss,
+    CompileOptions, CompiledAss, GeneratorFailure, GeneratorProvider, HssDiagnostic, HssDocument,
+    HssSeverity, IncludeError, IncludeResolver, StyleBlock, TextDirection, compile_to_ass,
+    parse_hss,
 };
 use hikari_hss_generate::{CacheSetup, FinishedLines, read_back};
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
 use hikari_subtitle::SavePlace;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -46,9 +50,9 @@ pub struct CompileJob<'a> {
 pub struct Compiled {
     pub bytes: Vec<u8>,
     pub warnings: Vec<Problem>,
-    /// The template, graph, effect and motion blocks whose Lines aren't in the result.
-    pub not_run: Vec<HssId>,
     pub notes: Vec<ExportLineNote>,
+    /// The files that the job's file is made of besides itself: its includes, fonts and graphics.
+    pub parts: Vec<PathBuf>,
 }
 
 /// Compiles a file from disk without writing anything.
@@ -85,8 +89,6 @@ pub struct ExportSource {
     /// The job's options, with the chosen Lines and what only the `.hss` knows about its styles.
     pub options: ExportOptions,
     pub warnings: Vec<Problem>,
-    /// The template, graph, effect and motion blocks whose Lines aren't in `document`.
-    pub not_run: Vec<HssId>,
 }
 
 /// Compiles an open `.hss` as it is now to the ASS that export steps and exporters take.
@@ -105,7 +107,6 @@ pub fn export_source(
         document: SubtitleDocument::new(parts),
         options,
         warnings: made.warnings,
-        not_run: made.ass.not_run,
     })
 }
 
@@ -119,10 +120,7 @@ pub fn finished_lines(
     ass: &[u8],
 ) -> Option<FinishedLines> {
     let save = saved_as(document, file).ok()?;
-    let files = SourceFiles {
-        added: &save.added_files,
-        disk: FsIncludeResolver::new(file, project),
-    };
+    let files = SourceFiles::new(file, project, &save.added_files);
     let root_path = file.file_name().unwrap_or_default().to_string_lossy();
     let options = CompileOptions {
         app_version: setup.app_version,
@@ -137,10 +135,29 @@ pub fn finished_lines(
 struct SourceFiles<'a> {
     added: &'a [AddedFile],
     disk: FsIncludeResolver,
+    loaded: Mutex<Vec<String>>,
+}
+
+impl<'a> SourceFiles<'a> {
+    fn new(file: &Path, project: Option<&Path>, added: &'a [AddedFile]) -> Self {
+        Self {
+            added,
+            disk: FsIncludeResolver::new(file, project),
+            loaded: Mutex::default(),
+        }
+    }
+
+    fn loaded(&self) -> Vec<String> {
+        let loaded = self.loaded.lock();
+        loaded.unwrap_or_else(PoisonError::into_inner).clone()
+    }
 }
 
 impl IncludeResolver for SourceFiles<'_> {
     fn load(&self, path: &str) -> Result<Vec<u8>, IncludeError> {
+        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        loaded.push(path.to_owned());
+        drop(loaded);
         match self.added.iter().find(|file| file.path == path) {
             Some(file) => Ok(file.bytes.clone()),
             None => self.disk.load(path),
@@ -152,6 +169,7 @@ struct Made {
     ass: CompiledAss,
     language: Option<String>,
     warnings: Vec<Problem>,
+    parts: Vec<PathBuf>,
 }
 
 impl Made {
@@ -187,16 +205,40 @@ fn compile_source(
     Ok(Compiled {
         bytes,
         warnings: made.warnings,
-        not_run: made.ass.not_run,
         notes,
+        parts: made.parts,
     })
 }
 
+/// All or nothing: one block without its Lines refuses the whole file.
 fn compile_ass(
     job: &CompileJob<'_>,
     source: &[u8],
     added: &[AddedFile],
 ) -> Result<Made, CompileFailure> {
+    let files = SourceFiles::new(job.file, job.project, added);
+    let made = compile_what_runs(job, source, &files)?;
+    let not_run = made.ass.not_run.iter();
+    let problems: Vec<Problem> = not_run
+        .map(|block| {
+            let why = GeneratorFailure::NotSupported;
+            Problem::of_block(job.file, source, block, why, &files)
+        })
+        .collect();
+    if problems.is_empty() {
+        return Ok(made);
+    }
+    Err(CompileFailure::Refused {
+        problems,
+        reasons: Vec::new(),
+    })
+}
+
+/// The file and its warnings, unless it has errors.
+fn parse_source(
+    job: &CompileJob<'_>,
+    source: &[u8],
+) -> Result<(HssDocument, Vec<HssDiagnostic>), CompileFailure> {
     let parsed = parse_hss(source);
     let (errors, mut warnings): (Vec<_>, Vec<_>) = parsed
         .diagnostics
@@ -213,12 +255,11 @@ fn compile_ass(
         });
     }
     warnings.retain(|d| d.severity == HssSeverity::Warning);
+    Ok((parsed.document, warnings))
+}
 
-    let document = parsed.document;
-    let files = SourceFiles {
-        added,
-        disk: FsIncludeResolver::new(job.file, job.project),
-    };
+/// The options of `job` without the files that go into the ASS.
+fn compile_options<'a>(job: &CompileJob<'a>) -> CompileOptions<'a> {
     let (include_sources, embed_fonts) = match job.target {
         Target::Ass {
             include_sources,
@@ -226,38 +267,49 @@ fn compile_ass(
         } => (include_sources, embed_fonts),
         Target::Export(_) => (false, false),
     };
+    CompileOptions {
+        include_sources_for_aegisub: include_sources,
+        embed_fonts,
+        forced_only: job.forced_only,
+        no_sdh: job.no_sdh,
+        app_version: job.app_version,
+        root_path: job
+            .file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default(),
+        ..CompileOptions::default()
+    }
+}
+
+fn compile_what_runs(
+    job: &CompileJob<'_>,
+    source: &[u8],
+    files: &SourceFiles<'_>,
+) -> Result<Made, CompileFailure> {
+    let (document, warnings) = parse_source(job, source)?;
+    let options = compile_options(job);
     let refused = |problems| CompileFailure::Refused {
         problems,
         reasons: Vec::new(),
     };
     let load = |wanted: &[_], key| {
-        if embed_fonts {
-            fonts::load(job.file, source, key, wanted, &files).map_err(refused)
+        if options.embed_fonts {
+            fonts::load(job.file, source, key, wanted, files).map_err(refused)
         } else {
             Ok(Vec::new())
         }
     };
     let embedded_fonts = load(&document.header.font_files, "font-file")?;
     let embedded_graphics = load(&document.header.graphic_files, "graphic-file")?;
-    let root_path = job
-        .file
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let options = CompileOptions {
-        include_sources_for_aegisub: include_sources,
-        embed_fonts,
-        forced_only: job.forced_only,
-        no_sdh: job.no_sdh,
-        app_version: job.app_version,
-        root_path: &root_path,
         source_folder: &source_folder(job.file, job.output),
         embedded_fonts: &embedded_fonts,
         embedded_graphics: &embedded_graphics,
-        ..CompileOptions::default()
+        ..options
     };
-    let mut ass = compile_to_ass(&document, Some(&files), job.generators, &options)
-        .map_err(|error| Problem::of_compile_error(job.file, source, error))
+    let mut ass = compile_to_ass(&document, Some(files), job.generators, &options)
+        .map_err(|error| Problem::of_compile_error(job.file, source, error, files))
         .map_err(|problem| refused(vec![problem]))?;
     let mut warnings: Vec<Problem> = warnings
         .into_iter()
@@ -265,10 +317,18 @@ fn compile_ass(
         .map(|d| Problem::in_file(job.file, source, d))
         .collect();
     warnings.dedup();
+    let header = document.header;
+    let named = header.font_files.into_iter().chain(header.graphic_files);
+    let parts = files
+        .loaded()
+        .into_iter()
+        .chain(named.map(|file| file.path));
+    let parts = parts.map(|path| job.file.with_file_name(path)).collect();
     Ok(Made {
         ass,
-        language: document.header.language,
+        language: header.language,
         warnings,
+        parts,
     })
 }
 

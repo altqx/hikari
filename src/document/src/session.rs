@@ -202,6 +202,14 @@ impl DocumentSession {
         session
     }
 
+    /// A read-only session without lines, for a tab whose file still loads.
+    pub fn loading() -> Self {
+        let document = load_ass(b"[Script Info]\n\n[Events]\n").document;
+        let mut session = Self::new(Document::new(document), false);
+        session.read_only = true;
+        session
+    }
+
     /// A read-only session holding this document, revision and selection, without the history.
     pub fn read_only_copy(&self) -> Self {
         let mut copy = Self::new(self.document().clone(), self.protected);
@@ -210,6 +218,17 @@ impl DocumentSession {
         copy.read_only = true;
         copy.set_selection(self.selection().clone());
         copy
+    }
+
+    /// Holds `document` from now on, as its only step, for a session that shows another one's content.
+    pub fn follow(&mut self, document: SubtitleDocument) {
+        self.draft = None;
+        self.history = History::new(document, b"Open".to_vec());
+        self.saved = Some(self.content_id());
+        self.revision += 1;
+        self.version += 1;
+        self.shared.bump_document();
+        self.shared.bump_history();
     }
 
     pub fn with_history_budget(mut self, bytes: usize) -> Self {
@@ -611,7 +630,7 @@ impl DocumentSession {
             let Some(existing) = self.document().line(id) else {
                 continue;
             };
-            if let Some(lock) = self.line_lock(id) {
+            if let Some(lock) = self.line_lock(id).filter(|_| !self.takes_edits(id)) {
                 locked.push(LockedLine { line: id, lock });
                 continue;
             }
@@ -688,6 +707,11 @@ impl DocumentSession {
             updated.edited = true;
             updated.change_version = self.take_change_version();
             next.replace_line(SharedLine::new(updated));
+        }
+        let unheld = self.settle_native(&mut next);
+        if !unheld.is_empty() {
+            changed = self.put_back(&unheld, &mut next);
+            locked.extend(unheld);
         }
         if !locked.is_empty() {
             self.leave_locked(locked);
@@ -813,16 +837,19 @@ impl DocumentSession {
                 return Err(CommandRefusal::GroupBreak);
             }
         }
-        if let Some(native) = &self.document().parts().native {
-            let locked = native.format().locked_changes(self.document(), &working);
-            if !locked.is_empty() {
-                let left = leave_locked && self.put_back(&locked, &mut working);
-                if !left {
-                    self.refuse_locked(locked);
-                    return Err(CommandRefusal::LockedLines);
-                }
-                self.leave_locked(locked);
+        let locked = self.settle_native(&mut working);
+        if !locked.is_empty() {
+            let left = leave_locked && self.put_back(&locked, &mut working);
+            if !left {
+                self.refuse_locked(locked);
+                return Err(CommandRefusal::LockedLines);
             }
+            self.leave_locked(locked);
+        }
+        if let Some(native) = working.parts().native.clone()
+            && !native.format().follow(self.document(), &mut working)
+        {
+            return Err(CommandRefusal::Invalid);
         }
         if mark {
             self.mark_changed_lines(&mut working);
@@ -830,6 +857,17 @@ impl DocumentSession {
         let was_dirty = self.is_dirty();
         self.push_state(working, command.name, None, was_dirty);
         Ok(())
+    }
+
+    /// Lets the file format write the edits of `working` into what its Lines show, and gives those it can't hold.
+    fn settle_native(&self, working: &mut SubtitleDocument) -> Vec<LockedLine> {
+        if let Some(native) = working.parts().native.clone() {
+            native.format().take_edits(working);
+        }
+        let native = self.document().parts().native.as_ref();
+        native.map_or_else(Vec::new, |native| {
+            native.format().locked_changes(self.document(), working)
+        })
     }
 
     /// Undoes what `working` changed in the `locked` Lines. `false` when it changed no other Line, or removed or moved any.
@@ -866,8 +904,16 @@ impl DocumentSession {
         native.format().lock_of(line)
     }
 
+    /// Whether an edit of `line` goes into the file, though a lock says that the Line shows something else of it.
+    pub fn takes_edits(&self, line: LineId) -> bool {
+        let native = self.document().parts().native.as_ref();
+        native.is_none_or(|native| {
+            native.format().lock_of(line).is_none() || native.format().takes_edits(line)
+        })
+    }
+
     fn refuse_locked_draft(&mut self, line: LineId) -> bool {
-        let Some(lock) = self.line_lock(line) else {
+        let Some(lock) = self.line_lock(line).filter(|_| !self.takes_edits(line)) else {
             return false;
         };
         self.leave_locked(vec![LockedLine { line, lock }]);
@@ -1285,6 +1331,11 @@ impl DocumentSession {
         record.change_version = self.take_change_version();
         let mut next = self.history.document_to_edit();
         next.replace_line(SharedLine::new(record));
+        let locked = self.settle_native(&mut next);
+        if !locked.is_empty() {
+            self.refuse_locked(locked);
+            return false;
+        }
         self.push_state(next, name, amending, was_dirty);
         true
     }

@@ -23,7 +23,7 @@ use hikari_tools_ui::{
 use serde_json::json;
 
 use crate::layout_modes::{bind_layout_modes, choose_mode_of};
-use crate::panels::{PRESET_TIMING, close_panel, in_shell_window, show_panel};
+use crate::panels::{PRESET_TIMING, close_unless_in_side_bar, in_shell_window, show_panel};
 
 const ORIGINAL_PANEL_HEIGHT_PX: f32 = 140.0;
 
@@ -162,7 +162,7 @@ fn place_original(dock: &Entity<DockWorkspace>, on: bool, window: &mut Window, c
         }
         show_panel(dock, ORIGINAL_PANEL_NAME, window, cx);
     } else if !on && shown {
-        close_panel(dock, ORIGINAL_PANEL_NAME, window, cx);
+        close_unless_in_side_bar(dock, ORIGINAL_PANEL_NAME, window, cx);
     }
 }
 
@@ -202,7 +202,7 @@ pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) 
     }
 }
 
-fn line_editor(dock: &Entity<DockWorkspace>, cx: &App) -> Option<Entity<EditorPanel>> {
+pub(crate) fn line_editor(dock: &Entity<DockWorkspace>, cx: &App) -> Option<Entity<EditorPanel>> {
     let entry = dock.read(cx).catalog().get(EDITOR_PANEL_NAME)?;
     entry.any_view().downcast().ok()
 }

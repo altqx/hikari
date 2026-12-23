@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyView, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    Global, KeyContext, KeyDownEvent, Keystroke, KeystrokeEvent, Modifiers, Pixels, Render,
+    Global, KeyContext, KeyDownEvent, Keystroke, KeystrokeEvent, Modifiers, Pixels, Point, Render,
     SharedString, Size, Subscription, WeakEntity, Window, canvas, div, prelude::*, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
@@ -20,7 +20,7 @@ use hikari_editor_core::{
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::{mark_focused_as_tab, tab_focused};
+use hikari_shell::controls::{completion, mark_focused_as_tab, next_starting_with, tab_focused};
 use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
     CommandRegistry, ContextMenuSpec, DocumentSessionChanged, DocumentSessionEntity,
@@ -31,8 +31,8 @@ use hikari_shell::{
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, TextMenuAction,
     TextMenuCapabilities, TypingStep, WindowDocumentChanged, WindowGrammar, WindowSpelling,
     WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text, colour_to_rgba,
-    line_suggestions, menu_is_open, plugin_content, register_typing_history, shared_session,
-    shell_window_of, show_context_menu, window_spell_checker,
+    line_suggestions, menu_is_open, menu_took_press, plugin_content, register_typing_history,
+    shared_session, shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -88,7 +88,7 @@ fn editor_options_from_entity(settings: &SettingsEntity, window: WindowId) -> Ed
     }
 }
 
-fn diff_caret_utf16(before: &str, after: &str, is_undo: bool) -> usize {
+fn caret_after_change(before: &str, after: &str) -> usize {
     let a: Vec<u16> = before.encode_utf16().collect();
     let b: Vec<u16> = after.encode_utf16().collect();
     let mut prefix = 0;
@@ -102,8 +102,15 @@ fn diff_caret_utf16(before: &str, after: &str, is_undo: bool) -> usize {
     {
         suffix += 1;
     }
-    if is_undo { prefix } else { b.len() - suffix }
+    b.len() - suffix
 }
+
+fn typed_letter(ks: &Keystroke) -> Option<&str> {
+    ks.key_char
+        .as_deref()
+        .filter(|typed| !typed.chars().any(char::is_control))
+}
+
 const TYPING_COMMIT_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// Whether typing in the line text is written shortly after the last key, as the Karaoke layout does.
@@ -956,7 +963,7 @@ impl EditorPanel {
         let changed = before.into_iter().find_map(|(role, before)| {
             let after = shown(self, role, cx);
             (after != before).then(|| {
-                let caret = diff_caret_utf16(&before, &after, step == TypingStep::Undo);
+                let caret = caret_after_change(&before, &after);
                 (role, caret)
             })
         });
@@ -1030,6 +1037,7 @@ impl EditorPanel {
         self.context_menu = EditorContextMenuState {
             open: true,
             role,
+            field: None,
             spelling_suggestions: suggestions,
             spelling_word_range_utf16: word_range_utf16,
             grammar,
@@ -1124,43 +1132,11 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let role = self.context_menu.role;
-        let input = self.input_for(role).clone();
-        match action {
-            TextMenuAction::Undo => {
-                self.undo_in_editor(window, cx);
-            }
-            TextMenuAction::Redo => {
-                self.redo_in_editor(window, cx);
-            }
-            TextMenuAction::Cut => {
-                input.update(cx, |v, cx| v.cut_selection(window, cx));
-            }
-            TextMenuAction::Copy => match self.focused_field {
-                EditorFocusField::Actor => {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                        self.actor_edit_text.clone(),
-                    ));
-                }
-                EditorFocusField::Effect => {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                        self.effect_edit_text.clone(),
-                    ));
-                }
-                _ => {
-                    input.update(cx, |v, cx| v.copy_selection(cx));
-                }
-            },
-            TextMenuAction::Paste => {
-                input.update(cx, |v, cx| v.paste_clipboard(window, cx));
-            }
-            TextMenuAction::Delete => {
-                input.update(cx, |v, cx| v.delete_selection(window, cx));
-            }
-            TextMenuAction::SelectAll => {
-                input.update(cx, |v, cx| v.select_all_text(window, cx));
-            }
-        }
+        let field = self.context_menu.field;
+        let input = field
+            .and_then(|field| self.field_input(field))
+            .unwrap_or_else(|| self.input_for(self.context_menu.role).clone());
+        input.update(cx, |input, cx| input.run_menu_action(action, window, cx));
     }
 
     fn spelling_suggestions_at(
@@ -1899,7 +1875,7 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if menu_is_open(window.window_handle().window_id(), cx) {
+        if menu_is_open(window.window_handle().window_id(), cx) || menu_took_press(cx) {
             return false;
         }
         let keystroke = &event.keystroke;
@@ -2124,6 +2100,17 @@ impl EditorPanel {
                     _ => 0,
                 };
                 if count > 0 && Some(next) != current {
+                    self.choose_from_list(EditorFocusField::StyleChoice, next, cx);
+                }
+                true
+            }
+            (EditorFocusField::StyleChoice, _) if plain && typed_letter(ks).is_some() => {
+                let next = next_starting_with(
+                    self.list_items(EditorFocusField::StyleChoice),
+                    self.list_current(EditorFocusField::StyleChoice),
+                    typed_letter(ks).unwrap_or_default(),
+                );
+                if let Some(next) = next {
                     self.choose_from_list(EditorFocusField::StyleChoice, next, cx);
                 }
                 true
@@ -2563,7 +2550,7 @@ impl EditorPanel {
                 self.mirror_field_inputs(window, cx);
                 cx.notify();
             }
-            AssTextInputEvent::Changed { text, .. } => {
+            AssTextInputEvent::Changed { text, typed, .. } => {
                 match field {
                     EditorFocusField::Layer => self.number_fields[0].set_text(text.clone()),
                     EditorFocusField::MarginLeft => self.number_fields[1].set_text(text.clone()),
@@ -2571,13 +2558,23 @@ impl EditorPanel {
                     EditorFocusField::MarginVertical => {
                         self.number_fields[3].set_text(text.clone())
                     }
-                    EditorFocusField::Actor => {
+                    EditorFocusField::Actor | EditorFocusField::Effect => {
                         self.close_dropdown();
-                        self.set_actor_edit_text(text, cx);
-                    }
-                    EditorFocusField::Effect => {
-                        self.close_dropdown();
-                        self.set_effect_edit_text(text, cx);
+                        let rest = typed
+                            .then(|| completion(self.list_items(field), text))
+                            .flatten();
+                        let name = rest.map(|rest| format!("{text}{rest}"));
+                        if let Some(name) = &name
+                            && let Some(input) = self.field_input(field)
+                        {
+                            input.update(cx, |input, cx| input.show_completion(name, window, cx));
+                        }
+                        let text = name.as_ref().unwrap_or(text);
+                        if field == EditorFocusField::Actor {
+                            self.set_actor_edit_text(text, cx);
+                        } else {
+                            self.set_effect_edit_text(text, cx);
+                        }
                     }
                     _ => {}
                 }
@@ -2613,9 +2610,18 @@ impl EditorPanel {
                 }
                 self.mirror_field_inputs(window, cx);
             }
-            AssTextInputEvent::ContextMenuRequested { .. } => {
+            AssTextInputEvent::ContextMenuRequested { from_keyboard, .. } => {
                 self.focused_field = field;
-                self.open_field_context_menu(cx);
+                let is_dragged =
+                    !matches!(field, EditorFocusField::Actor | EditorFocusField::Effect);
+                let caret = self
+                    .field_input(field)
+                    .and_then(|input| input.read(cx).caret_bounds());
+                if let Some(caret) = caret.filter(|_| *from_keyboard) {
+                    self.show_field_menu(field, caret.bottom_left(), window, cx);
+                } else if !is_dragged {
+                    self.show_field_menu(field, window.mouse_position(), window, cx);
+                }
             }
             _ => {}
         }
@@ -2874,9 +2880,6 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         let open_menu = self.time_fields[role as usize].right_release();
-        if open_menu {
-            self.open_field_context_menu(cx);
-        }
         cx.notify();
         open_menu
     }
@@ -2971,9 +2974,6 @@ impl EditorPanel {
             return false;
         }
         let open_menu = self.number_fields[role].right_release();
-        if open_menu {
-            self.open_field_context_menu(cx);
-        }
         cx.notify();
         open_menu
     }
@@ -3007,42 +3007,41 @@ impl EditorPanel {
         };
     }
 
-    fn release_field(&mut self, field: DraggedField, cx: &mut Context<Self>) {
-        match field {
+    fn release_field(
+        &mut self,
+        dragged: DraggedField,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opens_menu = match dragged {
             DraggedField::Time(role) => self.right_release_time_field(role, cx),
             DraggedField::Number(n) => self.right_release_number_field(n, cx),
         };
+        if opens_menu {
+            self.mirror_field_inputs(window, cx);
+            self.show_field_menu(self.focused_field, at, window, cx);
+        }
     }
 
-    pub fn open_field_context_menu(&mut self, cx: &mut Context<Self>) {
-        let has_sel = match self.focused_field {
-            EditorFocusField::Start | EditorFocusField::End | EditorFocusField::Duration => true,
-            EditorFocusField::Actor => !self.actor_edit_text.is_empty(),
-            EditorFocusField::Effect => !self.effect_edit_text.is_empty(),
-            _ => false,
+    pub(crate) fn open_field_context_menu(
+        &mut self,
+        field: EditorFocusField,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(input) = self.field_input(field) else {
+            return false;
         };
-        let has_text = match self.focused_field {
-            EditorFocusField::Actor => !self.actor_edit_text.is_empty(),
-            EditorFocusField::Effect => !self.effect_edit_text.is_empty(),
-            _ => true,
+        let caps = input.read(cx).menu_capabilities(cx);
+        self.context_menu = EditorContextMenuState {
+            open: true,
+            role: self.active_role,
+            field: Some(field),
+            text_rows: build_text_menu_rows(self.i18n.read(cx), caps),
+            ..EditorContextMenuState::default()
         };
-        let can_paste = clipboard_has_text(cx);
-        let caps = TextMenuCapabilities {
-            read_only: !self.state.editable() || !self.state.has_line(),
-            can_undo: false,
-            can_redo: false,
-            has_selection: has_sel,
-            has_text,
-            can_paste,
-        };
-        let i18n = self.i18n.read(cx);
-        self.context_menu.open = true;
-        self.context_menu.role = self.active_role;
-        self.context_menu.spelling_suggestions.clear();
-        self.context_menu.spelling_word_range_utf16 = None;
-        self.context_menu.grammar = None;
-        self.context_menu.text_rows = build_text_menu_rows(i18n, caps);
         cx.notify();
+        true
     }
 
     pub fn commit_from_field(&mut self, from_time_field: bool, cx: &mut Context<Self>) -> bool {
@@ -3673,7 +3672,9 @@ impl EditorPanel {
         self.active_role = role;
         match event {
             AssTextInputEvent::Masked(_) => {}
-            AssTextInputEvent::Changed { text, caret_utf16 } => {
+            AssTextInputEvent::Changed {
+                text, caret_utf16, ..
+            } => {
                 let Some(session_entity) = self.active_session.clone() else {
                     return;
                 };
@@ -4080,6 +4081,11 @@ impl EditorPanel {
             self.state.reload_from_session(session);
         } else {
             self.state.close_document();
+        }
+        if self.last_active_line != active_now {
+            for input in [&self.original_input, &self.translation_input] {
+                input.update(cx, |input, _| input.forget_double_click());
+            }
         }
         self.last_active_line = active_now;
         self.refresh_spell_marks(EditorTextRole::Original, cx);

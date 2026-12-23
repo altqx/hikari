@@ -1,0 +1,85 @@
+HikariSub Source 1
+seed: a2b3c4d5
+
+[style Romaji]
+font: 60 Arial
+
+[style Sign]
+font: 60 Arial
+
+@s2d4n2ce 1:20 1:23.5
+style: Sign
+> SHOP
+
+@s2d4n2cf 1:24 1:25
+style: Sign
+> OPEN
+
+[karaoke r6m2q4za] 1:20 1:23.5
+style: Romaji
+~ 0 ki
+~ 32 mi
+~ 51 no
+
+[template t5k2m7qa]
+class: syl
+style: Romaji
+loop: spark 3
+body:
+  {\an5\pos($scenter,$smiddle)}$syl
+
+[graph h3m6k2qa] Sparkles
+style: Romaji
+body:
+  {"format": 1, "nodes": [], "wires": []}
+
+[effect f4m2c7qa] frames
+source: s2d4n2ce
+animations: keep
+
+[effect f4m2c7qb] layers
+source: s2d4n2cf
+glow: 4 0 - &H40
+
+[change c3p6m2qa]
+source: r6m2q4za
+by: t5k2m7qa
+at: syl 3 loop:spark 2
+unit: no
+start: -0.12
+end: 0.5
+was-layer: 2
+layer: 4
+was-text: {\an5\pos(640,360)}no
+> {\an5\pos(640,350)}no
+
+[change c3p6m2qb]
+source: r6m2q4za
+by: h3m6k2qa
+node: glow
+at: syl 1 char 2 loop:rays/one%20by%20one 4 nth 2
+unit: ki
+was-style: Romaji
+style: Sign
+was-actor:
+actor: Lead
+was-effect: fx Sparkles
+effect:
+was-margins: 0 0 0
+margins: 0 0 40
+comment: yes
+
+[change c3p6m2qc]
+source: s2d4n2ce
+by: f4m2c7qa
+at: time 0.521
+source-times: 1:20 1:23.5
+removed
+
+[change c3p6m2qd]
+source: s2d4n2cf
+by: f4m2c7qb
+at: text
+was-text: {\blur4}OPEN
+x-reviewed: yes
+>

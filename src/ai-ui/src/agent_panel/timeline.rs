@@ -8,7 +8,9 @@ use gpui::{
 };
 use hikari_ai::agent_controller::OpenThreadView;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, ButtonKind, ToolButton, theme_icon, tinted_icon};
+use hikari_shell::controls::{
+    Button, ButtonKind, ScrollBar, ToolButton, scroll_area, theme_icon, tinted_icon,
+};
 use hikari_shell::{
     CommandRegistry, LayoutDirection, active_theme, colour_to_rgba, program_direction,
 };
@@ -216,8 +218,7 @@ impl AgentPanelView {
         let last = items.len().saturating_sub(1);
         let mut timeline = div()
             .id("agentTimeline")
-            .flex_1()
-            .min_h(px(super::AGENT_TIMELINE_MIN_HEIGHT_PX))
+            .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.timeline_scroll)
             .flex()
@@ -245,7 +246,14 @@ impl AgentPanelView {
             };
             timeline = timeline.child(div().flex_none().w_full().child(row));
         }
-        timeline.into_any_element()
+        scroll_area(
+            div()
+                .flex_1()
+                .min_h(px(super::AGENT_TIMELINE_MIN_HEIGHT_PX)),
+            timeline,
+            ScrollBar::vertical("agentTimelineScrollBar", &self.timeline_scroll),
+        )
+        .into_any_element()
     }
 
     fn render_user_item(

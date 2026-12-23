@@ -955,7 +955,10 @@ impl FileSessionPopupsController {
             touches,
             false,
             move |document: &mut SubtitleDocument| {
-                document.insert_line_after(after_id, &existing).is_some()
+                let added = document.insert_line_after(after_id, &existing);
+                added
+                    .inspect(|&added| document.mark_copy(added, after_id))
+                    .is_some()
             },
         );
         session.run(cmd).is_ok()

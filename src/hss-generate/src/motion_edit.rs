@@ -1,11 +1,13 @@
-use crate::motion::{motion_block, options_of, track_of};
+use crate::Inputs;
+use crate::motion::{frame_times, frames_of, motion_block, options_of, track_of};
 use hikari_document::{Command, CommandRefusal, DocumentSession};
-use hikari_hss::{HssBlock, HssId};
+use hikari_hss::{HssBlock, HssDocument, HssId, MotionBlock};
 use hikari_hss_session::{HssBinding, edit_hss, generator_of, insert_block, release_sources};
 use hikari_motion_data::{
-    FrameTimes, LineVisible, MotionOptions, Track, apply_motion, motion_target, revert_motion,
+    ExtendAt, ExtendFailure, ExtendProblem, FrameTimes, LineVisible, MotionOptions, SeriesFits,
+    Track, apply_motion, extend_track, is_animated, motion_target, revert_motion,
 };
-use hikari_subtitle::{LineId, LineVisibility};
+use hikari_subtitle::{DocumentTime, Line, LineId, LineVisibility, SharedLine};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,11 +27,15 @@ fn is_motion(block: &HssBlock) -> bool {
     matches!(block, HssBlock::Motion(_))
 }
 
+fn is_shown(line: &Line, visible: LineVisible<'_>) -> bool {
+    line.visibility != LineVisibility::Hidden && visible.is_none_or(|visible| visible(line.id))
+}
+
 fn edit_blocks(
     session: &mut DocumentSession,
     name: &str,
     lines: &[LineId],
-    edit: impl FnOnce(&mut hikari_hss::HssDocument),
+    edit: impl FnOnce(&mut HssDocument),
 ) -> Result<(), CommandRefusal> {
     let touched: BTreeSet<LineId> = lines.iter().copied().collect();
     let revision = session.revision();
@@ -97,6 +103,15 @@ pub struct SelectedMotion {
 
 /// The motion of the active Line, else of the first selected one. `None` when the block has fields the tool can't use.
 pub fn selected_motion(session: &DocumentSession) -> Option<SelectedMotion> {
+    let (motion, lines) = followed_block(session)?;
+    Some(SelectedMotion {
+        lines,
+        track: track_of(motion, &motion.track).ok()?,
+        options: options_of(motion).ok()?,
+    })
+}
+
+fn followed_block(session: &DocumentSession) -> Option<(&MotionBlock, Vec<LineId>)> {
     let binding = HssBinding::of(session.document())?;
     let selection = session.selection();
     let line = selection
@@ -110,11 +125,144 @@ pub fn selected_motion(session: &DocumentSession) -> Option<SelectedMotion> {
         id.is_some_and(|id| motion.sources.contains(&id))
     };
     let lines = session.document().lines().map(|line| line.id);
-    Some(SelectedMotion {
-        lines: lines.filter(follows).collect(),
-        track: track_of(motion, &motion.track).ok()?,
-        options: options_of(motion).ok()?,
-    })
+    Some((motion, lines.filter(follows).collect()))
+}
+
+/// Extend tracked lines on the source Lines of a `[motion]` block: how well the added frames fit the track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MotionExtension {
+    pub fits: SeriesFits,
+    /// How many frames the track has now.
+    pub track_frames: i32,
+    /// Whether the block moves the origin.
+    pub origin: bool,
+    grown: Vec<Line>,
+    block: MotionBlock,
+}
+
+fn row_of(session: &DocumentSession, line: LineId) -> i32 {
+    let row = session.document().lines().position(|l| l.id == line);
+    row.map_or(0, |row| i32::try_from(row + 1).unwrap_or(i32::MAX))
+}
+
+/// `None` unless every selected Line follows the same `[motion]` block.
+pub fn check_extend_motion(
+    session: &DocumentSession,
+    video_times: &FrameTimes,
+    frames: i32,
+    at: ExtendAt,
+    visible: LineVisible<'_>,
+) -> Option<Result<MotionExtension, ExtendFailure>> {
+    let (motion, followers) = followed_block(session)?;
+    let options = options_of(motion).ok()?;
+    let track = track_of(motion, &motion.track).ok()?;
+    let clip = &options.clip_track;
+    let (first, last) = motion.frames?;
+    let inputs = Inputs {
+        frame_times: Some(video_times.clone()),
+        ..Inputs::default()
+    };
+    let times = frame_times(motion, &inputs).ok()?;
+    let selected = &session.selection().selected;
+    let lines: Vec<&SharedLine> = session
+        .document()
+        .lines()
+        .filter(|line| selected.contains(&line.id) && !line.comment && is_shown(line, visible))
+        .collect();
+    if frames < 1 || lines.is_empty() || !lines.iter().all(|line| followers.contains(&line.id)) {
+        return None;
+    }
+
+    let mut missing = 0;
+    let mut grown = Vec::with_capacity(lines.len());
+    for line in lines {
+        let refused = |problem| {
+            let row = row_of(session, line.id);
+            Some(Err(ExtendFailure { problem, row }))
+        };
+        if is_animated(&String::from_utf8_lossy(&line.text)) {
+            return refused(ExtendProblem::Animated);
+        }
+        let mut line = Line::clone(line);
+        let edge = match at {
+            ExtendAt::Start => &mut line.start.value,
+            ExtendAt::End => &mut line.end.value,
+        };
+        let frame = times.frame_from_ms(edge.microseconds() / 1000);
+        let (frame, beyond) = match at {
+            ExtendAt::Start => {
+                let frame = frame - i64::from(frames);
+                (frame, first - frame)
+            }
+            ExtendAt::End => {
+                let frame = frame + i64::from(frames);
+                (frame, frame - (last + 1))
+            }
+        };
+        *edge = DocumentTime::from_microseconds(times.ms_from_frame(frame) * 1000);
+        missing = missing.max(beyond);
+        if frame <= 0 {
+            return refused(ExtendProblem::BeforeVideo);
+        }
+        grown.push(line);
+    }
+
+    let missing = i32::try_from(missing).ok()?;
+    let sides = |by: i32| match at {
+        ExtendAt::Start => (by, 0),
+        ExtendAt::End => (0, by),
+    };
+    let (before, after) = sides(missing);
+    let mut block = motion.clone();
+    block.frames = Some((first - i64::from(before), last + i64::from(after)));
+    block.reference = i64::from(options.main.relative_frame + before);
+    block.track = frames_of(&extend_track(&track, before, after).track);
+    if let Some(clip) = clip {
+        block.clip_track = frames_of(&extend_track(clip, before, after).track);
+    }
+    let (before, after) = sides(missing.max(1));
+    let fitted = extend_track(&track, before, after);
+    Some(Ok(MotionExtension {
+        fits: fitted.before.or(fitted.after)?,
+        track_frames: track.frames(),
+        origin: options.origin,
+        grown,
+        block,
+    }))
+}
+
+/// Makes the selected Lines `frames` longer and gives their `[motion]` block the frames it doesn't have yet.
+/// `None` as in [`check_extend_motion`].
+pub fn extend_motion(
+    session: &mut DocumentSession,
+    video_times: &FrameTimes,
+    frames: i32,
+    at: ExtendAt,
+    visible: LineVisible<'_>,
+) -> Option<Result<(), ExtendFailure>> {
+    let extension = match check_extend_motion(session, video_times, frames, at, visible)? {
+        Ok(extension) => extension,
+        Err(failure) => return Some(Err(failure)),
+    };
+    let MotionExtension { grown, block, .. } = extension;
+    let row = grown.first().map_or(0, |line| row_of(session, line.id));
+    let touched: BTreeSet<LineId> = grown.iter().map(|line| line.id).collect();
+    let name = "Extend tracked lines";
+    let revision = session.revision();
+    let done = session.run(Command::new(name, revision, touched, true, |document| {
+        let mut lines = grown.into_iter().map(SharedLine::new);
+        let edited = |hss: &mut HssDocument| {
+            let mut blocks = hss.blocks.iter_mut();
+            let kept = blocks.find(|kept| kept.id() == Some(&block.id)).ok_or(())?;
+            *kept = HssBlock::Motion(block);
+            Ok::<(), ()>(())
+        };
+        lines.all(|line| document.replace_line(line)) && edit_hss(document, edited).is_ok()
+    }));
+    Some(done.map_err(|_| ExtendFailure {
+        problem: ExtendProblem::Refused,
+        row,
+    }))
 }
 
 /// Revert motion data: takes the selected Lines out of their `[motion]` blocks, or puts back the Lines of an `.ass`.
@@ -123,11 +271,10 @@ pub fn remove_motion(
     visible: LineVisible<'_>,
 ) -> Result<(), CommandRefusal> {
     let selected = &session.selection().selected;
-    let shown = session.document().lines().filter(|line| {
-        selected.contains(&line.id)
-            && line.visibility != LineVisibility::Hidden
-            && visible.is_none_or(|visible| visible(line.id))
-    });
+    let shown = session
+        .document()
+        .lines()
+        .filter(|line| selected.contains(&line.id) && is_shown(line, visible));
     let followed: Vec<(LineId, HssId)> = HssBinding::of(session.document())
         .map(|binding| {
             let blocks = binding.hss().blocks.iter();
@@ -381,6 +528,52 @@ style: Sign
         assert_eq!(
             failure,
             GeneratorFailure::Tool("tracking-the-data-doesn-t-cover")
+        );
+    }
+
+    #[test]
+    fn extending_grows_the_line_and_its_track_and_keeps_the_frames_it_had() {
+        let still = SOURCE
+            .replace("\\t(\\fscx150)", "")
+            .replace("\\move(10,20,500,400)", "\\pos(10,20)");
+        let document = SubtitleDocument::new(open_hss(still.as_bytes(), None).document);
+        let mut session = DocumentSession::new(document, false);
+        select(&mut session, &[b"one", b"three"]);
+        let frames = check_motion(&session, &times(), 0, None).frames;
+        let track = track(frames, 1.25);
+        let options = MotionOptions {
+            clip_track: Some(track.clone()),
+            ..MotionOptions::default()
+        };
+        set_motion(&mut session, &times(), &track, &options, None).expect("the .hss takes it");
+        let before = saved(&session);
+        let made = |source: &str| shown(&compiled(source, false).expect("it compiles"));
+
+        for (text, at, added) in [("one", ExtendAt::Start, 3), ("three", ExtendAt::End, 5)] {
+            select(&mut session, &[text.as_bytes()]);
+            extend_motion(&mut session, &times(), added, at, None)
+                .expect("it follows a block")
+                .expect("the track can go on");
+            let motion = selected_motion(&session).expect("the window can show it");
+            assert_eq!(motion.track.frames(), frames + added);
+            let got = made(&saved(&session));
+            let had = made(&before);
+            assert_eq!(got.len(), had.len() + usize::try_from(added).unwrap_or(0));
+            assert!(had.iter().all(|line| got.contains(line)), "{got:#?}");
+            assert!(session.undo());
+            assert_eq!(saved(&session), before);
+        }
+
+        select(&mut session, &[b"one"]);
+        extend_motion(&mut session, &times(), 2, ExtendAt::End, None)
+            .expect("it follows a block")
+            .expect("the track already goes on");
+        let motion = selected_motion(&session).expect("the window can show it");
+        assert_eq!(motion.track, track);
+        select(&mut session, &[b"one", b"still"]);
+        assert_eq!(
+            check_extend_motion(&session, &times(), 2, ExtendAt::End, None),
+            None
         );
     }
 }

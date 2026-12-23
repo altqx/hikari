@@ -5,6 +5,7 @@ use hikari_api::{
 };
 use hikari_ass::{ass_line_text, load_ass};
 use hikari_document::{DocumentId, DocumentSession, DocumentTime, Selection};
+use hikari_hss_session::open_hss;
 use hikari_node_effects::{
     GraphNode, NodeEffectOptions, NodeGraph, ProblemSeverity, add_graph, graph_json, line_ref,
     node_graph_presets, parse_graph, run_node_effect, typesetting_graphs,
@@ -371,6 +372,24 @@ fn apply_without_sources_runs_a_typesetting_graph_on_its_chosen_lines() {
         .call(&ai_caller(), "effects.apply", json!({ "line": line.0 }))
         .unwrap();
     assert_eq!(result["sources"], json!(1));
+}
+
+#[test]
+fn a_hss_file_takes_a_graph_and_never_its_lines() {
+    let file = b"HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1920 1080\n\n\
+        [style Romaji]\nfont: 60 Arial\n\n\
+        [karaoke p7d4n2ce] 0:01 0:02\nstyle: Romaji\n~ 0 ki\n~ 50 ra\n";
+    let mut h = Harness::new();
+    h.docs.session = DocumentSession::from_loaded(open_hss(file, None));
+    let lines = h.docs.session.document().lines().count();
+    let graph = json!({"name": "Fill", "style": "Romaji", "graph": graph_json(&classic_fill())});
+    let line = h.call(&ai_caller(), "effects.save", graph).expect("saves")["line"].clone();
+    let shown = h.call(&ai_caller(), "effects.preview", json!({"line": line}));
+    assert!(shown.expect("previews")["generated"].as_u64() > Some(0));
+    let refused = h.call(&ai_caller(), "effects.apply", json!({"line": line}));
+    let refused = refused.expect_err("the file makes them itself");
+    assert_eq!(refused.data["reason"], "applies_itself");
+    assert_eq!(h.docs.session.document().lines().count(), lines);
 }
 
 #[test]

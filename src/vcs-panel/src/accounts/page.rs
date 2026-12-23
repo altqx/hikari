@@ -9,10 +9,11 @@ use hikari_shell::{
     LocaleDirectionExt as _, SettingsPageId, SettingsPageMeta, SettingsPageRegistration,
     SettingsPageState, SettingsSectionMeta,
 };
+use hikari_vcs::hosts::SignInMethod;
 use hikari_vcs::hosts::shared::AccountState;
 
-use super::{Accounts, Site, accounts, connect_host, kind_name, sign_in_to, sign_out};
-use crate::source_control::{direction, tr, tr_name};
+use super::{Accounts, Site, accounts, connect_host, edit_host, kind_name, sign_in_to, sign_out};
+use crate::source_control::{direction, tr, tr_args, tr_name};
 
 pub const ACCOUNTS_PAGE: &str = "accounts";
 /// After Automation and Plugins, before Shortcuts.
@@ -76,11 +77,19 @@ impl AccountsPage {
             Some(AccountState::SignedIn {
                 username,
                 is_only_in_memory: false,
+                ..
             }) => tr_name(cx, "source-control-account-signed-in", username),
             Some(AccountState::SignedIn { username, .. }) => {
                 tr_name(cx, "source-control-account-until-closed", username)
             }
         };
+        let app = site.instance.client_id.as_ref();
+        let app = app.filter(|_| !site.is_built_in());
+        let details = [
+            sign_in_details(site, cx),
+            app.map(|id| tr_name(cx, "source-control-host-uses-app", id)),
+        ];
+        let details = details.into_iter().flatten();
         let is_signed_in = site.user().is_some();
         let instance = site.instance.clone();
         let sign_in = Button::new(("sign-in", index), tr(cx, "source-control-account-sign-in"))
@@ -91,6 +100,11 @@ impl AccountsPage {
             tr(cx, "source-control-account-sign-out"),
         )
         .on_click(move |_, window, cx| sign_out(&left, window, cx));
+        let edit = (!site.is_built_in()).then(|| {
+            let instance = site.instance.clone();
+            Button::new(("edit-site", index), tr(cx, "source-control-edit-host"))
+                .on_click(move |_, window, cx| edit_host(&instance, window, cx))
+        });
         let remove = (!site.is_built_in()).then(|| {
             let accounts = self.accounts.clone();
             let host = host.clone();
@@ -114,7 +128,8 @@ impl AccountsPage {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("{host} · {}", kind_name(site.instance.kind))),
             )
-            .child(div().text_color(rgba(c.muted)).child(state));
+            .child(div().text_color(rgba(c.muted)).child(state))
+            .children(details.map(|text| div().text_color(rgba(c.muted)).child(text)));
         div()
             .flex()
             .flex_row_for(direction(cx))
@@ -126,8 +141,29 @@ impl AccountsPage {
             .bg(rgba(c.raised))
             .child(name)
             .child(if is_signed_in { leave } else { sign_in })
+            .children(edit)
             .children(remove)
     }
+}
+
+fn sign_in_details(site: &Site, cx: &App) -> Option<SharedString> {
+    let Some(AccountState::SignedIn { method, scopes, .. }) = &site.account else {
+        return None;
+    };
+    let method = match method {
+        SignInMethod::DeviceCode => "source-control-signed-in-by-code",
+        SignInMethod::BrowserPkce => "source-control-signed-in-by-browser",
+        SignInMethod::Token => "source-control-signed-in-by-token",
+    };
+    let method = tr(cx, method);
+    if scopes.is_empty() {
+        return Some(method);
+    }
+    let values = [
+        ("method", (&*method).into()),
+        ("scopes", scopes.join(", ").into()),
+    ];
+    Some(tr_args(cx, "source-control-signed-in-with-rights", values))
 }
 
 impl Render for AccountsPage {

@@ -1,29 +1,31 @@
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, FieldAlign, TextField, TierTransfer, ToolButton, int_input,
-    with_tooltip,
+    Button, CheckBox, ComboBox, ControlColours, FieldAlign, TextField, TierTransfer, ToolButton,
+    drawn_button, int_input, with_tooltip,
 };
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, Focusable as _,
-    FontWeight, Global, IntoElement, ParentElement as _, PathBuilder, Pixels, Render, SharedString,
-    Styled as _, Subscription, Window, anchored, canvas, deferred, div, point, prelude::*, px,
+    FontWeight, Global, IntoElement, KeyDownEvent, ParentElement as _, PathBuilder, Pixels, Render,
+    SharedString, Styled as _, Subscription, Window, canvas, div, point, prelude::*, px, relative,
     size,
 };
 use hikari_a11y::ControlA11yExt as _;
-use hikari_editor_core::colour::PALETTE_COLOURS;
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::style_preview::{StyleSample, style_preview};
+use hikari_settings::{WindowId, ids};
+use hikari_shell::font_scan::{FontScan, FontScanHandle};
+use hikari_shell::style_preview::{
+    PreviewChip, StyleSample, style_preview, style_preview_on_video,
+};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, ContextMenuHost, DialogButton, DialogButtonRole,
-    DialogHost, DialogSpec, Keymap, KeymapHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, NoticeSeverity, SettingsHandle, ToastHandle, ToastLevel, TypeRole,
-    UiFont, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
-    program_direction,
+    ActiveDocumentChanged, ColourPickerOptions, ColourPopover, ColourPopoverEvent, CommandError,
+    ContextMenuHost, DialogButton, DialogButtonRole, DialogHost, DialogSpec, Keymap, KeymapHandle,
+    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, NoticeSeverity, SettingsHandle,
+    TagColour, ToastHandle, ToastLevel, TypeRole, UiFont, WorkspaceHandle, active_theme,
+    colour_to_rgba, document_settings_window, program_direction,
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
@@ -35,14 +37,16 @@ use hikari_tools::style_manager::{
 use crate::dialog_window::{
     DialogLayout, DialogWindowSpec, open_dialog_handle, open_dialog_window,
 };
-use crate::qt_controls::{RADIUS, icon, role_px};
-use crate::style_catalogue_actions::CatalogueUi;
+use crate::qt_controls::{RADIUS, icon, role_px, text_width_at};
 pub use crate::style_catalogue_actions::CopyTarget;
+use crate::style_catalogue_actions::{CatalogueUi, ListsKey};
 use crate::style_choice::ListCursor;
+use crate::style_following::SeenBesideStyles;
 use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
 use crate::style_row::{
     RowData, RowMarks, StyleRowOptions, missing_font, missing_font_text, rgb, style_row,
 };
+use crate::style_use::StyleUse;
 
 pub const STYLE_MANAGER_DIALOG_ID: &str = "styleManager";
 const WIDTH: f32 = 1021.0;
@@ -219,6 +223,25 @@ fn colour_of(style: &mut StyleValues, slot: StyleColourSlot) -> &mut StyleColour
     }
 }
 
+fn tag_colour(colour: StyleColour) -> TagColour {
+    let channel = |value: i64| value.clamp(0, 255) as u8;
+    TagColour {
+        r: channel(colour.r),
+        g: channel(colour.g),
+        b: channel(colour.b),
+        a: channel(colour.a),
+    }
+}
+
+fn style_colour(colour: TagColour) -> StyleColour {
+    StyleColour {
+        r: i64::from(colour.r),
+        g: i64::from(colour.g),
+        b: i64::from(colour.b),
+        a: i64::from(colour.a),
+    }
+}
+
 fn hex(colour: StyleColour) -> String {
     format!(
         "#{:02X}{:02X}{:02X}",
@@ -239,17 +262,24 @@ pub(crate) struct Widgets {
     pub(crate) font: Entity<hikari_shell::FontFamilyBoxView>,
     numbers: Vec<Entity<InputState>>,
     alphas: Vec<Entity<InputState>>,
+    colour_picker: Entity<ColourPopover>,
 }
 
 #[derive(Default)]
 pub(crate) struct WindowUi {
     widgets: Option<Widgets>,
     subs: Vec<Subscription>,
-    colour_popup: Option<StyleColourSlot>,
+    pub(crate) document_sub: Option<Subscription>,
+    pub(crate) seen_styles: StyleList,
+    pub(crate) seen_beside_styles: SeenBesideStyles,
+    pub(crate) style_use: StyleUse,
+    pub(crate) still: crate::style_still::PreviewStill,
+    picks_mixed_colour: bool,
+    swatch_bounds: [Rc<Cell<Bounds<Pixels>>>; 4],
     problem: Option<String>,
     messages: Option<Entity<DialogHost>>,
     context_menu: Option<Entity<ContextMenuHost>>,
-    unsaved_step: Option<StyleStep>,
+    unsaved_step: Option<(StyleStep, ListsKey)>,
     rename_lines: bool,
     loading: bool,
     editor_scroll: gpui::ScrollHandle,
@@ -300,6 +330,7 @@ pub enum StyleStep {
         name: String,
         tier: String,
     },
+    CopyPluginCatalogue,
     DeleteUnused,
     FollowDocument,
 }
@@ -358,6 +389,11 @@ impl StyleManagerView {
                 .map(|_| cx.new(|cx| InputState::new(window, cx)))
                 .collect();
             let i18n = self.i18n.clone();
+            let settings = self.settings.clone();
+            let colour_picker = cx.new({
+                let i18n = i18n.clone();
+                |cx| ColourPopover::installed(i18n, settings, WindowId(0), cx)
+            });
             self.ui.messages = Some(cx.new(|_| DialogHost::new(i18n.clone())));
             let keymap = cx
                 .try_global::<KeymapHandle>()
@@ -366,6 +402,7 @@ impl StyleManagerView {
             let workspace = self.workspace.clone();
             let i18n = self.i18n.clone();
             let mut subs = vec![
+                cx.subscribe_in(&colour_picker, window, Self::colour_picked),
                 cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
                     window.set_window_title(&this.t("styles-style-manager", cx));
                     let placeholder = this.t("styles-filter-styles", cx);
@@ -477,7 +514,10 @@ impl StyleManagerView {
                 font,
                 numbers,
                 alphas,
+                colour_picker,
             });
+            self.watch_document(window, cx);
+            self.watch_video(cx);
             self.load_widgets(window, cx);
         }
         self.ui.widgets.as_ref().expect("built above")
@@ -559,7 +599,7 @@ impl StyleManagerView {
         let value = self.preview_text.clone();
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             settings.update(cx, |s, cx| {
-                let _ = s.set(hikari_settings::ids::STYLES_PREVIEW_TEXT, value, cx);
+                let _ = s.set(ids::STYLES_PREVIEW_TEXT, value, cx);
             });
         }
     }
@@ -630,20 +670,12 @@ impl StyleManagerView {
 
     fn document_rows(&self, cx: &mut App) -> Option<Vec<RowData>> {
         let session = self.active_session(cx)?;
-        let (styles, counts) = {
-            let session = session.read(cx).session();
-            let styles = document_styles(session)?;
-            let mut counts: HashMap<Vec<u8>, usize> = HashMap::new();
-            for line in session.document().lines() {
-                *counts.entry(line.style.clone()).or_default() += 1;
-            }
-            (styles, counts)
-        };
+        let styles = document_styles(session.read(cx).session())?;
         Some(
             styles
                 .into_iter()
                 .map(|style| RowData {
-                    lines: Some(counts.get(&style.name).copied().unwrap_or(0)),
+                    lines: Some(self.ui.style_use.lines(&style.name)),
                     missing: missing_font(&style, cx),
                     style,
                 })
@@ -675,9 +707,12 @@ impl StyleManagerView {
     }
 
     pub(crate) fn forget_edit_state(&mut self) {
-        self.ui.colour_popup = None;
-        self.ui.problem = None;
+        self.forget_problem();
         self.ui.rename_lines = true;
+    }
+
+    pub(crate) fn forget_problem(&mut self) {
+        self.ui.problem = None;
     }
 
     fn start_new(&mut self, store: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -706,6 +741,7 @@ impl StyleManagerView {
         if self.ui.unsaved_step.is_some() {
             return;
         }
+        self.finish_colour_pick(window, cx);
         let keeps_edit = step == StyleStep::FollowDocument
             && self.editor.in_store
             && self.followed_catalogue(cx).is_none();
@@ -717,7 +753,7 @@ impl StyleManagerView {
             let question = self.unsaved_question(&step, window, cx);
             messages.update(cx, |messages, cx| messages.open(question, cx));
         }
-        self.ui.unsaved_step = Some(step);
+        self.ui.unsaved_step = Some((step, self.lists_key(cx)));
         cx.notify();
     }
 
@@ -728,14 +764,18 @@ impl StyleManagerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(step) = self.ui.unsaved_step.take() else {
+        let Some((step, since)) = self.ui.unsaved_step.take() else {
             return;
         };
+        let names_old_rows = step != StyleStep::FollowDocument && self.lists_key(cx) != since;
         match answer {
+            _ if names_old_rows => {}
             Some("apply") if self.apply_edit(window, cx) => self.take_step(step, window, cx),
             Some("apply") if step == StyleStep::FollowDocument => {
                 let reason = self.name_problem(cx).unwrap_or_default();
-                self.report_dropped(reason, cx);
+                if !self.apply_without_renaming(&reason, window, cx) {
+                    self.report_dropped(reason, cx);
+                }
                 self.revert(window, cx);
                 self.take_step(step, window, cx);
             }
@@ -806,9 +846,12 @@ impl StyleManagerView {
             StyleStep::ChooseCatalog { name, tier } => {
                 self.show_catalogue(&name, &tier, window, cx);
             }
+            StyleStep::CopyPluginCatalogue => self.copy_plugin_catalogue(window, cx),
             StyleStep::DeleteUnused => self.delete_unused(window, cx),
             StyleStep::FollowDocument => {
                 self.document = self.workspace.read(cx).active_document();
+                self.watch_document(window, cx);
+                self.watch_video(cx);
                 self.sync_font_catalog_project(cx);
                 self.doc_selected.clear();
                 let catalogue_moved = self.follow_catalogue(cx);
@@ -836,7 +879,7 @@ impl StyleManagerView {
         )
     }
 
-    fn report_dropped(&self, reason: String, cx: &mut Context<Self>) {
+    pub(crate) fn report_dropped(&self, reason: String, cx: &mut Context<Self>) {
         let title = self.tf(
             "styles-changes-to-not-applied",
             &[("arg1", FluentValue::from(self.edited_name()))],
@@ -942,7 +985,26 @@ impl StyleManagerView {
         if self.editor.draft.name.iter().all(u8::is_ascii_whitespace) {
             return Some(self.t("styles-a-style-needs-a-name", cx).to_string());
         }
-        self.ui.problem.clone()
+        self.name_clash(cx).or_else(|| self.ui.problem.clone())
+    }
+
+    fn name_clash(&self, cx: &App) -> Option<String> {
+        let editor = &self.editor;
+        let name = &editor.draft.name;
+        if self.edits_several() || editor.original.as_ref().is_some_and(|o| o.name == *name) {
+            return None;
+        }
+        let (styles, text_key) = if editor.in_store {
+            (self.catalogs.styles(), "styles-the-catalogue-already-has-a")
+        } else {
+            (&self.ui.seen_styles, "styles-this-file-already-has-a")
+        };
+        (styles.iter().enumerate())
+            .any(|(row, style)| editor.row != Some(row) && style.name == *name)
+            .then(|| {
+                let args = [("arg1", FluentValue::from(text(name)))];
+                self.tf(text_key, &args, cx).to_string()
+            })
     }
 
     fn commit(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -951,7 +1013,7 @@ impl StyleManagerView {
         }
     }
 
-    fn apply_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn apply_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.dirty() {
             return true;
         }
@@ -1066,6 +1128,7 @@ impl StyleManagerView {
             let _ = session.update(cx, |ent, cx| {
                 ent.update_session(cx, |s| set_document_styles(s, &kept, &origin, None, None))
             });
+            self.see_document(cx);
         }
         self.set_selected_rows(store, Vec::new());
         let left = self.shown_of(store, &[0], cx);
@@ -1672,35 +1735,62 @@ impl StyleManagerView {
             .into_any_element()
     }
 
-    fn colour_field(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn colour_field(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let slot = COLOUR_SLOTS[index];
         let colour = self.editor.colour_of(slot);
-        let colour = StyleColour {
-            r: colour.r,
-            g: colour.g,
-            b: colour.b,
-            a: colour.a,
-        };
         let alpha = self.ui.widgets.as_ref().expect("widgets").alphas[index].clone();
-        let open = self.ui.colour_popup == Some(slot);
         let mixed = self.is_mixed(colour_field_of(slot));
-        let mut swatch = div()
-            .id(SharedString::from(format!("styleColour{}", index + 1)))
+        let name = self.t(COLOUR_LABELS[index].0, cx);
+        let controls = ControlColours::active(cx);
+        let (swatch, focused) = drawn_button(
+            SharedString::from(format!("styleColour{}", index + 1)),
+            name.clone(),
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.pick_colour(index, false, window, cx);
+            }),
+            window,
+            cx,
+        );
+        let bounds = self.ui.swatch_bounds[index].clone();
+        let swatch = swatch
+            .aria_description(if mixed {
+                self.t("styles-multiple-values-7270da83", cx)
+            } else {
+                hex(colour).into()
+            })
+            .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if event.is_right_click() {
+                    this.pick_colour(index, true, window, cx);
+                }
+            }))
             .relative()
             .flex_1()
             .h(px(26.0))
             .rounded(px(2.0))
-            .border_1()
-            .border_color(colour_to_rgba(roles.control()))
+            .map(|d| if focused { d.border_2() } else { d.border_1() })
+            .border_color(colour_to_rgba(if focused {
+                controls.focus
+            } else {
+                controls.control
+            }))
             .bg(rgb(colour))
-            .cursor_pointer()
             .flex()
             .flex_row_for(dir)
             .items_center()
             .justify_end_for(dir)
-            .pe_for(dir, px(11.0))
+            .pe_for(dir, px(if focused { 10.0 } else { 11.0 }))
+            .child(
+                canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
             .when(mixed, |d| {
                 d.child(several_colours_hatch(roles.field(), roles.muted()))
             })
@@ -1716,89 +1806,139 @@ impl StyleManagerView {
                     .text_size(px(10.0))
                     .line_height(px(13.0))
                     .child(hex(colour))
-            }))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.ui.colour_popup = if this.ui.colour_popup == Some(slot) {
-                    None
-                } else {
-                    Some(slot)
-                };
-                cx.notify();
             }));
-        if open {
-            swatch = swatch.child(self.palette_popup(slot, cx));
-        }
+        let transparency = self.tf(
+            "styles-transparency",
+            &[("arg1", FluentValue::from(name.to_string()))],
+            cx,
+        );
+        let alpha = div()
+            .id(("styleAlphaTip", index))
+            .w(px(46.0))
+            .flex_none()
+            .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                let step = match event.keystroke.key.as_str() {
+                    "up" => 1,
+                    "down" => -1,
+                    _ => return,
+                };
+                if !event.keystroke.modifiers.modified() {
+                    let mut colour = this.editor.colour_of(slot);
+                    colour.a = (colour.a + step).clamp(0, 255);
+                    this.set_colour(index, colour, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                TextField::new(
+                    SharedString::from(format!("styleAlpha{}", index + 1)),
+                    &alpha,
+                )
+                .aria_label(transparency)
+                .align(FieldAlign::Right)
+                .filter(|t| int_input(t, 0, 255)),
+            );
         div()
             .flex_1()
             .flex()
             .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
-            .child(swatch)
-            .child(
-                div().w(px(46.0)).flex_none().child(
-                    TextField::new(
-                        SharedString::from(format!("styleAlpha{}", index + 1)),
-                        &alpha,
-                    )
-                    .aria_label(self.t(COLOUR_LABELS[index].0, cx))
-                    .align(FieldAlign::Right)
-                    .filter(|t| int_input(t, 0, 255)),
-                ),
-            )
+            .child(with_tooltip(swatch, Some(name)))
+            .child(with_tooltip(
+                alpha,
+                Some(self.t("styles-transparency-0-opaque-to-255", cx)),
+            ))
             .into_any_element()
     }
 
-    fn palette_popup(&self, slot: StyleColourSlot, cx: &mut Context<Self>) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let cells = PALETTE_COLOURS.iter().enumerate().map(|(i, c)| {
-            let c = *c;
-            div()
-                .id(("paletteColour", i))
-                .size(px(20.0))
-                .rounded(px(2.0))
-                .border_1()
-                .border_color(colour_to_rgba(roles.control()))
-                .bg(gpui::Rgba {
-                    r: f32::from(c.r) / 255.0,
-                    g: f32::from(c.g) / 255.0,
-                    b: f32::from(c.b) / 255.0,
-                    a: 1.0,
-                })
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let target = colour_of(&mut this.editor.draft, slot);
-                    target.r = i64::from(c.r);
-                    target.g = i64::from(c.g);
-                    target.b = i64::from(c.b);
-                    this.ui.colour_popup = None;
-                    this.edited(colour_field_of(slot), cx);
-                }))
-        });
-        deferred(
-            anchored()
-                .position(point(px(0.0), px(28.0)))
-                .snap_to_window_with_margin(px(8.0))
-                .child(
-                    div()
-                        .p(px(8.0))
-                        .rounded(px(crate::qt_controls::POPUP_RADIUS))
-                        .border_1()
-                        .border_color(colour_to_rgba(roles.line()))
-                        .bg(colour_to_rgba(roles.panel()))
-                        .shadow_md()
-                        .grid()
-                        .grid_cols(8)
-                        .gap(px(4.0))
-                        .children(cells)
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.ui.colour_popup = None;
-                            cx.notify();
-                        })),
-                ),
-        )
-        .with_priority(1)
-        .into_any_element()
+    fn pick_colour(
+        &mut self,
+        index: usize,
+        right_click: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_colour_pick(window, cx);
+        let Some(picker) = self.ui.widgets.as_ref().map(|w| w.colour_picker.clone()) else {
+            return;
+        };
+        let switched = self
+            .settings
+            .read(cx)
+            .boolean(ids::COLOUR_PICKER_SWITCH_CLICKS, WindowId(0));
+        let slot = COLOUR_SLOTS[index];
+        self.ui.picks_mixed_colour = self.is_mixed(colour_field_of(slot));
+        let options = ColourPickerOptions {
+            slot: index as i32,
+            title: self.t(COLOUR_LABELS[index].0, cx),
+            start_dropper: right_click != switched,
+            anchor: Some(self.ui.swatch_bounds[index].get()),
+            ..ColourPickerOptions::default()
+        };
+        let before = tag_colour(self.editor.colour_of(slot));
+        picker.update(cx, |picker, cx| picker.open_with(before, options, cx));
+    }
+
+    fn finish_colour_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(picker) = self.ui.widgets.as_ref().map(|w| w.colour_picker.clone()) else {
+            return;
+        };
+        let index = picker.read(cx).slot() as usize;
+        if let Some(last) = picker.update(cx, |picker, cx| picker.accept_for_reopen(cx)) {
+            self.set_colour(index, style_colour(last), window, cx);
+        }
+    }
+
+    pub(crate) fn drop_colour_pick(&self, cx: &mut Context<Self>) {
+        if let Some(widgets) = &self.ui.widgets {
+            let picker = widgets.colour_picker.clone();
+            picker.update(cx, |picker, cx| picker.accept_for_reopen(cx));
+        }
+    }
+
+    fn colour_picked(
+        &mut self,
+        picker: &Entity<ColourPopover>,
+        event: &ColourPopoverEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = picker.read(cx).slot() as usize;
+        match event {
+            ColourPopoverEvent::Preview(colour) => {
+                self.set_colour(index, style_colour(*colour), window, cx);
+            }
+            ColourPopoverEvent::Cancel => {
+                let before = style_colour(picker.read(cx).original_colour());
+                self.set_colour(index, before, window, cx);
+                if self.ui.picks_mixed_colour {
+                    self.editor.mixed |= colour_field_of(COLOUR_SLOTS[index]);
+                    self.load_widgets(window, cx);
+                }
+            }
+            ColourPopoverEvent::Accept(_)
+            | ColourPopoverEvent::Clear
+            | ColourPopoverEvent::StartScreenSample => {}
+        }
+    }
+
+    fn set_colour(
+        &mut self,
+        index: usize,
+        colour: StyleColour,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let slot = COLOUR_SLOTS[index];
+        if let Some(widgets) = &self.ui.widgets {
+            widgets.alphas[index].update(cx, |field, cx| {
+                field.set_value(colour.a.to_string(), window, cx);
+                field.set_placeholder("", window, cx);
+            });
+        }
+        self.editor.set_colour(slot, colour);
+        self.edited(colour_field_of(slot), cx);
     }
 
     fn emphasis(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1969,7 +2109,7 @@ impl StyleManagerView {
             .original
             .as_ref()
             .is_some_and(|o| o.name != self.editor.draft.name);
-        let edited_lines = self.edited_lines(cx);
+        let edited_lines = self.edited_lines();
         let rename_row = (!self.editor.in_store
             && self.editor.original.is_some()
             && name_changed
@@ -2073,7 +2213,9 @@ impl StyleManagerView {
                     .map(|(k, fields)| lbl(self, k, *fields, cx))
                     .collect(),
             ))
-            .child(row4((0..4).map(|i| self.colour_field(i, cx)).collect()))
+            .child(row4(
+                (0..4).map(|i| self.colour_field(i, window, cx)).collect(),
+            ))
             .child(self.section("styles-shape-and-position", cx))
             .child(row4(vec![
                 lbl(
@@ -2215,11 +2357,7 @@ impl StyleManagerView {
         let session = self.active_session(cx)?;
         let session = session.read(cx).session();
         let active = session.selection().active?;
-        session
-            .document()
-            .lines()
-            .find(|line| line.id == active)
-            .map(|line| line.style.clone())
+        Some(session.document().line(active)?.style.clone())
     }
 
     fn active_line_style_row(&self, cx: &App) -> Option<usize> {
@@ -2230,22 +2368,22 @@ impl StyleManagerView {
             .position(|style| style.name == name)
     }
 
-    fn edited_lines(&self, cx: &App) -> usize {
-        if self.editor.in_store {
-            return 0;
-        }
-        let Some(original) = self.editor.original.as_ref() else {
-            return 0;
+    fn edited_lines(&self) -> usize {
+        let original = self.editor.original.as_ref();
+        original
+            .filter(|_| !self.editor.in_store)
+            .map_or(0, |original| self.ui.style_use.lines(&original.name))
+    }
+
+    fn finding_fonts(&self, scan: FontScan, cx: &App) -> SharedString {
+        let Some(percent) = scan.percent else {
+            return self.t("styles-finding-fonts", cx);
         };
-        self.active_session(cx).map_or(0, |session| {
-            session
-                .read(cx)
-                .session()
-                .document()
-                .lines()
-                .filter(|line| line.style == original.name)
-                .count()
-        })
+        let args = [
+            ("count", FluentValue::from(scan.files as i64)),
+            ("arg1", FluentValue::from(i64::from(percent))),
+        ];
+        self.tf("styles-finding-fonts-reading-font-file", &args, cx)
     }
 
     fn editor_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2309,7 +2447,7 @@ impl StyleManagerView {
         let lines = counts_lines.then(|| {
             self.tf(
                 "styles-line-s-use-it",
-                &[("count", FluentValue::from(self.edited_lines(cx) as i64))],
+                &[("count", FluentValue::from(self.edited_lines() as i64))],
                 cx,
             )
         });
@@ -2319,6 +2457,21 @@ impl StyleManagerView {
             text: self.preview_text.clone(),
             fit_margin: None,
         };
+        let preview = match self.backdrop(cx) {
+            Some((backdrop, label)) => {
+                let caption = role_px(TypeRole::CAPTION, cx);
+                let width = text_width_at(&label, FontWeight::NORMAL, caption, window, cx).ceil();
+                let height = UiFont::current(cx).role_line_height(TypeRole::CAPTION);
+                let chip = PreviewChip {
+                    size: gpui::size(width + px(12.0), height + px(4.0)),
+                    label: preview_label(label, cx),
+                };
+                style_preview_on_video("styleEditorPreview", sample, backdrop, chip, window, cx)
+            }
+            None => style_preview("styleEditorPreview", sample, window, cx),
+        };
+        let font_scan = cx.try_global::<FontScanHandle>();
+        let font_scan = font_scan.and_then(|scan| *scan.0.read(cx));
         let header = div()
             .px(px(24.0))
             .pt(px(12.0))
@@ -2328,6 +2481,7 @@ impl StyleManagerView {
             .gap(px(8.0))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_row_for(dir)
                     .items_center()
@@ -2341,7 +2495,17 @@ impl StyleManagerView {
                             .child(title),
                     )
                     .children(lines.map(|l| div().text_size(small).text_color(muted).child(l)))
-                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_align_for(dir.flipped())
+                            .text_size(small)
+                            .text_color(muted)
+                            .children(font_scan.map(|scan| self.finding_fonts(scan, cx))),
+                    )
+                    .children(font_scan.map(|scan| finding_fonts_line(scan, cx)))
                     .child(
                         Button::new("styleEditorRevert", self.t("styles-revert-style", cx))
                             .flat()
@@ -2355,7 +2519,7 @@ impl StyleManagerView {
                     .relative()
                     .w_full()
                     .h(px(PREVIEW_HEIGHT))
-                    .child(style_preview("styleEditorPreview", sample, window, cx))
+                    .child(preview)
                     .child(
                         div()
                             .absolute()
@@ -2365,17 +2529,10 @@ impl StyleManagerView {
                             .border_color(colour_to_rgba(roles.line())),
                     )
                     .children(preview_note.map(|note| {
-                        div()
+                        preview_label(note, cx)
                             .absolute()
                             .end_for(dir.flipped(), px(6.0))
                             .bottom(px(6.0))
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(RADIUS))
-                            .bg(gpui::rgba(0x0000_00B0))
-                            .text_color(gpui::white())
-                            .text_size(role_px(TypeRole::CAPTION, cx))
-                            .child(note)
                     })),
             );
         div()
@@ -2388,6 +2545,42 @@ impl StyleManagerView {
             .child(self.editor_form(window, cx))
             .into_any_element()
     }
+}
+
+fn preview_label(text: SharedString, cx: &App) -> gpui::Div {
+    div()
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(RADIUS))
+        .bg(gpui::rgba(0x0000_00B0))
+        .text_color(gpui::white())
+        .text_size(role_px(TypeRole::CAPTION, cx))
+        .line_height(UiFont::current(cx).role_line_height(TypeRole::CAPTION))
+        .whitespace_nowrap()
+        .child(text)
+}
+
+fn finding_fonts_line(scan: FontScan, cx: &App) -> impl IntoElement + use<> {
+    let theme = active_theme(cx);
+    let roles = &theme.roles;
+    let track = if theme.theme_type.is_high_contrast() {
+        roles.line()
+    } else {
+        roles.raised()
+    };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(-5.0))
+        .h(px(2.0))
+        .bg(colour_to_rgba(track))
+        .children(scan.percent.map(|percent| {
+            div()
+                .h_full()
+                .w(relative(f32::from(percent) / 100.0))
+                .bg(colour_to_rgba(roles.accent()))
+        }))
 }
 
 /// qt-final's editor grid: four `uniformCellWidths` columns, 12 px apart.
@@ -2486,6 +2679,7 @@ impl Render for StyleManagerView {
             .child(editor)
             .child(div().absolute().children(self.ui.messages.clone()))
             .children(self.catalogue_popovers(cx))
+            .children(self.ui.widgets.as_ref().map(|w| w.colour_picker.clone()))
             .children(self.ui.context_menu.clone());
         DialogLayout::new(WIDTH)
             .flush()

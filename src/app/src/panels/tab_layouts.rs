@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +30,8 @@ const UNUSABLE_SUFFIX: &str = ".tab.unrestored";
 pub(super) struct TabStore {
     stored: HashMap<DocumentId, Value>,
     not_kept: HashMap<DocumentId, Value>,
+    /// Tabs whose file may bring an arrangement once it has loaded.
+    loading: HashSet<DocumentId>,
 }
 
 /// The tab one window shows and the arrangement on its way into that window.
@@ -112,7 +114,7 @@ pub(super) fn follow_workspace(cx: &mut App) {
 }
 
 fn follow(cx: &mut App) {
-    if !cx.has_global::<WorkspaceHandle>() {
+    if !cx.has_global::<WorkspaceHandle>() || !cx.has_global::<ShellPanels>() {
         return;
     }
     leave_tabs(cx);
@@ -121,9 +123,38 @@ fn follow(cx: &mut App) {
         new.extend(add_new_tabs(window, cx));
         show_current_tab(window, cx);
     }
-    for document in new {
+    let loaded = take_loaded(cx);
+    for &document in &loaded {
+        if translates(document, cx) {
+            set_tab_layout(document, &preset_only(PRESET_TRANSLATION), None, cx);
+        }
+    }
+    let is_loading = |id: &DocumentId| is_loading(*id, cx);
+    let (loading, new): (Vec<_>, Vec<_>) = new.into_iter().partition(is_loading);
+    store(cx).loading.extend(loading);
+    for document in new.into_iter().chain(loaded) {
         take_from_file(document, cx);
     }
+}
+
+fn is_loading(document: DocumentId, cx: &App) -> bool {
+    let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+    workspace.is_loading(document)
+}
+
+fn translates(document: DocumentId, cx: &App) -> bool {
+    let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+    let session = workspace.session(document, cx);
+    session.is_some_and(|session| translation_mode_on(session.document()))
+}
+
+fn take_loaded(cx: &mut App) -> Vec<DocumentId> {
+    let waiting = std::mem::take(&mut store(cx).loading);
+    let (loading, loaded): (HashSet<_>, HashSet<_>) =
+        waiting.into_iter().partition(|&id| is_loading(id, cx));
+    store(cx).loading = loading;
+    let is_open = |id: &DocumentId| window_of(*id, cx).is_some();
+    loaded.into_iter().filter(is_open).collect()
 }
 
 /// Puts the live arrangement of each tab that is no longer shown in the store.
@@ -171,13 +202,7 @@ fn add_new_tabs(window: WindowId, cx: &mut App) -> Vec<DocumentId> {
         let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
         let open = workspace.documents_in(window);
         open.filter(|&id| !knows(id, cx))
-            .map(|id| {
-                let session = workspace.session(id, cx);
-                (
-                    id,
-                    session.is_some_and(|s| translation_mode_on(s.document())),
-                )
-            })
+            .map(|id| (id, translates(id, cx)))
             .collect()
     };
     if new.is_empty() {
