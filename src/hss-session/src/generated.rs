@@ -3,7 +3,7 @@ use crate::rows::GeneratedLines;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{GeneratedAssLine, GeneratorFailure, HssBlock, HssId};
 use hikari_subtitle::{
-    Chunked, IntField, Line, LineId, Record, SectionKind, SharedLine, TimeField,
+    Chunked, IntField, Line, LineId, Record, SectionKind, SharedLine, StyleRecord, TimeField,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,6 +18,8 @@ pub struct GeneratedView {
     /// How many of a source's generated Lines come before its own. A source that isn't listed
     /// doesn't show itself in the picture: its generated Lines are there in its place.
     pub before_own: Arc<BTreeMap<HssId, usize>>,
+    /// The styles that the generated Lines use and the Document doesn't have.
+    pub styles: Arc<Vec<StyleRecord>>,
     /// Every source that a block makes Lines for.
     pub sources: Arc<BTreeMap<HssId, SourceState>>,
 }
@@ -91,6 +93,14 @@ pub fn with_generated_lines(document: &SubtitleDocument, view: &GeneratedView) -
     let mut parts = document.parts().clone();
     let mut next = parts.next_line_id;
     for section in 0..parts.sections.len() {
+        if parts.sections[section].kind == SectionKind::Styles && !view.styles.is_empty() {
+            parts.sections.update_records(section, |records| {
+                for style in view.styles.iter() {
+                    records.push(Record::Style(Box::new(style.clone())));
+                }
+                view.styles.len()
+            });
+        }
         if parts.sections[section].kind != SectionKind::Events {
             continue;
         }

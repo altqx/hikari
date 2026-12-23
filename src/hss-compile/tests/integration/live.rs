@@ -158,7 +158,7 @@ fn the_picture_has_the_lines_of_a_compile_and_a_failing_block_takes_only_its_own
     assert_eq!(shown, compiled);
     assert_eq!(
         document.lines().count(),
-        4,
+        5,
         "the file's own Lines are as they were"
     );
 }

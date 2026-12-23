@@ -295,6 +295,6 @@ hss-problem-no-frame-times = This block needs the frame times of a video. Open t
 
 hss-problem-bad-field = The “{ $field }” of this block is missing or can’t be used.
 
-hss-problem-script = The script of this block failed: { $text }
+hss-problem-script = This block’s script failed: { $text }
 
 hss-problem-file-changed = { $file } isn’t the file that this .hss was saved with.

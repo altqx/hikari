@@ -1,11 +1,15 @@
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global};
 use hikari_document::DocumentId;
 use hikari_hss_session::{GeneratedLines, GeneratedView, SourceState};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::WorkspaceHandle;
 
-/// `document` has other generated Lines, or their state changed.
+/// Switches the active tab between its generated Lines and the Lines they are made from. It is
+/// checked while they show, and disabled when no block makes Lines.
+pub const SHOW_GENERATED_LINES: &str = "GLOBAL_SHOW_GENERATED_LINES";
+
+/// `document` has other generated Lines, their state changed, or its tab now shows or hides them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GeneratedLinesChanged {
     pub document: DocumentId,
@@ -16,6 +20,7 @@ pub struct GeneratedLinesChanged {
 pub struct GeneratedLinesStore {
     views: HashMap<DocumentId, GeneratedView>,
     made_from: HashMap<DocumentId, u64>,
+    switched_off: HashSet<DocumentId>,
 }
 
 struct GeneratedLinesGlobal(Entity<GeneratedLinesStore>);
@@ -37,6 +42,23 @@ impl GeneratedLinesStore {
     /// The run that made the document's view read it at `revision`. Goes before [`Self::set`].
     pub fn set_made_from(&mut self, document: DocumentId, revision: u64) {
         self.made_from.insert(document, revision);
+    }
+
+    /// Switches the document's tab between its generated Lines and the Lines they are made from.
+    pub fn set_shown(&mut self, document: DocumentId, shown: bool, cx: &mut Context<Self>) {
+        let changed = match shown {
+            true => self.switched_off.remove(&document),
+            false => self.switched_off.insert(document),
+        };
+        if changed {
+            cx.emit(GeneratedLinesChanged { document });
+            cx.notify();
+        }
+    }
+
+    pub fn close(&mut self, document: DocumentId, cx: &mut Context<Self>) {
+        self.set(document, None, cx);
+        self.switched_off.remove(&document);
     }
 
     /// `None` takes the document's generated Lines away.
@@ -84,4 +106,11 @@ pub fn ready_generated_lines(document: DocumentId, cx: &App) -> GeneratedLines {
         Some(lines.collect())
     };
     ready().unwrap_or_default()
+}
+
+/// Whether the document's tab shows generated Lines, in the picture and the Grid. On until the user
+/// switches it off, also in a document without any.
+pub fn shows_generated_lines(document: DocumentId, cx: &App) -> bool {
+    cx.try_global::<GeneratedLinesGlobal>()
+        .is_none_or(|store| !store.0.read(cx).switched_off.contains(&document))
 }

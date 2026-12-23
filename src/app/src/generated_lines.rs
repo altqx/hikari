@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, BorrowAppContext, Entity, Global, Subscription, Task};
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_export::ExportOptions;
 use hikari_hss_compile::{CompileJob, Target, generator_sources, live_lines};
@@ -11,11 +11,15 @@ use hikari_hss_generate::{AudioPeaks, Generators, Inputs, LuaPermission, Service
 use hikari_hss_session::{GeneratedView, HssBinding, SourceState};
 use hikari_motion_data::FrameTimes;
 use hikari_panel_video::VideoFrameSource;
+use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionChanged, GeneratedLinesStore, ServiceRegistryGlobal, ToastHandle, ToastLevel,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, generated_lines, media_session_in,
+    CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
+    GeneratedLinesStore, SHOW_GENERATED_LINES, ServiceRegistryGlobal, ToastHandle, ToastLevel,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_shell_window, generated_lines,
+    media_session_in, shell_window_of, shows_generated_lines,
 };
 use hikari_workspace::nearest_project_root;
+use serde_json::json;
 
 use crate::lifecycle::dialog_window::tr_count;
 use crate::video_wiring::live_video;
@@ -55,6 +59,7 @@ struct Runs {
 impl Global for Runs {}
 
 pub(crate) fn install(cx: &mut App) {
+    register_switch(cx);
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -63,6 +68,42 @@ pub(crate) fn install(cx: &mut App) {
     });
     cx.default_global::<Runs>()._workspace = Some(changes);
     follow_documents(&workspace, cx);
+}
+
+fn register_switch(cx: &mut App) {
+    let of_window = |window: WindowId, cx: &App| {
+        let document = cx
+            .try_global::<WorkspaceHandle>()?
+            .0
+            .read(cx)
+            .active_in(window)?;
+        generated_lines(document, cx).map(|_| document)
+    };
+    cx.default_global::<CommandRegistry>();
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        registry.register_handler(SHOW_GENERATED_LINES, move |_, window, cx| {
+            let window = window
+                .and_then(|window| shell_window_of(window.window_handle().window_id(), cx))
+                .unwrap_or_else(|| active_shell_window(cx));
+            let document = of_window(window, cx).ok_or_else(|| {
+                CommandError::Execution("no block of this file makes lines".to_owned())
+            })?;
+            let shown = !shows_generated_lines(document, cx);
+            GeneratedLinesStore::global(cx)
+                .update(cx, |store, cx| store.set_shown(document, shown, cx));
+            Ok(json!({ "shown": shown }))
+        });
+        registry.set_checked(SHOW_GENERATED_LINES, move |cx| {
+            of_window(active_shell_window(cx), cx)
+                .is_some_and(|document| shows_generated_lines(document, cx))
+        });
+        registry.set_availability(SHOW_GENERATED_LINES, move |cx| {
+            match of_window(active_shell_window(cx), cx) {
+                Some(_) => CommandAvailability::Enabled,
+                None => CommandAvailability::Disabled(None),
+            }
+        });
+    });
 }
 
 fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
@@ -84,7 +125,7 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         let runs = cx.default_global::<Runs>();
         runs.sessions.remove(&id);
         runs.media.remove(&id);
-        show(id, None, cx);
+        GeneratedLinesStore::global(cx).update(cx, |store, cx| store.close(id, cx));
     }
     for (id, session) in open {
         if cx.default_global::<Runs>().sessions.contains_key(&id) {
@@ -388,8 +429,7 @@ mod tests {
     use crate::background_save::tests::Desk;
     use gpui::TestAppContext;
     use hikari_hss::HssId;
-    use hikari_shell::{CommandRegistry, ready_generated_lines};
-    use serde_json::json;
+    use hikari_shell::ready_generated_lines;
     use std::fs;
 
     const FILE: &str = "HikariSub Source 1

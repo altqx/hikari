@@ -30,7 +30,8 @@ use hikari_shell::{
     CommandError, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest, LogSeverity, MediaSessionChanged,
     SettingsChanged, SettingsHandle, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
-    document_on_video, generated_lines, log_line, post_notice, shell_window_of, window_value,
+    document_on_video, generated_lines, log_line, post_notice, shell_window_of,
+    shows_generated_lines, window_value,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -197,7 +198,9 @@ fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
 /// windows preview for this document.
 pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) -> Vec<u8> {
     let mut document = document_on_video(id, typed_document(session, cx), cx);
-    if let Some(view) = generated_lines(id, cx) {
+    if shows_generated_lines(id, cx)
+        && let Some(view) = generated_lines(id, cx)
+    {
         document = with_generated_lines(&document, &view);
     }
     leave_out_what_a_save_writes(&mut document);
