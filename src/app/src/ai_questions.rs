@@ -173,6 +173,7 @@ mod tests {
     use std::{env, fs, process};
 
     use hikari_vcs::{GitEngine, GitWork, TrustMode, WorkAround};
+    use hikari_workspace::project_file::ProjectFile;
 
     use super::*;
 
@@ -217,11 +218,18 @@ mod tests {
         let settings = root.join("ep02/.hikari/project.toml");
         let conflict = format!("<<<<<<< ours\n{list}=======\n>>>>>>> theirs\n");
         fs::write(&settings, conflict).unwrap();
-        let (diff, kept) = look(GitWork::read("vcs.diff", &json!({})).unwrap());
+        let diff = GitWork::read("vcs.diff", &json!({})).unwrap();
+        let tells_nothing_of_ep02 = |settings: &Path| {
+            let (told, kept) = look(diff.clone());
+            let text = told["text"].as_str().unwrap();
+            assert!(text.contains("ep01/drafts/a.txt") && !text.contains("ep02"));
+            assert_eq!(told["leftOut"], 3);
+            assert_eq!(kept.unreadable(), [settings]);
+        };
+        tells_nothing_of_ep02(&settings);
+        ProjectFile::open(root.join("ep02"));
+        assert!(!settings.exists());
+        tells_nothing_of_ep02(&root.join("ep02/.hikari/project.toml.broken"));
         let _ = fs::remove_dir_all(&root);
-        let text = diff["text"].as_str().unwrap();
-        assert!(text.contains("ep01/drafts/a.txt") && !text.contains("ep02"));
-        assert_eq!(diff["leftOut"], 3);
-        assert_eq!(kept.unreadable(), [settings]);
     }
 }

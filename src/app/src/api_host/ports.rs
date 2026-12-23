@@ -214,6 +214,9 @@ impl ProjectHost for ProjectPort<'_, '_> {
 
 /// What the Project in `folder` keeps from AI. Its local list goes before the shared one.
 pub(crate) fn project_list(folder: &Path) -> ProjectList {
+    if let Some(file) = settings_set_aside(folder) {
+        return ProjectList::Unreadable(file);
+    }
     let mut is_project = false;
     let mut found = None;
     for name in ["project.local.toml", "project.toml"] {
@@ -235,6 +238,17 @@ pub(crate) fn project_list(folder: &Path) -> ProjectList {
     } else {
         ProjectList::NoProject
     }
+}
+
+/// A settings file that couldn't be read when the Project opened, which moves it out of the way.
+fn settings_set_aside(folder: &Path) -> Option<PathBuf> {
+    let files = fs::read_dir(folder.join(".hikari")).ok()?;
+    files.flatten().map(|file| file.path()).find(|path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        ["project.toml.broken", "project.local.toml.broken"]
+            .iter()
+            .any(|set_aside| name.starts_with(set_aside))
+    })
 }
 
 fn is_absent(error: &io::Error) -> bool {
