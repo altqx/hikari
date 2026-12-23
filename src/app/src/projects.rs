@@ -1014,7 +1014,10 @@ pub(crate) fn open_launch_folders(window: WindowId, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use gpui::{AnyWindowHandle, AppContext as _, TestAppContext};
-    use hikari_shell::{I18nEntity, inline_bars, install_shell_globals, shell_window_of};
+    use hikari_settings::Defaults;
+    use hikari_shell::{
+        I18nEntity, SettingsEntity, inline_bars, install_shell_globals, shell_window_of,
+    };
 
     use super::*;
     use crate::windows::tests::shell_window;
@@ -1028,24 +1031,35 @@ mod tests {
             .expect("runs")
     }
 
-    #[gpui::test]
-    fn each_window_opens_closes_and_leaves_its_own_project(cx: &mut TestAppContext) {
-        let tmp = std::env::temp_dir().join(format!("hikari-projects-{}", std::process::id()));
+    fn app_with_projects(test: &str, cx: &mut TestAppContext) -> (PathBuf, [PathBuf; 2]) {
+        let tmp =
+            std::env::temp_dir().join(format!("hikari-projects-{test}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
-        let [show, film] = ["show", "film"].map(|name| {
+        fs::create_dir_all(&tmp).expect("folder");
+        let tmp = fs::canonicalize(&tmp).expect("real path");
+        let folders = ["show", "film"].map(|name| {
             let folder = tmp.join(name);
             fs::create_dir_all(folder.join(".hikari").join("automation")).expect("folder");
-            fs::write(folder.join(".hikari/project.toml"), "version = 1\n").expect("project");
+            let text = format!("version = 1\nprivacy.discordShow = \"{name}\"\n");
+            fs::write(folder.join(".hikari/project.toml"), text).expect("project");
             folder
         });
         cx.update(|cx| {
             install_shell_globals(cx);
             let i18n = cx.new(|_| I18nEntity::bundled());
             cx.set_global(I18nHandle(i18n));
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace));
             install(None, None, cx);
         });
+        (tmp, folders)
+    }
+
+    #[gpui::test]
+    fn each_window_opens_closes_and_leaves_its_own_project(cx: &mut TestAppContext) {
+        let (tmp, [show, film]) = app_with_projects("windows", cx);
         let windows = [shell_window(cx), shell_window(cx)];
         let ids = cx.update(|cx| {
             windows.map(|w| shell_window_of(w.window_id(), cx).expect("a shell window"))
@@ -1080,6 +1094,53 @@ mod tests {
         cx.update(|cx| forget_window(ids[1], cx));
         run(OPEN_FOLDER, open(&show), windows[0], cx);
         assert_eq!(names(cx), [Some("show".to_owned()), None]);
+        fs::remove_dir_all(&tmp).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn trusted_folders_changes_apply_to_open_projects(cx: &mut TestAppContext) {
+        let (tmp, folders) = app_with_projects("trust", cx);
+        let windows = [shell_window(cx), shell_window(cx)];
+        let open = cx.update(|cx| {
+            windows.map(|w| shell_window_of(w.window_id(), cx).expect("a shell window"))
+        });
+        for (window, folder) in windows.iter().zip(&folders) {
+            let args = json!({ "folder": display(folder) });
+            run(OPEN_FOLDER, args, *window, cx);
+        }
+        let set_trusted = |folders: &[&Path], cx: &mut TestAppContext| {
+            let list = folders.iter().map(|f| display(f)).collect();
+            cx.update(|cx| {
+                let settings = cx.global::<SettingsHandle>().0.clone();
+                settings.update(cx, |s, cx| {
+                    s.set(ids::TRUST_FOLDERS, SettingValue::List(list), cx)
+                        .expect("a list");
+                });
+            });
+        };
+        let state = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                open.map(|id| {
+                    let project = window_project(id, cx).expect("open");
+                    let settings = cx.global::<SettingsHandle>().0.read(cx);
+                    let show = settings.text(ids::PRIVACY_DISCORD_SHOW, id);
+                    let bar = project_bars(id, cx).trust.is_some();
+                    (project.trusted, show, bar)
+                })
+            })
+        };
+        let [show, film] = ["show", "film"].map(|name| (true, name.to_owned(), false));
+        let waits = (false, String::new(), true);
+        assert_eq!(state(cx), [waits.clone(), waits.clone()]);
+
+        set_trusted(&[&tmp], cx);
+        assert_eq!(state(cx), [show.clone(), film]);
+        set_trusted(&[&folders[0]], cx);
+        assert_eq!(state(cx), [show.clone(), waits.clone()]);
+        set_trusted(&[], cx);
+        assert_eq!(state(cx), [waits.clone(), waits.clone()]);
+        run(TRUST, Value::Null, windows[0], cx);
+        assert_eq!(state(cx), [show, waits]);
         fs::remove_dir_all(&tmp).expect("clean up");
     }
 }
