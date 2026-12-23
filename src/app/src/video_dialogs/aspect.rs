@@ -170,24 +170,17 @@ impl AspectRatioWindow {
                 dispatch_global_shortcut(ev, window, cx);
             }
             key => {
-                let forward = if program_direction(cx).is_rtl() {
-                    "left"
-                } else {
-                    "right"
-                };
-                let percent_taller = match key {
-                    "left" | "right" if key == forward => 1,
-                    "left" | "right" => -1,
-                    "up" => 1,
-                    "down" => -1,
-                    "pageup" => 10,
+                let percent_wider = match key {
+                    "left" | "down" => -1,
+                    "right" | "up" => 1,
                     "pagedown" => -10,
+                    "pageup" => 10,
                     "home" => -100,
                     "end" => 100,
                     _ => return,
                 };
                 let percent = (SLIDER_TALLER - SLIDER_WIDER) / 100;
-                self.moved(self.slider + percent * percent_taller, cx);
+                self.moved(self.slider - percent * percent_wider, cx);
             }
         }
         cx.stop_propagation();
