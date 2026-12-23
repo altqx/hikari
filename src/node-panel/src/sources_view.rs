@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -9,8 +8,7 @@ use gpui::{
     SharedString, Subscription, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent};
-use hikari_seams::PlaybackRangeUs;
-use hikari_shell::MediaSessionHandle;
+use hikari_shell::{LineLoop, MediaSessionHandle};
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{UiFont, UiFontStyled as _};
 
@@ -46,7 +44,7 @@ pub struct NodeSourcesView {
     style_filter: String,
     chosen_only: bool,
     anchor_row: Option<usize>,
-    loop_span: Option<(i64, i64)>,
+    line_loop: LineLoop,
     menu: Option<Menu>,
     style_box: Rc<Cell<Bounds<Pixels>>>,
     list_scroll: UniformListScrollHandle,
@@ -59,7 +57,7 @@ impl EventEmitter<PanelEvent> for NodeSourcesView {}
 impl NodeSourcesView {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
         let effects = NodeEffects::global(cx);
-        let subscriptions =
+        let mut subscriptions =
             vec![
                 cx.subscribe(&effects, |this, _, event: &NodeEffectsEvent, cx| {
                     if *event == NodeEffectsEvent::Changed {
@@ -68,6 +66,15 @@ impl NodeSourcesView {
                     }
                 }),
             ];
+        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+            let mut seen = (LineLoop::has_video(cx), LineLoop::is_looping(cx));
+            subscriptions.push(cx.observe(&media, move |_, _, cx| {
+                let now = (LineLoop::has_video(cx), LineLoop::is_looping(cx));
+                if std::mem::replace(&mut seen, now) != now {
+                    cx.notify();
+                }
+            }));
+        }
         Self {
             effects,
             focus: cx.focus_handle(),
@@ -76,7 +83,7 @@ impl NodeSourcesView {
             style_filter: String::new(),
             chosen_only: false,
             anchor_row: None,
-            loop_span: None,
+            line_loop: LineLoop::default(),
             menu: None,
             style_box: Rc::default(),
             list_scroll: UniformListScrollHandle::new(),
@@ -169,21 +176,6 @@ impl NodeSourcesView {
         });
     }
 
-    fn media(cx: &App) -> Option<Entity<hikari_shell::MediaSessionEntity>> {
-        cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
-    }
-
-    fn has_video(cx: &App) -> bool {
-        Self::media(cx).is_some_and(|m| m.read(cx).timeline().video_path().is_some())
-    }
-
-    fn looping(cx: &App) -> bool {
-        Self::media(cx).is_some_and(|m| {
-            let m = m.read(cx);
-            m.is_playing() && m.clock().loop_range_us().is_some()
-        })
-    }
-
     fn source_span(&self, cx: &App) -> Option<(i64, i64)> {
         let e = self.effects.read(cx);
         let doc = e.document(cx)?;
@@ -195,38 +187,14 @@ impl NodeSourcesView {
     }
 
     fn loop_source(&mut self, cx: &mut Context<Self>) {
-        let (Some(media), Some(span)) = (Self::media(cx), self.source_span(cx)) else {
-            return;
-        };
-        self.loop_span = Some(span);
-        media.update(cx, |m, mcx| {
-            m.set_loop_range_us(
-                Some(PlaybackRangeUs::new(span.0 * 1000, span.1 * 1000)),
-                mcx,
-            );
-            m.play_ms(span.0, Instant::now(), mcx);
-        });
-    }
-
-    fn stop_loop(&mut self, cx: &mut Context<Self>) {
-        self.loop_span = None;
-        if let Some(media) = Self::media(cx) {
-            media.update(cx, |m, mcx| {
-                m.pause(Instant::now(), mcx);
-                m.set_loop_range_us(None, mcx);
-            });
+        if let Some(span) = self.source_span(cx) {
+            self.line_loop.start(span, cx);
         }
     }
 
     fn follow_loop(&mut self, cx: &mut Context<Self>) {
-        if self.loop_span.is_none() || !Self::looping(cx) {
-            return;
-        }
-        match self.source_span(cx) {
-            None => self.stop_loop(cx),
-            Some(span) if Some(span) != self.loop_span => self.loop_source(cx),
-            _ => {}
-        }
+        let span = self.source_span(cx);
+        self.line_loop.follow(span, cx);
     }
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -297,8 +265,8 @@ impl NodeSourcesView {
     fn render_header(&self, pal: &Pal, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = self.effects.read(cx).controller();
         let preview_on = c.preview_on_video();
-        let can_loop = Self::has_video(cx) && c.source().is_some();
-        let looping = Self::looping(cx);
+        let can_loop = LineLoop::has_video(cx) && c.source().is_some();
+        let looping = LineLoop::is_looping(cx);
         div()
             .flex()
             .flex_row()
@@ -338,7 +306,7 @@ impl NodeSourcesView {
                         return;
                     }
                     if looping {
-                        this.stop_loop(cx);
+                        this.line_loop.stop(cx);
                     } else {
                         this.loop_source(cx);
                     }

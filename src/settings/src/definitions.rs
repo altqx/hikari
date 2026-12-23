@@ -205,6 +205,7 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("updater.nextCheck", "UPDATER_NEXT_CHECK", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(0), UserOnly(Updates)),
     setting("video.fullScreenOnStart", "VIDEO_FULL_SCREEN_ON_START", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("video.gpuConversion", "VIDEO_GPU_CONVERSION", SettingType::Bool, SettingScope::Profile, SettingDisposition::Unresolved, false, DefaultValue::Bool(true), Anyone),
+    setting("video.hardwareDecoding", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true), Anyone),
     setting("video.index", "VIDEO_INDEX", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true), Anyone),
     setting("video.pauseOnClick", "VIDEO_PAUSE_ON_CLICK", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("video.progressBar", "VIDEO_PROGRESS_BAR", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true), Anyone),
@@ -452,4 +453,5 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("video.hdrWarning", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true), UserOnly(Warnings)),
     setting("autosave.intervalSeconds", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(20), Anyone),
     setting("autosave.savedCopies", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(3), Anyone),
+    setting("mux.mkvToolNixFolder", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text(""), UserOnly(Programs)),
 ];

@@ -1,0 +1,19 @@
+[[item]]
+icon = "playback-speed"
+name = "Faster, and lighter on memory"
+text = "HikariSub is rebuilt from the ground up. It starts sooner, big files open and edit faster, and it uses less memory."
+
+[[item]]
+icon = "source-control"
+name = "Source control"
+text = "See what changed line by line, commit and switch branches, and work with pull requests on GitHub, GitLab and Forgejo."
+
+[[item]]
+icon = "mux"
+name = "Mux to MKV"
+text = "Put the video, subtitles, chapters and the fonts they use into one MKV without leaving HikariSub."
+
+[[item]]
+icon = "convert-to-hss"
+name = "HikariSub source files"
+text = "An .hss file keeps your lines, karaoke, templates and nodes in plain text that is easy to compare, and compiles to ASS."

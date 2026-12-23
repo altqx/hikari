@@ -884,6 +884,12 @@ impl NodeEffectsController {
         self.reload(session);
     }
 
+    /// Shows the current graph with the node types that exist now.
+    pub fn catalogue_changed(&mut self, session: &DocumentSession) {
+        self.cache = Arc::default();
+        self.reload(session);
+    }
+
     fn start_over(&mut self, serial: Option<SessionSerial>) {
         self.drop_pending();
         self.cancel_preview();
