@@ -1,14 +1,18 @@
 use std::time::Duration;
 
 use gpui::{App, Global};
+use hikari_document::{DocumentId, SaveTicket};
 use hikari_shell::show_status_message;
 
-use super::dialog_window::{close, tr, tr_args};
+use super::dialog_window::{close, is_open, tr, tr_args};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::tab_title;
-use crate::background_save::{Awaited, after_saves, give_up, saving};
+use crate::background_save::{
+    Awaited, after_saves, give_up, is_held_back, leave_running_save, saving,
+};
 
 const STILL_SAVING: &str = "stillSaving";
+const SAVE_ELSEWHERE: &str = "saveElsewhere";
 const PATIENCE: Duration = Duration::from_secs(10);
 const STATUS_TIME: Duration = Duration::from_secs(5);
 
@@ -16,6 +20,12 @@ const STATUS_TIME: Duration = Duration::from_secs(5);
 struct WaitedFor(Vec<Awaited>);
 
 impl Global for WaitedFor {}
+
+/// The documents the question about closing anyway names.
+#[derive(Default)]
+struct Offered(Vec<DocumentId>);
+
+impl Global for Offered {}
 
 /// Says that a close waits for saves, and after a while offers to close without them.
 pub(super) fn offer_to_close_anyway(awaited: Awaited, cx: &mut App) {
@@ -35,39 +45,101 @@ pub(super) fn offer_to_close_anyway(awaited: Awaited, cx: &mut App) {
     }
 }
 
+fn still_offered(cx: &mut App) -> Vec<DocumentId> {
+    let offered = cx.default_global::<Offered>().0.clone();
+    saving(&Awaited::Of(offered), cx)
+}
+
 fn offer(cx: &mut App) {
     let waited_for = std::mem::take(&mut cx.default_global::<WaitedFor>().0);
-    let mut documents: Vec<_> = waited_for
-        .iter()
-        .flat_map(|awaited| saving(awaited, cx))
-        .collect();
+    let waited_for = waited_for.iter().flat_map(|awaited| saving(awaited, cx));
+    let mut documents: Vec<_> = waited_for.collect();
+    let is_asking = is_open(STILL_SAVING, cx);
+    if is_asking {
+        documents.extend(still_offered(cx));
+    }
     documents.sort_unstable();
     documents.dedup();
+    if documents.is_empty() || (is_asking && documents == cx.default_global::<Offered>().0) {
+        return;
+    }
+    cx.set_global(Offered(documents.clone()));
+    after_saves(Awaited::Of(documents), close_when_saved, cx);
+    if is_asking {
+        close(STILL_SAVING, cx);
+    }
+    cx.defer(ask_to_close_anyway);
+}
+
+fn close_when_saved(cx: &mut App) {
+    if still_offered(cx).is_empty() {
+        close(STILL_SAVING, cx);
+    }
+}
+
+fn ask_to_close_anyway(cx: &mut App) {
+    let documents = still_offered(cx);
     if documents.is_empty() {
         return;
     }
     let names: Vec<String> = documents.iter().map(|&id| tab_title(id, cx)).collect();
+    let files = [("files", names.join(", "))];
     let message = Message {
         id: STILL_SAVING,
         severity: Severity::Warning,
         title: tr(cx, "documents-save-b54d7141"),
-        text: tr_args(
-            cx,
-            "documents-still-being-saved",
-            &[("files", names.join(", "))],
-        ),
+        text: tr_args(cx, "documents-still-being-saved", &files),
         detail: vec![tr(cx, "documents-close-anyway-keeps-autosave")],
         accept: tr(cx, "documents-close-anyway"),
         reject: Some(tr(cx, "documents-keep-waiting")),
         default: DefaultButton::Reject,
         destructive: false,
     };
-    let saved = Awaited::Of(documents.clone());
-    let answered = move |close_anyway, cx: &mut App| {
+    let answered = |close_anyway, cx: &mut App| {
         if close_anyway {
-            give_up(&documents, cx);
+            give_up(&still_offered(cx), cx);
         }
     };
     ask(message, Box::new(answered), cx);
-    after_saves(saved, |cx| close(STILL_SAVING, cx), cx);
+}
+
+/// Offers to give up the save that keeps the Save as with `ticket` waiting, once it has waited for a while.
+pub(crate) fn offer_to_save_elsewhere(document: DocumentId, ticket: SaveTicket, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(PATIENCE).await;
+            let must_wait = cx.update(|cx| {
+                let asks_about_another = is_open(SAVE_ELSEWHERE, cx);
+                if is_held_back(ticket, cx) && !asks_about_another {
+                    ask_to_save_elsewhere(document, ticket, cx);
+                }
+                is_held_back(ticket, cx) && asks_about_another
+            });
+            if !must_wait {
+                return;
+            }
+        }
+    })
+    .detach();
+}
+
+fn ask_to_save_elsewhere(document: DocumentId, ticket: SaveTicket, cx: &mut App) {
+    let file = [("file", tab_title(document, cx))];
+    let message = Message {
+        id: SAVE_ELSEWHERE,
+        severity: Severity::Warning,
+        title: tr(cx, "documents-save-b54d7141"),
+        text: tr_args(cx, "documents-save-as-waits", &file),
+        detail: vec![tr(cx, "documents-save-as-without-the-last-save")],
+        accept: tr(cx, "documents-save-now"),
+        reject: Some(tr(cx, "documents-keep-waiting")),
+        default: DefaultButton::Reject,
+        destructive: false,
+    };
+    let answered = move |save_now, cx: &mut App| {
+        if save_now && is_held_back(ticket, cx) {
+            leave_running_save(document, cx);
+        }
+    };
+    ask(message, Box::new(answered), cx);
 }

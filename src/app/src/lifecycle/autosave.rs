@@ -6,19 +6,19 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
-    Focusable as _, FontWeight, Global, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
-    SharedString, Styled, Subscription, Window, canvas, div, prelude::*, px,
+    AnyElement, App, AppContext as _, AsyncApp, BorrowAppContext as _, Bounds, Context, Entity,
+    FocusHandle, Focusable as _, FontWeight, Global, IntoElement, ParentElement, Pixels, Render,
+    ScrollHandle, SharedString, Styled, Subscription, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::document_files::select_saved_active_line;
 use hikari_document::{
-    AutosaveRequest, AutosaveResult, DocumentId, RecoveryContent, RecoveryEntry, RecoveryStore,
-    SaveError, SubtitleDocument, start_background_autosave,
+    AutosaveRequest, AutosaveResult, AutosaveStatus, DocumentId, RecoveryContent, RecoveryEntry,
+    RecoveryStore, SaveError, SubtitleDocument, start_background_autosave,
 };
 use hikari_settings::{MemoryStorage, Settings, WindowId, ids};
 use hikari_settings_import::SettingsImportStore;
@@ -50,6 +50,9 @@ const DIALOG: &str = "autosaves";
 const PRUNE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const TICK: Duration = Duration::from_secs(1);
 const STATUS_TIME: Duration = Duration::from_secs(5);
+/// How long a close or an exit waits for autosaves; their folder may be on a drive that doesn't answer.
+const PATIENCE: Duration = Duration::from_secs(5);
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Qt's `m_recovery` / `m_earlierSaves` pair plus the per-document autosave timers.
@@ -61,12 +64,19 @@ struct Autosave {
     session: String,
     lock: Option<(File, PathBuf)>,
     due: HashMap<DocumentId, Instant>,
-    written: HashMap<DocumentId, u64>,
+    written: HashMap<DocumentId, Latest>,
     changing: HashMap<DocumentId, Change>,
     pool: Arc<TaskPool>,
 }
 
 impl Global for Autosave {}
+
+/// The version of a document that was autosaved last, or is being.
+#[derive(Clone, Copy)]
+struct Latest {
+    version: u64,
+    failed: bool,
+}
 
 enum Change {
     Write(Receiver<AutosaveResult>),
@@ -74,12 +84,19 @@ enum Change {
 }
 
 impl Change {
-    fn is_over(&self) -> bool {
-        let state = match self {
-            Self::Write(write) => write.try_recv().err(),
-            Self::Discard(discard) => discard.try_recv().err(),
-        };
-        state != Some(TryRecvError::Empty)
+    /// Whether it failed, or `None` when it isn't over after `patience`.
+    fn has_failed(&self, patience: Duration) -> Option<bool> {
+        match self {
+            Self::Write(write) => match write.recv_timeout(patience) {
+                Ok(result) => Some(matches!(result.status, AutosaveStatus::Failed(_))),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => Some(true),
+            },
+            Self::Discard(discard) => match discard.recv_timeout(patience) {
+                Err(RecvTimeoutError::Timeout) => None,
+                _ => Some(false),
+            },
+        }
     }
 
     fn wait(self) {
@@ -93,9 +110,32 @@ impl Change {
 impl Autosave {
     /// Qt's `finishWrites`.
     fn finish_changes(&mut self) {
-        for (_, change) in self.changing.drain() {
-            change.wait();
+        let deadline = Instant::now() + PATIENCE;
+        let changing: Vec<DocumentId> = self.changing.keys().copied().collect();
+        for id in changing {
+            self.settle(id, deadline.saturating_duration_since(Instant::now()));
         }
+    }
+
+    /// Takes note of how the change under way ended; false when it isn't over after `patience`.
+    fn settle(&mut self, id: DocumentId, patience: Duration) -> bool {
+        let Some(change) = self.changing.get(&id) else {
+            return true;
+        };
+        let Some(failed) = change.has_failed(patience) else {
+            return false;
+        };
+        self.changing.remove(&id);
+        if failed && let Some(latest) = self.written.get_mut(&id) {
+            latest.failed = true;
+        }
+        true
+    }
+
+    /// The version of `id` that is kept, or about to be.
+    fn kept_version(&self, id: DocumentId) -> Option<u64> {
+        let latest = self.written.get(&id).filter(|latest| !latest.failed);
+        latest.map(|latest| latest.version)
     }
 }
 
@@ -249,6 +289,10 @@ fn tick(cx: &mut App) {
     let open: Vec<DocumentId> = ws.read(cx).open_documents().to_vec();
     let mut ready = Vec::new();
     {
+        let state = cx.global_mut::<Autosave>();
+        for &id in &open {
+            state.settle(id, Duration::ZERO);
+        }
         let state = cx.global::<Autosave>();
         let mut due = state.due.clone();
         due.retain(|id, _| open.contains(id));
@@ -257,7 +301,7 @@ fn tick(cx: &mut App) {
             let Some(session) = workspace.session(id, cx) else {
                 continue;
             };
-            let changed = state.written.get(&id) != Some(&session.version());
+            let changed = state.kept_version(id) != Some(session.version());
             if !session.is_dirty() || session.is_read_only() || !changed {
                 due.remove(&id);
                 continue;
@@ -275,14 +319,56 @@ fn tick(cx: &mut App) {
     }
 }
 
-pub(super) fn write_now(id: DocumentId, cx: &mut App) {
+/// Autosaves `id` now and gives the version that was kept, or `None` when it couldn't be in time.
+pub(super) async fn keep(id: DocumentId, cx: &mut AsyncApp) -> Option<u64> {
+    let mut tried = false;
+    let mut waited = Duration::ZERO;
+    while waited < PATIENCE {
+        if let Some(kept) = cx.update(|cx| try_to_keep(id, &mut tried, cx)) {
+            return kept;
+        }
+        cx.background_executor().timer(LOOK_AGAIN).await;
+        waited += LOOK_AGAIN;
+    }
+    None
+}
+
+/// `None` while an autosave is under way.
+fn try_to_keep(id: DocumentId, tried: &mut bool, cx: &mut App) -> Option<Option<u64>> {
     if !cx.has_global::<Autosave>() {
-        return;
+        return Some(None);
     }
-    if let Some(change) = cx.global_mut::<Autosave>().changing.remove(&id) {
-        change.wait();
+    if !cx.global_mut::<Autosave>().settle(id, Duration::ZERO) {
+        return None;
     }
+    let workspace = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx));
+    let version = workspace.and_then(|ws| Some(ws.session(id, cx)?.version()));
+    let state = cx.global::<Autosave>();
+    if version.is_some() && state.kept_version(id) == version {
+        return Some(version);
+    }
+    if *tried && state.written.get(&id).is_none_or(|latest| latest.failed) {
+        return Some(None);
+    }
+    *tried = true;
     write_autosave(id, cx);
+    let started = cx.global::<Autosave>().changing.contains_key(&id);
+    (!started).then_some(None)
+}
+
+/// Says that `id` stays open because its text couldn't be kept.
+pub(super) fn tell_not_kept(id: DocumentId, cx: &mut App) {
+    let file = [("file", super::saving::tab_title(id, cx))];
+    let text = tr_args(cx, "documents-not-closed-because-not-autosaved", &file);
+    let title = tr(cx, "documents-save-b54d7141");
+    let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text);
+    notice.window = crate::document_commands::window_of(id, cx);
+    post_notice(cx, notice);
+}
+
+#[cfg(test)]
+pub(crate) fn wait_for_autosaves(cx: &mut App) {
+    cx.global_mut::<Autosave>().finish_changes();
 }
 
 fn write_autosave(id: DocumentId, cx: &mut App) {
@@ -290,12 +376,11 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
         return;
     };
     let title = super::saving::tab_title(id, cx);
+    if !cx.global_mut::<Autosave>().settle(id, Duration::ZERO) {
+        return;
+    }
     let state = cx.global::<Autosave>();
-    let under_way = state
-        .changing
-        .get(&id)
-        .is_some_and(|change| !change.is_over());
-    if !state.store.enabled() || under_way {
+    if !state.store.enabled() {
         return;
     }
     let workspace = ws.read(cx);
@@ -312,7 +397,7 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
         title,
         original,
         workspace.save_options(),
-        state.written.get(&id).copied(),
+        state.kept_version(id),
     ) else {
         return;
     };
@@ -323,7 +408,8 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     let state = cx.global_mut::<Autosave>();
     let write = start_background_autosave(&pool, store, request, None);
     state.changing.insert(id, Change::Write(write));
-    state.written.insert(id, version);
+    let failed = false;
+    state.written.insert(id, Latest { version, failed });
     show_status_message(tr(cx, "session-autosave"), STATUS_TIME, cx);
 }
 
@@ -400,7 +486,10 @@ pub(crate) fn document_saved(
     }
 }
 
-fn discard(id: DocumentId, cx: &mut App) {
+pub(super) fn discard(id: DocumentId, cx: &mut App) {
+    if !cx.has_global::<Autosave>() {
+        return;
+    }
     let state = cx.global_mut::<Autosave>();
     state.due.remove(&id);
     if state.written.remove(&id).is_none() {

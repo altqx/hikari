@@ -198,6 +198,14 @@ documents-close-anyway-keeps-autosave = If you close anyway, HikariSub keeps the
 documents-close-anyway = Close anyway
 documents-keep-waiting = Keep waiting
 
+documents-not-closed-because-not-autosaved = { $file } stays open: its text couldn’t be kept as an autosave. Save it to another drive with Save as.
+
+documents-save-as-waits = { $file } can’t be saved to the new place yet, because its last save is still running. The drive may not be answering.
+
+documents-save-as-without-the-last-save = If you save now, HikariSub gives up the last save. The new file gets all of your text.
+
+documents-save-now = Save now
+
 documents-close-without-saving = Close without saving
 
 documents-load-session = Load session

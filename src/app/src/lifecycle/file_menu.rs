@@ -100,6 +100,11 @@ fn is_reviewing(cx: &App) -> bool {
         || super::dialog_window::is_open(REVIEW, cx)
 }
 
+/// Whether a close waits for saves the user chose, or for an answer.
+pub(crate) fn is_close_under_way(cx: &App) -> bool {
+    is_reviewing(cx)
+}
+
 /// Runs `step` now, or once the open question about unsaved files is answered.
 pub(crate) fn after_review(step: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     if is_reviewing(cx) {
@@ -488,15 +493,14 @@ fn listed_documents(cx: &App) -> Vec<DocumentId> {
         .map_or_else(Vec::new, |pending| (pending.listed)(cx))
 }
 
-fn close_without_saving(
-    kind: CloseKind,
-    dropped: impl IntoIterator<Item = DocumentId>,
-    cx: &mut App,
-) {
-    for id in dropped {
-        discard_unapplied_work(id, cx);
-    }
-    finish_close(kind, cx);
+/// Closes without `documents`, unless another one that closes too has got unsaved work meanwhile.
+fn close_without_saving(kind: CloseKind, documents: Vec<Unsaved>, cx: &mut App) {
+    let dropped = |doc| Choice {
+        save: false,
+        ..Choice::save(doc)
+    };
+    let choices: Vec<Choice> = documents.into_iter().map(dropped).collect();
+    close_saved(kind, &choices, cx);
 }
 
 fn finish_close(kind: CloseKind, cx: &mut App) {
@@ -621,8 +625,10 @@ fn close_saved(kind: CloseKind, choices: &[Choice], cx: &mut App) {
     let not_to_save = &mut cx.default_global::<NotToSave>().0;
     not_to_save.extend(choices.iter().filter(|c| !c.save).map(|c| c.doc.id));
     if edited.is_empty() {
-        let dropped = std::mem::take(not_to_save);
-        close_without_saving(kind, dropped, cx);
+        for id in std::mem::take(not_to_save) {
+            discard_unapplied_work(id, cx);
+        }
+        finish_close(kind, cx);
     } else {
         super::dialog_window::accept(REVIEW, cx);
         cx.defer(move |cx| review(kind, edited, cx));
@@ -641,7 +647,15 @@ fn close_once_saved(kind: CloseKind, choices: Vec<Choice>, close: u64, cx: &mut 
     let awaited = awaited_by(kind, cx);
     if are_over(&awaited, cx) {
         cx.remove_global::<SavingToClose>();
-        close_saved(kind, &choices, cx);
+        if kind_now(kind, cx) == kind {
+            close_saved(kind, &choices, cx);
+        } else {
+            super::dialog_window::accept(REVIEW, cx);
+            cx.defer(move |cx| {
+                request_close(kind_now(kind, cx), cx);
+                run_waiting(cx);
+            });
+        }
     } else {
         after_saves(
             awaited,
@@ -764,7 +778,7 @@ impl Render for CloseQuestion {
 impl DialogContent for CloseQuestion {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let kind = self.kind;
-        let id = self.doc.id;
+        let doc = self.doc.clone();
         let save_label = if self.doc.untitled {
             tr(cx, "documents-save-as-094d6161")
         } else {
@@ -790,7 +804,7 @@ impl DialogContent for CloseQuestion {
                     cx,
                     move |_, _, cx| {
                         super::dialog_window::accept(QUESTION, cx);
-                        close_without_saving(kind, [id], cx);
+                        close_without_saving(kind, vec![doc.clone()], cx);
                     },
                 )
                 .into_any_element(),
@@ -1052,11 +1066,11 @@ impl DialogContent for CloseReview {
             .unwrap_or_default();
         let w = words(self.kind, n, &first, cx);
         let kind = self.kind;
-        let ids: Vec<DocumentId> = self.choices.iter().map(|c| c.doc.id).collect();
+        let documents: Vec<Unsaved> = self.choices.iter().map(|c| c.doc.clone()).collect();
         vec![
             danger_button("close-without-saving", w.discard, cx, move |_, _, cx| {
                 super::dialog_window::accept(REVIEW, cx);
-                close_without_saving(kind, ids.iter().copied(), cx);
+                close_without_saving(kind, documents.clone(), cx);
             })
             .into_any_element(),
         ]
@@ -1199,6 +1213,14 @@ fn is_document_open(id: DocumentId, cx: &App) -> bool {
     workspace.is_some_and(|ws| ws.session(id, cx).is_some())
 }
 
+/// Closing the last window quits, also when others closed while this close waited.
+fn kind_now(kind: CloseKind, cx: &App) -> CloseKind {
+    match kind {
+        CloseKind::Window(shell) if crate::windows::shells(cx) == [shell] => CloseKind::Quit,
+        kind => kind,
+    }
+}
+
 fn request_close(kind: CloseKind, cx: &mut App) -> Value {
     if kind == CloseKind::Quit && ask_about_ai_files(cx) {
         return json!({ "asks_ai_files": true });
@@ -1261,7 +1283,7 @@ fn waits_for_saves(kind: CloseKind, cx: &mut App) -> bool {
     let close = move |cx: &mut App| {
         let waiting = &mut cx.default_global::<WaitingCloses>().0;
         waiting.retain(|&other| other != kind);
-        request_close(kind, cx);
+        request_close(kind_now(kind, cx), cx);
     };
     once_saved(move |cx| awaited_by(kind, cx), close, cx);
     true

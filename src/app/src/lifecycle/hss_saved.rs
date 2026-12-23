@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{App, Global, SharedString};
 use hikari_ass::load_ass;
-use hikari_document::{DocumentId, RecoveryStore, SaveTarget, SubtitleDocument, atomic_write};
+use hikari_document::{DocumentId, RecoveryStore, SaveTarget, SubtitleDocument};
 use hikari_export::ExportOptions;
 use hikari_hss::{NoopGeneratorProvider, SOURCE_STAMP_KEY};
 use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, Target, compile_document};
@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
-use crate::background_save::digest;
+use crate::background_save::{Stop, digest, replace};
 use crate::document_commands::{save_target_of, window_of};
 
 pub(crate) fn after_save(
@@ -93,7 +93,7 @@ impl AssCopy {
         ass_beside(&self.file)
     }
 
-    pub(crate) fn write(&self, document: &SubtitleDocument) -> Result<(), NoAss> {
+    pub(crate) fn write(&self, document: &SubtitleDocument, stop: &Stop) -> Result<(), NoAss> {
         let ass = self.path();
         let before = match fs::read(&ass) {
             Ok(bytes) => Some(bytes),
@@ -109,11 +109,12 @@ impl AssCopy {
         }
         let target = save_target_of(&ass).map_err(|_| NoAss::NotWritten)?;
         if before.as_ref() != Some(&compiled.bytes) {
-            if let Some(before) = before.filter(|before| !self.written.is(&target, before)) {
+            let kept = before.clone();
+            if let Some(before) = kept.filter(|before| !self.written.is(&target, before)) {
                 let store = self.replaced.as_ref().ok_or(NoAss::NotWritten)?;
                 keep_replaced_file(store, &ass, before).map_err(|_| NoAss::NotWritten)?;
             }
-            atomic_write(&target, &compiled.bytes, None).map_err(|_| NoAss::NotWritten)?;
+            replace(&target, before, &compiled.bytes, stop).map_err(|_| NoAss::NotWritten)?;
         }
         self.written.set(&target, &compiled.bytes);
         Ok(())

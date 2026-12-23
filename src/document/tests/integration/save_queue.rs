@@ -61,14 +61,15 @@ impl Gate {
     /// Lets the running write end and settles it.
     fn finish_one(&self, queue: &mut Queue) -> Vec<&'static str> {
         self.open.send(()).unwrap();
-        let ended = queue.wait_for_next(|_| false).unwrap();
+        let ended = queue.wait_for_next().unwrap();
         assert_eq!(ended.result, Some(true));
         queue.settle(ended.ticket)
     }
 }
 
 fn queue() -> Queue {
-    SaveQueue::new(Arc::new(TaskPool::new(4)), None)
+    let pool = TaskPool::new(4);
+    SaveQueue::new(Arc::new(move |save| pool.submit(save)), None)
 }
 
 #[test]
@@ -146,11 +147,11 @@ fn a_file_counts_as_being_written_until_its_save_is_settled() {
     assert!(!queue.is_writing(&SaveTarget::of(&dir.path().join("other.ass"))));
 
     gate.open.send(()).unwrap();
-    let ended = queue.wait_for_next(|_| false).unwrap();
+    let ended = queue.wait_for_next().unwrap();
     assert!(path.exists() && queue.is_writing(&SaveTarget::of(&path)));
     queue.settle(ended.ticket);
     assert!(!queue.is_writing(&SaveTarget::of(&path)) && !queue.is_saving(A));
-    assert_eq!(queue.wait_for_next(|_| false), None);
+    assert_eq!(queue.wait_for_next(), None);
 }
 
 #[cfg(unix)]
@@ -190,7 +191,7 @@ fn work_that_fails_or_panics_ends_its_save_and_lets_the_next_one_run() {
         "fails",
     );
     for (result, waiter) in [(None, "panics"), (Some(false), "fails")] {
-        let ended = queue.wait_for_next(|_| false).unwrap();
+        let ended = queue.wait_for_next().unwrap();
         assert_eq!(ended.result, result);
         assert_eq!(queue.settle(ended.ticket), [waiter]);
     }
@@ -222,4 +223,46 @@ fn a_save_that_writes_two_files_keeps_its_order_with_saves_of_either() {
     assert_eq!(gate.finish_one(&mut queue), ["hss"]);
     assert_eq!(gate.finish_one(&mut queue), ["by hand"]);
     assert_eq!(fs::read(&ass).unwrap(), b"by hand");
+}
+
+#[test]
+fn a_save_left_behind_holds_back_only_saves_to_its_own_file() {
+    let dir = TempDir::new("save-queue");
+    let [dead, local, third] = ["dead", "local", "third"].map(|name| dir.path().join(name));
+    let (gate, mut queue) = (Gate::new(), queue());
+    gate.ask(&mut queue, A, &dead, "hangs");
+    assert_eq!(gate.started.recv().unwrap(), "hangs");
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let ask = |queue: &mut Queue, path: &Path, text: &'static str| {
+        let started = Arc::clone(&started);
+        queue.ask(SaveJob {
+            document: A,
+            destination: path.to_path_buf(),
+            targets: vec![SaveTarget::of(path)],
+            save_as: true,
+            work: Box::new(move || {
+                started.lock().unwrap().push(text);
+                true
+            }),
+            waiter: text,
+        })
+    };
+    let first = ask(&mut queue, &local, "local");
+    let second = ask(&mut queue, &third, "third");
+    assert!(queue.is_held_back_by_its_document(first));
+    assert!(!queue.is_held_back_by_its_document(second));
+
+    assert_eq!(queue.leave_behind(A, false).waiters, ["hangs"]);
+    for waiter in ["local", "third"] {
+        let ended = queue.wait_for_next().unwrap();
+        assert_eq!(queue.settle(ended.ticket), [waiter]);
+    }
+    assert_eq!(*started.lock().unwrap(), ["local", "third"]);
+
+    ask(&mut queue, &dead, "after the dead one");
+    assert_eq!(queue.wait_for_next(), None);
+    assert!(queue.saving().eq([A]));
+    assert_eq!(queue.leave_behind(A, true).waiters, ["after the dead one"]);
+    assert_eq!(queue.saving().next(), None);
+    gate.open.send(()).unwrap();
 }
