@@ -4082,6 +4082,11 @@ impl EditorPanel {
         } else {
             self.state.close_document();
         }
+        if self.last_active_line != active_now {
+            for input in [&self.original_input, &self.translation_input] {
+                input.update(cx, |input, _| input.forget_double_click());
+            }
+        }
         self.last_active_line = active_now;
         self.refresh_spell_marks(EditorTextRole::Original, cx);
         if self.state.translation_mode() {

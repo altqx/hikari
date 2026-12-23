@@ -12,11 +12,12 @@ use hikari_document::{LineId, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{CommandAvailability, CommandRegistry, SearchHitsGlobal, WorkspaceHandle};
+use hikari_subtitle::StyleValues;
 use hikari_tools::find_replace::{
     FindAnswer, FindLines, FindReplaceSettings, FindScope, find_replace_options,
 };
 use hikari_tools::select_lines::SelectAction;
-use hikari_tools::style_manager::{Tier, document_styles};
+use hikari_tools::style_manager::{StyleMove, Tier, document_styles, move_document_styles};
 use hikari_tools_ui::{
     Aspect, CopyTarget, EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView,
     OpenFoundFile, OpenedFound, ProblemsPanelView, RESAMPLE_COMMAND_ID, ResampleDialogView,
@@ -1065,6 +1066,87 @@ fn several_styles_change_together_and_keep_what_was_not_changed(cx: &mut TestApp
             assert_eq!(view.editor().draft.name, b"Sign", "the style that is left");
         });
     });
+}
+
+#[gpui::test]
+fn the_open_manager_follows_changes_made_elsewhere(cx: &mut TestAppContext) {
+    let dir = temp_dir("style-following");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let session = cx.update(|cx| {
+        let script = two_style_script("48");
+        open_ass_in_workspace(&env.workspace, &dir, "followed.ass", &script, cx);
+        CommandRegistry::dispatch_global(STYLE_MANAGER_COMMAND_ID, &Value::Null, None, cx)
+            .expect("open the Style manager");
+        env.workspace
+            .read(cx)
+            .active_session_entity()
+            .expect("open")
+    });
+    cx.run_until_parked();
+    let manager = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<StyleManagerView>())
+        .expect("the manager's window");
+    let sizes = |cx: &gpui::App| {
+        let styles = document_styles(session.read(cx).session()).expect("ASS styles");
+        let bytes = |b: &[u8]| String::from_utf8(b.to_vec()).expect("text");
+        (styles.iter())
+            .map(|s| (bytes(&s.name), bytes(&s.fontsize), bytes(&s.shadow)))
+            .collect::<Vec<_>>()
+    };
+    let row = |name: &str, size: &str, shadow: &str| (name.into(), size.into(), shadow.into());
+    let shadow = cx.update(|cx| sizes(cx)[0].2.clone());
+    let edit = |cx: &mut TestAppContext, change: fn(&mut StyleValues), apply: bool| {
+        manager
+            .update(cx, |view, window, cx| {
+                change(&mut view.editor_mut().draft);
+                if apply {
+                    view.leave_for(StyleStep::DeleteUnused, window, cx);
+                    view.answer_unsaved(Some("apply"), window, cx);
+                }
+            })
+            .expect("the manager is open");
+        cx.run_until_parked();
+    };
+    let undo = |cx: &mut TestAppContext| {
+        cx.update(|cx| session.update(cx, |session, cx| session.undo(cx)));
+        cx.run_until_parked();
+    };
+
+    edit(cx, |main| main.fontsize = b"60".to_vec(), true);
+    undo(cx);
+    undo(cx);
+    edit(cx, |main| main.shadow = b"7".to_vec(), false);
+    let duplicate_sign = StyleStep::Duplicate {
+        store: false,
+        row: Some(1),
+    };
+    manager
+        .update(cx, |view, window, cx| {
+            view.leave_for(duplicate_sign, window, cx);
+        })
+        .expect("the manager is open");
+    cx.update(|cx| {
+        assert_eq!(sizes(cx)[0], row("Main", "48", &shadow), "undone");
+        session.update(cx, |session, cx| {
+            session
+                .update_session(cx, |session| {
+                    move_document_styles(session, vec![0], StyleMove::ToEnd)
+                })
+                .expect("moved elsewhere");
+        });
+    });
+    cx.run_until_parked();
+    manager
+        .update(cx, |view, window, cx| {
+            view.answer_unsaved(Some("apply"), window, cx);
+            assert_eq!(view.editor().row, Some(1), "Main, where it is now");
+            assert_eq!(view.editor().draft.shadow, b"7", "still to be applied");
+        })
+        .expect("the manager is open");
+    edit(cx, |_| {}, true);
+    cx.update(|cx| assert_eq!(sizes(cx), [row("Main", "48", "7")]));
 }
 
 #[gpui::test]

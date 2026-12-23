@@ -31,7 +31,7 @@ use crate::qt_page::{
 use crate::questions::Question;
 use crate::renderers::subtitle_renderers;
 
-const INDENT: f32 = 24.0;
+pub(crate) const INDENT: f32 = 24.0;
 const LINK_INDENT: f32 = 22.0;
 const FPS_WIDTH: f32 = 120.0;
 const CAN_SEND_REPORTS: bool = match option_env!("HIKARI_POSTHOG_KEY") {
@@ -94,7 +94,7 @@ impl SettingsPanelView {
     }
 
     /// The section's rows, with `extra` drawn before the row of setting `before`, or last.
-    fn rows_with(
+    pub(crate) fn rows_with(
         &mut self,
         rows: &[VisibleSettingRow],
         before: Option<&str>,

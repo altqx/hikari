@@ -1,24 +1,25 @@
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity,
-    EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
-    accesskit, canvas, div, prelude::*, px, size,
+    EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, ListAlignment, ListState,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Task,
+    WeakEntity, Window, accesskit, div, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{Defaults, MemoryStorage, Settings, WindowId as SettingsWindowId, ids};
-use hikari_shell::controls::{Button, CONTROL_HEIGHT, TextField, ToolButton, theme_icon};
+use hikari_shell::controls::{
+    Button, CONTROL_HEIGHT, LazyRows, ScrollBar, TextField, ToolButton, draw_while_focused,
+    follow_rows, reveal_row, scroll_area, theme_icon, when_in_view,
+};
 use hikari_shell::{
     CommandDescriptor, CommandError, CommandRegistry, ContextMenuSpec, DialogButton,
     DialogButtonRole, DialogSpec, EmptyStateView, HotkeyWindow, I18nEntity, I18nHandle,
@@ -109,7 +110,6 @@ pub enum ExplorerKey {
     Up,
     Down,
     Enter,
-    Escape,
     F2,
     Delete,
 }
@@ -1009,7 +1009,6 @@ impl ExplorerPanelController {
                 self.request_trash(current);
                 ExplorerOpenOutcome::None
             }
-            ExplorerKey::Escape => ExplorerOpenOutcome::None,
         }
     }
 
@@ -1133,9 +1132,9 @@ pub struct ExplorerPanelView {
     controller: ExplorerPanelController,
     window: SettingsWindowId,
     focus_handle: FocusHandle,
-    current_row_bounds: Rc<Cell<Bounds<Pixels>>>,
     name_field: Option<NameField>,
-    scroll: ScrollHandle,
+    rows: ListState,
+    drawn_rows: Vec<ExplorerRow>,
     shown_row: Option<usize>,
     watch: Option<FolderWatch>,
     _rescan: Option<Task<()>>,
@@ -1198,9 +1197,9 @@ impl ExplorerPanelView {
             controller,
             window,
             focus_handle: cx.focus_handle(),
-            current_row_bounds: Rc::default(),
             name_field: None,
-            scroll: ScrollHandle::new(),
+            rows: ListState::new(0, ListAlignment::Top, px(200.0)),
+            drawn_rows: Vec::new(),
             shown_row: None,
             watch: None,
             _rescan: None,
@@ -1260,12 +1259,22 @@ impl ExplorerPanelView {
         cx.notify();
     }
 
+    fn follow_rows(&mut self) {
+        follow_rows(
+            &self.rows,
+            &mut self.drawn_rows,
+            self.controller.model().rows(),
+            px(ROW_MIN_HEIGHT),
+        );
+    }
+
     fn show_current_row(&mut self) {
+        self.follow_rows();
         let current = self.controller.model().current_row();
         if current != self.shown_row
             && let Some(row) = current
         {
-            self.scroll.scroll_to_item(row);
+            reveal_row(&self.rows, row);
         }
         self.shown_row = current;
     }
@@ -1436,6 +1445,14 @@ impl ExplorerPanelView {
             input.focus(window, cx);
             input
         });
+        if let ExplorerInlineEditKind::Rename { target } = &edit.kind {
+            let row = self.drawn_rows.iter().position(|row| row.path == *target);
+            if let Some(row) = row {
+                let focus = input.read(cx).focus_handle(cx);
+                draw_while_focused(&self.rows, row, focus, px(ROW_MIN_HEIGHT));
+                reveal_row(&self.rows, row);
+            }
+        }
         let sub = cx.subscribe_in(&input, window, Self::on_name_event);
         self.name_field = Some(NameField { input, _sub: sub });
         cx.notify();
@@ -1530,7 +1547,6 @@ impl ExplorerPanelView {
             "right" => Some(ExplorerKey::Right),
             "up" => Some(ExplorerKey::Up),
             "down" => Some(ExplorerKey::Down),
-            "escape" => Some(ExplorerKey::Escape),
             "f2" => Some(ExplorerKey::F2),
             "delete" => Some(ExplorerKey::Delete),
             _ => None,
@@ -1597,11 +1613,13 @@ impl ExplorerPanelView {
     fn render_row(
         &self,
         idx: usize,
-        row: &ExplorerRow,
         dir: LayoutDirection,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let Some(row) = self.drawn_rows.get(idx) else {
+            return div().into_any_element();
+        };
         let roles = active_theme(cx).roles;
         let current = self.controller.model().current_row() == Some(idx);
         let raised = colour_to_rgba(roles.raised());
@@ -1677,9 +1695,11 @@ impl ExplorerPanelView {
         let indent = px(4.0 + row.depth as f32 * ROW_INDENT);
         div()
             .id(("explorer-row", idx))
+            .w_full()
             .role(accesskit::Role::TreeItem)
             .aria_label(label)
             .aria_level(row.depth + 1)
+            .aria_position_in_set(idx)
             .aria_selected(current)
             .when(current, |d| d.aria_active_descendant())
             .when(row.expandable, |d| {
@@ -1698,14 +1718,6 @@ impl ExplorerPanelView {
             .when(!dir.is_rtl(), |d| d.pl(indent).pr(px(4.0)))
             .when(current, |d| d.bg(colour_to_rgba(roles.select())))
             .when(!current, |d| d.hover(move |s| s.bg(raised)))
-            .when(current, |d| {
-                let bounds = self.current_row_bounds.clone();
-                d.relative().child(
-                    canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
-                        .absolute()
-                        .size_full(),
-                )
-            })
             .child(chevron)
             .child(theme_icon(kind_icon(row.kind), 16.0, true, window, cx))
             .child(body)
@@ -1733,10 +1745,17 @@ impl ExplorerPanelView {
     }
 
     fn open_current_row_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(row) = self.controller.model().current_row() {
-            let bounds = self.current_row_bounds.get();
-            self.open_row_menu(row, bounds.origin, Some(bounds), window, cx);
-        }
+        let Some(row) = self.controller.model().current_row() else {
+            return;
+        };
+        let explorer = cx.entity().downgrade();
+        when_in_view(&self.rows, row, window, cx, move |place, window, cx| {
+            let _ = explorer.update(cx, |view, cx| {
+                if view.controller.model().current_row() == Some(row) {
+                    view.open_row_menu(row, place.origin, Some(place), window, cx);
+                }
+            });
+        });
     }
 
     fn open_row_menu(
@@ -1976,8 +1995,8 @@ impl Render for ExplorerPanelView {
             );
         }
 
-        let rows: Vec<ExplorerRow> = self.controller.model().rows().to_vec();
-        if rows.is_empty() {
+        self.follow_rows();
+        if self.drawn_rows.is_empty() {
             let has_project = self.has_project();
             let message = if has_project {
                 self.tr("explorer-no-files-to-show-here")
@@ -2009,24 +2028,23 @@ impl Render for ExplorerPanelView {
             }
             root = root.child(div().id("explorerEmpty").flex_1().min_h_0().child(empty));
         } else {
-            let elements: Vec<AnyElement> = rows
-                .iter()
-                .enumerate()
-                .map(|(idx, row)| self.render_row(idx, row, dir, window, cx))
-                .collect();
-            root = root.child(
+            root = root.child(scroll_area(
+                div().flex_1().min_h_0(),
                 div()
                     .id("explorer-list")
                     .role(accesskit::Role::Tree)
                     .aria_label(self.tr("explorer-explorer"))
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .children(elements),
-            );
+                    .aria_size_of_set(self.drawn_rows.len())
+                    .size_full()
+                    .child(LazyRows::new(
+                        &self.rows,
+                        px(ROW_MIN_HEIGHT),
+                        cx.processor(move |this, idx: usize, window, cx| {
+                            this.render_row(idx, dir, window, cx)
+                        }),
+                    )),
+                ScrollBar::vertical("explorerScrollBar", &self.rows),
+            ));
         }
 
         root

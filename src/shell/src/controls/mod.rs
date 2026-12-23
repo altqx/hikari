@@ -8,10 +8,12 @@ mod field;
 mod focus;
 mod gallery;
 mod input_box;
+mod lazy_rows;
 mod popover;
 mod quick_frame;
 mod quick_pick;
 mod range;
+mod selectable_text;
 mod style;
 mod surface;
 mod switch;
@@ -45,6 +47,9 @@ pub use focus::{
 pub(crate) use focus::{is_space_click, note_push_button, space_activates, space_held};
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
+pub use lazy_rows::{
+    LazyRows, draw_while_focused, expect_row_height, follow_rows, reveal_row, when_in_view,
+};
 pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
 pub use quick_frame::QuickPlace;
@@ -54,6 +59,7 @@ pub use range::{
     BusyIcon, EdgeScrollBar, ProgressBar, ScrollBar, ScrollBarStyle, Scrolled, Slider,
     ValueHandler, accessible_slider, scroll_area, scroll_thumb, slider_value_at,
 };
+pub use selectable_text::{SelectableText, TextSelection, text_index_at};
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
     RADIUS, body_text, button_height, darker, focus_outline, label_height, over, paint_check_mark,

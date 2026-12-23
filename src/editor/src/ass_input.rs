@@ -7,8 +7,8 @@ use gpui::{
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, Hsla, KeyBinding, Keystroke, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style, TextAlign,
-    TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point,
-    prelude::*, px, relative, size,
+    TextRun, UTF16Selection, UnderlineStyle, VisualRun, Window, WrappedLine, actions, div, fill,
+    point, prelude::*, px, relative, size,
 };
 use hikari_a11y::{ControlA11yExt as _, TextRunsA11y};
 use hikari_editor_core::{SyntaxRole, SyntaxRun};
@@ -334,6 +334,34 @@ fn right_aligned_row_offsets(line: &WrappedLine, align_width: Pixels) -> SmallVe
         .collect()
 }
 
+fn x_spans(
+    runs: &[VisualRun],
+    range: &Range<usize>,
+    x_for_index: impl Fn(usize) -> Pixels,
+) -> SmallVec<[Range<Pixels>; 2]> {
+    let mut spans: SmallVec<[Range<Pixels>; 2]> = SmallVec::new();
+    for run in runs {
+        let start = range.start.max(run.range.start);
+        let end = range.end.min(run.range.end);
+        if start >= end {
+            continue;
+        }
+        let run_end = if run.is_rtl { run.x.start } else { run.x.end };
+        let from = x_for_index(start);
+        let to = if end == run.range.end {
+            run_end
+        } else {
+            x_for_index(end)
+        };
+        let span = from.min(to)..from.max(to);
+        match spans.last_mut() {
+            Some(last) if (span.start - last.end).abs() < px(0.01) => last.end = span.end,
+            _ => spans.push(span),
+        }
+    }
+    spans
+}
+
 fn without_line_breaks<'a>(text: &'a str, line_break: &str) -> Cow<'a, str> {
     let is_break = |c: char| matches!(c, '\r' | '\n' | '\u{2028}' | '\u{2029}');
     if !text.contains(is_break) {
@@ -352,6 +380,28 @@ fn without_line_breaks<'a>(text: &'a str, line_break: &str) -> Cow<'a, str> {
         }
     }
     Cow::Owned(out)
+}
+
+/// The part of `text` on a row laid out in `paragraph`, up to where End puts the caret: before the
+/// last character of a wrapped row. `text` may have changed since it was laid out.
+fn row_in_text(
+    text: &str,
+    paragraph: Range<usize>,
+    rows: &[Range<usize>],
+    row: usize,
+) -> Range<usize> {
+    let row = row.min(rows.len().saturating_sub(1));
+    let start = rows
+        .get(row)
+        .map_or(paragraph.start, |row| paragraph.start + row.start);
+    let start = text.floor_char_boundary(start);
+    let end = match rows.get(row + 1) {
+        Some(next) => {
+            previous_grapheme(text, text.floor_char_boundary(paragraph.start + next.start))
+        }
+        None => text.floor_char_boundary(paragraph.end),
+    };
+    start..end.max(start)
 }
 
 fn has_shortcut(key: &'static str, window: &Window, cx: &App) -> bool {
@@ -586,6 +636,7 @@ impl AssTextInput {
     /// Shows `name` for the typed start of it, with the rest selected so that typing on replaces it.
     pub(crate) fn show_completion(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
         let typed = self.content.len();
+        self.double_clicked = None;
         self.content = SharedString::from(name.to_owned());
         self.selected_range = typed..name.len();
         self.selection_reversed = true;
@@ -642,6 +693,10 @@ impl AssTextInput {
         }
         self.selecting_mouse = true;
         self.move_to(offset, shift, window, cx);
+    }
+
+    pub(crate) fn forget_double_click(&mut self) {
+        self.double_clicked = None;
     }
 
     fn select_with_mouse(
@@ -785,6 +840,7 @@ impl AssTextInput {
             self.selected_range = caret..caret;
             self.selection_reversed = false;
             self.marked_range = None;
+            self.double_clicked = None;
             self.grammar_marks.clear();
         }
         if runs_changed {
@@ -833,6 +889,7 @@ impl AssTextInput {
         } else {
             (end_utf16, start_utf16, true)
         };
+        self.double_clicked = None;
         self.selected_range = self.offset_from_utf16(lo)..self.offset_from_utf16(hi);
         self.selection_reversed = reversed;
         if let Some(window) = window {
@@ -849,6 +906,7 @@ impl AssTextInput {
     ) {
         let start = self.clamp_char_boundary(range.start.min(self.content.len()));
         let end = self.clamp_char_boundary(range.end.min(self.content.len()));
+        self.double_clicked = None;
         self.selected_range = start.min(end)..start.max(end);
         self.selection_reversed = false;
         if let Some(window) = window {
@@ -989,7 +1047,8 @@ impl AssTextInput {
                     Ok(i) | Err(i) => i,
                 };
                 let row = (y / self.last_line_height).floor().max(0.0) as usize;
-                return (para.byte_start + idx).min(self.row_span(para, row).end);
+                let offset = (para.byte_start + idx).min(self.row_span(para, row).end);
+                return self.content.floor_char_boundary(offset);
             }
         }
         self.content.len()
@@ -1299,15 +1358,13 @@ impl AssTextInput {
         self.row_span(para, row.unwrap_or(0))
     }
 
-    /// The text of a row, up to where End puts the caret: before the last character of a wrapped row.
     fn row_span(&self, para: &ShapedParagraph, row: usize) -> Range<usize> {
-        let rows = para.rows();
-        let row = row.min(rows.len() - 1);
-        let start = para.byte_start + rows[row].start;
-        let end = rows.get(row + 1).map_or(para.byte_end, |next| {
-            previous_grapheme(&self.content, para.byte_start + next.start)
-        });
-        start..end.max(start)
+        row_in_text(
+            &self.content,
+            para.byte_start..para.byte_end,
+            &para.rows(),
+            row,
+        )
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
@@ -1500,6 +1557,7 @@ impl AssTextInput {
             return;
         };
         self.content = text;
+        self.double_clicked = None;
         self.selected_range = caret..caret;
         self.selection_reversed = false;
         self.marked_range = None;
@@ -1574,8 +1632,9 @@ impl EntityInputHandler for AssTextInput {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.marked_range.take().is_some() {
+        if let Some(marked) = self.marked_range.take() {
             self.last_composition_end = Some(Instant::now());
+            self.history.end_composition(&self.content[marked]);
         }
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -1675,6 +1734,11 @@ impl EntityInputHandler for AssTextInput {
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
 
+        self.double_clicked = None;
+        if self.kind.single_row() && !new_text.is_empty() {
+            let before = (self.content.clone(), self.selected_range.end);
+            self.history.compose(before, range.clone());
+        }
         let mut next = String::with_capacity(self.content.len() + new_text.len());
         next.push_str(&self.content[..range.start]);
         next.push_str(new_text);
@@ -1682,6 +1746,7 @@ impl EntityInputHandler for AssTextInput {
         let had_marked = self.marked_range.is_some();
         self.content = SharedString::from(next);
         self.marked_range = if new_text.is_empty() {
+            self.history.end_composition("");
             if had_marked {
                 self.last_composition_end = Some(Instant::now());
             }
@@ -2075,15 +2140,34 @@ impl Element for AssTextElement {
                     if range.start >= row.end || range.end <= row.start {
                         continue;
                     }
+                    let last_row = row.end == para.byte_end;
+                    let top = para.y_offset + line_height * index as f32;
+                    if let Some(bidi_row) = para.line.bidi_rows().and_then(|rows| rows.get(index)) {
+                        let text_end = if last_row {
+                            row.end
+                        } else {
+                            row.start + display[row.clone()].trim_end().len()
+                        };
+                        let in_paragraph = range.start.max(row.start) - para.byte_start
+                            ..range.end.min(text_end) - para.byte_start;
+                        let left = para.row_offsets.get(index).copied().unwrap_or_default();
+                        let spans = x_spans(&bidi_row.visual_runs, &in_paragraph, |index| {
+                            bidi_row.x_for_index(index)
+                        });
+                        out.extend(spans.into_iter().map(|span| {
+                            let at = bounds.origin + point(left + span.start, top);
+                            (at, span.end - span.start)
+                        }));
+                        continue;
+                    }
                     let left = if range.start > row.start {
                         pos_for(range.start).x
                     } else {
                         px(0.0)
                     };
-                    let last_row = row.end == para.byte_end;
                     let right = if range.end < row.end || last_row {
                         pos_for(range.end.min(row.end)).x
-                    } else if to_edge || para.line.bidi_rows().is_some() {
+                    } else if to_edge {
                         bounds.size.width
                     } else {
                         match display[row.clone()].trim_end().len() {
@@ -2091,7 +2175,6 @@ impl Element for AssTextElement {
                             text => pos_for(row.start + text).x,
                         }
                     };
-                    let top = para.y_offset + line_height * index as f32;
                     out.push((
                         bounds.origin + point(left.min(right), top),
                         (right - left).abs(),
@@ -2390,7 +2473,43 @@ fn leading_tags_before<'a>(whole: &'a str, end: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{caret_in_new_text, without_line_breaks};
+    use gpui::{VisualRun, px};
+
+    use super::{caret_in_new_text, row_in_text, without_line_breaks, x_spans};
+
+    #[test]
+    fn a_selection_covers_the_letters_where_each_reading_direction_draws_them() {
+        let run = |range, is_rtl, x: std::ops::Range<f32>| VisualRun {
+            range,
+            is_rtl,
+            x: px(x.start)..px(x.end),
+        };
+        let tags_then_arabic = [run(0..2, false, 0.0..2.0), run(2..6, true, 2.0..6.0)];
+        let arabic_then_digits = [run(5..7, false, 0.0..2.0), run(0..5, true, 2.0..7.0)];
+        for (runs, range, expected) in [
+            (&tags_then_arabic, 0..6, vec![(0.0, 6.0)]),
+            (&tags_then_arabic, 2..4, vec![(4.0, 6.0)]),
+            (&tags_then_arabic, 1..3, vec![(1.0, 2.0), (5.0, 6.0)]),
+            (&arabic_then_digits, 0..7, vec![(0.0, 7.0)]),
+            (&arabic_then_digits, 3..6, vec![(0.0, 1.0), (2.0, 4.0)]),
+            (&arabic_then_digits, 5..5, vec![]),
+        ] {
+            let x_for_index = |index: usize| {
+                let run = runs.iter().find(|run| run.range.contains(&index)).unwrap();
+                let into_run = px((index - run.range.start) as f32);
+                if run.is_rtl {
+                    run.x.end - into_run
+                } else {
+                    run.x.start + into_run
+                }
+            };
+            let spans: Vec<_> = x_spans(runs, &range, x_for_index)
+                .into_iter()
+                .map(|span| (f32::from(span.start), f32::from(span.end)))
+                .collect();
+            assert_eq!(spans, expected, "{range:?}");
+        }
+    }
 
     #[test]
     fn the_caret_follows_its_text_when_leading_tags_change() {
@@ -2408,6 +2527,30 @@ mod tests {
                 expected,
                 "{old} to {new}"
             );
+        }
+    }
+
+    #[test]
+    fn a_row_laid_out_before_an_edit_stays_inside_the_new_text() {
+        let laid_out = "one two three four five six";
+        let rows = [0..8, 8..19, 19..laid_out.len()];
+        let row_of = |text: &str, row| {
+            let span = row_in_text(text, 0..laid_out.len(), &rows, row);
+            text.get(span).map(str::to_owned)
+        };
+        assert_eq!(row_of(laid_out, 0).as_deref(), Some("one two"));
+        assert_eq!(row_of(laid_out, 9).as_deref(), Some("five six"));
+        for text in [
+            "",
+            "one",
+            "\u{e2a}\u{e27}\u{e31}\u{e2a}\u{e14}\u{e35}\u{e04}\u{e23}\u{e31}\u{e1a}",
+            "\u{645}\u{631}\u{62d}\u{628}\u{627} \u{628}\u{643}\u{645}",
+            "a\u{301}e\u{301}i\u{301}o\u{301}u\u{301}a\u{301}e\u{301}i\u{301}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{1F600}",
+        ] {
+            for row in 0..=rows.len() {
+                assert!(row_of(text, row).is_some(), "row {row} of {text}");
+            }
         }
     }
 

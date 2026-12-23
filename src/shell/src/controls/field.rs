@@ -652,7 +652,8 @@ pub type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 /// The tier of one [`ComboBox::presets`] row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ComboTier {
-    pub tier: Tier,
+    /// `None` for a preset that comes with a plugin.
+    pub tier: Option<Tier>,
     /// Whether the Project's preset of the same name hides this one.
     pub hidden: bool,
 }
@@ -669,10 +670,15 @@ impl ComboPresets {
     const ROW_HEIGHT: f32 = 30.0;
     const HEADING_HEIGHT: f32 = 22.0;
 
-    fn heading(&self, index: usize) -> Option<Tier> {
+    fn heading(&self, index: usize) -> Option<&'static str> {
         let tier = self.tiers.get(index)?.tier;
         let first = index == 0 || self.tiers[index - 1].tier != tier;
-        (self.show_tiers && first).then_some(tier)
+        let shown = first && (self.show_tiers || tier.is_none());
+        shown.then_some(match tier {
+            Some(Tier::Project) => "time-shift-this-project",
+            Some(Tier::Mine) => "time-shift-yours",
+            None => "styles-from-plugins",
+        })
     }
 
     fn row_height(&self, index: usize) -> f32 {
@@ -700,11 +706,7 @@ impl ComboPresets {
             return row.child(plain_row_label(name));
         };
         let dir = program_direction(cx);
-        let heading = self.heading(index).map(|tier| {
-            let key = match tier {
-                Tier::Project => "time-shift-this-project",
-                Tier::Mine => "time-shift-yours",
-            };
+        let heading = self.heading(index).map(|key| {
             let heading = div().absolute().top(px(6.0));
             let heading = if dir.is_rtl() {
                 heading.right(px(10.0))
@@ -726,7 +728,7 @@ impl ComboPresets {
             .when(hidden, |label| label.italic().text_color(rgba(c.muted)))
             .when(on_accent, |label| label.text_color(rgba(c.on_accent)))
             .child(name.clone());
-        let chip = self.show_tiers.then(|| {
+        let chip = tier.filter(|_| self.show_tiers).map(|tier| {
             TierChip::new((id.clone(), format!("tier-{index}")), &self.i18n, tier)
                 .disabled(hidden)
                 .on_accent(on_accent)

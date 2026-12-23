@@ -13,9 +13,7 @@ use crate::agent_threads::{
     AgentAnswer, AgentDefaults, AgentModelsFailure, AgentModelsFailureKind, AgentModelsResult,
     AgentRequestsPort, AgentThreads, AgentWiring,
 };
-use crate::cited_answer::{
-    CitationSpan, SearchSuggestionsViewModel, cited_answer_html, search_suggestions_view, site_of,
-};
+use crate::cited_answer::{CitationSpan, cited_answer_html, site_of};
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
 use crate::instructions::agent_instructions;
 use crate::model_picker::{
@@ -983,8 +981,8 @@ impl AgentController {
         drop(st);
 
         if let Some(providers) = self.ai.providers() {
-            let guard = providers.lock().expect("providers");
-            for p in &guard.config().providers {
+            let configured = providers.lock().expect("providers").config().clone();
+            for p in &configured.providers {
                 let mut group = ModelPickerGroup {
                     name: p.name.clone(),
                     key: p.id.clone(),
@@ -1406,10 +1404,6 @@ impl AgentController {
             return false;
         }
         self.host.open_url(parsed.as_str())
-    }
-
-    pub fn suggestions(&self, html: &str) -> SearchSuggestionsViewModel {
-        search_suggestions_view(html)
     }
 
     pub fn markdown(&self, id: &str) -> String {

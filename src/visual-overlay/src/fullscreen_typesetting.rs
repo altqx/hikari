@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, MouseButton, Render, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    IntoElement, KeyDownEvent, MouseButton, Render, ScrollHandle, SharedString, Subscription,
+    Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
@@ -291,11 +291,18 @@ pub(crate) fn build(
 ) -> FullscreenTypesettingChrome {
     let inspector = cx.new(|cx| InspectorHost::new(tools.clone(), cx));
     set_view_in(tools.read(cx).shell(), inspector.downgrade(), cx);
+    let rail = cx.new(|cx| NamedRail::new(tools.clone(), cx));
+    let line_box = cx.new(|cx| LineBox::new(tools.clone(), cx));
     FullscreenTypesettingChrome {
         top: cx.new(|_| TopBar::new(tools.clone())).into(),
-        rail: cx.new(|_| NamedRail::new(tools.clone())).into(),
+        rail_focus: rail.read(cx).focus.clone(),
+        rail: rail.into(),
         inspector: inspector.into(),
-        line_box: cx.new(|cx| LineBox::new(tools.clone(), cx)).into(),
+        line_text_focus: Rc::new({
+            let line_box = line_box.clone();
+            move |cx| line_box.read(cx).text_focus(cx)
+        }),
+        line_box: line_box.into(),
         status: cx.new(|_| StatusRow::new(tools)).into(),
     }
 }
@@ -591,11 +598,71 @@ impl Render for TopBar {
 struct NamedRail {
     tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    current: Family,
+    chosen: Family,
+}
+
+fn named_tools() -> Vec<Family> {
+    RAIL_GROUPS.concat()
 }
 
 impl NamedRail {
-    fn new(tools: Entity<VisualToolsController>) -> Self {
-        Self { tools, subs: None }
+    fn new(tools: Entity<VisualToolsController>, cx: &App) -> Self {
+        let chosen = tools.read(cx).active_family();
+        Self {
+            tools,
+            subs: None,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            current: chosen,
+            chosen,
+        }
+    }
+
+    fn follow_chosen(&mut self, chosen: Family) {
+        if std::mem::replace(&mut self.chosen, chosen) != chosen {
+            self.current = chosen;
+        }
+    }
+
+    fn step(&mut self, down: bool) {
+        let tools = named_tools();
+        let at = tools.iter().position(|tool| *tool == self.current);
+        let at = at.unwrap_or(0);
+        let next = if down { at + 1 } else { at.saturating_sub(1) };
+        self.current = tools[next.min(tools.len() - 1)];
+        let rules = |group: &&&[Family]| !group.contains(&self.current);
+        let rules_above = RAIL_GROUPS.iter().take_while(rules).count();
+        self.scroll
+            .scroll_to_item(next.min(tools.len() - 1) + rules_above);
+    }
+
+    fn choose_current(&mut self, cx: &mut Context<Self>) {
+        let family = self.current;
+        self.chosen = self.tools.update(cx, |tools, cx| {
+            if tools.rail_enabled(cx) {
+                tools.toggle_family(family, cx)
+            } else {
+                tools.active_family()
+            }
+        });
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "up" => self.step(false),
+            "down" => self.step(true),
+            "enter" | "space" if event.is_held => {}
+            "enter" | "space" => self.choose_current(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 }
 
@@ -607,12 +674,17 @@ impl Render for NamedRail {
         let p = Palette::of(cx);
         let tools = self.tools.read(cx);
         let (active, enabled) = (tools.active_family(), tools.rail_enabled(cx));
+        self.follow_chosen(active);
+        let focused = self.focus.is_focused(window);
         let narrow = f32::from(window.viewport_size().width) < 1400.0;
         let mut list = div()
             .id("fullscreen-tool-rail")
             .text_align_for(p.dir)
             .role(gpui::accesskit::Role::List)
             .aria_label(translate(cx, "visual-tools-visual-tools"))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .track_scroll(&self.scroll)
             .w(px(if narrow { 160.0 } else { 188.0 }))
             .flex_shrink_0()
             .h_full()
@@ -654,6 +726,7 @@ impl Render for NamedRail {
                 }
                 let mut row = div()
                     .id(("fullscreen-tool-row", family as usize))
+                    .relative()
                     .w_full()
                     .h(px(28.0))
                     .flex_shrink_0()
@@ -673,6 +746,16 @@ impl Render for NamedRail {
                         row = row.border_1().border_color(p.accent);
                     }
                 }
+                if focused && family == self.current {
+                    row = row.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .border_1()
+                            .border_color(colour_to_rgba(p.roles.focus())),
+                    );
+                }
+                row = row.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
                 if enabled {
                     let hover = p.hover;
                     let pressed = p.pressed;

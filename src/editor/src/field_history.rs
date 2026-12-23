@@ -19,6 +19,7 @@ pub(crate) struct FieldHistory {
     undo: Vec<State>,
     redo: Vec<State>,
     run: Option<(Stroke, usize)>,
+    composing: Option<(State, Range<usize>)>,
 }
 
 impl FieldHistory {
@@ -34,7 +35,22 @@ impl FieldHistory {
         !self.redo.is_empty()
     }
 
+    /// Keeps the text from before an input method started to replace `replaced`.
+    pub(crate) fn compose(&mut self, before: State, replaced: Range<usize>) {
+        self.composing.get_or_insert((before, replaced));
+    }
+
+    pub(crate) fn end_composition(&mut self, new_text: &str) {
+        if let Some((before, replaced)) = self.composing.take() {
+            self.record(before, &replaced, new_text);
+        }
+    }
+
     pub(crate) fn record(&mut self, before: State, replaced: &Range<usize>, new_text: &str) {
+        if self.composing.is_some() {
+            self.end_composition(new_text);
+            return;
+        }
         let removed = &before.0[replaced.clone()];
         let is_letter = |text: &str| text.graphemes(true).count() == 1;
         let stroke = match (removed.is_empty(), new_text.is_empty()) {
@@ -54,6 +70,9 @@ impl FieldHistory {
     }
 
     pub(crate) fn undo(&mut self, now: State) -> Option<State> {
+        if self.composing.is_some() {
+            return None;
+        }
         let before = self.undo.pop()?;
         self.run = None;
         self.redo.push(now);
@@ -61,6 +80,9 @@ impl FieldHistory {
     }
 
     pub(crate) fn redo(&mut self, now: State) -> Option<State> {
+        if self.composing.is_some() {
+            return None;
+        }
         let after = self.redo.pop()?;
         self.run = None;
         self.undo.push(now);
@@ -98,5 +120,17 @@ mod tests {
             now = after;
         }
         assert_eq!(now.0, "a");
+    }
+
+    #[test]
+    fn undo_after_an_input_method_goes_back_to_the_text_before_it() {
+        let mut history = FieldHistory::default();
+        history.compose(("ab".into(), 1), 1..1);
+        history.compose(("a\u{b4}b".into(), 3), 1..3);
+        assert!(history.undo(("a\u{b4}b".into(), 3)).is_none());
+        history.record(("a\u{b4}b".into(), 3), &(1..3), "\u{e9}");
+        let now: State = ("a\u{e9}b".into(), 3);
+        assert_eq!(history.undo(now.clone()), Some(("ab".into(), 1)));
+        assert_eq!(history.redo(("ab".into(), 1)), Some(now));
     }
 }

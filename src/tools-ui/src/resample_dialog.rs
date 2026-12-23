@@ -14,14 +14,13 @@ use hikari_shell::{
     WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, program_direction,
 };
 use hikari_tools::matrix_conversion::names_convertible_matrix;
-use hikari_tools::resample::{
-    Edges, ResampleOptions, change_resolution, fitting_edges, script_resolution,
-};
+use hikari_tools::resample::{Edges, ResampleOptions, fitting_edges, script_resolution};
 use hikari_tools::script_properties::matrix_names;
 use hikari_tools::script_resolution::Resolution;
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{FormSection, label, role_px, text_width};
+use crate::resolution_change::change_resolution_with_notices;
 use crate::with_app_i18n;
 
 pub const RESAMPLE_COMMAND_ID: &str = "GLOBAL_OPEN_SUBS_RESAMPLE";
@@ -508,19 +507,15 @@ impl ResampleDialogView {
             .try_global::<MediaSessionHandle>()
             .and_then(|m| m.0.read(cx).timeline().video())
             .map_or(0, |v| v.height);
-        let ok = session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |session| {
-                let opts = ResampleOptions {
-                    stretch,
-                    edges,
-                    matrix,
-                    adjust_rotations,
-                    frame_height,
-                    ..ResampleOptions::default()
-                };
-                change_resolution(session, from, to, true, opts).is_ok()
-            })
-        });
+        let options = ResampleOptions {
+            stretch,
+            edges,
+            matrix,
+            adjust_rotations,
+            frame_height,
+            ..ResampleOptions::default()
+        };
+        let ok = change_resolution_with_notices(&session_entity, from, to, true, options, cx);
         if ok {
             self.visible = false;
             cx.emit(ResampleDialogEvent::Applied);
