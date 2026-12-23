@@ -11,7 +11,7 @@ pub use motion_data::{
     DeriveFailure, DeriveProblem, ExtendFailure, ExtendProblem, ExtendedTrack, FrameTimes,
     LineVisible, MotionCheck, MotionFollow, MotionOptions, MotionProblem, MotionTarget, SeriesFits,
     apply_motion, check_extend, check_motion, derive_motion, extend_track, extend_tracked_lines,
-    extrapolate_move, extrapolate_moves, follow_track, motion_target, revert_motion,
+    extrapolate_move, extrapolate_moves, follow_track, is_animated, motion_target, revert_motion,
     worst_confidence,
 };
 pub use motion_fit::{
