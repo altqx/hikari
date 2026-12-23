@@ -181,6 +181,21 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
         assert_ne!(window::focused(), window::id_of(parent));
         panel.session.focus_parent().unwrap();
         assert_eq!(window::focused(), window::id_of(parent));
+
+        let another = window::open();
+        panel.session.focus_webview().unwrap();
+        for next in [another, parent] {
+            panel.backend.pump_events();
+            window::focus(next);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while window::focused() == window::id_of(parent) {
+            assert!(
+                Instant::now() < deadline,
+                "the page never got the keyboard back"
+            );
+            panel.backend.pump_events();
+        }
     }
     panel.session.close(&LineCount, None);
     let _ = std::fs::remove_dir_all(&root);
@@ -233,7 +248,7 @@ mod window {
     use super::*;
     use raw_window_handle::XlibWindowHandle;
     use x11rb::connection::Connection as _;
-    use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
+    use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, InputFocus, WindowClass};
 
     pub const SUPPORT: DisplaySupport = DisplaySupport::ReadyX11;
 
@@ -266,6 +281,15 @@ mod window {
             RawWindowHandle::Xlib(window) => window.window.try_into().unwrap(),
             other => panic!("not an X11 window: {other:?}"),
         }
+    }
+
+    pub fn focus(window: RawWindowHandle) {
+        let (connection, _) = x11rb::connect(None).unwrap();
+        connection
+            .set_input_focus(InputFocus::PARENT, id_of(window), x11rb::CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
     }
 
     pub fn focused() -> u32 {

@@ -4,6 +4,8 @@
 mod engine;
 mod failure;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
+mod keyboard;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod page_window;
 mod snapshot;
 mod text_menu;
@@ -173,7 +175,7 @@ impl WebViewBackend for WryWebViewBackend {
         };
 
         #[cfg(target_os = "windows")]
-        let (webview, app) = {
+        let (webview, page_window) = {
             let hwnd = match parent {
                 RawWindowHandle::Win32(h) => h.hwnd,
                 other => return Err(format!("expected Win32 handle, got {other:?}")),
@@ -189,7 +191,10 @@ impl WebViewBackend for WryWebViewBackend {
             }
             text_menu::install(&webview)?;
             failure::report(&webview, on_failure)?;
-            (webview, hwnd)
+            let app = windows::Win32::Foundation::HWND(hwnd.get() as _);
+            let page_window =
+                page_window::PageWindow::of(&webview, app).map_err(|e| e.to_string())?;
+            (webview, page_window)
         };
 
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -202,10 +207,8 @@ impl WebViewBackend for WryWebViewBackend {
             webview: Some(webview),
             last_bounds: config.initial_bounds,
             zoom: 1.0,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             page_window,
-            #[cfg(target_os = "windows")]
-            app,
             #[cfg(target_os = "windows")]
             _engine: engine,
         }))
@@ -225,6 +228,8 @@ impl WebViewBackend for WryWebViewBackend {
                 page_window::follow_focus();
             }
         }
+        #[cfg(target_os = "windows")]
+        page_window::follow_focus();
     }
 }
 
@@ -268,10 +273,8 @@ struct WryWebViewHandle {
     last_bounds: LogicalRect,
     /// How much larger the app draws than the web view would.
     zoom: f64,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     page_window: std::rc::Rc<page_window::PageWindow>,
-    #[cfg(target_os = "windows")]
-    app: std::num::NonZeroIsize,
     #[cfg(target_os = "windows")]
     _engine: Option<std::rc::Rc<engine::Engine>>,
 }
@@ -360,12 +363,10 @@ impl WebViewHandle for WryWebViewHandle {
 
     fn focus_parent(&self) -> Result<(), String> {
         self.inner()?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         self.page_window
             .give_keyboard_to_app()
             .map_err(|e| e.to_string())?;
-        #[cfg(target_os = "windows")]
-        page_window::give_keyboard_to_app(windows::Win32::Foundation::HWND(self.app.get() as _))?;
         Ok(())
     }
 

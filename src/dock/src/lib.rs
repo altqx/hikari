@@ -79,10 +79,10 @@ pub use separator::{
 };
 pub use sidebars::{
     BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_COMPACT_TOOLBAR_MAX, SIDEBAR_DEFAULT_WIDTH,
-    SIDEBAR_ICON_GAP, SIDEBAR_ICON_SIZE, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
-    SIDEBAR_STRIP_HEIGHT, SIDEBAR_STRIP_MARGIN, SIDEBAR_TOOLBAR_GAP, SideBarEdge,
-    SideBarFrameState, SideBarSlot, SideBarStripIconLayout, SideBarStripLayout, both_side_bars_fit,
-    compute_sidebar_strip_layout,
+    SIDEBAR_GRIP_OVER_BODY, SIDEBAR_ICON_GAP, SIDEBAR_ICON_SIZE, SIDEBAR_MAX_WIDTH,
+    SIDEBAR_MIN_WIDTH, SIDEBAR_STRIP_HEIGHT, SIDEBAR_STRIP_MARGIN, SIDEBAR_TOOLBAR_GAP,
+    SideBarEdge, SideBarFrameState, SideBarSlot, SideBarStripIconLayout, SideBarStripLayout,
+    both_side_bars_fit, compute_sidebar_strip_layout,
 };
 pub use tabs::{TabLayoutController, TabLayoutEntry, TabSwitchOutcome};
 pub use tooltip::set_dock_tooltip;
