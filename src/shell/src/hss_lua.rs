@@ -136,14 +136,18 @@ pub fn waiting_hss_lua(document: DocumentId, cx: &App) -> Option<WaitingLua> {
 
 /// The user said yes to all the Lua in `document` as it is now.
 pub fn allow_hss_lua(document: DocumentId, cx: &mut App) {
-    let Some(held) = held(document, cx) else {
-        return;
-    };
-    let state = cx.default_global::<HssLua>();
-    let allowed = state.allowed.entry(document).or_default();
-    allowed.extend(held.codes.iter().cloned());
-    remember(document, &held.codes, cx);
-    cx.update_global::<HssLua, _>(|_, _| ());
+    if let Some(held) = held(document, cx) {
+        allow_hss_lua_codes(document, held.codes.clone(), cx);
+    }
+}
+
+/// The user wrote these codes, or said yes to them.
+pub fn allow_hss_lua_codes(document: DocumentId, codes: BTreeSet<LuaCodeId>, cx: &mut App) {
+    remember(document, &codes, cx);
+    cx.default_global::<HssLua>();
+    cx.update_global::<HssLua, _>(|state, _| {
+        state.allowed.entry(document).or_default().extend(codes);
+    });
 }
 
 /// Runs `edit`, the user's own change of the code. A file whose Lua may run keeps that.

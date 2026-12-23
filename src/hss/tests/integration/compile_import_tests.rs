@@ -7,7 +7,7 @@ use hikari_hss::{
     TemplateLines, TemplaterKind, ass_uu_decode, ass_uu_encode, compile_to_ass, derive_line_seed,
     encode_hss, import_ass, lua_seed_53, parse_hss, verify_compiled_ass,
 };
-use hikari_subtitle::{DocumentTime, LineFields, Record, SectionKind};
+use hikari_subtitle::{DocumentTime, Line, LineFields, Record, SectionKind};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -870,4 +870,45 @@ alpha=beta
             .flat_map(|s| s.records.iter())
             .any(|r| matches!(r, Record::Style(st) if st.name == b"Vert" && st.fields.get(1).map(Vec::as_slice) == Some(b"@Noto Serif JP".as_slice())))
     );
+}
+
+#[test]
+fn an_edited_template_line_changes_only_what_the_user_changed_in_its_block() {
+    let text = "HikariSub Source 1\n\n\
+        [template t5k2m7qa]\ntemplater: karaok\nclass: line\nname: glow\nstyle: Romaji\n\
+        style: English\nactor: Ichika\nif: fgchar\nloop: 2\nseed: k7d4n2ce\nbody:\n  {\\an5}\n  $x\n";
+    let block = |text: &str| match parse_hss(text.as_bytes()).document.blocks.remove(0) {
+        HssBlock::Template(template) => template,
+        other => panic!("{other:?}"),
+    };
+    let read = block(text);
+    let edited = |index: usize, change: fn(&mut Line)| {
+        let mut template = read.clone();
+        let mut line = template.aegisub_lines().remove(index);
+        change(&mut line);
+        template.set_aegisub_line(index, &line);
+        template
+    };
+
+    let same = edited(1, |_| ());
+    assert_eq!(same, read);
+    let effect = edited(1, |line| {
+        line.effect = b"template line glow-1 loop 3 notext if fgchar blink".to_vec();
+    });
+    let expected = text
+        .replace("loop: 2\n", "notext\nloop: 3\n")
+        .replace("body:", "extra: blink\nbody:");
+    assert_eq!(
+        TemplateBlock {
+            meta: read.meta.clone(),
+            ..block(&expected)
+        },
+        effect
+    );
+    let style = edited(1, |line| line.style = b"Kanji".to_vec());
+    assert_eq!(style.styles, ["Romaji", "Kanji"]);
+    let body = edited(0, |line| line.text = b"{\\an7}\n\n$x".to_vec());
+    assert_eq!(body.body, ["{\\an7}", "", "$x"]);
+    let unfinished = edited(0, |line| line.effect.extend_from_slice(b" fx"));
+    assert_eq!(unfinished.extra.as_deref(), Some("fx"));
 }

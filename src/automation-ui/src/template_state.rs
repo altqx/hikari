@@ -16,22 +16,27 @@ use hikari_automation::{
     RunLineLevel, RunOutcome, TemplatePreviewWindow, TemplaterRun, apply_macro_result,
     measure_service_handler, read_karaoke_report, snapshot_for_macro,
 };
-use hikari_document::{CommandRefusal, DocumentSession, SessionSerial};
+use hikari_document::{CommandRefusal, DocumentId, DocumentSession, SessionSerial};
+use hikari_hss::HssId;
+use hikari_hss_generate::lua_codes;
+use hikari_hss_session::HssBinding;
 use hikari_lua_protocol::MacroSnapshot;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged,
-    LogSeverity, LuaTrustGlobal, MediaSessionChanged, MediaSessionHandle, PluginContent,
-    PreviewSource, ServiceRegistryGlobal, VideoChange, WindowDocumentChanged, WorkspaceChanged,
-    WorkspaceHandle, hide_from_video, log_line, lua_trust, lua_trust_given, media_session_in,
-    plugin_content, shell_window_of, show_on_video, show_status_message_in,
+    DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook, HssLua, I18nHandle,
+    LocaleChanged, LogSeverity, LuaTrustGlobal, MediaSessionChanged, MediaSessionHandle,
+    PluginContent, PreviewSource, ServiceRegistryGlobal, VideoChange, WindowDocumentChanged,
+    WorkspaceChanged, WorkspaceHandle, allow_hss_lua, allow_hss_lua_codes, hide_from_video,
+    log_line, lua_trust, lua_trust_given, media_session_in, plugin_content, shell_window_of,
+    show_on_video, show_panel, show_status_message_in, waiting_hss_lua,
 };
 use hikari_subtitle::LineId;
 
+use crate::hss_templates::{HssPreview, HssTemplates};
 use crate::karaoke_report;
 use crate::run_log::open_run;
 use crate::runtime::{AutomationRuntime, AutomationRuntimeHandle, TemplaterRunEnd};
-use crate::template_editor::TemplateEditorController;
+use crate::template_editor::{PANEL_TEMPLATE_EDITOR, TemplateEditorController};
 use crate::template_presets::PluginKaraokePreset;
 
 const STATUS_TIME: Duration = Duration::from_secs(10);
@@ -59,6 +64,9 @@ pub struct TemplateEditor {
     preview: Rc<RefCell<PreviewPort>>,
     results: mpsc::UnboundedSender<FromHelper>,
     session: Option<Entity<DocumentSessionEntity>>,
+    document: Option<DocumentId>,
+    /// Stands in for `session` while that is a `.hss`.
+    hss: Option<HssTemplates>,
     run: Option<ApplyRun>,
     commit_timer: Timer,
     preview_timer: Timer,
@@ -125,6 +133,7 @@ struct PreviewPort {
     results: mpsc::UnboundedSender<FromHelper>,
     waiting: Option<(u64, PreviewDone)>,
     runs: u64,
+    hss: Option<HssPreview>,
 }
 
 impl KaraokeTemplaterPort for PreviewPort {
@@ -137,8 +146,12 @@ impl KaraokeTemplaterPort for PreviewPort {
         let run = self.runs;
         self.waiting = Some((run, done));
         let results = self.results.clone();
+        let mut snapshot = snapshot.clone();
+        if let Some(hss) = &self.hss {
+            hss.prepare(&mut snapshot);
+        }
         self.runner.run(
-            snapshot.clone(),
+            snapshot,
             Box::new(move |preview| {
                 let _ = results.unbounded_send(FromHelper::Ran { run, preview });
             }),
@@ -241,6 +254,7 @@ impl TemplateEditor {
             results: results.clone(),
             waiting: None,
             runs: 0,
+            hss: None,
         }));
         controller.set_templater(Some(preview.clone()));
         let subscriptions = vec![
@@ -249,6 +263,11 @@ impl TemplateEditor {
             cx.observe_global::<MediaSessionHandle>(Self::follow_globals),
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.edit(cx, |c, session| c.trust_changed(session));
+            }),
+            cx.observe_global::<HssLua>(|this, cx| {
+                if this.hss.is_some() {
+                    this.edit(cx, |c, session| c.trust_changed(session));
+                }
             }),
             cx.observe_global::<PluginContent>(Self::follow_plugin_presets),
             cx.on_release(|this, cx| {
@@ -265,6 +284,8 @@ impl TemplateEditor {
             preview,
             results,
             session: None,
+            document: None,
+            hss: None,
             run: None,
             commit_timer: Timer::default(),
             preview_timer: Timer::default(),
@@ -362,15 +383,87 @@ impl TemplateEditor {
                 workspace.reference().is_some()
                     && workspace.reference() == workspace.active_in(window)
             });
-        self.controller.set_editable(!shown_as_reference);
+        let current = self.controller.current();
+        let included = self
+            .hss
+            .as_ref()
+            .zip(current)
+            .is_some_and(|(hss, line)| hss.is_included(line));
+        self.controller
+            .set_editable(!shown_as_reference && !included);
+    }
+
+    /// Takes over what changed in the `.hss` since the last edit.
+    fn follow_hss(&mut self, cx: &mut App) {
+        let real = self.session.as_ref().map(|s| s.read(cx).session());
+        let Some(real) = real.filter(|real| HssBinding::of(real.document()).is_some()) else {
+            if self.hss.take().is_some() {
+                self.controller.set_trusted_by_host(None);
+                self.controller.set_keeps_text_lines(false);
+                self.preview.borrow_mut().hss = None;
+            }
+            return;
+        };
+        let hss = self.hss.get_or_insert_with(HssTemplates::new);
+        self.controller.set_keeps_text_lines(true);
+        if self.controller.shown() {
+            hss.follow(real, self.controller.current());
+            self.preview.borrow_mut().hss = Some(hss.preview(real));
+        }
+        let waiting = self.document.and_then(|id| waiting_hss_lua(id, cx));
+        let trusted = waiting.is_none_or(|waiting| waiting.templates == 0);
+        self.controller.set_trusted_by_host(Some(trusted));
+        self.follow_reference(cx);
+    }
+
+    /// Writes the edits of the templates into `real`. The user's own keep the trust they had.
+    fn write_hss(
+        hss: &mut HssTemplates,
+        controller: &TemplateEditorController,
+        document: Option<DocumentId>,
+        real: &mut DocumentSession,
+        cx: &mut App,
+    ) {
+        if !hss.write(real) || !controller.keeps_host_trust() {
+            return;
+        }
+        let codes = HssBinding::of(real.document()).map(|binding| lua_codes(binding.blocks()));
+        if let Some((document, codes)) = document.zip(codes) {
+            cx.defer(move |cx| allow_hss_lua_codes(document, codes, cx));
+        }
     }
 
     pub fn controller(&self) -> &TemplateEditorController {
         &self.controller
     }
 
-    pub fn session<'a>(&self, cx: &'a App) -> Option<&'a DocumentSession> {
-        self.session.as_ref().map(|s| s.read(cx).session())
+    /// What the editor works on: the window's document, or the templates of a `.hss` as Lines.
+    pub fn session<'a>(&'a self, cx: &'a App) -> Option<&'a DocumentSession> {
+        let real = self.session.as_ref()?;
+        let hss = self.hss.as_ref().map(|hss| &hss.session);
+        Some(hss.unwrap_or_else(|| real.read(cx).session()))
+    }
+
+    /// Whether the templates make their Lines on their own, without a click on Apply.
+    pub fn makes_lines_live(&self) -> bool {
+        self.hss.is_some()
+    }
+
+    /// The number the Grid gives the Line that the preview is made for.
+    pub fn source_number(&self, cx: &App) -> usize {
+        let row = self.session.as_ref().zip(self.controller.source());
+        row.and_then(|(real, line)| real.read(cx).document().row(line))
+            .map_or(0, |row| row + 1)
+    }
+
+    /// Selects the template of a `.hss` block.
+    pub fn show_block(&mut self, block: &HssId, cx: &mut Context<Self>) -> bool {
+        self.follow_hss(cx);
+        let line = self.hss.as_ref().and_then(|hss| hss.line_of(block));
+        if line.is_some() {
+            self.edit(cx, |c, session| c.set_current(line, session));
+        }
+        line.is_some()
     }
 
     /// Follows the window's document; a pending edit goes into the old one first.
@@ -389,7 +482,14 @@ impl TemplateEditor {
         self.flush_hook = session.as_ref().map(|session| {
             let this = cx.weak_entity();
             let commit: DraftFlushHook = Arc::new(move |session, cx| {
-                let _ = this.update(cx, |this, _| this.controller.commit(session));
+                let _ = this.update(cx, |this, cx| {
+                    let Some(hss) = &mut this.hss else {
+                        this.controller.commit(session);
+                        return;
+                    };
+                    this.controller.commit(&mut hss.session);
+                    Self::write_hss(hss, &this.controller, this.document, session, cx);
+                });
             });
             session.update(cx, |s, _| s.add_before_history_move_hook(commit))
         });
@@ -398,7 +498,13 @@ impl TemplateEditor {
                 this.edit(cx, TemplateEditorController::refresh);
             })
         });
+        let workspace = cx.try_global::<WorkspaceHandle>();
+        self.document = workspace
+            .zip(session.as_ref())
+            .and_then(|(workspace, session)| workspace.0.read(cx).document_of(session));
         self.session = session;
+        self.hss = None;
+        self.follow_hss(cx);
         self.follow_reference(cx);
         if self.session.is_some() {
             self.edit(cx, TemplateEditorController::refresh);
@@ -416,11 +522,11 @@ impl TemplateEditor {
                 .runner
                 .set_script(BUILTIN_KARAOKE_TEMPLATER);
         }
-        if self
-            .edit(cx, |c, session| c.set_shown(shown, session))
-            .is_none()
-        {
+        let changes = self.edit(cx, |c, session| c.set_shown(shown, session));
+        if changes.is_none() {
             self.controller.set_shown_without_document(shown);
+        } else if shown && self.hss.is_some() {
+            self.edit(cx, TemplateEditorController::refresh);
         }
     }
 
@@ -432,14 +538,30 @@ impl TemplateEditor {
         f: impl FnOnce(&mut TemplateEditorController, &mut DocumentSession) -> R,
     ) -> Option<R> {
         let session = self.session.clone()?;
+        self.follow_hss(cx);
         let controller = &mut self.controller;
-        let out = session.update(cx, |s, cx| s.update_session(cx, |s| f(controller, s)));
+        let out = if let Some(hss) = &mut self.hss {
+            let out = f(controller, &mut hss.session);
+            let document = self.document;
+            session.update(cx, |s, cx| {
+                s.update_session_with(cx, |s, cx| {
+                    Self::write_hss(hss, controller, document, s, cx);
+                });
+            });
+            out
+        } else {
+            session.update(cx, |s, cx| s.update_session(cx, |s| f(controller, s)))
+        };
         self.after_change(cx);
         Some(out)
     }
 
     /// Lets the document's Lua run, here and in Node effects.
     pub fn trust_document(&mut self, cx: &mut Context<Self>) {
+        if let (Some(_), Some(document)) = (&self.hss, self.document) {
+            allow_hss_lua(document, cx);
+            return;
+        }
         self.edit(cx, |c, session| c.trust_document(session));
         lua_trust_given(cx);
     }
@@ -473,6 +595,7 @@ impl TemplateEditor {
 
     fn start_run(&mut self, selected_only: bool, cx: &mut Context<Self>) -> Option<()> {
         if self.run.is_some()
+            || self.makes_lines_live()
             || self.edit(cx, |c, session| c.ready_to_apply(selected_only, session)) != Some(true)
         {
             return None;
@@ -619,7 +742,8 @@ impl TemplateEditor {
             .window
             .zip(session.as_ref())
             .and_then(|(window, session)| {
-                let session = session.read(cx).session();
+                let hss = self.hss.as_ref().map(|hss| &hss.session);
+                let session = hss.unwrap_or_else(|| session.read(cx).session());
                 let (time_ms, playing) = media_time(window, cx);
                 self.controller.video_preview(session).then(|| OnVideo {
                     document: session.serial(),
@@ -642,13 +766,11 @@ impl TemplateEditor {
             editor
                 .upgrade()
                 .zip(of.upgrade())
-                .and_then(|(editor, session)| {
-                    editor.read(cx).controller.video_document(
-                        document,
-                        time_ms,
-                        playing,
-                        session.read(cx).session(),
-                    )
+                .and_then(|(editor, _)| {
+                    let editor = editor.read(cx);
+                    let session = editor.session(cx)?;
+                    let controller = &editor.controller;
+                    controller.video_document(document, time_ms, playing, session)
                 })
                 .unwrap_or_else(|| document.clone())
         });
@@ -688,6 +810,16 @@ impl TemplateEditor {
         cx.emit(TemplateEditorEvent::Changed);
         cx.notify();
     }
+}
+
+/// Opens the Template editor of the active window on a template of its `.hss`.
+pub fn open_template_block(block: HssId, cx: &mut App) {
+    show_panel(PANEL_TEMPLATE_EDITOR, cx);
+    cx.defer(move |cx| {
+        if let Some(editor) = TemplateEditor::active(cx) {
+            editor.update(cx, |editor, cx| editor.show_block(&block, cx));
+        }
+    });
 }
 
 fn in_run_log<R>(

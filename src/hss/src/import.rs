@@ -13,8 +13,8 @@ use crate::time::{canonical_ass_colour, extract_episode_from_filename, parse_hss
 use crate::tool_info::{qc_note_of, srv3_of};
 use hikari_ass::{KARA_FROM_KEY, load_ass};
 use hikari_subtitle::{
-    AttachmentKind, Extradata, GroupMarker, LineFields, Record, Section, SectionKind, StyleRecord,
-    TextEncoding, names_windows_device,
+    AttachmentKind, Extradata, GroupMarker, Line, LineFields, Record, Section, SectionKind,
+    StyleRecord, TextEncoding, names_windows_device,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -941,6 +941,68 @@ fn is_template_word(word: &str) -> bool {
         )
 }
 
+impl TemplateBlock {
+    /// The template of an Aegisub Comment Line, which a `.hss` runs with `templater`.
+    pub fn from_aegisub_line(id: HssId, line: &Line, templater: TemplaterKind) -> Self {
+        let text = |bytes| String::from_utf8_lossy(bytes);
+        parse_template_comment(
+            id,
+            &text(&line.effect),
+            &text(&line.style),
+            &text(&line.actor),
+            line.layer.value,
+            &text(&line.text),
+            templater,
+        )
+    }
+
+    /// Takes over what the user changed in `line`, which was the Line at `index` of
+    /// [`Self::aegisub_lines`]. A newline in its text starts a new body line.
+    pub fn set_aegisub_line(&mut self, index: usize, line: &Line) {
+        let Some(was) = self.aegisub_lines().into_iter().nth(index) else {
+            return;
+        };
+        let read = Self::from_aegisub_line(self.id.clone(), line, self.templater);
+        if line.effect != was.effect {
+            let shown = Self::from_aegisub_line(self.id.clone(), &was, self.templater);
+            let name = if read.name == shown.name {
+                self.name.take()
+            } else {
+                read.name
+            };
+            let styles = if read.all || self.styles.is_empty() {
+                read.styles
+            } else {
+                std::mem::take(&mut self.styles)
+            };
+            *self = Self {
+                id: self.id.clone(),
+                name,
+                styles,
+                actors: std::mem::take(&mut self.actors),
+                layer: self.layer,
+                seed: self.seed.take(),
+                body: std::mem::take(&mut self.body),
+                meta: std::mem::take(&mut self.meta),
+                ..read
+            };
+        }
+        if line.style != was.style {
+            let style = String::from_utf8_lossy(&line.style).into_owned();
+            match self.styles.get_mut(index) {
+                Some(changed) => *changed = style,
+                None if !self.all => self.styles.push(style),
+                None => {}
+            }
+        }
+        if line.text != was.text {
+            let text = String::from_utf8_lossy(&line.text);
+            self.body = text.split('\n').map(ToOwned::to_owned).collect();
+        }
+        self.layer = line.layer.value;
+    }
+}
+
 fn parse_template_comment(
     id: HssId,
     effect: &str,
@@ -1024,30 +1086,40 @@ fn parse_template_comment(
                     } else {
                         extra_tokens.push(tokens[i]);
                     }
+                } else {
+                    extra_tokens.push(tokens[i]);
                 }
             }
             "fx" => {
                 if let Some(next) = tokens.get(i + 1) {
                     fx = Some((*next).to_owned());
                     i += 1;
+                } else {
+                    extra_tokens.push(tokens[i]);
                 }
             }
             "fxgroup" => {
                 if let Some(next) = tokens.get(i + 1) {
                     fxgroup = Some((*next).to_owned());
                     i += 1;
+                } else {
+                    extra_tokens.push(tokens[i]);
                 }
             }
             "if" => {
                 if let Some(next) = tokens.get(i + 1) {
                     if_cond = Some((*next).to_owned());
                     i += 1;
+                } else {
+                    extra_tokens.push(tokens[i]);
                 }
             }
             "unless" => {
                 if let Some(next) = tokens.get(i + 1) {
                     unless_cond = Some((*next).to_owned());
                     i += 1;
+                } else {
+                    extra_tokens.push(tokens[i]);
                 }
             }
             _ => extra_tokens.push(tokens[i]),

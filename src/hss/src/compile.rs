@@ -176,7 +176,7 @@ pub struct GeneratorContext<'a> {
 impl GeneratorContext<'_> {
     /// The seed of a block: its own `seed:`, or the file's.
     pub fn block_seed(&self, own: Option<&HssId>) -> HssId {
-        own.cloned().unwrap_or_else(|| document_seed(self.doc))
+        own.cloned().unwrap_or_else(|| self.doc.seed())
     }
 }
 
@@ -398,7 +398,7 @@ pub fn compile_to_ass(
         _ => None,
     });
 
-    let doc_seed = document_seed(doc);
+    let doc_seed = doc.seed();
 
     let run = CompileRun::default();
     let mut events: Vec<PlannedEvent> = Vec::new();
@@ -454,7 +454,7 @@ pub fn compile_to_ass(
         .collect();
     let selecting: Vec<&&TemplateBlock> = templates
         .iter()
-        .filter(|t| karaoke.iter().any(|k| template_selects_block(t, k)))
+        .filter(|t| karaoke.iter().any(|k| t.selects(k)))
         .collect();
     let template_lines = if let Some(first) = selecting.first() {
         let derived = derive_line_seed(first.seed.as_ref().unwrap_or(&doc_seed), &first.id, None);
@@ -1288,9 +1288,12 @@ fn append_matching_graphs<'a>(
     Ok(())
 }
 
-fn document_seed(doc: &HssDocument) -> HssId {
-    let seed = doc.header.seed.clone();
-    seed.unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed"))
+impl HssDocument {
+    /// The seed of every block that has none of its own.
+    pub fn seed(&self) -> HssId {
+        let seed = self.header.seed.clone();
+        seed.unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed"))
+    }
 }
 
 /// Whether the Lines `t` makes stand for karaoke of `style`.
@@ -1300,8 +1303,13 @@ fn template_selects(t: &TemplateBlock, style: &str) -> bool {
         && (t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style))
 }
 
-fn template_selects_block(t: &TemplateBlock, kara: &KaraokeBlock) -> bool {
-    kara.shown_styles().any(|style| template_selects(t, style))
+impl TemplateBlock {
+    /// Whether it makes Lines of `karaoke`.
+    pub fn selects(&self, karaoke: &KaraokeBlock) -> bool {
+        karaoke
+            .shown_styles()
+            .any(|style| template_selects(self, style))
+    }
 }
 
 impl KaraokeBlock {
@@ -1523,6 +1531,11 @@ fn template_as_comment_line(t: &TemplateBlock, style: &str, name: Option<&str>) 
     }
     if let Some(fxg) = &t.fxgroup {
         effect.push_str(&format!(" fxgroup {fxg}"));
+    }
+    for (word, condition) in [("if", &t.if_cond), ("unless", &t.unless_cond)] {
+        if let Some(condition) = condition {
+            effect.push_str(&format!(" {word} {condition}"));
+        }
     }
     if let Some(extra) = &t.extra {
         effect.push(' ');

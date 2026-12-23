@@ -12,8 +12,12 @@ use crate::template_state::TemplateEditor;
 pub fn video_template_badge(window: &Window, cx: &App) -> Option<AnyElement> {
     let editor = TemplateEditor::try_of(window, cx)?;
     let editor = editor.read(cx);
-    let text = editor.controller().video_badge_text(editor.session(cx)?)?;
     let kept = editor.controller().preview_kept();
+    if editor.makes_lines_live() && !kept {
+        return None;
+    }
+    let number = editor.source_number(cx);
+    let text = (editor.controller()).video_badge_text(number, editor.session(cx)?)?;
     let c = ControlColours::active(cx);
     let (icon, ink) = if kept {
         ("problem", c.warning)
