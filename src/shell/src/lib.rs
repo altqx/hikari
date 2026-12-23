@@ -25,6 +25,7 @@ pub mod focus;
 pub mod font_catalog_bar;
 pub mod font_checks;
 pub mod font_family_box;
+pub mod font_scan;
 pub mod fonts;
 pub mod guide;
 pub mod header_tools;

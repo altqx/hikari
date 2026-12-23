@@ -28,6 +28,7 @@ use hikari_fonts::{
 };
 use hikari_seams::FontResolver;
 use hikari_shell::font_checks::{FontFamiliesWanted, FontFamilyChecks, FontFamilyChecksHandle};
+use hikari_shell::font_scan::FontScanHandle;
 use hikari_shell::{
     CommandRegistry, EditboxSelection, I18nHandle, MediaSessionHandle, Need, ServiceRegistryGlobal,
     SettingsHandle, WorkspaceHandle, editbox_selection,
@@ -41,8 +42,7 @@ pub use catalog_window_view::{
 };
 pub use catalogs::{
     CatalogAutosaveState, CatalogLoadClash, CatalogLoadCounts, CatalogLoadPreview, FolderFonts,
-    FontCatalogsEntity, FontCatalogsEvent, FontCatalogsSettings, FontScanProgress,
-    FontsFromSubtitlesOutcome,
+    FontCatalogsEntity, FontCatalogsEvent, FontCatalogsSettings, FontsFromSubtitlesOutcome,
 };
 pub use collector::{
     CollectorConflict, CollectorRowState, CollectorRowView, CollectorStage, CollectorStop,
@@ -454,6 +454,20 @@ fn answer_family_checks(catalogs: &Entity<FontCatalogsEntity>, cx: &mut App) -> 
     vec![wanted, answers]
 }
 
+fn show_font_scan(catalogs: &Entity<FontCatalogsEntity>, cx: &mut App) -> Subscription {
+    let shown = cx.new(|cx| catalogs.read(cx).scan());
+    cx.set_global(FontScanHandle(shown.clone()));
+    cx.observe(catalogs, move |catalogs, cx| {
+        let scan = catalogs.read(cx).scan();
+        if *shown.read(cx) != scan {
+            shown.update(cx, |shown, cx| {
+                *shown = scan;
+                cx.notify();
+            });
+        }
+    })
+}
+
 /// Installs [`FontServiceGlobal`], [`FontCatalogsHandle`], [`FontCollectorHandle`], and commands.
 pub fn register_fonts_ui(
     cx: &mut App,
@@ -522,8 +536,9 @@ pub fn register_fonts_ui(
     cx.set_global(FontCatalogWindowHandle(catalog_window));
     let from_subtitles = cx.new(|_| FontsFromSubtitlesState::new(catalogs.clone(), i18n.clone()));
     cx.set_global(FontsFromSubtitlesHandle(from_subtitles));
-    let answers = answer_family_checks(&catalogs, cx);
-    cx.set_global(FontsUiSubscriptions(answers));
+    let mut subscriptions = answer_family_checks(&catalogs, cx);
+    subscriptions.push(show_font_scan(&catalogs, cx));
+    cx.set_global(FontsUiSubscriptions(subscriptions));
 
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
