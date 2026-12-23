@@ -40,6 +40,8 @@ use crate::panels::tab_layouts::{set_tab_layout, tab_layout};
 use crate::tab_media::{MediaFile, TabMedia, shown_video_position, tab_media, update_tab_media};
 use crate::windows::{self, WindowPlace};
 
+pub(crate) mod project_tabs;
+
 const LAST_SESSION: &str = "last-session.json";
 const SESSION_QUESTION: &str = "sessionMessages";
 const LEGACY_LAST_SESSION: &str = "LastSession.txt";
@@ -618,6 +620,20 @@ pub(crate) fn select_row(document: DocumentId, row: i64, cx: &mut App) {
     });
 }
 
+/// The documents whose tabs the session lists, in its order.
+fn session_documents(cx: &App) -> Vec<DocumentId> {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return Vec::new();
+    };
+    let shells = windows::shells(cx);
+    if shells.len() > 1 {
+        let in_windows = shells.iter().flat_map(|&shell| ws.documents_in(shell));
+        in_windows.collect()
+    } else {
+        ws.open_documents().to_vec()
+    }
+}
+
 /// The open tabs, each starting from the record it was loaded with.
 fn current_session(cx: &mut App) -> SessionJson {
     let windows = window_records(cx);
@@ -655,12 +671,7 @@ fn current_session(cx: &mut App) -> SessionJson {
             .unwrap_or_default()
     };
     let record = |id: DocumentId| carried.get(&path_of(id)).cloned().unwrap_or_default();
-    let documents: Vec<DocumentId> = if shells.len() > 1 {
-        let in_windows = shells.iter().flat_map(|&shell| ws.documents_in(shell));
-        in_windows.collect()
-    } else {
-        ws.open_documents().to_vec()
-    };
+    let documents = session_documents(cx);
     session.tabs = documents
         .iter()
         .map(|&id| {
@@ -847,29 +858,7 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
         if let Some(&shell) = own_window.or(shells.first()) {
             ws.update(cx, |ws, cx| ws.activate_window(shell, cx));
         }
-        let path = PathBuf::from(&tab.subtitles);
-        let opened = (!tab.subtitles.is_empty() && path.is_file())
-            .then(|| open_staged(&path, None, cx))
-            .flatten();
-        let id = match opened {
-            Some(id) => {
-                select_row(id, tab.active_line, cx);
-                id
-            }
-            None => {
-                let id = ws.update(cx, |ws, cx| ws.create_new(cx));
-                if !tab.subtitles.is_empty() {
-                    unresolve(id, "subtitles", &tab.subtitles, &tab, cx);
-                    for_plugins.push(id);
-                }
-                id
-            }
-        };
-        restore_media(id, &tab, cx);
-        if let Some(layout) = &tab.layout {
-            let title = tab_title(id, cx);
-            set_tab_layout(id, layout, Some(&title), cx);
-        }
+        let id = open_saved_tab(&tab, &mut for_plugins, cx);
         if tab.current && own_window.is_some() {
             current.push(id);
         }
@@ -880,9 +869,7 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
         if own_window.is_some() {
             forget_arrangement(&mut tab);
         }
-        if !tab.subtitles.is_empty() {
-            cx.global_mut::<SessionState>().carried.insert(path, tab);
-        }
+        carry(tab, cx);
     }
     for (k, &shell) in shells.iter().enumerate() {
         let project = session.windows.get(k).and_then(|w| w["project"].as_str());
@@ -921,6 +908,44 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
         });
     }
     save_last_session_soon(cx);
+}
+
+/// Opens `tab` in the active window with its media and layout. Files that no built-in format reads
+/// are added to `for_plugins`.
+fn open_saved_tab(tab: &TabJson, for_plugins: &mut Vec<DocumentId>, cx: &mut App) -> DocumentId {
+    let path = Path::new(&tab.subtitles);
+    let opened = (!tab.subtitles.is_empty() && path.is_file())
+        .then(|| open_staged(path, None, cx))
+        .flatten();
+    let id = match opened {
+        Some(id) => {
+            select_row(id, tab.active_line, cx);
+            id
+        }
+        None => {
+            let ws = cx.global::<WorkspaceHandle>().0.clone();
+            let id = ws.update(cx, |ws, cx| ws.create_new(cx));
+            if !tab.subtitles.is_empty() {
+                unresolve(id, "subtitles", &tab.subtitles, tab, cx);
+                for_plugins.push(id);
+            }
+            id
+        }
+    };
+    restore_media(id, tab, cx);
+    if let Some(layout) = &tab.layout {
+        let title = tab_title(id, cx);
+        set_tab_layout(id, layout, Some(&title), cx);
+    }
+    id
+}
+
+/// Keeps the parts of `tab`'s record this version doesn't use, for when its file is saved again.
+fn carry(tab: TabJson, cx: &mut App) {
+    if !tab.subtitles.is_empty() {
+        let path = PathBuf::from(&tab.subtitles);
+        cx.global_mut::<SessionState>().carried.insert(path, tab);
+    }
 }
 
 fn media_exists(kind: &str, path: &str) -> bool {
@@ -1791,6 +1816,7 @@ pub(crate) fn install(
             .detach();
         }
         cx.on_app_quit(|cx| {
+            crate::projects::keep_open_tabs(cx);
             save_last_session(true, cx);
             async {}
         })
