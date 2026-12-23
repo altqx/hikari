@@ -8,7 +8,9 @@ use gpui::{
     deferred, div, point, prelude::*, px,
 };
 use gpui_component::Sizable as _;
-use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::input::{
+    Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState,
+};
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::Tier;
@@ -932,13 +934,18 @@ fn step_index(current: Option<usize>, delta: isize, len: usize) -> Option<usize>
     Some((from + delta).clamp(0, len as isize - 1) as usize)
 }
 
-fn typeahead(items: &[SharedString], current: Option<usize>, ch: &str) -> Option<usize> {
+/// The next item after `current` that starts with the letter `ch`, going round at the end.
+pub fn next_starting_with<S: AsRef<str>>(
+    items: &[S],
+    current: Option<usize>,
+    ch: &str,
+) -> Option<usize> {
     let needle = ch.to_lowercase();
     let len = items.len();
     let start = current.map_or(0, |i| i + 1);
     (0..len)
         .map(|k| (start + k) % len)
-        .find(|&i| items[i].to_lowercase().starts_with(&needle))
+        .find(|&i| items[i].as_ref().to_lowercase().starts_with(&needle))
 }
 
 impl RenderOnce for ComboBox {
@@ -1077,7 +1084,7 @@ impl RenderOnce for ComboBox {
                     }
                     _ => match ks.key_char.as_deref() {
                         Some(ch) if !ch.trim().is_empty() && !ks.modifiers.control => {
-                            let found = typeahead(&key_items, current, ch);
+                            let found = next_starting_with(&key_items, current, ch);
                             choose(found, window, cx);
                             found.is_some()
                         }
@@ -1141,12 +1148,14 @@ fn combo_glow(colours: &ControlColours) -> Div {
 }
 
 /// qt-final's editable `ComboBox`: a field-coloured [`TextField`]-like box with the same
-/// chevron, whose list replaces the text with the picked row. Typing closes the list.
+/// chevron, whose list replaces the text with the picked row. Typing closes the list and completes
+/// a known entry, Up and Down step through the entries, and Alt+Down opens the list.
 #[derive(IntoElement)]
 pub struct EditableComboBox {
     id: ElementId,
     state: Entity<InputState>,
     items: Vec<SharedString>,
+    values: Option<Vec<SharedString>>,
     label: Option<SharedString>,
     description: Option<SharedString>,
     disabled: bool,
@@ -1158,6 +1167,78 @@ pub struct EditableComboBox {
 struct EditablePopup {
     open_on: Option<SharedString>,
     bounds: Option<Bounds<Pixels>>,
+    values: Rc<[SharedString]>,
+    unselected: usize,
+    _typing: Subscription,
+}
+
+impl EditablePopup {
+    fn new(state: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            open_on: None,
+            bounds: None,
+            values: Rc::default(),
+            unselected: 0,
+            _typing: cx.subscribe_in(state, window, Self::complete),
+        }
+    }
+
+    fn complete(
+        &mut self,
+        state: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        let input = state.read(cx);
+        let typed = input.value();
+        let end = typed.len();
+        if input.is_composing() || input.selected_range() != (end..end) {
+            return;
+        }
+        let grew = end > std::mem::replace(&mut self.unselected, end);
+        if !grew {
+            return;
+        }
+        let Some(rest) = completion(&self.values, &typed).map(str::to_owned) else {
+            return;
+        };
+        state.update(cx, |input, cx| {
+            let whole = end + rest.len();
+            input.insert(rest, window, cx);
+            input.set_selected_range_with_direction(end..whole, true, cx);
+        });
+    }
+}
+
+/// What finishes `typed` into the shortest entry that starts with it, as in Qt's editable `ComboBox`.
+pub fn completion<'a>(entries: &'a [impl AsRef<str>], typed: &str) -> Option<&'a str> {
+    if typed.is_empty() {
+        return None;
+    }
+    entries
+        .iter()
+        .filter_map(|entry| after_prefix(entry.as_ref(), typed))
+        .min_by_key(|rest| rest.len())
+        .filter(|rest| !rest.is_empty())
+}
+
+fn entry_index(entries: &[SharedString], text: &str) -> Option<usize> {
+    entries.iter().position(|entry| entry.trim() == text.trim())
+}
+
+fn after_prefix<'a>(entry: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut rest = entry.chars();
+    prefix
+        .chars()
+        .all(|wanted| {
+            rest.next()
+                .is_some_and(|ch| ch.to_lowercase().eq(wanted.to_lowercase()))
+        })
+        .then_some(rest.as_str())
 }
 
 impl EditableComboBox {
@@ -1170,6 +1251,7 @@ impl EditableComboBox {
             id: id.into(),
             state: state.clone(),
             items,
+            values: None,
             label: None,
             description: None,
             disabled: false,
@@ -1177,6 +1259,12 @@ impl EditableComboBox {
             height: None,
             on_select: None,
         }
+    }
+
+    /// What each row puts in the box, where that isn't the text the list shows.
+    pub fn values(mut self, values: Vec<SharedString>) -> Self {
+        self.values = Some(values);
+        self
     }
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
@@ -1219,19 +1307,37 @@ impl RenderOnce for EditableComboBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let enabled = !self.disabled;
-        let popup =
-            window.use_keyed_state(ElementId::from((self.id.clone(), "popup")), cx, |_, _| {
-                EditablePopup {
-                    open_on: None,
-                    bounds: None,
-                }
-            });
+        let popup_id = format!("popup-{}", self.state.entity_id());
+        let popup = window.use_keyed_state(
+            ElementId::from((self.id.clone(), popup_id)),
+            cx,
+            |window, cx| EditablePopup::new(&self.state, window, cx),
+        );
+        let items: Rc<[SharedString]> = self.items.into();
+        let values = self.values.map_or_else(|| Rc::clone(&items), Rc::from);
         let text = self.state.read(cx).value();
+        let unselected = text.len() - self.state.read(cx).selected_range().len();
+        popup.update(cx, |p, _| {
+            p.values = Rc::clone(&values);
+            p.unselected = unselected;
+        });
         let open = enabled && popup.read(cx).open_on.as_ref() == Some(&text);
-        let current = self
-            .items
-            .iter()
-            .position(|item| item.trim() == text.trim());
+        let current = entry_index(&values, &text);
+        let choose: SelectHandler = {
+            let state = self.state.clone();
+            let popup = popup.clone();
+            let on_select = self.on_select;
+            let values = Rc::clone(&values);
+            Rc::new(move |index, window, cx| {
+                if let Some(value) = values.get(index).cloned() {
+                    popup.update(cx, |p, _| p.unselected = value.len());
+                    state.update(cx, |s, cx| s.set_value(value, window, cx));
+                }
+                if let Some(handler) = &on_select {
+                    handler(index, window, cx);
+                }
+            })
+        };
         let menu = TextMenu::new(&self.state, window, cx);
         let focus = self.state.read(cx).focus_handle(cx);
         let typing = enabled && focus.is_focused(window) && !menu.is_open(cx);
@@ -1351,6 +1457,34 @@ impl RenderOnce for EditableComboBox {
             .child(input)
             .child(opener);
         if enabled {
+            let step = |delta: isize| {
+                let choose = Rc::clone(&choose);
+                let values = Rc::clone(&values);
+                let state = self.state.clone();
+                move |window: &mut Window, cx: &mut App| {
+                    let current = entry_index(&values, &state.read(cx).value());
+                    let next = step_index(current, delta, values.len());
+                    if let Some(index) = next.filter(|_| next != current) {
+                        choose(index, window, cx);
+                        window.refresh();
+                    }
+                    cx.stop_propagation();
+                }
+            };
+            let (up, down) = (step(-1), step(1));
+            let opener = popup.clone();
+            let open_on = text.clone();
+            face = face
+                .capture_action(move |_: &MoveUp, window, cx| up(window, cx))
+                .capture_action(move |_: &MoveDown, window, cx| down(window, cx))
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let keys = &event.keystroke;
+                    if keys.key == "down" && keys.modifiers.alt {
+                        opener.update(cx, |p, _| p.open_on = Some(open_on.clone()));
+                        cx.stop_propagation();
+                        window.refresh();
+                    }
+                });
             let opened = popup.clone();
             let field_focus = focus.clone();
             face = popup_actions(face, open, move |open, window, cx| {
@@ -1365,10 +1499,6 @@ impl RenderOnce for EditableComboBox {
         if open && let Some(anchor) = popup.read(cx).bounds {
             let closer = popup.clone();
             let field_focus = focus.clone();
-            let picked_state = self.state.clone();
-            let items: Rc<[SharedString]> = self.items.into();
-            let picked_items = Rc::clone(&items);
-            let on_select = self.on_select;
             let list = ComboPopupList::new(
                 ElementId::from((self.id.clone(), "list")),
                 anchor,
@@ -1380,14 +1510,7 @@ impl RenderOnce for EditableComboBox {
                 window.focus(&field_focus, cx);
                 window.refresh();
             })
-            .on_select(move |index, window, cx| {
-                if let Some(item) = picked_items.get(index).cloned() {
-                    picked_state.update(cx, |s, cx| s.set_value(item, window, cx));
-                }
-                if let Some(handler) = &on_select {
-                    handler(index, window, cx);
-                }
-            });
+            .on_select(move |index, window, cx| choose(index, window, cx));
             root = root.child(list);
         }
         root
@@ -1563,7 +1686,7 @@ impl RenderOnce for ComboPopupList {
                     "end" => step_index(None, -1, len),
                     _ => match ks.key_char.as_deref() {
                         Some(ch) if !ch.trim().is_empty() && !ks.modifiers.control => {
-                            typeahead(&key_items, now, ch)
+                            next_starting_with(&key_items, now, ch)
                         }
                         _ => return,
                     },
@@ -2065,13 +2188,14 @@ fn parse_value(text: &str, decimals: u32) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::{
-        FieldInput, TextArea, int_input, parse_value, shown_number, stored_number, value_text,
+        EditableComboBox, FieldInput, TextArea, int_input, parse_value, shown_number,
+        stored_number, value_text,
     };
     use gpui::{
         Context, Entity, IntoElement, Modifiers, MouseButton, Render, TestAppContext, Window, div,
         point, prelude::*, px, size,
     };
-    use gpui_component::input::TextareaState;
+    use gpui_component::input::{InputState, TextareaState};
 
     struct ShortText(Entity<TextareaState>);
 
@@ -2106,6 +2230,45 @@ mod tests {
 
         let text = view.read_with(cx, |view, cx| view.0.read(cx).value());
         assert_eq!(text, "ab\ncde");
+    }
+
+    struct Names(Entity<InputState>);
+
+    impl Render for Names {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let names = ["Narrator", "Nanami", "Zoe"].map(Into::into).to_vec();
+            div()
+                .size_full()
+                .child(EditableComboBox::new("names", &self.0, names))
+        }
+    }
+
+    #[gpui::test]
+    fn an_editable_combo_box_steps_completes_and_opens_from_the_keyboard(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::install_shell_globals(cx);
+        });
+        let (view, cx) =
+            cx.add_window_view(|window, cx| Names(cx.new(|cx| InputState::new(window, cx))));
+        let input = view.read_with(cx, |view, _| view.0.clone());
+        input.update_in(cx, |input, window, cx| input.focus(window, cx));
+        cx.run_until_parked();
+        let mut after = |keys: &str| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            input.read_with(cx, |input, _| {
+                (input.value().to_string(), input.selected_range())
+            })
+        };
+
+        assert_eq!(after("down down").0, "Nanami");
+        assert_eq!(after("up up").0, "Narrator");
+        assert_eq!(after("ctrl-a n"), ("nanami".to_owned(), 1..6));
+        assert_eq!(after("a r"), ("narrator".to_owned(), 3..8));
+        assert_eq!(after("end"), ("narrator".to_owned(), 8..8));
+        assert_eq!(after("backspace"), ("narrato".to_owned(), 7..7));
+        assert_eq!(after("alt-down down down enter").0, "Nanami");
     }
 
     #[test]
