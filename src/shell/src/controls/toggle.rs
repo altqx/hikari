@@ -325,6 +325,7 @@ pub struct SegmentedButtons {
     current: usize,
     label: SharedString,
     disabled: bool,
+    shortens: bool,
     on_activate: Option<IndexHandler>,
 }
 
@@ -336,8 +337,15 @@ impl SegmentedButtons {
             current,
             label: SharedString::default(),
             disabled: false,
+            shortens: false,
             on_activate: None,
         }
+    }
+
+    /// Shortens the labels where the parent is too narrow for them.
+    pub fn shortens(mut self) -> Self {
+        self.shortens = true;
+        self
     }
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
@@ -406,6 +414,7 @@ impl RenderOnce for SegmentedButtons {
                 .relative()
                 .flex_1()
                 .flex_basis(px(0.0))
+                .min_w_0()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -449,9 +458,9 @@ impl RenderOnce for SegmentedButtons {
                 && let Some(icon) =
                     super::button::icon_element(role, 16.0, c.text, !enabled, window, cx)
             {
-                cell = cell.child(icon);
+                cell = cell.child(div().flex_none().child(icon));
             }
-            cell = cell.child(segment.text.clone());
+            cell = cell.child(div().min_w_0().truncate().child(segment.text.clone()));
             if let Some(focus) = &focus {
                 cell = cell.track_focus(focus);
             }
@@ -478,7 +487,10 @@ impl RenderOnce for SegmentedButtons {
         div()
             .relative()
             .h(px(CONTROL_HEIGHT))
-            .min_w(px(least_width))
+            .map(|group| match self.shortens {
+                true => group.w(px(least_width)).max_w_full(),
+                false => group.min_w(px(least_width)),
+            })
             .child(strip)
             .children(outline)
     }

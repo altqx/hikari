@@ -12,7 +12,9 @@ use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_plugin_protocol::DEFAULT_PANEL_ICON;
 use hikari_settings::{SettingValue, ids};
-use hikari_shell::controls::{Button, CheckBox, LinkButton, Popover, ToolButton};
+use hikari_shell::controls::{
+    Button, CheckBox, LinkButton, Popover, Segment, SegmentedButtons, ToolButton,
+};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, EmptyStateView, I18nEntity, PanelDescriptor,
     PanelRegistration, SettingsHandle, active_theme, colour_to_rgba, panel_padding_px,
@@ -611,7 +613,6 @@ impl Render for PluginsPanelView {
         let muted = colour_to_rgba(roles.muted());
         let line = colour_to_rgba(roles.line());
         let select = colour_to_rgba(roles.select());
-        let control = colour_to_rgba(roles.control());
         let pad = panel_padding_px();
 
         let updates = cx
@@ -657,6 +658,27 @@ impl Render for PluginsPanelView {
                 )
                 .children(self.updates_popover(cx))
         });
+        let views = market.is_some().then(|| {
+            SegmentedButtons::new(
+                "pluginManagerView",
+                vec![
+                    Segment::new(installed_tab_label).icon("plugins"),
+                    Segment::new(marketplace_tab_label).icon("marketplace"),
+                ],
+                usize::from(self.controller.tab == PluginsTab::Marketplace),
+            )
+            .shortens()
+            .aria_label(self.title.clone())
+            .on_activate(cx.processor(|this, index, window, cx| {
+                if index == 0 {
+                    this.controller.set_tab(PluginsTab::Installed);
+                } else if let Some(market) = this.market_view(window, cx) {
+                    this.controller.set_tab(PluginsTab::Marketplace);
+                    market.update(cx, |market, cx| market.open(window, cx));
+                }
+                cx.notify();
+            }))
+        });
         let tab_bar = div()
             .id("plugins-panel-tabs")
             .flex()
@@ -666,54 +688,7 @@ impl Render for PluginsPanelView {
             .pb(px(ThemeMetrics::SPACING[1]))
             .border_b_1()
             .border_color(line)
-            .child(
-                div()
-                    .id("plugins-tab-installed")
-                    .px_2()
-                    .py_1()
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(if self.controller.tab == PluginsTab::Installed {
-                        select
-                    } else {
-                        control
-                    })
-                    .text_xs()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                            this.controller.set_tab(PluginsTab::Installed);
-                            cx.notify();
-                        }),
-                    )
-                    .child(installed_tab_label),
-            )
-            .child(
-                div()
-                    .id("plugins-tab-marketplace")
-                    .px_2()
-                    .py_1()
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(if self.controller.tab == PluginsTab::Marketplace {
-                        select
-                    } else {
-                        control
-                    })
-                    .text_xs()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            if let Some(market) = this.market_view(window, cx) {
-                                this.controller.set_tab(PluginsTab::Marketplace);
-                                window.prevent_default();
-                                market.update(cx, |market, cx| market.open(window, cx));
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .child(marketplace_tab_label),
-            )
+            .children(views)
             .child(div().flex_1())
             .child(
                 ToolButton::new(
