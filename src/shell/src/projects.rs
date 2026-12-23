@@ -43,6 +43,13 @@ impl ProjectsEntity {
         Self::default()
     }
 
+    /// Each window that has a Project open, with its Project.
+    pub fn projects(&self) -> impl Iterator<Item = (WindowId, &OpenProject)> {
+        self.projects
+            .iter()
+            .map(|(&window, project)| (window, project))
+    }
+
     pub fn project(&self, window: WindowId) -> Option<&OpenProject> {
         self.projects.get(&window)
     }

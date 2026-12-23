@@ -28,9 +28,25 @@ pub struct ProjectProperties {
     pub video_frame_shown: i64,
     pub audio_file: String,
     pub video_file: String,
+    /// `None` when the app can't tell: a script then finds none of these keys.
+    pub video_setup: Option<VideoSetup>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoSetup {
     pub keyframes_file: String,
     pub timecodes_file: String,
-    pub video_zoom: f64,
+    pub zoom: f64,
+}
+
+impl Default for VideoSetup {
+    fn default() -> Self {
+        Self {
+            keyframes_file: String::new(),
+            timecodes_file: String::new(),
+            zoom: 1.0,
+        }
+    }
 }
 
 impl Default for ProjectProperties {
@@ -39,9 +55,7 @@ impl Default for ProjectProperties {
             video_frame_shown: 0,
             audio_file: String::new(),
             video_file: String::new(),
-            keyframes_file: String::new(),
-            timecodes_file: String::new(),
-            video_zoom: 1.0,
+            video_setup: Some(VideoSetup::default()),
         }
     }
 }
@@ -190,6 +204,17 @@ struct RouterState {
     frames: Vec<HeldFrame>,
 }
 
+/// What a router keeps between requests: open questions and the last frames.
+#[derive(Clone, Default)]
+pub struct RouterMemory(Rc<RefCell<RouterState>>);
+
+impl RouterMemory {
+    /// Forgets the frames; an answer to a question that is still open is then ignored.
+    pub fn withdraw(&self) {
+        *self.0.borrow_mut() = RouterState::default();
+    }
+}
+
 type PathContextFn<'a> = Box<dyn Fn() -> AutomationPathContext + 'a>;
 type TranslateFn<'a> = Box<dyn Fn(&str) -> String + 'a>;
 
@@ -236,6 +261,10 @@ fn strings_reply(values: Vec<String>) -> HostServiceReply {
 
 impl<'a> AutomationServiceRouter<'a> {
     pub fn new() -> Self {
+        Self::with_memory(&RouterMemory::default())
+    }
+
+    pub fn with_memory(memory: &RouterMemory) -> Self {
         Self {
             media: None,
             clipboard: None,
@@ -246,7 +275,7 @@ impl<'a> AutomationServiceRouter<'a> {
             glyphs: None,
             paths: None,
             translate: None,
-            state: Rc::new(RefCell::new(RouterState::default())),
+            state: Rc::clone(&memory.0),
         }
     }
 
@@ -396,13 +425,12 @@ impl<'a> AutomationServiceRouter<'a> {
                     return;
                 };
                 let mut out = integers_reply(vec![v.video_frame_shown]);
-                out.strings = vec![
-                    v.audio_file,
-                    v.video_file,
-                    v.keyframes_file,
-                    v.timecodes_file,
-                ];
-                out.numbers = vec![v.video_zoom];
+                out.strings = vec![v.audio_file, v.video_file];
+                if let Some(setup) = v.video_setup {
+                    out.strings
+                        .extend([setup.keyframes_file, setup.timecodes_file]);
+                    out.numbers.push(setup.zoom);
+                }
                 reply(out);
             }
             HostService::FileName => {

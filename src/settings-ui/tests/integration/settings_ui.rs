@@ -110,6 +110,7 @@ fn shortcuts_page_saves_macro_plugin_and_built_in_edits_and_undoes_them(cx: &mut
                     id: "Script blur.lua-0".to_owned(),
                     title: "Blur edges".to_owned(),
                     script_name: "blur.lua".to_owned(),
+                    script_sha256: String::new(),
                 },
                 cx,
             );

@@ -2133,7 +2133,15 @@ pub struct ToastHost {
     hovered: Option<u64>,
     closed: Vec<FocusHandle>,
     focus_outside: Option<WeakFocusHandle>,
+    pinned: Vec<PinnedCard>,
     _i18n_sub: Option<Subscription>,
+}
+
+struct PinnedCard {
+    order: u32,
+    view: AnyView,
+    is_shown: Box<dyn Fn(&gpui::App) -> bool>,
+    _changes: Subscription,
 }
 
 impl EventEmitter<ToastHostEvent> for ToastHost {}
@@ -2149,8 +2157,33 @@ impl ToastHost {
             hovered: None,
             closed: Vec::new(),
             focus_outside: None,
+            pinned: Vec::new(),
             _i18n_sub: None,
         }
+    }
+
+    /// Keeps `view` below the notices while `is_shown`, as the cards in qt-final's `ToastStack`;
+    /// the lowest `order` is on top. Turning notices off doesn't hide it.
+    pub fn pin<V: Render>(
+        &mut self,
+        order: u32,
+        view: Entity<V>,
+        is_shown: impl Fn(&V) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let watched = view.downgrade();
+        self.pinned.push(PinnedCard {
+            order,
+            _changes: cx.observe(&view, |_, _, cx| cx.notify()),
+            view: view.into(),
+            is_shown: Box::new(move |cx| {
+                watched
+                    .upgrade()
+                    .is_some_and(|view| is_shown(view.read(cx)))
+            }),
+        });
+        self.pinned.sort_by_key(|card| card.order);
+        cx.notify();
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -2456,7 +2489,13 @@ impl Render for ToastHost {
             .find(|t| matches!(t.level, ToastLevel::Warning | ToastLevel::Error))
             .map(|t| t.message.clone())
             .unwrap_or_default();
-        if self.toasts.is_empty() && self.folded == 0 {
+        let pinned: Vec<AnyView> = self
+            .pinned
+            .iter()
+            .filter(|card| (card.is_shown)(cx))
+            .map(|card| card.view.clone())
+            .collect();
+        if self.toasts.is_empty() && self.folded == 0 && pinned.is_empty() {
             return div()
                 .child(LiveRegion::polite(
                     "hikari-toast-live-polite",
@@ -2665,7 +2704,7 @@ impl Render for ToastHost {
             );
         }
 
-        stack
+        stack.children(pinned)
     }
 }
 
