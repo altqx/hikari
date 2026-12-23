@@ -23,6 +23,36 @@ pub struct HssExport {
     file: PathBuf,
     project: Option<PathBuf>,
     app_version: String,
+    version: HssVersion,
+    contents: AssContents,
+}
+
+/// Which Lines of a `.hss` an exported file gets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HssVersion {
+    #[default]
+    Everything,
+    ForcedOnly,
+    /// Without the Lines that describe sound.
+    NoSoundLines,
+}
+
+/// What an ASS made from a `.hss` has besides its Lines and styles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AssContents {
+    /// The fonts and graphics that belong to the `.hss`.
+    pub embed_files: bool,
+    /// The karaoke and templates as Aegisub reads them.
+    pub include_sources: bool,
+}
+
+impl Default for AssContents {
+    fn default() -> Self {
+        Self {
+            embed_files: true,
+            include_sources: false,
+        }
+    }
 }
 
 /// Why an open `.hss` wasn't exported.
@@ -50,7 +80,20 @@ impl HssExport {
             project: nearest_project_root(&file),
             file,
             app_version,
+            version: HssVersion::default(),
+            contents: AssContents::default(),
         })
+    }
+
+    pub fn with_contents(self, contents: AssContents) -> Self {
+        Self { contents, ..self }
+    }
+
+    pub fn as_version(&self, version: HssVersion) -> Self {
+        Self {
+            version,
+            ..self.clone()
+        }
     }
 
     /// The ASS that `document` compiles to, and `options` for it. A Line keeps its id.
@@ -63,8 +106,8 @@ impl HssExport {
     ) -> Result<(SubtitleDocument, ExportOptions), HssNotExported> {
         let target = match format {
             ExportFormat::Ass => Target::Ass {
-                include_sources: false,
-                embed_fonts: true,
+                include_sources: self.contents.include_sources,
+                embed_fonts: self.contents.embed_files,
             },
             other => Target::Export(other),
         };
@@ -73,8 +116,8 @@ impl HssExport {
             project: self.project.as_deref(),
             output,
             target,
-            forced_only: false,
-            no_sdh: false,
+            forced_only: self.version == HssVersion::ForcedOnly,
+            no_sdh: self.version == HssVersion::NoSoundLines,
             app_version: &self.app_version,
             export: options.clone(),
             generators: &NoopGeneratorProvider,

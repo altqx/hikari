@@ -35,6 +35,8 @@ pub struct ExportReport {
     pub nothing_lost_text: String,
     pub ran_before: String,
     pub srv3_saved: String,
+    /// One text for each file after the first.
+    pub also_saved: Vec<String>,
     pub lost: Vec<ExportLossGroup>,
     pub lines_written: usize,
     pub nothing_lost: bool,
@@ -159,6 +161,7 @@ impl ExportDialogView {
         };
         let notes = [&report.ran_before, &report.skipped, &report.srv3_saved]
             .into_iter()
+            .chain(&report.also_saved)
             .filter(|note| !note.is_empty())
             .map(|note| export_hint(note.clone(), cx));
         div()

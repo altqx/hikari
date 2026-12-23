@@ -9,7 +9,8 @@ use hikari_shell::commit_pending_edits;
 
 use super::{
     BASE_DIALOG_HEIGHT_PX, ExportConsent, ExportDialogEvent, ExportDialogView, ExportLineScope,
-    ExportQuestion, ExportQuestionKind, ExportReport, ExportWriteError, RunsOn, write_export,
+    ExportQuestion, ExportQuestionKind, ExportReport, ExportWriteError, RunsOn, is_source_file,
+    write_export,
 };
 
 /// A file format that a plugin writes.
@@ -87,12 +88,16 @@ impl ExportDialogView {
             self.problem = text("export-is-a-folder", &folder, cx);
             return;
         }
+        if is_source_file(&destination) {
+            self.problem = text("export-is-named-hss", &[], cx);
+            return;
+        }
         self.destination = destination.to_string_lossy().into_owned();
-        if destination.exists() && consent.replace.as_ref() != Some(&destination) {
+        if destination.exists() && !consent.replace.contains(&destination) {
             self.question = Some(ExportQuestion {
                 kind: ExportQuestionKind::ReplaceExisting,
                 detail: String::new(),
-                destination,
+                replaced: vec![destination],
                 consent,
             });
             return;
@@ -157,6 +162,7 @@ impl ExportDialogView {
             return;
         }
         self.save_remembered_choice(cx);
+        self.shown_file.clone_from(&destination);
         let mut saved = FluentArgs::new();
         saved.set("arg1", FluentValue::from(name_of(&destination)));
         saved.set("count", FluentValue::from(exported.lines as i64));

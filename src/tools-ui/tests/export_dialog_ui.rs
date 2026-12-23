@@ -21,6 +21,7 @@ use hikari_i18n::Pseudo;
 use hikari_settings::{MemoryStorage, SettingValue, SettingsStorage as _, WindowId, find_setting};
 use hikari_shell::{CommandRegistry, UiFont, WorkspaceEntity, WorkspaceHandle};
 use hikari_tools_ui::dialog_window::is_dialog_open;
+use hikari_tools_ui::hss_export::HssVersion;
 use hikari_tools_ui::{
     EXPORT_COMMAND_ID, ExportDialogView, ExportLineScope, ExportQuestionKind, ShownLines,
     export_filters_to_save, open_export_window,
@@ -637,7 +638,13 @@ style: Default
 
 @cccccccc 3 4
 style: Default
+forced
 > Second
+
+@dddddddd 5 6
+style: Default
+sound
+> Door
 ";
     let dir = temp_dir("export-hss");
     fs::write(dir.join("op.hss"), OPENING).expect("write the opening");
@@ -668,7 +675,9 @@ style: Default
     open("ep.hss", EPISODE, cx);
     cx.update(|cx| {
         let session = env.workspace.read(cx).active_session_entity().unwrap();
-        let second = session.read(cx).document().lines().last().unwrap().id;
+        let document = session.read(cx).document().clone();
+        let mut lines = document.lines();
+        let second = lines.find(|line| line.text == b"Second").unwrap().id;
         session.update(cx, |session, cx| {
             session.set_selection(Selection::single(second), cx);
         });
@@ -681,6 +690,30 @@ style: Default
     }
     assert!(export("ep.hss", "srt", "all", cx).is_err());
     assert_eq!(fs::read_to_string(dir.join("ep.hss")).unwrap(), EPISODE);
+
+    let dialog = cx.update(|cx| {
+        let (workspace, settings) = (env.workspace.clone(), env.settings.clone());
+        let focus = env.editor_focus.clone();
+        cx.new(|cx| ExportDialogView::new(workspace, settings, focus, cx))
+    });
+    let saved = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
+    fs::write(dir.join("v.no-sdh.srt"), "theirs").expect("write another file");
+    dialog.update(cx, |d, cx| {
+        assert!(d.open_for_active_document(cx));
+        d.choose("srt", dir.join("v.srt").to_string_lossy(), cx);
+        d.set_version(HssVersion::Everything, false, cx);
+        assert!(!d.run_enabled());
+        d.set_version(HssVersion::NoSoundLines, true, cx);
+        d.set_version(HssVersion::ForcedOnly, true, cx);
+    });
+    run(&dialog, cx);
+    assert!(!dir.join("v.forced.srt").exists());
+    assert_eq!(saved("v.no-sdh.srt"), "theirs");
+    answer(&dialog, "replace", cx);
+    let (forced, no_sound) = (saved("v.forced.srt"), saved("v.no-sdh.srt"));
+    assert!(forced.contains("Second") && !forced.contains("First"));
+    assert!(no_sound.contains("First") && !no_sound.contains("Door"));
+    assert!(!dir.join("v.srt").exists());
 
     let graph = format!("{EPISODE}\n[graph gggggggg] Sparkles\nbody:\n  {{}}\n");
     open("graph.hss", &graph, cx);

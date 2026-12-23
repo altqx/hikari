@@ -328,6 +328,30 @@ export-all-files = All files (*)
 
 export-options = Options
 
+export-versions = Versions
+
+export-version-everything = Everything
+
+export-version-forced = Forced lines only
+
+export-version-no-sound = Without sound descriptions
+
+export-version =
+    { $count ->
+        [one] { $version } · { $file } · { $count } line
+       *[other] { $version } · { $file } · { $count } lines
+    }
+
+export-embed-files = Embed the fonts and graphics
+
+export-include-sources = Include the karaoke and templates, for Aegisub
+
+export-also-saved =
+    { $count ->
+        [one] Also saved { $file } · { $count } line
+       *[other] Also saved { $file } · { $count } lines
+    }
+
 export-srv3-style-options = srv3 style options
 
 export-style = Style

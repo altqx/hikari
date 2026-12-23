@@ -104,7 +104,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 ## Export (8)
 
 - **Versions:** ☑ Everything, ☐ Forced lines only (`ep04.forced.ass`), ☐ Without sound descriptions (`ep04.no-sdh.ass`), each with its number of Lines. Export needs at least one.
-- **Options** for ASS: ☐ Embed the fonts and graphics, ☐ Include the karaoke and templates, for Aegisub.
+- **Options** for ASS: ☑ Embed the fonts and graphics, as an `.ass` keeps its own, ☐ Include the karaoke and templates, for Aegisub.
 - **All or nothing:** if a generated Line can't be made, nothing is written, and the toast says "Not exported" with the reason and **Show problems**.
 
 ## Problems in the file (9)

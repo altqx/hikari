@@ -4,6 +4,7 @@ mod plugin_formats;
 mod report;
 mod run;
 mod srv3_table;
+mod versions;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -22,10 +23,10 @@ use hikari_document::{
     Command, DocumentId, LineId, SaveError, Selection, SharedLine, SubtitleDocument, atomic_write,
 };
 use hikari_export::{
-    ExportFormat, ExportLoss, ExportOptions, ExportResult, Srv3StyleOptions, TtmlProfile,
-    set_srv3_style_options, srv3_style_options,
+    ExportFormat, ExportLoss, ExportOptions, Srv3StyleOptions, TtmlProfile, set_srv3_style_options,
+    srv3_style_options,
 };
-use hikari_hss_session::HSS_EXTENSION;
+use hikari_hss_session::{HSS_EXTENSION, HssBinding};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::{SettingValue, SettingsStorage as _, WindowId, find_setting, ids};
@@ -62,6 +63,7 @@ pub use plugin_formats::{
 use report::ReportList;
 pub use report::{ExportLossGroup, ExportReport};
 use run::{ExportJob, ExportOutcome, PROGRESS_INTERVAL, RunSignals, RunningExport, WrittenExport};
+use versions::HssChoices;
 
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
 const DIALOG_ID: &str = "export";
@@ -617,13 +619,14 @@ pub enum ExportQuestionKind {
 pub struct ExportQuestion {
     pub kind: ExportQuestionKind,
     pub detail: String,
-    destination: PathBuf,
+    /// The files that would be replaced.
+    replaced: Vec<PathBuf>,
     consent: ExportConsent,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct ExportConsent {
-    replace: Option<PathBuf>,
+    replace: Vec<PathBuf>,
     write_unencodable: bool,
 }
 
@@ -989,6 +992,10 @@ pub struct ExportDialogView {
     srv3_popover: Srv3ColourPopoverState,
     before_export: BeforeExportState,
     mux: bool,
+    is_hss: bool,
+    hss_choices: HssChoices,
+    /// The file that Show the file shows.
+    shown_file: PathBuf,
 
     question: Option<ExportQuestion>,
     problem: String,
@@ -1052,6 +1059,9 @@ impl ExportDialogView {
             srv3_popover: Srv3ColourPopoverState::default(),
             before_export: BeforeExportState::default(),
             mux: false,
+            is_hss: false,
+            hss_choices: HssChoices::default(),
+            shown_file: PathBuf::new(),
             question: None,
             problem: String::new(),
             write_failed: false,
@@ -1260,7 +1270,7 @@ impl ExportDialogView {
     }
 
     pub fn run_enabled(&self) -> bool {
-        if self.exporting() || self.destination.trim().is_empty() {
+        if self.exporting() || self.destination.trim().is_empty() || self.versions().is_empty() {
             return false;
         }
         if self.fps_visible() {
@@ -1313,12 +1323,19 @@ impl ExportDialogView {
         self.srv3_popover = Srv3ColourPopoverState::default();
         self.before_export = BeforeExportState::new(&loaded_scripts(cx).scripts);
         self.mux = false;
+        self.hss_choices = HssChoices::default();
+        let hss_language = {
+            let binding = HssBinding::of(session_entity.read(cx).document());
+            self.is_hss = binding.is_some();
+            binding.and_then(|binding| binding.hss().header.language.clone())
+        };
         self.formats = formats_for(session_entity.read(cx).document().parts().format);
 
         let remembered = self.load_remembered_choice(&doc_key, cx);
         self.format = ExportFormat::Srt;
         self.plugin_format = None;
         if let Some(obj) = remembered.as_object() {
+            self.hss_choices = HssChoices::remembered(obj);
             if let Some(id) = obj.get("format").and_then(Value::as_str)
                 && self.offers(id)
             {
@@ -1379,6 +1396,10 @@ impl ExportDialogView {
             {
                 self.encoding_index = idx;
             }
+        }
+        if let Some(language) = hss_language {
+            self.options.language = language.as_bytes().to_vec();
+            self.language_text = language;
         }
         self.destination = self.suggested_destination(self.extension());
 
@@ -1455,7 +1476,7 @@ impl ExportDialogView {
     }
 
     fn save_remembered_choice(&self, cx: &mut Context<Self>) {
-        let choice = json!({
+        let mut choice = json!({
             "format": self.format_id(),
             "mergeOverlaps": self.options.merge_overlaps,
             "srtFontColour": self.options.srt_font_colour,
@@ -1477,6 +1498,7 @@ impl ExportDialogView {
             "encoding": self.encoding_name(),
             "mux": self.mux,
         });
+        self.hss_choices.remember_in(&mut choice);
         let encoded = choice.to_string();
         let rows = self.settings.read(cx).list("export.choices", WindowId(0));
         let mut out = Vec::new();
@@ -1737,7 +1759,7 @@ impl ExportDialogView {
         let mut consent = q.consent;
         match (q.kind, answer) {
             (ExportQuestionKind::ReplaceExisting, "replace") => {
-                consent.replace = Some(q.destination);
+                consent.replace.extend(q.replaced);
             }
             (ExportQuestionKind::UnencodableChars, "write") => consent.write_unencodable = true,
             _ => {
@@ -1851,7 +1873,12 @@ impl ExportDialogView {
         let Some(session_entity) = self.target_session(cx) else {
             return Err(text("export-there-is-nothing-to-export", cx));
         };
-        let hss = self.document_id.and_then(|id| HssExport::of(id, cx));
+        let contents = self.hss_choices.contents;
+        let hss = self
+            .document_id
+            .and_then(|id| HssExport::of(id, cx))
+            .map(|hss| hss.with_contents(contents));
+        let versions = self.versions().to_vec();
         if (self.format == ExportFormat::Ass || hss.is_some())
             && let Some(document) = self.document_id
             && is_own_file(self.workspace.read(cx), document, &destination)
@@ -1888,6 +1915,7 @@ impl ExportDialogView {
         Ok(ExportJob {
             document,
             hss,
+            versions,
             destination,
             format: self.format,
             encoding: self.encoding_name(),
@@ -1947,7 +1975,6 @@ impl ExportDialogView {
 
     fn finish(&mut self, job: ExportJob, outcome: ExportOutcome, cx: &mut Context<Self>) {
         self.end_run(cx);
-        self.destination = job.destination.to_string_lossy().into_owned();
         match outcome {
             ExportOutcome::NotCompiled(why) => self.problem = why.text(cx),
             ExportOutcome::StepsFailed(steps) => self.before_export.outcome = steps,
@@ -1955,34 +1982,31 @@ impl ExportDialogView {
             ExportOutcome::Refused(reason) => self.problem = refusal_text(&reason, cx),
             ExportOutcome::Unencodable(characters) => {
                 let detail = unencodable_text(job.encoding, &characters, cx);
-                self.ask(ExportQuestionKind::UnencodableChars, detail, job);
-            }
-            ExportOutcome::AskReplace => {
-                let detail = crate::with_app_i18n(cx, |rt| {
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", FluentValue::from(self.destination.as_str()));
-                    rt.format("export-replace-19ff6690", &args)
+                self.question = Some(ExportQuestion {
+                    kind: ExportQuestionKind::UnencodableChars,
+                    detail,
+                    replaced: Vec::new(),
+                    consent: job.consent,
                 });
-                self.ask(ExportQuestionKind::ReplaceExisting, detail, job);
             }
-            ExportOutcome::WriteFailed(error) => {
-                self.show_write_error(&job.destination, error, cx);
+            ExportOutcome::AskReplace(replaced) => {
+                self.question = Some(ExportQuestion {
+                    kind: ExportQuestionKind::ReplaceExisting,
+                    detail: String::new(),
+                    replaced,
+                    consent: job.consent,
+                });
             }
+            ExportOutcome::WriteFailed(file, error) => self.show_write_error(&file, error, cx),
             ExportOutcome::Written(written) => self.show_report(&job, &written, cx),
         }
         cx.notify();
     }
 
-    fn ask(&mut self, kind: ExportQuestionKind, detail: String, job: ExportJob) {
-        self.question = Some(ExportQuestion {
-            kind,
-            detail,
-            destination: job.destination,
-            consent: job.consent,
-        });
-    }
-
-    fn show_report(&mut self, job: &ExportJob, written: &WrittenExport, cx: &mut Context<Self>) {
+    fn show_report(&mut self, job: &ExportJob, written: &[WrittenExport], cx: &mut Context<Self>) {
+        let Some(first) = written.first() else {
+            return;
+        };
         let session = self
             .document_id
             .and_then(|id| self.workspace.read(cx).session_entity(id));
@@ -1991,20 +2015,13 @@ impl ExportDialogView {
             _ => 0,
         };
         self.save_remembered_choice(cx);
+        self.shown_file.clone_from(&first.file);
         self.record_export_filters(&job.recipe, cx);
         self.report_list.show_from_start();
-        let mut numbered = vec![&written.document];
+        let mut numbered: Vec<_> = written.iter().map(|it| &it.document).collect();
         numbered.extend(job.hss.is_some().then_some(&job.document));
         self.report = crate::with_app_i18n(cx, |rt| {
-            build_export_report(
-                &numbered,
-                &job.destination,
-                job.format,
-                &written.result,
-                &written.ran_before,
-                srv3_saved,
-                rt,
-            )
+            build_export_report(&numbered, written, job.format, srv3_saved, rt)
         });
         self.reported = true;
         self.dialog_height_px = if self.report.nothing_lost {
@@ -2012,9 +2029,11 @@ impl ExportDialogView {
         } else {
             BASE_DIALOG_HEIGHT_PX + REPORT_EXTRA_HEIGHT_PX
         };
-        cx.emit(ExportDialogEvent::Exported(job.destination.clone()));
+        for export in written {
+            cx.emit(ExportDialogEvent::Exported(export.file.clone()));
+        }
         if job.mux {
-            self.open_mux_window(&job.destination, cx);
+            self.open_mux_window(&first.file, cx);
         }
     }
 
@@ -2250,12 +2269,11 @@ fn remembered_row(rows: &[String], key: &str) -> Option<Value> {
     None
 }
 
+/// What the first of `written` says about itself, with what any of them lost.
 fn build_export_report(
     numbered: &[&SubtitleDocument],
-    dest: &Path,
+    written: &[WrittenExport],
     format: ExportFormat,
-    exported: &ExportResult,
-    ran_before: &[ExportStepOutcome],
     srv3_saved_count: usize,
     i18n: &I18n,
 ) -> ExportReport {
@@ -2263,9 +2281,25 @@ fn build_export_report(
         .flat_map(|document| document.lines().enumerate())
         .map(|(at, line)| (line.id, at + 1))
         .collect();
+    let Some((first, others)) = written.split_first() else {
+        return ExportReport::default();
+    };
+    let (dest, exported, ran_before) = (&first.file, &first.result, &first.ran_before);
+    let mut notes = exported.notes.clone();
+    let lines = notes.iter().enumerate();
+    let mut known: HashMap<LineId, usize> = lines.map(|(at, note)| (note.line, at)).collect();
+    for note in others.iter().flat_map(|other| &other.result.notes) {
+        match known.get(&note.line) {
+            Some(&at) => notes[at].losses |= note.losses,
+            None => {
+                known.insert(note.line, notes.len());
+                notes.push(*note);
+            }
+        }
+    }
     let mut lost = Vec::new();
     for loss in ALL_LOSSES {
-        let lines: Vec<(LineId, usize)> = (exported.notes.iter())
+        let lines: Vec<(LineId, usize)> = (notes.iter())
             .filter(|note| note.has(loss))
             .filter_map(|note| Some((note.line, *line_numbers.get(&note.line)?)))
             .collect();
@@ -2278,11 +2312,7 @@ fn build_export_report(
             });
         }
     }
-    let lost_lines = if lost.is_empty() {
-        0
-    } else {
-        exported.notes.len()
-    };
+    let lost_lines = if lost.is_empty() { 0 } else { notes.len() };
 
     let format_name = if format == ExportFormat::PlainText {
         i18n.get("export-plain-text-9a04a9b5").into_owned()
@@ -2348,8 +2378,21 @@ fn build_export_report(
         i18n.format("export-style-options-for-style-s", &args)
     };
 
+    let also_saved = others.iter().map(|other| {
+        let name = other.file.file_name().unwrap_or_default();
+        let mut args = FluentArgs::new();
+        args.set("file", FluentValue::from(name.to_string_lossy()));
+        args.set(
+            "count",
+            FluentValue::from(other.result.lines_written as i64),
+        );
+        i18n.format("export-also-saved", &args)
+    });
+    let also_saved = also_saved.collect();
+
     ExportReport {
         summary,
+        also_saved,
         skipped,
         nothing_lost_text,
         ran_before: ran_before_text,
@@ -2540,7 +2583,7 @@ impl ExportDialogView {
                         this.sync_text_widgets(window, cx);
                         this.export_with(
                             ExportConsent {
-                                replace: Some(path),
+                                replace: vec![path],
                                 ..ExportConsent::default()
                             },
                             cx,
@@ -2739,6 +2782,7 @@ impl ExportDialogView {
                 ));
             }
         }
+        col = col.children(self.ass_contents_rows(cx));
         if self.mux_visible() {
             col = col
                 .child(
@@ -2971,7 +3015,9 @@ impl Render for ExportDialogView {
         let roles = active_theme(cx).roles;
         let w = self.widgets(window, cx);
         let destination_box = w.destination.clone();
-        let (all, selected, shown) = self.count_lines(cx);
+        let counts = self.count_lines(cx);
+        let (all, selected, shown) = counts;
+        let version_counts = self.count_versions(counts, cx);
         let labels = [
             t("export-format", cx),
             t("export-encoding", cx),
@@ -2979,6 +3025,7 @@ impl Render for ExportDialogView {
             t("export-save-to", cx),
             t("export-options", cx),
             t("export-before-export-d72ce99d", cx),
+            t("export-versions", cx),
         ];
         let small_px = role_px(TypeRole::SMALL, cx);
         let label_w = labels
@@ -3123,6 +3170,15 @@ impl Render for ExportDialogView {
                 save_to.into_any_element(),
                 cx,
             ))
+            .when(self.versions_visible(), |form| {
+                let versions = self.versions_column(version_counts, cx);
+                form.child(row(
+                    labels[6].clone(),
+                    true,
+                    versions.into_any_element(),
+                    cx,
+                ))
+            })
             .child(row(
                 labels[4].clone(),
                 true,
@@ -3185,12 +3241,10 @@ impl Render for ExportDialogView {
         if let Some(question) = self.question.clone() {
             let (text, yes_id, yes_label) = match question.kind {
                 ExportQuestionKind::ReplaceExisting => {
-                    let name = Path::new(&self.destination)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
+                    let names = question.replaced.iter().filter_map(|file| file.file_name());
+                    let names: Vec<_> = names.map(|name| name.to_string_lossy()).collect();
                     let mut args = FluentArgs::new();
-                    args.set("arg1", FluentValue::from(name));
+                    args.set("arg1", FluentValue::from(names.join(", ")));
                     (
                         crate::with_app_i18n(cx, |i| i.format("export-replace-19ff6690", &args)),
                         "replace",
@@ -3245,8 +3299,7 @@ impl Render for ExportDialogView {
                     Button::new("exportShowFile", t("export-show-the-file", cx))
                         .flat()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            let path = PathBuf::from(&this.destination);
-                            cx.reveal_path(&path);
+                            cx.reveal_path(&this.shown_file);
                         })),
                 )
                 .button(
