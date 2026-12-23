@@ -203,7 +203,7 @@ pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHo
         let cx_cell = RefCell::new(&mut *cx);
         let app = AppCell::new(&cx_cell);
         let mut files_port = FilesPort(app);
-        let mut presence_port = has_presence.then(|| PresencePort(app));
+        let mut presence_port = has_presence.then_some(PresencePort(app));
         let project_port = ProjectPort(app);
         let translation_port = TranslationPort { cx: app, paths };
         let mut commands_port = CommandsPort {
