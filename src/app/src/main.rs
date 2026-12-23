@@ -1666,6 +1666,7 @@ fn run() -> ExitCode {
     gpui_platform::application()
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
+            lifecycle::keep_unsaved_first(cx);
             let credentials = Arc::clone(services.credential_store());
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
             if let Some(moved) = &moved_in {
