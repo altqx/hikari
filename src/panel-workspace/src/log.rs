@@ -856,6 +856,7 @@ impl LogPanelView {
             .join("\n");
         div()
             .id(("log-entry", entry.id as usize))
+            .w_full()
             .role(accesskit::Role::ListItem)
             .aria_label(spoken)
             .aria_position_in_set(row)
