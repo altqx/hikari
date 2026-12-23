@@ -19,9 +19,11 @@ const MAX_DOWNLOAD_BYTES: usize = 512 * 1024 * 1024;
 const MAX_ARCHIVE_FILES: usize = 4096;
 const MAX_ARCHIVE_UNPACKED_BYTES: usize = 512 * 1024 * 1024;
 
+pub(crate) const STAGE_PREFIX: &str = ".stage-";
+
 static STAGING_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Downloads, verifies, unpacks, and garbage-collects per-platform plugin helper programs.
+/// Downloads, verifies and unpacks per-platform plugin helper programs.
 pub struct PluginProgramDownloads {
     root: PathBuf,
     transport: Arc<dyn HttpTransport>,
@@ -43,19 +45,13 @@ impl PluginProgramDownloads {
         &self.root
     }
 
-    /// Collects the SHA-256 digests of all downloadable programs for the current platform.
+    /// The SHA-256 digests of every download `manifest` names, on any platform.
     pub fn hashes(manifest: &Manifest) -> BTreeSet<String> {
-        let plat = this_platform();
-        let mut out = BTreeSet::new();
-        for prog in &manifest.programs {
-            if let Some(run) = prog.platforms.get(plat)
-                && let Some(dl) = &run.download
-                && is_valid_sha256(&dl.sha256)
-            {
-                out.insert(dl.sha256.clone());
-            }
-        }
-        out
+        let runs = manifest.programs.iter().flat_map(|p| p.platforms.values());
+        runs.filter_map(|run| run.download.as_ref())
+            .map(|download| download.sha256.clone())
+            .filter(|sha256| is_valid_sha256(sha256))
+            .collect()
     }
 
     /// Returns the verified executable path for `run` if already downloaded and present.
@@ -217,7 +213,7 @@ impl PluginProgramDownloads {
         }
 
         let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
-        let stage = plugin_dir.join(format!(".stage-{}-{seq}", std::process::id()));
+        let stage = plugin_dir.join(format!("{STAGE_PREFIX}{}-{seq}", std::process::id()));
         let _ = fs::remove_dir_all(&stage);
         fs::create_dir_all(&stage).map_err(|e| format!("{prog_id}: create stage: {e}"))?;
 
@@ -285,57 +281,13 @@ impl PluginProgramDownloads {
         }
         Ok(())
     }
-
-    /// Removes any downloaded program folders for `plugin_id` whose hash is not in `keep_hashes`.
-    pub fn keep_only(&self, plugin_id: &str, keep_hashes: &BTreeSet<String>) {
-        if !is_safe_plugin_dir_name(plugin_id) {
-            return;
-        }
-        let dir = self.root.join(plugin_id);
-        let Ok(entries) = fs::read_dir(&dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if !keep_hashes.contains(name_str.as_ref()) {
-                let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-                let path = entry.path();
-                if is_dir {
-                    let _ = fs::remove_dir_all(path);
-                } else {
-                    let _ = fs::remove_file(path);
-                }
-            }
-        }
-    }
-
-    /// Removes downloaded program folders for every plugin not in `installed_ids`.
-    pub fn keep_plugins(&self, installed_ids: &BTreeSet<String>) {
-        let Ok(entries) = fs::read_dir(&self.root) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if !installed_ids.contains(name_str.as_ref()) {
-                let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-                let path = entry.path();
-                if is_dir {
-                    let _ = fs::remove_dir_all(path);
-                } else {
-                    let _ = fs::remove_file(path);
-                }
-            }
-        }
-    }
 }
 
-fn is_valid_sha256(s: &str) -> bool {
+pub(crate) fn is_valid_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn is_safe_plugin_dir_name(id: &str) -> bool {
+pub(crate) fn is_safe_plugin_dir_name(id: &str) -> bool {
     !id.is_empty()
         && !id.starts_with('.')
         && !id.contains('/')

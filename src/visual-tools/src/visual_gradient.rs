@@ -4,8 +4,8 @@ use hikari_seams::TextMeasurePort;
 use hikari_subtitle::{Line, LineId};
 
 use crate::gradient::{
-    self, LineIn, MaskShape, Mode, Problem, Spec, TagStops, by_char_text, by_line_text, mask_text,
-    start_value, strip_shapes, strip_texts, strip_texts_from_stops, vector_clip,
+    self, LineIn, MaskShape, Mode, Problem, Spec, Strip, TagStops, by_char_text, by_line_text,
+    mask_text, start_value, strip_shapes, strips, strips_from_stops, vector_clip,
 };
 use crate::gradient_geometry::{MaskFrame, Point, Rect, linear_frame};
 use crate::tag_lerp::{self as lerp, Blend, Kind, Value};
@@ -330,10 +330,10 @@ impl GradientSource {
 }
 
 /// What a gradient makes of one of its Lines.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum GradientChange {
-    /// The texts of the Lines in its place.
-    Strips(Vec<String>),
+    /// The Lines in its place.
+    Strips(Vec<Strip>),
     /// Its own new text.
     Text(String),
 }
@@ -345,11 +345,11 @@ impl GradientChange {
             ..source.clone()
         };
         match self {
-            Self::Strips(texts) => texts
+            Self::Strips(strips) => strips
                 .iter()
-                .map(|text| Line {
+                .map(|strip| Line {
                     comment: false,
-                    ..with_text(text)
+                    ..with_text(&strip.text)
                 })
                 .collect(),
             Self::Text(text) => vec![with_text(text)],
@@ -371,7 +371,7 @@ pub fn gradient_change(
 ) -> Result<GradientChange, Problem> {
     let input = &source.input;
     if strip_mode(spec.mode) {
-        return strip_texts(spec, input).map(GradientChange::Strips);
+        return strips(spec, input).map(GradientChange::Strips);
     }
     let text = match spec.mode {
         Mode::Wedge => mask_text(spec, input),
@@ -393,7 +393,7 @@ pub fn gradient_changes(
 ) -> Result<Vec<GradientChange>, Problem> {
     if gradient_is_between_lines(spec) {
         let stops: Vec<LineIn> = sources.iter().map(|source| source.input.clone()).collect();
-        let strips = strip_texts_from_stops(spec, &stops)?;
+        let strips = strips_from_stops(spec, &stops)?;
         let mut changes = vec![GradientChange::Strips(Vec::new()); sources.len() - 1];
         changes.push(GradientChange::Strips(strips));
         return Ok(changes);

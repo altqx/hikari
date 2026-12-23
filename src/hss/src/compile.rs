@@ -119,6 +119,16 @@ pub struct GeneratedAssLine {
     pub place: Option<MadePlace>,
 }
 
+impl GeneratedAssLine {
+    #[must_use]
+    pub fn at(self, place: MadePlace) -> Self {
+        Self {
+            place: Some(place),
+            ..self
+        }
+    }
+}
+
 impl From<&Line> for GeneratedAssLine {
     fn from(line: &Line) -> Self {
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
@@ -955,6 +965,8 @@ pub struct SourceLines {
     pub origins: Vec<GeneratedOrigin>,
     /// The made Lines that a change removes, by number, with the change.
     pub removed: Vec<(usize, HssId)>,
+    /// The changes that are in Lines read back from a compiled ASS, so that nobody can say in which.
+    pub read_with: Vec<HssId>,
 }
 
 /// Which made Line of a source a generated Line is, and the change that is laid over it.
@@ -1163,6 +1175,7 @@ impl<'a> LineMaker<'a> {
         }
         made.origins = laying.lines;
         made.removed = laying.removed;
+        made.read_with = laying.read_with;
         Ok(made)
     }
 }
@@ -1771,7 +1784,7 @@ struct Laying<'a> {
     made: usize,
     lines: Vec<GeneratedOrigin>,
     removed: Vec<(usize, HssId)>,
-    in_read_lines: Vec<HssId>,
+    read_with: Vec<HssId>,
     left_out: HashSet<HssId>,
 }
 
@@ -1782,7 +1795,7 @@ impl<'a> Laying<'a> {
             made: 0,
             lines: Vec::new(),
             removed: Vec::new(),
-            in_read_lines: Vec::new(),
+            read_with: Vec::new(),
             left_out: HashSet::new(),
         }
     }
@@ -1806,7 +1819,7 @@ impl<'a> Laying<'a> {
             .iter()
             .partition(|change| self.plan.run.has_changes_in(change));
         let in_them = in_them.into_iter().map(|change| change.id.clone());
-        self.in_read_lines.extend(in_them);
+        self.read_with.extend(in_them);
         let laid = lay_changes(&made, times, changes);
         let removed = laid.removed.into_iter();
         self.removed
@@ -1824,7 +1837,7 @@ impl<'a> Laying<'a> {
     fn without_line(&self, not_run: &HashSet<HssId>) -> Vec<HssDiagnostic> {
         let shown = self.lines.iter().filter_map(|line| line.change.as_ref());
         let removed = self.removed.iter().map(|(_, change)| change);
-        let laid: HashSet<&HssId> = shown.chain(removed).chain(&self.in_read_lines).collect();
+        let laid: HashSet<&HssId> = shown.chain(removed).chain(&self.read_with).collect();
         let blocks = self.plan.blocks.iter();
         let lost = blocks.filter_map(|block| match block {
             HssBlock::Change(change)

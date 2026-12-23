@@ -54,9 +54,10 @@ pub use drawing::DrawingTool;
 pub use format::{append_float_text, float_text, formatted_2dp, time_text};
 pub use frame_bake::{BakeFrame, RetimeWindow, bake_animations, retime_animations};
 pub use layer_builders::{
-    BuiltLayers, CoveredLine, GlowLayer, LayerOptions, LayerPlan, LayerProblem, LayerSource,
-    MAX_BUILT_LINES, MAX_GLOWS, MAX_SHADOW_STEPS, RepeatLayerError, UnderBorder, apply_layer_plan,
-    build_layer_stacks, build_layers, plan_layers, repeat_layer_builders_from_settings,
+    BuiltLayers, CoveredLine, GlowLayer, LayerOptions, LayerPart, LayerPlan, LayerProblem,
+    LayerSource, MAX_BUILT_LINES, MAX_GLOWS, MAX_SHADOW_STEPS, RepeatLayerError, UnderBorder,
+    apply_layer_plan, build_layer_stacks, build_layers, plan_layers,
+    repeat_layer_builders_from_settings,
 };
 pub use perspective::{
     BoxRect as PerspectiveBox, LineState as PerspectiveLineState, OrgMode, PLANE_KEY,

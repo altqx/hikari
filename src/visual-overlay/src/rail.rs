@@ -2,13 +2,17 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Entity, IntoElement, MouseButton, Pixels, Point, Render, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    App, Bounds, Context, Div, ElementId, Entity, FocusHandle, IntoElement, MouseButton, Pixels,
+    Point, Render, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
+use hikari_shell::controls::{
+    ControlColours, control_focus, focus_as_tab, focus_outline, pressable,
+};
 use hikari_shell::{
     ContextMenuSpec, HotkeyWindow, I18nHandle, KeymapHandle, LiteralMenuItem, LocaleChanged,
 };
+use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{Family, family_info, rail_order};
 
 use crate::controller::VisualToolsController;
@@ -136,6 +140,31 @@ impl VisualToolRail {
     }
 }
 
+/// Makes a button of the rail a Tab stop that a click leaves unfocused.
+fn rail_stop(
+    id: ElementId,
+    button: Stateful<Div>,
+    on_press: impl Fn(&mut Window, &mut App) + 'static,
+    stops: &mut Vec<FocusHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    stops.push(control_focus(&id, None, true, window, cx));
+    let button = button
+        .relative()
+        .on_mouse_down(MouseButton::Left, |_, window, _| {
+            window.prevent_default();
+        });
+    let (button, ring) = pressable(&id, button, on_press, window, cx);
+    button.when(ring, |button| {
+        button.child(focus_outline(
+            ThemeMetrics::RADIUS,
+            0.0,
+            &ControlColours::active(cx),
+        ))
+    })
+}
+
 impl Render for VisualToolRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
@@ -149,6 +178,7 @@ impl Render for VisualToolRail {
         let height = if measured > 0.0 { measured } else { f32::MAX };
         let layout = VisualToolRailLayout::compute(height, active);
 
+        let mut stops = Vec::new();
         let mut column = div()
             .flex()
             .flex_col()
@@ -172,10 +202,14 @@ impl Render for VisualToolRail {
             .a11y_checkbox(name, active == family)
             .tooltip(tip_builder(self.tip_of(family, active, cx)));
             let button = if enabled {
-                button.on_click(cx.listener(move |this, _, _window, cx| {
-                    this.tools
-                        .update(cx, |tools, cx| tools.toggle_family(family, cx));
-                }))
+                let tools = self.tools.clone();
+                let choose = move |_: &mut Window, cx: &mut App| {
+                    tools.update(cx, |tools, cx| {
+                        tools.toggle_family(family, cx);
+                    });
+                };
+                let id = ("visual-tool", family as usize).into();
+                rail_stop(id, button, choose, &mut stops, window, cx)
             } else {
                 button
             };
@@ -201,15 +235,19 @@ impl Render for VisualToolRail {
             }
             if enabled {
                 let folded = layout.folded_families.clone();
-                more = more
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.more_menu.press()),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                more = more.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.more_menu.press()),
+                );
+                let view = cx.weak_entity();
+                let open = move |window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| {
                         let spec = this.folded_tools(beside(more_cell.get()), &folded, cx);
                         click_menu_button(this, |rail| &mut rail.more_menu, spec, window, cx);
-                    }));
+                    });
+                };
+                let id = "visual-tools-more".into();
+                more = rail_stop(id, more, open, &mut stops, window, cx);
             }
             column = column.child(more);
         }
@@ -226,6 +264,18 @@ impl Render for VisualToolRail {
             .border_color(p.line)
             .pt(px(VisualToolRailLayout::PADDING - 1.0))
             .child(bounds_probe(self.area.clone(), Some(entity)))
-            .child(column)
+            .child(column.on_key_down(move |event, window, cx| {
+                let focused = stops.iter().position(|stop| stop.is_focused(window));
+                let Some(at) = focused.filter(|_| !event.keystroke.modifiers.modified()) else {
+                    return;
+                };
+                let step = match event.keystroke.key.as_str() {
+                    "up" => stops.len() - 1,
+                    "down" => 1,
+                    _ => return,
+                };
+                focus_as_tab(&stops[(at + step) % stops.len()], window, cx);
+                cx.stop_propagation();
+            }))
     }
 }

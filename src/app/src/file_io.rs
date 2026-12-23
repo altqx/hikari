@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{App, BorrowAppContext as _, Window};
+use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -18,8 +19,10 @@ use crate::background_open::{
     OpenPlace, OpenTarget, VideoToOpen, open_subtitles, shows_untouched_tab,
 };
 use crate::media_commands::open_dropped_keyframes;
-use crate::media_tabs::{audio_asked, follow_current_tab, media_path};
-use crate::tab_media::tab_media_paths;
+use crate::media_tabs::{
+    audio_asked, follow_current_tab, give_tab_video, media_path, reopen_tab_media,
+};
+use crate::tab_media::{MediaFile, tab_media_paths, update_tab_media};
 use crate::video_open::{VideoAudio, open_video_then};
 use crate::window_media::{default_window_state, for_window, set_window_state};
 
@@ -178,6 +181,17 @@ pub(crate) fn open_video(path: PathBuf, full_screen: bool, shell: WindowId, cx: 
         }
     };
     open_video_then(path, VideoAudio::Own, then, cx);
+}
+
+/// Gives `document`'s tab a file the user opened as its video, without bringing the tab to the front.
+pub(crate) fn give_tab_video_or_audio(document: DocumentId, path: PathBuf, cx: &mut App) {
+    if !is_audio_only(&path) {
+        give_tab_video(document, path, cx);
+        return;
+    }
+    let audio = media_path(path).to_string_lossy().into_owned();
+    update_tab_media(document, cx, |media| media.audio = audio);
+    reopen_tab_media(document, MediaFile::Audio, cx);
 }
 
 fn open_keyframes(path: PathBuf, shell: WindowId, cx: &mut App) {

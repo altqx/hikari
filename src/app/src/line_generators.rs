@@ -7,7 +7,7 @@ use gpui::{App, Global};
 use hikari_document::DocumentId;
 use hikari_fonts::{FontServiceEnvironment, FontServicePort};
 use hikari_fonts_ui::FontServiceGlobal;
-use hikari_hss::GeneratorProvider;
+use hikari_hss::{GeneratorProvider, HssId};
 use hikari_hss_generate::{
     CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, Generators, Inputs, InstalledFonts,
 };
@@ -44,6 +44,8 @@ fn installed_fonts(service: Arc<dyn FontServicePort>) -> Arc<InstalledFonts> {
 pub(crate) struct LineGenerators {
     pub inputs: Inputs,
     pub finished: Option<Arc<FinishedLines>>,
+    /// The source whose Lines the user changes one by one.
+    changed_source: Option<HssId>,
     fonts: Option<Arc<InstalledFonts>>,
     cache: Option<Arc<GeneratedCache>>,
 }
@@ -55,6 +57,7 @@ impl LineGenerators {
         Self {
             inputs: crate::generated_lines::inputs(document, cx),
             finished: lines_of(document, cx),
+            changed_source: crate::generated_lines::changed_source(document, cx),
             fonts: service.map(|service| installed_fonts(Arc::clone(&service.0))),
             cache: is_cached.then(|| app_cache(cx)).flatten(),
         }
@@ -64,6 +67,7 @@ impl LineGenerators {
         Self {
             inputs,
             finished: None,
+            changed_source: None,
             fonts: Some(installed_fonts(fonts)),
             cache: app_cache(cx),
         }
@@ -76,7 +80,13 @@ impl LineGenerators {
 
     /// `file` is where the `.hss` is saved, or would be.
     pub(crate) fn run<R>(&self, file: &Path, make: impl FnOnce(&dyn GeneratorProvider) -> R) -> R {
-        self.with_setup(file, |setup| make(&CachedGenerators::new(setup)))
+        self.with_setup(file, |setup| {
+            let generators = CachedGenerators::new(setup);
+            make(&match &self.changed_source {
+                Some(source) => generators.with_places_of(source.clone()),
+                None => generators,
+            })
+        })
     }
 
     pub(crate) fn with_setup<R>(&self, file: &Path, use_it: impl FnOnce(CacheSetup<'_>) -> R) -> R {

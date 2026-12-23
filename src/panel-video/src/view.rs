@@ -85,11 +85,13 @@ mod fullscreen_window;
 mod jump_to;
 mod readouts;
 mod slider_values;
+mod typesetting_regions;
 mod zoom;
 
 pub use chapter_marks::{ChapterMark, mark_chapters};
 use fullscreen_overlays::FullscreenHint;
 use jump_to::{JumpToField, TIME_TEXT_SIZE, TypesettingTime, time_line_height};
+use typesetting_regions::TypesettingRegions;
 
 pub use fullscreen_window::{
     FULLSCREEN_BAR_IDLE_MS, FullscreenLeave, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler,
@@ -328,6 +330,7 @@ pub struct VideoPanelView {
     focus_handle: FocusHandle,
     seek_focus: FocusHandle,
     fullscreen_focus_handle: FocusHandle,
+    typesetting_regions: TypesettingRegions,
     fullscreen_time: Entity<TypesettingTime>,
     copying_snapshot: Option<Task<()>>,
     main_window: Option<AnyWindowHandle>,
@@ -557,6 +560,7 @@ impl VideoPanelView {
             focus_handle: cx.focus_handle(),
             seek_focus: cx.focus_handle().tab_stop(true),
             fullscreen_focus_handle: cx.focus_handle(),
+            typesetting_regions: TypesettingRegions::new(cx),
             fullscreen_time: {
                 let panel = cx.weak_entity();
                 cx.new(|_| TypesettingTime(panel))
@@ -4068,8 +4072,10 @@ mod tests {
                     typesetting: FullscreenTypesettingChrome {
                         top: empty.clone(),
                         rail: empty.clone(),
+                        rail_focus: cx.focus_handle(),
                         inspector: empty.clone(),
                         line_box: empty.clone(),
+                        line_text_focus: Rc::new(|_| None),
                         status: empty,
                     },
                 }

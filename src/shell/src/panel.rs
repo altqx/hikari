@@ -85,6 +85,7 @@ impl PanelDescriptor {
                 .icon
                 .as_deref()
                 .map(|role| SharedString::from(role.to_owned())),
+            tip: None,
             min_size: self.minimum_body_hint,
             closable: self.closable,
             floatable: self.floatable,

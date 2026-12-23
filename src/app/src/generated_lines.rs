@@ -25,6 +25,7 @@ use hikari_subtitle::LineId;
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
+use crate::lifecycle::change_generated::tell_left_out_changes;
 use crate::lifecycle::dialog_window::tr_count;
 use crate::lifecycle::hss_finished::{finished_files, set_found};
 use crate::line_generators::LineGenerators;
@@ -66,6 +67,7 @@ struct Runs {
     made: HashMap<DocumentId, LiveLines>,
     media: HashMap<DocumentId, SeenMedia>,
     looked_for_finished: HashSet<DocumentId>,
+    changed_sources: HashMap<DocumentId, HssId>,
     sessions: HashMap<DocumentId, Subscription>,
     _workspace: Option<Subscription>,
 }
@@ -164,6 +166,7 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         runs.media.remove(&id);
         runs.graph_caches.remove(&id);
         runs.looked_for_finished.remove(&id);
+        runs.changed_sources.remove(&id);
         forget_script(id, cx);
         GeneratedLinesStore::global(cx).update(cx, |store, cx| store.close(id, cx));
     }
@@ -173,6 +176,7 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         }
         let edits = cx.subscribe(&session, move |_, event: &DocumentSessionChanged, cx| {
             if event.diff.document {
+                tell_left_out_changes(id, cx);
                 make_again(id, cx);
             }
         });
@@ -401,6 +405,27 @@ pub(crate) fn make_all_again(id: DocumentId, cx: &mut App) {
         *made = made.to_make_again();
     }
     make_again(id, cx);
+}
+
+pub(crate) fn changed_source(id: DocumentId, cx: &App) -> Option<HssId> {
+    let runs = cx.try_global::<Runs>()?;
+    runs.changed_sources.get(&id).cloned()
+}
+
+/// Makes the Lines of `source` again when only the finished `.ass` has them, which doesn't say what each one is made
+/// for. `false` when that was done before.
+pub(crate) fn make_to_change(id: DocumentId, source: HssId, cx: &mut App) -> bool {
+    if changed_source(id, cx).as_ref() == Some(&source) {
+        return false;
+    }
+    end_run(id, cx);
+    let runs = cx.default_global::<Runs>();
+    if let Some(made) = runs.made.get_mut(&id) {
+        *made = made.to_make_source_again(&source);
+    }
+    runs.changed_sources.insert(id, source);
+    make_again(id, cx);
+    true
 }
 
 /// Makes the Lines of the blocks that changed. The Lines made before stay until the new ones are

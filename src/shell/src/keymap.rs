@@ -399,6 +399,20 @@ fn types_on_numpad(ks: &Keystroke) -> bool {
     !m.control && !m.alt && !m.platform && numpad_character(ks).is_some()
 }
 
+/// The editing keys that only the line editor's own shortcuts may take from a text field.
+fn edits_text(ks: &Keystroke) -> bool {
+    let m = ks.modifiers;
+    if m.platform || m.alt {
+        return false;
+    }
+    match ks.key.as_str() {
+        "home" | "end" => true,
+        "delete" | "backspace" => m.shift && !m.control,
+        "insert" => m.shift || m.control,
+        _ => false,
+    }
+}
+
 /// Returns true when a focused text input should keep this keystroke rather than letting a hotkey steal it.
 pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
     let m = ks.modifiers;
@@ -647,6 +661,10 @@ impl Keymap {
         if typed_into_field && scope != HotkeyWindow::Editor {
             return None;
         }
+        let edits_text = in_text_field && edits_text(ks);
+        if edits_text && scope != HotkeyWindow::Editor {
+            return None;
+        }
         let key = NormalizedKey::from_keystroke(&pressed_keystroke(ks, self.last_press))?;
         if let Some(action) = self.dispatch.get(&(scope, key)) {
             return Some(action.as_str());
@@ -657,7 +675,7 @@ impl Keymap {
         {
             return Some(action);
         }
-        if typed_into_field {
+        if typed_into_field || edits_text {
             return None;
         }
         let global = |key| self.dispatch.get(&(HotkeyWindow::Global, key));

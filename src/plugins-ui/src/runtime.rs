@@ -107,6 +107,8 @@ pub struct ManagedPluginSnapshot {
     /// The update that waits for the user; empty for none.
     pub held: String,
     pub auto_update: bool,
+    /// Whether its AI tools marked as reading only run without asking.
+    pub trust_tool_marks: bool,
     pub from_marketplace: bool,
     pub rollback_version: Option<String>,
     pub pinned_key: Option<String>,
@@ -153,6 +155,7 @@ impl ManagedPluginSnapshot {
             .unwrap_or_default();
         self.held.clone_from(&installed.held);
         self.auto_update = installed.auto_update;
+        self.trust_tool_marks = installed.trust_tool_marks;
     }
 }
 
@@ -631,6 +634,7 @@ impl PluginRuntimeState {
             last_good: String::new(),
             held: String::new(),
             auto_update: true,
+            trust_tool_marks: false,
             from_marketplace: installed.source == Source::Marketplace,
             rollback_version: (!installed.previous.is_empty()).then(|| installed.previous.clone()),
             pinned_key: installed.key.clone(),

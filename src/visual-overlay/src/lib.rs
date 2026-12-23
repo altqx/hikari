@@ -22,6 +22,7 @@ mod preset_lists;
 mod rail;
 mod shapes_window;
 mod style_picker;
+mod tiered_editor;
 mod tracking_file;
 mod tracking_window;
 mod typeset_commands;
