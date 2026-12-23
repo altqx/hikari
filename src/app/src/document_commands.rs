@@ -19,7 +19,7 @@ use hikari_shell::{
 use hikari_text_encoding::is_wide_text;
 use serde_json::{Value, json};
 
-use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, session_script};
+use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
 const MAX_DUPLICATE_COUNT: usize = 5_000;
@@ -280,24 +280,24 @@ pub(crate) fn try_save_document(
 
 fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
-    let (docs, active) = {
-        let guard = ws.read(cx);
-        (guard.open_documents().to_vec(), guard.active_document())
+    let (tabs, current) = {
+        let ws = ws.read(cx);
+        (ws.tabs().to_vec(), ws.current_tab(ws.active_window()))
     };
-    if docs.is_empty() {
+    if tabs.is_empty() {
         return Err(CommandError::Execution("no open tabs".into()));
     }
-    let current_idx = active
-        .and_then(|id| docs.iter().position(|&d| d == id))
+    let current_idx = current
+        .and_then(|current| tabs.iter().position(|&tab| tab == current))
         .unwrap_or(0);
-    let len = docs.len() as isize;
+    let len = tabs.len() as isize;
     let next_idx = ((current_idx as isize + step).rem_euclid(len)) as usize;
-    let target = docs[next_idx];
-    ws.update(cx, |w, cx| w.set_active(target, cx));
+    let target = tabs[next_idx];
+    ws.update(cx, |ws, cx| ws.select_tab(target, cx));
     Ok(json!({
-        "document": target.0,
+        "document": target.document().map(|id| id.0),
         "index": next_idx,
-        "tabs": docs.len(),
+        "tabs": tabs.len(),
     }))
 }
 
@@ -425,14 +425,18 @@ fn duplicate_lines(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     }))
 }
 
-fn sync_live_video_draft(session: &hikari_document::DocumentSession, cx: &App) -> bool {
+fn sync_live_video_draft(cx: &App) -> bool {
     let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) else {
         return false;
     };
-    if live.metadata().is_none() {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return false;
-    }
-    live.set_subtitles(session_script(session, cx)).is_ok()
+    };
+    let (Some(id), Some(session)) = (workspace.active_document(), workspace.active_session(cx))
+    else {
+        return false;
+    };
+    live.metadata().is_some() && live.set_subtitles(shown_script(id, session, cx)).is_ok()
 }
 
 fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
@@ -448,7 +452,7 @@ fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
         .unwrap_or(false)
     {
         session.update(cx, |s, cx| s.discard_draft(cx));
-        let synced = sync_live_video_draft(session.read(cx).session(), cx);
+        let synced = sync_live_video_draft(cx);
         return Ok(json!({
             "discarded": true,
             "video_synced": synced,
@@ -498,7 +502,7 @@ fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     };
 
     let video_synced = if !committed && edited {
-        sync_live_video_draft(session.read(cx).session(), cx)
+        sync_live_video_draft(cx)
     } else {
         false
     };
