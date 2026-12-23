@@ -1161,7 +1161,8 @@ impl FloatingHost {
                 })
                 .collect()
         });
-        let Some((_, bounds)) = detached.get(shown).or(detached.first()).cloned() else {
+        let held = detached.get(shown).or(detached.first());
+        let Some(bounds) = held.map(|(_, bounds)| bounds.clone()) else {
             return Task::ready(Err(DockError::PanelNotFound(panel_names.concat())));
         };
         let panels: Vec<_> = detached

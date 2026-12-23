@@ -10,7 +10,7 @@ use gpui::{
     Task, WeakFocusHandle, Window, WindowId, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::dock::{DockEvent, NodeId, PaneNode, PaneRef, PanelId};
-use gpui_component::{Placement, h_flex};
+use gpui_component::h_flex;
 
 use crate::chrome::{DockA11yShared, DockLabels, DockPalette, create_dock_area_accessible};
 use crate::drag::FloatingWindowMenuAction;
@@ -25,7 +25,6 @@ use crate::focus::{
     ESCAPE_KEEPS_FOCUS_PANELS, GRID_PANEL_NAME, mark_tab_focus, order_panel_cycle,
     panel_initial_focus, register_workspace,
 };
-use crate::geometry::ScreenRect;
 use crate::group_header::{FloatToggler, LockedDragHandler, MenuRequester};
 use crate::header::{
     DOCK_HEADER_HEIGHT, GroupHeaderLayout, MenuTrigger, PanelHeaderDescriptor, TabMeasurement,
