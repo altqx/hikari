@@ -6,6 +6,8 @@ import shutil
 import stat
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -61,6 +63,21 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def download(url: str, archive: Path) -> None:
+    attempts = 5
+    for attempt in range(1, attempts + 1):
+        try:
+            urllib.request.urlretrieve(url, archive)
+            return
+        except OSError as error:
+            archive.unlink(missing_ok=True)
+            gone = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
+            if gone or attempt == attempts:
+                raise
+            print(f"{url}: {error}, trying again", file=sys.stderr)
+            time.sleep(5 * attempt)
+
+
 def fetch_one(downloads: Path, spec: tuple[str, str, str, str, str], is_win: bool) -> Path:
     url, archive_name, archive_sha, member, bin_sha = spec
     downloads.mkdir(parents=True, exist_ok=True)
@@ -68,7 +85,7 @@ def fetch_one(downloads: Path, spec: tuple[str, str, str, str, str], is_win: boo
     if archive.exists() and sha256_file(archive) != archive_sha:
         archive.unlink()
     if not archive.exists():
-        urllib.request.urlretrieve(url, archive)
+        download(url, archive)
         if sha256_file(archive) != archive_sha:
             archive.unlink()
             sys.exit(f"SHA-256 mismatch for {archive_name}")

@@ -16,6 +16,7 @@ use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFont, UiFontStyled as 
 
 use crate::adapters::I18nEntity;
 use crate::commands::{CommandAvailability, CommandRegistry, MenuRowExtras};
+use crate::dynamic_menu::SubmenuClosed;
 use crate::i18n_layout::LayoutDirection;
 use crate::keymap::{Keymap, KeymapHandle, open_button_shortcut_gesture, open_shortcut_gesture};
 use crate::menu_bar::{
@@ -85,6 +86,27 @@ pub struct MenuNav {
     guard_pending: bool,
     geometry: Rc<RefCell<MenuGeometry>>,
     filled: Option<Vec<usize>>,
+    revision: Option<usize>,
+    watched: Vec<WatchedSubmenu>,
+}
+
+struct WatchedSubmenu {
+    level: usize,
+    closed: SubmenuClosed,
+}
+
+impl Drop for WatchedSubmenu {
+    fn drop(&mut self) {
+        (self.closed)();
+    }
+}
+
+impl std::fmt::Debug for WatchedSubmenu {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WatchedSubmenu")
+            .field("level", &self.level)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -121,23 +143,39 @@ impl MenuNav {
             guard_pending: true,
             geometry: Rc::default(),
             filled: None,
+            revision: None,
+            watched: Vec::new(),
         }
+    }
+
+    pub(crate) fn take_refresh(&mut self, revision: usize) -> bool {
+        self.revision
+            .replace(revision)
+            .is_some_and(|filled| filled != revision)
     }
 
     pub(crate) fn take_unfilled_level(&mut self) -> Option<usize> {
         let first = match &self.filled {
             None => 0,
             Some(filled) => {
-                filled
+                let first = filled
                     .iter()
                     .zip(&self.path)
                     .take_while(|(a, b)| a == b)
                     .count()
-                    + 1
+                    + 1;
+                self.watched.retain(|submenu| submenu.level < first);
+                first
             }
         };
         self.filled = Some(self.path.clone());
         (first <= self.path.len()).then_some(first)
+    }
+
+    pub(crate) fn call_when_closed(&mut self, level: usize, closed: SubmenuClosed) {
+        if self.watched.iter().all(|submenu| submenu.level != level) {
+            self.watched.push(WatchedSubmenu { level, closed });
+        }
     }
 
     pub(crate) fn retain_valid(&mut self, root: &[MenuItem], cx: &App) {
@@ -156,6 +194,7 @@ impl MenuNav {
         }
         self.path.truncate(depth);
         self.levels.truncate(depth + 1);
+        self.watched.retain(|submenu| submenu.level <= depth);
         self.filled = None;
         for level in 0..self.levels.len() {
             if let Some(level_rows) = level_items(root, &self.path[..level]) {
@@ -579,8 +618,11 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
             ..
         } => {
             let open = !items.is_empty() && enabled.unwrap_or(true);
+            let hidden = |item: &MenuItem| {
+                matches!(item, MenuItem::Separator) || !row_state(item, cx).visible
+            };
             MenuRowState {
-                visible: true,
+                visible: items.is_empty() || !items.iter().all(hidden),
                 enabled: open,
                 selectable: open,
                 check: checked.map_or(MenuCheck::None, MenuCheck::Check),

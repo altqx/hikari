@@ -25,6 +25,7 @@ use crate::requests::{EventSink, TranslateSink};
 
 const PARALLEL_LIMIT: usize = 4;
 const RECENT_KEPT: usize = 5;
+const BEFORE_KEPT: usize = 5;
 const PIPELINE_PASSES: f64 = 3.0;
 const CONFIRM_LINES_THRESHOLD: usize = 50;
 const CONFIRM_DOLLARS_THRESHOLD: f64 = 0.50;
@@ -91,6 +92,8 @@ pub struct InlinePlan {
     pub estimate: f64,
     pub confirm: bool,
     pub daily_left: f64,
+    pub daily_cap: f64,
+    pub provider: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -836,6 +839,7 @@ struct ActiveRun {
     document: u64,
     ask: InlineAsk,
     parsed: Ask,
+    span: Option<(usize, usize)>,
     role: Role,
     label: String,
     mode: String,
@@ -1161,6 +1165,10 @@ impl InlineAiController {
         let send = picked.as_ref().map_or(0, |p| p.send.len());
         let skipped = picked.as_ref().map_or(0, |p| p.skipped);
         let (model_ref, price) = self.model_and_price(role);
+        let provider = model_ref
+            .as_ref()
+            .map(|m| self.provider_name(&m.provider_id))
+            .unwrap_or_default();
         let ready = model_ref.is_some();
         let model = model_ref
             .as_ref()
@@ -1205,7 +1213,20 @@ impl InlineAiController {
             estimate,
             confirm,
             daily_left,
+            daily_cap,
+            provider,
         }
+    }
+
+    fn provider_name(&self, provider_id: &str) -> String {
+        let Some(providers) = self.ai.providers() else {
+            return provider_id.to_owned();
+        };
+        let guard = providers.lock().expect("providers");
+        guard
+            .config()
+            .provider(provider_id)
+            .map_or_else(|| provider_id.to_owned(), |p| p.name.clone())
     }
 
     pub fn start(
@@ -1270,17 +1291,67 @@ impl InlineAiController {
             }
         }
         let ok = self.write_keys(keys);
+        self.close_results();
         self.emit_run_changed();
         ok
     }
 
     pub fn discard(&self) {
-        let engine = {
-            let mut st = self.state.lock().expect("inline state");
-            st.run.take().and_then(|r| r.engine)
+        if self.close_results() {
+            self.emit_run_changed();
+        }
+    }
+
+    fn close_results(&self) -> bool {
+        let mut st = self.state.lock().expect("inline state");
+        let Some(run) = &mut st.run else {
+            return false;
         };
-        if let Some(e) = engine {
-            e.stop();
+        if run.engine.as_ref().is_some_and(ActiveEngine::running) {
+            return false;
+        }
+        for line in &mut run.lines {
+            match line.state {
+                LineState::Changed => line.state = LineState::Dropped,
+                LineState::Edited => line.after.clear(),
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Whether `doc_id`'s Lines still matter to the last run or to the synonyms being asked for.
+    pub fn follows(&self, doc_id: u64) -> bool {
+        let st = self.state.lock().expect("inline state");
+        st.run.as_ref().is_some_and(|run| run.document == doc_id)
+            || st.synonyms.as_ref().is_some_and(|s| s.doc_id == doc_id)
+    }
+
+    /// The outcome of a write that [`InlineDocumentHost::apply_edits`] queued: `edited` Lines no
+    /// longer were as the AI's answer expects and stayed as the user has them, `failed` Lines
+    /// couldn't be written.
+    pub fn wrote(&self, doc_id: u64, edited: &[LineId], failed: &[LineId]) {
+        if edited.is_empty() && failed.is_empty() {
+            return;
+        }
+        let edited: HashSet<LineId> = edited.iter().copied().collect();
+        let failed: HashSet<LineId> = failed.iter().copied().collect();
+        {
+            let mut st = self.state.lock().expect("inline state");
+            let Some(run) = st.run.as_mut().filter(|run| run.document == doc_id) else {
+                return;
+            };
+            for line in &mut run.lines {
+                if line.state != LineState::Written {
+                    continue;
+                }
+                if edited.contains(&line.id) {
+                    line.state = LineState::Edited;
+                    line.after.clear();
+                } else if failed.contains(&line.id) {
+                    line.state = LineState::Failed;
+                }
+            }
         }
         self.emit_run_changed();
     }
@@ -1314,25 +1385,30 @@ impl InlineAiController {
                 run.parsed.clone(),
                 run.label.clone(),
                 run.role,
+                run.span,
                 failed_ids,
             )
         };
-        let (doc_id, ask_in, parsed, label, role, failed_ids) = retry_info;
+        let (doc_id, ask_in, parsed, label, role, span, failed_ids) = retry_info;
         let Some(picked) = self.pick_lines(&parsed, doc_id, failed_ids) else {
             return false;
         };
         if picked.send.is_empty() {
             return false;
         }
-        self.launch(&ask_in, parsed, label, role, picked, None)
+        self.launch(&ask_in, parsed, label, role, picked, span)
     }
 
     pub fn dismiss(&self) {
         {
             let mut st = self.state.lock().expect("inline state");
-            if let Some(run) = &mut st.run {
-                run.dismissed = true;
+            let Some(run) = &mut st.run else {
+                return;
+            };
+            if run.engine.as_ref().is_some_and(ActiveEngine::running) {
+                return;
             }
+            run.dismissed = true;
         }
         self.emit_run_changed();
     }
@@ -1504,6 +1580,15 @@ impl InlineAiController {
                 | LineState::Dropped => {}
             }
         }
+        let clean = notice.failed.is_empty()
+            && notice.same.is_empty()
+            && notice.edited.is_empty()
+            && notice.review.is_empty()
+            && !notice.models_wait_for_trust
+            && notice.skipped == 0;
+        if clean && notice.end == "done" {
+            return InlineNotice::default();
+        }
         notice
     }
 
@@ -1524,6 +1609,7 @@ impl InlineAiController {
         selection_end: usize,
         field_text: &str,
     ) -> bool {
+        self.cancel_synonyms();
         if !self.on() {
             return false;
         }
@@ -1544,7 +1630,6 @@ impl InlineAiController {
         if !self.ready().chat {
             return false;
         }
-        self.cancel_synonyms();
         let word = stored[bytes.0..bytes.1].to_owned();
         let cap = self.host.daily_cap();
         if cap > 0.0 && self.host.spent_today() >= cap {
@@ -1729,7 +1814,10 @@ impl InlineAiController {
     pub fn cancel_synonyms(&self) {
         let stream = {
             let mut st = self.state.lock().expect("inline state");
-            st.synonyms.take().map(|s| s.stream).unwrap_or(0)
+            let Some(asked) = st.synonyms.take() else {
+                return;
+            };
+            asked.stream
         };
         if stream != 0 {
             if let Some(over) = self.host.requests_override() {
@@ -2082,6 +2170,12 @@ impl InlineAiController {
             let weak_state_files = Arc::downgrade(&self.state);
             let tw = TranslationWiring {
                 lines: wiring,
+                document: Some(picked.document),
+                before: if translation_mode {
+                    translations_before(&doc, picked.send.first().copied())
+                } else {
+                    Vec::new()
+                },
                 translator,
                 reviewer,
                 target_language: ask.language.clone(),
@@ -2121,6 +2215,7 @@ impl InlineAiController {
             document: picked.document,
             ask: last_ask.clone(),
             parsed: ask,
+            span,
             role,
             label,
             mode,
@@ -2360,6 +2455,20 @@ impl InlineAiController {
     }
 }
 
+/// The last translated Lines before `first`, oldest first.
+fn translations_before(doc: &SubtitleDocument, first: Option<LineId>) -> Vec<String> {
+    let Some(row) = first.and_then(|first| doc.row(first)) else {
+        return Vec::new();
+    };
+    let translated: Vec<String> = doc
+        .lines()
+        .take(row)
+        .filter(|line| !line.comment && !line.translation.is_empty())
+        .map(|line| stripped(&utf8(&line.translation)))
+        .collect();
+    translated[translated.len().saturating_sub(BEFORE_KEPT)..].to_vec()
+}
+
 fn read_max_cps(settings: &Arc<Mutex<AiSettingsStore>>) -> i32 {
     match settings
         .lock()
@@ -2473,6 +2582,7 @@ fn write_keys_in_state(
                 }
             };
             edits.push(edit);
+            line.state = LineState::Written;
             written_indices.push(idx);
         }
         if edits.is_empty() {
@@ -2507,13 +2617,11 @@ fn write_keys_in_state(
     {
         let mut st = state.lock().expect("inline state");
         if let Some(run) = st.run.as_mut() {
-            for idx in written_indices {
-                if let Some(line) = run.lines.get_mut(idx) {
-                    line.state = if ok {
-                        LineState::Written
-                    } else {
-                        LineState::Failed
-                    };
+            if !ok {
+                for idx in written_indices {
+                    if let Some(line) = run.lines.get_mut(idx) {
+                        line.state = LineState::Failed;
+                    }
                 }
             }
             run.last_revision = host.revision(doc_id);

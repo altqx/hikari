@@ -333,7 +333,7 @@ struct TabEntry {
 }
 
 fn is_subtitle_ext(ext: &str) -> bool {
-    matches!(ext, "ass" | "ssa" | "srt" | "txt" | "sub" | "lrc")
+    matches!(ext, "hss" | "ass" | "ssa" | "srt" | "txt" | "sub" | "lrc")
 }
 
 fn parse_timecodes_v2_count(text: &str) -> usize {

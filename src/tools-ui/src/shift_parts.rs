@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Context, Entity, Focusable as _, FontWeight, IntoElement, KeyDownEvent, Pixels,
-    Render, ScrollHandle, SharedString, Subscription, WeakEntity, Window, canvas, div, prelude::*,
-    px,
+    Render, ScrollHandle, SharedString, Subscription, WeakEntity, Window, accesskit, canvas, div,
+    prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::{FluentArgs, FluentValue};
@@ -20,18 +20,20 @@ use hikari_shell::controls::{
 use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewSpec, ClashRow,
     ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, I18nEntity, LiteralMenuItem,
-    LocaleChanged, MenuItem, NoticeSeverity, SettingsHandle, UiFont, WorkspaceHandle,
-    open_clash_review, show_context_menu, show_dialog, update_context_menu,
+    LocaleChanged, MenuItem, NoticeSeverity, SettingsHandle, WorkspaceHandle, open_clash_review,
+    show_context_menu, show_dialog, update_context_menu,
 };
 use hikari_subtitle::decode_styles;
+use hikari_theme::UiFontStyled as _;
 use hikari_tools::shift_times::shift_rule;
 use hikari_tools::{ShiftPreview, ShiftPreviewRow, ShiftTool};
 
 use crate::shift_times_state::ShiftTimesStateEntity;
-use crate::timing_assistant::time_text;
+use crate::timing_assistant::{text_width, time_text};
 
 const NAME_WIDTH: f32 = 260.0;
 const IN_CHOSEN_STYLES: i32 = 5;
+const GAP: f32 = 8.0;
 
 type BoundsCell = Rc<Cell<Option<Bounds<Pixels>>>>;
 
@@ -807,9 +809,6 @@ pub fn rule_line(cx: &App) -> impl IntoElement + use<> {
 
 /// The postprocessor's counts, such as "Changes 3 of 9 lines · 2 lead-in".
 fn postprocessor_status(preview: &ShiftPreview, cx: &App) -> SharedString {
-    if preview.changed == 0 {
-        return text("time-shift-no-line-changes", cx);
-    }
     let mut args = FluentArgs::new();
     args.set("arg1", preview.changed as i64);
     args.set("count", preview.total as i64);
@@ -861,24 +860,65 @@ fn change_text(before: i32, after: i32) -> String {
     }
 }
 
-fn preview_row(row: &ShiftPreviewRow, cx: &App) -> impl IntoElement + use<> {
+/// How wide the words beside a preview row's times may get, for a list `width` wide: the space
+/// after the times, or a line of their own when that is too narrow.
+fn words_width(times: f32, width: f32) -> f32 {
+    const LEAST_BESIDE: f32 = 80.0;
+    let beside = width - times - 2.0 * GAP - 1.0;
+    if beside >= LEAST_BESIDE {
+        beside
+    } else {
+        width
+    }
+}
+
+fn preview_row(
+    tool: ShiftTool,
+    row: &ShiftPreviewRow,
+    width: f32,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    const NUMBER_WIDTH: f32 = 36.0;
     let c = ControlColours::active(cx);
     let line = &row.line;
-    let mono = UiFont::mono_family(cx);
-    let time = |before, after| {
-        div()
-            .font_family(mono.clone())
-            .whitespace_nowrap()
-            .child(change_text(before, after))
+    let texts = [
+        change_text(line.start_before, line.start),
+        change_text(line.end_before, line.end),
+    ];
+    let times: f32 = texts
+        .iter()
+        .map(|text| f32::from(text_width(window, text, true, cx)))
+        .sum();
+    let (words, ink) = match tool {
+        ShiftTool::Postprocessor => (reason_text(row, cx), c.muted),
+        ShiftTool::Shift => (
+            String::from_utf8_lossy(&row.text).into_owned().into(),
+            c.text,
+        ),
     };
+    let mut spoken = FluentArgs::new();
+    spoken.set("arg1", (line.row + 1) as i64);
+    spoken.set("arg2", time_text(line.start_before));
+    spoken.set("arg3", time_text(line.start));
+    spoken.set("arg4", time_text(line.end_before));
+    spoken.set("arg5", time_text(line.end));
+    spoken.set("arg6", words.to_string());
+    let spoken: SharedString = crate::with_app_i18n(cx, |i18n| {
+        i18n.format("time-shift-line-start-to-end-to", &spoken)
+            .into()
+    });
     div()
+        .id(("shift-preview-row", line.row))
+        .role(accesskit::Role::ListItem)
+        .aria_label(spoken)
         .w_full()
         .flex()
         .items_start()
-        .gap(px(8.0))
+        .gap(px(GAP))
         .child(
             div()
-                .w(px(36.0))
+                .w(px(NUMBER_WIDTH))
                 .flex_shrink_0()
                 .text_right()
                 .text_color(rgba(c.muted))
@@ -890,63 +930,161 @@ fn preview_row(row: &ShiftPreviewRow, cx: &App) -> impl IntoElement + use<> {
                 .min_w_0()
                 .flex()
                 .flex_wrap()
-                .gap_x(px(8.0))
-                .child(time(line.start_before, line.start))
-                .child(time(line.end_before, line.end))
-                .child(div().text_color(rgba(c.muted)).child(reason_text(row, cx))),
+                .gap(px(GAP))
+                .children(texts.map(|text| div().mono_font(cx).whitespace_nowrap().child(text)))
+                .child(
+                    div()
+                        .max_w(px(words_width(times, width - NUMBER_WIDTH - GAP)))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_color(rgba(ink))
+                        .child(words),
+                ),
         )
 }
 
-/// The Changes page of the postprocessor: qt-final's `ShiftPreview` without its footer.
-pub fn changes_page(
+/// How far the lines move, such as "−0:00:02.00" or "+3 frames".
+fn amount_text(amount: i32, by_frames: bool, cx: &App) -> String {
+    let sign = if amount < 0 { "−" } else { "+" };
+    let size = amount.saturating_abs();
+    if by_frames {
+        format!(
+            "{sign}{}",
+            count_text("time-shift-frame-s", size as usize, cx)
+        )
+    } else {
+        format!("{sign}{}", time_text(size))
+    }
+}
+
+/// qt-final's `ShiftPreview` without its footer, for a pane `width` wide: what a run of `tool`
+/// would change, or why it can't run.
+pub fn shift_preview(
+    tool: ShiftTool,
     preview: &Result<ShiftPreview, SharedString>,
+    by_frames: bool,
+    width: f32,
     scroll: &ScrollHandle,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let c = ControlColours::active(cx);
     let (status, ink) = match preview {
-        Ok(preview) => (postprocessor_status(preview, cx), c.text),
         Err(problem) => (problem.clone(), c.danger),
+        Ok(preview) if preview.changed == 0 => (text("time-shift-no-line-changes", cx), c.text),
+        Ok(preview) => {
+            let status = match tool {
+                ShiftTool::Postprocessor => postprocessor_status(preview, cx),
+                ShiftTool::Shift => count_text("time-shift-changes-line-s", preview.changed, cx),
+            };
+            (status, c.text)
+        }
     };
     let preview = preview.as_ref().ok();
-    let rows = preview.into_iter().flat_map(|p| &p.rows);
+    let amount = preview
+        .filter(|p| tool == ShiftTool::Shift && p.changed > 0 && p.amount != 0)
+        .map(|p| {
+            div()
+                .flex_shrink_0()
+                .text_color(rgba(c.muted))
+                .child(amount_text(p.amount, by_frames, cx))
+        });
+    let rows: Vec<_> = preview
+        .into_iter()
+        .flat_map(|p| &p.rows)
+        .map(|row| preview_row(tool, row, width - 2.0 * GAP, window, cx))
+        .collect();
+    let fills_pane = tool == ShiftTool::Postprocessor || !rows.is_empty();
     let more = preview.filter(|p| p.more > 0).map(|p| {
-        div().m(px(8.0)).text_color(rgba(c.muted)).child(count_text(
+        div().m(px(GAP)).text_color(rgba(c.muted)).child(count_text(
             "time-shift-more-line-s-change",
             p.more,
             cx,
         ))
     });
     div()
-        .flex_1()
-        .min_h_0()
+        .when(fills_pane, |pane| pane.flex_1().min_h_0())
         .flex()
         .flex_col()
         .child(rule_line(cx))
         .child(
             div()
-                .m(px(8.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgba(ink))
-                .child(status),
+                .m(px(GAP))
+                .flex()
+                .items_center()
+                .gap(px(GAP))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgba(ink))
+                        .child(status),
+                )
+                .children(amount),
         )
         .child(
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
-                .mx(px(8.0))
+                .mx(px(GAP))
                 .flex()
                 .child(
                     div()
-                        .id("postprocessor-changes")
+                        .id("shift-preview-rows")
+                        .role(accesskit::Role::List)
+                        .aria_label(text("time-shift-preview", cx))
                         .flex_1()
                         .min_w_0()
                         .h_full()
                         .overflow_y_scroll()
                         .track_scroll(scroll)
-                        .children(rows.map(|row| preview_row(row, cx))),
+                        .children(rows),
                 )
-                .child(ScrollBar::vertical("postprocessor-changes-bar", scroll)),
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .child(ScrollBar::vertical("shift-preview-bar", scroll)),
+                ),
         )
         .children(more)
+}
+
+/// Keeps `width` at the width of the element this is put in, and draws again when it changes.
+pub fn measure_width<V: 'static>(
+    width: &Rc<Cell<f32>>,
+    cx: &mut Context<V>,
+) -> impl IntoElement + use<V> {
+    let (width, view) = (width.clone(), cx.entity().downgrade());
+    canvas(
+        move |bounds, window, _| {
+            let now = f32::from(bounds.size.width);
+            if width.replace(now) != now {
+                window.on_next_frame(move |_, cx| {
+                    let _ = view.update(cx, |_, cx| cx.notify());
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words_width;
+
+    #[test]
+    fn words_go_beside_the_times_only_with_room_for_them() {
+        assert_eq!(words_width(340.0, 260.0), 260.0);
+        assert_eq!(words_width(340.0, 436.0), 436.0);
+        assert_eq!(words_width(340.0, 437.0), 80.0);
+        assert_eq!(words_width(340.0, 700.0), 343.0);
+    }
 }

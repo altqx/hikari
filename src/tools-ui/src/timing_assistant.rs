@@ -10,8 +10,9 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DocumentSessionEntity, EmptyStateView, I18nEntity,
-    LocaleChanged, MediaSessionChanged, MediaSessionHandle, SettingsChanged, SettingsHandle,
-    ToastHandle, ToastLevel, WorkspaceHandle, active_theme, colour_to_rgba,
+    LocaleChanged, MediaSessionChanged, MediaSessionHandle, OWN_ALT_LETTERS_CONTEXT,
+    SettingsChanged, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, active_theme,
+    colour_to_rgba,
     controls::{BODY_TEXT, Button, ButtonKind, TextField},
 };
 use hikari_subtitle::SharedLine;
@@ -708,9 +709,9 @@ impl TimingAssistantView {
     }
 }
 
-/// A button's action, except on Enter: the panel's own Enter already accepts the line.
 type Action = fn(&mut TimingAssistantView, &mut Window, &mut Context<TimingAssistantView>);
 
+/// A button's action, except on Enter: the panel's own Enter already accepts the line.
 fn on_press(
     cx: &Context<TimingAssistantView>,
     action: Action,
@@ -736,7 +737,7 @@ impl Render for TimingAssistantView {
         let narrow = self.width > 0.0 && self.width < NARROW_WIDTH_PX;
         let mut root = div()
             .id("timing-assistant")
-            .key_context("TimingAssistant")
+            .key_context(format!("TimingAssistant {OWN_ALT_LETTERS_CONTEXT}=cs").as_str())
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.typing_a_time(window, cx) {

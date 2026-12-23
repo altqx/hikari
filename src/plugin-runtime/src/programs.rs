@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -16,6 +16,7 @@ use crate::confinement::{
     ProgramConfinement, StartRefusal, base_environment, program_profile_name, start_confined,
 };
 use crate::package::this_platform;
+use crate::secrets::SecretMask;
 
 pub const MAX_STARTED_PER_PLUGIN: usize = 8;
 pub const MAX_RUN_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -168,6 +169,27 @@ impl StderrLimiter {
     }
 }
 
+#[derive(Clone)]
+struct PluginLog {
+    limiter: Arc<Mutex<StderrLimiter>>,
+    sink: StderrLogFn,
+    mask: SecretMask,
+}
+
+impl PluginLog {
+    fn line(&self, plugin_id: &str, line: &str) {
+        let line = line.trim();
+        let allowed = !line.is_empty()
+            && self
+                .limiter
+                .lock()
+                .is_ok_and(|mut limiter| limiter.allow(plugin_id, Instant::now()));
+        if allowed {
+            (self.sink)(plugin_id, line);
+        }
+    }
+}
+
 type SharedChild = Arc<Mutex<Box<dyn ProcessHandle>>>;
 
 struct RunningProcess {
@@ -214,9 +236,8 @@ pub struct PluginPrograms {
     lookup: PluginLookupFn,
     download_resolver: DownloadResolveFn,
     confinement: ProgramConfinement,
-    stderr_log: StderrLogFn,
+    log: PluginLog,
     event_sink: EventSinkFn,
-    limiter: Arc<Mutex<StderrLimiter>>,
     started: Arc<Mutex<StartedTable>>,
 }
 
@@ -232,11 +253,20 @@ impl PluginPrograms {
             lookup: Arc::new(lookup),
             download_resolver: Arc::new(download_resolver),
             confinement,
-            stderr_log: Arc::new(stderr_log),
+            log: PluginLog {
+                limiter: Arc::new(Mutex::new(StderrLimiter::new())),
+                sink: Arc::new(stderr_log),
+                mask: SecretMask::default(),
+            },
             event_sink: Arc::new(event_sink),
-            limiter: Arc::new(Mutex::new(StderrLimiter::new())),
             started: Arc::new(Mutex::new(StartedTable::default())),
         }
+    }
+
+    /// Never cuts a long output line inside a secret `mask` hides.
+    pub fn with_secret_mask(mut self, mask: SecretMask) -> Self {
+        self.log.mask = mask;
+        self
     }
 
     fn authorize<'a>(&self, caller: &'a ProgramCaller) -> Result<&'a str, ProgramError> {
@@ -380,25 +410,28 @@ impl PluginPrograms {
 
     /// Logs one line of a program or language server, at most `MAX_STDERR_LINES_PER_MINUTE` per plugin.
     pub fn log_line(&self, plugin_id: &str, line: &str) {
-        let allowed = self
-            .limiter
-            .lock()
-            .map(|mut lim| lim.allow(plugin_id, Instant::now()))
-            .unwrap_or(false);
-        if allowed {
-            (self.stderr_log)(plugin_id, line);
-        }
+        self.log.line(plugin_id, line);
     }
 
-    /// Starts a declared program as a long-lived server.
+    /// Starts a declared program as a long-lived server. Its error output goes to the Log, not to the caller.
     pub fn launch(&self, plugin_id: &str, program: &str) -> Result<StartedProcess, ProgramError> {
-        self.start_process(
-            plugin_id,
-            &ProgramRunRequest {
-                program: program.to_owned(),
-                ..ProgramRunRequest::default()
-            },
-        )
+        let request = ProgramRunRequest {
+            program: program.to_owned(),
+            ..ProgramRunRequest::default()
+        };
+        let mut started = self.start_process(plugin_id, &request)?;
+        let errors = std::mem::replace(&mut started.stderr, Box::new(io::empty()));
+        let (plugin_id, log) = (plugin_id.to_owned(), self.log.clone());
+        thread::spawn(move || {
+            let mut reader = BufReader::new(errors);
+            let mut buf = Vec::new();
+            let mut lines = LogLines::new(log.mask.clone());
+            while read_bounded_line(&mut reader, &mut buf, MAX_EVENT_CHUNK_BYTES) > 0 {
+                lines.push(&buf, |line| log.line(&plugin_id, line));
+            }
+            lines.finish(|line| log.line(&plugin_id, line));
+        });
+        Ok(started)
     }
 
     /// Runs a manifest-declared program to completion with bounded output and timeout.
@@ -586,29 +619,21 @@ impl PluginPrograms {
         });
 
         let sink_err = Arc::clone(&self.event_sink);
-        let limiter_err = Arc::clone(&self.limiter);
-        let log_err = Arc::clone(&self.stderr_log);
+        let log = self.log.clone();
         let pid_err = plugin_id.to_owned();
         let proc_err = proc_id.clone();
         let err_thread = thread::spawn(move || {
             let mut reader = BufReader::new(stderr_pipe);
             let mut buf = Vec::new();
+            let mut lines = LogLines::new(log.mask.clone());
             loop {
                 let n = read_bounded_line(&mut reader, &mut buf, MAX_EVENT_CHUNK_BYTES);
                 if n == 0 {
                     break;
                 }
-                let text = String::from_utf8_lossy(&buf);
-                let trimmed = text.trim_end_matches(['\r', '\n']);
-                let allowed = limiter_err
-                    .lock()
-                    .map(|mut lim| lim.allow(&pid_err, Instant::now()))
-                    .unwrap_or(false);
-                if allowed {
-                    (log_err)(&pid_err, trimmed);
-                }
+                lines.push(&buf, |line| log.line(&pid_err, line));
                 let data = match encoding {
-                    ProgramEncoding::Utf8 => text.into_owned(),
+                    ProgramEncoding::Utf8 => String::from_utf8_lossy(&buf).into_owned(),
                     ProgramEncoding::Base64 => b64_encode(&buf),
                 };
                 (sink_err)(ProgramEvent::Output {
@@ -619,6 +644,7 @@ impl PluginPrograms {
                     encoding,
                 });
             }
+            lines.finish(|line| log.line(&pid_err, line));
         });
 
         let weak_table: Weak<Mutex<StartedTable>> = Arc::downgrade(&self.started);
@@ -801,6 +827,37 @@ impl Drop for PluginPrograms {
     }
 }
 
+struct LogLines {
+    line: Vec<u8>,
+    mask: SecretMask,
+}
+
+impl LogLines {
+    fn new(mask: SecretMask) -> Self {
+        let line = Vec::new();
+        Self { line, mask }
+    }
+
+    fn push(&mut self, piece: &[u8], mut log: impl FnMut(&str)) {
+        for part in piece.split_inclusive(|&byte| byte == b'\n') {
+            self.line.extend_from_slice(part);
+            let kept = if part.ends_with(b"\n") {
+                0
+            } else if self.line.len() >= MAX_EVENT_CHUNK_BYTES {
+                self.mask.begun_at_end(&self.line)
+            } else {
+                continue;
+            };
+            let told: Vec<u8> = self.line.drain(..self.line.len() - kept).collect();
+            log(&String::from_utf8_lossy(&told));
+        }
+    }
+
+    fn finish(self, log: impl FnOnce(&str)) {
+        log(&String::from_utf8_lossy(&self.line));
+    }
+}
+
 fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>, max_bytes: usize) -> usize {
     out.clear();
     while out.len() < max_bytes {
@@ -923,4 +980,24 @@ fn expand_tokens(
     }
     out.push_str(rest);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_log_line_is_never_cut_inside_a_secret() {
+        let mask = SecretMask::default();
+        mask.hide("key-abcdef");
+        let start = [&vec![b'x'; MAX_EVENT_CHUNK_BYTES - 5][..], b"key-a"].concat();
+        let mut lines = LogLines::new(mask.clone());
+        let mut logged = Vec::new();
+        for piece in [&start[..], b"bcdef end\nnext\nlast"] {
+            lines.push(piece, |line| logged.push(mask.masked(line.trim_end())));
+        }
+        lines.finish(|line| logged.push(mask.masked(line)));
+        assert_eq!(logged[0].len(), MAX_EVENT_CHUNK_BYTES - 5);
+        assert_eq!(logged[1..], ["••• end", "next", "last"]);
+    }
 }
