@@ -294,7 +294,7 @@ mod tests {
         }
     }
 
-    async fn open(session: &HeadlessSession, folder: PathBuf) {
+    async fn open(session: &HeadlessSession, folder: PathBuf) -> PathBuf {
         let source_control = session.update(|cx| {
             install_shell_globals(cx);
             let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
@@ -311,12 +311,13 @@ mod tests {
             source_control
         });
         for _ in 0..3000 {
-            let is_open = session.update(|cx| {
+            let root = session.update(|cx| {
                 let repo = source_control.read(cx).current(SHELL);
-                repo.is_some_and(|repo| repo.snapshot.is_some())
+                let repo = repo.filter(|repo| repo.snapshot.is_some())?;
+                Some(repo.root.clone())
             });
-            if is_open {
-                return;
+            if let Some(root) = root {
+                return root;
             }
             let pause = Duration::from_millis(20);
             session
@@ -331,12 +332,12 @@ mod tests {
         let repo = Repo::new();
         let folder = repo.folder.clone();
         run_headless_no_gpu(move |session| async move {
-            open(&session, folder.clone()).await;
+            let root = open(&session, folder.clone()).await;
             let _host = session.update(|cx| install_api_host(None, cx));
             let call = |may_write: bool, operation: &'static str, params: Value| {
                 let mut params = params;
                 if operation != "vcs.clone" {
-                    params["repository"] = json!(folder);
+                    params["repository"] = json!(root);
                 }
                 let caller = Caller {
                     id: "plugin:org.example.git".to_owned(),
