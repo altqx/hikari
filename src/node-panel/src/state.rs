@@ -8,6 +8,8 @@ use gpui::{
 };
 use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
 use hikari_i18n::I18n;
+use hikari_node_effects::sync_plugin_nodes_from_provider;
+use hikari_seams::{BlockedNodePlugin, NodePluginProvider};
 use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
@@ -328,6 +330,21 @@ impl NodeEffects {
         }
     }
 
+    /// Takes over `provider`'s nodes. Returns the plugins whose nodes can't run.
+    pub fn plugin_nodes_changed(
+        &mut self,
+        provider: &dyn NodePluginProvider,
+        cx: &mut Context<Self>,
+    ) -> Vec<BlockedNodePlugin> {
+        let blocked = sync_plugin_nodes_from_provider(provider);
+        if let Some(session) = &self.session {
+            self.controller
+                .catalogue_changed(session.read(cx).session());
+        }
+        self.after_change(cx);
+        blocked
+    }
+
     /// Runs `f` against the controller and the active document; a graph edit is committed as one
     /// undo step once edits stop for 800 ms.
     pub fn edit<R>(
@@ -594,7 +611,8 @@ mod tests {
         GraphEnd, GraphNode, GraphWire, NodeGraph, document_graphs, edit_graph,
     };
     use hikari_seams::{
-        LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, NoopTextMeasurePort,
+        LuaNodeExecutor, NodeCall, NodeFailure, NodePluginBlock, NodePluginDescriptor,
+        NodePluginListing, NodeRows, NodeValue, NoopTextMeasurePort,
     };
     use hikari_shell::{WorkspaceEntity, commit_pending_edits};
     use serde_json::json;
@@ -770,6 +788,90 @@ mod tests {
             doc.lua.codes_after(earlier_runs),
             BTreeSet::from(["n = 3".to_owned()])
         );
+    }
+
+    struct OnePlugin {
+        on: bool,
+    }
+
+    impl NodePluginProvider for OnePlugin {
+        fn list_nodes(&self) -> NodePluginListing {
+            let (plugin, plugin_name) = ("com.example.glow".to_owned(), "Glow".to_owned());
+            if self.on {
+                let node = NodePluginDescriptor {
+                    plugin,
+                    plugin_name,
+                    node: "glow".to_owned(),
+                    ..NodePluginDescriptor::default()
+                };
+                return NodePluginListing {
+                    nodes: vec![node],
+                    blocked: Vec::new(),
+                };
+            }
+            NodePluginListing {
+                nodes: Vec::new(),
+                blocked: vec![BlockedNodePlugin {
+                    plugin,
+                    plugin_name,
+                    block: NodePluginBlock::Off,
+                }],
+            }
+        }
+
+        fn generation(&self) -> u64 {
+            0
+        }
+    }
+
+    #[gpui::test]
+    fn a_graph_keeps_the_node_of_a_plugin_that_is_turned_off_and_on(cx: &mut TestAppContext) {
+        let song = load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+        );
+        let session = cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
+        let effects = cx.new(NodeEffects::new);
+        effects.update(cx, |e, cx| {
+            e.bind_session(Some(session.clone()), cx);
+            assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
+        });
+        session.update(cx, |s, cx| {
+            let entry = document_graphs(s.session().document()).remove(0);
+            let mut graph = entry.graph.expect("readable");
+            graph
+                .nodes
+                .push(GraphNode::new("glow", "plugin:com.example.glow/glow"));
+            s.update_session(cx, |s| edit_graph(s, entry.line, &graph).expect("edits"));
+        });
+        let written = |cx: &mut TestAppContext| {
+            session.read_with(cx, |s, _| {
+                encode_ass(s.document().parts(), SaveOptions::default())
+            })
+        };
+        let before = written(cx);
+
+        for on in [true, false, true] {
+            effects.update(cx, |e, cx| {
+                let blocked = e.plugin_nodes_changed(&OnePlugin { on }, cx);
+                assert_eq!(blocked.is_empty(), on);
+                let runs = e.controller().problems().iter().all(|p| p.node != "glow");
+                assert_eq!(runs, on);
+            });
+            assert_eq!(written(cx), before);
+        }
+
+        effects.update(cx, |e, cx| {
+            e.with_document(cx, |c, doc| c.set_seed(4711, doc));
+        });
+        effects.update(cx, |e, cx| {
+            e.plugin_nodes_changed(&OnePlugin { on: false }, cx)
+        });
+        assert_eq!(written(cx), before);
+        cx.executor().advance_clock(COMMIT_DELAY);
+        cx.run_until_parked();
+        let file = String::from_utf8_lossy(&written(cx)).into_owned();
+        assert!(file.contains("\"seed\":4711") && file.contains("com.example.glow"));
     }
 
     #[gpui::test]

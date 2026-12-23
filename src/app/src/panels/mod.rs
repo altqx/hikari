@@ -34,17 +34,17 @@ use hikari_dock::{
     SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
 };
 use hikari_node_panel::NodeEffects;
-use hikari_settings::Tier;
+use hikari_settings::{Tier, WindowId};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
     PanelAction, PanelHost, PanelRegistrationStore, ProjectChanged, ProjectsEntity, ProjectsHandle,
-    SettingsHandle, dispatch_floating_shortcut, resize_edges,
+    SettingsHandle, dispatch_floating_shortcut, resize_edges, shell_window_of,
 };
 use hikari_theme::ThemeMetrics;
 
 use crate::assistant_wiring::arrangement_swapped;
-pub(crate) use layout::PRESET_EDITING;
 use layout::{Area, NODE_EFFECTS, preset_layout, preset_panels};
+pub(crate) use layout::{PRESET_EDITING, PRESET_TIMING};
 use saved::{
     Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
     parse_arrangement_text,
@@ -458,7 +458,9 @@ pub(crate) fn build_dock(
     view_menu::register(cx);
     notices::register_layout_bar(cx);
     side_bars::follow_setting(cx);
-    follow_projects(window.window_handle().window_id(), cx);
+    if let Some(shell) = shell_window_of(window.window_handle().window_id(), cx) {
+        follow_projects(shell, cx);
+    }
     status::install(cx);
     subscribe(&dock, context_menu, cx);
     api::install(&dock, cx);
@@ -474,26 +476,21 @@ fn follow_restored_layout(restore: Task<Result<RestoreOutcome, DockError>>, cx: 
     .detach();
 }
 
-fn follow_projects(shell: gpui::WindowId, cx: &mut App) {
+fn follow_projects(shell: WindowId, cx: &mut App) {
     let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) else {
         return;
     };
     read_project_layouts(&projects, shell, cx);
     cx.subscribe(&projects, move |projects, event: &ProjectChanged, cx| {
-        if event.window == projects.read(cx).settings_window(shell) {
+        if event.window == shell {
             read_project_layouts(&projects, shell, cx);
         }
     })
     .detach();
 }
 
-fn read_project_layouts(projects: &Entity<ProjectsEntity>, shell: gpui::WindowId, cx: &mut App) {
-    let root = {
-        let projects = projects.read(cx);
-        projects
-            .root(projects.settings_window(shell))
-            .map(Path::to_path_buf)
-    };
+fn read_project_layouts(projects: &Entity<ProjectsEntity>, shell: WindowId, cx: &mut App) {
+    let root = projects.read(cx).root(shell).map(Path::to_path_buf);
     cx.update_global::<Panels, _>(|panels, cx| {
         let i18n = panels.i18n.read(cx).runtime();
         panels.saved.set_project_root(root.as_deref(), i18n);

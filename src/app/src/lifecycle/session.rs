@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, BorrowAppContext as _, Bounds, Global, SharedString, WindowBounds, point, px, size,
+    App, BorrowAppContext as _, Bounds, Context, Global, SharedString, Subscription, WindowBounds,
+    point, px, size,
 };
-use hikari_ass::load_subtitle;
 use hikari_audio_core::audio_box::AudioBox;
 use hikari_dock::ScreenRect;
-use hikari_document::{DocumentId, ReloadTarget, Selection, StagedOpen};
+use hikari_document::{DocumentId, ReloadTarget, Selection, StagedOpen, parse_subtitle_file};
 use hikari_panel_grid::{grid_scroll_position, record_grid_scroll_position};
 use hikari_settings::{
     ParseFailure, WindowId, check_file_version, convert_once, ids, load_owned_file,
@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::read_only;
+use crate::background_open::load_options;
 use crate::document_commands::save_failed_notice;
 use crate::media_tabs::reopen_tab_media;
 use crate::tab_media::{MediaFile, TabMedia, shown_video_position, tab_media, update_tab_media};
@@ -579,7 +580,7 @@ fn current_session(cx: &mut App) -> SessionJson {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return session;
     };
-    let active = ws.active_document();
+    let active = ws.last_document_in(ws.active_window());
     session.tabs = ws
         .open_documents()
         .iter()
@@ -683,10 +684,10 @@ pub(super) fn apply_pending(cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let open: Vec<_> = ws.read(cx).open_documents().to_vec();
+    let open = ws.read(cx).tabs().to_vec();
     ws.update(cx, |ws, cx| {
-        for id in open {
-            ws.close(id, cx);
+        for tab in open {
+            ws.close_tab(tab, cx);
         }
     });
     let state = cx.global_mut::<SessionState>();
@@ -803,8 +804,7 @@ fn unresolve(document: DocumentId, kind: &'static str, path: &str, tab: &TabJson
 fn open_staged(path: &Path, replaces: Option<ReloadTarget>, cx: &mut App) -> Option<DocumentId> {
     let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())?;
     let bytes = std::fs::read(path).ok()?;
-    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
-    let loaded = load_subtitle(&bytes, extension)?;
+    let loaded = parse_subtitle_file(&bytes, path, &load_options()).ok()?;
     let staged = StagedOpen {
         path: path.to_path_buf(),
         loaded,
@@ -1314,6 +1314,13 @@ fn warn_session_read_only(path: &Path, cx: &mut App) {
     );
 }
 
+pub(super) fn observe_startup_offer<V: 'static>(
+    cx: &mut Context<V>,
+    on_change: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<SessionState>(on_change)
+}
+
 /// Qt's `StartupOffer` text as JSON for the inline bar strip and Home card, or `null`.
 pub(crate) fn startup_offer(cx: &App) -> Value {
     let Some(state) = cx.try_global::<SessionState>() else {
@@ -1539,7 +1546,7 @@ pub(crate) fn install(
                 if unresolved.len() != before {
                     unresolved_changed(cx);
                 }
-                end_offer_off_home(!open.is_empty(), cx);
+                end_offer_off_home(!ws.read(cx).tabs().is_empty(), cx);
                 save_last_session(false, cx);
             })
             .detach();

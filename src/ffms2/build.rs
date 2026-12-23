@@ -1,6 +1,8 @@
 fn main() {
     println!("cargo:rerun-if-changed=media_c.c");
     println!("cargo:rerun-if-changed=media_c.h");
+    println!("cargo:rerun-if-changed=playback_c.c");
+    println!("cargo:rerun-if-changed=playback_c.h");
 
     if std::env::var_os("CARGO_FEATURE_VCPKG").is_none() {
         return;
@@ -21,6 +23,7 @@ fn main() {
     let mut build = cc::Build::new();
     build
         .file("media_c.c")
+        .file("playback_c.c")
         .std("c11")
         .define("FFMS_STATIC", None)
         .include(prefix.include_dir())

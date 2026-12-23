@@ -2,7 +2,7 @@ use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, Hsla, IntoElement, Keystroke, ParentElement as _,
     Pixels, Rgba, SharedString, Stateful, Styled as _, Window, div, prelude::*, px,
 };
-use hikari_shell::active_theme;
+use hikari_shell::{active_theme, program_direction};
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_theme::{Colour, IconBridge, PortKind, ResolvedTheme};
 
@@ -146,7 +146,7 @@ pub fn icon(
                 px(size),
                 pal.colour(colour),
                 pal.colour(accent),
-                false,
+                program_direction(cx).is_rtl(),
                 window,
             )
         })
@@ -401,6 +401,7 @@ pub fn popup_frame(pal: &Pal) -> Div {
         .rounded(px(POPUP_RADIUS))
         .shadow_md()
         .text_color(pal.text)
+        .child(hikari_shell::covers_web_views())
 }
 
 /// A one-line text input's text, caret and selection, edited by keystrokes routed to it.
@@ -1128,6 +1129,7 @@ pub fn menu_popup<V: 'static>(
                 .child(
                     render_combo_rows(&menu.entries, list, menu.highlighted, pal, pick, hover)
                         .occlude()
+                        .child(hikari_shell::covers_web_views())
                         .on_mouse_down_out(move |_, _, cx| {
                             let _ = close.update(cx, |v, cx| {
                                 *slot(v) = None;
@@ -1150,7 +1152,8 @@ pub fn menu_popup<V: 'static>(
         pick.clone(),
         hover,
     )
-    .occlude();
+    .occlude()
+    .child(hikari_shell::covers_web_views());
     let mut container = div().relative().child(main);
     if let (Some(at), Some(entries)) = (menu.open_submenu, menu.submenu_entries()) {
         let sub_hover = {
@@ -1186,7 +1189,8 @@ pub fn menu_popup<V: 'static>(
                                 pick,
                                 sub_hover,
                             )
-                            .occlude(),
+                            .occlude()
+                            .child(hikari_shell::covers_web_views()),
                         ),
                     )
                     .with_priority(3),

@@ -1,7 +1,9 @@
 use gpui::{AppContext as _, Context};
-use hikari_document::{DocumentId, DocumentSession, LoadError, StagedOpen};
+use hikari_document::{DocumentId, LoadError, StagedOpen};
 
-use super::{DocumentMeta, DocumentSessionEntity, WorkspaceChanged, WorkspaceEntity};
+use super::{
+    DocumentMeta, DocumentSessionEntity, WorkspaceChanged, WorkspaceEntity, opened_session,
+};
 
 /// The protected, read-only reference document, per qt-final's `Workspace` reference rules: one
 /// opened with Open reference sits outside the tabs; a tab made the reference stays a tab; a
@@ -37,8 +39,7 @@ impl WorkspaceEntity {
         } else {
             (Some(staged.path), None)
         };
-        let entity =
-            cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(staged.loaded)));
+        let entity = cx.new(|_| DocumentSessionEntity::new(opened_session(staged.loaded)));
         self.sessions.insert(id, entity);
         self.meta.insert(
             id,
@@ -101,11 +102,11 @@ impl WorkspaceEntity {
             return;
         }
         let at = self
-            .open_order
+            .tab_order
             .iter()
-            .position(|&other| other > id)
-            .unwrap_or(self.open_order.len());
-        self.open_order.insert(at, id);
+            .position(|tab| tab.document().is_some_and(|other| other > id))
+            .unwrap_or(self.tab_order.len());
+        self.edit_tabs(|tabs| tabs.insert(at, id.into()));
     }
 
     pub(super) fn reference_lets_activate(
@@ -148,7 +149,7 @@ mod tests {
             let reference = w.create_new(cx);
             let c = w.create_new(cx);
             w.set_active(a, cx);
-            w.open_order.retain(|&d| d != reference);
+            w.edit_tabs(|tabs| tabs.retain(|&tab| tab != reference.into()));
             w.reference = Some(reference);
             assert_eq!(w.open_order, vec![a, c]);
             assert!(!w.set_active(reference, cx));

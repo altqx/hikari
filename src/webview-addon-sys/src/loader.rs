@@ -4,8 +4,8 @@ use crate::abi::{
     HikariSnapshotSink, HikariWebViewAbiV1, ValidatedVTable, validate_abi_v1,
 };
 use hikari_webview_core::{
-    DisabledWebViewBackend, LogicalRect, SnapshotDone, WebViewBackend, WebViewCallbacks,
-    WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
+    DisabledWebViewBackend, LimitsProof, LogicalRect, SnapshotDone, WebViewBackend,
+    WebViewCallbacks, WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
 };
 use libloading::Library;
 use raw_window_handle::RawWindowHandle;
@@ -194,6 +194,7 @@ fn open_library(path: &Path, nodelete: bool) -> Result<Library, AddonLoadError> 
 #[derive(Clone)]
 pub struct DynamicWebViewBackend {
     addon: Arc<LoadedAddon>,
+    limits: LimitsProof,
 }
 
 impl DynamicWebViewBackend {
@@ -219,6 +220,7 @@ impl DynamicWebViewBackend {
                 _library: Some(library),
                 vtable,
             }),
+            limits: LimitsProof::default(),
         })
     }
 
@@ -236,6 +238,7 @@ impl DynamicWebViewBackend {
                 _library: None,
                 vtable,
             }),
+            limits: LimitsProof::default(),
         })
     }
 
@@ -323,6 +326,28 @@ impl WebViewHandle for DynamicWebViewHandle {
         self.check_op(ok, err)
     }
 
+    fn set_scale(&mut self, scale: f32) -> Result<(), String> {
+        let mut err = String::new();
+        // SAFETY: `self.raw` is a live handle and `self.addon` keeps the vtable mapped.
+        let ok = unsafe { (self.addon.vtable.set_scale)(self.raw, scale, error_sink(&mut err)) };
+        self.check_op(ok, err)
+    }
+
+    fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String> {
+        let places: Vec<HikariRect> = places.iter().copied().map(from_logical_rect).collect();
+        let mut err = String::new();
+        // SAFETY: `self.raw` is live and `places` stays valid for the synchronous FFI call.
+        let ok = unsafe {
+            (self.addon.vtable.cut_out)(
+                self.raw,
+                places.as_ptr(),
+                places.len(),
+                error_sink(&mut err),
+            )
+        };
+        self.check_op(ok, err)
+    }
+
     fn evaluate_script(&self, js: &str) -> Result<(), String> {
         let mut err = String::new();
         // SAFETY: `self.raw` is live and `js` stays valid for the synchronous FFI call.
@@ -403,6 +428,10 @@ impl WebViewBackend for DynamicWebViewBackend {
 
     fn uses_https_scheme(&self) -> bool {
         self.addon.vtable.uses_https_scheme
+    }
+
+    fn limits_proof(&self) -> &LimitsProof {
+        &self.limits
     }
 
     fn create_child(
