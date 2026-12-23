@@ -33,7 +33,6 @@ pub enum MuxError {
     OutputInQueue {
         file: PathBuf,
     },
-    /// Another mux is writing it.
     OutputBusy {
         file: PathBuf,
     },
@@ -44,9 +43,7 @@ pub enum MuxError {
     LeadsOutside {
         file: PathBuf,
     },
-    /// Another running HikariSub has the queue.
     QueueElsewhere,
-    /// The mux ended without an answer.
     Crashed,
     NotEnoughSpace {
         needed: u64,

@@ -165,7 +165,6 @@ pub(super) struct MuxWindow {
     preset: Option<PresetId>,
     left_out: LeftOut,
     picks: Option<Box<FilePicks>>,
-    /// The untrusted folder that a job taken back may not lead out of.
     job_confined_to: Option<PathBuf>,
     picks_unreadable: Option<String>,
     picks_left_out: PicksLeftOut,
@@ -828,6 +827,7 @@ impl MuxWindow {
                 .unwrap_or_default(),
             proves_fonts,
             may_replace: replace,
+            replaces_only_muxed: false,
             confined_to: self.confined_to(),
         };
         let added = queue::add(job, cx);
