@@ -69,6 +69,7 @@ pub mod preferences;
 pub mod projects;
 mod questions;
 pub mod quick_input;
+pub mod run_card;
 pub mod save_request;
 pub mod seams_adapters;
 pub mod search_hits;
@@ -307,6 +308,7 @@ pub use quick_input::{
     InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
     pick_from,
 };
+pub use run_card::{BackgroundRun, RunCard, run_line};
 pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_document};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
