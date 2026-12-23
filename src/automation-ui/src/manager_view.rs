@@ -6,11 +6,12 @@ use std::collections::BTreeSet;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
+    FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListState, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, Window, div,
+    list, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_automation::{AutomationRun, AutomationRunLine, script_file_name};
+use hikari_automation::{AutomationRun, AutomationRunLines, script_file_name};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
@@ -68,6 +69,15 @@ enum Row {
     },
 }
 
+/// What the list of log lines was last built from.
+#[derive(PartialEq)]
+struct LoggedRun {
+    id: i32,
+    filter: String,
+    lines: usize,
+    last_line_length: usize,
+}
+
 /// The Automation panel: scripts and their macros, the runs log and recommended scripts.
 pub struct AutomationPanelView {
     runtime: Entity<AutomationRuntime>,
@@ -76,6 +86,9 @@ pub struct AutomationPanelView {
     shell_window: WindowId,
     filter: Entity<TextField>,
     log_filter: Entity<TextField>,
+    log: ListState,
+    log_lines: AutomationRunLines,
+    logged: Option<LoggedRun>,
     folded: BTreeSet<&'static str>,
     current: Option<(String, usize)>,
     hovered: Option<(String, usize)>,
@@ -163,6 +176,9 @@ impl AutomationPanelView {
             shell_window: WindowId(0),
             filter,
             log_filter,
+            log: ListState::new(0, ListAlignment::Top, px(200.0)),
+            log_lines: AutomationRunLines::new(),
+            logged: None,
             folded,
             current: None,
             hovered: None,
@@ -967,6 +983,35 @@ impl AutomationPanelView {
             .join(" · ")
     }
 
+    fn read_log(&mut self, run: i32, cx: &App) {
+        let runs = self.runtime.read(cx).progress().runs();
+        let lines = runs.run(run).map_or(&[][..], |run| &run.lines);
+        let now = LoggedRun {
+            id: run,
+            filter: self.log_filter.read(cx).text().to_owned(),
+            lines: lines.len(),
+            last_line_length: lines.last().map_or(0, |line| line.text.len()),
+        };
+        if self.logged.as_ref() == Some(&now) {
+            return;
+        }
+        let grew = self
+            .logged
+            .as_ref()
+            .is_some_and(|before| before.id == now.id && before.filter == now.filter);
+        self.log_lines.set_filter_text(runs, &now.filter);
+        self.log_lines.set_run(runs, run);
+        let (before, count) = (self.log.item_count(), self.log_lines.count());
+        if grew && count >= before {
+            let last = before.saturating_sub(1);
+            self.log.splice(last..before, count - last);
+        } else {
+            self.log.reset(count);
+            self.log.set_follow_mode(FollowMode::Tail);
+        }
+        self.logged = Some(now);
+    }
+
     fn render_runs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
@@ -988,7 +1033,7 @@ impl AutomationPanelView {
         };
         let field = colour_to_rgba(roles.field());
         let line = colour_to_rgba(roles.line());
-        let mut list = div()
+        let mut run_list = div()
             .id("runList")
             .max_h(px(5.0 * 52.0 + 2.0))
             .overflow_y_scroll()
@@ -997,10 +1042,7 @@ impl AutomationPanelView {
             .border_color(line)
             .flex()
             .flex_col();
-        let runs_snapshot: Vec<AutomationRun> = (0..runs.count())
-            .filter_map(|i| runs.run_at(i).cloned())
-            .collect();
-        for (row, run) in runs_snapshot.iter().enumerate() {
+        for (row, run) in (0..runs.count()).filter_map(|row| Some((row, runs.run_at(row)?))) {
             let chosen = run.id == shown;
             let (role, tint) = match run.state.as_str() {
                 "applied" => ("run-applied", roles.text()),
@@ -1084,29 +1126,13 @@ impl AutomationPanelView {
             if row > 0 {
                 item = item.border_t_1().border_color(line);
             }
-            list = list.child(item);
+            run_list = run_list.child(item);
         }
 
-        let filter = self.log_filter.read(cx).text().trim().to_lowercase();
-        let run = runs.run(shown).cloned();
-        let lines: Vec<AutomationRunLine> = run
-            .as_ref()
-            .map(|r| {
-                r.lines
-                    .iter()
-                    .filter(|l| filter.is_empty() || l.text.to_lowercase().contains(&filter))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let total = run.as_ref().map_or(0, |r| r.lines.len());
-        let copy_text = runs.text(
-            shown,
-            false,
-            |l| filter.is_empty() || l.text.to_lowercase().contains(&filter),
-            false,
-        );
-        let can_copy = !lines.is_empty();
+        self.read_log(shown, cx);
+        let runs = self.runtime.read(cx).progress().runs();
+        let total = self.log_lines.total(runs);
+        let can_copy = self.log_lines.count() > 0;
         let tools = div()
             .flex()
             .flex_row()
@@ -1118,9 +1144,11 @@ impl AutomationPanelView {
                     .a11y_button(self.tr("automation-copy", cx))
                     .hk_tooltip(self.tr("automation-copy-the-lines-shown", cx))
                     .when(can_copy, |b| {
-                        b.on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                        })
+                        b.on_click(cx.listener(|this, _, _, cx| {
+                            let runs = this.runtime.read(cx).progress().runs();
+                            let text = this.log_lines.shown_text(runs);
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        }))
                     }),
             );
         let mono_size = small_px(window, 1.0);
@@ -1128,14 +1156,13 @@ impl AutomationPanelView {
             .id("runLog")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .bg(field)
             .border_1()
             .border_color(line)
             .p(px(4.0))
             .flex()
             .flex_col();
-        if lines.is_empty() {
+        if !can_copy {
             log = log
                 .items_center()
                 .justify_center()
@@ -1145,9 +1172,14 @@ impl AutomationPanelView {
                     self.tr("automation-nothing-logged-fd0c978b", cx)
                 }));
         } else {
-            for (index, line) in lines.iter().enumerate() {
-                log = log.child(run_log_line(index, line, mono_size, true, window, cx));
-            }
+            let line = cx.processor(move |this: &mut Self, row: usize, window, cx| {
+                let runs = this.runtime.read(cx).progress().runs();
+                this.log_lines.line_at(runs, row).map_or_else(
+                    || div().into_any_element(),
+                    |line| run_log_line(row, line, mono_size, true, window, cx),
+                )
+            });
+            log = log.child(list(self.log.clone(), line).size_full());
         }
         div()
             .flex_1()
@@ -1156,7 +1188,7 @@ impl AutomationPanelView {
             .flex_col()
             .gap(px(8.0))
             .p(px(8.0))
-            .child(list)
+            .child(run_list)
             .child(tools)
             .child(log)
             .into_any_element()
