@@ -848,7 +848,6 @@ impl StyleManagerView {
         cx.notify();
     }
 
-    /// Opens the Style Editor on the named document style, or asks to create it if missing.
     pub fn needs_rename_question(&self, values: &StyleValues) -> bool {
         self.editor
             .original
