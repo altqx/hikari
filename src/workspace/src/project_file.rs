@@ -1,14 +1,22 @@
 use crate::project_keys::{KeyName, ProjectKeyNames};
 use crate::toml_file::{
-    edit_toml_file, format_toml_file, from_toml, parse_toml_file, patch_toml_setting, path_of,
-    toml_from_setting, toml_node, toml_value_to_json,
+    edit_toml_file, format_toml_file, from_toml, parse_toml_file, patch_toml_setting,
+    patch_toml_value_only, path_of, toml_from_setting, toml_node, toml_value_to_json,
 };
 use hikari_settings::{
     FileProblem, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingValue,
     SettingsStorage, convert, find_setting, load_owned_file, read_owned_file, write_in_project,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+
+/// Why a project file stays as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotChanged {
+    /// Its layout can't take the change without losing comments or other keys.
+    WouldLoseText,
+    NotWritten,
+}
 
 const CREDENTIAL_WORDS: &[&str] = &[
     "key",
@@ -260,10 +268,48 @@ impl ProjectFile {
         self.set_mux_table(name.map(|name| ["preset", name]), preset)
     }
 
-    /// Replaces the choices kept for one file, `[mux.files."<path from the root>"]`. Like
-    /// [`Self::set_mux_preset`], what `project.local.toml` sets is replaced there.
-    pub fn set_mux_file(&mut self, file: &str, picks: &toml::Table) -> bool {
-        self.set_mux_table(Some(["files", file]), picks)
+    /// Makes `picks` the choices kept for one file, `[mux.files."<path from the root>"]`, in the
+    /// file that has them now. Only the keys that differ are written, and nothing else changes.
+    pub fn set_mux_file(&mut self, file: &str, picks: &toml::Table) -> Result<(), NotChanged> {
+        let place = ["mux", "files", file];
+        let kept_in = |kind: ProjectFileKind| {
+            place
+                .iter()
+                .try_fold(&self.tables[kind.index()], |table, key| {
+                    table.get(*key)?.as_table()
+                })
+        };
+        let kind = match kept_in(ProjectFileKind::Local) {
+            Some(_) => ProjectFileKind::Local,
+            None => ProjectFileKind::Shared,
+        };
+        let old = kept_in(kind).cloned().unwrap_or_default();
+        let keys: BTreeSet<&String> = old.keys().chain(picks.keys()).collect();
+        let changed: Vec<&String> = keys
+            .into_iter()
+            .filter(|key| old.get(*key) != picks.get(*key))
+            .collect();
+        if changed.is_empty() {
+            return Ok(());
+        }
+        if kind == ProjectFileKind::Shared && !self.writable {
+            return Err(NotChanged::NotWritten);
+        }
+        let mut text = self.text_of(kind);
+        for key in changed {
+            let path: Vec<String> = place
+                .iter()
+                .chain([&key.as_str()])
+                .map(|part| (*part).to_owned())
+                .collect();
+            text = patch_toml_value_only(&text, &path, picks.get(key))
+                .ok_or(NotChanged::WouldLoseText)?;
+        }
+        if self.write_text(kind, &text) {
+            Ok(())
+        } else {
+            Err(NotChanged::NotWritten)
+        }
     }
 
     fn set_mux_table(&mut self, inner: Option<[&str; 2]>, table: &toml::Table) -> bool {
@@ -490,21 +536,25 @@ impl ProjectFile {
         if kind == ProjectFileKind::Shared && !self.writable {
             return false;
         }
-        let file = self.path(kind);
-        let bytes = read_owned_file(&file);
-        if bytes.is_none() && value.is_none() {
+        if value.is_none() && read_owned_file(&self.path(kind)).is_none() {
             return true;
         }
-        let text = with_current_export_format(
-            bytes.unwrap_or_else(|| format_toml_file(&toml::Table::new(), Self::VERSION)),
-        );
-        let Some(edited) = edit_toml_file(&text, Self::VERSION, path, value) else {
-            return false;
-        };
-        if write_in_project(&self.root, &file, edited.as_bytes()).is_err() {
+        edit_toml_file(&self.text_of(kind), Self::VERSION, path, value)
+            .is_some_and(|edited| self.write_text(kind, &edited))
+    }
+
+    fn text_of(&self, kind: ProjectFileKind) -> String {
+        let text = read_owned_file(&self.path(kind));
+        with_current_export_format(
+            text.unwrap_or_else(|| format_toml_file(&toml::Table::new(), Self::VERSION)),
+        )
+    }
+
+    fn write_text(&mut self, kind: ProjectFileKind, text: &str) -> bool {
+        if write_in_project(&self.root, &self.path(kind), text.as_bytes()).is_err() {
             return false;
         }
-        if let Ok(parsed) = parse_toml_file(&edited, Self::VERSION) {
+        if let Ok(parsed) = parse_toml_file(text, Self::VERSION) {
             self.tables[kind.index()] = parsed;
         }
         true

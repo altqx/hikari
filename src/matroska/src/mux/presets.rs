@@ -119,24 +119,59 @@ pub fn is_preset_file_name(name: &str) -> bool {
         && !name.contains(|c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c))
 }
 
-/// Whether writing `file` stays in `folder`, links followed. `file` may not exist yet.
+/// Whether `file` is in `folder` or would be when it is made, links followed.
+///
+/// Each part is looked at in turn, so a path that leads away is refused before anything outside
+/// `folder` is touched.
 pub fn stays_inside(file: &Path, folder: &Path) -> bool {
-    let Ok(folder) = folder.canonicalize() else {
+    const MOST_LINKS: usize = 40;
+    let Ok(real_folder) = folder.canonicalize() else {
         return false;
     };
-    let mut existing = file;
+    let below = |path: &Path| {
+        let rest = path.strip_prefix(folder);
+        let rest = rest.or_else(|_| path.strip_prefix(&real_folder)).ok()?;
+        Some(rest.to_path_buf())
+    };
+    let Some(mut rest) = below(file) else {
+        return false;
+    };
+    let mut real = real_folder.clone();
+    let mut links = 0;
     loop {
-        if let Ok(real) = existing.canonicalize() {
-            let new_part = file.strip_prefix(existing).unwrap_or(Path::new(""));
-            return real.starts_with(&folder)
-                && new_part
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_)));
-        }
-        let is_dangling_link = existing.symlink_metadata().is_ok();
-        match existing.parent() {
-            Some(parent) if !is_dangling_link => existing = parent,
-            _ => return false,
+        let mut parts = rest.components();
+        let Some(part) = parts.next() else {
+            return true;
+        };
+        let after = parts.as_path().to_path_buf();
+        match part {
+            Component::CurDir => rest = after,
+            Component::ParentDir if real != real_folder => {
+                real.pop();
+                rest = after;
+            }
+            Component::Normal(name) => {
+                let next = real.join(name);
+                let Ok(target) = fs::read_link(&next) else {
+                    real = next;
+                    rest = after;
+                    continue;
+                };
+                links += 1;
+                if links > MOST_LINKS {
+                    return false;
+                }
+                if target.is_relative() && !target.has_root() {
+                    rest = target.join(after);
+                } else {
+                    let Some(target) = below(&target) else {
+                        return false;
+                    };
+                    real.clone_from(&real_folder);
+                    rest = target.join(after);
+                }
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
         }
     }
 }
@@ -207,7 +242,7 @@ fn rule_for(track: &MuxTrackPlan, source: &MuxSource) -> Option<MuxRule> {
 /// `text` with the video's and the script's names as name parts; `None` when braces in it would be
 /// read as one.
 pub(super) fn pattern_for(text: &str, tokens: &OutputTokens) -> Option<String> {
-    if text.is_empty() || text.contains(['{', '}']) {
+    if text.is_empty() || text.replace("{crc32}", "").contains(['{', '}']) {
         return None;
     }
     [("{video}", &tokens.video), ("{hss}", &tokens.hss)]
@@ -275,6 +310,12 @@ mod tests {
             symlink(base.join("not-there.mkv"), project.join("later.mkv")).unwrap();
             assert!(!inside("away/ep04.mkv"));
             assert!(!inside("later.mkv"));
+            symlink("../../other/ep04.mkv", project.join("subs/up.mkv")).unwrap();
+            symlink(project.join("subs"), project.join("in")).unwrap();
+            symlink("round", project.join("round")).unwrap();
+            assert!(!inside("subs/up.mkv"));
+            assert!(inside("in/ep04.mkv"));
+            assert!(!inside("round/ep04.mkv"));
         }
         fs::remove_dir_all(base).unwrap();
     }

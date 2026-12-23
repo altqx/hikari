@@ -6,17 +6,31 @@ use hikari_document::{Command, document_files::relative_file_path};
 use hikari_hss::{HssBlock, HssDocument, IncludeLimits, resolve_includes};
 use hikari_hss_mux::{picks_of, picks_with_includes, set_picks};
 use hikari_hss_session::{FsIncludeResolver, HssBinding, edit_hss};
-use hikari_matroska::mux::picks::{MuxPicks, PicksBefore, PicksPlace, changed_picks};
+use hikari_matroska::mux::picks::{MuxPicks, PicksBefore, PicksPlace, changed_picks, named_file};
+use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::{MuxError, MuxPlan};
-use hikari_shell::{DocumentSessionEntity, OpenProject};
+use hikari_shell::{DocumentSessionEntity, OpenProject, WorkspaceHandle};
 use hikari_workspace::nearest_project_root;
-use hikari_workspace::project_file::ProjectFile;
+use hikari_workspace::project_file::{NotChanged, ProjectFile};
 
 use super::{Script, Video};
 
 pub(super) enum KeptIn {
     Hss(WeakEntity<DocumentSessionEntity>),
-    Project { root: PathBuf, file: String },
+    Project {
+        root: PathBuf,
+        file: String,
+        table: toml::Table,
+    },
+}
+
+/// The video that the choices name.
+#[derive(Debug, PartialEq)]
+pub(super) enum PickedVideo {
+    Here(PathBuf),
+    /// The choices aren't trusted and it is outside their folder, so nothing looked at it.
+    Outside,
+    Missing(String),
 }
 
 /// The choices kept for the file that is muxed.
@@ -27,6 +41,7 @@ pub(super) struct FilePicks {
     pub series: MuxPicks,
     /// Set when the file isn't in a trusted project.
     pub confined_to: Option<PathBuf>,
+    file: PathBuf,
     folder: PathBuf,
 }
 
@@ -35,7 +50,7 @@ pub(super) struct FilePicks {
 pub(super) struct Choices<'a> {
     pub plan: &'a MuxPlan,
     pub without_own: &'a MuxPlan,
-    pub as_shown: &'a MuxPlan,
+    pub as_kept: &'a MuxPlan,
     pub video: &'a Video,
     pub is_new_video: bool,
     pub script: &'a Script,
@@ -44,6 +59,8 @@ pub(super) struct Choices<'a> {
 pub(super) enum NotRemembered {
     Choices(MuxError),
     FileClosed,
+    ChangedMeanwhile,
+    WouldLoseText,
     NotWritten,
 }
 
@@ -74,28 +91,43 @@ impl FilePicks {
             let Some(name) = relative_file_path(&project.root, file) else {
                 return Ok(None);
             };
-            let mux = ProjectFile::open(&project.root).mux();
-            let kept = mux.get("files").and_then(|files| files.get(&name));
-            let own = kept.cloned().map(toml::Value::try_into).transpose();
+            let table = table_of(&project.root, &name);
+            let own = table.clone().try_into();
             let own = own.map_err(|error: toml::de::Error| error.to_string())?;
             let kept_in = KeptIn::Project {
                 root: project.root.clone(),
                 file: name,
+                table,
             };
-            (kept_in, own.unwrap_or_default(), MuxPicks::default())
+            (kept_in, own, MuxPicks::default())
         };
         Ok(Some(Self {
             kept_in,
             own,
             series,
             confined_to,
+            file: file.to_path_buf(),
             folder,
         }))
     }
 
-    pub(super) fn video(&self) -> Option<PathBuf> {
+    pub(super) fn video(&self) -> Option<PickedVideo> {
         let source = self.own.source.as_ref().or(self.series.source.as_ref())?;
-        Some(self.folder.join(source)).filter(|video| video.is_file())
+        let video = named_file(&self.folder, source);
+        let folder = self.confined_to.as_deref();
+        Some(
+            if folder.is_some_and(|folder| !stays_inside(&video, folder)) {
+                PickedVideo::Outside
+            } else if video.is_file() {
+                PickedVideo::Here(video)
+            } else {
+                PickedVideo::Missing(source.clone())
+            },
+        )
+    }
+
+    pub(super) fn sets_more_than_shown(&self) -> bool {
+        self.own.sets_more_than_the_basics() || self.series.sets_more_than_the_basics()
     }
 
     pub(super) fn place<'a>(&'a self, video: &'a Video, script: &'a Script) -> PicksPlace<'a> {
@@ -114,33 +146,65 @@ impl FilePicks {
         undo_name: &str,
         cx: &mut App,
     ) -> Result<(), NotRemembered> {
+        self.refuse_changed_meanwhile(cx)?;
         let before = PicksBefore {
             without: choices.without_own,
-            with: choices.as_shown,
+            with: choices.as_kept,
             own: &self.own,
         };
         let place = self.place(choices.video, choices.script);
-        let now = changed_picks(choices.plan, before, place);
+        let from_folder = |file: &Path| relative_file_path(&self.folder, file);
+        let now = changed_picks(choices.plan, before, place, from_folder);
         let mut now = now.map_err(NotRemembered::Choices)?;
-        let source = relative_file_path(&self.folder, &choices.video.file);
-        if let Some(source) = source.filter(|_| choices.is_new_video) {
-            now.source = Some(source);
+        if choices.is_new_video {
+            now.source = relative_file_path(&self.folder, &choices.video.file);
         }
         if now == self.own {
             return Ok(());
         }
-        match &self.kept_in {
+        match &mut self.kept_in {
             KeptIn::Hss(session) => store_in_hss(session, &now, undo_name, cx)?,
-            KeptIn::Project { root, file } => {
-                let table = toml::Table::try_from(&now).map_err(|_| NotRemembered::NotWritten)?;
-                if !ProjectFile::open(root).set_mux_file(file, &table) {
-                    return Err(NotRemembered::NotWritten);
-                }
+            KeptIn::Project { root, file, table } => {
+                let new = now.over_table(table).map_err(NotRemembered::Choices)?;
+                let written = ProjectFile::open(&*root).set_mux_file(file, &new);
+                written.map_err(|why| match why {
+                    NotChanged::WouldLoseText => NotRemembered::WouldLoseText,
+                    NotChanged::NotWritten => NotRemembered::NotWritten,
+                })?;
+                *table = new;
             }
         }
         self.own = now;
         Ok(())
     }
+}
+
+impl FilePicks {
+    /// Refuses when the file was saved elsewhere, or got other choices, since the window read them.
+    fn refuse_changed_meanwhile(&self, cx: &App) -> Result<(), NotRemembered> {
+        let is_same = match &self.kept_in {
+            KeptIn::Project { root, file, table } => table_of(root, file) == *table,
+            KeptIn::Hss(session) => {
+                let session = session.upgrade().ok_or(NotRemembered::FileClosed)?;
+                let place = cx.try_global::<WorkspaceHandle>().and_then(|workspace| {
+                    let workspace = workspace.0.read(cx);
+                    let document = workspace.document_of(&session)?;
+                    Some(workspace.destination(document)?.to_path_buf())
+                });
+                let own = HssBinding::of(session.read(cx).document());
+                place.is_none_or(|place| place == self.file)
+                    && own.is_some_and(|binding| picks_of(binding.hss()) == self.own)
+            }
+        };
+        is_same.then_some(()).ok_or(NotRemembered::ChangedMeanwhile)
+    }
+}
+
+fn table_of(root: &Path, file: &str) -> toml::Table {
+    let mux = ProjectFile::open(root).mux();
+    let kept = mux.get("files").and_then(|files| files.get(file));
+    let table = kept.and_then(toml::Value::as_table);
+    table.cloned().unwrap_or_default()
 }
 
 fn series_picks(hss: &HssDocument, file: &Path) -> MuxPicks {

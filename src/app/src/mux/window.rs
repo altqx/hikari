@@ -16,7 +16,7 @@ use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
 use hikari_matroska::mux::runner::{GuiMessage, MuxJobState, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, TrackType,
+    ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, TrackType, is_same_file,
 };
 use hikari_settings::ids;
 use hikari_shell::controls::{
@@ -34,7 +34,7 @@ use super::fonts::{
     is_ticked, unchecked,
 };
 use super::hss::chapter_count;
-use super::picks::{Choices, FilePicks, KeptIn, NotRemembered};
+use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
 use super::presets::PresetList;
 use super::template::{TemplateForm, preset_name};
 use super::{
@@ -146,10 +146,12 @@ pub(super) struct MuxWindow {
     picks: Option<FilePicks>,
     picks_unreadable: Option<String>,
     picks_left_out: PicksLeftOut,
+    picked_video: Option<PickedVideo>,
     first_video: Option<PathBuf>,
     remembers: bool,
+    /// The plans of the preset the next window starts with, without and with the file's choices.
     without_own: MuxPlan,
-    plan_as_shown: MuxPlan,
+    as_kept: MuxPlan,
     template_failure: Option<String>,
     plan: MuxPlan,
     fields: Vec<TrackFields>,
@@ -205,7 +207,11 @@ impl MuxWindow {
             Ok(picks) => (picks, None),
             Err(why) => (None, Some(why)),
         };
-        let video = picks.as_ref().and_then(FilePicks::video).or(video);
+        let picked_video = picks.as_ref().and_then(FilePicks::video);
+        let video = match &picked_video {
+            Some(PickedVideo::Here(video)) => Some(video.clone()),
+            _ => video,
+        };
         let named = [("arg1", script.title.clone())];
         let title = move |cx: &App| tr_args(cx, "matroska-mux-window-title-of", &named);
         let spec = DialogSpec {
@@ -238,10 +244,11 @@ impl MuxWindow {
                 picks,
                 picks_unreadable,
                 picks_left_out: PicksLeftOut::default(),
+                picked_video,
                 first_video: video.clone(),
                 remembers: true,
                 without_own: MuxPlan::default(),
-                plan_as_shown: MuxPlan::default(),
+                as_kept: MuxPlan::default(),
                 template_failure: None,
                 plan: MuxPlan::default(),
                 fields: Vec::new(),
@@ -344,6 +351,11 @@ impl MuxWindow {
             }
             planned => (planned?, None),
         };
+        let first = self.presets.first();
+        let start = self.plan_for(&video, first.as_ref());
+        let start = start.or_else(|_| self.plan_for(&video, None))?;
+        self.without_own = start.without_own;
+        self.as_kept = start.plan;
         self.video = Some(video);
         self.font_inputs = None;
         self.use_plan(planned, window, cx);
@@ -385,7 +397,6 @@ impl MuxWindow {
 
     fn use_plan(&mut self, planned: Planned, window: &mut Window, cx: &mut Context<Self>) {
         let plan = planned.plan;
-        self.without_own = planned.without_own;
         self.left_out = planned.preset_left_out;
         self.picks_left_out = planned.picks_left_out;
         let mut field = |text: &str| {
@@ -402,7 +413,6 @@ impl MuxWindow {
             .collect();
         self.title = field(plan.title.as_deref().unwrap_or_default());
         self.output = field(&plan.output_path.to_string_lossy());
-        self.plan_as_shown = plan.clone();
         self.plan = plan;
         self.font_ticks.clear();
         self.check_the_fonts(cx);
@@ -594,7 +604,7 @@ impl MuxWindow {
         let choices = Choices {
             plan,
             without_own: &self.without_own,
-            as_shown: &self.plan_as_shown,
+            as_kept: &self.as_kept,
             video,
             is_new_video: self.first_video.as_ref() != Some(&video.file),
             script: &self.script,
@@ -602,7 +612,7 @@ impl MuxWindow {
         let undo_name = tr(cx, "matroska-mux-remember-undo");
         match picks.remember(choices, &undo_name, cx) {
             Ok(()) => {
-                self.plan_as_shown = plan.clone();
+                self.as_kept = plan.clone();
                 self.first_video = Some(video.file.clone());
             }
             Err(why) => {
@@ -610,6 +620,12 @@ impl MuxWindow {
                 let why = match why {
                     NotRemembered::Choices(why) => text::error(&why, cx),
                     NotRemembered::FileClosed => tr(cx, "matroska-mux-not-remembered-closed"),
+                    NotRemembered::ChangedMeanwhile => {
+                        tr(cx, "matroska-mux-not-remembered-changed")
+                    }
+                    NotRemembered::WouldLoseText => {
+                        tr(cx, "matroska-mux-not-remembered-would-lose-text")
+                    }
                     NotRemembered::NotWritten => tr(cx, "matroska-mux-not-remembered-unwritten"),
                 };
                 log_notice(cx, LogSeverity::Warning, title, why);
@@ -622,6 +638,13 @@ impl MuxWindow {
         let Some(tools) = self.tools.clone().filter(|_| self.can_mux(&plan, cx)) else {
             return;
         };
+        let document = self.script.document.as_deref();
+        if document.is_some_and(|document| is_same_file(document, &plan.output_path)) {
+            self.stage = Stage::Editing;
+            self.problem = Some(MuxError::OutputReplacesInput);
+            cx.notify();
+            return;
+        }
         self.remember(&plan, cx);
         let cancel = Arc::new(AtomicBool::new(false));
         self.problem = None;
@@ -1217,7 +1240,10 @@ impl MuxWindow {
         };
         let was_muxed_before = self
             .source()
-            .and_then(|source| source.tracks.get(index))
+            .and_then(|source| {
+                let mut tracks = source.tracks.iter();
+                tracks.find(|from| from.id == track.source_track_id)
+            })
             .is_some_and(|from| track.from_source && from.from_earlier_hikarisub_mux);
         let note = if !track.from_source {
             Some("matroska-mux-from-this-file")
@@ -1443,12 +1469,34 @@ impl MuxWindow {
                 self.picks_left_out.output || self.picks_left_out.files,
                 "matroska-mux-picks-files-left-out",
             ),
+            (
+                self.picked_video == Some(PickedVideo::Outside),
+                "matroska-mux-picks-video-outside",
+            ),
+            (
+                self.picks_left_out.split,
+                "matroska-mux-picks-split-left-out",
+            ),
+            (
+                self.picks
+                    .as_ref()
+                    .is_some_and(FilePicks::sets_more_than_shown),
+                "matroska-mux-picks-set-more",
+            ),
         ];
         let mut notes: Vec<SharedString> = left_out
             .into_iter()
             .filter(|(is_left_out, _)| *is_left_out)
             .map(|(_, id)| tr(cx, id))
             .collect();
+        if let Some(PickedVideo::Missing(video)) = &self.picked_video {
+            let args = [("file", video.clone())];
+            notes.push(tr_args(cx, "matroska-mux-picks-video-missing", &args));
+        }
+        if !self.picks_left_out.fields.is_empty() {
+            let args = [("fields", self.picks_left_out.fields.join(", "))];
+            notes.push(tr_args(cx, "matroska-mux-picks-unknown-fields", &args));
+        }
         if let Some(hss) = &self.script.hss {
             if hss.effects_left_out > 0 {
                 let count = hss.effects_left_out as i64;

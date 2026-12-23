@@ -583,6 +583,60 @@ pub fn patch_toml_path(text: &str, path: &[String], value: Option<&toml::Value>)
         .or_else(|| patch_section(text, path, value))
 }
 
+/// [`patch_toml_path`] that changes nothing but the value: `None` when a comment or another key
+/// would go away with it. The comment behind a removed key stays.
+pub fn patch_toml_value_only(
+    text: &str,
+    path: &[String],
+    value: Option<&toml::Value>,
+) -> Option<String> {
+    let layout = scan_toml(text)?;
+    let patched = match layout.entries.iter().find(|entry| entry.path == path) {
+        Some(entry) if has_comment(&text[entry.value_begin..entry.value_end]) => return None,
+        Some(entry) if value.is_none() => {
+            let behind = text[entry.value_end..entry.line_end].trim_start_matches([' ', '\t']);
+            let end = if behind.starts_with('#') {
+                entry.line_end - behind.len()
+            } else {
+                entry.line_end
+            };
+            let mut out = text.to_owned();
+            out.replace_range(entry.line_begin..end, "");
+            out
+        }
+        _ => patch_line(text, path, value)?,
+    };
+    if value.is_none() && node_at(&patched.parse().ok()?, path).is_some() {
+        return None;
+    }
+    let mut wanted: toml::Table = text.parse().ok()?;
+    let parts: Vec<&str> = path.iter().map(String::as_str).collect();
+    match value {
+        Some(value) => set_toml_at(&mut wanted, &parts, value)?,
+        None => {
+            erase_toml_parts(&mut wanted, &parts);
+        }
+    }
+    let mut now: toml::Table = patched.parse().ok()?;
+    if value.is_none() {
+        erase_toml_parts(&mut now, &parts);
+    }
+    (now == wanted).then_some(patched)
+}
+
+fn has_comment(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        i = match bytes[i] {
+            b'#' => return true,
+            b'"' | b'\'' => string_end(bytes, i).unwrap_or(bytes.len()),
+            _ => i + 1,
+        };
+    }
+    false
+}
+
 /// Returns the file `text` with `path` set to `value`, or removed when `None`. Changes it in place
 /// when the layout allows, else writes it again without its comments. Returns `None` when the file
 /// can't be read, or when another value stands where `path` needs a table.

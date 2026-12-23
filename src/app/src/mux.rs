@@ -335,11 +335,7 @@ fn plan_for_file(
     let place = picks.place(video, script);
     let series = apply_picks(&picks.series, place, &mut plan)?;
     let without_own = plan.clone();
-    let mut picks_left_out = apply_picks(&picks.own, place, &mut plan)?;
-    picks_left_out.options |= series.options;
-    picks_left_out.output |= series.output;
-    picks_left_out.files |= series.files;
-    picks_left_out.unmatched.extend(series.unmatched);
+    let picks_left_out = apply_picks(&picks.own, place, &mut plan)?.and(series);
     Ok(Planned {
         plan,
         without_own,
@@ -403,7 +399,7 @@ mod tests {
     use hikari_matroska::mux::recipes::MuxPreset;
     use hikari_shell::{DocumentSessionEntity, OpenProject};
 
-    use super::picks::Choices;
+    use super::picks::{Choices, PickedVideo};
     use super::*;
 
     #[test]
@@ -550,6 +546,7 @@ mod tests {
             };
 
             let mut picks = cx.update(|cx| read(cx));
+            let chosen_before = picks.own.clone();
             let first = planned(&picks);
             let mut plan = first.plan.clone();
             plan.title = Some("Four".into());
@@ -558,7 +555,7 @@ mod tests {
             let choices = Choices {
                 plan: &plan,
                 without_own: &first.without_own,
-                as_shown: &first.plan,
+                as_kept: &first.plan,
                 video: &video,
                 is_new_video: true,
                 script: &script,
@@ -568,7 +565,62 @@ mod tests {
             let again = cx.update(|cx| read(cx));
             assert_eq!(again.own.source.as_deref(), Some("raws/ep04.mkv"));
             assert_eq!(planned(&again).plan, plan, "{name}");
+            if name == "ep04.hss" {
+                cx.update(|cx| session.update(cx, |session, cx| assert!(session.undo(cx))));
+                assert_eq!(cx.update(|cx| read(cx)).own, chosen_before);
+            }
         }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[gpui::test]
+    fn choices_that_are_not_trusted_name_no_video_outside_their_folder(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-mux-video-{}", std::process::id()));
+        for name in ["show/subs", "show/raws", "other"] {
+            fs::create_dir_all(folder.join(name)).unwrap();
+        }
+        let (raw, away) = (folder.join("show/raws/a.mkv"), folder.join("other/a.mkv"));
+        fs::write(&raw, "").unwrap();
+        fs::write(&away, "").unwrap();
+        let project = |root: &str, trusted| OpenProject {
+            root: folder.join(root),
+            name: "show".into(),
+            trusted,
+        };
+        let mut picked = |source: &str, project: Option<OpenProject>| {
+            let file = folder.join("show/subs/ep04.hss");
+            let text = format!("HikariSub Source 1\n\n[mux]\nsource: {source}\n");
+            let document = open_hss_file(text.as_bytes(), &file, None).document;
+            let document = SubtitleDocument::new(document);
+            let session =
+                cx.new(|_| DocumentSessionEntity::new(DocumentSession::new(document, false)));
+            let picks = cx.update(|cx| {
+                FilePicks::of_document(&file, &session, project.as_ref(), cx)
+                    .unwrap()
+                    .unwrap()
+            });
+            picks.video().unwrap()
+        };
+        let sources = ["../raws/a.mkv", "../../other/a.mkv", "//host/share/a.mkv"];
+        let untrusted = [
+            None,
+            Some(project("other", true)),
+            Some(project("show", false)),
+        ];
+        for (project, sees_raws) in untrusted.into_iter().zip([false, false, true]) {
+            let seen = sources.map(|source| picked(source, project.clone()));
+            let raws = if sees_raws {
+                PickedVideo::Here(folder.join("show/subs/../raws/a.mkv"))
+            } else {
+                PickedVideo::Outside
+            };
+            assert_eq!(seen, [raws, PickedVideo::Outside, PickedVideo::Outside]);
+        }
+        let trusted = picked(sources[1], Some(project("show", true)));
+        assert_eq!(
+            trusted,
+            PickedVideo::Here(folder.join("show/subs/../../other/a.mkv"))
+        );
         fs::remove_dir_all(folder).unwrap();
     }
 

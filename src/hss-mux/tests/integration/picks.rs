@@ -67,17 +67,83 @@ fn new_choices_go_in_the_mux_blocks_and_leave_the_rest_of_the_file() {
         assert!(written.contains(kept), "{kept}");
     }
 
-    set_picks(&mut file, &MuxPicks::default()).unwrap();
-    assert_eq!(picks_of(&file), MuxPicks::default());
-
     let two_lines = MuxPicks {
         title: Some("One\n[mux-track this]".into()),
-        ..MuxPicks::default()
+        ..picks
     };
     let before = encode_hss(&file);
     let refused = set_picks(&mut file, &two_lines);
     assert_eq!(refused, Err(PicksRefusal::NotKept));
     assert_eq!(encode_hss(&file), before);
+}
+
+#[test]
+fn no_block_or_comment_goes_away_when_choices_are_written() {
+    let text = "HikariSub Source 1
+
+# The raws are on the big disk.
+[mux]
+title: Four
+x-note: keep
+
+# Ask before dropping this one.
+[mux-track source audio de]
+delay: -0:00.0405
+
+[mux-attachment cover.jpg]
+description: Cover
+
+# From the fan disc.
+[mux-track extra/more.mka#1]
+name: More
+later-field: 7
+
+[mux-track source audio ja]
+";
+    let mut file = parse_hss(text.as_bytes()).document;
+    let track = |key: &str, name: Option<&str>| TrackPicks {
+        key: key.into(),
+        name: name.map(str::to_owned),
+        ..TrackPicks::default()
+    };
+    let picks = MuxPicks {
+        track: vec![
+            track("source audio ja", None),
+            track("this", Some("English")),
+            track("source audio de", None),
+        ],
+        ..MuxPicks::default()
+    };
+    set_picks(&mut file, &picks).unwrap();
+    let written = String::from_utf8(encode_hss(&file)).unwrap();
+    let places: Vec<_> = [
+        "# The raws",
+        "[mux]",
+        "x-note: keep",
+        "[mux-track source audio ja]",
+        "[mux-track this]",
+        "[mux-attachment cover.jpg]",
+        "# From the fan disc.",
+        "[mux-track extra/more.mka#1]",
+        "later-field: 7",
+        "# Ask before",
+        "[mux-track source audio de]",
+    ]
+    .map(|part| {
+        written
+            .find(part)
+            .unwrap_or_else(|| panic!("{part}: {written}"))
+    })
+    .into();
+    assert!(places.is_sorted(), "{written}");
+    assert!(!written.contains("title: Four"));
+
+    let mut same = parse_hss(text.as_bytes()).document;
+    let mut picks = picks_of(&same);
+    picks.track[2].language = Some("ja".into());
+    set_picks(&mut same, &picks).unwrap();
+    let written = String::from_utf8(encode_hss(&same)).unwrap();
+    assert_eq!(written, format!("{text}language: ja\n"));
 }
 
 struct Files(HashMap<&'static str, &'static str>);

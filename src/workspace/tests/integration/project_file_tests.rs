@@ -1,7 +1,7 @@
 use hikari_settings::{
     Defaults, Hub, SettingDefinition, SettingValue, SettingsStorage, WindowId, find_setting,
 };
-use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
+use hikari_workspace::project_file::{NotChanged, ProjectFile, ProjectFileKind};
 use hikari_workspace::project_keys::KeyName;
 use hikari_workspace::toml_file::{patch_toml_path, patch_toml_setting};
 use std::fs;
@@ -410,10 +410,11 @@ fn a_mux_preset_replaces_a_hand_written_one_and_leaves_the_rest() {
     let mut picks: toml::Table = "title = \"4\"\ntrack = [ { key = \"this\" } ]\n"
         .parse()
         .unwrap();
-    assert!(project.set_mux_file("subs/ep 05.ass", &picks));
+    assert_eq!(project.set_mux_file("subs/ep 05.ass", &picks), Ok(()));
     picks.remove("title");
-    assert!(project.set_mux_file("subs/ep 05.ass", &picks));
-    assert!(project.set_mux_file("ep04.ass", &toml::Table::new()));
+    assert_eq!(project.set_mux_file("subs/ep 05.ass", &picks), Ok(()));
+    let none = toml::Table::new();
+    assert_eq!(project.set_mux_file("ep04.ass", &none), Ok(()));
     let files = ProjectFile::open(dir.path()).mux()["files"].clone();
     assert_eq!(files["subs/ep 05.ass"].as_table(), Some(&picks));
     let ep04 = files.get("ep04.ass").and_then(toml::Value::as_table);
@@ -424,6 +425,48 @@ fn a_mux_preset_replaces_a_hand_written_one_and_leaves_the_rest() {
         .filter(|(key, _)| !["preset", "files"].contains(&key.as_str()))
         .collect();
     assert_eq!(own_keys, newer);
+}
+
+#[test]
+fn choices_for_a_file_change_only_what_differs_and_lose_no_comment() {
+    let dir = TempProject::new("mux-file");
+    let text = "version = 1
+# Ours
+[mux.files.\"ep04.ass\"] # The first cut
+title = \"Four\" # ask Kana
+note = \"later\"
+
+# Director's commentary, do not drop
+[[mux.files.\"ep04.ass\".track]]
+key = \"extra/more.mka#1\"
+
+[mux.files.\"ep05.ass\"]
+track = [
+  { key = \"this\" }, # signs only
+]
+";
+    let shared = dir.write(".hikari/project.toml", text);
+    let mut project = ProjectFile::open(dir.path());
+    let files = project.mux()["files"].clone();
+    let table = |file: &str| files[file].as_table().unwrap().clone();
+
+    let mut ep04 = table("ep04.ass");
+    ep04.insert("title".into(), "4".into());
+    assert_eq!(project.set_mux_file("ep04.ass", &ep04), Ok(()));
+    assert_eq!(read_all(&shared), text.replace("\"Four\"", "\"4\""));
+    ep04.remove("title");
+    assert_eq!(project.set_mux_file("ep04.ass", &ep04), Ok(()));
+    let without_title = text.replace("title = \"Four\" # ask", "# ask");
+    assert_eq!(read_all(&shared), without_title);
+
+    ep04.insert("track".into(), toml::Value::Array(Vec::new()));
+    let mut ep05 = table("ep05.ass");
+    ep05.insert("track".into(), toml::Value::Array(Vec::new()));
+    for (file, picks) in [("ep04.ass", ep04), ("ep05.ass", ep05)] {
+        let refused = Err(NotChanged::WouldLoseText);
+        assert_eq!(project.set_mux_file(file, &picks), refused, "{file}");
+    }
+    assert_eq!(read_all(&shared), without_title);
 }
 
 #[test]
