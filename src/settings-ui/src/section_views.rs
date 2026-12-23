@@ -1,5 +1,6 @@
-use gpui::{AnyElement, App, Context, Window};
+use gpui::{AnyElement, App, Context, IntoElement as _, Window};
 use hikari_settings::{CATALOGUE_SECTIONS, section_shows_in_yours};
+use hikari_shell::SettingsPageRegistry;
 
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::sidebar::parent_page_of;
@@ -8,11 +9,15 @@ use crate::sidebar::parent_page_of;
 const OWN_SECTIONS: &[&str] = &[
     "general.trustedFolders",
     "automation.keptAnswersAndPresets",
+    "editing.cycleValues",
     "updates.installing",
 ];
 
-pub(crate) fn has_own_view(section: &str) -> bool {
+pub(crate) fn has_own_view(section: &str, cx: &App) -> bool {
     OWN_SECTIONS.contains(&section)
+        || cx
+            .try_global::<SettingsPageRegistry>()
+            .is_some_and(|registry| registry.has_section(section))
 }
 
 /// Whether `section` is its page's first, which has no line above its title.
@@ -47,8 +52,23 @@ impl SettingsPanelView {
             "updates.checking" => self.update_checks_section(rows, window, cx),
             "updates.installing" => self.update_installs_section(rows, window, cx),
             "updates.privacy" => self.privacy_section(rows, window, cx),
-            _ => return None,
+            "editing.cycleValues" => self.cycle_values_section(window, cx),
+            _ => return self.registered_section(section, window, cx),
         })
+    }
+
+    fn registered_section(
+        &mut self,
+        section: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.section_views.contains_key(section) {
+            let view = SettingsPageRegistry::build_section_global(section, window, cx)?;
+            self.section_views.insert(section.to_owned(), view);
+        }
+        let view = self.section_views.get(section)?.clone();
+        Some(view.into_any_element())
     }
 
     /// The sections drawn on `page_id` for the current search, each with its setting rows.
@@ -67,7 +87,7 @@ impl SettingsPanelView {
                 let found = self
                     .search_result()
                     .is_none_or(|found| found.sections.contains_key(id));
-                let drawn = !own.is_empty() || (found && has_own_view(id));
+                let drawn = !own.is_empty() || (found && has_own_view(id, cx));
                 drawn.then_some((id, own))
             })
             .collect()

@@ -495,7 +495,7 @@ impl SettingsPanelView {
                 let around_focus = focused.is_some_and(|at| index.abs_diff(at) <= 1);
                 let has_other_fields = match &item.content {
                     Content::Heading { .. } | Content::Text(_) => false,
-                    Content::Section(_, section, _) => has_own_view(section),
+                    Content::Section(_, section, _) => has_own_view(section, cx),
                     Content::Project(_, section) => section.has_other_fields(),
                     _ => true,
                 };

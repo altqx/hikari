@@ -10,7 +10,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{
-    OptionsControl, SettingType, SettingValue, WindowId, catalogue_section_title,
+    OptionsControl, SettingType, SettingValue, WindowId, catalogue_label, catalogue_section_title,
     find_options_binding, find_setting, ids,
 };
 use hikari_shell::controls::{
@@ -654,6 +654,11 @@ impl SettingsPanelView {
         self.render_frame(frame, controls, window, cx)
     }
 
+    pub(crate) fn setting_name(&self, id: &str, cx: &App) -> SharedString {
+        let i18n = self.i18n.read(cx);
+        catalogue_label(id, &|ftl| i18n.runtime().get(ftl)).into()
+    }
+
     pub(crate) fn render_control(
         &mut self,
         id: &str,
@@ -664,6 +669,7 @@ impl SettingsPanelView {
     ) -> AnyElement {
         let font_px = body_text_px(cx);
         let c = ControlColours::active(cx);
+        let name = self.setting_name(id, cx);
         match control {
             RowControl::Number(spec) => {
                 let current = number_shown(id, value).to_string();
@@ -684,7 +690,7 @@ impl SettingsPanelView {
                             .w(px(NUMBER_WIDTH))
                             .h(px(spin_box_height(window, cx)))
                             .pr(px(12.0))
-                            .child(sized_input(&input, font_px, cx).text_center())
+                            .child(sized_input(&input, name, font_px, cx).text_center())
                             .child(stepper),
                     )
                     .when_some(unit, |el, unit| {
@@ -703,7 +709,7 @@ impl SettingsPanelView {
                     .child(
                         input_frame(&input, false, window, cx)
                             .w(px(NUMBER_WIDTH))
-                            .child(sized_input(&input, font_px, cx)),
+                            .child(sized_input(&input, name, font_px, cx)),
                     )
                     .child(div().text_color(rgba(c.muted)).child("%"))
                     .into_any_element()
@@ -721,7 +727,7 @@ impl SettingsPanelView {
                     } else {
                         TEXT_FIELD_WIDTH
                     }))
-                    .child(sized_input(&input, font_px, cx))
+                    .child(sized_input(&input, name, font_px, cx))
                     .into_any_element()
             }
             RowControl::Choice { items, values } => {
@@ -741,6 +747,7 @@ impl SettingsPanelView {
                     .w(px(TEXT_FIELD_WIDTH))
                     .child(
                         ComboBox::new(format!("setting-{id}"), items, current)
+                            .aria_label(name)
                             .disabled(!self.row_enabled(id, cx))
                             .on_select(move |index, _window, cx| {
                                 let value = match &values {
@@ -784,6 +791,7 @@ impl SettingsPanelView {
         self.fill_search_field(window, cx);
         let c = ControlColours::active(cx);
         let open_file = self.tr("options-open-settings-file", cx);
+        let search_name = self.tr("options-search-settings", cx);
         div()
             .flex()
             .flex_row()
@@ -803,7 +811,7 @@ impl SettingsPanelView {
                             .top(px(3.0))
                             .children(icon_element("search", 16.0, c.muted, false, window, cx)),
                     )
-                    .child(sized_input(search, body_text_px(cx), cx)),
+                    .child(sized_input(search, search_name, body_text_px(cx), cx)),
             )
             .child(self.filter_button(cx))
             .child(
@@ -903,9 +911,15 @@ impl SettingsPanelView {
     }
 }
 
-pub(crate) fn sized_input(state: &Entity<InputState>, font_px: Pixels, cx: &App) -> Input {
+pub(crate) fn sized_input(
+    state: &Entity<InputState>,
+    name: impl Into<SharedString>,
+    font_px: Pixels,
+    cx: &App,
+) -> Input {
     let c = ControlColours::active(cx);
     Input::new(state)
+        .aria_label(name)
         .appearance(false)
         .selection_colors(rgba(c.accent), rgba(c.on_accent))
         .with_size(Size::Size(font_px / 0.875))
