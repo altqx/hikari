@@ -368,6 +368,7 @@ impl GeneratedView {
             before_own: Arc::new(before_own),
             sources: Arc::new(sources.collect()),
             lines: Arc::new(lines),
+            styles: Arc::default(),
         }
     }
 }
