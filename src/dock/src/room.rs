@@ -257,7 +257,6 @@ fn holds_node(node: &gpui_component::dock::PaneNode, target: NodeId) -> bool {
         }
 }
 
-/// The sizes a split's children are drawn with when it has `room`.
 /// Where `target` lies when `node` fills `room`.
 pub(crate) fn node_rect(
     node: &PaneNode,
@@ -293,6 +292,7 @@ pub(crate) fn node_rect(
     None
 }
 
+/// The sizes a split's children are drawn with when it has `room`.
 pub fn shown_sizes(stored: &[Option<Pixels>], room: f32) -> Vec<f32> {
     let known: f32 = stored.iter().flatten().copied().map(f32::from).sum();
     let open = stored.iter().filter(|size| size.is_none()).count();
