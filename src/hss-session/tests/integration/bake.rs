@@ -222,14 +222,12 @@ fn compiled(doc: &SubtitleDocument) -> (Vec<String>, GeneratedView) {
         format!("{} {start:?} {end:?} {style} {text}", line.layer.value)
     };
     let shown = lines.map(row).collect();
-    let read = verify_compiled_ass(&source, Some(&includes), &out.ass_bytes, &options).unwrap();
-    let CompiledAssReadBack::Valid {
-        lines_by_source, ..
-    } = read
-    else {
+    let read =
+        verify_compiled_ass(&source, Some(&includes), &out.ass_bytes, &Two, &options).unwrap();
+    let CompiledAssReadBack::Valid { generated, .. } = read else {
         panic!("{read:?}");
     };
-    (shown, GeneratedView::read_back(doc, lines_by_source))
+    (shown, GeneratedView::read_back(doc, generated.lines))
 }
 
 fn saved(doc: &SubtitleDocument) -> String {

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cache;
 mod chance;
 mod copy_effect;
 #[cfg(test)]
@@ -23,6 +24,9 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use cache::{
+    CacheSetup, CachedGenerators, FinishedLines, FontContents, GeneratedCache, read_back,
+};
 pub use chance::uses_chance;
 pub use copy_effect::{CopiedEffect, PastedEffect, copy_effect, paste_effect};
 pub use frames::{frames_animations, frames_items};
