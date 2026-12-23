@@ -289,6 +289,10 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("VIDEO_ASPECT_RATIO", "aspect-ratio"),
     ("VIDEO_COPY_COORDS", "copy-position"),
     ("VIDEO_COPY_FRAME_TO_CLIPBOARD", "frame-copy"),
+    (
+        "VIDEO_COPY_SUBBED_FRAME_TO_CLIPBOARD",
+        "frame-copy-subtitles",
+    ),
     ("VIDEO_COPY_SUBTITLES_TO_CLIPBOARD", "subtitles-copy"),
     ("VIDEO_DELETE_FILE", "close-video"),
     ("VIDEO_FULL_SCREEN", "fullscreen"),

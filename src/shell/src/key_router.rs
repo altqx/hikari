@@ -94,6 +94,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
 }
 
 const USER_GUIDE_COMMAND: &str = "GLOBAL_HELP";
+/// The Video shortcut that only the full screen window takes; its default key is Tab.
+pub const FULLSCREEN_BAR_COMMAND: &str = "VIDEO_FULLSCREEN_BAR";
 
 fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<String> {
     let resolve_in = |keymap: &Keymap| {
@@ -188,6 +190,9 @@ fn shortcut_command(event: &KeyDownEvent, window: &Window, cx: &App) -> Option<S
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
     let action = resolve(&event.keystroke, key_ctx, cx)?;
     let id = command_id_of(&action);
+    if id == FULLSCREEN_BAR_COMMAND {
+        return None;
+    }
     cx.try_global::<CommandRegistry>()?
         .has_handler(id)
         .then(|| id.to_owned())

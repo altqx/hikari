@@ -47,6 +47,7 @@ hikari-editor = { path = "../editor" }
 hikari-export = { path = "../export" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
+hikari-fonts = { path = "../fonts" }
 hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-grid-core.workspace = true
 hikari-hotkeys.workspace = true

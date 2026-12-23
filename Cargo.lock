@@ -3834,6 +3834,7 @@ dependencies = [
  "hikari-export",
  "hikari-ffms2",
  "hikari-font-sys",
+ "hikari-fonts",
  "hikari-fonts-ui",
  "hikari-grid-core",
  "hikari-hotkeys",
