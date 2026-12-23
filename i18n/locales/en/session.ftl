@@ -192,6 +192,10 @@ session-unsaved-work-in-documents-was =
 
 session-hikarisub-did-not-close-properly-fb8c89fd = HikariSub did not close properly
 
+session-unsaved-copies = There are unsaved copies from earlier
+
+session-unsaved-copies-bar = There are unsaved copies from earlier.
+
 session-restore-the-last-session = Restore the last session?
 
 session-1-document = 1 document

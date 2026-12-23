@@ -241,6 +241,10 @@ fn is_crash(offer: &Value) -> bool {
     offer["kind"] == "crash"
 }
 
+fn is_left_work(offer: &Value) -> bool {
+    is_crash(offer) || offer["kind"] == "copies"
+}
+
 fn autosave_count(offer: &Value) -> u64 {
     offer["autosave_count"].as_u64().unwrap_or(0)
 }
@@ -265,7 +269,7 @@ fn startup_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
             command: restore,
         });
     }
-    if crash
+    if is_left_work(offer)
         && autosave_count(offer) > 0
         && let Some(autosaves) = command(offer, "autosaves_command")
     {
@@ -328,8 +332,9 @@ pub fn home_continue(window: &Window, cx: &App) -> Option<HomeContinue> {
     };
     let tr = |id: &str| cx.global::<I18nHandle>().0.read(cx).get(id).into_owned();
     let crash = is_crash(offer);
+    let is_left_work = is_left_work(offer);
     let mut actions = Vec::new();
-    if crash {
+    if is_left_work {
         if let Some(dismiss) = command(offer, "dismiss_command") {
             actions.push(ContinueAction::Button(InlineBarAction {
                 icon_role: None,
@@ -361,7 +366,7 @@ pub fn home_continue(window: &Window, cx: &App) -> Option<HomeContinue> {
     {
         actions.push(ContinueAction::Button(InlineBarAction {
             icon_role: None,
-            label: tr(if crash {
+            label: tr(if is_left_work {
                 "home-restore-session"
             } else {
                 "home-restore"
@@ -375,11 +380,13 @@ pub fn home_continue(window: &Window, cx: &App) -> Option<HomeContinue> {
     Some(HomeContinue {
         shows: if crash {
             ContinueShows::Crash
+        } else if is_left_work {
+            ContinueShows::Copies
         } else {
             ContinueShows::Ask
         },
         title: text(offer, "title"),
-        line: if crash {
+        line: if is_left_work {
             text(offer, "detail")
         } else {
             documents_text(&names, cx)
