@@ -650,12 +650,24 @@ impl<L: LinePayload> Document<L> {
     }
 
     fn insert_at(&mut self, s: usize, r: usize, line: &L, offset: usize) -> LineId {
+        let id = self.place_new_line(s, r, line, offset);
+        self.moved();
+        id
+    }
+
+    fn insert_all_at(&mut self, s: usize, r: usize, lines: &[L], offset: usize) {
+        for (i, line) in lines.iter().enumerate() {
+            self.place_new_line(s, r + i, line, offset);
+        }
+        self.moved();
+    }
+
+    fn place_new_line(&mut self, s: usize, r: usize, line: &L, offset: usize) -> LineId {
         let id = self.take_line_id();
         self.parts.sections[s]
             .records
             .insert(r, Record::Line(line.inserted_as(id, offset)));
         self.touched.lines.insert(id);
-        self.moved();
         id
     }
 
@@ -671,6 +683,19 @@ impl<L: LinePayload> Document<L> {
         Some(self.insert_at(s, r, line, offset))
     }
 
+    /// Like [`Self::insert_line_before`] for each of `lines` in order, but looks the place up once. False when
+    /// `before` is unknown.
+    pub fn insert_lines_before(&mut self, before: LineId, lines: &[L]) -> bool {
+        let Some((s, r)) = self.position(before) else {
+            return false;
+        };
+        let Some(offset) = self.line(before).map(|line| line.span().offset) else {
+            return false;
+        };
+        self.insert_all_at(s, r, lines, offset);
+        true
+    }
+
     fn last_events(&self) -> Option<usize> {
         self.parts
             .sections
@@ -684,6 +709,18 @@ impl<L: LinePayload> Document<L> {
         let section = &self.parts.sections[s];
         let (offset, r) = (end_of_section(section), section.records.len());
         Some(self.insert_at(s, r, line, offset))
+    }
+
+    /// Like [`Self::append_line`] for each of `lines` in order, but looks the end up once. False without an Events
+    /// section.
+    pub fn append_lines(&mut self, lines: &[L]) -> bool {
+        let Some(s) = self.last_events() else {
+            return false;
+        };
+        let section = &self.parts.sections[s];
+        let (offset, r) = (end_of_section(section), section.records.len());
+        self.insert_all_at(s, r, lines, offset);
+        true
     }
 
     pub fn remove_line(&mut self, id: LineId) -> bool {
