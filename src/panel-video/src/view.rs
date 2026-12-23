@@ -49,6 +49,7 @@ use hikari_video::timing::VideoFollow;
 use hikari_video::view_model::{video_volume_gain, video_volume_key_step, video_volume_wheel_step};
 use hikari_video_panel_fit::{Size as FitSize, has_no_bars};
 use hikari_visual_tools::ScrollAction;
+use hikari_workspace::RecentFiles;
 use serde_json::json;
 
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
@@ -1025,12 +1026,12 @@ impl VideoPanelView {
             &default_km
         };
         let recent = |id: &str| -> Vec<String> {
-            cx.try_global::<SettingsHandle>()
-                .map(|settings| settings.0.read(cx).list(id, WindowId(0)))
-                .unwrap_or_default()
-                .into_iter()
-                .take(RECENT_FILES_SHOWN)
-                .collect()
+            let mut files = RecentFiles::new();
+            if let Some(settings) = cx.try_global::<SettingsHandle>() {
+                files.set(settings.0.read(cx).list(id, WindowId(0)));
+            }
+            let shown = files.entries().iter().take(RECENT_FILES_SHOWN);
+            shown.cloned().collect()
         };
         build_video_context_menu(VideoContextMenuInputs {
             opened: self.context_menu_open,
