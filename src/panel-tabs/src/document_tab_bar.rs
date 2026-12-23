@@ -11,7 +11,7 @@ use gpui::{
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_shell::controls::{control_scope, focus_as_tab, tab_focused};
+use hikari_shell::controls::{ControlColours, busy_ring, control_scope, focus_as_tab, tab_focused};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
     CommandRegistry, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, TabId,
@@ -33,6 +33,7 @@ pub struct DocumentTab {
     pub unsaved_step: Option<usize>,
     pub current: bool,
     pub reference: bool,
+    pub loading: bool,
 }
 
 /// The AI changes waiting for review in one document.
@@ -172,6 +173,7 @@ impl DocumentTabBar {
                             unsaved_step: None,
                             current: false,
                             reference: false,
+                            loading: false,
                         }
                     }
                 };
@@ -193,6 +195,7 @@ impl DocumentTabBar {
             unsaved_step: text.unsaved_step,
             current: false,
             reference: ws.reference() == Some(id),
+            loading: ws.is_loading(id),
         })
     }
 
@@ -418,6 +421,9 @@ impl DocumentTabBar {
         } else if tab.modified {
             lines.push(i18n.get("tabs-modified").into_owned());
         }
+        if tab.loading {
+            lines.push(i18n.get("documents-loading").into_owned());
+        }
         if review.waiting > 0 {
             lines.push(Self::review_text(review, cx));
             if !review.by_child.is_empty() {
@@ -439,6 +445,7 @@ impl DocumentTabBar {
         [
             (tab.modified, "tabs-modified"),
             (tab.reference, "tabs-protected-reference"),
+            (tab.loading, "documents-loading"),
         ]
         .into_iter()
         .filter(|(on, _)| *on)
@@ -593,6 +600,10 @@ impl DocumentTabBar {
                 tab.icon
                     .and_then(|role| icon(role, 16.0, ink, ink, window, cx)),
             )
+            .when(tab.loading, |d| {
+                let ring = ("document-tab-loading", index);
+                d.child(busy_ring(ring, 16.0, &ControlColours::active(cx)))
+            })
             .when(tab.modified, |d| {
                 d.children(icon("document-modified", 16.0, ink, ink, window, cx))
             })
