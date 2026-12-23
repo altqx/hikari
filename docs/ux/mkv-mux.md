@@ -225,13 +225,17 @@ Q929, Q946. **Export recipe…** (the window's footer) writes, side by side, wit
 
 - **`<name>.mux.hss`**, a `.hss` holding only the `[mux]` blocks, which a series can include as its `series.hss`;
 - **`<name>.options.json`**, mkvmerge's `@options.json`, a JSON array of strings;
-- **`<name>.command.txt`**, the same as one command line, quoted for the platform. **Copy command** puts it on the clipboard.
+- **`<name>.command.txt`**, the same as one command line, quoted for the platform.
 
-The JSON and the command line use the paths of this run and the compiled ASS in a folder beside them (`<name>.mux-files/`), so they run without HikariSub.
+**Copy command** puts the command line on the clipboard once its files are written.
+
+The recipe has every choice that differs from a mux without a preset, so it needs no preset either, and names files from its own folder. The JSON and the command line use the paths of this run, and the compiled ASS and the fonts in a folder beside them (`<name>.mux-files/`), so they run without HikariSub and make the same file.
+
+A file that is there already is never replaced, except when the user agrees to it in the file dialog, or gives `--force`.
 
 ### Import MKVToolNix settings
 
-Owner addition after Q949. **Import MKVToolNix settings…** (Global 5399, and the Mux window's ⋯) reads a MKVToolNix GUI `.mtxcfg` file into the window, which can then save it as a recipe.
+Owner addition after Q949. **Import MKVToolNix settings…** (Global 5399, and a button at the top of the Mux window) reads a MKVToolNix GUI `.mtxcfg` file into the window. What it sets goes over the file's own choices, and is remembered or exported like the user's.
 
 **The format**, read from MKVToolNix 104.0 (`release-104.0`, commit [`2836ac01a`](https://codeberg.org/mbunkus/mkvtoolnix/src/commit/2836ac01aa18cabf13fb37b9d2fc1afc5fb5408a/)):
 
@@ -249,25 +253,24 @@ Owner addition after Q949. **Import MKVToolNix settings…** (Global 5399, and t
 | --- | --- |
 | The first file with a video track | The source video |
 | Other files | Added inputs, with their tracks |
-| `appendedFiles`, `additionalParts` | **Append files** under their file |
-| Track `muxThis`, `name`, `language`, the eight flags (only where `…WasSet`), `delay`, `stretchBy`, `defaultDuration`, `timestamps`, `characterSet`, `cues`, `compression`, `tags`, the video, colour, mastering, projection and audio fields, `additionalOptions` | The same track properties |
+| Track `muxThis`, `name`, `language`, the eight flags (only where they differ from `…WasSet`, the source's own), `delay`, `stretchBy`, `defaultDuration`, `timestamps`, `characterSet`, `cues`, `compression`, `tags`, the video, colour, mastering, projection and audio fields, `additionalOptions` | The same track properties |
 | `trackOrder` | Track order |
 | `attachments` and `attachedFiles` (`muxThis`) | Added and kept attachments |
 | `title`, `globalTags`, `segmentInfo`, `segmentUIDs`, `previousSegmentUID`, `nextSegmentUID`, `linkFiles`, split fields, `webmMode`, `stopAfterVideoEnds` | Output |
-| `chapters` (a file), `chapterLanguage`, `chapterCharacterSet` | Imported as `[chapter]` blocks in a `.hss`, and the picker set to `.hss` chapters; a plain `.ass` takes the file as Additional options |
-| `chapterDelay`, `chapterStretchBy` | Applied to the imported chapter times |
 | `additionalOptions` (global) | Additional mkvmerge options |
 | `destination` | The output name, made relative to the `.hss` or `.ass` |
 
-**What doesn't map**, listed in a "Not imported" box under the window's header, and kept as Additional options where mkvmerge has an option for it:
+**What doesn't map**, listed under the window's header, and kept as Additional options where mkvmerge has an option for it:
 
 | `.mtxcfg` | Kept as |
 | --- | --- |
-| `chapterGenerationMode`, `chapterGenerationNameTemplate`, `chapterGenerationInterval` | `--generate-chapters …` and `--generate-chapters-name-template …` in Additional options. Suggests **Every N minutes…** instead |
-| `chapterCueNameFormat`, `chapterTitleNumber` | `--cue-chapter-name-format …`; the title number isn't kept |
+| `chapters` (a file), `chapterLanguage`, `chapterCharacterSet`, `chapterDelay`, `chapterStretchBy`, `chapterCueNameFormat` | `--chapters …` and its options, and the chapter picker set to **None**. The chapter editor imports the file as `[chapter]` blocks |
+| `chapterGenerationMode`, `chapterGenerationNameTemplate`, `chapterGenerationInterval` | `--generate-chapters …` and `--generate-chapters-name-template …` |
+| `chapterTitleNumber`, `audioEmphasis` | Not kept |
+| `appendedFiles`, `additionalParts` | Not kept until **Append files** is there |
 | `isPlaylist`, `playlistFiles` (Blu-ray playlists) | Not kept: the import says "Playlists aren't supported" |
 | `destinationAuto`, `destinationUniquenessSuffix`, `firstInputFileName`, `probeRangePercentage`, `setAspectRatio`, `…WasPresent`, `aacSbrWasDetected`, `size` | GUI state, not kept |
-| Absolute paths outside the Project | Kept for this machine only ([hss.md](../formats/hss.md#the-header) Q873's rule) |
+| A file that is missing, or that no relative path leads to | Not kept |
 
 ## Output names
 
@@ -300,8 +303,8 @@ Q941:
 hikarisub mux <file.hss|file.ass> [-o <out.mkv>] [--video <file>] [--preset <name>] [--force] [--dry-run] [--trust]
 hikarisub mux --all [<folder>] [--preset <name>] [--jobs <1-4>] [--force] [--dry-run] [--trust]
 hikarisub mux --changed [<folder>] [--preset <name>] [--jobs <1-4>] [--force] [--dry-run] [--trust]
-hikarisub mux --export-recipe <file.hss|file.ass> [-o <name>]
-hikarisub mux --import-mtxcfg <file.mtxcfg> -o <recipe.mux.hss>
+hikarisub mux --export-recipe <file.hss|file.ass> [-o <name>] [--video <file>] [--preset <name>] [--force] [--trust]
+hikarisub mux --import-mtxcfg <file.mtxcfg> -o <recipe.mux.hss> [--force]
 ```
 
 - It runs without a window or a display, and uses the same plan, check and queue rules (Q925, Q938). It reads the saved files, and the settings of the app: the MKVToolNix folder, the font folder, the trusted folders and the language of its messages.

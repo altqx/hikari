@@ -253,6 +253,26 @@ matroska-mux-hss-effects-left-out =
         [one] { $count } effect in this file doesn’t run here, so its lines are left out.
        *[other] { $count } effects in this file don’t run here, so their lines are left out.
     }
+matroska-mux-export = Export…
+matroska-mux-export-recipe-file = Recipe (.mux.hss), for other episodes to include
+matroska-mux-export-options-file = Options for mkvmerge (.options.json)
+matroska-mux-export-command-file = Command line (.command.txt)
+matroska-mux-choose-export = Export the recipe as
+matroska-mux-hss-files = HikariSub files
+matroska-mux-json-files = JSON files
+matroska-mux-text-files = Text files
+matroska-mux-exporting = Exporting the recipe…
+matroska-mux-exported = Recipe exported
+matroska-mux-copy-command = Copy command
+matroska-mux-import-settings = Import MKVToolNix settings…
+matroska-mux-choose-settings = Choose a MKVToolNix settings file
+matroska-mux-mtxcfg-files = MKVToolNix settings
+matroska-mux-not-imported-appended = Not imported: files that are appended to others.
+matroska-mux-not-imported-emphasis = Not imported: the audio emphasis.
+matroska-mux-not-imported-chapter-file = The chapter file is only in the additional options, so it is added as it is.
+matroska-mux-not-imported-generation = Generated chapters are only in the additional options.
+matroska-mux-not-imported-playlist = Not imported: playlists aren’t supported.
+matroska-mux-not-imported-file = Not imported: { $file } can’t be used from here.
 matroska-mux-template-replace = Replace “{ $name }”
 matroska-mux-template-new = New template
 matroska-mux-template-name = Name

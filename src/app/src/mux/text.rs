@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, SharedString};
 use hikari_fonts::FontError;
 use hikari_hss::IncludeError;
+use hikari_matroska::mux::mtxcfg::NotImported;
 use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::MuxRunOutcome;
@@ -172,6 +173,22 @@ pub(super) fn not_added(why: &NotAdded, name: &str, cx: &App) -> SharedString {
         NotAdded::Mux(why) => error(why, cx),
         NotAdded::Hss(why) => not_compiled(why, name, cx),
     }
+}
+
+/// What an imported settings file has that the window doesn't.
+pub(super) fn not_imported(what: &NotImported, cx: &App) -> SharedString {
+    let id = match what {
+        NotImported::AppendedFiles => "matroska-mux-not-imported-appended",
+        NotImported::AudioEmphasis => "matroska-mux-not-imported-emphasis",
+        NotImported::ChapterFile => "matroska-mux-not-imported-chapter-file",
+        NotImported::ChapterGeneration => "matroska-mux-not-imported-generation",
+        NotImported::Playlist => "matroska-mux-not-imported-playlist",
+        NotImported::File(file) => {
+            let args = [("file", file.display().to_string())];
+            return tr_args(cx, "matroska-mux-not-imported-file", &args);
+        }
+    };
+    tr(cx, id)
 }
 
 pub(super) fn track_type(kind: TrackType) -> &'static str {

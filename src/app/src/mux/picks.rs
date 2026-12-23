@@ -41,10 +41,12 @@ pub(super) struct FilePicks {
     /// What the series files that a `.hss` includes choose.
     pub series: MuxPicks,
     pub series_unread: Option<IncludeError>,
+    /// The ones of a settings file that the user chose, over the others.
+    pub imported: MuxPicks,
     /// Set when the file isn't in a trusted project.
     pub confined_to: Option<PathBuf>,
     file: PathBuf,
-    folder: PathBuf,
+    pub folder: PathBuf,
 }
 
 /// What a mux starts with, and what the file and its preset gave the window.
@@ -147,10 +149,23 @@ impl FilePicks {
             own,
             series,
             series_unread: None,
+            imported: MuxPicks::default(),
             confined_to,
             file: file.to_path_buf(),
             folder,
         }
+    }
+
+    /// No choices yet, for imported ones that name files from `folder`.
+    pub(super) fn none_in(folder: &Path) -> Self {
+        let nothing = MuxPicks::default();
+        Self::new(
+            &folder.join("untitled"),
+            None,
+            None,
+            nothing.clone(),
+            nothing,
+        )
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -174,25 +189,33 @@ impl FilePicks {
 
     /// The files besides the video that the choices name, except the ones they may not use.
     pub(super) fn other_files(&self) -> OtherFiles {
-        let folder = self.confined_to.as_deref();
-        let here = |named: BTreeSet<&str>| {
-            let files = named.into_iter().map(|file| named_file(&self.folder, file));
-            files
-                .filter(|file| folder.is_none_or(|folder| stays_inside(file, folder)))
-                .filter(|file| file.is_file())
-                .collect()
+        let confined_to = self.confined_to.as_deref();
+        let all = [
+            (&self.own, confined_to),
+            (&self.series, confined_to),
+            (&self.imported, None),
+        ];
+        let here = |names: fn(&MuxPicks) -> BTreeSet<&str>| {
+            let files = all.into_iter().flat_map(|(picks, folder)| {
+                let files = names(picks).into_iter();
+                let files = files.map(|file| named_file(&self.folder, file));
+                files.filter(move |file| folder.is_none_or(|folder| stays_inside(file, folder)))
+            });
+            let files: BTreeSet<PathBuf> = files.filter(|file| file.is_file()).collect();
+            files.into_iter().collect()
         };
-        let all = [&self.own, &self.series];
-        let attached = all.into_iter().flat_map(|picks| &picks.attachment);
         OtherFiles {
-            tracks: here(all.into_iter().flat_map(MuxPicks::files).collect()),
-            attached: here(attached.filter_map(|picks| picks.file.as_deref()).collect()),
+            tracks: here(MuxPicks::files),
+            attached: here(|picks| {
+                let attached = picks.attachment.iter();
+                attached.filter_map(|picks| picks.file.as_deref()).collect()
+            }),
         }
     }
 
     /// The attachments that are kept or left out whatever the font check says.
     pub(super) fn chosen_attachments(&self) -> BTreeMap<String, bool> {
-        let all = [&self.series, &self.own].into_iter();
+        let all = [&self.series, &self.own, &self.imported].into_iter();
         all.flat_map(|picks| &picks.attachment)
             .filter(|picks| picks.file.is_none())
             .map(|picks| (picks.name.clone(), !picks.drop))
@@ -229,10 +252,7 @@ impl FilePicks {
             fonts: choices.fonts,
         };
         let place = self.place(choices.video, choices.script);
-        let from_folder = |file: &Path| {
-            let name = relative_file_path(&self.folder, file)?;
-            Some(name).filter(|name| !name.contains('\\'))
-        };
+        let from_folder = |file: &Path| name_from(&self.folder, file);
         let now = changed_picks(choices.plan, before, place, from_folder);
         let mut now = now.map_err(NotRemembered::Choices)?;
         if choices.is_new_video {
@@ -279,6 +299,12 @@ impl FilePicks {
         };
         is_same.then_some(()).ok_or(NotRemembered::ChangedMeanwhile)
     }
+}
+
+/// How choices in `folder` name `file`. `None` when no name leads there from it.
+pub(super) fn name_from(folder: &Path, file: &Path) -> Option<String> {
+    let name = relative_file_path(folder, file)?;
+    Some(name).filter(|name| !name.contains('\\'))
 }
 
 /// The key that the Project has for `file` already, however it spells the path.

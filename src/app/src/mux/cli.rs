@@ -30,6 +30,7 @@ use hikari_workspace::project_file::ProjectFile;
 use super::batch::{Batch, Episodes, Looked, NotQueued, Ready, is_cancelled, is_hss};
 use super::fonts::FontTicks;
 use super::presets::PresetList;
+use super::recipe::{Chosen, Export, Part, import_as_recipe};
 use super::{chosen_folder, find_tools, text};
 use crate::lifecycle::dialog_window::{tr, tr_args};
 use crate::projects;
@@ -37,7 +38,9 @@ use crate::projects;
 const USAGE: &str = "\
 hikarisub mux <file.hss|file.ass> [-o <out.mkv>] [--video <file>] [--preset <name>] [--force] [--dry-run] [--trust]
 hikarisub mux --all [<folder>] [--preset <name>] [--jobs <1-4>] [--force] [--dry-run] [--trust]
-hikarisub mux --changed [<folder>] [--preset <name>] [--jobs <1-4>] [--force] [--dry-run] [--trust]";
+hikarisub mux --changed [<folder>] [--preset <name>] [--jobs <1-4>] [--force] [--dry-run] [--trust]
+hikarisub mux --export-recipe <file.hss|file.ass> [-o <name>] [--video <file>] [--preset <name>] [--force] [--trust]
+hikarisub mux --import-mtxcfg <file.mtxcfg> -o <recipe.mux.hss> [--force]";
 
 /// How a mux ended. The numbers are the exit codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -135,7 +138,8 @@ fn run_task(cli: MuxCli, cx: &App) -> Ended {
             println!("{USAGE}");
             Ended::Done
         }
-        MuxCliTask::File(file) => mux_file(&cli, file, cx),
+        MuxCliTask::File(file) | MuxCliTask::ExportRecipe(file) => mux_file(&cli, file, cx),
+        MuxCliTask::ImportMtxcfg(file) => import_settings(&cli, file, cx),
         MuxCliTask::All(folder) => mux_folder(&cli, folder.as_deref(), Episodes::All, cx),
         MuxCliTask::Changed(folder) => mux_folder(&cli, folder.as_deref(), Episodes::Changed, cx),
     }
@@ -234,7 +238,8 @@ fn mux_file(cli: &MuxCli, file: &Path, cx: &App) -> Ended {
         Ok(None) => return fail(file, tr(cx, "matroska-mux-cli-no-lines")),
         Err(why) => return refused(why),
     };
-    if let Some(output) = &cli.output {
+    let exports = matches!(cli.task, MuxCliTask::ExportRecipe(_));
+    if let Some(output) = cli.output.as_ref().filter(|_| !exports) {
         prepared.set_output(full_path(output));
     }
     let left_out = prepared.left_out(cx);
@@ -246,7 +251,9 @@ fn mux_file(cli: &MuxCli, file: &Path, cx: &App) -> Ended {
         Err(why) => return refused(why),
     };
     ready.may_replace = cli.force;
-    let ended = if cli.dry_run {
+    let ended = if exports {
+        export_recipe(cli, file, &ready, &batch.tools, cx)
+    } else if cli.dry_run {
         show_plan(file, &ready, &batch.tools, cx)
     } else {
         let mut shown = None;
@@ -271,6 +278,60 @@ fn mux_file(cli: &MuxCli, file: &Path, cx: &App) -> Ended {
     }
 }
 
+/// Writes every file of an export, beside `file` when no other place is named.
+fn export_recipe(
+    cli: &MuxCli,
+    file: &Path,
+    ready: &Ready,
+    tools: &MkvToolNixTools,
+    cx: &App,
+) -> Ended {
+    let chosen = Chosen {
+        plan: &ready.plan,
+        video: &ready.video,
+        script: &ready.script,
+        fonts: &ready.chosen_fonts,
+    };
+    let beside = || file.with_extension("");
+    let name = full_path(&cli.output.clone().unwrap_or_else(beside));
+    let exported = Export::new(&name, Part::ALL.to_vec(), chosen, &ready.script, tools)
+        .and_then(|export| export.replacing(cli.force).write(&STOPPED));
+    let exported = match exported {
+        Ok(exported) => exported,
+        Err(why) => return not_written(file, &why, cx),
+    };
+    for written in &exported.files {
+        println!("{}", written.display());
+    }
+    match tell_fonts(file, ready, cx) {
+        true => Ended::WithWarnings,
+        false => Ended::Done,
+    }
+}
+
+fn import_settings(cli: &MuxCli, settings: &Path, cx: &App) -> Ended {
+    let recipe = full_path(cli.output.as_deref().unwrap_or(settings));
+    let imported = match import_as_recipe(&full_path(settings), &recipe, cli.force) {
+        Ok(imported) => imported,
+        Err(why) => return not_written(settings, &why, cx),
+    };
+    for what in &imported.not_imported {
+        eprintln!("{}: {}", settings.display(), text::not_imported(what, cx));
+    }
+    println!("{}", recipe.display());
+    match imported.not_imported.is_empty() {
+        true => Ended::Done,
+        false => Ended::WithWarnings,
+    }
+}
+
+fn not_written(file: &Path, why: &MuxError, cx: &App) -> Ended {
+    let MuxError::OutputExists { file: taken } = why else {
+        return fail(file, text::error(why, cx));
+    };
+    already_exists(file, taken, cx)
+}
+
 fn already_exists(file: &Path, output: &Path, cx: &App) -> Ended {
     let args = [("file", output.display().to_string())];
     fail(file, tr_args(cx, "matroska-mux-cli-exists", &args))
@@ -280,8 +341,7 @@ fn already_exists(file: &Path, output: &Path, cx: &App) -> Ended {
 fn tell(file: &Path, ready: &Ready, outcome: Result<MuxRunOutcome, MuxError>, cx: &App) -> Ended {
     let outcome = match outcome {
         Ok(outcome) => outcome,
-        Err(MuxError::OutputExists { file: output }) => return already_exists(file, &output, cx),
-        Err(why) => return fail(file, text::error(&why, cx)),
+        Err(why) => return not_written(file, &why, cx),
     };
     let fonts_differ = tell_fonts(file, ready, cx);
     for note in text::notes_of(&outcome, cx) {
@@ -445,6 +505,8 @@ fn mux_folder(cli: &MuxCli, folder: Option<&Path>, episodes: Episodes, cx: &App)
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use gpui::TestAppContext;
     use hikari_matroska::mux::read_source;
     use hikari_settings::SettingValue;
@@ -511,7 +573,23 @@ mod tests {
         assert_eq!(fs::metadata(&output).unwrap().modified().unwrap(), time);
         write("ep01.hss", "Cba");
         assert_eq!(run("--changed"), Ended::Done);
-        assert_ne!(fs::read(&output).unwrap(), first);
+        let muxed = fs::read(&output).unwrap();
+        assert_ne!(muxed, first);
+
+        let export = [
+            "--export-recipe".to_owned(),
+            folder.join("ep01.hss").display().to_string(),
+        ];
+        let export = || cx.update(|cx| run_task(MuxCli::parse(&export).unwrap(), cx));
+        assert_eq!(export(), Ended::Done);
+        assert_eq!(export(), Ended::Failed);
+        let recipe = fs::read_to_string(folder.join("ep01.mux.hss")).unwrap();
+        assert!(recipe.contains("[mux]\nsource: raw.mkv\n"), "{recipe}");
+        fs::remove_file(&output).unwrap();
+        let options = format!("@{}", folder.join("ep01.options.json").display());
+        let ran = Command::new(&tools.mkvmerge).arg(options).output().unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        assert!(fs::read(&output).unwrap() == muxed);
 
         let script = |name: &str, more: &str| {
             let source = format!(

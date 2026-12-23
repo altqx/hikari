@@ -24,6 +24,9 @@ pub enum MuxCliTask {
     /// Every episode of the Project in this folder, or in the current one.
     All(Option<PathBuf>),
     Changed(Option<PathBuf>),
+    ExportRecipe(PathBuf),
+    /// Makes a recipe, the output, of a MKVToolNix GUI settings file.
+    ImportMtxcfg(PathBuf),
 }
 
 impl MuxCli {
@@ -39,7 +42,7 @@ impl MuxCli {
             dry_run: false,
             trust: false,
         };
-        let (mut all, mut changed) = (false, false);
+        let mut kind = None;
         let mut paths = Vec::new();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -50,8 +53,11 @@ impl MuxCli {
             };
             match arg.as_str() {
                 "-h" | "--help" => return Ok(cli),
-                "--all" => all = true,
-                "--changed" => changed = true,
+                "--all" | "--changed" | "--export-recipe" | "--import-mtxcfg" => {
+                    if kind.replace(arg.as_str()).is_some() {
+                        return Err(bad_argument(arg));
+                    }
+                }
                 "--force" => cli.force = true,
                 "--dry-run" => cli.dry_run = true,
                 "--trust" => cli.trust = true,
@@ -72,23 +78,34 @@ impl MuxCli {
             return Err(bad_argument(extra));
         }
         let path = paths.first().map(PathBuf::from);
-        cli.task = match (all, changed, path) {
-            (true, true, _) => return Err(bad_argument("--changed")),
-            (true, false, folder) => MuxCliTask::All(folder),
-            (false, true, folder) => MuxCliTask::Changed(folder),
-            (false, false, Some(file)) => MuxCliTask::File(file),
-            (false, false, None) => {
-                return Err(MuxError::MissingArgument {
-                    after: "mux".to_owned(),
-                });
-            }
+        let missing = |after: &str| MuxError::MissingArgument {
+            after: after.to_owned(),
         };
-        let is_batch = !matches!(cli.task, MuxCliTask::File(_));
-        for (argument, is_given) in [
-            ("--output", cli.output.is_some()),
-            ("--video", cli.video.is_some()),
+        cli.task = match (kind, path) {
+            (Some("--all"), folder) => MuxCliTask::All(folder),
+            (Some("--changed"), folder) => MuxCliTask::Changed(folder),
+            (kind, None) => return Err(missing(kind.unwrap_or("mux"))),
+            (Some("--export-recipe"), Some(file)) => MuxCliTask::ExportRecipe(file),
+            (Some(import), Some(file)) => {
+                if cli.output.is_none() {
+                    return Err(missing(import));
+                }
+                MuxCliTask::ImportMtxcfg(file)
+            }
+            (None, Some(file)) => MuxCliTask::File(file),
+        };
+        let (names_output, names_video, writes_recipe) = match &cli.task {
+            MuxCliTask::All(_) | MuxCliTask::Changed(_) => (false, false, false),
+            MuxCliTask::ExportRecipe(_) => (true, true, true),
+            MuxCliTask::ImportMtxcfg(_) => (true, false, true),
+            MuxCliTask::File(_) | MuxCliTask::Help => (true, true, false),
+        };
+        for (argument, is_bad) in [
+            ("--output", cli.output.is_some() && !names_output),
+            ("--video", cli.video.is_some() && !names_video),
+            ("--dry-run", cli.dry_run && writes_recipe),
         ] {
-            if is_batch && is_given {
+            if is_bad {
                 return Err(bad_argument(argument));
             }
         }

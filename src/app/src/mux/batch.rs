@@ -60,6 +60,9 @@ pub(super) struct Prepared {
 pub(super) struct Ready {
     pub plan: MuxPlan,
     pub script: Arc<Script>,
+    pub video: Video,
+    /// The fonts of the check, and the ones that are kept or left out against it.
+    pub chosen_fonts: Vec<(String, Option<bool>)>,
     pub all_fonts: Vec<FontAttachment>,
     pub fonts: Option<FontCheck>,
     pub proof: Option<FontProof>,
@@ -254,6 +257,7 @@ impl Batch {
         let all_fonts = video.fonts_with(&script);
         let mut proof = None;
         let mut fonts = None;
+        let mut chosen_fonts = Vec::new();
         if let Some((service, in_folders)) = &self.fonts {
             let inputs = FontInputs::read(
                 &self.tools,
@@ -268,6 +272,7 @@ impl Batch {
             let check = check.map_err(NotQueued::Fonts)?;
             let ticks = check.ticks_of(&attachments);
             check.apply(&ticks, &mut plan);
+            chosen_fonts = check.against_the_check(&ticks);
             plan.input_hash = Some(input_hash(&plan, cancel)?);
             proof = FontProof::new(service, &Arc::new(inputs), &check, &ticks, &plan);
             fonts = Some(check);
@@ -279,6 +284,8 @@ impl Batch {
         Ok(Ready {
             plan,
             script: Arc::new(script),
+            video,
+            chosen_fonts,
             all_fonts,
             fonts,
             proof,

@@ -958,6 +958,7 @@ hotkeys-convert-to-hss = Convert to .hss…
 hotkeys-mux-queue = Mux queue
 hotkeys-mux-all-episodes = Mux all episodes
 hotkeys-mux-changed-episodes = Mux changed episodes
+hotkeys-import-mkvtoolnix-settings = Import MKVToolNix settings…
 
 hotkeys-apply-the-audio-selection-and = Apply the audio selection and end the previous line there
 

@@ -13,6 +13,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::FontServicePort;
 use hikari_fonts_ui::FontServiceGlobal;
+use hikari_matroska::mux::mtxcfg::NotImported;
 use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, mime_type_of};
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
 use hikari_matroska::mux::queue::MuxJobState;
@@ -42,6 +43,8 @@ use super::hss::chapter_count;
 use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
 use super::presets::{NotSaved, PresetList};
 use super::queue::{self, NewJob};
+use super::recipe::{Exported, Part};
+use super::recipe_view::exported_lines;
 use super::template::{TemplateForm, preset_name};
 use super::{
     Added, CountedMux, LeftOut, OtherFiles, Planned, Script, Video, attached_file, chosen_folder,
@@ -98,9 +101,14 @@ const STEPS: [(Step, &str); 4] = [
     (Step::Output, "matroska-mux-step-output"),
 ];
 
-enum Stage {
+pub(super) enum Stage {
     Editing,
     SavingTemplate(TemplateForm),
+    Exporting(Vec<Part>),
+    WritingExport {
+        cancel: Arc<AtomicBool>,
+    },
+    Exported(Exported),
     AskingToReplace {
         for_queue: bool,
     },
@@ -144,6 +152,8 @@ pub(super) enum Start {
     File {
         picks: Result<Option<Box<FilePicks>>, String>,
         video: Option<PathBuf>,
+        /// A MKVToolNix settings file to import.
+        settings: Option<PathBuf>,
     },
     /// A job taken back from the queue.
     Job {
@@ -175,14 +185,16 @@ pub(super) struct MuxWindow {
     pub(super) script: Arc<Script>,
     pub(super) tools: Option<MkvToolNixTools>,
     /// The file being read, and which answer still counts.
-    reading: Option<PathBuf>,
+    pub(super) reading: Option<PathBuf>,
     read_count: u64,
     pub(super) video: Option<Video>,
     presets: PresetList,
     preset: Option<PresetId>,
     left_out: LeftOut,
-    picks: Option<Box<FilePicks>>,
+    pub(super) picks: Option<Box<FilePicks>>,
     job_confined_to: Option<PathBuf>,
+    to_import: Option<PathBuf>,
+    pub(super) not_imported: Vec<NotImported>,
     picks_unreadable: Option<String>,
     picks_left_out: PicksLeftOut,
     picked_video: Option<PickedVideo>,
@@ -205,8 +217,8 @@ pub(super) struct MuxWindow {
     title: Entity<InputState>,
     output: Entity<InputState>,
     step: Step,
-    stage: Stage,
-    problem: Option<MuxError>,
+    pub(super) stage: Stage,
+    pub(super) problem: Option<MuxError>,
     chooser_failure: Option<String>,
     not_added: Option<SharedString>,
 }
@@ -242,12 +254,16 @@ pub(crate) fn pick_language(
 impl MuxWindow {
     pub(super) fn open(script: Script, presets: PresetList, start: Start, cx: &mut App) {
         let mut job_confined_to = None;
-        let (picks, video, taken) = match start {
-            Start::File { picks, video } => (picks, video, None),
+        let (picks, video, to_import, taken) = match start {
+            Start::File {
+                picks,
+                video,
+                settings,
+            } => (picks, video, settings, None),
             Start::Job { plan, confined_to } => {
                 job_confined_to = confined_to;
                 let video = plan.video_file().map(Path::to_path_buf);
-                (Ok(None), video, Some(plan))
+                (Ok(None), video, None, Some(plan))
             }
         };
         let (picks, picks_unreadable) = match picks {
@@ -289,6 +305,8 @@ impl MuxWindow {
                 preset,
                 presets,
                 left_out: LeftOut::default(),
+                to_import,
+                not_imported: Vec::new(),
                 picks,
                 job_confined_to,
                 picks_unreadable,
@@ -349,9 +367,10 @@ impl MuxWindow {
                     Ok(tools) => {
                         this.tools = Some(tools);
                         this.problem = None;
-                        match video {
-                            Some(video) => this.read_video(video, window, cx),
-                            None => this.step = Step::Video,
+                        match (this.to_import.take(), video) {
+                            (Some(settings), _) => this.import_settings(settings, window, cx),
+                            (None, Some(video)) => this.read_video(video, window, cx),
+                            (None, None) => this.show_the_video_step(),
                         }
                     }
                     Err(problem) => this.problem = Some(problem),
@@ -362,7 +381,20 @@ impl MuxWindow {
         .detach();
     }
 
-    fn read_video(&mut self, video: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_the_video_step(&mut self) {
+        self.step = Step::Video;
+    }
+
+    pub(super) fn may_import(&self) -> bool {
+        self.tools.is_some() && self.reading.is_none()
+    }
+
+    pub(super) fn read_video(
+        &mut self,
+        video: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tools) = self.tools.clone() else {
             return;
         };
@@ -413,6 +445,7 @@ impl MuxWindow {
         let planned = match of_job {
             Some(plan) => Ok(Planned {
                 without_own: (*plan).clone(),
+                as_kept: (*plan).clone(),
                 plan: *plan,
                 ..Planned::default()
             }),
@@ -429,7 +462,7 @@ impl MuxWindow {
         let start = self.plan_for(&video, first.as_ref());
         let start = start.or_else(|_| self.plan_for(&video, None))?;
         self.without_own = start.without_own;
-        self.as_kept = start.plan;
+        self.as_kept = start.as_kept;
         self.video = Some(video);
         self.font_inputs = None;
         self.use_plan(planned, window, cx);
@@ -663,7 +696,7 @@ impl MuxWindow {
                     },
                 };
                 if let Some(check) = this.fonts.check() {
-                    let chosen = this.picks.as_ref().map(FilePicks::chosen_attachments);
+                    let chosen = this.picks.as_ref().map(|picks| picks.chosen_attachments());
                     if let Some(plan) = this.ticks_from.take() {
                         this.font_ticks = check.ticks_in(&plan);
                     } else if this.font_ticks.is_empty() {
@@ -827,7 +860,7 @@ impl MuxWindow {
     }
 
     /// The plan with what the fields hold now.
-    fn current_plan(&self, cx: &App) -> MuxPlan {
+    pub(super) fn current_plan(&self, cx: &App) -> MuxPlan {
         let text = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
         let mut plan = self.plan.clone();
         for (track, fields) in plan.tracks.iter_mut().zip(&self.fields) {
@@ -895,17 +928,22 @@ impl MuxWindow {
                 .all(|(step, _)| self.problem_of(*step, plan, cx).is_none())
     }
 
+    /// The fonts of the check, and the ones that are kept or left out against it.
+    pub(super) fn fonts_against_the_check(&self) -> Vec<(String, Option<bool>)> {
+        match &self.fonts {
+            Fonts::Checked(check) => check.against_the_check(&self.font_ticks),
+            _ => Vec::new(),
+        }
+    }
+
     fn remember(&mut self, plan: &MuxPlan, cx: &mut Context<Self>) {
+        let fonts = self.fonts_against_the_check();
         let (Some(picks), Some(video)) = (&mut self.picks, &self.video) else {
             return;
         };
-        if !self.remembers {
+        if !self.remembers || picks.kept_in.is_none() {
             return;
         }
-        let fonts = match &self.fonts {
-            Fonts::Checked(check) => check.against_the_check(&self.font_ticks),
-            _ => Vec::new(),
-        };
         let choices = Choices {
             plan,
             without_own: &self.without_own,
@@ -1082,12 +1120,15 @@ impl MuxWindow {
         self.stage = match outcome {
             Ok(outcome) => Stage::Finished(Box::new(outcome)),
             Err(MuxError::OutputExists { .. }) => Stage::AskingToReplace { for_queue: false },
-            Err(MuxError::Cancelled) => Stage::Editing,
             Err(problem) => {
-                self.problem = Some(problem);
+                self.show_unless_cancelled(problem);
                 Stage::Editing
             }
         };
+    }
+
+    pub(super) fn show_unless_cancelled(&mut self, problem: MuxError) {
+        self.problem = Some(problem).filter(|problem| *problem != MuxError::Cancelled);
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
@@ -1097,12 +1138,17 @@ impl MuxWindow {
         cx.notify();
     }
 
-    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &mut self.stage {
             Stage::Editing | Stage::Finished(_) => close_window(window),
-            Stage::AskingToReplace { .. } | Stage::SavingTemplate(_) => {
+            Stage::AskingToReplace { .. }
+            | Stage::SavingTemplate(_)
+            | Stage::Exporting(_)
+            | Stage::Exported(_) => {
+                self.problem = None;
                 self.stage = Stage::Editing;
             }
+            Stage::WritingExport { cancel } => cancel.store(true, Ordering::SeqCst),
             Stage::Queuing => {}
             Stage::Running { asking_to_stop, .. } => *asking_to_stop = !*asking_to_stop,
         }
@@ -1171,7 +1217,7 @@ impl MuxWindow {
         }
     }
 
-    fn on_picked(
+    pub(super) fn on_picked(
         &self,
         window: &Window,
         cx: &Context<Self>,
@@ -1816,6 +1862,8 @@ impl MuxWindow {
             let name = file.file_name().unwrap_or_default().to_string_lossy();
             notes.push(text::not_added(why, &name, cx));
         }
+        let not_imported = self.not_imported.iter();
+        notes.extend(not_imported.map(|what| text::not_imported(what, cx)));
         let sets_more = self
             .picks
             .as_ref()
@@ -1897,6 +1945,18 @@ impl MuxWindow {
                 Vec::new(),
             ),
             (Stage::Finished(outcome), _) => finished(outcome, cx),
+            (Stage::Exported(exported), _) => (
+                "karaoke-check",
+                p.raw_accent,
+                tr(cx, "matroska-mux-exported"),
+                exported_lines(exported),
+            ),
+            (Stage::WritingExport { .. }, _) => (
+                "mux",
+                p.raw_accent,
+                tr(cx, "matroska-mux-exporting"),
+                Vec::new(),
+            ),
             (Stage::SavingTemplate(_), _) => (
                 "notice-error",
                 p.raw_danger,
@@ -2030,6 +2090,24 @@ impl MuxWindow {
                 )
                 .into_any_element(),
             ),
+            Stage::Exporting(parts) => (
+                primary_button(
+                    "mux-export",
+                    tr(cx, "matroska-mux-export"),
+                    can_mux && !parts.is_empty(),
+                    cx,
+                    act(Self::choose_export),
+                ),
+                plain_button(
+                    "mux-export-cancel",
+                    tr(cx, "matroska-cancel"),
+                    true,
+                    cx,
+                    act(Self::escape),
+                )
+                .into_any_element(),
+            ),
+            Stage::Exported(exported) => return self.exported_buttons(exported, cx),
             Stage::AskingToReplace { .. } => (
                 primary_button(
                     "mux-replace",
@@ -2070,7 +2148,7 @@ impl MuxWindow {
                 )
                 .into_any_element(),
             ),
-            Stage::Running { .. } => {
+            Stage::Running { .. } | Stage::WritingExport { .. } => {
                 return vec![
                     plain_button(
                         "mux-cancel",
@@ -2119,10 +2197,12 @@ impl MuxWindow {
         ])
     }
 
-    fn leading(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn leading(&self, can_mux: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let percent = match &self.stage {
             Stage::Running { percent, .. } => percent,
-            Stage::Editing if self.is_read() => return vec![self.template_button(cx)],
+            Stage::Editing if self.is_read() => {
+                return vec![self.export_button(can_mux, cx), self.template_button(cx)];
+            }
             _ => return Vec::new(),
         };
         let label = match percent {
@@ -2205,7 +2285,7 @@ fn finished(
 impl Drop for MuxWindow {
     fn drop(&mut self) {
         self.fonts.stop();
-        if let Stage::Running { cancel, .. } = &self.stage {
+        if let Stage::Running { cancel, .. } | Stage::WritingExport { cancel } = &self.stage {
             cancel.store(true, Ordering::SeqCst);
         }
     }
@@ -2234,14 +2314,18 @@ impl Render for MuxWindow {
                 .flex_none()
                 .items_center()
                 .justify_between()
+                .gap(px(10.0))
                 .child(self.view_switch(cx))
+                .child(div().flex_1())
+                .child(self.import_button(cx))
                 .children(self.preset_row(cx));
             (Some(head), self.notes(window, cx))
         } else {
             (None, Vec::new())
         };
-        let template = match &self.stage {
+        let form = match &self.stage {
             Stage::SavingTemplate(form) => Some(form.view(&self.presets, cx)),
+            Stage::Exporting(parts) => Some(self.export_form(parts, cx)),
             _ => None,
         };
         let body = div()
@@ -2255,12 +2339,12 @@ impl Render for MuxWindow {
             .children(head)
             .children(self.news(&plan, window, cx))
             .children(notes)
-            .children(template)
+            .children(form)
             .children(advanced)
             .when(!is_advanced, |body| body.child(steps));
         let chrome = DialogChrome {
             body: vec![body.into_any_element()],
-            leading: self.leading(cx),
+            leading: self.leading(can_mux, cx),
             buttons: self.buttons(can_mux, cx),
             flush: false,
         };

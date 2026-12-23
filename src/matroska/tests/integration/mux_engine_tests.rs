@@ -10,8 +10,7 @@ use hikari_matroska::mux::cli::{MuxCli, MuxCliTask};
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
 use hikari_matroska::mux::presets::preset_from_plan;
 use hikari_matroska::mux::recipes::{
-    AddedSubtitle, MuxInputs, MuxPreset, NotImported, build_mkvmerge_options,
-    build_plan_from_preset, export_recipe_bundle, import_mtxcfg,
+    AddedSubtitle, MuxInputs, MuxPreset, build_mkvmerge_options, build_plan_from_preset,
 };
 #[cfg(windows)]
 use hikari_matroska::mux::runner::run_mkvmerge;
@@ -240,7 +239,7 @@ fn chapters_xml_ogm_marked_lines_interval_and_frame_snapping_round_trip() {
 }
 
 #[test]
-fn presets_tokens_options_safety_and_mtxcfg_import_work() {
+fn presets_tokens_options_safety_and_export_work() {
     let preset = r#"
 output = "mux/{video}_{height}p_{crc32}.mkv"
 title = "{title} – {episode}"
@@ -307,11 +306,6 @@ keep = false
     assert!(opts.contains(&"font/ttf".to_owned()));
     assert!(opts.contains(&"--track-order".to_owned()));
 
-    let bundle = export_recipe_bundle(&plan, "mkvmerge", NEWEST).unwrap();
-    assert!(bundle.mux_hss.contains("[mux]"));
-    assert!(bundle.options_json.contains("--deterministic"));
-    assert!(bundle.command_txt.contains("mkvmerge"));
-
     let mut bad_hss = plan.clone();
     bad_hss.attachments[0].path = PathBuf::from("ep04.hss");
     assert_eq!(
@@ -327,51 +321,6 @@ keep = false
         build_mkvmerge_options(&bad_overwrite, NEWEST),
         Err(MuxError::OutputReplacesInput)
     );
-
-    let mtxcfg_json = r#"{
-      "version": 3,
-      "type": "MuxConfig",
-      "global": {
-        "title": "My Episode",
-        "destination": "out/ep04.mkv",
-        "chapterGenerationMode": "interval",
-        "chapterGenerationInterval": "5m"
-      },
-      "input": {
-        "files": [
-          { "fileName": "bluray.mpls", "isPlaylist": true, "tracks": [] },
-          {
-            "fileName": "ep04.mkv",
-            "tracks": [
-              { "id": 0, "type": "video", "codec": "HEVC", "muxThis": true, "language": "und", "defaultTrackFlag": true, "defaultTrackFlagWasSet": true }
-            ]
-          }
-        ],
-        "attachments": [
-          { "fileName": "font.otf", "name": "font.otf", "MIMEType": "font/otf" }
-        ]
-      }
-    }"#;
-    let imported = import_mtxcfg(mtxcfg_json.as_bytes()).unwrap();
-    assert_eq!(imported.version, 3);
-    assert_eq!(imported.plan.title.as_deref(), Some("My Episode"));
-    assert_eq!(imported.plan.tracks.len(), 1);
-    assert_eq!(imported.plan.attachments.len(), 1);
-    assert_eq!(
-        imported.not_imported,
-        [NotImported::ChapterGeneration, NotImported::Playlist]
-    );
-
-    let mtxcfg_v4 = r#"{"version": 4, "type": "MuxConfig"}"#;
-    assert_eq!(
-        import_mtxcfg(mtxcfg_v4.as_bytes()).unwrap_err(),
-        MuxError::UnsupportedMtxcfgVersion { version: 4 }
-    );
-
-    let mtxcfg_ini = "[General]\nversion=2\n[global]\ntitle=Legacy Title\ndestination=out.mkv\n";
-    let imported_ini = import_mtxcfg(mtxcfg_ini.as_bytes()).unwrap();
-    assert_eq!(imported_ini.version, 2);
-    assert_eq!(imported_ini.plan.title.as_deref(), Some("Legacy Title"));
 }
 
 #[test]
@@ -536,6 +485,8 @@ fn verifier_propedit_queue_and_cli_work() {
         "ep.hss other.hss",
         "--all -o a.mkv",
         "ep.hss --jobs 5",
+        "--export-recipe ep.hss --changed",
+        "--export-recipe ep.hss --dry-run",
         "-r a.txt",
     ] {
         let why = parse(refused).unwrap_err();

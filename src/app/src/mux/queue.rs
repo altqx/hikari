@@ -881,6 +881,17 @@ fn act(action: MuxQueueAction, id: u64, cx: &mut App) {
     }
 }
 
+/// Shows the Mux window that is open already, if there is one, and says that it has to go first.
+pub(super) fn is_window_open(cx: &mut App) -> bool {
+    let Some(open) = dialog_window::handle(MUX_WINDOW, cx) else {
+        return false;
+    };
+    let _ = open.update(cx, |_, window, _| window.activate_window());
+    let title = tr(cx, "matroska-mux-close-the-window-first");
+    log_notice(cx, LogSeverity::Info, title, "");
+    true
+}
+
 /// Takes the job out of the queue and into a Mux window.
 fn edit(id: u64, cx: &mut App) {
     let is_running = queue(cx)
@@ -889,10 +900,7 @@ fn edit(id: u64, cx: &mut App) {
     if is_running {
         return;
     }
-    if let Some(open) = dialog_window::handle(MUX_WINDOW, cx) {
-        let _ = open.update(cx, |_, window, _| window.activate_window());
-        let title = tr(cx, "matroska-mux-close-the-window-first");
-        log_notice(cx, LogSeverity::Info, title, "");
+    if is_window_open(cx) {
         return;
     }
     let runner = cx.global::<Runner>();

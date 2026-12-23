@@ -11,7 +11,7 @@ use hikari_fonts::{FontAttachment, sha256_hex};
 use hikari_fonts_ui::FontCatalogsHandle;
 use hikari_hss_session::open_hss_file;
 use hikari_matroska::mux::chapters::write_chapters_xml;
-use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, apply_picks};
+use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, PicksPlace, apply_picks};
 use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
 use hikari_matroska::mux::{
@@ -21,8 +21,8 @@ use hikari_matroska::mux::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandError, CommandRegistry, LogNoticeRequest, LogSeverity, Need, SettingsHandle,
-    WorkspaceHandle, command_window, post_notice, window_project,
+    CommandError, CommandRegistry, FileDialogOutcome, LogNoticeRequest, LogSeverity, Need,
+    SettingsHandle, WorkspaceHandle, command_window, post_notice, window_project,
 };
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
 use hikari_workspace::nearest_project_root;
@@ -40,6 +40,8 @@ mod hss;
 mod picks;
 mod presets;
 mod queue;
+mod recipe;
+mod recipe_view;
 mod template;
 mod text;
 mod tools_row;
@@ -57,6 +59,7 @@ pub(crate) use window::language_box;
 pub(crate) use window::pick_language;
 
 const COMMAND: &str = "GLOBAL_MUX_TO_MKV";
+const IMPORT_COMMAND: &str = "GLOBAL_IMPORT_MTXCFG";
 const DEFAULT_OUTPUT: &str = "mux/{video}.mkv";
 const ASS_FILE: &str = "subtitles.ass";
 
@@ -79,11 +82,41 @@ pub(crate) fn register(cx: &mut App) {
             let picks = shell_window
                 .filter(|_| exported.is_none())
                 .map_or(Ok(None), |shell| picks_of_active_document(shell, cx));
-            let picks = picks.map(|picks| picks.map(Box::new));
-            MuxWindow::open(script, presets, Start::File { picks, video }, cx);
+            let settings = args.get("settings").and_then(Value::as_str);
+            let start = Start::File {
+                picks: picks.map(|picks| picks.map(Box::new)),
+                video,
+                settings: settings.map(PathBuf::from),
+            };
+            MuxWindow::open(script, presets, start, cx);
             Ok(json!({ "opened": true }))
         });
         reg.set_needs(COMMAND, &[Need::Document]);
+        reg.register_handler(IMPORT_COMMAND, |_, window, cx| {
+            if queue::is_window_open(cx) {
+                return Ok(json!({ "opened": false }));
+            }
+            let shell = window.map(|window| window.window_handle());
+            let done = move |outcome: FileDialogOutcome, cx: &mut App| {
+                let FileDialogOutcome::Selected(files) = outcome else {
+                    return;
+                };
+                let settings = files.first().and_then(|file| file.to_str());
+                let args = json!({ "settings": settings });
+                let open = |window: Option<&mut Window>, cx: &mut App| {
+                    let _ = CommandRegistry::dispatch_global(COMMAND, &args, window, cx);
+                };
+                match shell {
+                    Some(shell) => {
+                        let _ = shell.update(cx, |_, window, cx| open(Some(window), cx));
+                    }
+                    None => open(None, cx),
+                }
+            };
+            recipe_view::choose_settings(Box::new(done), cx);
+            Ok(json!({ "opened": true }))
+        });
+        reg.set_needs(IMPORT_COMMAND, &[Need::Document]);
     });
 }
 
@@ -520,6 +553,8 @@ struct Planned {
     plan: MuxPlan,
     /// The plan without the file's own choices.
     without_own: MuxPlan,
+    /// The plan without imported choices.
+    as_kept: MuxPlan,
     preset_left_out: LeftOut,
     picks_left_out: PicksLeftOut,
 }
@@ -539,6 +574,7 @@ fn plan_for_file(
         let plan = tidied(plan);
         return Ok(Planned {
             without_own: plan.clone(),
+            as_kept: plan.clone(),
             plan,
             preset_left_out,
             ..Planned::default()
@@ -547,10 +583,18 @@ fn plan_for_file(
     let place = picks.place(video, script);
     let series = apply_picks(&picks.series, place, &mut plan)?;
     let without_own = tidied(plan.clone());
-    let picks_left_out = apply_picks(&picks.own, place, &mut plan)?.and(series);
+    let own = apply_picks(&picks.own, place, &mut plan)?;
+    let as_kept = tidied(plan.clone());
+    let place = PicksPlace {
+        confined_to: None,
+        ..place
+    };
+    let imported = apply_picks(&picks.imported, place, &mut plan)?;
+    let picks_left_out = imported.and(own).and(series);
     Ok(Planned {
         plan: tidied(plan),
         without_own,
+        as_kept,
         preset_left_out,
         picks_left_out,
     })
