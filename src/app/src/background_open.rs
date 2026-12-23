@@ -608,6 +608,7 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     let mut replaces = staged.replaces;
     let mut last = None;
     let mut videos = staged.tab_videos.into_iter();
+    let several = staged.files.len() > 1;
     let mut files = staged.files.into_iter();
     for _ in 0..files.len().max(videos.len()) {
         let opened = match files.next() {
@@ -632,7 +633,7 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
         }
         if let Some(video) = videos.next() {
             give_tab_video(id, video, cx);
-        } else if replaced.is_some() && staged.video.is_none() {
+        } else if (replaced.is_some() || several) && staged.video.is_none() {
             offer_associations(id, cx);
         }
         last = Some(id);
@@ -1152,6 +1153,37 @@ mod tests {
                 CommandRegistry::dispatch_global("VIDEO_ANSWER_ASSOCIATION", &from_folder, None, cx)
             });
             assert_eq!(answered.expect("answer")["loaded"], !opens_another);
+        }
+    }
+
+    #[gpui::test]
+    fn each_of_several_files_opened_at_once_offers_its_own_video(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new("several");
+        let names = ["a", "b"];
+        for name in names {
+            fs::write(dir.path().join(name).with_extension("ass"), SAMPLE_ASS).unwrap();
+            fs::write(dir.path().join(name).with_extension("mkv"), b"").unwrap();
+        }
+        let pool = Arc::new(TaskPool::new(2));
+        let (workspace, service) = cx.update(|cx| install_with_media(&pool, cx));
+        cx.update(crate::media_tabs::install_media_tabs);
+        service.update(cx, |s, cx| {
+            let files = names.map(|name| dir.path().join(name).with_extension("ass"));
+            let target = OpenTarget::default();
+            s.open_files(files.to_vec(), OpenEntryPoint::DragDrop, target, cx);
+        });
+        pool.wait_idle();
+        service.update(cx, |s, cx| s.poll(cx));
+
+        let tabs = workspace.read_with(cx, |ws, _| ws.open_documents().to_vec());
+        assert_eq!(tabs.len(), 2);
+        for tab in tabs.into_iter().rev() {
+            workspace.update(cx, |ws, cx| ws.set_active(tab, cx));
+            let from_folder = json!({ "answer": 1 });
+            let answered = cx.update(|cx| {
+                CommandRegistry::dispatch_global("VIDEO_ANSWER_ASSOCIATION", &from_folder, None, cx)
+            });
+            assert_eq!(answered.expect("answer")["loaded"], true);
         }
     }
 
