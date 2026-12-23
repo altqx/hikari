@@ -39,7 +39,7 @@ use hikari_shell::{
     LineJumpGlobal, LinesToReviewHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
     MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration, ProblemsChanged,
     ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
-    SettingsHandle, ShellPreferences, ShowFocusedContextMenu, StatusBarHandle,
+    SettingsHandle, ShellPreferences, ShowFocusedContextMenu, ShownLines, StatusBarHandle,
     WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{TextField, tooltip_body},
     shell_window_of, show_context_menu, shown_lines_changed, window_spell_checker,
@@ -3854,6 +3854,7 @@ impl GridPanelView {
             panel.sync_problems(&problems, cx);
         }
 
+        subs.push(cx.observe_global::<ShownLines>(|this, cx| this.publish_selection_counts(cx)));
         subs.push(cx.observe_global::<SearchHitsGlobal>(Self::sync_search_hits));
         subs.push(cx.observe_global::<CurrentMisspellGlobal>(Self::sync_current_misspell));
         subs.push(cx.observe_global::<LineJumpGlobal>(Self::follow_line_jump));
