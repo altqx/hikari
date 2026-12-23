@@ -9,6 +9,7 @@ pub mod hang_watchdog;
 pub mod high_contrast;
 mod loaded;
 pub mod locale_formats;
+pub mod message_box;
 pub mod os_sandbox;
 pub mod private_pipe;
 pub mod protocol_channel;
@@ -37,6 +38,7 @@ pub use hang_watchdog::{
     fault_for_test,
 };
 pub use locale_formats::{UserLocaleFormats, user_locale_formats};
+pub use message_box::show_error_box;
 pub use os_sandbox::{OsSandbox, lua_node_sandbox};
 pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};
 pub use protocol_channel::{ProtocolWriter, protect_protocol_channel};

@@ -16,8 +16,10 @@ gpui.workspace = true
 gpui-component.workspace = true
 hikari-a11y.workspace = true
 hikari-ai = { path = "../ai" }
+hikari-base64 = { path = "../base64" }
 hikari-dock.workspace = true
 hikari-document.workspace = true
+hikari-editor-core = { path = "../editor-core" }
 hikari-i18n.workspace = true
 hikari-icon-cache.workspace = true
 hikari-seams.workspace = true

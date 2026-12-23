@@ -457,6 +457,10 @@ pub type ProjectChangedFn = Arc<dyn Fn(Vec<TranslationProjectFile>) + Send + Syn
 
 pub struct TranslationWiring<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> {
     pub lines: InlineWiring<C, K>,
+    /// The Document whose Project folder the pipeline reads through `translation.project`.
+    pub document: Option<u64>,
+    /// The translated Lines before the run, oldest first.
+    pub before: Vec<String>,
     pub translator: Option<ModelRef>,
     pub reviewer: Option<ModelRef>,
     pub target_language: String,
@@ -518,18 +522,16 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationR
             self.core.end(InlineEnd::Done);
             return;
         }
-
-        let mut models = Map::new();
-        models.insert(
-            "translator".to_owned(),
-            json!({ "providerId": translator.provider_id, "modelId": translator.model_id }),
-        );
-        if let Some(rev) = &self.core.wiring.reviewer {
-            models.insert(
-                "reviewer".to_owned(),
-                json!({ "providerId": rev.provider_id, "modelId": rev.model_id }),
-            );
+        if self.core.is_over_daily_cap() {
+            self.core.end(InlineEnd::DailyCap);
+            return;
         }
+
+        let reviewer = self.core.wiring.reviewer.as_ref().unwrap_or(&translator);
+        let models = json!({
+            "translator": { "providerId": translator.provider_id, "model": translator.model_id },
+            "reviewer": { "providerId": reviewer.provider_id, "model": reviewer.model_id },
+        });
 
         let dropped = self
             .core
@@ -544,20 +546,22 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationR
                 continue;
             }
             let masked = crate::inline::mask(&job.prepared.sent);
-            lines_arr.push(json!({
+            let mut line = json!({
                 "key": job.key,
                 "text": masked.text,
-                "startMs": job.start_ms,
-                "endMs": job.end_ms,
-                "actor": job.actor,
-                "style": job.style,
-            }));
+                "start": job.start_ms,
+                "end": job.end_ms,
+            });
+            if !job.actor.is_empty() {
+                line["speaker"] = json!(job.actor);
+            }
+            lines_arr.push(line);
         }
 
         let mut params = Map::new();
-        params.insert("models".to_owned(), Value::Object(models));
+        params.insert("models".to_owned(), models);
         params.insert(
-            "targetLanguage".to_owned(),
+            "language".to_owned(),
             json!(self.core.wiring.target_language),
         );
         if !self.core.wiring.source_language.is_empty() {
@@ -567,6 +571,10 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationR
             );
         }
         params.insert("lines".to_owned(), Value::Array(lines_arr));
+        params.insert("before".to_owned(), json!(self.core.wiring.before));
+        if let Some(document) = self.core.wiring.document {
+            params.insert("document".to_owned(), json!(document));
+        }
 
         let weak_prog: Weak<TranslationCore<C, K>> = Arc::downgrade(&self.core);
         let weak_done: Weak<TranslationCore<C, K>> = Arc::downgrade(&self.core);
@@ -639,6 +647,14 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationR
 }
 
 impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationCore<C, K> {
+    fn is_over_daily_cap(&self) -> bool {
+        self.wiring
+            .lines
+            .over_daily_cap
+            .as_ref()
+            .is_some_and(|f| f())
+    }
+
     fn on_progress(&self, params: &Value) {
         if let Some(usage) = params.get("usage") {
             let role = params.get("role").and_then(Value::as_str).unwrap_or("");
@@ -653,6 +669,12 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationC
             let cfg = self.wiring.lines.config.as_ref().and_then(|f| f());
             let price = model.and_then(|m| price_of(cfg.as_ref(), m));
             let cost = cost_of(&usage_of(usage), price.as_ref());
+            if let Some(c) = cost
+                && let Some(spend) = &self.wiring.lines.spend
+            {
+                spend(c);
+            }
+            let is_over_cap = self.is_over_daily_cap();
             let mut cancel_stream = None;
             {
                 let mut st = self.state.lock().expect("translation mutex");
@@ -661,24 +683,11 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationC
                 } else {
                     st.cost_known = false;
                 }
-                if !st.stopping
-                    && self
-                        .wiring
-                        .lines
-                        .over_daily_cap
-                        .as_ref()
-                        .map(|f| f())
-                        .unwrap_or(false)
-                {
+                if !st.stopping && is_over_cap {
                     st.stopping = true;
                     st.stop_reason = InlineEnd::DailyCap;
                     cancel_stream = st.stream;
                 }
-            }
-            if let Some(c) = cost
-                && let Some(spend) = &self.wiring.lines.spend
-            {
-                spend(c);
             }
             if let Some(s) = cancel_stream
                 && let Some(reqs) = &self.wiring.lines.requests

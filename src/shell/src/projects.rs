@@ -29,12 +29,11 @@ pub struct ProjectChanged {
 ///
 /// Windows are keyed by the settings [`WindowId`] the window's project tier is read with, so
 /// `settings.value(id, document_settings_window(doc, cx))` reads a document's effective setting.
-/// Unknown shell windows and documents belong to `WindowId(0)`, the first shell window.
+/// Unknown documents belong to `WindowId(0)`, the first shell window.
 #[derive(Debug, Default)]
 pub struct ProjectsEntity {
     projects: HashMap<WindowId, OpenProject>,
     key_names: HashMap<WindowId, BTreeMap<String, KeyName>>,
-    shell_windows: HashMap<gpui::WindowId, WindowId>,
 }
 
 impl EventEmitter<ProjectChanged> for ProjectsEntity {}
@@ -89,17 +88,6 @@ impl ProjectsEntity {
             .map(|(&w, _)| w)
     }
 
-    pub fn settings_window(&self, shell: gpui::WindowId) -> WindowId {
-        self.shell_windows
-            .get(&shell)
-            .copied()
-            .unwrap_or(WindowId(0))
-    }
-
-    pub fn bind_shell_window(&mut self, shell: gpui::WindowId, window: WindowId) {
-        self.shell_windows.insert(shell, window);
-    }
-
     pub fn set_project(
         &mut self,
         window: WindowId,
@@ -130,12 +118,10 @@ pub fn window_project(window: WindowId, cx: &App) -> Option<OpenProject> {
         .and_then(|h| h.0.read(cx).project(window).cloned())
 }
 
-/// The settings window id of the active shell window; `WindowId(0)` when no shell window is active.
+/// The shell window used last, whose settings and Project app-wide work goes by.
 pub fn active_settings_window(cx: &App) -> WindowId {
-    match (cx.active_window(), cx.try_global::<ProjectsHandle>()) {
-        (Some(handle), Some(p)) => p.0.read(cx).settings_window(handle.window_id()),
-        _ => WindowId(0),
-    }
+    cx.try_global::<WorkspaceHandle>()
+        .map_or(WindowId(0), |ws| ws.0.read(cx).active_window())
 }
 
 /// qt-final `activeProject()`: the Project of the active shell window.

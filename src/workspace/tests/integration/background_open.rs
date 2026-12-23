@@ -121,7 +121,7 @@ fn background_open_deduplicates_paths_and_cancels_on_tab_close() {
     let pool = TaskPool::new(2);
     let mut coord = BackgroundOpenCoordinator::new();
     coord.set_load_options(BackgroundLoadOptions {
-        import_hook: Some(Arc::new(move |_, ext| {
+        import_hook: Some(Arc::new(move |_, ext, _| {
             if ext != "ytt" {
                 return None;
             }
@@ -242,7 +242,7 @@ fn background_open_session_batch_tracks_mixed_outcomes_and_cancel_all() {
     let pool = TaskPool::new(3);
     let mut coord = BackgroundOpenCoordinator::new();
     coord.set_load_options(BackgroundLoadOptions {
-        import_hook: Some(Arc::new(move |_, ext| {
+        import_hook: Some(Arc::new(move |_, ext, _| {
             if ext != "ytt" {
                 return None;
             }

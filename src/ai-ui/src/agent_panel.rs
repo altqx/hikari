@@ -9,21 +9,21 @@ use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     Pixels, Point, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, relative, size,
+    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
 use hikari_ai::agent_controller::{AgentController, AttachedDoc, OpenThreadView, ThreadListItem};
 use hikari_ai::model_picker::{ModelPickerRow, ModelPickerRowKind};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{BODY_TEXT, ControlColours, focus_outline, tab_focused};
-use hikari_shell::qt_controls::{
-    icon as qt_icon, primary_button, qt_darker, tinted_icon, tool_button,
+use hikari_shell::controls::{
+    BODY_TEXT, Button, ButtonKind, ControlColours, ToolButton, ToolFill, focus_outline,
+    tab_focused, theme_icon,
 };
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
     I18nHandle, LastDirMemory, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle,
+    PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle, TextMenu,
     ToastHandle, ToastLevel, active_theme, colour_to_rgba,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
@@ -32,7 +32,9 @@ use serde_json::Value;
 use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
 mod answer;
+mod controller_events;
 mod items;
+mod menus;
 mod popups;
 mod threads;
 mod timeline;
@@ -195,10 +197,7 @@ pub struct AgentPanelView {
     confirm_delete_thread: Option<(String, String)>,
     model_picker_open: bool,
     model_search: Entity<InputState>,
-    mode_menu_open: bool,
-    attach_menu_open: bool,
     model_picker_current: usize,
-    thread_menu_open: bool,
     timeline_scroll: ScrollHandle,
     timeline_count: usize,
     timeline_thread: String,
@@ -210,7 +209,10 @@ pub struct AgentPanelView {
     anchors: Rc<PopupAnchors>,
     expanded_details: BTreeSet<u64>,
     answer: answer::AnswerState,
+    proposal_focus: FocusHandle,
+    proposal_wants_focus: bool,
     open_settings_cb: Option<OpenSettingsCb>,
+    _controller_events: Task<()>,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
     _field_subs: [Subscription; 6],
@@ -256,7 +258,7 @@ impl AgentPanelView {
         let focus_handle = cx.focus_handle();
         let _field_subs = [
             cx.on_focus(&focus_handle, window, |this, window, cx| {
-                if this.full_access_prompt.is_none() {
+                if this.full_access_prompt.is_none() && this.confirm_delete_thread.is_none() {
                     this.focus_field(window, cx);
                 }
             }),
@@ -294,6 +296,7 @@ impl AgentPanelView {
                 }
             }),
         ];
+        let _controller_events = controller_events::follow(&controller, window, cx);
         Self {
             focus_handle,
             controller,
@@ -306,10 +309,7 @@ impl AgentPanelView {
             confirm_delete_thread: None,
             model_picker_open: false,
             model_search,
-            mode_menu_open: false,
-            attach_menu_open: false,
             model_picker_current: 0,
-            thread_menu_open: false,
             timeline_scroll: ScrollHandle::new(),
             timeline_count: 0,
             timeline_thread: String::new(),
@@ -321,7 +321,10 @@ impl AgentPanelView {
             anchors: Rc::default(),
             expanded_details: BTreeSet::new(),
             answer: answer::AnswerState::default(),
+            proposal_focus: cx.focus_handle(),
+            proposal_wants_focus: false,
             open_settings_cb: None,
+            _controller_events,
             _i18n_sub,
             _settings_sub,
             _field_subs,
@@ -395,24 +398,20 @@ impl AgentPanelView {
         match event {
             InputEvent::Change => {
                 self.answer.blur();
-                if composer.read(cx).value().ends_with('@') {
-                    self.open_attach_menu(cx);
+                let typed = composer.read(cx).value();
+                if typed.ends_with('@') {
+                    self.open_attach_menu(true, window, cx);
+                } else if typed == "/" {
+                    self.open_slash_menu(window, cx);
                 }
             }
             InputEvent::Focus => self.answer.blur(),
-            InputEvent::PressEnter { shift: false, .. } if !self.menu_open() => {
+            InputEvent::PressEnter { shift: false, .. } if !self.model_picker_open => {
                 self.send_composer(window, cx);
             }
             InputEvent::PressEnter { .. } | InputEvent::Blur => {}
         }
         cx.notify();
-    }
-
-    fn menu_open(&self) -> bool {
-        self.thread_menu_open
-            || self.model_picker_open
-            || self.mode_menu_open
-            || self.attach_menu_open
     }
 
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -428,14 +427,13 @@ impl AgentPanelView {
             cx.notify();
             return true;
         }
-        if self.menu_open() {
-            self.thread_menu_open = false;
-            self.mode_menu_open = false;
-            self.attach_menu_open = false;
-            if std::mem::take(&mut self.model_picker_open) {
-                self.focus_composer(window, cx);
-            }
-            cx.notify();
+        if std::mem::take(&mut self.model_picker_open) {
+            self.focus_composer(window, cx);
+            return true;
+        }
+        if self.composer_focused(window, cx) && self.controller.thread().is_some_and(|t| t.running)
+        {
+            self.controller.stop();
             return true;
         }
         if self.threads_list_open {
@@ -529,8 +527,6 @@ impl AgentPanelView {
     }
 
     fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.mode_menu_open = false;
-        self.attach_menu_open = false;
         self.model_picker_open = true;
         clear(&self.model_search, window, cx);
         self.model_search
@@ -539,45 +535,6 @@ impl AgentPanelView {
             self.controller.load_agent_models(&agent.agent);
         }
         self.model_picker_current = self.first_picker_item(0, true, cx).unwrap_or(0);
-        cx.notify();
-    }
-
-    pub fn is_mode_menu_open(&self) -> bool {
-        self.mode_menu_open
-    }
-
-    pub fn open_mode_menu(&mut self, cx: &mut Context<Self>) {
-        self.model_picker_open = false;
-        self.attach_menu_open = false;
-        self.mode_menu_open = true;
-        cx.notify();
-    }
-
-    pub fn is_attach_menu_open(&self) -> bool {
-        self.attach_menu_open
-    }
-
-    pub fn open_attach_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.controller.attachable().is_empty() {
-            return false;
-        }
-        self.model_picker_open = false;
-        self.mode_menu_open = false;
-        self.attach_menu_open = true;
-        cx.notify();
-        true
-    }
-
-    pub fn toggle_attached(&mut self, document: u64, cx: &mut Context<Self>) {
-        let attached = self
-            .controller
-            .thread()
-            .is_some_and(|t| t.attached.iter().any(|a| a.id == document));
-        if attached {
-            self.controller.detach(document);
-        } else {
-            self.controller.attach(document);
-        }
         cx.notify();
     }
 
@@ -594,7 +551,6 @@ impl AgentPanelView {
     }
 
     pub fn choose_mode(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.mode_menu_open = false;
         if self.controller.thread().is_none() {
             self.controller.new_thread();
         }
@@ -828,7 +784,9 @@ impl AgentPanelView {
         if text.is_empty() || !self.controller.ready() {
             return;
         }
-        self.controller.send(text);
+        if !self.run_slash_command(text, window, cx) {
+            self.controller.send(text);
+        }
         self.set_composer_text(String::new(), window, cx);
     }
 
@@ -917,17 +875,11 @@ impl Render for AgentPanelView {
             .gap(px(4.0))
             .px(px(4.0))
             .children(ready.then(|| {
-                tool_button(
-                    "agentThreadsButton",
-                    "history",
-                    self.threads_list_open,
-                    true,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.toggle_threads_list(window, cx);
-                }))
+                ToolButton::new("agentThreadsButton", "history", tr_cx(cx, "agent-threads"))
+                    .checked(self.threads_list_open)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.toggle_threads_list(window, cx);
+                    }))
             }))
             .child(
                 div()
@@ -956,34 +908,28 @@ impl Render for AgentPanelView {
                         .relative()
                         .child(track_bounds(&self.anchors, |a| &a.thread_menu))
                         .child(
-                            tool_button(
+                            ToolButton::new(
                                 "agentThreadMenuButton",
                                 "panel-menu",
-                                false,
-                                has_thread,
-                                window,
-                                cx,
+                                tr_cx(cx, "workspace-more-options"),
                             )
-                            .when(has_thread, |b| {
-                                b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.model_picker_open = false;
-                                    this.mode_menu_open = false;
-                                    this.attach_menu_open = false;
-                                    this.thread_menu_open = true;
-                                    cx.notify();
-                                }))
-                            }),
+                            .disabled(!has_thread)
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.open_thread_menu(window, cx);
+                                },
+                            )),
                         ),
                 )
             })
             .children(ready.then(|| {
-                tool_button("agentNewThread", "add", false, true, window, cx).on_click(cx.listener(
-                    |this, _: &ClickEvent, window, cx| {
+                ToolButton::new("agentNewThread", "add", tr_cx(cx, "agent-new-thread")).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.controller.new_thread();
                         this.threads_list_open = false;
                         this.focus_composer(window, cx);
-                    },
-                ))
+                    }),
+                )
             }));
 
         let body = if !ready {
@@ -1062,14 +1008,15 @@ impl Render for AgentPanelView {
                     .type_role(TypeRole::SMALL, cx)
                     .cursor_pointer()
                     .child(tr_fmt_cx(cx, "agent-more", &args))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_attach_menu(cx);
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_attach_menu(false, window, cx);
                     })),
             );
         }
 
         let composer_focus = self.composer.read(cx).focus_handle(cx);
-        let composer_focused = composer_focus.is_focused(window);
+        let composer_menu = TextMenu::new(&self.composer, window, cx);
+        let composer_focused = composer_focus.is_focused(window) && !composer_menu.is_open(cx);
         let composer_border = if composer_focused {
             colour_to_rgba(roles.accent())
         } else {
@@ -1080,7 +1027,6 @@ impl Render for AgentPanelView {
         let has_text = ready && !self.composer.read(cx).value().trim().is_empty();
         let stops = running && !has_text;
         let send_enabled = running || has_text;
-        let send_filled = !stops && send_enabled;
         let composer_ink = if ready {
             roles.text()
         } else {
@@ -1098,48 +1044,22 @@ impl Render for AgentPanelView {
                 colour_to_rgba(roles.on_accent()),
             )
             .text_color(colour_to_rgba(composer_ink));
-        let (send_ink, send_accent) = if send_filled {
-            (roles.on_accent(), roles.on_accent())
-        } else if send_enabled {
-            (roles.text(), roles.accent())
+        let send = if stops {
+            ToolButton::new("agentStop", "media-stop", tr_cx(cx, "agent-stop"))
+                .fill(ToolFill::Raised)
         } else {
-            (roles.disabled(), roles.disabled())
+            ToolButton::new("agentSend", "ai-send", tr_cx(cx, "agent-send")).fill(ToolFill::Accent)
         };
-        let send_down = colour_to_rgba(qt_darker(roles.accent(), 1.15));
-        let send = div()
-            .id(if stops { "agentStop" } else { "agentSend" })
-            .flex_none()
-            .size(px(ThemeMetrics::CONTROL_HEIGHT))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .when(send_filled, |d| {
-                d.bg(colour_to_rgba(roles.accent()))
-                    .active(move |s| s.bg(send_down))
-            })
-            .when(stops, |d| {
-                d.bg(colour_to_rgba(roles.raised()))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.control()))
-            })
-            .when(send_enabled, |d| d.cursor_pointer())
-            .child(tinted_icon(
-                if stops { "media-stop" } else { "ai-send" },
-                16.0,
-                send_ink,
-                send_accent,
-                window,
-                cx,
-            ))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+        let send = send.disabled(!send_enabled).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
                 if stops {
                     this.controller.stop();
                     cx.notify();
                 } else {
                     this.send_composer(window, cx);
                 }
-            }));
+            },
+        ));
 
         let mode_ink = if !ready {
             colour_to_rgba(roles.disabled())
@@ -1154,14 +1074,11 @@ impl Render for AgentPanelView {
             .items_center()
             .gap(px(4.0))
             .child(
-                tool_button("agentAttach", "attach", false, can_attach, window, cx).when(
-                    can_attach,
-                    |d| {
-                        d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.open_attach_menu(cx);
-                        }))
-                    },
-                ),
+                ToolButton::new("agentAttach", "attach", tr_cx(cx, "agent-attach-a-file"))
+                    .disabled(!can_attach)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_attach_menu(false, window, cx);
+                    })),
             )
             .child(
                 chooser_button(
@@ -1188,14 +1105,23 @@ impl Render for AgentPanelView {
                 )
                 .child(track_bounds(&self.anchors, |a| &a.mode))
                 .when(ready, |d| {
-                    d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_mode_menu(cx);
+                    d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_mode_menu(window, cx);
                     }))
                 }),
             )
             .child(div().flex_1())
             .child(send);
 
+        let mut composer = div()
+            .id("agentComposer")
+            .when(running, |d| {
+                d.key_context(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT)
+            })
+            .child(composer_field);
+        if ready {
+            composer = composer_menu.attach(composer, cx);
+        }
         let composer_box = div()
             .id("agentComposerBox")
             .relative()
@@ -1209,12 +1135,13 @@ impl Render for AgentPanelView {
             .bg(colour_to_rgba(roles.field()))
             .border_1()
             .border_color(composer_border)
-            .when(tab_focused(&composer_focus, window, cx), |d| {
-                d.child(focus_outline(AGENT_COMPOSER_RADIUS_PX, 1.0, &colours))
-            })
+            .when(
+                composer_focused && tab_focused(&composer_focus, window, cx),
+                |d| d.child(focus_outline(AGENT_COMPOSER_RADIUS_PX, 1.0, &colours)),
+            )
             .child(track_bounds(&self.anchors, |a| &a.composer))
             .when(show_chips, |d| d.child(chips_row))
-            .child(div().id("agentComposer").child(composer_field))
+            .child(composer)
             .child(button_row);
 
         let full_access_prompt = self.full_access_prompt;
@@ -1242,17 +1169,8 @@ impl Render for AgentPanelView {
             .children(queued)
             .children(meter)
             .when(!ready || !self.threads_list_open, |d| d.child(composer_box))
-            .when(self.attach_menu_open, |d| {
-                d.child(self.render_attach_menu(window, cx))
-            })
-            .when(self.mode_menu_open, |d| {
-                d.child(self.render_mode_menu(window, cx))
-            })
             .when(self.model_picker_open, |d| {
                 d.child(self.render_model_picker(window, cx))
-            })
-            .when(self.thread_menu_open, |d| {
-                d.child(self.render_thread_menu(window, cx))
             })
             .when(self.renaming_thread.is_some(), |d| {
                 d.child(self.render_rename_prompt(window, cx))
@@ -1264,7 +1182,6 @@ impl Render for AgentPanelView {
                 d.child(self.render_full_access_prompt(dont_warn, window, cx))
             })
             .children(self.render_citation_hover(window, cx))
-            .children(self.render_answer_menu(window, cx))
             .into_any_element()
     }
 }
@@ -1275,19 +1192,15 @@ fn clear(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
 
 fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl IntoElement {
     let roles = active_theme(cx).roles;
-    let turn_on = primary_button(
-        "agentTurnOnAi",
-        tr_cx(cx, "agent-turn-on-ai-9c04d45d"),
-        true,
-        cx,
-    )
-    .on_click(|_, _window, cx| {
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings.update(cx, |settings, cx| {
-                let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
-            });
-        }
-    });
+    let turn_on = Button::new("agentTurnOnAi", tr_cx(cx, "agent-turn-on-ai-9c04d45d"))
+        .kind(ButtonKind::Highlighted)
+        .on_click(|_, _window, cx| {
+            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+                settings.update(cx, |settings, cx| {
+                    let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
+                });
+            }
+        });
     div()
         .id("agentPanelOff")
         .size_full()
@@ -1311,7 +1224,7 @@ fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(qt_icon("ai-assistant", 14.0, true, window, cx))
+                        .child(theme_icon("ai-assistant", 14.0, true, window, cx))
                         .child(
                             div()
                                 .flex_1()

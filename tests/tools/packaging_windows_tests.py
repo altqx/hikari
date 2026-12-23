@@ -121,7 +121,7 @@ class WindowsPackagingTests(unittest.TestCase):
                 (crt_dir / dll).write_bytes(b"MZ")
 
             vcpkg = root / "vcpkg"
-            for pkg in ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass"):
+            for pkg in STAGE_WIN.REQUIRED_VCPKG_LICENSES:
                 c = vcpkg / "share" / pkg / "copyright"
                 c.parent.mkdir(parents=True)
                 c.write_text(f"{pkg} license\n", encoding="utf-8")

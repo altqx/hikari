@@ -241,8 +241,12 @@ fn ai_requests_translation_runs_project_keys_too() {
     let (tx, rx) = std::sync::mpsc::channel();
     reqs.request_translation(
         json!({
-            "models": { "translator": { "providerId": "oa", "modelId": "gpt-5" } },
-            "lines": [{ "key": 1, "text": "hello" }],
+            "language": "French",
+            "models": {
+                "translator": { "providerId": "oa", "model": "gpt-5" },
+                "reviewer": { "providerId": "oa", "model": "gpt-5" },
+            },
+            "lines": [{ "key": 1, "text": "hello", "start": 0, "end": 1000 }],
         }),
         TranslateSink {
             progress: None,

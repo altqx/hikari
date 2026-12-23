@@ -168,7 +168,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:CARGO_NET_OFFLINE = 'true'
-          cargo build --profile dist --frozen --bin hikarisub
+          cargo build --profile dist --frozen -p hikari-app --features vcpkg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --profile dist --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -208,7 +208,7 @@ jobs:
             throw "unexpected --version output: $verOut"
           }
 
-          python tests/packaging/check-helpers.py --dir $p --helpers media,plugin,lua,confine
+          python tests/packaging/check-helpers.py --dir $p --helpers app,media,plugin,lua,confine
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           if (-not (Get-Command llvm-symbolizer -ErrorAction SilentlyContinue)) { $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH" }

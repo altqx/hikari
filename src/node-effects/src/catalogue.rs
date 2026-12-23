@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use hikari_seams::{NodePluginDescriptor, NodePluginProvider};
+use hikari_seams::{BlockedNodePlugin, NodePluginDescriptor, NodePluginPort, NodePluginProvider};
 use serde_json::{Map, Value, json};
 
 use crate::math_ops;
@@ -260,49 +260,75 @@ pub fn set_plugin_nodes(nodes: Vec<PluginNode>, unavailable: BTreeMap<String, St
     reg.unavailable = unavailable;
 }
 
-/// Synchronizes plugin nodes from an L0 [`NodePluginProvider`] seam into the node catalogue.
-pub fn sync_plugin_nodes_from_provider(provider: &dyn NodePluginProvider) {
-    let mut available = Vec::new();
-    let mut unavailable = BTreeMap::new();
-    for desc in provider.list_nodes() {
-        let Some(plugin_id) = plugin_of_node_type(&desc.id) else {
-            continue;
-        };
-        if !desc.trusted {
-            unavailable.insert(plugin_id, desc.category.clone());
-            continue;
-        }
-        available.push(plugin_node_from_descriptor(&plugin_id, &desc));
-    }
-    set_plugin_nodes(available, unavailable);
+/// Makes `provider`'s nodes the active plugin node catalogue. Returns the plugins whose nodes
+/// can't run.
+pub fn sync_plugin_nodes_from_provider(
+    provider: &dyn NodePluginProvider,
+) -> Vec<BlockedNodePlugin> {
+    let listing = provider.list_nodes();
+    let blocked = listing.blocked.iter();
+    set_plugin_nodes(
+        listing
+            .nodes
+            .into_iter()
+            .map(plugin_node_from_descriptor)
+            .collect(),
+        blocked
+            .map(|p| (p.plugin.clone(), p.plugin_name.clone()))
+            .collect(),
+    );
+    listing.blocked
 }
 
-fn plugin_node_from_descriptor(plugin_id: &str, desc: &NodePluginDescriptor) -> PluginNode {
-    let parse_ports = |specs: &[String]| -> Vec<PortSpec> {
-        specs
+fn plugin_node_from_descriptor(node: NodePluginDescriptor) -> PluginNode {
+    let port_type =
+        |port: &NodePluginPort| port_type_named(&port.port_type).unwrap_or(PortType::Number);
+    let ports = |ports: &[NodePluginPort]| {
+        ports
             .iter()
-            .filter_map(|raw| {
-                let (name, ty) = raw.split_once(':')?;
-                let port_type = port_type_named(ty)?;
-                Some(PortSpec::new(name, port_type))
-            })
+            .map(|port| PortSpec::new(port.name.clone(), port_type(port)))
             .collect()
     };
+    let fields = node
+        .inputs
+        .iter()
+        .filter_map(|port| {
+            let fallback = serde_json::from_str(port.fallback_json.as_deref()?).ok()?;
+            Some(field(
+                &port.name,
+                constant_field_kind(port_type(port)),
+                fallback,
+                "Its value while no wire reaches it.",
+            ))
+        })
+        .collect();
     PluginNode {
-        plugin: plugin_id.to_owned(),
-        plugin_name: desc.category.clone(),
-        title: desc.name.clone(),
-        code: desc.lua_source.clone(),
         spec: NodeSpec {
-            id: desc.id.clone(),
-            category: plugin_id.to_owned(),
-            summary: desc.summary.clone(),
-            inputs: parse_ports(&desc.inputs),
-            outputs: parse_ports(&desc.outputs),
-            fields: Vec::new(),
+            id: plugin_node_type(&node.plugin, &node.node),
+            category: node.plugin.clone(),
+            summary: node.summary,
+            inputs: ports(&node.inputs),
+            outputs: ports(&node.outputs),
+            fields,
             since: 1,
             dynamic_ports: false,
         },
+        plugin: node.plugin,
+        plugin_name: node.plugin_name,
+        title: node.title,
+        code: node.lua_source,
+    }
+}
+
+fn constant_field_kind(port_type: PortType) -> FieldKind {
+    match port_type {
+        PortType::Time => FieldKind::Time,
+        PortType::Alpha => FieldKind::Alpha,
+        PortType::Text | PortType::Tags => FieldKind::Text,
+        PortType::Colour => FieldKind::Colour,
+        PortType::Point => FieldKind::Point,
+        PortType::Bool => FieldKind::Bool,
+        _ => FieldKind::Number,
     }
 }
 
@@ -2490,4 +2516,48 @@ fn make_catalogue() -> Vec<NodeSpec> {
             true,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plugins_node_keeps_its_port_types_and_constants() {
+        let port = |name: &str, port_type: &str, fallback: Option<&str>| NodePluginPort {
+            name: name.to_owned(),
+            port_type: port_type.to_owned(),
+            fallback_json: fallback.map(str::to_owned),
+        };
+        let node = plugin_node_from_descriptor(NodePluginDescriptor {
+            plugin: "com.example.glow".to_owned(),
+            node: "glow".to_owned(),
+            inputs: vec![
+                port("units", "Units", None),
+                port("tint", "Colour", Some("\"#FF0000\"")),
+            ],
+            outputs: vec![port("out", "Tags", None)],
+            ..NodePluginDescriptor::default()
+        });
+
+        assert_eq!(
+            plugin_of_node_type(&node.spec.id).as_deref(),
+            Some("com.example.glow")
+        );
+        assert_eq!(
+            node.spec.inputs,
+            [
+                PortSpec::new("units", PortType::Units),
+                PortSpec::new("tint", PortType::Colour)
+            ]
+        );
+        assert_eq!(node.spec.outputs, [PortSpec::new("out", PortType::Tags)]);
+        let [tint] = &node.spec.fields[..] else {
+            panic!("only the input with a default has a constant");
+        };
+        assert_eq!(
+            (tint.name.as_str(), tint.kind, &tint.fallback),
+            ("tint", FieldKind::Colour, &json!("#FF0000"))
+        );
+    }
 }
