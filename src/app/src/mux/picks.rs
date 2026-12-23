@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Entity, WeakEntity};
@@ -13,7 +13,7 @@ use hikari_shell::{DocumentSessionEntity, OpenProject, WorkspaceHandle};
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::{NotChanged, ProjectFile};
 
-use super::{Script, Video};
+use super::{OtherFiles, Script, Video};
 
 pub(super) enum KeptIn {
     Hss(WeakEntity<DocumentSessionEntity>),
@@ -41,10 +41,11 @@ pub(super) struct FilePicks {
     /// What the series files that a `.hss` includes choose.
     pub series: MuxPicks,
     pub series_unread: Option<IncludeError>,
+    pub imported: MuxPicks,
     /// Set when the file isn't in a trusted project.
     pub confined_to: Option<PathBuf>,
     file: PathBuf,
-    folder: PathBuf,
+    pub folder: PathBuf,
 }
 
 /// What a mux starts with, and what the file and its preset gave the window.
@@ -56,6 +57,7 @@ pub(super) struct Choices<'a> {
     pub video: &'a Video,
     pub is_new_video: bool,
     pub script: &'a Script,
+    pub fonts: &'a [(String, Option<bool>)],
 }
 
 pub(super) enum NotRemembered {
@@ -146,10 +148,22 @@ impl FilePicks {
             own,
             series,
             series_unread: None,
+            imported: MuxPicks::default(),
             confined_to,
             file: file.to_path_buf(),
             folder,
         }
+    }
+
+    pub(super) fn none_in(folder: &Path) -> Self {
+        let nothing = MuxPicks::default();
+        Self::new(
+            &folder.join("untitled"),
+            None,
+            None,
+            nothing.clone(),
+            nothing,
+        )
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -172,21 +186,56 @@ impl FilePicks {
     }
 
     /// The files besides the video that the choices name, except the ones they may not use.
-    pub(super) fn other_files(&self) -> Vec<PathBuf> {
-        let named: BTreeSet<&str> = [&self.own, &self.series]
-            .into_iter()
-            .flat_map(MuxPicks::files)
-            .collect();
-        let folder = self.confined_to.as_deref();
-        let files = named.into_iter().map(|file| named_file(&self.folder, file));
-        files
-            .filter(|file| folder.is_none_or(|folder| stays_inside(file, folder)))
-            .filter(|file| file.is_file())
+    pub(super) fn other_files(&self) -> OtherFiles {
+        let confined_to = self.confined_to.as_deref();
+        let all = [
+            (&self.own, confined_to),
+            (&self.series, confined_to),
+            (&self.imported, None),
+        ];
+        let here = |names: fn(&MuxPicks) -> BTreeSet<&str>| {
+            let files = all.into_iter().flat_map(|(picks, folder)| {
+                let files = names(picks).into_iter();
+                let files = files.map(|file| named_file(&self.folder, file));
+                files.filter(move |file| folder.is_none_or(|folder| stays_inside(file, folder)))
+            });
+            let files: BTreeSet<PathBuf> = files.filter(|file| file.is_file()).collect();
+            files.into_iter().collect()
+        };
+        OtherFiles {
+            tracks: here(MuxPicks::files),
+            attached: here(|picks| {
+                let attached = picks.attachment.iter();
+                attached.filter_map(|picks| picks.file.as_deref()).collect()
+            }),
+        }
+    }
+
+    pub(super) fn chosen_attachments(&self) -> BTreeMap<String, bool> {
+        let all = [&self.series, &self.own, &self.imported].into_iter();
+        all.flat_map(|picks| &picks.attachment)
+            .filter(|picks| picks.file.is_none())
+            .map(|picks| (picks.name.clone(), !picks.drop))
             .collect()
     }
 
     pub(super) fn sets_more_than_shown(&self) -> bool {
-        self.own.sets_more_than_the_basics() || self.series.sets_more_than_the_basics()
+        let all = [&self.own, &self.series, &self.imported].into_iter();
+        all.into_iter().any(MuxPicks::sets_more_than_the_basics)
+    }
+
+    pub(super) fn imported_options(&self) -> Vec<String> {
+        let of_tracks = self.imported.track.iter().map(|track| &track.options);
+        let all = of_tracks.chain([&self.imported.options]);
+        all.flatten().cloned().collect()
+    }
+
+    pub(super) fn imported_from_elsewhere(&self) -> Vec<PathBuf> {
+        let files = self.imported.read_files().into_iter();
+        files
+            .map(|file| named_file(&self.folder, file))
+            .filter(|file| !stays_inside(file, &self.folder))
+            .collect()
     }
 
     pub(super) fn place<'a>(&'a self, video: &'a Video, script: &'a Script) -> PicksPlace<'a> {
@@ -196,6 +245,7 @@ impl FilePicks {
             folder: &self.folder,
             tokens: &video.tokens,
             added: &video.added,
+            attached: &video.attached,
             confined_to: self.confined_to.as_deref(),
         }
     }
@@ -211,12 +261,10 @@ impl FilePicks {
             without: choices.without_own,
             with: choices.as_kept,
             own: &self.own,
+            fonts: choices.fonts,
         };
         let place = self.place(choices.video, choices.script);
-        let from_folder = |file: &Path| {
-            let name = relative_file_path(&self.folder, file)?;
-            Some(name).filter(|name| !name.contains('\\'))
-        };
+        let from_folder = |file: &Path| name_from(&self.folder, file);
         let now = changed_picks(choices.plan, before, place, from_folder);
         let mut now = now.map_err(NotRemembered::Choices)?;
         if choices.is_new_video {
@@ -265,6 +313,11 @@ impl FilePicks {
     }
 }
 
+pub(super) fn name_from(folder: &Path, file: &Path) -> Option<String> {
+    let name = relative_file_path(folder, file)?;
+    Some(name).filter(|name| !name.contains('\\'))
+}
+
 /// The key that the Project has for `file` already, however it spells the path.
 fn name_in_project(root: &Path, file: String) -> String {
     let plain = |name: &str| {
@@ -294,7 +347,12 @@ fn table_of(root: &Path, file: &str) -> toml::Table {
 
 fn series_picks(hss: &HssDocument, file: &Path) -> Result<MuxPicks, IncludeError> {
     let mut without_own = hss.clone();
-    let is_own = |block: &HssBlock| matches!(block, HssBlock::Mux(_) | HssBlock::MuxTrack(_));
+    let is_own = |block: &HssBlock| {
+        matches!(
+            block,
+            HssBlock::Mux(_) | HssBlock::MuxTrack(_) | HssBlock::MuxAttachment(_)
+        )
+    };
     without_own.blocks.retain(|block| !is_own(block));
     let includes = FsIncludeResolver::new(file, nearest_project_root(file).as_deref());
     let name = file.file_name().unwrap_or_default().to_string_lossy();

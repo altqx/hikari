@@ -1,6 +1,8 @@
 use crate::diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity};
 use crate::id::HssId;
-use crate::model::{HssBlock, HssDocument, MuxBlock, MuxTrackBlock, StyleBlock};
+use crate::model::{
+    HssBlock, HssDocument, MuxAttachmentBlock, MuxBlock, MuxTrackBlock, StyleBlock,
+};
 use crate::parser::{ParseLimits, parse_hss_with_limits};
 use hikari_subtitle::DocumentTime;
 use std::collections::HashMap;
@@ -107,6 +109,7 @@ pub struct ResolvedDocument {
     pub blocks: Vec<HssBlock>,
     pub mux: Option<MuxBlock>,
     pub mux_tracks: Vec<MuxTrackBlock>,
+    pub mux_attachments: Vec<MuxAttachmentBlock>,
     pub diagnostics: Vec<HssDiagnostic>,
     /// The file each id-bearing block came from, as a path relative to the root file's folder.
     pub files_by_id: HashMap<HssId, String>,
@@ -130,6 +133,7 @@ pub fn resolve_includes(
         blocks: Vec::new(),
         mux: None,
         mux_tracks: Vec::new(),
+        mux_attachments: Vec::new(),
         mux_track_positions: HashMap::new(),
         diagnostics: Vec::new(),
     };
@@ -151,6 +155,7 @@ pub fn resolve_includes(
         blocks: state.blocks,
         mux: state.mux,
         mux_tracks: state.mux_tracks,
+        mux_attachments: state.mux_attachments,
         diagnostics: state.diagnostics,
         files_by_id: state.seen_ids,
     })
@@ -167,6 +172,7 @@ struct ResolverState {
     blocks: Vec<HssBlock>,
     mux: Option<MuxBlock>,
     mux_tracks: Vec<MuxTrackBlock>,
+    mux_attachments: Vec<MuxAttachmentBlock>,
     mux_track_positions: HashMap<String, usize>,
     diagnostics: Vec<HssDiagnostic>,
 }
@@ -313,6 +319,19 @@ impl ResolverState {
                         let pos = self.mux_tracks.len();
                         self.mux_track_positions.insert(t.key.clone(), pos);
                         self.mux_tracks.push(t);
+                    }
+                }
+                HssBlock::MuxAttachment(attachment) => {
+                    let mut attachment = attachment.clone();
+                    if let Some(file) = attachment.file.as_mut().filter(|_| is_included)
+                        && !is_absolute_path(&file.path)
+                    {
+                        file.path = resolve_relative(file_path, &file.path);
+                    }
+                    let mut before = self.mux_attachments.iter_mut();
+                    match before.find(|before| before.name == attachment.name) {
+                        Some(before) => *before = attachment,
+                        None => self.mux_attachments.push(attachment),
                     }
                 }
                 HssBlock::Line(l) => {

@@ -85,6 +85,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("GLOBAL_HISTORY", "history"),
     ("GLOBAL_IMPORT_LEGACY_SETTINGS", "import"),
     ("GLOBAL_IMPORT_LYRICS", "import-lyrics"),
+    ("GLOBAL_IMPORT_MTXCFG", "import"),
     ("GLOBAL_IMPORT_TEXT", "import"),
     ("GLOBAL_INSERT_HARD_SPACE", "hard-space"),
     ("GLOBAL_INTERPOLATE_LINES", "interpolate-lines"),

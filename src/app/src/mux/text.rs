@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, SharedString};
 use hikari_fonts::FontError;
 use hikari_hss::IncludeError;
+use hikari_matroska::mux::mtxcfg::NotImported;
 use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::MuxRunOutcome;
@@ -174,6 +175,21 @@ pub(super) fn not_added(why: &NotAdded, name: &str, cx: &App) -> SharedString {
     }
 }
 
+pub(super) fn not_imported(what: &NotImported, cx: &App) -> SharedString {
+    let id = match what {
+        NotImported::AppendedFiles => "matroska-mux-not-imported-appended",
+        NotImported::AudioEmphasis => "matroska-mux-not-imported-emphasis",
+        NotImported::ChapterFile => "matroska-mux-not-imported-chapter-file",
+        NotImported::ChapterGeneration => "matroska-mux-not-imported-generation",
+        NotImported::Playlist => "matroska-mux-not-imported-playlist",
+        NotImported::File(file) => {
+            let args = [("file", file.display().to_string())];
+            return tr_args(cx, "matroska-mux-not-imported-file", &args);
+        }
+    };
+    tr(cx, id)
+}
+
 pub(super) fn track_type(kind: TrackType) -> &'static str {
     match kind {
         TrackType::Video => "matroska-mux-type-video",
@@ -242,6 +258,10 @@ pub(super) fn left_out(preset: LeftOut, picks: &PicksLeftOut, cx: &App) -> Vec<S
     if !picks.fields.is_empty() {
         let args = [("fields", picks.fields.join(", "))];
         notes.push(tr_args(cx, "matroska-mux-picks-unknown-fields", &args));
+    }
+    if !picks.attachments.is_empty() {
+        let args = [("names", picks.attachments.join(", "))];
+        notes.push(tr_args(cx, "matroska-mux-picks-attachments-gone", &args));
     }
     if !picks.name_parts.is_empty() {
         let args = [("parts", picks.name_parts.join(", "))];

@@ -1,13 +1,11 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::mux::error::refuse_redirected_messages;
 use crate::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
-    MkvToolNixVersion, MuxAttachmentPlan, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens,
+    MkvToolNixVersion, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens,
     STOP_AFTER_VIDEO_MIN_VERSION, SourceAttachmentPlan, SourceTrack, TrackFlags, TrackType,
     expand_title, is_same_file,
 };
@@ -225,8 +223,8 @@ pub const TRACK_PROPERTIES: [&str; 29] = [
     REDUCE_TO_CORE,
     REMOVE_DIALOG_NORMALIZATION_GAIN,
 ];
-const REDUCE_TO_CORE: &str = "reduce-to-core";
-const REMOVE_DIALOG_NORMALIZATION_GAIN: &str = "remove-dialog-normalization-gain";
+pub(super) const REDUCE_TO_CORE: &str = "reduce-to-core";
+pub(super) const REMOVE_DIALOG_NORMALIZATION_GAIN: &str = "remove-dialog-normalization-gain";
 
 /// Writes the plan as options for this version of mkvmerge.
 ///
@@ -461,385 +459,20 @@ impl Options {
     }
 }
 
-/// Formats `mkvmerge` arguments into a single platform-quoted shell command line.
+/// The arguments as one command line: for PowerShell on Windows, and for a POSIX shell elsewhere.
 pub fn format_command_line(mkvmerge_program: &str, options: &[String]) -> String {
-    let mut parts = Vec::with_capacity(options.len() + 1);
-    parts.push(quote_arg(mkvmerge_program));
-    for opt in options {
-        parts.push(quote_arg(opt));
-    }
-    parts.join(" ")
-}
-
-/// Exported recipe artifacts (`<name>.mux.hss`, `<name>.options.json`, `<name>.command.txt`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExportedRecipeBundle {
-    pub mux_hss: String,
-    pub options_json: String,
-    pub command_txt: String,
-}
-
-/// Generates the three side-by-side Export Recipe files (Q929/Q946).
-pub fn export_recipe_bundle(
-    plan: &MuxPlan,
-    mkvmerge_program: &str,
-    version: MkvToolNixVersion,
-) -> Result<ExportedRecipeBundle, MuxError> {
-    let options = build_mkvmerge_options(plan, version)?;
-    let options_json = serde_json::to_string_pretty(&options).map_err(bad_recipe)?;
-    let command_txt = format_command_line(mkvmerge_program, &options);
-
-    let mut mux_hss = String::from("[mux]\n");
-    mux_hss.push_str(&format!("output: {}\n", path_str(&plan.output_path)));
-    if let Some(title) = &plan.title {
-        mux_hss.push_str(&format!("title: {title}\n"));
-    }
-    let ch = match plan.chapters_choice {
-        ChapterSourceChoice::Hss => "hss",
-        ChapterSourceChoice::Video => "video",
-        ChapterSourceChoice::None => "none",
-    };
-    mux_hss.push_str(&format!("chapters: {ch}\n"));
-    for (idx, t) in plan.tracks.iter().enumerate() {
-        mux_hss.push_str(&format!("\n[mux-track track-{idx}]\n"));
-        mux_hss.push_str(&format!("source: {}\n", path_str(&t.source_file)));
-        mux_hss.push_str(&format!("id: {}\n", t.source_track_id));
-        mux_hss.push_str(&format!("keep: {}\n", t.keep));
-        if let Some(lang) = &t.language {
-            mux_hss.push_str(&format!("language: {lang}\n"));
-        }
-        if let Some(name) = &t.name {
-            mux_hss.push_str(&format!("name: {name}\n"));
-        }
-    }
-    Ok(ExportedRecipeBundle {
-        mux_hss,
-        options_json,
-        command_txt,
-    })
-}
-
-/// Result of importing a MKVToolNix GUI `.mtxcfg` file (JSON or INI, versions 1–3).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportedMtxcfg {
-    pub version: u32,
-    pub plan: MuxPlan,
-    pub not_imported: Vec<NotImported>,
-}
-
-/// A setting of the `.mtxcfg` file that has no field of its own in a recipe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotImported {
-    Playlist,
-    /// Kept as `--generate-chapters`.
-    ChapterGeneration,
-    /// Kept as `--cue-chapter-name-format`.
-    ChapterCueNames,
-}
-
-fn bad_mtxcfg(reason: impl std::fmt::Display) -> MuxError {
-    MuxError::BadMtxcfg {
-        reason: reason.to_string(),
-    }
-}
-
-/// Imports a MKVToolNix GUI `.mtxcfg` file (JSON or legacy INI, versions 1–3).
-pub fn import_mtxcfg(bytes: &[u8]) -> Result<ImportedMtxcfg, MuxError> {
-    let text = std::str::from_utf8(bytes).map_err(bad_mtxcfg)?;
-    let trimmed = text.trim_start_matches('\u{FEFF}').trim_start();
-    if trimmed.starts_with('{') {
-        import_mtxcfg_json(trimmed)
-    } else if trimmed.starts_with('[') {
-        import_mtxcfg_ini(trimmed)
+    let quote = if cfg!(windows) {
+        quote_for_powershell
     } else {
-        Err(bad_mtxcfg("neither JSON nor INI"))
-    }
-}
-
-fn import_mtxcfg_json(text: &str) -> Result<ImportedMtxcfg, MuxError> {
-    let v: Value = serde_json::from_str(text).map_err(bad_mtxcfg)?;
-    let version = v.get("version").and_then(Value::as_u64).unwrap_or(1) as u32;
-    if version > 3 {
-        return Err(MuxError::UnsupportedMtxcfgVersion { version });
-    }
-
-    let mut plan = MuxPlan::default();
-    let mut not_imported = Vec::new();
-
-    if let Some(global) = v.get("global") {
-        plan.title = non_empty_str(global.get("title"));
-        if let Some(dest) = non_empty_str(global.get("destination")) {
-            plan.output_path = PathBuf::from(dest);
-        }
-        if let Some(tags) = non_empty_str(global.get("globalTags")) {
-            plan.global_tags_file = Some(PathBuf::from(tags));
-        }
-        if let Some(ch) = non_empty_str(global.get("chapters")) {
-            plan.chapters_choice = ChapterSourceChoice::Hss;
-            plan.chapters_file = Some(PathBuf::from(ch));
-        }
-        plan.webm_mode = global
-            .get("webmMode")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        plan.stop_after_video_ends = global
-            .get("stopAfterVideoEnds")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if let Some(extra) = non_empty_str(global.get("additionalOptions")) {
-            plan.additional_options.extend(split_shell_options(&extra));
-        }
-        if let Some(gen_mode) = non_empty_str(global.get("chapterGenerationMode"))
-            && gen_mode != "none"
-        {
-            let interval = non_empty_str(global.get("chapterGenerationInterval"))
-                .unwrap_or_else(|| "5m".to_owned());
-            plan.additional_options
-                .push("--generate-chapters".to_owned());
-            plan.additional_options
-                .push(format!("{gen_mode}:{interval}"));
-            if let Some(tmpl) = non_empty_str(global.get("chapterGenerationNameTemplate")) {
-                plan.additional_options
-                    .push("--generate-chapters-name-template".to_owned());
-                plan.additional_options.push(tmpl);
-            }
-            not_imported.push(NotImported::ChapterGeneration);
-        }
-        if let Some(fmt) = non_empty_str(global.get("chapterCueNameFormat")) {
-            plan.additional_options
-                .push("--cue-chapter-name-format".to_owned());
-            plan.additional_options.push(fmt);
-            not_imported.push(NotImported::ChapterCueNames);
-        }
-    }
-
-    if let Some(input) = v.get("input") {
-        for (file_idx, file) in input
-            .get("files")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            if file.get("isPlaylist").and_then(Value::as_bool) == Some(true) {
-                not_imported.push(NotImported::Playlist);
-                continue;
-            }
-            let file_name = non_empty_str(file.get("fileName")).unwrap_or_default();
-            let file_path = PathBuf::from(&file_name);
-            for t in file
-                .get("tracks")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let track_type = match t.get("type").and_then(Value::as_str).unwrap_or("") {
-                    "video" => TrackType::Video,
-                    "audio" => TrackType::Audio,
-                    "subtitles" => TrackType::Subtitles,
-                    "buttons" => TrackType::Buttons,
-                    _ => continue,
-                };
-                let flag_if_set = |flag_key: &str, set_key: &str| {
-                    if t.get(set_key).and_then(Value::as_bool) == Some(true) {
-                        t.get(flag_key).and_then(Value::as_bool)
-                    } else {
-                        None
-                    }
-                };
-                let flags = TrackFlags {
-                    default: flag_if_set("defaultTrackFlag", "defaultTrackFlagWasSet"),
-                    enabled: flag_if_set("trackEnabledFlag", "trackEnabledFlagWasSet"),
-                    forced: flag_if_set("forcedTrackFlag", "forcedTrackFlagWasSet"),
-                    hearing_impaired: flag_if_set(
-                        "hearingImpairedFlag",
-                        "hearingImpairedFlagWasSet",
-                    ),
-                    visual_impaired: flag_if_set("visualImpairedFlag", "visualImpairedFlagWasSet"),
-                    text_descriptions: flag_if_set(
-                        "textDescriptionsFlag",
-                        "textDescriptionsFlagWasSet",
-                    ),
-                    original: flag_if_set("originalFlag", "originalFlagWasSet"),
-                    commentary: flag_if_set("commentaryFlag", "commentaryFlagWasSet"),
-                };
-                plan.tracks.push(MuxTrackPlan {
-                    keep: t.get("muxThis").and_then(Value::as_bool).unwrap_or(true),
-                    from_source: file_idx == 0,
-                    name: non_empty_str(t.get("name")),
-                    language: non_empty_str(t.get("language")),
-                    flags,
-                    delay_ms: non_empty_str(t.get("delay")).and_then(|s| s.parse().ok()),
-                    stretch_by: non_empty_str(t.get("stretchBy")),
-                    default_duration: non_empty_str(t.get("defaultDuration")),
-                    timestamps_file: non_empty_str(t.get("timestamps")).map(PathBuf::from),
-                    charset: non_empty_str(t.get("characterSet")),
-                    cues: non_empty_str(t.get("cues")),
-                    compression: non_empty_str(t.get("compression")),
-                    tags_file: non_empty_str(t.get("tags")).map(PathBuf::from),
-                    additional_options: non_empty_str(t.get("additionalOptions"))
-                        .map(|s| split_shell_options(&s))
-                        .unwrap_or_default(),
-                    ..MuxTrackPlan::new(
-                        file_path.clone(),
-                        t.get("id").and_then(Value::as_u64).unwrap_or(0),
-                        track_type,
-                        non_empty_str(t.get("codec")).unwrap_or_default(),
-                    )
-                });
-            }
-        }
-
-        for att in input
-            .get("attachments")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let path = PathBuf::from(non_empty_str(att.get("fileName")).unwrap_or_default());
-            let name = non_empty_str(att.get("name")).unwrap_or_else(|| {
-                path.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            });
-            let mime = non_empty_str(att.get("MIMEType"))
-                .unwrap_or_else(|| "application/octet-stream".to_owned());
-            plan.attachments.push(MuxAttachmentPlan {
-                path,
-                name,
-                mime_type: mime.clone(),
-                description: non_empty_str(att.get("description")),
-                keep: true,
-                is_font: mime.starts_with("font/")
-                    || mime.contains("truetype")
-                    || mime.contains("opentype"),
-            });
-        }
-    }
-
-    Ok(ImportedMtxcfg {
-        version,
-        plan,
-        not_imported,
-    })
-}
-
-fn import_mtxcfg_ini(text: &str) -> Result<ImportedMtxcfg, MuxError> {
-    let mut section = String::new();
-    let mut kv: BTreeMap<(String, String), String> = BTreeMap::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
-            continue;
-        }
-        if let Some(sec) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            section = sec.trim().to_owned();
-            continue;
-        }
-        if let Some((k, v)) = trimmed.split_once('=') {
-            kv.insert(
-                (section.clone(), k.trim().to_owned()),
-                v.trim().trim_matches('"').to_owned(),
-            );
-        }
-    }
-
-    let version: u32 = kv
-        .get(&("General".to_owned(), "version".to_owned()))
-        .or_else(|| kv.get(&(String::new(), "version".to_owned())))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(1);
-    if version > 3 {
-        return Err(MuxError::UnsupportedMtxcfgVersion { version });
-    }
-
-    let mut plan = MuxPlan {
-        title: kv
-            .get(&("global".to_owned(), "title".to_owned()))
-            .filter(|s| !s.is_empty())
-            .cloned(),
-        output_path: kv
-            .get(&("global".to_owned(), "destination".to_owned()))
-            .map(PathBuf::from)
-            .unwrap_or_default(),
-        webm_mode: kv
-            .get(&("global".to_owned(), "webmMode".to_owned()))
-            .is_some_and(|s| s == "true"),
-        ..MuxPlan::default()
+        quote_for_posix
     };
-    if let Some(extra) = kv
-        .get(&("global".to_owned(), "additionalOptions".to_owned()))
-        .filter(|s| !s.is_empty())
-    {
-        plan.additional_options.extend(split_shell_options(extra));
-    }
-    if let Some(ch) = kv
-        .get(&("global".to_owned(), "chapters".to_owned()))
-        .filter(|s| !s.is_empty())
-    {
-        plan.chapters_choice = ChapterSourceChoice::Hss;
-        plan.chapters_file = Some(PathBuf::from(ch));
-    }
-
-    let file_count: usize = kv
-        .get(&("input".to_owned(), "files\\numberOfEntries".to_owned()))
-        .or_else(|| kv.get(&("input/files".to_owned(), "numberOfEntries".to_owned())))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    for idx in 0..file_count {
-        let sec_prefix = format!("input/files/{idx}");
-        let file_name = kv
-            .get(&(sec_prefix.clone(), "fileName".to_owned()))
-            .cloned()
-            .unwrap_or_default();
-        if file_name.is_empty() {
-            continue;
-        }
-        let track_count: usize = kv
-            .get(&(format!("{sec_prefix}/tracks"), "numberOfEntries".to_owned()))
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-        for tidx in 0..track_count {
-            let tsec = format!("{sec_prefix}/tracks/{tidx}");
-            let tt = match kv
-                .get(&(tsec.clone(), "type".to_owned()))
-                .map(String::as_str)
-                .unwrap_or("")
-            {
-                "video" => TrackType::Video,
-                "audio" => TrackType::Audio,
-                "subtitles" => TrackType::Subtitles,
-                "buttons" => TrackType::Buttons,
-                _ => continue,
-            };
-            let value = |key: &str| kv.get(&(tsec.clone(), key.to_owned()));
-            let text = |key: &str| value(key).filter(|s| !s.is_empty()).cloned();
-            plan.tracks.push(MuxTrackPlan {
-                keep: value("muxThis").is_none_or(|s| s != "false"),
-                from_source: idx == 0,
-                name: text("name"),
-                language: text("language"),
-                ..MuxTrackPlan::new(
-                    file_name.clone(),
-                    value("id").and_then(|s| s.parse().ok()).unwrap_or(0),
-                    tt,
-                    value("codec").cloned().unwrap_or_default(),
-                )
-            });
-        }
-    }
-
-    Ok(ImportedMtxcfg {
-        version,
-        plan,
-        not_imported: Vec::new(),
-    })
-}
-
-fn non_empty_str(v: Option<&Value>) -> Option<String> {
-    v.and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    let program = quote(mkvmerge_program);
+    let program = cfg!(windows)
+        .then(|| "&".to_owned())
+        .into_iter()
+        .chain([program]);
+    let parts = program.chain(options.iter().map(|option| quote(option)));
+    parts.collect::<Vec<_>>().join(" ")
 }
 
 fn is_hss_path(p: &Path) -> bool {
@@ -885,17 +518,60 @@ pub(super) fn join_shell_options(options: &[String]) -> String {
     quoted.collect::<Vec<_>>().join(" ")
 }
 
-fn quote_arg(s: &str) -> String {
-    if !s.is_empty()
-        && s.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '=' | ',')
-        })
-    {
-        return s.to_owned();
+fn is_plain_option(argument: &str) -> bool {
+    argument.strip_prefix("--").is_some_and(|name| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+fn quote_for_posix(argument: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=,".contains(c);
+    if !argument.is_empty() && argument.chars().all(is_plain) {
+        return argument.to_owned();
     }
-    if cfg!(windows) {
-        format!("\"{}\"", s.replace('"', "\\\""))
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
+    format!("'{}'", argument.replace('\'', "'\\''"))
+}
+
+/// PowerShell ends a quoted text at typographic quotes too, and Windows PowerShell leaves the
+/// quotes in it to the program that reads its command line.
+fn quote_for_powershell(argument: &str) -> String {
+    if is_plain_option(argument) {
+        return argument.to_owned();
+    }
+    let mut quoted = String::from("'");
+    let mut backslashes = 0;
+    for c in argument.chars() {
+        if c == '"' {
+            quoted.extend(std::iter::repeat_n('\\', backslashes + 1));
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+        quoted.push(c);
+        if matches!(c, '\'' | '\u{2018}'..='\u{201B}') {
+            quoted.push(c);
+        }
+    }
+    if argument.contains(char::is_whitespace) {
+        quoted.extend(std::iter::repeat_n('\\', backslashes));
+    }
+    quoted.push('\'');
+    quoted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_track_name_stays_text_in_powershell() {
+        for (name, quoted) in [
+            ("0:$(calc) & x", "'0:$(calc) & x'"),
+            ("0:it’s 'this'; calc", "'0:it’’s ''this''; calc'"),
+            (r#"0:a\" --attach-file b"#, r#"'0:a\\\" --attach-file b'"#),
+            (r"C:\my show\", r"'C:\my show\\'"),
+            ("--no-audio", "--no-audio"),
+            ("--x;calc", "'--x;calc'"),
+        ] {
+            assert_eq!(quote_for_powershell(name), quoted);
+        }
     }
 }
