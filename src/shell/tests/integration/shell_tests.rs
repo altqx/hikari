@@ -8,16 +8,17 @@ use hikari_settings::{AutomationHotkey, HotkeyOverride, WindowId};
 use hikari_shell::{
     CaptureRefusal, CrashFrame, CrashRecord, CrashScrubber, DialogControl, DialogMemoryStore,
     DialogRequest, DialogResult, DialogValue, FileDialogRole, FileFilter, ForwardedLaunchQueue,
-    ForwardedRequest, HotkeyCapture, HotkeyWindow, I18nEntity, Keymap, LastDirMemory, ToastHost,
-    ToastHostEvent, ToastLevel, WindowRequest, accel_of_portable, accepted_dialog_value,
-    alias_of_legacy_name, audio_default_hotkeys, cancel_answer, capture_hotkey, clamp_popup_origin,
-    default_menu_bar, diagnose_freeze, display_shortcut, ensure_default_extension,
-    filter_matching_paths, format_accel, format_crash_record, format_plugins_busy,
-    format_selection_status, hotkey_actions, hotkey_id_of, hotkey_name, hotkey_symbol,
-    hotkey_window_of, is_ai_command, is_app_link, is_question, is_retired_hotkey, launch_files,
-    legacy_name_of, lyrics_filters, main_default_hotkeys, parse_accel, parse_app_link,
-    parse_crash_record, parse_file_url, parse_legacy_script_hotkeys, parse_mnemonic, portable_keys,
-    same_dialog, shown_keys, subtitles_filters, text_field_owns_key, text_filters,
+    ForwardedRequest, HotkeyCapture, HotkeyWindow, I18nEntity, Keymap, LastDirMemory, ToastHandle,
+    ToastHost, ToastHostEvent, ToastLevel, WindowRequest, WorkspaceEntity, WorkspaceHandle,
+    accel_of_portable, accepted_dialog_value, alias_of_legacy_name, audio_default_hotkeys,
+    cancel_answer, capture_hotkey, clamp_popup_origin, default_menu_bar, diagnose_freeze,
+    display_shortcut, ensure_default_extension, filter_matching_paths, format_accel,
+    format_crash_record, format_plugins_busy, format_selection_status, hotkey_actions,
+    hotkey_id_of, hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_app_link,
+    is_question, is_retired_hotkey, launch_files, legacy_name_of, lyrics_filters,
+    main_default_hotkeys, parse_accel, parse_app_link, parse_crash_record, parse_file_url,
+    parse_legacy_script_hotkeys, parse_mnemonic, portable_keys, register_shell_window, same_dialog,
+    shown_keys, subtitles_filters, text_field_owns_key, text_filters,
 };
 
 #[test]
@@ -596,9 +597,62 @@ fn toast_host_keeps_three_evicting_info_first_then_folding(cx: &mut gpui::TestAp
         assert_eq!(h.len(), 3);
         assert!(h.toast(ids[1]).is_none(), "the info toast goes first");
         assert!(h.toast(ids[0]).is_none(), "then the oldest warning, folded");
-        assert_eq!(h.folded(), 1);
+        assert_eq!(h.folded_in(WindowId(0)), 1);
         assert!(h.toast(ids[4]).is_some());
     });
+}
+
+#[gpui::test]
+fn each_window_keeps_its_own_notices_and_a_closed_one_leaves_only_running_work(
+    cx: &mut gpui::TestAppContext,
+) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let i18n = cx.new(|_| I18nEntity::bundled());
+    let host = cx.new(|_| ToastHost::new(i18n));
+    cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        cx.set_global(ToastHandle(host.clone()));
+    });
+    let [first, second] = [WindowId(0), WindowId(1)];
+    let [_, second_window] = [first, second].map(|expected| {
+        let window = cx.add_window(|_, _| gpui::Empty);
+        let shell = window.update(cx, |_, window, cx| register_shell_window(window, cx));
+        assert_eq!(shell.expect("open"), expected);
+        window
+    });
+    let shown = |window, cx: &mut gpui::TestAppContext| {
+        host.read_with(cx, |h, _| {
+            let texts = h.toasts_in(window).map(|t| t.message.to_string());
+            (texts.collect::<Vec<_>>(), h.folded_in(window))
+        })
+    };
+
+    workspace.update(cx, |w, cx| w.activate_window(second, cx));
+    host.update(cx, |h, cx| {
+        h.push_logged(ToastLevel::Error, "of first", "", None, Some(first), cx);
+        h.push_progress(ToastLevel::Info, "loading", None, None, None, cx);
+        for name in ["a", "b", "c"] {
+            h.push(ToastLevel::Error, name, None, cx);
+        }
+    });
+    assert_eq!(shown(first, cx), (vec!["of first".into()], 0));
+    assert_eq!(shown(second, cx).1, 1);
+
+    host.update(cx, |h, cx| {
+        h.push_progress(ToastLevel::Info, "exporting", None, None, None, cx);
+    });
+    second_window
+        .update(cx, |_, window, _| window.remove_window())
+        .expect("open");
+    cx.run_until_parked();
+    assert_eq!(shown(second, cx), (Vec::new(), 0));
+    let left = (vec!["of first".into(), "exporting".into()], 0);
+    assert_eq!(shown(first, cx), left);
+
+    host.update(cx, |h, cx| {
+        h.push_logged(ToastLevel::Error, "late", "", None, Some(second), cx);
+    });
+    assert_eq!(shown(first, cx).0.len(), 3, "a closed window's notice too");
 }
 
 struct Notices(Entity<ToastHost>);
@@ -611,22 +665,23 @@ impl Render for Notices {
 
 #[gpui::test]
 fn a_notice_posted_before_the_first_draw_fades_only_after_it(cx: &mut gpui::TestAppContext) {
+    let fade = std::time::Duration::from_secs(5);
     let i18n = cx.new(|_| I18nEntity::bundled());
     let host = cx.new(|_| ToastHost::new(i18n));
-    let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    host.update(cx, |h, cx| {
-        h.push(ToastLevel::Info, "notice", None, cx);
+    let (id, later) = host.update(cx, |h, cx| {
+        let id = h.push(ToastLevel::Info, "notice", None, cx);
+        let later = std::time::Instant::now() + 2 * fade;
         assert_eq!(h.prune_expired(later, cx), 0);
+        (id, later)
     });
+    let before_draw = std::time::Instant::now();
     let shown = host.clone();
     cx.add_window(|_, _| Notices(shown));
     cx.run_until_parked();
     host.update(cx, |h, cx| {
-        assert_eq!(h.prune_expired(later, cx), 0, "its time starts again");
-        assert_eq!(
-            h.prune_expired(later + std::time::Duration::from_secs(6), cx),
-            1
-        );
+        let ends = h.toast(id).and_then(|toast| toast.expires_at).unwrap();
+        assert!(ends >= before_draw + fade && ends < later + fade);
+        assert_eq!(h.prune_expired(ends, cx), 1);
     });
 }
 

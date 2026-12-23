@@ -16,7 +16,7 @@ use hikari_tools::style_manager::StyleCatalogs;
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::{Then, tab_title};
-use crate::document_commands::SaveFailure;
+use crate::document_commands::{SaveFailure, window_of};
 
 /// qt-final's `extensionFor`: the extension a document's own format is saved with.
 pub(super) fn own_extension(format: SubtitleFormat) -> &'static str {
@@ -219,10 +219,9 @@ pub(crate) fn convert_for_save(
     let title = tr(cx, "documents-save-as-ass");
     let Some(result) = converted(id, entity.read(cx).document(), cx) else {
         let text = tr(cx, "documents-the-frame-rate-in-settings");
-        post_notice(
-            cx,
-            LogNoticeRequest::new(LogSeverity::Error, title, text.clone()),
-        );
+        let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text.clone());
+        notice.window = window_of(id, cx);
+        post_notice(cx, notice);
         return Err(SaveFailure::NotConverted(CommandError::Execution(
             text.to_string(),
         )));
@@ -259,10 +258,9 @@ pub(crate) fn convert_for_save(
     ran.map_err(|err| refused(format!("cannot convert to ASS: {err:?}")))?;
     let changes = changes(id, &report, cx);
     if !changes.is_empty() {
-        post_notice(
-            cx,
-            LogNoticeRequest::new(LogSeverity::Info, title, changes.join(" ")),
-        );
+        let mut notice = LogNoticeRequest::new(LogSeverity::Info, title, changes.join(" "));
+        notice.window = window_of(id, cx);
+        post_notice(cx, notice);
     }
     Ok(())
 }

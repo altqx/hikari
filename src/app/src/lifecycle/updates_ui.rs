@@ -19,7 +19,7 @@ use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage
 use hikari_shell::controls::{ControlColours, ScrollBar, busy_ring, focus_as_tab, scroll_area};
 use hikari_shell::{
     CommandError, CommandRegistry, LocaleDirectionExt as _, SettingsChanged, SettingsHandle,
-    ToastHandle, ToastLevel, program_direction,
+    ToastHandle, ToastLevel, dialog_text_size, program_direction,
 };
 use hikari_updates::{
     BoxedStorage, CheckEvent, DownloadOutcome, ExitAction, InstallerState, OfferInfo, OfferKind,
@@ -31,8 +31,8 @@ use hikari_updates::{ShellRun, WindowsHost};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, icon,
-    icon_text_button, open_dialog, palette, plain_button, retitle_with_language, row, tr, tr_args,
+    DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, icon, icon_text_button,
+    open_dialog, palette, plain_button, retitle_with_language, row, tr, tr_args,
 };
 use super::release_notes::{OpenLink, release_notes};
 use crate::update_transport::{HttpsUpdateTransport, ProgressSink, origin_of};
@@ -941,7 +941,7 @@ impl Render for UpdateAvailableDialog {
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(BODY_TEXT_PX * 18.0 / 13.0))
+                        .text_size(dialog_text_size(18.0, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .text_align_by(&release.name)
@@ -1344,7 +1344,7 @@ impl Render for UpdateInstallingWindow {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(BODY_TEXT_PX * 14.0 / 13.0))
+                            .text_size(dialog_text_size(14.0, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(text),
                     )
@@ -1647,7 +1647,7 @@ fn scroll_by_key(scroll: &ScrollHandle, key: &str) -> bool {
 
 fn notes_list(snapshot: &WhatsNewSnapshot, scroll: &ScrollHandle, cx: &App) -> Stateful<Div> {
     let p = palette(cx);
-    let small = px(BODY_TEXT_PX * 11.0 / 13.0);
+    let small = dialog_text_size(11.0, cx);
     let mut list = div()
         .id("whatsNewDialogNotes")
         .size_full()

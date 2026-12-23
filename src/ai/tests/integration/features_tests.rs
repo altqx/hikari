@@ -497,6 +497,9 @@ fn the_users_own_mcp_servers_start_in_the_home_folder() {
     let told = printed.recv_timeout(Duration::from_secs(20)).unwrap();
     let folder = told["started"]["folder"].as_str().unwrap();
     let home = std::env::home_dir().unwrap();
-    assert_eq!(Path::new(folder), home.canonicalize().unwrap());
+    assert_eq!(
+        Path::new(folder).canonicalize().unwrap(),
+        home.canonicalize().unwrap()
+    );
     let _ = fs::remove_dir_all(&dir);
 }

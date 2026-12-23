@@ -107,6 +107,11 @@ pub(crate) fn offer_associations(document: DocumentId, cx: &mut App) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn is_offered_media(document: DocumentId, cx: &App) -> bool {
+    cx.global::<PendingOffers>().0.contains_key(&document)
+}
+
 fn native_separators(path: &str) -> String {
     if cfg!(windows) {
         path.replace('/', "\\")

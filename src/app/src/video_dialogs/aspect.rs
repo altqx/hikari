@@ -14,6 +14,7 @@ use hikari_shell::{
     MediaSessionChanged, Modality, command_window, dispatch_global_shortcut, media_session_in,
     open_dialog_window, program_direction,
 };
+use hikari_theme::{TypeRole, UiFont};
 use hikari_video::view_model::{aspect_from_slider, aspect_label_number, aspect_slider_value};
 use hikari_visual_overlay::{close_stage_popover, show_stage_popover};
 
@@ -204,7 +205,7 @@ impl AspectRatioWindow {
                     .flex_row_for(dir)
                     .justify_between()
                     .text_color(rgba(ControlColours::active(cx).muted))
-                    .text_size((body_text(cx) * 0.85).round())
+                    .text_size(UiFont::current(cx).role_size(TypeRole::NOTE))
                     .child(tr(cx, "video-taller"))
                     .child(tr(cx, "video-wider")),
             )

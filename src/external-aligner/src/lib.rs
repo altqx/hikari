@@ -436,7 +436,7 @@ esac
         std::fs::write(&program, FAKE_ALIGNER).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let run_at = |(start_ms, end_ms), seconds, kind, language: &str, cancelled| {
+        let run_at = |(start_ms, end_ms), seconds, kind, language: &str, cancelled: bool| {
             let job = AlignJob {
                 program: kind,
                 start_ms,
