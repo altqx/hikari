@@ -622,9 +622,9 @@ impl ComboPresets {
         index: usize,
         name: &SharedString,
         on_accent: bool,
-        c: &ControlColours,
         cx: &App,
     ) -> Stateful<Div> {
+        let c = ControlColours::active(cx);
         let Some(&ComboTier { tier, hidden }) = self.tiers.get(index) else {
             return row.child(plain_row_label(name));
         };
@@ -1534,7 +1534,7 @@ impl RenderOnce for ComboPopupList {
             row = match &self.presets {
                 Some(presets) => {
                     let on_accent = accent && Some(index) == highlighted;
-                    presets.row(row, &self.id, index, text, on_accent, &c, cx)
+                    presets.row(row, &self.id, index, text, on_accent, cx)
                 }
                 None => row.child(plain_row_label(text)),
             };
