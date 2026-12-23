@@ -98,15 +98,17 @@ struct WebFetcher(ureq::Agent);
 
 impl HttpFetcher for WebFetcher {
     fn get(&self, url: &str, max_bytes: usize, timeout_ms: u64) -> Result<Vec<u8>, String> {
-        let mut answer = self
-            .0
-            .get(url)
-            .config()
-            .timeout_global(Some(Duration::from_millis(timeout_ms)))
-            .build()
+        let request = ureq::http::Request::get(url)
             .header("User-Agent", "HikariSub")
-            .call()
+            .body(())
             .map_err(|error| error.to_string())?;
+        let request = self
+            .0
+            .configure_request(request)
+            .timeout_global(Some(Duration::from_millis(timeout_ms)))
+            .build();
+        let mut answer =
+            hikari_net_sys::send(&self.0, request).map_err(|error| error.to_string())?;
         answer
             .body_mut()
             .with_config()
