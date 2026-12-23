@@ -2902,14 +2902,20 @@ impl ProblemsPanelView {
             .items_center()
             .gap(px(8.0))
             .when(!has_document || can_keep, |d| {
-                d.child(div().type_role(TypeRole::BODY_STRONG, cx).child(self.tr(
-                    if has_document {
-                        "qc-notes-drop-a-notes-file-here"
-                    } else {
-                        "qc-notes-open-a-subtitle-file-to"
-                    },
-                    cx,
-                )))
+                d.child(
+                    div()
+                        .w_full()
+                        .text_center()
+                        .type_role(TypeRole::BODY_STRONG, cx)
+                        .child(self.tr(
+                            if has_document {
+                                "qc-notes-drop-a-notes-file-here"
+                            } else {
+                                "qc-notes-open-a-subtitle-file-to"
+                            },
+                            cx,
+                        )),
+                )
             })
             .when(has_document && !can_keep, |d| {
                 d.child(
@@ -2923,8 +2929,11 @@ impl ProblemsPanelView {
             .when(ready, |d| {
                 d.child(
                     div()
+                        .w_full()
                         .flex()
                         .flex_row_for(dir)
+                        .flex_wrap()
+                        .justify_center()
                         .gap(px(8.0))
                         .child(
                             Button::new(
@@ -2945,6 +2954,7 @@ impl ProblemsPanelView {
                 )
                 .child(
                     div()
+                        .w_full()
                         .type_role(TypeRole::SMALL, cx)
                         .text_color(rgba(c.muted))
                         .text_center()
