@@ -154,7 +154,7 @@ pub use hotkey_capture::{
 };
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
-    program_direction,
+    program_direction, text_direction,
 };
 pub use inline_bars::{
     BarCommand, InlineBarAction, InlineBarSources, InlineBarSpec, inline_bar_order, inline_bars,

@@ -8,7 +8,10 @@ use gpui::{
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::controls::{Button, CheckBox, ScrollBar, ToolButton};
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{
+    LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
+    text_direction,
+};
 use hikari_tools::find_replace::FindResult;
 
 use super::FindReplacePanelView;
@@ -178,9 +181,10 @@ impl FindReplacePanelView {
             checked,
         );
         let busy = self.engine.busy();
+        let dir = program_direction(cx);
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .m(px(6.0))
             .gap(px(5.0))
@@ -191,6 +195,7 @@ impl FindReplacePanelView {
                     .aria_label(summary.clone())
                     .flex_1()
                     .min_w_0()
+                    .text_align_for(dir)
                     .font_weight(gpui::FontWeight::BOLD)
                     .child(summary),
             )
@@ -204,7 +209,7 @@ impl FindReplacePanelView {
             );
         let footer = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .m(px(6.0))
             .gap(px(5.0))
@@ -284,7 +289,10 @@ impl FindReplacePanelView {
                 div()
                     .absolute()
                     .top_0()
-                    .right_0()
+                    .map(|bar| match program_direction(cx) {
+                        LayoutDirection::Ltr => bar.right_0(),
+                        LayoutDirection::Rtl => bar.left_0(),
+                    })
                     .h_full()
                     .child(ScrollBar::vertical("findResultsBar", &bar)),
             )
@@ -311,26 +319,33 @@ impl FindReplacePanelView {
                     let _ = panel.update(cx, |this, cx| this.toggle_result(row, cx));
                 }
             });
+        let dir = program_direction(cx);
+        let indent = px(if result.header { 2.0 } else { 18.0 });
         let line = div()
             .id(("findResult", row))
             .role(gpui::accesskit::Role::ListItem)
             .aria_label(name)
             .w_full()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
+            .map(|line| match dir {
+                LayoutDirection::Ltr => line.pl(indent),
+                LayoutDirection::Rtl => line.pr(indent),
+            })
             .items_center()
             .gap(px(4.0))
             .whitespace_nowrap();
         if result.header {
             return Some(
-                line.pl(px(2.0))
-                    .child(check)
+                line.child(check)
                     .child(
                         div()
                             .id(("findResultGroup", row))
                             .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .overflow_hidden()
+                            .text_ellipsis_middle()
+                            .text_align_for(text_direction(&text))
                             .font_weight(gpui::FontWeight::BOLD)
                             .on_click(
                                 cx.listener(move |this, _, _, cx| {
@@ -350,7 +365,7 @@ impl FindReplacePanelView {
             .flex_1()
             .min_w_0()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .overflow_hidden()
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 if event.click_count() == 2 {
@@ -377,13 +392,12 @@ impl FindReplacePanelView {
             })
             .child(div().flex_none().child(after));
         Some(
-            line.pl(px(18.0))
-                .child(check)
+            line.child(check)
                 .child(
                     div()
                         .w(px(40.0))
                         .flex_none()
-                        .text_right()
+                        .text_align_for(dir.flipped())
                         .text_color(colour_to_rgba(roles.muted()))
                         .child(result.id_line.to_string()),
                 )

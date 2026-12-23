@@ -1,4 +1,5 @@
 use gpui::{App, Styled};
+use unicode_bidi::{Direction, get_base_direction};
 
 use crate::overlays::SheetSide;
 use crate::seams_adapters::I18nHandle;
@@ -8,6 +9,11 @@ pub fn program_direction(cx: &App) -> LayoutDirection {
     cx.try_global::<I18nHandle>()
         .map(|i18n| i18n.0.read(cx).direction())
         .unwrap_or_default()
+}
+
+/// The direction `text` reads in, from its first strong character; left-to-right without one.
+pub fn text_direction(text: &str) -> LayoutDirection {
+    LayoutDirection::from_rtl(get_base_direction(text) == Direction::Rtl)
 }
 
 /// Horizontal reading and layout direction derived from the active locale.

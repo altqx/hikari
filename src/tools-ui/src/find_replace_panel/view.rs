@@ -9,7 +9,10 @@ use hikari_shell::controls::{
     SegmentedButtons, TextField, ToolButton, control_focus, focus_outline, rgba, tab_focused,
     with_tooltip,
 };
-use hikari_shell::{TypeRole, UiFont, UiFontStyled as _, active_theme, colour_to_rgba};
+use hikari_shell::{
+    LayoutDirection, LocaleDirectionExt as _, TypeRole, UiFont, UiFontStyled as _, active_theme,
+    colour_to_rgba, program_direction,
+};
 use hikari_tools::find_replace::{FindField, FindInText, FindLines, FindMatchAt, FindScope};
 
 use super::{FindReplacePanelView, RecentField};
@@ -71,8 +74,8 @@ fn index_of<T: PartialEq>(choices: &[(T, &str)], value: &T) -> usize {
         .unwrap_or(0)
 }
 
-fn row() -> Div {
-    div().flex().flex_row().items_center()
+fn row(dir: LayoutDirection) -> Div {
+    div().flex().flex_row_for(dir).items_center()
 }
 
 // GPUI clicks a focused button on Enter; Qt's buttons pass Enter on to the panel.
@@ -256,7 +259,8 @@ impl FindReplacePanelView {
         let count = self.count_text(cx);
         let none = count == self.tr("search-no-matches", cx);
         let non_defaults = !self.non_defaults(cx).is_empty() && !self.options_shown;
-        row()
+        let dir = program_direction(cx);
+        row(dir)
             .justify_end()
             .gap(px(TOOL_GAP))
             .when(!self.in_folder(), |d| {
@@ -316,7 +320,10 @@ impl FindReplacePanelView {
                             div()
                                 .absolute()
                                 .top(px(3.0))
-                                .right(px(3.0))
+                                .map(|dot| match dir {
+                                    LayoutDirection::Ltr => dot.right(px(3.0)),
+                                    LayoutDirection::Rtl => dot.left(px(3.0)),
+                                })
                                 .size(px(6.0))
                                 .rounded(px(3.0))
                                 .bg(colour_to_rgba(roles.accent())),
@@ -347,7 +354,7 @@ impl FindReplacePanelView {
         let off = !self.find_enabled();
         let mut labels = self.replace_labels(cx).into_iter();
         let mut next = || labels.next().unwrap_or_default();
-        let buttons = row().justify_end().gap(px(GAP));
+        let buttons = row(program_direction(cx)).justify_end().gap(px(GAP));
         if self.in_folder() {
             return buttons.child(
                 Button::new("replaceInFilesButton", next())
@@ -406,10 +413,11 @@ impl FindReplacePanelView {
     }
 
     fn rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let dir = program_direction(cx);
         let wide = self.wide();
         let column = wide.then(|| self.buttons_column(window, cx));
         let fields = self.fields(window, cx);
-        let toggles = row()
+        let toggles = row(dir)
             .gap(px(TOOL_GAP))
             .child(self.toggle(
                 Toggle {
@@ -461,7 +469,7 @@ impl FindReplacePanelView {
             cx.notify();
         }));
         let indented = |content: Div| {
-            row()
+            row(dir)
                 .gap(px(GAP))
                 .child(div().w(px(FOLD_WIDTH)).flex_none())
                 .child(content.flex_1().min_w_0())
@@ -469,7 +477,7 @@ impl FindReplacePanelView {
         let field_box = |field: TextField| div().flex_1().min_w(px(120.0)).child(field);
         let buttons = self.find_row_buttons(cx);
         let mut rows = div().flex().flex_col().gap(px(GAP));
-        let find_row = row()
+        let find_row = row(dir)
             .gap(px(GAP))
             .child(div().w(px(FOLD_WIDTH)).flex_none().child(fold))
             .child(field_box(find));
@@ -504,7 +512,7 @@ impl FindReplacePanelView {
         let buttons = self.replace_row_buttons(cx);
         match column {
             Some(column) => rows.child(indented(
-                row()
+                row(dir)
                     .gap(px(GAP))
                     .child(field_box(replace))
                     .child(buttons.flex_none().w(column)),
@@ -532,7 +540,7 @@ impl FindReplacePanelView {
                 .role(gpui::accesskit::Role::Group)
                 .aria_label(self.tr("search-options-that-differ-from-the", cx))
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .flex_wrap()
                 .gap(px(6.0))
                 .children(chips),
@@ -553,7 +561,7 @@ impl FindReplacePanelView {
             .iter()
             .map(|(_, key)| Segment::new(self.tr(key, cx)))
             .collect();
-        row()
+        row(program_direction(cx))
             .child(
                 SegmentedButtons::new(id, segments, index_of(choices, &current))
                     .aria_label(self.tr(label, cx))
@@ -630,7 +638,8 @@ impl FindReplacePanelView {
     fn folder_options(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [OptionRow; 3] {
         let fields = self.fields(window, cx);
         let recent = self.engine.recent();
-        let folder = row()
+        let dir = program_direction(cx);
+        let folder = row(dir)
             .gap(px(5.0))
             .child(div().flex_1().min_w_0().child(self.recent_box(
                 "findFolder",
@@ -659,7 +668,7 @@ impl FindReplacePanelView {
             )),
             Some(self.tr("search-file-patterns-separated-by-semicolons", cx)),
         );
-        let checks = row()
+        let checks = row(dir)
             .gap(px(5.0))
             .child(self.option_check(
                 "findSubfolders",
@@ -694,6 +703,7 @@ impl FindReplacePanelView {
             .flex()
             .flex_col()
             .when(wide, |d| d.w(px(STYLES_WIDTH)))
+            .when(wide && program_direction(cx).is_rtl(), |d| d.ml_auto())
             .child(
                 Button::new("findStyles", text)
                     .aria_label(self.tr("search-styles", cx))
@@ -714,6 +724,7 @@ impl FindReplacePanelView {
     }
 
     fn options(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let wide = self.wide();
         let mut options: Vec<OptionRow> =
             vec![(Some("search-search-in"), self.scope_choice(wide, cx))];
@@ -771,7 +782,7 @@ impl FindReplacePanelView {
         ));
         options.push((
             None,
-            row()
+            row(dir)
                 .child(self.option_check(
                     "findIncludeComments",
                     "search-include-comments",
@@ -793,9 +804,10 @@ impl FindReplacePanelView {
             .into_iter()
             .zip(options)
             .map(|(label, (_, control))| {
-                let name = label.map(|label| div().text_color(muted).child(label));
+                let name =
+                    label.map(|label| div().text_align_for(dir).text_color(muted).child(label));
                 if wide {
-                    row()
+                    row(dir)
                         .gap(px(LABEL_GAP))
                         .child(div().w(label_width).flex_none().children(name))
                         .child(div().flex_1().min_w_0().child(control))
@@ -811,7 +823,10 @@ impl FindReplacePanelView {
         let beside_results = self.results_pane_visible() && !wide;
         div()
             .id("findOptions")
-            .ml(px(FOLD_WIDTH + GAP))
+            .map(|d| match dir {
+                LayoutDirection::Ltr => d.ml(px(FOLD_WIDTH + GAP)),
+                LayoutDirection::Rtl => d.mr(px(FOLD_WIDTH + GAP)),
+            })
             .overflow_scroll()
             .min_h_0()
             .when(beside_results, |d| {
@@ -887,7 +902,7 @@ impl Render for FindReplacePanelView {
             .flex()
             .map(|d| {
                 if wide && results {
-                    d.flex_row()
+                    d.flex_row_for(program_direction(cx))
                 } else {
                     d.flex_col()
                 }
