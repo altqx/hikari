@@ -1465,7 +1465,7 @@ mod tests {
         } = open_board("panel-plugin", cx);
         let tell = |cx: &mut VisualTestContext, view: usize, messages: &[&str]| {
             for message in messages {
-                backend.0.emit_ipc(view, message);
+                backend.0.emit_ipc(view, *message);
                 next_tick(cx);
             }
         };
