@@ -688,7 +688,7 @@ impl SettingsPanelView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, size};
     use hikari_settings::{Defaults, WindowId, ids};
     use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
@@ -714,7 +714,7 @@ mod tests {
         (panel, cx)
     }
 
-    fn draw_all_frames(cx: &mut VisualTestContext) {
+    pub(crate) fn draw_all_frames(cx: &mut VisualTestContext) {
         for _ in 0..20 {
             cx.run_until_parked();
             if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {

@@ -108,7 +108,7 @@ fn the_first_windows_project_does_not_choose_the_format_of_a_file_outside_it(
             settings
                 .set("export.format", "vtt", cx)
                 .expect("set the user's format");
-            settings.set_project(WindowId(0), Some(project), cx);
+            settings.open_window(WindowId(0), Some(project), false, cx);
             assert_eq!(settings.text("export.format", WindowId(0)), "srt");
         });
         let dialog = cx.new(|cx| {
