@@ -3309,14 +3309,12 @@ mod tests {
             DockWorkspace::new(
                 "test-dock",
                 catalog,
-                1,
                 move |area, window, cx| {
                     area.update(cx, |a, cx| {
                         a.add_panel_view(view, DockPlacement::Bottom, None, window, cx);
                     });
                     WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
                 },
-                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
                 SideBarFrameState::with_defaults(&[], &[], 2400.0),
                 FloatingWindowConfig::default(),
                 window,

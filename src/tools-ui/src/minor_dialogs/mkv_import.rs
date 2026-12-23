@@ -334,13 +334,12 @@ pub(super) fn cancel(cx: &mut App) {
 }
 
 /// qt-final's `mkvProgress` bar, on the tab the import was started from.
-pub(super) fn progress_bar(cx: &App) -> Vec<InlineBarSpec> {
+pub(super) fn progress_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     let Some(import) = running(cx) else {
         return Vec::new();
     };
     let shown = cx.try_global::<WorkspaceHandle>().is_some_and(|ws| {
-        let ws = ws.0.read(cx);
-        ws.active_window() == import.target.window && ws.active_document() == import.target.document
+        window == import.target.window && ws.0.read(cx).active_in(window) == import.target.document
     });
     let outcome = import.outcome.borrow();
     let Some(since) = outcome.reading_since.filter(|_| shown) else {

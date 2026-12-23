@@ -1,7 +1,7 @@
 use gpui::AnyElement;
 use hikari_settings::WindowId;
-use hikari_shell::ProjectsHandle;
 use hikari_shell::controls::Button;
+use hikari_shell::panel_window;
 
 use super::*;
 
@@ -18,10 +18,7 @@ pub(super) enum HeldBack {
 
 impl AutomationPanelView {
     pub(super) fn shell_window(window: &Window, cx: &App) -> WindowId {
-        cx.try_global::<ProjectsHandle>().map_or(WindowId(0), |p| {
-            p.0.read(cx)
-                .settings_window(window.window_handle().window_id())
-        })
+        panel_window(window, cx)
     }
 
     fn tr_count(&self, id: &str, count: usize, first: Option<&str>, cx: &App) -> String {

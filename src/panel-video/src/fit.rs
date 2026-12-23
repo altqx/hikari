@@ -338,9 +338,8 @@ mod tests {
         TestAppContext, VisualTestContext, div,
     };
     use hikari_dock::{
-        BasePanel, DockAreaState, DockLayout, DockPanelEntry, DockPanelMeta, DockPlacement,
-        FloatingWindowConfig, Panel, PanelCatalog, PanelEvent, SideBarFrameState,
-        WorkspaceEnvelope,
+        BasePanel, DockLayout, DockPanelEntry, DockPanelMeta, DockPlacement, FloatingWindowConfig,
+        Panel, PanelCatalog, PanelEvent, SideBarFrameState, WorkspaceEnvelope,
     };
     use hikari_seams::Point2D;
     use hikari_settings::Defaults;
@@ -376,7 +375,7 @@ mod tests {
             (size(800, 360), before, roomy, size(840, 550)),
             (size(640, 450), before, roomy, size(840, 550)),
             (size(480, 360), before, roomy, size(520, 370)),
-            (size(640, 450), None, roomy, size(756, 503)),
+            (size(640, 450), None, roomy, size(756, 502)),
             (
                 size(800, 360),
                 before,
@@ -476,7 +475,6 @@ mod tests {
             DockWorkspace::new(
                 "test-dock",
                 catalog,
-                1,
                 move |area, window, cx| {
                     area.update(cx, |area, cx| {
                         let view = |name| panels.get(name).unwrap().panel_view();
@@ -502,7 +500,6 @@ mod tests {
                     });
                     WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
                 },
-                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
                 SideBarFrameState::with_defaults(&[], &[], 2400.0),
                 FloatingWindowConfig::default(),
                 window,

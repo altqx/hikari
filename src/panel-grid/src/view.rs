@@ -200,7 +200,7 @@ pub struct GridView {
     header_i18n_state: Option<(u64, bool)>,
     header_cache: Vec<Arc<ShapedLine>>,
     header_cache_key: (u64, Option<(u64, bool)>, Vec<GridColumn>),
-    fitted_widths_key: Option<HeaderFitKey>,
+    fitted_widths_key: Option<ColumnFitKey>,
     pub(crate) row_labels: RowLabels,
     own_menus: bool,
     muted_number_and_times: bool,
@@ -2397,14 +2397,14 @@ impl Element for SubtitleGridElement {
                 view.shaped_look = Some(look);
                 view.theme_gen += 1;
             }
-            let fit_key = HeaderFitKey {
+            let fit_key = ColumnFitKey {
                 headers: view.header_i18n_state,
                 font: ui_font.clone(),
                 size_bits: f32::from(font_size).to_bits(),
                 runs_folded: view.model.any_run_folded(),
             };
             if view.fitted_widths_key.as_ref() != Some(&fit_key) {
-                let fitted = header_fitted_widths(view, &ui_font, font_size, &text_system);
+                let fitted = fitted_column_widths(view, &ui_font, font_size, &text_system);
                 view.layout.set_fitted_widths(fitted);
                 view.fitted_widths_key = Some(fit_key);
             }
@@ -3454,14 +3454,29 @@ struct ShapedLook {
 }
 
 #[derive(PartialEq)]
-struct HeaderFitKey {
+struct ColumnFitKey {
     headers: Option<(u64, bool)>,
     font: Font,
     size_bits: u32,
     runs_folded: bool,
 }
 
-fn header_fitted_widths(
+fn column_sample(col: GridColumn, runs_folded: bool) -> Option<(&'static str, f32)> {
+    match col {
+        GridColumn::Number if runs_folded => Some(("000\u{2013}000", 8.0)),
+        GridColumn::Number => Some(("00000", 8.0)),
+        GridColumn::Layer => Some(("000", 8.0)),
+        GridColumn::Start | GridColumn::End => Some(("00:00:00,000", 12.0)),
+        GridColumn::MarginLeft | GridColumn::MarginRight | GridColumn::MarginVertical => {
+            Some(("Right", 8.0))
+        }
+        GridColumn::Cps => Some(("CPS", 10.0)),
+        GridColumn::Wraps => Some(("00/00", 10.0)),
+        _ => None,
+    }
+}
+
+fn fitted_column_widths(
     view: &GridView,
     ui_font: &Font,
     font_size: Pixels,
@@ -3476,12 +3491,12 @@ fn header_fitted_widths(
         .into_iter()
         .filter(|col| !matches!(col, GridColumn::Text | GridColumn::Translation))
         .map(|col| {
-            let mut fit = width_of(view.header_text_for(col));
-            if col == GridColumn::Number && runs_folded {
-                fit = fit.max(width_of("000–000"));
-            }
-            let fit = fit + 2.0 * CELL_PAD_X;
-            (col, default_column_width(col).max(fit.ceil()))
+            let header = (width_of(view.header_text_for(col)) + 2.0 * CELL_PAD_X).ceil();
+            let own = column_sample(col, runs_folded).map_or_else(
+                || default_column_width(col),
+                |(sample, padding)| width_of(sample) + padding,
+            );
+            (col, own.max(header))
         })
         .collect()
 }
@@ -3956,6 +3971,7 @@ impl GridPanelView {
         let doc = session.read(cx).document().clone();
         self.grid
             .update(cx, |g, cx| g.set_document(doc, table.as_deref(), cx));
+        self.sync_review(cx);
     }
 
     fn sync_from_session(
