@@ -15,6 +15,14 @@ pub struct GeneratedLinesChanged {
     pub document: DocumentId,
 }
 
+/// The generated Lines of `document` are those of its `revision`. It comes after every edit that
+/// isn't followed at once by another, also when the Lines stay the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GeneratedLinesReady {
+    pub document: DocumentId,
+    pub revision: u64,
+}
+
 /// The generated Lines of every open `.hss`. Subscribe to it for [`GeneratedLinesChanged`].
 #[derive(Default)]
 pub struct GeneratedLinesStore {
@@ -29,6 +37,8 @@ impl Global for GeneratedLinesGlobal {}
 
 impl EventEmitter<GeneratedLinesChanged> for GeneratedLinesStore {}
 
+impl EventEmitter<GeneratedLinesReady> for GeneratedLinesStore {}
+
 impl GeneratedLinesStore {
     pub fn global(cx: &mut App) -> Entity<Self> {
         if let Some(store) = cx.try_global::<GeneratedLinesGlobal>() {
@@ -39,9 +49,17 @@ impl GeneratedLinesStore {
         store
     }
 
-    /// The run that made the document's view read it at `revision`. Goes before [`Self::set`].
-    pub fn set_made_from(&mut self, document: DocumentId, revision: u64) {
+    /// Gives the document the `view` that was made from it at `revision`.
+    pub fn finish(
+        &mut self,
+        document: DocumentId,
+        view: GeneratedView,
+        revision: u64,
+        cx: &mut Context<Self>,
+    ) {
         self.made_from.insert(document, revision);
+        self.set(document, Some(view), cx);
+        cx.emit(GeneratedLinesReady { document, revision });
     }
 
     /// Switches the document's tab between its generated Lines and the Lines they are made from.
@@ -90,7 +108,8 @@ pub fn generated_lines(document: DocumentId, cx: &App) -> Option<GeneratedView> 
 }
 
 /// The Lines of every source that are ready for the document as it is now, also of a source that
-/// made none. A source that is being made or that failed isn't in it.
+/// made none. A source that is being made or that failed isn't in it. Empty until
+/// [`GeneratedLinesReady`] comes for the document's revision.
 pub fn ready_generated_lines(document: DocumentId, cx: &App) -> GeneratedLines {
     let ready = || {
         let store = cx.try_global::<GeneratedLinesGlobal>()?.0.read(cx);

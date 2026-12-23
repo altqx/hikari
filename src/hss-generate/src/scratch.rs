@@ -121,25 +121,7 @@ impl WholeFile {
 
 /// A Line a tool made, as compile takes it.
 pub fn generated_line(line: &Line) -> GeneratedAssLine {
-    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-    GeneratedAssLine {
-        comment: line.comment,
-        layer: line.layer.value,
-        start: line.start.value,
-        end: line.end.value,
-        style: text(&line.style),
-        actor: text(&line.actor),
-        margin_left: line.margin_left.value,
-        margin_right: line.margin_right.value,
-        margin_vertical: line.margin_vertical.value,
-        effect: text(&line.effect),
-        text: text(&line.text),
-        extradata: line
-            .extra
-            .iter()
-            .map(|entry| (text(&entry.key), entry.value.clone()))
-            .collect(),
-    }
+    GeneratedAssLine::from(line)
 }
 
 #[cfg(test)]

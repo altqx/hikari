@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, BorrowAppContext, Entity, Global, Subscription, Task};
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_export::ExportOptions;
-use hikari_hss_compile::{CompileJob, Target, generator_sources, live_lines};
+use hikari_hss::HssId;
+use hikari_hss_compile::{CompileJob, LiveLines, Target};
 use hikari_hss_generate::{AudioPeaks, Generators, Inputs, LuaPermission, Services, Stop};
 use hikari_hss_session::{GeneratedView, HssBinding, SourceState};
 use hikari_motion_data::FrameTimes;
@@ -28,6 +29,7 @@ use crate::window_media::media_window;
 const TYPING: Duration = Duration::from_millis(150);
 const BEFORE_MAKING_SHOWS: Duration = Duration::from_millis(300);
 const BEFORE_TOAST: Duration = Duration::from_millis(700);
+const BETWEEN_PICTURES: Duration = Duration::from_millis(250);
 const MAX_FRAMES: i64 = 4_000_000;
 
 /// The media that a document was last shown with.
@@ -39,9 +41,13 @@ struct SeenMedia {
     sound: Option<String>,
 }
 
+/// What a run has made so far.
+type SoFar = Arc<Mutex<Option<LiveLines>>>;
+
 struct Run {
     number: u64,
     stop: Stop,
+    so_far: SoFar,
     toast: Option<u64>,
     _work: Task<()>,
     _progress: Task<()>,
@@ -51,6 +57,7 @@ struct Run {
 struct Runs {
     last: u64,
     running: HashMap<DocumentId, Run>,
+    made: HashMap<DocumentId, LiveLines>,
     media: HashMap<DocumentId, SeenMedia>,
     sessions: HashMap<DocumentId, Subscription>,
     _workspace: Option<Subscription>,
@@ -124,6 +131,7 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         end_run(id, cx);
         let runs = cx.default_global::<Runs>();
         runs.sessions.remove(&id);
+        runs.made.remove(&id);
         runs.media.remove(&id);
         GeneratedLinesStore::global(cx).update(cx, |store, cx| store.close(id, cx));
     }
@@ -209,7 +217,7 @@ pub(crate) fn follow_media(cx: &mut App) {
         && before.sound == seen.sound;
     cx.default_global::<Runs>().media.insert(document, seen);
     if !same {
-        make_again(document, cx);
+        make_all_again(document, cx);
     }
 }
 
@@ -232,6 +240,11 @@ fn end_run(id: DocumentId, cx: &mut App) {
         return;
     };
     run.stop.stop();
+    let so_far = run.so_far.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(so_far) = so_far.clone() {
+        cx.default_global::<Runs>().made.insert(id, so_far);
+    }
+    drop(so_far);
     if let Some(toast) = run.toast
         && let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone())
     {
@@ -244,6 +257,8 @@ struct Work {
     document: SubtitleDocument,
     file: PathBuf,
     generators: Generators,
+    made: LiveLines,
+    looked_at: Vec<HssId>,
 }
 
 impl Work {
@@ -255,8 +270,10 @@ impl Work {
             || std::env::temp_dir().join("untitled.hss"),
             std::path::Path::to_path_buf,
         );
+        let runs = cx.try_global::<Runs>();
         Some(Self {
             revision,
+            looked_at: looked_at(id, &document, cx),
             document,
             file,
             generators: Generators {
@@ -265,6 +282,19 @@ impl Work {
                     ..inputs(id, cx)
                 },
             },
+            made: runs
+                .and_then(|runs| runs.made.get(&id).cloned())
+                .unwrap_or_default(),
+        })
+    }
+
+    fn run(&self, so_far: &SoFar) -> Option<LiveLines> {
+        self.with_job(|document, job| {
+            let mut tell = |made: &LiveLines| {
+                *so_far.lock().unwrap_or_else(PoisonError::into_inner) = Some(made.clone());
+            };
+            let made = self.made.next(document, job, &self.looked_at, &mut tell);
+            made.ok().flatten()
         })
     }
 
@@ -287,11 +317,44 @@ impl Work {
     }
 }
 
-/// Makes the document's Lines from its blocks as they are now. The Lines made before stay until
-/// the new ones are there.
+/// The sources the user has before them: the active Line, then those at the playhead.
+fn looked_at(id: DocumentId, document: &SubtitleDocument, cx: &App) -> Vec<HssId> {
+    let Some(binding) = HssBinding::of(document) else {
+        return Vec::new();
+    };
+    let workspace = cx.try_global::<WorkspaceHandle>();
+    let session = workspace.and_then(|workspace| workspace.0.read(cx).session(id, cx));
+    let active = session.and_then(|session| session.active_line());
+    let window = media_window(cx);
+    let is_on_video =
+        workspace.is_some_and(|workspace| workspace.0.read(cx).active_in(window) == Some(id));
+    let media = is_on_video.then(|| media_session_in(window, cx)).flatten();
+    let now = media.map(|media| media.read(cx).position_us(Instant::now()));
+    let at_playhead = document.lines().filter(|line| {
+        now.is_some_and(|now| {
+            (line.start.value.microseconds()..line.end.value.microseconds()).contains(&now)
+        })
+    });
+    let lines = active.into_iter().chain(at_playhead.map(|line| line.id));
+    lines.filter_map(|line| binding.hss_id(line)).collect()
+}
+
+/// As [`make_again`], also for the sources whose blocks are the same: what they need from outside
+/// the file has changed.
+pub(crate) fn make_all_again(id: DocumentId, cx: &mut App) {
+    end_run(id, cx);
+    if let Some(made) = cx.default_global::<Runs>().made.get_mut(&id) {
+        *made = made.to_make_again();
+    }
+    make_again(id, cx);
+}
+
+/// Makes the Lines of the blocks that changed. The Lines made before stay until the new ones are
+/// there.
 pub(crate) fn make_again(id: DocumentId, cx: &mut App) {
     end_run(id, cx);
     if shown_document(id, cx).is_none() {
+        cx.default_global::<Runs>().made.remove(&id);
         show(id, None, cx);
         return;
     }
@@ -301,12 +364,14 @@ pub(crate) fn make_again(id: DocumentId, cx: &mut App) {
         runs.last += 1;
         runs.last
     };
+    let so_far = SoFar::default();
     let run = Run {
         number,
         stop: stop.clone(),
+        so_far: Arc::clone(&so_far),
         toast: None,
-        _work: work(id, number, stop.clone(), cx),
-        _progress: progress(id, number, stop, cx),
+        _work: work(id, number, stop, Arc::clone(&so_far), cx),
+        _progress: progress(id, number, so_far, cx),
     };
     cx.default_global::<Runs>().running.insert(id, run);
 }
@@ -317,29 +382,27 @@ fn is_running(id: DocumentId, number: u64, cx: &App) -> bool {
         .is_some_and(|run| run.number == number)
 }
 
-fn work(id: DocumentId, number: u64, stop: Stop, cx: &mut App) -> Task<()> {
+fn work(id: DocumentId, number: u64, stop: Stop, so_far: SoFar, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(TYPING).await;
         let Some(work) = cx.update(|cx| Work::of(id, stop, cx)) else {
             return;
         };
         let revision = work.revision;
-        let made = cx
-            .background_spawn(async move { work.with_job(live_lines) })
-            .await;
+        let made = cx.background_spawn(async move { work.run(&so_far) }).await;
         cx.update(|cx| {
             if !is_running(id, number, cx) {
                 return;
             }
-            match made {
-                Ok(Some(view)) => {
-                    GeneratedLinesStore::global(cx)
-                        .update(cx, |store, _| store.set_made_from(id, revision));
-                    show(id, Some(view), cx);
-                }
-                Ok(None) | Err(_) => show_as_stopped(id, cx),
-            }
             end_run(id, cx);
+            let Some(made) = made else {
+                show_as_stopped(id, cx);
+                return;
+            };
+            let view = made.view.clone();
+            cx.default_global::<Runs>().made.insert(id, made);
+            GeneratedLinesStore::global(cx)
+                .update(cx, |store, cx| store.finish(id, view, revision, cx));
         });
     })
 }
@@ -356,46 +419,46 @@ fn show_as_stopped(id: DocumentId, cx: &mut App) {
     show(id, Some(view), cx);
 }
 
-fn progress(id: DocumentId, number: u64, stop: Stop, cx: &mut App) -> Task<()> {
+fn progress(id: DocumentId, number: u64, so_far: SoFar, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(TYPING + BEFORE_MAKING_SHOWS)
             .await;
-        let Some(work) = cx.update(|cx| Work::of(id, stop, cx)) else {
-            return;
-        };
-        let sources = cx
-            .background_spawn(async move { work.with_job(generator_sources) })
-            .await;
-        let Ok(sources) = sources else {
-            return;
-        };
-        let lines = cx.update(|cx| {
-            if !is_running(id, number, cx) {
-                return None;
-            }
-            let mut view = generated_lines(id, cx).unwrap_or_default();
-            let mut lines = 0;
-            let making = sources.into_iter().map(|(source, expected)| {
-                let before = view.lines.get(&source).map(Vec::len).filter(|n| *n > 0);
-                let expected = expected.or(before);
-                lines += expected.unwrap_or(1);
-                (source, SourceState::Making { expected })
+        let mut waited = Duration::ZERO;
+        let mut is_told = false;
+        loop {
+            let made = so_far.lock().unwrap_or_else(PoisonError::into_inner);
+            let view = made.as_ref().map(|made| made.view.clone());
+            drop(made);
+            let goes_on = cx.update(|cx| {
+                if !is_running(id, number, cx) {
+                    return false;
+                }
+                let Some(view) = view else {
+                    return true;
+                };
+                if waited >= BEFORE_TOAST && !is_told {
+                    is_told = true;
+                    tell_making(id, lines_to_come(&view), cx);
+                }
+                show(id, Some(view), cx);
+                true
             });
-            view.sources = Arc::new(making.collect());
-            show(id, Some(view), cx);
-            Some(lines)
-        });
-        let Some(lines) = lines else {
-            return;
-        };
-        cx.background_executor().timer(BEFORE_TOAST).await;
-        cx.update(|cx| {
-            if is_running(id, number, cx) {
-                tell_making(id, lines, cx);
+            if !goes_on {
+                return;
             }
-        });
+            cx.background_executor().timer(BETWEEN_PICTURES).await;
+            waited += BETWEEN_PICTURES;
+        }
     })
+}
+
+fn lines_to_come(view: &GeneratedView) -> usize {
+    let expected = view.sources.values().filter_map(|state| match state {
+        SourceState::Making { expected } => Some(expected.unwrap_or(1)),
+        _ => None,
+    });
+    expected.sum()
 }
 
 fn tell_making(id: DocumentId, lines: usize, cx: &mut App) {
@@ -428,7 +491,6 @@ mod tests {
     use super::*;
     use crate::background_save::tests::Desk;
     use gpui::TestAppContext;
-    use hikari_hss::HssId;
     use hikari_shell::ready_generated_lines;
     use std::fs;
 

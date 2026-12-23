@@ -161,8 +161,8 @@ pub use fonts::{
     is_supported_font_path,
 };
 pub use generated_lines::{
-    GeneratedLinesChanged, GeneratedLinesStore, SHOW_GENERATED_LINES, generated_lines,
-    ready_generated_lines, shows_generated_lines,
+    GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, SHOW_GENERATED_LINES,
+    generated_lines, ready_generated_lines, shows_generated_lines,
 };
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
