@@ -911,6 +911,7 @@ pub struct LiveBlocks {
     styles: Vec<StyleBlock>,
     blocks: Vec<HssBlock>,
     /// The same blocks without their comments and places in the file, to compare.
+    bare_header: HssHeader,
     bare_styles: Vec<StyleBlock>,
     bare: Vec<HssBlock>,
 }
@@ -934,7 +935,12 @@ impl LiveBlocks {
         for style in &mut bare_styles {
             style.meta = BlockMeta::default();
         }
+        let bare_header = HssHeader {
+            meta: BlockMeta::default(),
+            ..doc.header.clone()
+        };
         Ok(Self {
+            bare_header,
             doc,
             styles,
             blocks,
@@ -953,7 +959,7 @@ impl LiveBlocks {
 
     /// Whether everything but the sources and their effect and motion blocks is the same.
     pub fn has_same_setup(&self, other: &Self) -> bool {
-        self.doc.header == other.doc.header
+        self.bare_header == other.bare_header
             && self.bare_styles == other.bare_styles
             && shared_blocks(&self.bare).eq(shared_blocks(&other.bare))
     }
