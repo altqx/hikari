@@ -1,0 +1,125 @@
+use std::path::{Path, PathBuf};
+
+use hikari_document::SubtitleDocument;
+use hikari_export::ExportOptions;
+use hikari_hss::{HssDiagnosticKind, NoopGeneratorProvider, parse_hss};
+use hikari_hss_compile::{
+    CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_document,
+};
+use hikari_hss_mux::chapters_of;
+use hikari_hss_session::HssBinding;
+use hikari_matroska::mux::chapters::{ChapterAtom, ChapterSet};
+use hikari_workspace::nearest_project_root;
+
+/// What a `.hss` gives a mux besides its compiled subtitles.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct FromHss {
+    pub chapters: ChapterSet,
+    pub language: String,
+    pub title: String,
+    pub episode: String,
+    pub seed: Option<String>,
+    pub effects_left_out: usize,
+    pub included_chapters_left_out: bool,
+}
+
+/// Why a `.hss` can't be muxed as it is.
+#[derive(Debug, PartialEq)]
+pub(super) enum NotCompiled {
+    Error {
+        file: PathBuf,
+        line: usize,
+    },
+    /// This place names an include, a font or a graphic that can't be used.
+    NamedFile {
+        file: PathBuf,
+        line: usize,
+    },
+    /// Saving it says why.
+    NotSaveable,
+}
+
+pub(super) fn is_hss(document: &SubtitleDocument) -> bool {
+    HssBinding::of(document).is_some()
+}
+
+/// Compiles an open `.hss` with its unsaved edits. `file` is where it is saved, or would be.
+pub(super) fn compile(
+    document: &SubtitleDocument,
+    file: &Path,
+) -> Result<(Vec<u8>, FromHss), NotCompiled> {
+    let compiled = compile_document(
+        document,
+        &CompileJob {
+            file,
+            project: nearest_project_root(file).as_deref(),
+            output: file,
+            target: Target::Ass {
+                include_sources: false,
+                embed_fonts: true,
+            },
+            forced_only: false,
+            no_sdh: false,
+            app_version: &crate::app_version(),
+            export: ExportOptions::default(),
+            generators: &NoopGeneratorProvider,
+        },
+    )
+    .map_err(not_compiled)?;
+    let saved = HssBinding::of(document)
+        .and_then(|binding| binding.encode(document).ok())
+        .ok_or(NotCompiled::NotSaveable)?;
+    let hss = parse_hss(&saved.bytes).document;
+    let mut chapters = chapters_of(&hss);
+    for edition in &mut chapters.editions {
+        sort_by_start(&mut edition.atoms);
+    }
+    let dropped =
+        |kind: &HssDiagnosticKind| matches!(kind, HssDiagnosticKind::IncludeChaptersDropped { .. });
+    let from_hss = FromHss {
+        chapters,
+        language: hss.header.language.unwrap_or_default(),
+        title: hss.header.title.unwrap_or_default(),
+        episode: hss.header.episode.unwrap_or_default(),
+        seed: hss.header.seed.map(|seed| seed.to_string()),
+        effects_left_out: compiled.not_run.len(),
+        included_chapters_left_out: compiled
+            .warnings
+            .iter()
+            .any(|warning| matches!(&warning.kind, ProblemKind::Source(kind) if dropped(kind))),
+    };
+    Ok((compiled.bytes, from_hss))
+}
+
+fn not_compiled(failure: CompileFailure) -> NotCompiled {
+    let CompileFailure::Refused { problems, .. } = failure else {
+        return NotCompiled::NotSaveable;
+    };
+    match problems.into_iter().next() {
+        Some(Problem {
+            file,
+            line,
+            kind: ProblemKind::File(_) | ProblemKind::FileChanged(_),
+            ..
+        }) => NotCompiled::NamedFile { file, line },
+        Some(Problem { file, line, .. }) => NotCompiled::Error { file, line },
+        None => NotCompiled::NotSaveable,
+    }
+}
+
+fn sort_by_start(chapters: &mut [ChapterAtom]) {
+    chapters.sort_by_key(|chapter| chapter.start_ns);
+    for chapter in chapters {
+        sort_by_start(&mut chapter.children);
+    }
+}
+
+/// The chapters of the default edition, nested ones too.
+pub(super) fn chapter_count(chapters: &ChapterSet) -> usize {
+    fn count(chapters: &[ChapterAtom]) -> usize {
+        let nested = chapters.iter().map(|chapter| count(&chapter.children));
+        chapters.len() + nested.sum::<usize>()
+    }
+    let default = chapters.editions.iter().find(|edition| edition.default);
+    default.map_or(0, |edition| count(&edition.atoms))
+}

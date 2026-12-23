@@ -5,6 +5,7 @@ use hikari_fonts::FontError;
 use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, TrackType};
 
 use super::fonts::FontCheckError;
+use super::hss::NotCompiled;
 use crate::lifecycle::dialog_window::{tr, tr_args};
 
 fn name(file: &Path) -> String {
@@ -16,6 +17,20 @@ fn name(file: &Path) -> String {
 
 fn gigabytes(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1e9)
+}
+
+pub(super) fn not_compiled(why: &NotCompiled, title: &str, cx: &App) -> SharedString {
+    let at = |id: &str, file: &Path, line: &usize| {
+        tr_args(cx, id, &[("file", name(file)), ("line", line.to_string())])
+    };
+    match why {
+        NotCompiled::Error { file, line } => at("matroska-mux-hss-error", file, line),
+        NotCompiled::NamedFile { file, line } => at("matroska-mux-hss-named-file", file, line),
+        NotCompiled::NotSaveable => {
+            let args = [("file", title.to_owned())];
+            tr_args(cx, "matroska-mux-hss-not-saveable", &args)
+        }
+    }
 }
 
 pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
