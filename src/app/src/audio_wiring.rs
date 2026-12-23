@@ -18,9 +18,9 @@ use hikari_panel_video::{VideoPanelView, active_video_panel};
 use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaTimeline};
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
-    MediaSessionHandle, PanelRegistrationStore, TimingKeys,
+    MediaSessionHandle, PanelRegistrationStore, TimingKeys, shell_window_of,
 };
-use hikari_tools_ui::AudioMark;
+use hikari_tools_ui::set_audio_mark;
 use serde_json::{Value, json};
 
 use crate::media_tabs::{audio_of_video, audio_settled};
@@ -168,17 +168,18 @@ pub fn follow_media_timeline(cx: &mut App) {
         cx.observe_self(mark_shown_video).detach();
     })
     .detach();
-    cx.observe_new(|_: &mut AudioPanelView, _, cx| {
-        cx.observe_self(copy_audio_mark).detach();
+    cx.observe_new(|_: &mut AudioPanelView, window, cx| {
+        let Some(window) =
+            window.and_then(|window| shell_window_of(window.window_handle().window_id(), cx))
+        else {
+            return;
+        };
+        cx.observe_self(move |audio, cx| set_audio_mark(window, audio.mark_ms(), cx))
+            .detach();
+        cx.on_release(move |_, cx| set_audio_mark(window, None, cx))
+            .detach();
     })
     .detach();
-}
-
-fn copy_audio_mark(audio: &mut AudioPanelView, cx: &mut Context<AudioPanelView>) {
-    let mark = audio.mark_ms();
-    if cx.try_global::<AudioMark>().and_then(|known| known.0) != mark {
-        cx.set_global(AudioMark(mark));
-    }
 }
 
 fn mark_shown_video(video: &mut VideoPanelView, cx: &mut Context<VideoPanelView>) {

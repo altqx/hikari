@@ -31,7 +31,7 @@ use crate::shift_parts::{
     shift_preview, text, text_with,
 };
 use crate::shift_times_state::{
-    AudioMark, ShiftTimesStateEntity, audio_mark, has_exact_timebase, preview_shift, run_shift,
+    AudioMarks, ShiftTimesStateEntity, audio_mark, has_exact_timebase, preview_shift, run_shift,
     shift_target, shift_times_state,
 };
 use crate::time_field::{TimeField, TimeFieldChanged};
@@ -196,7 +196,7 @@ impl ShiftTimesPanel {
                 this.lines.update(cx, |_, cx| cx.notify());
                 this.schedule(cx);
             }),
-            cx.observe_global::<AudioMark>(Self::schedule),
+            cx.observe_global::<AudioMarks>(Self::schedule),
         ];
         if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subs.push(cx.observe(&workspace, |this, _, cx| {
@@ -371,7 +371,7 @@ impl ShiftTimesPanel {
                 .enabled(has_video(cx) || by == ShiftBy::Video),
             Segment::new(text("time-shift-to-audio-mark", cx))
                 .tip(text("time-shift-moves-the-active-line-to-73dcb9fd", cx))
-                .enabled(audio_mark(cx).is_some() || by == ShiftBy::AudioMark),
+                .enabled(audio_mark(self.window, cx).is_some() || by == ShiftBy::AudioMark),
         ];
         self.choices(
             "shift-by",
