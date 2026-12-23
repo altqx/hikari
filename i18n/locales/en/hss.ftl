@@ -146,3 +146,94 @@ hss-offer = A HikariSub Source file (.hss) keeps karaoke, effects, notes and gro
 hss-offer-convert = Convert to .hss…
 
 hss-offer-not-now = Not now
+
+hss-bar-newer = { $file } was made by a newer HikariSub, so it is open read-only.
+
+hss-bar-feature = { $file } uses “{ $name }”, which this HikariSub doesn’t know. It is open read-only and can’t be exported.
+
+hss-bar-errors = { $count ->
+    [one] { $file } has { $count } error, so it is open read-only.
+   *[other] { $file } has { $count } errors, so it is open read-only.
+}
+
+hss-bar-show-problems = Show problems
+
+hss-bar-save-copy = Save a copy…
+
+hss-problem-row = Row { $row }, column { $column }: { $text }
+
+hss-copy-saved = Saved a copy as { $file }
+
+hss-copy-stays-open = This tab still shows { $file }.
+
+hss-copy-over-open = This file is open in a tab, so it wasn’t replaced. Choose another name.
+
+hss-copy-not-written = The copy couldn’t be written. If there was a file with this name before, it is unchanged.
+
+hss-problem-include-cycle = Included files include each other.
+
+hss-problem-not-utf8 = This file isn’t UTF-8 text.
+
+hss-problem-too-large = This is larger than a .hss file can be.
+
+hss-problem-first-line = The first line must be “HikariSub Source 1”.
+
+hss-problem-newer-version = A newer version of HikariSub made this file.
+
+hss-problem-unknown-feature = This file needs “{ $name }”, which this version of HikariSub doesn’t have.
+
+hss-problem-text-format = This version of HikariSub can’t read text of the kind “{ $name }”.
+
+hss-problem-git-conflict = A Git conflict isn’t solved here.
+
+hss-problem-syntax = This line isn’t written as a .hss file needs it.
+
+hss-problem-needs-value = “{ $key }” needs a value.
+
+hss-problem-no-body = “{ $key }” takes its value on the same line.
+
+hss-problem-id = “{ $value }” isn’t an id.
+
+hss-problem-same-id = The id { $id } is used twice.
+
+hss-problem-no-such-id = “{ $key }” names { $id }, which isn’t in the file.
+
+hss-problem-repeated = “{ $key }” is here twice.
+
+hss-problem-time = “{ $value }” isn’t a time.
+
+hss-problem-negative-time = The time { $value } can’t be negative.
+
+hss-problem-value = “{ $value }” isn’t a value for “{ $key }”.
+
+hss-problem-missing = “{ $key }” is missing.
+
+hss-problem-same-style = Two styles are named { $name }.
+
+hss-problem-same-plugin = The plugin { $name } has two blocks.
+
+hss-problem-default-editions = Only one edition can be the default.
+
+hss-problem-two-effects = The line { $id } has two effects of the same kind.
+
+hss-problem-chapter-parent = This chapter can’t be in the chapter that it names.
+
+hss-problem-syllable-order = This syllable starts before the one above it.
+
+hss-problem-syllable-end = This syllable starts after the end of its karaoke.
+
+hss-problem-empty-end = “{ $key }” ends with an empty line.
+
+hss-problem-no-text = This line has no text.
+
+hss-problem-text-last = The text must be there once, after everything else.
+
+hss-problem-unknown = HikariSub doesn’t know “{ $name }”.
+
+hss-problem-playres = This file has another script resolution than the one that includes it.
+
+hss-problem-chapters-dropped = The chapters of this included file aren’t used.
+
+hss-problem-script-path = An ASS file can’t name { $file }, so the script was left out.
+
+hss-problem-script-found = The script { $file } was found beside the file.
