@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Instant;
 
 use crate::picture_memory::{WindowMemory, lent_upload};
@@ -18,6 +18,7 @@ use hikari_seams::{
     SubtitleRenderer, SubtitleRendererFactory, SubtitleSurface, Timecodes, VideoMetadata,
     VideoViewport,
 };
+use hikari_telemetry::FrameCounter;
 use hikari_tools::AegisubFrameTimes;
 use hikari_video::frame::{
     ColorRange, ColorSpace, CpuPlanes, FramePool, FrameStorage, LentMemory, PictureLender,
@@ -53,7 +54,10 @@ struct SubtitlePoolState {
     last_drawn_bounds: Option<SubtitleDirtyRect>,
     last_config: Option<SubtitleRenderConfig>,
     count_cost: bool,
+    frame_times: FrameTimes,
 }
+
+pub(crate) type FrameTimes = Arc<OnceLock<FrameCounter>>;
 
 /// The settings that change how the subtitles are drawn over the video.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -175,14 +179,19 @@ struct SeamSubtitlePort {
     system_fonts: bool,
     default_family: Option<String>,
     count_cost: bool,
+    frame_times: FrameTimes,
     generation: u64,
 }
 
 impl SeamSubtitlePort {
     fn new(mut renderer: Box<dyn SubtitleRenderer>, pool: Arc<Mutex<SubtitlePoolState>>) -> Self {
-        let (last_config, count_cost) = {
+        let (last_config, count_cost, frame_times) = {
             let pool = pool.lock().unwrap_or_else(|e| e.into_inner());
-            (pool.last_config.clone(), pool.count_cost)
+            (
+                pool.last_config.clone(),
+                pool.count_cost,
+                Arc::clone(&pool.frame_times),
+            )
         };
         if let Some(cfg) = &last_config {
             let _ = renderer.configure(cfg);
@@ -197,11 +206,12 @@ impl SeamSubtitlePort {
             system_fonts: last_config.as_ref().is_none_or(|c| c.system_fonts),
             default_family: last_config.and_then(|c| c.default_family),
             count_cost,
+            frame_times,
             generation: 0,
         }
     }
 
-    fn render_at(
+    fn render_timed(
         &mut self,
         time_us: i64,
         width: i32,
@@ -386,7 +396,7 @@ impl SubtitleRendererPort for SeamSubtitlePort {
         width: i32,
         height: i32,
     ) -> Result<OverlayFrame, RenderError> {
-        self.render_at(time_us, width, height, width, height)
+        self.render_scaled(time_us, width, height, width, height)
     }
 
     fn render_scaled(
@@ -397,7 +407,11 @@ impl SubtitleRendererPort for SeamSubtitlePort {
         video_width: i32,
         video_height: i32,
     ) -> Result<OverlayFrame, RenderError> {
-        self.render_at(time_us, width, height, video_width, video_height)
+        let frame = self.render_timed(time_us, width, height, video_width, video_height)?;
+        if let Some(times) = self.frame_times.get() {
+            times.frame_rendered(frame.cost.milliseconds);
+        }
+        Ok(frame)
     }
 }
 
@@ -1065,6 +1079,12 @@ impl LiveVideoFrameSource {
             window_memory: Arc::default(),
             inner: Mutex::new(LiveState::new(Instant::now())),
         }
+    }
+
+    pub(crate) fn report_frame_times(&self, frame_times: FrameTimes) {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pool = s.subtitle_pool.lock().unwrap_or_else(|e| e.into_inner());
+        pool.frame_times = frame_times;
     }
 
     /// Plays the loaded audio through `player` while the video plays.

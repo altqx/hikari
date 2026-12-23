@@ -9,10 +9,6 @@ use gpui::{App, BorrowAppContext as _, Entity, Global, Window};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_os_hooks::is_remote_drive;
-use hikari_panel_workspace::{
-    ProjectSessionFile, ProjectSessionTab, ProjectSessionWindow, read_project_session_json,
-    write_project_session_json,
-};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_settings_ui::open_settings_page;
 use hikari_shell::{
@@ -29,13 +25,12 @@ use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
 use hikari_workspace::project_keys::resolve_project_key;
 use hikari_workspace::{
-    FolderPlace, OpenEntryPoint, RecentFiles, RecentKind, WindowRequest, behind_drive,
-    folder_trusted, native_path, nearest_project_root, place_folder, project_key, project_name,
-    same_path,
+    FolderPlace, RecentFiles, RecentKind, WindowRequest, behind_drive, folder_trusted, native_path,
+    nearest_project_root, place_folder, project_key, project_name, same_path,
 };
 use serde_json::{Value, json};
 
-use crate::background_open::{OpenPlace, OpenTarget, open_subtitles};
+use crate::lifecycle::session::project_tabs;
 use crate::lifecycle::{Wording, after_review, review_tabs_then};
 use crate::tab_menu::window_arg;
 
@@ -608,81 +603,43 @@ fn adopt_saved_tabs(root: &Path, cx: &App) {
     }
 }
 
-/// qt-final `ProjectWindows::keepTabs`: the project's saved tabs, for Home's "Reopen last tabs".
-fn keep_tabs(window: WindowId, root: &Path, cx: &App) {
-    let Some(file) = tabs_file(root, cx) else {
-        return;
-    };
-    let Some(ws) = workspace(cx) else {
-        return;
-    };
-    let tabs: Vec<ProjectSessionTab> = window_documents(window, cx)
-        .into_iter()
-        .filter_map(|doc| ws.read(cx).destination(doc).map(display))
-        .map(|subtitles| ProjectSessionTab {
-            subtitles,
-            window: None,
-        })
-        .collect();
-    if tabs.is_empty() {
-        return;
+fn keep_tabs(window: WindowId, root: &Path, cx: &mut App) {
+    if let Some(file) = tabs_file(root, cx) {
+        project_tabs::keep(window, &display(root), &file, cx);
     }
-    let session = ProjectSessionFile {
-        version: 1,
-        program: "HikariSub".to_owned(),
-        closed: true,
-        windows: vec![ProjectSessionWindow {
-            project: Some(display(root)),
-        }],
-        tabs,
-    };
-    if let Some(parent) = file.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ =
-        hikari_settings::write_file_atomically(&file, &write_project_session_json(&session), None);
 }
 
-/// qt-final `ProjectWindows::lastTabs`, offered only while the project's window has no tabs.
-fn last_tabs(window: WindowId, cx: &App) -> Option<(String, Vec<String>)> {
+/// Keeps the tabs of every open project, for Home's "Reopen last tabs".
+pub(crate) fn keep_open_tabs(cx: &mut App) {
+    let Some(projects) = projects(cx) else {
+        return;
+    };
+    let open: Vec<(WindowId, PathBuf)> = projects
+        .read(cx)
+        .projects()
+        .map(|(window, project)| (window, project.root.clone()))
+        .collect();
+    for (window, root) in open {
+        keep_tabs(window, &root, cx);
+    }
+}
+
+/// qt-final `projectLastTabs`: the root and file of the kept tabs, only while the window has no tabs.
+fn last_tabs(window: WindowId, cx: &App) -> Option<(PathBuf, PathBuf)> {
     let root = projects(cx)?.read(cx).root(window)?.to_path_buf();
     if !window_documents(window, cx).is_empty() {
         return None;
     }
-    let bytes = fs::read(tabs_file(&root, cx)?).ok()?;
-    let i18n = cx.try_global::<I18nHandle>()?.0.read(cx).runtime();
-    let session = read_project_session_json(&bytes, i18n).ok()?;
-    let ours = session.windows.first()?.project.as_deref() == Some(display(&root).as_str());
-    if !ours || session.tabs.is_empty() {
-        return None;
-    }
-    Some((
-        project_name(&root),
-        session.tabs.into_iter().map(|t| t.subtitles).collect(),
-    ))
+    let file = tabs_file(&root, cx)?;
+    Some((root, file))
 }
 
-fn file_name(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
-}
-
-fn reopen_tabs(window: WindowId, cx: &mut App) -> Result<Value, CommandError> {
-    let Some((_, paths)) = last_tabs(window, cx) else {
-        return Ok(json!({ "opened": 0 }));
-    };
-    activate(window, cx);
-    let opened = paths.len();
-    let target = OpenTarget {
-        window: Some(window),
-        place: OpenPlace::UntouchedTab,
-        past_failures: true,
-        ..OpenTarget::default()
-    };
-    let paths = paths.into_iter().map(PathBuf::from).collect();
-    open_subtitles(paths, OpenEntryPoint::SessionFile, target, cx);
-    Ok(json!({ "opened": opened }))
+fn reopen_tabs(window: WindowId, cx: &mut App) -> Value {
+    let opened = last_tabs(window, cx).map_or(0, |(root, file)| {
+        activate(window, cx);
+        project_tabs::reopen(window, &display(&root), &file, cx)
+    });
+    json!({ "opened": opened })
 }
 
 fn finish_close_project(window: WindowId, cx: &mut App) {
@@ -778,18 +735,19 @@ fn register_commands(cx: &mut App) {
         });
         reg.register_handler(LAST_TABS, |_, window, cx| {
             let target = target_window(window.as_deref(), cx)?;
-            Ok(match last_tabs(target, cx) {
-                Some((project, paths)) => json!({
-                    "project": project,
-                    "count": paths.len(),
-                    "names": paths.iter().map(|p| file_name(p)).collect::<Vec<_>>(),
-                }),
-                None => json!({ "count": 0, "names": [] }),
-            })
+            let Some((root, file)) = last_tabs(target, cx) else {
+                return Ok(json!({ "count": 0, "names": [] }));
+            };
+            let names = project_tabs::names(&display(&root), &file, cx);
+            Ok(json!({
+                "project": project_name(&root),
+                "count": names.len(),
+                "names": names,
+            }))
         });
         reg.register_handler(REOPEN_TABS, |_, window, cx| {
             let target = target_window(window.as_deref(), cx)?;
-            reopen_tabs(target, cx)
+            Ok(reopen_tabs(target, cx))
         });
         reg.register_handler(TRUST, |_, window, cx| {
             let target = target_window(window.as_deref(), cx)?;
@@ -1137,6 +1095,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::tab_media::{tab_media, update_tab_media};
     use crate::windows::tests::shell_window;
 
     fn run(id: &str, args: Value, window: AnyWindowHandle, cx: &mut TestAppContext) -> Value {
@@ -1161,6 +1120,11 @@ mod tests {
             fs::write(folder.join(".hikari/project.toml"), text).expect("project");
             folder
         });
+        start_app(&tmp, cx);
+        (tmp, folders)
+    }
+
+    fn start_app(user_folder: &Path, cx: &mut TestAppContext) {
         cx.update(|cx| {
             install_shell_globals(cx);
             let i18n = cx.new(|_| I18nEntity::bundled());
@@ -1169,9 +1133,77 @@ mod tests {
             cx.set_global(SettingsHandle(settings));
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace));
-            install(None, cx);
+            install(Some(user_folder), cx);
         });
-        (tmp, folders)
+    }
+
+    #[gpui::test]
+    fn quitting_keeps_the_whole_tabs_of_every_project(
+        cx: &mut TestAppContext,
+        next: &mut TestAppContext,
+    ) {
+        let (tmp, [show, film]) = app_with_projects("quit", cx);
+        let install_session =
+            |cx: &mut App| crate::lifecycle::session::install(Some(&tmp), "test", false, cx);
+        let ass = "[Script Info]\nTitle: Tab\n\n[Events]\n\
+             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+             Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n";
+        let video = show.join("video.mkv");
+        for file in [show.join("a.ass"), show.join("b.ass"), film.join("c.ass")] {
+            fs::write(file, ass).expect("subtitles");
+        }
+        fs::write(&video, "video").expect("video");
+        let open_folder = |folder: &Path| json!({ "folder": display(folder) });
+
+        cx.update(install_session);
+        let windows = [shell_window(cx), shell_window(cx)];
+        run(OPEN_FOLDER, open_folder(&show), windows[0], cx);
+        run(OPEN_FOLDER, open_folder(&film), windows[1], cx);
+        cx.update(|cx| {
+            let [first, second] =
+                windows.map(|w| shell_window_of(w.window_id(), cx).expect("a shell window"));
+            let ws = workspace(cx).expect("workspace");
+            let mut open = |window, path: PathBuf| {
+                let staged = hikari_document::load_ass_file_sync(&path, None).expect("loads");
+                ws.update(cx, |ws, cx| ws.activate_staged_in(window, staged, cx))
+                    .expect("opens")
+            };
+            let a = open(first, show.join("a.ass"));
+            open(first, show.join("b.ass"));
+            open(second, film.join("c.ass"));
+            update_tab_media(a, cx, |media| {
+                media.video = display(&video);
+                media.position_ms = 1500;
+            });
+            ws.update(cx, |ws, cx| ws.set_active(a, cx));
+        });
+        cx.quit();
+
+        start_app(&tmp, next);
+        next.update(install_session);
+        let windows = [shell_window(next), shell_window(next)];
+        run(OPEN_FOLDER, open_folder(&film), windows[0], next);
+        run(OPEN_FOLDER, open_folder(&show), windows[1], next);
+        let names = |window, cx: &mut TestAppContext| {
+            run(LAST_TABS, Value::Null, window, cx)["names"].clone()
+        };
+        assert_eq!(names(windows[0], next), json!(["c.ass"]));
+        assert_eq!(names(windows[1], next), json!(["a.ass", "b.ass"]));
+
+        let answer = run(REOPEN_TABS, Value::Null, windows[1], next);
+        assert_eq!(answer["opened"], 2);
+        next.update(|cx| {
+            let window = shell_window_of(windows[1].window_id(), cx).expect("a shell window");
+            let ws = workspace(cx).expect("workspace").read(cx);
+            let documents: Vec<_> = ws.documents_in(window).collect();
+            let paths: Vec<_> = documents.iter().map(|&d| ws.destination(d)).collect();
+            let [a, b] = ["a.ass", "b.ass"].map(|name| show.join(name));
+            assert_eq!(paths, [Some(a.as_path()), Some(b.as_path())]);
+            assert_eq!(ws.active_in(window), Some(documents[0]));
+            let media = tab_media(documents[0], cx).expect("media");
+            assert_eq!((&media.video, media.position_ms), (&display(&video), 1500));
+        });
+        fs::remove_dir_all(&tmp).expect("clean up");
     }
 
     #[gpui::test]
