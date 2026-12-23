@@ -65,7 +65,7 @@ pub struct SourceControlPanelView {
     shell: WindowId,
     message: Entity<TextareaState>,
     message_of: Option<PathBuf>,
-    focus: FocusHandle,
+    focus: ListFocus,
     folded: BTreeSet<Section>,
     rows: Vec<Row>,
     selected: Option<RowKey>,
@@ -127,7 +127,7 @@ impl SourceControlPanelView {
             shell,
             message,
             message_of: None,
-            focus: cx.focus_handle().tab_stop(true),
+            focus: ListFocus::new(cx),
             folded: Section::folded_at_first(),
             rows: Vec::new(),
             selected: None,
@@ -227,7 +227,7 @@ impl SourceControlPanelView {
         cx: &mut Context<Self>,
     ) {
         self.select(index, cx);
-        window.focus(&self.focus, cx);
+        window.focus(&self.focus.list, cx);
         let is_heading = matches!(self.rows.get(index), Some(Row::Heading { .. }));
         if is_heading || event.click_count() == 2 {
             self.activate(index, window, cx);
@@ -345,7 +345,33 @@ impl PanelRegistration for SourceControlPanelRegistration {
 
 impl Focusable for SourceControlPanelView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+        self.focus.panel.clone()
+    }
+}
+
+/// The dock tracks the panel's own focus around the panel, so the list inside has another one.
+struct ListFocus {
+    panel: FocusHandle,
+    list: FocusHandle,
+}
+
+impl ListFocus {
+    fn new(cx: &mut App) -> Self {
+        Self {
+            panel: cx.focus_handle(),
+            list: cx.focus_handle().tab_stop(true),
+        }
+    }
+
+    fn follow(&self, is_listed: bool, window: &mut Window, cx: &mut App) {
+        let (from, to) = match is_listed {
+            true => (&self.panel, &self.list),
+            false => (&self.list, &self.panel),
+        };
+        if from.is_focused(window) {
+            let to = to.clone();
+            window.defer(cx, move |window, cx| window.focus(&to, cx));
+        }
     }
 }
 
@@ -380,6 +406,8 @@ impl Render for SourceControlPanelView {
             let source_control = self.source_control.clone();
             cx.defer(move |cx| source_control.update(cx, |it, cx| it.note_shown(cx)));
         }
+        let is_listed = self.is_listed(cx);
+        self.focus.follow(is_listed, window, cx);
         let c = ControlColours::active(cx);
         let panel = column()
             .id("source-control")
@@ -462,6 +490,13 @@ impl SourceControlPanelView {
         );
         self.card(title, detail, cx)
             .child(buttons(cx).child(install).child(choose).child(again))
+    }
+
+    fn is_listed(&self, cx: &App) -> bool {
+        let source_control = self.source_control.read(cx);
+        let repo = source_control.current(self.shell);
+        matches!(source_control.git(), GitState::Ready(_))
+            && repo.is_some_and(|repo| repo.snapshot.is_some())
     }
 
     fn without_repository(&self, cx: &mut Context<Self>) -> Div {
@@ -760,7 +795,7 @@ impl SourceControlPanelView {
             .relative()
             .flex_1()
             .min_h_0()
-            .track_focus(&self.focus)
+            .track_focus(&self.focus.list)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(measured(&self.list_bounds))
             .child(list)
@@ -774,12 +809,17 @@ impl SourceControlPanelView {
             )
     }
 
+    fn is_selected(&self, index: usize) -> bool {
+        let row = self.rows.get(index).map(Row::key);
+        row.is_some() && row == self.selected
+    }
+
     fn row(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(index) else {
             return div().into_any_element();
         };
         let c = ControlColours::active(cx);
-        let is_selected = self.selected.as_ref() == Some(&row.key());
+        let is_selected = self.is_selected(index);
         let depth = match row {
             Row::Heading { section, .. } => u8::from(section.is_inside_branches()),
             Row::RemoteBranch(_) | Row::Tag(_) => 2,
@@ -856,43 +896,53 @@ impl SourceControlPanelView {
             .read(cx)
             .current(self.shell)
             .is_some_and(can_change);
-        let actions = row_buttons(index, cx).when(can_change, |actions| match section {
-            Section::Staged => actions.child(
-                ToolButton::new(
-                    ("unstage-all", index),
-                    "unstage",
-                    tr(cx, "source-control-unstage-all"),
-                )
-                .no_focus()
-                .on_click(on_button(cx, |this, window, cx| {
-                    this.actions().unstage_all(window, cx);
-                })),
-            ),
-            Section::Changes => actions
-                .child(
-                    ToolButton::new(
-                        ("discard-all", index),
-                        "discard",
-                        tr(cx, "source-control-discard-all"),
-                    )
-                    .no_focus()
-                    .on_click(on_button(cx, |this, window, cx| {
-                        this.actions().discard_all(window, cx);
-                    })),
-                )
-                .child(
-                    ToolButton::new(
-                        ("stage-all", index),
-                        "stage",
-                        tr(cx, "source-control-stage-all"),
-                    )
-                    .no_focus()
-                    .on_click(on_button(cx, |this, window, cx| {
-                        this.actions().stage_all(window, cx);
-                    })),
-                ),
-            _ => actions,
-        });
+        let actions =
+            row_buttons(index, self.is_selected(index), cx).when(
+                can_change,
+                |actions| match section {
+                    Section::Staged => actions.child(
+                        ToolButton::new(
+                            ("unstage-all", index),
+                            "unstage",
+                            tr(cx, "source-control-unstage-all"),
+                        )
+                        .no_focus()
+                        .on_click(on_button(cx, |this, window, cx| {
+                            this.actions().unstage_all(window, cx);
+                        })),
+                    ),
+                    Section::Changes => actions
+                        .child(
+                            ToolButton::new(
+                                ("discard-all", index),
+                                "discard",
+                                tr(cx, "source-control-discard-all"),
+                            )
+                            .no_focus()
+                            .on_click(on_button(
+                                cx,
+                                |this, window, cx| {
+                                    this.actions().discard_all(window, cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            ToolButton::new(
+                                ("stage-all", index),
+                                "stage",
+                                tr(cx, "source-control-stage-all"),
+                            )
+                            .no_focus()
+                            .on_click(on_button(
+                                cx,
+                                |this, window, cx| {
+                                    this.actions().stage_all(window, cx);
+                                },
+                            )),
+                        ),
+                    _ => actions,
+                },
+            );
         base.aria_label(format!("{title}, {count}"))
             .aria_expanded(!is_folded)
             .children(icon_element(chevron, ICON, c.muted, false, window, cx))
@@ -955,7 +1005,7 @@ impl SourceControlPanelView {
             .on_click(on_button(cx, move |this, window, cx| {
                 this.toggle_staged(index, window, cx)
             }));
-        let actions = row_buttons(index, cx)
+        let actions = row_buttons(index, self.is_selected(index), cx)
             .child(open)
             .when(
                 can_change && section == Section::Changes && !file.is_submodule,
@@ -1006,7 +1056,7 @@ fn row_group(index: usize) -> SharedString {
 }
 
 /// The buttons that show at a row's trailing end while the pointer is on it.
-fn row_buttons(index: usize, cx: &App) -> Div {
+fn row_buttons(index: usize, is_selected: bool, cx: &App) -> Div {
     const BESIDE_LETTER: f32 = 24.0;
     let c = ControlColours::active(cx);
     div()
@@ -1023,7 +1073,7 @@ fn row_buttons(index: usize, cx: &App) -> Div {
         .flex()
         .flex_row_for(direction(cx))
         .items_center()
-        .bg(rgba(c.raised))
+        .bg(rgba(if is_selected { c.select } else { c.raised }))
         .invisible()
         .group_hover(row_group(index), |s| s.visible())
 }
