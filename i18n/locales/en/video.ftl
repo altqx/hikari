@@ -177,6 +177,9 @@ video-full-screen-video = Full screen video
 
 video-seeking = Seeking…
 
+# The Log, when a video can't be decoded on the graphics card while it plays: %1 the technical reason
+video-plays-without-graphics-card = The graphics card can’t decode this video, so the processor does: { $arg1 }
+
 # Full screen, when a frame can't be decoded: %1 the frame number, %2 the video's file name
 video-can-t-decode-frame-of = Can’t decode frame { $arg1 } of { $arg2 }. Playback stopped.
 

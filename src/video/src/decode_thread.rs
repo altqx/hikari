@@ -68,6 +68,7 @@ struct Desk {
     finished: VecDeque<Finished>,
     returned: Vec<Vec<u8>>,
     unused: Vec<VideoFrame>,
+    fallback_reason: Option<String>,
     closing: bool,
 }
 
@@ -191,6 +192,10 @@ impl DecodeThread {
         }
     }
 
+    pub fn take_fallback_reason(&self) -> Option<String> {
+        lock(&self.shared).fallback_reason.take()
+    }
+
     /// Everything decoded since the last call, waiting up to `patience` for the first of it.
     pub fn collect(&self, patience: Duration) -> VecDeque<Finished> {
         let mut desk = lock(&self.shared);
@@ -227,6 +232,7 @@ impl Drop for ClosesDesk<'_> {
 fn run(mut decoder: Box<dyn VideoDecoder>, shared: &Shared) {
     let _closes = ClosesDesk(shared);
     let mut pool = FramePool::default();
+    let mut playing = false;
     loop {
         let job = {
             let mut desk = lock(shared);
@@ -253,8 +259,18 @@ fn run(mut decoder: Box<dyn VideoDecoder>, shared: &Shared) {
                 continue;
             }
         };
-        let decoded = decoder.decode_frame(frame, &mut pool);
+        let was_playing = std::mem::replace(&mut playing, matches!(order, Order::Ahead(_)));
+        if was_playing && !playing {
+            decoder.playback_paused();
+        }
+        let decoded = if playing {
+            decoder.decode_playing_frame(frame, &mut pool)
+        } else {
+            decoder.decode_frame(frame, &mut pool)
+        };
+        let fallback_reason = decoder.take_fallback_reason();
         let mut desk = lock(shared);
+        desk.fallback_reason = fallback_reason.or(desk.fallback_reason.take());
         if desk.still_wanted(order) {
             if decoded.is_err() && matches!(order, Order::Ahead(_)) {
                 desk.ahead = None;

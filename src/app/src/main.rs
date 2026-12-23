@@ -779,6 +779,7 @@ fn install_standard_globals(
         audio_wiring::index_files_in(folders.cache())
     });
     let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    video_wiring::follow_hardware_setting(decoders.hardware_switch(), cx);
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);
@@ -1348,6 +1349,12 @@ fn setup_crash_capture(
 }
 
 fn main() -> ExitCode {
+    let code = run();
+    hikari_ffms2::exit_past_drivers(i32::from(code != ExitCode::SUCCESS));
+    code
+}
+
+fn run() -> ExitCode {
     #[cfg(windows)]
     if let Some(code) = lifecycle::windows_process_mode(&app_version()) {
         return ExitCode::from(code as u8);
