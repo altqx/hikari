@@ -91,7 +91,7 @@ impl SourceControlApp for AppAround {
         }
         match try_save_document(id, None, cx) {
             Ok(_) => true,
-            Err(SaveFailure::NotWritten(_)) => false,
+            Err(SaveFailure::NotConverted(_) | SaveFailure::NotWritten(_)) => false,
             Err(SaveFailure::Refused(error)) => {
                 let i18n = cx.global::<I18nHandle>().0.read(cx);
                 let title = i18n.get("source-control-save-failed").into_owned();
