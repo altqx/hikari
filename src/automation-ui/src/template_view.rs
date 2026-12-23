@@ -1136,6 +1136,7 @@ impl TemplateEditorView {
                             if row.problem { c.danger } else { c.text },
                         )
                         .flex_1()
+                        .text_align_by(&row.effect)
                         .font_weight(FontWeight::SEMIBOLD),
                     )
                     .when(!row.problem && row.changed, |d| {
@@ -1149,7 +1150,8 @@ impl TemplateEditorView {
                     }),
             )
             .when(!note.is_empty(), |d| {
-                d.child(line_of(note, c.muted).w_full().mono_role(SMALLER, cx))
+                let cell = line_of(note.clone(), c.muted).text_align_by(&note);
+                d.child(cell.w_full().mono_role(SMALLER, cx))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.edit(cx, |c, session| c.set_current(Some(id), session));
@@ -1874,6 +1876,7 @@ impl TemplateEditorView {
                         line_of(name, name_colour)
                             .w(px(90.0))
                             .flex_shrink_0()
+                            .text_left()
                             .font_family(mono.clone())
                             .font_weight(FontWeight::BOLD),
                     )
@@ -1903,6 +1906,7 @@ impl TemplateEditorView {
         let popup = popup_surface(c)
             .id("template-completions")
             .w(width)
+            .text_align_for(dir)
             .on_mouse_down_out(
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     if !frame.contains(&event.position) {
@@ -2104,7 +2108,7 @@ impl TemplateEditorView {
                 }))
             })
             .child(line_of(title, c.text).font_weight(FontWeight::BOLD))
-            .child(line_of(note, c.muted).flex_1())
+            .child(line_of(note.clone(), c.muted).flex_1().text_align_by(&note))
             .when(shown.preview_kept, |d| {
                 d.child(
                     line_of(tr(cx, "template-editor-kept-from-the-last-run"), c.warning)

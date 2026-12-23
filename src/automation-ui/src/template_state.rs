@@ -20,20 +20,19 @@ use hikari_document::{CommandRefusal, DocumentSession, SessionSerial};
 use hikari_lua_protocol::MacroSnapshot;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandRegistry, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook, I18nHandle,
-    LocaleChanged, LogSeverity, LuaTrustGlobal, MediaSessionChanged, MediaSessionHandle,
-    PluginContent, PreviewSource, ServiceRegistryGlobal, VideoChange, VideoFullscreenControl,
-    VideoFullscreenRequest, WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle,
-    hide_from_video, log_line, lua_trust, lua_trust_given, media_session_in, plugin_content,
-    shell_window_of, show_on_video, show_status_message,
+    DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged,
+    LogSeverity, LuaTrustGlobal, MediaSessionChanged, MediaSessionHandle, PluginContent,
+    PreviewSource, ServiceRegistryGlobal, VideoChange, WindowDocumentChanged, WorkspaceChanged,
+    WorkspaceHandle, hide_from_video, log_line, lua_trust, lua_trust_given, media_session_in,
+    plugin_content, shell_window_of, show_on_video, show_status_message,
 };
 use hikari_subtitle::LineId;
 
 use crate::karaoke_report;
+use crate::run_log::open_run;
 use crate::runtime::{AutomationRuntime, AutomationRuntimeHandle, TemplaterRunEnd};
 use crate::template_editor::TemplateEditorController;
 use crate::template_presets::PluginKaraokePreset;
-use crate::wiring::COMMAND_SHOW_PANEL;
 
 const STATUS_TIME: Duration = Duration::from_secs(10);
 
@@ -490,7 +489,7 @@ impl TemplateEditor {
             progress: TemplateRunProgress::default(),
             logged_as: in_run_log(cx, |runtime, cx| {
                 let name = KaraokePreviewRunner::applied_macro(selected_only);
-                runtime.begin_templater_run(name, cx)
+                runtime.begin_templater_run(name, &session, cx)
             }),
         });
         self.controller.run_started(document);
@@ -557,14 +556,10 @@ impl TemplateEditor {
 
     /// Opens the Automation panel of this window at a run in its log.
     pub fn show_run(run_id: i32, window: &mut Window, cx: &mut App) {
-        VideoFullscreenControl::request(VideoFullscreenRequest::Leave, None, cx);
-        in_run_log(cx, |runtime, cx| runtime.ask_run(run_id, cx));
-        let _ = CommandRegistry::dispatch_global(
-            COMMAND_SHOW_PANEL,
-            &serde_json::Value::Null,
-            Some(window),
-            cx,
-        );
+        if let Some(runtime) = cx.try_global::<AutomationRuntimeHandle>() {
+            let runtime = runtime.0.clone();
+            open_run(run_id, &runtime, window, cx);
+        }
     }
 
     /// Makes `line` the active line of the document.
@@ -955,6 +950,12 @@ mod tests {
             cx.set_global(AutomationRuntimeHandle(runtime.clone()));
             runtime
         });
+        workspace.update(cx, |w, cx| {
+            w.set_destination(document, Some("mine.ass".into()), cx);
+            let other = w.create_new_in(WindowId(1), cx);
+            w.set_active(other, cx);
+            assert_ne!(w.active_document(), Some(document));
+        });
         ends(RunOutcome::HelperLost, cx);
         assert!(!read_only(cx));
         assert_eq!(lines(cx), before);
@@ -962,6 +963,7 @@ mod tests {
         runtime.read_with(cx, |rt, _| {
             let run = rt.progress().runs().run(run_id).expect("in the log");
             assert_eq!(run.state, "failed");
+            assert_eq!(run.document, "mine.ass");
         });
 
         ends(RunOutcome::Ok, cx);
