@@ -35,11 +35,11 @@ Three rules hold for every screen:
   - **What isn't carried over:** remarks at the top of the file, an earlier style with the name of a later one (players use the later one), fonts that can't be read, paths only this computer has, and any other row the reader couldn't place, each with its text. With nothing to list, one row: "Everything is carried over."
   - **Scripts that can load when you open the .hss again**, only when there are any: scripts the `.ass` named without saying where they are, so HikariSub didn't find them. Each with its path, and the note "HikariSub asks before it runs one, unless you already allowed it."
   - ☐ **Delete ep04.ass afterwards**, off at first.
-  - In a Repository, under it and only with it ticked: ☑ **Commit both changes together: "Convert ep04.ass to ep04.hss"**. "Only these two files are committed. Everything else stays as it is."
+  - In a trusted Repository with no merge or rebase open, under it and only with it ticked: ☑ **Commit both changes together: "Convert ep04.ass to ep04.hss"**. "Only these two files are committed. Everything else stays as it is."
   - **Convert** · **Cancel**.
 - **An `ep04.hss` that exists already** is never overwritten without asking: "ep04.hss exists already. Replace it?" **Replace** · **Choose another name…** · **Cancel**.
 - **The tab stays.** It becomes the `.hss`, with its undo history, its selection and its video. If the file can't be written, it stays the `.ass` it was.
-- **Delete** moves the `.ass` to the trash. If it isn't the file HikariSub last read, or the disk didn't confirm the `.hss`, it stays, and a notice says so.
+- **Delete** moves the `.ass` to the trash. If it isn't the file HikariSub last read, or the disk didn't confirm the `.hss`, it stays, and a notice says so. Then nothing is committed either. If only the commit fails, both files keep their changes, and a notice gives the reason.
 - **Unsaved changes** in the `.ass` go into the `.hss`. The `.ass` on disk isn't touched, unless it is deleted.
 - Afterwards a toast says "Converted to ep04.hss", and, when it wasn't deleted, "ep04.ass is still in the folder."
 
