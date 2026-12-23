@@ -1,6 +1,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
+use std::thread;
 use std::time::Duration;
 
 use gpui::{App, Entity};
@@ -14,16 +15,30 @@ use hikari_ai::cli::{
     detect_agent_install, find_agent_cli, probe_agent_cli,
 };
 use hikari_ai::features::{
-    ANTIGRAVITY_AGENT_ID, AiFeaturePorts, AiFeatures, OPENCODE_AGENT_ID, PrivateTokenFile,
-    is_inside,
+    ANTIGRAVITY_AGENT_ID, AiFeaturePorts, AiFeatures, DynKeyStore, OPENCODE_AGENT_ID,
+    PrivateTokenFile, is_inside,
 };
-use hikari_ai::signin::CodexLease;
+use hikari_ai::signin::{CodexLease, codex_auth_path};
 use hikari_os_hooks::{is_for_user_alone, keep_for_user_alone};
 use hikari_shell::{ProjectChanged, ProjectsEntity, ProjectsHandle};
 
 /// Where the Codex that HikariSub runs keeps its sign-in and settings, apart from the user's own.
 pub(crate) fn codex_home(user_folder: &Path) -> PathBuf {
     user_folder.join("ai/agents/codex/home")
+}
+
+/// Lends the Codex sign-in into its folder, after taking back what a crash left there.
+pub(crate) struct CodexSignIn {
+    home: PathBuf,
+    leftover: Once,
+}
+
+impl CodexSignIn {
+    fn lease(&self, keys: &Arc<Mutex<DynKeyStore>>) -> CodexLease<DynKeyStore> {
+        let lease = CodexLease::new(Arc::clone(keys), &self.home, Arc::new(is_private));
+        self.leftover.call_once(|| lease.take_back_leftover());
+        lease
+    }
 }
 
 fn is_private(folder: &Path) -> bool {
@@ -62,6 +77,20 @@ impl ProjectFolders {
         })
         .detach();
     }
+}
+
+/// Lends sign-ins only while the app runs: takes back what a crash left, and ends the agents on quit.
+pub(crate) fn lend_while_running(features: &AiFeatures, codex: Option<Arc<CodexSignIn>>, cx: &App) {
+    if let Some(codex) = codex.filter(|codex| codex_auth_path(&codex.home).exists()) {
+        let keys = features.key_store();
+        thread::spawn(move || codex.lease(&keys));
+    }
+    let features = features.clone();
+    cx.on_app_quit(move |_| {
+        features.close();
+        async {}
+    })
+    .detach();
 }
 
 struct WebFetcher(ureq::Agent);
@@ -141,14 +170,18 @@ pub(crate) fn agent_ports(
     user_folder: Option<&Path>,
     projects: &ProjectFolders,
     ports: &mut AiFeaturePorts,
-) {
+) -> Option<Arc<CodexSignIn>> {
     let (Some(user_folder), Some(home), Ok(bridge)) =
         (user_folder, env::home_dir(), env::current_exe())
     else {
-        return;
+        return None;
     };
     let ai = user_folder.join("ai");
     let agents = ai.join("agents");
+    let codex_sign_in = Arc::new(CodexSignIn {
+        home: codex_home(user_folder),
+        leftover: Once::new(),
+    });
 
     ports.agents = Some(Arc::new({
         let (projects, agents, home, bridge) = (
@@ -157,19 +190,15 @@ pub(crate) fn agent_ports(
             home.clone(),
             bridge.clone(),
         );
-        let codex_home = codex_home(user_folder);
+        let codex_sign_in = Arc::clone(&codex_sign_in);
         move |broker, keys| {
             if let Some(claude) = projects.agent_program("claude") {
                 broker.register("claude", claude_agent(claude, &home, agents.join("claude")));
             }
             if let Some(codex) = projects.agent_program("codex") {
-                let lease = Arc::new(CodexLease::new(
-                    Arc::clone(keys),
-                    &codex_home,
-                    Arc::new(is_private),
-                ));
+                let lease = Arc::new(codex_sign_in.lease(keys));
                 let work = agents.join("codex/work");
-                if let Some(spec) = codex_agent(codex, &codex_home, work, lease, &bridge) {
+                if let Some(spec) = codex_agent(codex, &codex_sign_in.home, work, lease, &bridge) {
                     broker.register("codex", spec);
                 }
             }
@@ -235,6 +264,7 @@ pub(crate) fn agent_ports(
         (!version.is_empty()).then_some(version)
     }));
     ports.use_catalog = true;
+    Some(codex_sign_in)
 }
 
 #[cfg(test)]

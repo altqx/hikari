@@ -528,6 +528,26 @@ fn gemini_form(key: &str) -> ProviderForm {
 }
 
 #[test]
+fn signing_out_of_codex_ends_it_unless_the_keychain_refuses() {
+    let env = Env::new("sign-out", false);
+    let ended = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&ended);
+    env.ai.on_agent_ending(Arc::new(move |agent| {
+        seen.lock().unwrap().push(agent.to_owned())
+    }));
+
+    env.keys.lock().unwrap().fail_with = Some(KeyError::Denied);
+    env.ctrl.sign_out_codex();
+    assert_eq!(env.ctrl.codex().error, "keychain");
+    assert!(ended.lock().unwrap().is_empty());
+
+    env.keys.lock().unwrap().fail_with = None;
+    env.ctrl.sign_out_codex();
+    assert_eq!(env.ctrl.codex().signed_in, Some(false));
+    assert_eq!(*ended.lock().unwrap(), ["codex"]);
+}
+
+#[test]
 fn adding_gemini_tests_typed_key_then_stores_it_and_models() {
     let e = Env::new("add-gemini", true);
     e.ctrl.open_draft();

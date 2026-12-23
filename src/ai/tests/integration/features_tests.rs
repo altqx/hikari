@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use hikari_ai::broker::custom_acp_agent;
+use hikari_ai::broker::{AGENT_START, AgentSpec, custom_acp_agent};
 use hikari_ai::cli::find_agent_cli;
 use hikari_ai::features::{AcpAgent, AiFeaturePorts, AiFeatures, AiMcp, AiSettingsStore};
 use hikari_ai::mcp_server::{McpBridgeClient, read_mcp_endpoint};
@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
@@ -244,6 +245,56 @@ fn acp_agents_found_and_users_own_added_again_when_list_changes() {
     ai.set_custom_agents(&[]);
     assert!(!ai.agent_broker().unwrap().has_spec("acp:custom-1"));
     assert!(ai.agent_broker().unwrap().has_spec("acp:opencode"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn signing_out_or_quitting_ends_the_agents_and_takes_back_what_they_were_lent() {
+    let dir = temp_dir("close");
+    let settings = new_settings();
+    settings
+        .lock()
+        .unwrap()
+        .set(setting_ids::AI_OFF, false)
+        .unwrap();
+    let returned = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&returned);
+    let mut ports = base_ports(&dir, Arc::new(Counts::default()), true);
+    ports.agents = Some(Arc::new(move |broker, _| {
+        let counted = Arc::clone(&counted);
+        let spec = AgentSpec {
+            program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
+            arguments: vec!["agent".to_owned()],
+            after: Some(Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            })),
+            ..AgentSpec::default()
+        };
+        broker.register("signed-in", spec);
+    }));
+    let ai = AiFeatures::new(settings, ports);
+    assert!(ai.sidecar_for_action().is_some());
+    let broker = ai.agent_broker().unwrap();
+    let sign_out = |ai: &AiFeatures| ai.end_agent("signed-in");
+    for (times, end) in [
+        (1, &sign_out as &dyn Fn(&AiFeatures)),
+        (2, &AiFeatures::close as &dyn Fn(&AiFeatures)),
+    ] {
+        let (started, start) = channel();
+        broker.call(
+            AGENT_START,
+            &json!({ "process": times, "agent": "signed-in" }),
+            Box::new(move |answer| started.send(answer).unwrap()),
+        );
+        start.recv().unwrap().unwrap();
+        assert_eq!(broker.running_count(), 1);
+
+        end(&ai);
+
+        assert_eq!(broker.running_count(), 0);
+        assert_eq!(returned.load(Ordering::SeqCst), times);
+    }
+    assert!(ai.agent_broker().is_none());
     let _ = fs::remove_dir_all(&dir);
 }
 

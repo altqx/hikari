@@ -461,9 +461,10 @@ fn install_ai_runtime(
         });
     }
     let agent_folders = ProjectFolders::default();
-    ai_agents::agent_ports(user_folder, &agent_folders, &mut ports);
+    let codex_sign_in = ai_agents::agent_ports(user_folder, &agent_folders, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
     agent_folders.follow(&features, cx);
+    ai_agents::lend_while_running(&features, codex_sign_in, cx);
     if has_ai_updater {
         ai_updates::install(features.clone(), cx);
     }

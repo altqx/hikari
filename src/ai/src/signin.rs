@@ -305,9 +305,20 @@ impl<K: KeyStore + Send + 'static> CodexLease<K> {
             return;
         }
         *users -= 1;
-        if *users > 0 {
-            return;
+        if *users == 0 {
+            self.give_back();
         }
+    }
+
+    /// Takes back the sign-in that an app which didn't quit normally left lent.
+    pub fn take_back_leftover(&self) {
+        let users = self.users.lock().expect("codex lease mutex");
+        if *users == 0 && self.auth_path().exists() {
+            self.give_back();
+        }
+    }
+
+    fn give_back(&self) {
         let path = self.auth_path();
         let mut keys = self.keys.lock().expect("keys mutex");
         let kept = keys
@@ -557,14 +568,14 @@ impl<K: KeyStore + Send + 'static> AiSignIn<K> {
     }
 
     pub fn sign_out_codex(&self) -> Result<(), KeyError> {
-        let res = self.keys.lock().expect("keys mutex").remove(CODEX_SECRET);
+        match self.keys.lock().expect("keys mutex").remove(CODEX_SECRET) {
+            Ok(()) | Err(KeyError::NotFound) => {}
+            Err(e) => return Err(e),
+        }
         if let Some(home) = self.codex_home.lock().expect("codex home mutex").clone() {
             let _ = fs::remove_file(codex_auth_path(&home));
         }
-        match res {
-            Ok(()) | Err(KeyError::NotFound) => Ok(()),
-            Err(e) => Err(e),
-        }
+        Ok(())
     }
 
     pub fn refresh_codex(&self) -> Result<SignedIn, SignInFailure> {
@@ -1178,6 +1189,34 @@ mod tests {
             left.access, "at4",
             "a sign-in the keychain can't take stays"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_start_takes_back_the_sign_in_a_crash_left() {
+        let dir = temp_dir("lease-crash");
+        let session = |access: &str| CodexSession {
+            access: access.to_owned(),
+            refresh: "rt".to_owned(),
+            account_id: "acc".to_owned(),
+            ..CodexSession::default()
+        };
+        for (stored, kept) in [(Some("old"), Some("refreshed")), (None, None)] {
+            let keys = Arc::new(Mutex::new(MemKeys::default()));
+            if let Some(access) = stored {
+                let stored = session_to_json(&session(access));
+                keys.lock().unwrap().write(CODEX_SECRET, &stored).unwrap();
+            }
+            let lease = CodexLease::new(Arc::clone(&keys), &dir, Arc::new(|_| true));
+            write_codex_auth(&lease.auth_path(), &session("refreshed"), &|_| true);
+
+            lease.take_back_leftover();
+
+            assert!(!lease.auth_path().exists());
+            let saved = keys.lock().unwrap().read(CODEX_SECRET).ok();
+            let saved = saved.and_then(|json| session_from_json(&json));
+            assert_eq!(saved.map(|s| s.access).as_deref(), kept);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -601,6 +601,7 @@ struct AgentCache {
 
 type BusySourceFn = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type RolledBackCb = Arc<dyn Fn(&str, &str) + Send + Sync>;
+pub type AgentEndingCb = Arc<dyn Fn(&str) + Send + Sync>;
 
 struct FeaturesInner {
     live: Option<Live>,
@@ -621,6 +622,7 @@ struct FeaturesInner {
     on_components_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
     on_rolled_back: Vec<RolledBackCb>,
     on_agents_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
+    on_agent_ending: Vec<AgentEndingCb>,
 }
 
 struct FeaturesState {
@@ -678,6 +680,7 @@ impl AiFeatures {
                     on_components_changed: Vec::new(),
                     on_rolled_back: Vec::new(),
                     on_agents_changed: Vec::new(),
+                    on_agent_ending: Vec::new(),
                 }),
             }),
         };
@@ -738,6 +741,32 @@ impl AiFeatures {
             .push(cb);
     }
 
+    pub fn on_agent_ending(&self, cb: AgentEndingCb) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .on_agent_ending
+            .push(cb);
+    }
+
+    /// Ends the chats and every process of `agent`, as after signing out of it.
+    pub fn end_agent(&self, agent: &str) {
+        let cbs = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .on_agent_ending
+            .clone();
+        for cb in cbs {
+            cb(agent);
+        }
+        if let Some(broker) = self.agent_broker() {
+            broker.kill_agent(agent);
+        }
+    }
+
     /// Re-evaluates all `ai.*` settings (call after mutating [`Settings`]).
     pub fn sync_setting(&self, id: &str) {
         match id {
@@ -789,14 +818,7 @@ impl AiFeatures {
             return;
         }
         if wanted {
-            let keys = Arc::new(Mutex::new(DynKeyStore(
-                self.state
-                    .ports
-                    .key_store
-                    .as_ref()
-                    .map(|f| f())
-                    .unwrap_or_else(|| Box::new(NullKeyStore)),
-            )));
+            let keys = self.new_key_store();
             let antigravity = self.state.ports.antigravity_token.as_ref().map(|token| {
                 Arc::new(TokenFileLease::new(
                     Arc::clone(&keys),
@@ -1003,6 +1025,21 @@ impl AiFeatures {
             .live
             .as_ref()
             .map(|l| Arc::clone(&l.mcp))
+    }
+
+    /// The key store everything uses while AI is on, or a new one while it is off.
+    pub fn key_store(&self) -> Arc<Mutex<DynKeyStore>> {
+        let inner = self.state.inner.lock().expect("features");
+        match &inner.live {
+            Some(live) => Arc::clone(&live.keys),
+            None => self.new_key_store(),
+        }
+    }
+
+    fn new_key_store(&self) -> Arc<Mutex<DynKeyStore>> {
+        let store = self.state.ports.key_store.as_ref().map(|make| make());
+        let store = store.unwrap_or_else(|| Box::new(NullKeyStore));
+        Arc::new(Mutex::new(DynKeyStore(store)))
     }
 
     pub fn sign_in(&self) -> Option<Arc<AiSignIn<DynKeyStore>>> {
@@ -1725,6 +1762,20 @@ impl AiFeatures {
         }
         self.emit_components_changed();
         true
+    }
+
+    /// Ends every agent, so each gives back what it was lent, then the sidecar. Call it when the app quits.
+    pub fn close(&self) {
+        let live = self.state.inner.lock().expect("features").live.take();
+        let Some(live) = live else {
+            return;
+        };
+        if let Some(agents) = live.agents {
+            agents.kill_all();
+        }
+        if let Some(host) = live.host {
+            host.shutdown();
+        }
     }
 
     pub fn replace_host(&self) {
