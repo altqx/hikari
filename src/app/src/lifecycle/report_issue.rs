@@ -84,7 +84,7 @@ pub(super) fn text_area(
         .id(id)
         .h(px(height))
         .items_start()
-        .py(px(4.0))
+        .py(px(2.0))
         .capture_action(|_: &OutdentInline, window, cx| {
             window.focus_prev(cx);
             mark_focused_as_tab(window, cx);
@@ -452,6 +452,7 @@ impl ReportIssueWindow {
         let weak = cx.weak_entity();
         let picker = SegmentedButtons::new("report-issue-kind", kinds, self.kind)
             .aria_label(tr(cx, "reports-kind"))
+            .shortens()
             .on_activate(move |index, window, cx| {
                 let _ = weak.update(cx, |this, cx| this.set_kind(index, window, cx));
             });
