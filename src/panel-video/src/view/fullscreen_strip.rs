@@ -121,7 +121,8 @@ impl VideoPanelView {
         .flex_1()
         .min_w_0()
         .h(px(SEEK_SLIDER_HEIGHT))
-        .child(ticks);
+        .child(ticks)
+        .children(self.chapter_marks(frame_count, dir, pal, cx));
         seek = self.seek_bar_value(seek, has_video, frame_count, cx);
         if has_video {
             seek = seek.on_mouse_down(

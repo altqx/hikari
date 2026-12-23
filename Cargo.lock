@@ -4500,10 +4500,15 @@ name = "hikari-mkv-panel"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-dock",
+ "hikari-document",
+ "hikari-hss-mux",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-matroska",
+ "hikari-settings",
  "hikari-shell",
  "hikari-test-support",
  "hikari-theme",
