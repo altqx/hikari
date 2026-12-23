@@ -232,6 +232,7 @@ impl PanelRegistration for PluginWidgetPanelRegistration {
             name: self.spec.dock_id.clone(),
             title: SharedString::from(self.spec.title.clone()),
             icon: Some(SharedString::from(self.spec.icon_role.clone())),
+            tip: None,
             min_size: size(px(min_w as f32), px(min_h as f32)),
             closable: true,
             floatable: true,
