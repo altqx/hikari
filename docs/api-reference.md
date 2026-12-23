@@ -1,6 +1,6 @@
 # Hikari API reference
 
-Version 1 of the Hikari API, generated from HikariSub's own registry: the same reference `hikarisub --export-docs` writes to `api.json`. A plugin calls these operations with `hikari.call(operation, params)`, or `api.call` in a QML panel, and listens to the events with `hikari.events.on(name, fn)`.
+Version 1 of the Hikari API, generated from HikariSub's own registry: the same reference `hikarisub --export-docs` writes to `api.json`. A plugin's code calls these operations with `call(operation, params)` and asks for the events with `events::subscribe(name)`. A web view panel calls the operations with `hikari.call(operation, params)`.
 
 ## Operations
 
