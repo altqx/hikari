@@ -8,6 +8,7 @@ use gpui::{App, AsyncApp, Entity, Global, Subscription};
 use hikari_ai::AiApiHost;
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
 use hikari_ai::review_controller::ReviewController;
+use hikari_ai::settings_controller::AiSettingsController;
 use hikari_automation_ui::{AutomationRuntimeConfig, AutomationRuntimeHandle, edit_script};
 use hikari_shell::{
     ActiveDocumentChanged, I18nHandle, ProjectChanged, ProjectsHandle, WorkspaceChanged,
@@ -39,12 +40,14 @@ pub(crate) struct AppAgentWorkspaceHost {
     user_folder: Option<PathBuf>,
     api: Arc<dyn AiApiHost>,
     review: Arc<ReviewController>,
+    ai_settings: AiSettingsController,
 }
 
 impl AppAgentWorkspaceHost {
     pub(crate) fn new(
         api: Arc<dyn AiApiHost>,
         review: Arc<ReviewController>,
+        ai_settings: AiSettingsController,
         user_folder: Option<&Path>,
     ) -> (Arc<Self>, UnboundedReceiver<HostRequest>) {
         let (requests, rx) = unbounded();
@@ -54,6 +57,7 @@ impl AppAgentWorkspaceHost {
             user_folder: user_folder.map(Path::to_path_buf),
             api,
             review,
+            ai_settings,
         });
         (host, rx)
     }
@@ -134,6 +138,14 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
         self.with_tab(doc_id, |tab| tab.2.clone()).flatten()
     }
 
+    fn lacks_key(&self, provider_id: &str) -> bool {
+        self.ai_settings.lacks_key(provider_id)
+    }
+
+    fn codex_signed_out(&self) -> bool {
+        self.ai_settings.codex_signed_out()
+    }
+
     fn open_url(&self, url: &str) -> bool {
         let allowed = url.starts_with("https://") || url.starts_with("http://");
         allowed && self.request(HostRequest::OpenLink(url.to_owned()))
@@ -202,6 +214,11 @@ pub(crate) fn bind_agent_host(
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) else {
         return;
     };
+    let agent = controller.clone();
+    host.ai_settings.on_changed(Arc::new(move || {
+        agent.notify_providers_changed();
+        true
+    }));
     let refresh = move |workspace: &Entity<WorkspaceEntity>, cx: &App| {
         host.refresh(workspace, &controller, cx);
     };
@@ -267,10 +284,8 @@ mod tests {
 
     #[gpui::test]
     fn the_agent_follows_the_window_in_use_when_no_window_has_a_document(cx: &mut TestAppContext) {
-        let (host, urls) =
-            AppAgentWorkspaceHost::new(Arc::new(NoApi), Arc::new(ReviewController::new()), None);
         let second = WindowId(1);
-        cx.update(|cx| {
+        let host = cx.update(|cx| {
             install_shell_globals(cx);
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace));
@@ -287,8 +302,15 @@ mod tests {
             cx.set_global(SettingsHandle(settings.clone()));
             let store = new_ai_settings_store(settings.read(cx));
             let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
+            let (host, urls) = AppAgentWorkspaceHost::new(
+                Arc::new(NoApi),
+                Arc::new(ReviewController::new()),
+                AiSettingsController::new(features.clone()),
+                None,
+            );
             let controller = AgentController::new(features, store, host.clone(), None);
             bind_agent_host(host.clone(), controller, urls, cx);
+            host
         });
         assert_eq!(host.project_folder().as_deref(), Some("/first"));
 

@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
@@ -29,6 +29,7 @@ use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
 use crate::{I18nHandle, SettingsHandle};
 
+mod workspace_loading;
 mod workspace_reference;
 mod workspace_reload;
 mod workspace_tabs;
@@ -1439,6 +1440,7 @@ pub struct WorkspaceEntity {
     project_garbage_source: Option<ProjectGarbageSource>,
     opened_file_hook: Option<OpenedFileHook>,
     titles: HashMap<DocumentId, String>,
+    loading: HashSet<DocumentId>,
 }
 
 /// Builds a document's `[Aegisub Project Garbage]` edits for a save to the given destination. The
@@ -1477,6 +1479,20 @@ fn new_documents_are_hss(window: WindowId, cx: &App) -> bool {
     })
 }
 
+fn new_session(window: WindowId, cx: &App) -> DocumentSession {
+    let styles = cx
+        .try_global::<NewFileStylesSource>()
+        .map(|source| source.0)
+        .and_then(|source| source(window, cx));
+    let mut session = DocumentSession::new_ass(styles.as_ref());
+    if new_documents_are_hss(window, cx)
+        && let Ok(native) = new_hss()
+    {
+        session.set_native(native.as_ref());
+    }
+    session
+}
+
 /// The styles a file made in a window starts with; the built-in one without it.
 pub struct NewFileStylesSource(pub fn(WindowId, &App) -> Option<NewFileStyles>);
 
@@ -1504,6 +1520,7 @@ impl WorkspaceEntity {
             project_garbage_source: None,
             opened_file_hook: None,
             titles: HashMap::new(),
+            loading: HashSet::new(),
         }
     }
 
@@ -1738,16 +1755,7 @@ impl WorkspaceEntity {
     }
 
     pub fn create_new_in(&mut self, window: WindowId, cx: &mut Context<Self>) -> DocumentId {
-        let styles = cx
-            .try_global::<NewFileStylesSource>()
-            .map(|source| source.0)
-            .and_then(|source| source(window, cx));
-        let mut session = DocumentSession::new_ass(styles.as_ref());
-        if new_documents_are_hss(window, cx)
-            && let Ok(native) = new_hss()
-        {
-            session.set_native(native.as_ref());
-        }
+        let session = new_session(window, cx);
         let entity = cx.new(|_| DocumentSessionEntity::new(session));
         self.open_tab(window, entity, None, None, cx)
     }
@@ -1852,26 +1860,14 @@ impl WorkspaceEntity {
         }
 
         let imported = staged.is_import();
-        let mut session = opened_session(staged.loaded);
-        if let Some(hook) = self.opened_file_hook.clone() {
-            hook(window, &mut session, cx);
-        }
-
+        let session = self.session_of_opened_file(window, imported, staged.loaded, cx);
+        let entity = cx.new(|_| DocumentSessionEntity::new(session));
         if imported {
-            session.mark_unsaved();
-            let entity = cx.new(|_| DocumentSessionEntity::new(session));
-            let title = staged.path.with_extension("ass");
             let id = self.open_tab(window, entity, None, None, cx);
-            if let Some(name) = title.file_name() {
-                self.set_title(id, name.to_string_lossy(), cx);
-            }
-            if let Some(meta) = self.meta.get_mut(&id) {
-                meta.imported_from = Some(staged.path);
-            }
+            self.note_import(id, staged.path, cx);
             return Ok(id);
         }
 
-        let entity = cx.new(|_| DocumentSessionEntity::new(session));
         Ok(self.open_tab(
             window,
             entity,
@@ -1879,6 +1875,32 @@ impl WorkspaceEntity {
             Some(staged.file_bytes),
             cx,
         ))
+    }
+
+    fn session_of_opened_file(
+        &self,
+        window: WindowId,
+        imported: bool,
+        loaded: Loaded,
+        cx: &App,
+    ) -> DocumentSession {
+        let mut session = opened_session(loaded);
+        if let Some(hook) = self.opened_file_hook.clone() {
+            hook(window, &mut session, cx);
+        }
+        if imported {
+            session.mark_unsaved();
+        }
+        session
+    }
+
+    fn note_import(&mut self, id: DocumentId, from: PathBuf, cx: &mut Context<Self>) {
+        if let Some(name) = from.with_extension("ass").file_name() {
+            self.set_title(id, name.to_string_lossy(), cx);
+        }
+        if let Some(meta) = self.meta.get_mut(&id) {
+            meta.imported_from = Some(from);
+        }
     }
 
     fn replace_loaded(
@@ -1933,6 +1955,7 @@ impl WorkspaceEntity {
         }
         self.meta.remove(&id);
         self.titles.remove(&id);
+        self.loading.remove(&id);
         self.drop_tab(id.into(), cx);
         self.reference_after_close(id, cx);
         cx.emit(WorkspaceChanged::Closed(id));
@@ -1948,6 +1971,9 @@ impl WorkspaceEntity {
         cx: &mut Context<Self>,
     ) -> Result<SavePlan, SaveRefusal> {
         let meta = self.meta.get(&id).ok_or(SaveRefusal::UnknownDocument)?;
+        if self.is_loading(id) {
+            return Err(SaveRefusal::NoDestination);
+        }
         let entity = self
             .sessions
             .get(&id)

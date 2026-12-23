@@ -16,6 +16,7 @@ use super::threads::chip;
 use super::timeline::{card, link_button, money_text, token_text};
 use super::{AgentPanelView, clear};
 use crate::direction::{flow_row, padded};
+use crate::widgets::ScrollBox;
 use crate::{tr_cx, tr_fmt_cx};
 
 pub(super) const TAG_SOURCES: u32 = 0;
@@ -923,12 +924,11 @@ impl AgentPanelView {
             let name = about_name(s(about, "what"))?;
             let text = s(about, "text").to_owned();
             let box_id = ElementId::Name(format!("agentAbout-{index}-{row}").into());
-            let shown = div()
-                .id(box_id)
-                .w_full()
-                .max_h(px(ABOUT_HEIGHT))
-                .overflow_y_scroll()
-                .child(wrap_label(text, roles.text()));
+            let shown = ScrollBox {
+                id: box_id,
+                max_height: ABOUT_HEIGHT,
+                content: wrap_label(text, roles.text()).into_any_element(),
+            };
             Some(
                 div()
                     .w_full()
@@ -1106,10 +1106,7 @@ impl AgentPanelView {
                     .when(details_open, |d| {
                         d.child(
                             div()
-                                .id(("agentDetails", index))
                                 .w_full()
-                                .max_h(px(12.0 * 16.0 + 8.0))
-                                .overflow_y_scroll()
                                 .p(px(4.0))
                                 .rounded(px(ThemeMetrics::RADIUS))
                                 .bg(colour_to_rgba(roles.field()))
@@ -1118,7 +1115,13 @@ impl AgentPanelView {
                                 .font_family(UiFont::mono_family(cx))
                                 .type_role(TypeRole::SMALL, cx)
                                 .text_left()
-                                .child(SharedString::from(details)),
+                                .child(ScrollBox {
+                                    id: ("agentDetails", index).into(),
+                                    max_height: 12.0 * 16.0,
+                                    content: div()
+                                        .child(SharedString::from(details))
+                                        .into_any_element(),
+                                }),
                         )
                     }),
             );

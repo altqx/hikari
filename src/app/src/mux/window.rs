@@ -252,8 +252,10 @@ pub(crate) fn language_box(
     let languages = COMMON_LANGUAGES
         .iter()
         .map(|(tag, name)| SharedString::from(format!("{tag} · {}", tr(cx, name))));
+    let tags = COMMON_LANGUAGES.map(|(tag, _)| tag.into()).to_vec();
     let picks = field.clone();
     EditableComboBox::new(id, field, languages.collect::<Vec<_>>())
+        .values(tags)
         .aria_label(tr(cx, "matroska-mux-field-language"))
         .on_select(move |picked, window, cx| pick_language(&picks, picked, window, cx))
 }

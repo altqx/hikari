@@ -122,12 +122,14 @@ impl EditorPanel {
                         );
                     });
                 });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if event.button != MouseButton::Right {
                         return;
                     }
                     if let Some(field) = captured_drag(&releasing, phase, cx) {
-                        releasing.update(cx, |this, cx| this.release_field(field, cx));
+                        releasing.update(cx, |this, cx| {
+                            this.release_field(field, event.position, window, cx);
+                        });
                         cx.stop_propagation();
                     }
                 });

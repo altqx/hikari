@@ -340,6 +340,30 @@ pub fn queue_plugin_command(
     done: Option<CommandDone>,
     cx: &mut App,
 ) -> Result<(), RunRefusal> {
+    queue_work(plugin, done, cx, |process, now| {
+        process.run(command, args, via, now)
+    })
+}
+
+/// Queues a command as an AI tool that only reads, see [`PluginProcess::run_read_tool`].
+pub(crate) fn queue_read_tool(
+    plugin: &str,
+    command: &str,
+    args: Value,
+    done: CommandDone,
+    cx: &mut App,
+) -> Result<(), RunRefusal> {
+    queue_work(plugin, Some(done), cx, |process, now| {
+        process.run_read_tool(command, args, now)
+    })
+}
+
+fn queue_work(
+    plugin: &str,
+    done: Option<CommandDone>,
+    cx: &mut App,
+    queue: impl FnOnce(&mut PluginProcess, Instant) -> Result<u64, RunRefusal>,
+) -> Result<(), RunRefusal> {
     if !may_start(cx) || !cx.has_global::<PluginProcesses>() {
         return Err(RunRefusal::NotRunning);
     }
@@ -349,7 +373,7 @@ pub fn queue_plugin_command(
         .processes
         .get_mut(plugin)
         .ok_or(RunRefusal::NotRunning)?;
-    let ticket = process.run(command, args, via, Instant::now())?;
+    let ticket = queue(process, Instant::now())?;
     let queued = QueuedCommand { window, done };
     processes
         .commands
@@ -375,22 +399,7 @@ pub(crate) fn ask_plugin(
     done: CommandDone,
     cx: &mut App,
 ) -> Result<(), RunRefusal> {
-    if !may_start(cx) || !cx.has_global::<PluginProcesses>() {
-        return Err(RunRefusal::NotRunning);
-    }
-    let window = active_settings_window(cx);
-    let processes = cx.global_mut::<PluginProcesses>();
-    let process = processes
-        .processes
-        .get_mut(plugin)
-        .ok_or(RunRefusal::NotRunning)?;
-    let ticket = process.ask(ask, Instant::now())?;
-    let done = Some(done);
-    processes
-        .commands
-        .insert((plugin.to_owned(), ticket), QueuedCommand { window, done });
-    pump(cx);
-    Ok(())
+    queue_work(plugin, Some(done), cx, |process, now| process.ask(ask, now))
 }
 
 pub(crate) fn takes_commands(plugin: &str, cx: &App) -> bool {

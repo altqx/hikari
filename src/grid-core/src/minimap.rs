@@ -79,7 +79,8 @@ pub fn overlapping_rows(model: &LineTableModel, filter: &LineFilterModel) -> Vec
 }
 
 impl MinimapProjection {
-    /// Projects all visible rows of `filter` into `bucket_count` vertical buckets for off-thread rendering.
+    /// Projects all visible rows of `filter` into `bucket_count` vertical buckets, without
+    /// [`Self::mark_current`].
     pub fn build(
         model: &LineTableModel,
         filter: &LineFilterModel,
@@ -113,15 +114,6 @@ impl MinimapProjection {
             if overlaps.get(source_row) == Some(&true) {
                 b.has_overlap = true;
             }
-            if model.is_selected(source_row) {
-                b.has_selected = true;
-            }
-            if model.is_active(source_row) {
-                b.has_active = true;
-            }
-            if model.is_on_frame(source_row) {
-                b.has_playing_frame = true;
-            }
             if let Some(rec) = model.record_at(source_row) {
                 if rec.bookmark {
                     b.has_bookmark = true;
@@ -148,6 +140,31 @@ impl MinimapProjection {
         Self {
             visible_row_count,
             buckets,
+        }
+    }
+
+    /// Marks the selected Lines, the active one and those on the video's frame.
+    pub fn mark_current(&mut self, model: &LineTableModel, filter: &LineFilterModel) {
+        if self.buckets.is_empty() {
+            return;
+        }
+        let bucket_of = |id: &LineId| {
+            let row = filter.proxy_row(model.row_of(*id)?)?;
+            Some(row * self.buckets.len() / self.visible_row_count)
+        };
+        let selection = model.selection();
+        let selected: Vec<usize> = selection.selected.iter().filter_map(bucket_of).collect();
+        let active = selection.active.as_ref().and_then(bucket_of);
+        let on_frame = model.lines_on_frame().iter();
+        let on_frame: Vec<usize> = on_frame.filter_map(bucket_of).collect();
+        if let Some(at) = active {
+            self.buckets[at].has_active = true;
+        }
+        for at in selected {
+            self.buckets[at].has_selected = true;
+        }
+        for at in on_frame {
+            self.buckets[at].has_playing_frame = true;
         }
     }
 }

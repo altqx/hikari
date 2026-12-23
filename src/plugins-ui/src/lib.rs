@@ -37,8 +37,8 @@ use gpui::{App, BorrowAppContext as _};
 use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
 
 pub use commands::{
-    CommandConditions, PluginApiCommand, PluginPaletteCommand, api_commands, command_facts,
-    palette_commands, run_palette_command,
+    AiToolRefusal, CommandConditions, PluginApiCommand, PluginPaletteCommand, api_commands,
+    command_facts, palette_commands, run_ai_tool, run_palette_command,
 };
 pub use controller::{ChosenPlugin, PluginsPanelController, PluginsTab, SelectedPluginTarget};
 pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
