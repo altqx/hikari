@@ -252,7 +252,7 @@ impl DialogLayout {
     }
 
     /// Makes the window as wide as its widest row, like a qt-final dialog's `naturalWidth`; the
-    /// width given to [`Self::new`] is then not used. Not for a body with wrapping text.
+    /// width given to [`Self::new`] is then not used. Text that wraps must ask for a width of its own.
     pub fn fit_width(mut self) -> Self {
         self.fit_width = true;
         self
