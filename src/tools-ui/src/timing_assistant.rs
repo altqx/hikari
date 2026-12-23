@@ -9,9 +9,10 @@ use hikari_document::{DocumentSession, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, DocumentSessionEntity, I18nEntity, LocaleChanged,
-    MediaSessionChanged, MediaSessionHandle, OWN_ALT_LETTERS_CONTEXT, SettingsChanged,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, active_theme, colour_to_rgba,
+    CommandAvailability, CommandRegistry, DocumentSessionEntity, EmptyStateView, I18nEntity,
+    LocaleChanged, MediaSessionChanged, MediaSessionHandle, OWN_ALT_LETTERS_CONTEXT,
+    SettingsChanged, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, active_theme,
+    colour_to_rgba,
     controls::{BODY_TEXT, Button, ButtonKind, TextField},
 };
 use hikari_subtitle::SharedLine;
@@ -778,7 +779,13 @@ impl Render for TimingAssistantView {
             } else {
                 i18n.get("time-shift-select-a-line-to-time").into_owned()
             };
-            return root.child(div().id("assistant-empty").text_color(muted).child(msg));
+            return root.child(
+                div()
+                    .id("assistant-empty")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(EmptyStateView::new(msg).with_icon("timing-assistant")),
+            );
         };
         let s = line.suggestion;
 

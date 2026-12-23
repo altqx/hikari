@@ -2735,6 +2735,11 @@ impl ContextMenuSpec {
         self
     }
 
+    pub fn below_right(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.anchor = MenuAnchor::BelowRight(bounds);
+        self
+    }
+
     pub fn on_activate(
         mut self,
         handler: impl Fn(&str, &JsonValue, &mut Window, &mut gpui::App) -> bool + 'static,
@@ -2829,17 +2834,16 @@ impl ContextMenuHost {
     }
 
     pub fn open(&mut self, spec: ContextMenuSpec, cx: &mut Context<Self>) {
+        let width = px(220.0);
         let height = px(spec.items.len().max(1) as f32 * MENU_ROW_HEIGHT + 4.0);
         let approx = Bounds {
             origin: match spec.anchor {
                 MenuAnchor::Point(at) => at,
                 MenuAnchor::Below(bounds) => bounds.bottom_left(),
+                MenuAnchor::BelowRight(bounds) => bounds.bottom_right() - point(width, px(0.0)),
                 MenuAnchor::Above { at, .. } => at - point(px(0.0), height),
             },
-            size: Size {
-                width: px(220.0),
-                height,
-            },
+            size: Size { width, height },
         };
         self.nav = MenuNav::opened();
         if spec.first_row_highlighted {

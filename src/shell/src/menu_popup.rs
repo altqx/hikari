@@ -49,6 +49,8 @@ pub enum MenuAnchor {
     Point(Point<Pixels>),
     /// Hangs from the bottom edge of `Bounds` (menu bar titles, ⋯ buttons).
     Below(Bounds<Pixels>),
+    /// Like `Below`, with the right edges of the menu and `Bounds` lined up.
+    BelowRight(Bounds<Pixels>),
     /// Bottom-left at `at`; rows past `max_rows` scroll.
     Above {
         at: Point<Pixels>,
@@ -68,7 +70,9 @@ impl MenuAnchor {
                 max_width,
                 px(max_rows as f32 * MENU_ROW_HEIGHT + 2.0).min(viewport_height),
             ),
-            Self::Point(_) | Self::Below(_) => size(px(POPUP_MAX_WIDTH + 2.0), viewport_height),
+            Self::Point(_) | Self::Below(_) | Self::BelowRight(_) => {
+                size(px(POPUP_MAX_WIDTH + 2.0), viewport_height)
+            }
         }
     }
 }
@@ -838,8 +842,9 @@ pub fn render_menu_popups<V: MenuPopupHost>(
             cx,
         );
         let placed = if level == 0 {
-            let rtl = props.direction.is_rtl();
-            let hung_from = if rtl {
+            let from_right =
+                props.direction.is_rtl() || matches!(props.anchor, MenuAnchor::BelowRight(_));
+            let hung_from = if from_right {
                 Anchor::TopRight
             } else {
                 Anchor::TopLeft
@@ -854,10 +859,10 @@ pub fn render_menu_popups<V: MenuPopupHost>(
                         Anchor::BottomRight,
                     )
                     .anchor(hung_from),
-                MenuAnchor::Below(title) => anchored()
+                MenuAnchor::Below(title) | MenuAnchor::BelowRight(title) => anchored()
                     .attach(
                         title,
-                        if rtl {
+                        if from_right {
                             Anchor::BottomRight
                         } else {
                             Anchor::BottomLeft

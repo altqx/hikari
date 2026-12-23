@@ -16,11 +16,17 @@ pub mod shared_problems;
 mod shift_parts;
 pub mod shift_times_panel;
 mod shift_times_state;
+mod style_catalogue_actions;
+mod style_catalogues;
+mod style_choice;
+mod style_edit_request;
+mod style_list_actions;
 pub mod style_manager_panel;
 pub mod style_manager_window;
 pub mod style_preview;
 pub(crate) mod style_row;
 pub mod styles_panel;
+mod styles_panel_actions;
 mod time_field;
 pub mod timing_assistant;
 mod timing_postprocessor_panel;
@@ -121,13 +127,13 @@ pub use shift_times_panel::{
     TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, run_shift_times,
 };
 pub use shift_times_state::{AudioMark, apply_timing_layout_preset};
+pub use style_list_actions::CLEAN_STYLES_COMMAND_ID;
 pub use style_manager_panel::{
-    BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
-    STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
-    StyleEditorLayoutReport, StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration,
-    StyleManagerView, TransferClashInfo,
+    BORDER_STYLES, BorderStyleOption, CatalogRowInfo, STYLE_ENCODINGS, STYLE_MANAGER_COMMAND_ID,
+    STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot, StyleEditorLayoutReport,
+    StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration, StyleManagerView,
 };
-pub use style_manager_window::StyleStep;
+pub use style_manager_window::{CopyTarget, StyleStep};
 pub use styles_panel::StylesPanelView;
 pub use timing_assistant::{
     TIMING_ASSISTANT_ACCEPT_COMMAND_ID, TIMING_ASSISTANT_COMMAND_ID, TimingAssistantView,
@@ -627,6 +633,9 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
 /// `GLOBAL_EXPORT_SUBS_AS`) on `cx`.
 pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
     cx.set_global(style_manager_window::StyleCatalogDir(style_catalog_dir));
+    cx.set_global(hikari_shell::NewFileStylesSource(
+        style_catalogues::new_file_styles,
+    ));
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(FindReplacePanelRegistration);
@@ -723,6 +732,13 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 });
                 reg.set_needs(cmd, needs);
             }
+
+            style_edit_request::register(reg);
+            reg.register_handler(CLEAN_STYLES_COMMAND_ID, |_args, _window, cx| {
+                cx.defer(style_list_actions::run_clean_styles);
+                Ok(Value::Null)
+            });
+            reg.set_needs(CLEAN_STYLES_COMMAND_ID, &[Need::Document]);
         });
         attachments_window::register_attachments_command(cx);
     }

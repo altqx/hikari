@@ -82,9 +82,9 @@ pub mod window_spelling;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
-    I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
-    SharedSessionEntity, TabId, TabText, TabView, ViewTabId, ViewTabState, WindowDocumentChanged,
-    WorkspaceChanged, WorkspaceEntity, ask_view_to_close, open_view_tab,
+    I18nEntity, LocaleChanged, NewFileStylesSource, ProjectGarbageSource, SettingsChanged,
+    SettingsEntity, SharedSessionEntity, TabId, TabText, TabView, ViewTabId, ViewTabState,
+    WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity, ask_view_to_close, open_view_tab,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,

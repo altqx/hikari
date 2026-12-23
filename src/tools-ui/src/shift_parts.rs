@@ -37,6 +37,27 @@ const GAP: f32 = 8.0;
 
 type BoundsCell = Rc<Cell<Option<Bounds<Pixels>>>>;
 
+/// The tier the list `bucket` was last saved to.
+pub(crate) fn remembered_tier(bucket: &str, cx: &App) -> Tier {
+    cx.try_global::<SettingsHandle>()
+        .and_then(|settings| {
+            let rows = (settings.0.read(cx)).list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+            remembered_save_tier(&rows, bucket)
+        })
+        .unwrap_or(Tier::Project)
+}
+
+pub(crate) fn remember_tier(bucket: &str, tier: Tier, cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    settings.update(cx, |settings, cx| {
+        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        let rows = remember_save_tier(rows, bucket, tier);
+        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
+    });
+}
+
 pub(crate) fn text(key: &str, cx: &App) -> SharedString {
     crate::with_app_i18n(cx, |rt| rt.get(key).into_owned().into())
 }
@@ -146,23 +167,11 @@ impl ShiftPresetBar {
     }
 
     fn save_tier(&self, cx: &App) -> Tier {
-        cx.try_global::<SettingsHandle>()
-            .and_then(|s| {
-                let rows = s.0.read(cx).list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-                remembered_save_tier(&rows, self.save_tiers_bucket())
-            })
-            .unwrap_or(Tier::Project)
+        remembered_tier(self.save_tiers_bucket(), cx)
     }
 
     fn remember_tier(&self, tier: Tier, cx: &mut App) {
-        let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-            return;
-        };
-        settings.update(cx, |settings, cx| {
-            let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-            let rows = remember_save_tier(rows, self.save_tiers_bucket(), tier);
-            let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
-        });
+        remember_tier(self.save_tiers_bucket(), tier, cx);
     }
 
     fn typed_name(&self, cx: &App) -> String {
