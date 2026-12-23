@@ -58,6 +58,7 @@ fn main() {
         panel_id: "board".into(),
         locale: "en-US".into(),
         theme: ThemeTokens::dark_default(),
+        settings: json!({}),
     };
     bench("webview.bridge.build_init_script", |_| {
         black_box(build_init_script(&init_payload));

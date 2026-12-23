@@ -6,7 +6,7 @@ use hikari_shell::controls::{
     BusyIcon, Button, ControlColours, ProgressBar, ScrollBar, ToolButton, popover_surface, rgba,
 };
 use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, program_direction};
-use hikari_theme::Colour;
+use hikari_theme::{Colour, UiFont};
 
 use crate::panel::PANEL_AUTOMATION;
 use crate::progress::ProgressCardState;
@@ -242,7 +242,7 @@ impl ProgressCard {
         cx: &Context<Self>,
     ) -> AnyElement {
         let size = small_px(window, 1.0);
-        let height = size * 1.4 * LOG_LINES as f32;
+        let height = UiFont::current(cx).mono_text_line_height(size, cx) * LOG_LINES as f32;
         let long = self.lines > LOG_LINES;
         let lines = if long {
             let line = cx.processor(move |this: &mut Self, index: usize, window, cx| {

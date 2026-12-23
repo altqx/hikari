@@ -16,6 +16,7 @@ pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
 pub(crate) mod hss;
+pub(crate) mod hss_saved;
 mod line_groups;
 mod local_time;
 mod message_box;
@@ -25,12 +26,12 @@ mod report_issue;
 mod resolution_question;
 mod saving;
 pub(crate) mod session;
+mod star_prompt;
 pub(crate) mod telemetry;
 mod updates_ui;
 mod view_close;
 
-pub(crate) use ai_files::ai_files_question;
-pub(crate) use ass_conversion::convert_for_save;
+pub(crate) use ass_conversion::{convert_for_save, video_frame_ms};
 pub(crate) use crash_window::ai_component_rolled_back;
 pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
@@ -263,6 +264,7 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     if config.interactive {
         UpdatesUi::install(config.version.clone(), cx);
         updates_ui::register_bar_commands(cx);
+        star_prompt::install(cx);
         cx.on_app_quit(|cx| {
             prepare_to_install(cx);
             let exit = updates(cx).map(|u| Exit {

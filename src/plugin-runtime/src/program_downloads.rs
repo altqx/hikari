@@ -9,8 +9,8 @@ use hikari_plugin_protocol::manifest::{Manifest, ProgramDownload, ProgramRun};
 
 use crate::archive::{UnpackClaims, UnpackLimits, UnpackProblem, unpack_tar_gz};
 use crate::net::{
-    BodyEncoding, HttpRequest, HttpResponse, HttpTransport, MAX_REDIRECTS, TIMEOUT_MS,
-    resolve_redirect_url,
+    BodyEncoding, HttpRequest, HttpResponse, HttpTransport, MAX_REDIRECTS, resolve_redirect_url,
+    transfer_timeout_ms,
 };
 use crate::package::this_platform;
 use crate::zip::zip_entries;
@@ -200,7 +200,7 @@ impl PluginProgramDownloads {
             body: Vec::new(),
             encoding: BodyEncoding::Base64,
             max_response_bytes: expected_size,
-            timeout_ms: TIMEOUT_MS,
+            timeout_ms: transfer_timeout_ms(expected_size),
         };
         let resp = self.download(req, prog_id)?;
         if resp.status != 200 {
@@ -345,7 +345,8 @@ fn is_safe_plugin_dir_name(id: &str) -> bool {
         && id != ".."
 }
 
-fn verify_regular_file_no_symlinks(base: &Path, rel: &Path) -> Option<PathBuf> {
+/// The regular file `rel` inside `base`, or `None` when it or a folder on the way is a link.
+pub fn verify_regular_file_no_symlinks(base: &Path, rel: &Path) -> Option<PathBuf> {
     let parts: Vec<&std::ffi::OsStr> = rel
         .components()
         .map(|c| match c {
@@ -411,7 +412,7 @@ fn entry_rel_path(dl: &ProgramDownload) -> Option<PathBuf> {
     }
 }
 
-fn mark_executable(path: &Path) -> Result<(), String> {
+pub(crate) fn mark_executable(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

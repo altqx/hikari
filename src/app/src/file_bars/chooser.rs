@@ -126,13 +126,13 @@ impl Render for ListChooser {
             .flex()
             .flex_col()
             .gap(px(ThemeMetrics::SPACING[2]))
-            .text_size(type_role_size(BODY_TEXT_SIZE))
+            .text_size(type_role_size(BODY_TEXT_SIZE, cx))
             .text_align_for(dir)
             .when(!self.text.is_empty(), |d| {
                 d.child(
                     div()
                         .mt(px(4.0))
-                        .text_size(type_role_size(14.0))
+                        .text_size(type_role_size(14.0, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(self.text.clone()),
                 )

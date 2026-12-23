@@ -48,8 +48,8 @@ Schemas use a subset of JSON Schema 2020-12: `type`, `properties`, `required`, `
 | `vcs.stage`, `vcs.unstage`, `vcs.discard`, `vcs.commit`, `vcs.branch_create`, `vcs.switch`, `vcs.stash_push`, `vcs.stash_apply`, `vcs.fetch`, `vcs.pull`, `vcs.push` | write | AI threads only, in a trusted folder, one after the user's own jobs. What would change open files is refused with reason `unsaved_edits` while a tab of the repository has unsaved changes. A push never replaces commits, a large file isn't committed, and commits on no branch aren't left behind. |
 | `hosts.pull_requests`, `hosts.pull_request` | read | AI threads and MCP agents only: the open pull requests of a repository, and one with its texts, threads and Checks, read with the user's Account. The token is never given out. |
 | `hosts.pull_request_create` | write | AI threads only: opens a pull request of the current branch, once all its commits are pushed. |
-| `plugins.review` | read | A scaffolded or granted package as the install question shows it, with its text files and SHA-256. |
-| `plugins.scaffold` | write | A new plugin from the guide's template in the AI plugins folder, packed as a `.hikariplugin`; nothing installs. |
+| `plugins.review` | read | A granted package as the install question shows it, with its text files and the SHA-256 that stands for the package, its signature and the pinned key. |
+| `plugins.scaffold` | write | Answers `unavailable`: HikariSub can't build a plugin from source in this version. |
 | `plugins.install` | write | Installs the package the user approved in the agent's card; any other caller gets `not_granted` ([AI-written plugins](ai-agent.md#ai-written-plugins)). |
 | `plugins.run` | write | Runs an installed plugin's command. |
 | `typeset.perspective`, `typeset.clip`, `typeset.drawing`, `typeset.shift`, `typeset.hydra` | read | The [typesetting solvers](ai-tools.md#typesetting): a Line's text with a quad's transform, a clip, a drawing, an offset or a Hydra change written; nothing is applied. |
@@ -156,7 +156,7 @@ An error is `{code, message, data}`. The message is English text for developers 
 | `plugins.run` | write | all | Gains `args` and gives the command's `result`. | #1228 |
 | `presence.set_text` | write | plugins | Sets or clears the caller's text for `{plugin}` in the user's Discord status. | #1245 |
 
-"Plugins" means every plugin, Lua or program; AI and MCP callers get `not_granted`. `programs.*` need the plugin's `programs` permission, and `presence.set_text` its `presence` permission. While a plugin runs as a `read` [AI tool](plugins.md#ai-tools-and-mcp-servers), each of its write operations, and the services `net.fetch`, `files.write` and `hikari/settings.set`, answer `refused` with reason `read_tool`.
+"Plugins" means every plugin with code; AI and MCP callers get `not_granted`. `programs.*` need the plugin's `programs` permission, and `presence.set_text` its `presence` permission. While a plugin runs as a `read` [AI tool](plugins.md#ai-tools-and-mcp-servers), each of its write operations, and the services `net.fetch`, `files.write` and `hikari/settings.set`, answer `refused` with reason `read_tool`.
 
 | Event | When | Card |
 | --- | --- | --- |
@@ -409,7 +409,7 @@ Each setting in their results gains three optional fields:
 "projectable": {"type": "boolean", "description": "Whether a Project can override it on the Project tab."}
 ```
 
-They also list each running plugin's settings, as `plugin.<plugin id>.<setting id>` with that plugin as `source`. A `secret` setting is left out of the list. `settings.get` and `settings.set` refuse a `secret` with reason `private` for every caller; its plugin reads it with `hikari.settings.get`. For AI callers, `settings.set` of a `plugin.` setting joins the always-ask list beside `plugins.*` (#1228 amends [ai-agent.md](ai-agent.md)).
+They also list each running plugin's settings, as `plugin.<plugin id>.<setting id>` with that plugin as `source`. A `secret` setting is left out of the list. `settings.get` and `settings.set` refuse a `secret` with reason `private` for every caller; its plugin reads it with `settings::get`. For AI callers, `settings.set` of a `plugin.` setting joins the always-ask list beside `plugins.*` (#1228 amends [ai-agent.md](ai-agent.md)).
 
 ### `presence.set_text`
 
@@ -423,9 +423,26 @@ Write. Plugins only, with the `presence` permission. Sets the caller's text, whi
 
 Result: `{"type": "object", "additionalProperties": false}`.
 
+### Plugin services
+
+A running plugin can ask HikariSub for more than the operations above. These services aren't registry operations: they have no read/write mark and no `reference-v1.json` entry, and AI and MCP callers can't reach them, which answers `unknown_operation`. The plugin's [interface](../src/plugin-protocol/wit/hikari-plugin.wit) has functions for the ones it uses most. The others go through `api.call` by the exact name below; any other name is looked up among the operations.
+
+| Service | What it does | Rule |
+| --- | --- | --- |
+| `panels.render` | Draws one of the plugin's panels from a [widget tree](plugins.md#widgets). | Only a panel in the plugin's own `contributes.panels`. |
+| `panels.show` | Opens that panel. | The same. |
+| `panels.post` | Sends a message to the plugin's web view panel. | The same. |
+| `dialogs.show`, `dialogs.ask` | Shows a [dialog](plugins.md#dialogs); `ask` waits for its answer. | A dialog belongs to the plugin that shows it, and closes when that plugin stops. |
+| `dialogs.close` | Closes a dialog. | Only the plugin's own. |
+| `quick_pick.*`, `input_box.*` | [Quick picks and input boxes](#quick-picks-and-input-boxes). | Only while the plugin answers the user. |
+| `files.pick`, `files.folder`, `files.open`, `files.entries` | Gives the plugin a handle to a [file or folder](plugins.md#files). | A file the user picks or drops, the plugin's own folders, a folder in `permissions.files` that the user chose, and the trusted Project's folder. |
+| `net.fetch` | Makes an [HTTPS request](plugins.md#network). | Only to a host in `permissions.network.hosts`, and only while "Let plugins connect to the internet" is on. |
+
+While a plugin runs as a `read` [AI tool](plugins.md#ai-tools-and-mcp-servers), `net.fetch` answers `refused` with reason `read_tool`.
+
 ### Quick picks and input boxes
 
-#1236. These are plugin services, like `panels.*` and `dialogs.*`: the helper's `Ui` service carries them, and program plugins call them by name over JSON-RPC. They aren't registry operations, so they have no read/write mark and no `reference-v1.json` entry, and AI and MCP callers can't reach them. They need no permission, and open only while the plugin answers something the user started, as [Quick picks and input boxes](plugins.md#quick-picks-and-input-boxes) says; elsewhere they answer `refused` with reason `not_user_initiated`. Opening one closes any other in that window, which answers as cancelled.
+#1236. These are [plugin services](#plugin-services). They open only while the plugin answers something the user started, as [Quick picks and input boxes](plugins.md#quick-picks-and-input-boxes) says; elsewhere they answer `refused` with reason `not_user_initiated`. Opening one closes any other in that window, which answers as cancelled.
 
 | Service | What it does |
 | --- | --- |
@@ -512,7 +529,7 @@ A `pattern` that isn't a valid expression answers `invalid_params`. A `validatio
 "busy": {"type": "boolean", "description": "A check is pending: Enter waits for it."}
 ```
 
-`input_box.close` takes `{box}`. Both answer `{box}`, and a box that has closed answers `not_found`. A plugin has at most one open, apart from its quick pick. Its events reach `hikari.input_box.on`, or a program plugin's `input_box` request:
+`input_box.close` takes `{box}`. Both answer `{box}`, and a box that has closed answers `not_found`. A plugin has at most one open, apart from its quick pick. Its events reach the plugin as `input_box.event`:
 
 ```json
 {"type": "object", "properties": {
@@ -536,7 +553,7 @@ A `pattern` that isn't a valid expression answers `invalid_params`. A `validatio
 
 It answers `{"pick": "q1"}` (`{"type": "string", "pattern": "^q[0-9]{1,9}$"}`). `quick_pick.update` takes `{pick}` and any field `open` takes, and replaces what it names. `quick_pick.close` takes `{pick}`. Both answer `{pick}`, and a quick pick that has closed answers `not_found`. A plugin has at most one open.
 
-Its events reach the plugin's `hikari.quick_pick.on` handler, or a program plugin's `quick_pick` request:
+Its events reach the plugin as `quick_pick.event`:
 
 ```json
 {"type": "object", "properties": {
@@ -596,7 +613,7 @@ Its events reach the plugin's `hikari.quick_pick.on` handler, or a program plugi
  "required": ["ids"], "additionalProperties": false}
 ```
 
-Several `program.output` events of one process are delivered in order and never merged, unlike other events.
+The `program.output` events of one process arrive in order, and nothing is dropped. While the plugin is busy, what the program writes to one stream collects in one event, up to 64 KiB.
 
 ## Versioning
 

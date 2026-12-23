@@ -1,12 +1,13 @@
 mod karaoke_support;
 
+use hikari_ass::load_ass;
 use hikari_automation::{
-    BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, LuaScriptHost, PreviewRun, RunOutcome,
-    ScriptHostState, apply_macro_result, is_karaoke_line, is_preview_service, snapshot_for_macro,
+    BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, PreviewRun, RunOutcome, TemplaterRun,
+    apply_macro_result, is_karaoke_line, is_preview_service, snapshot_for_macro,
     template_preview_lines, template_preview_snapshot,
 };
 use hikari_document::{DocumentSession, SubtitleDocument};
-use hikari_lua_protocol::HostService;
+use hikari_lua_protocol::{HostService, MacroSnapshot};
 use hikari_subtitle::LineId;
 use karaoke_support::{
     corpus_dir, fake_measure_reply, helper_path, include_dir, line_text, load_ass_file,
@@ -44,27 +45,28 @@ impl PreviewHarness {
         );
         rx.recv_timeout(Duration::from_secs(30)).ok()
     }
+
+    fn apply(&self, snapshot: MacroSnapshot, once_started: impl FnOnce()) -> TemplaterRun {
+        assert!(self.runner.wait_ready(Duration::from_secs(10)));
+        let (tx, rx) = mpsc::channel();
+        self.runner.apply(
+            false,
+            snapshot,
+            Box::new(move |run| {
+                let _ = tx.send(run);
+            }),
+        );
+        once_started();
+        rx.recv_timeout(Duration::from_secs(30)).expect("ends")
+    }
 }
 
 fn applied(session: &mut DocumentSession) -> BTreeMap<LineId, Vec<String>> {
-    let host = LuaScriptHost::new(helper_path(), BUILTIN_KARAOKE_TEMPLATER, include_dir(), 3);
-    host.set_service_handler(Some(Arc::new(|r, reply| {
-        reply(fake_measure_reply(&r));
-    })));
-    host.load();
-    assert_eq!(
-        host.wait_loaded(Duration::from_secs(10)),
-        ScriptHostState::Ready,
-        "{}",
-        host.last_error()
-    );
     let snapshot = snapshot_for_macro(session).expect("snapshot");
-    assert!(host.run(0, &snapshot, false));
-    let (outcome, msg) = host
-        .wait_finished(Duration::from_secs(30))
-        .expect("finished");
-    assert_eq!(outcome, RunOutcome::Ok, "{msg}");
-    let res = host.last_result().expect("result");
+    let h = PreviewHarness::new();
+    let run = h.apply(snapshot.clone(), || {});
+    assert_eq!(run.outcome, RunOutcome::Ok, "{}", run.message);
+    let res = run.result.expect("result");
     apply_macro_result(session, &snapshot, &res, "Apply", "").expect("apply");
     let mut out: BTreeMap<LineId, Vec<String>> = BTreeMap::new();
     for l in session.document().lines() {
@@ -111,4 +113,27 @@ fn karaoke_preview_a_preview_is_what_apply_writes_for_the_line() {
     }
     let asked = h.asked.lock().unwrap();
     assert!(asked.iter().all(|&s| is_preview_service(s)));
+}
+
+#[test]
+fn a_stopped_apply_ends_without_a_result() {
+    let script = b"[Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha\n\
+        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,while true do end\n\
+        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\blur2}\n";
+    let document = SubtitleDocument::new(load_ass(script).document);
+    let mut session = DocumentSession::new(document, false);
+    let snapshot = snapshot_for_macro(&mut session).expect("snapshot");
+    let h = PreviewHarness::new();
+    let run = h.apply(snapshot, || h.runner.stop());
+    assert!(
+        matches!(
+            run.outcome,
+            RunOutcome::Cancelled | RunOutcome::ForceStopped
+        ),
+        "{:?}",
+        run.outcome
+    );
+    assert!(run.result.is_none());
 }

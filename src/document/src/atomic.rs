@@ -14,7 +14,7 @@ const MAX_TEMP_ATTEMPTS: u32 = 32;
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// A file as saves tell files apart: links followed, also when the file itself doesn't exist yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SaveTarget(PathBuf);
 
 impl SaveTarget {

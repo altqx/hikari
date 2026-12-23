@@ -412,6 +412,12 @@ where
         if changes_repository(command) {
             return changes_the_repository();
         }
+        if command.starts_with("macro:") {
+            return RiskCheck {
+                risk: Risk::Programs,
+                reason: RUNS_SCRIPT.to_owned(),
+            };
+        }
         let named = named(RISKY_COMMANDS, command);
         return if named.risk == Risk::None {
             command_arguments_risk(params, safe_folders, holds_code_or_settings)
@@ -845,6 +851,7 @@ mod tests {
             "GLOBAL_AUTOMATION_RELOAD_AUTOLOAD",
             "automation.run_macro",
             "karaoke.apply_template",
+            "macro:fade.lua:0",
             "plugin.x.run",
         ] {
             assert_eq!(command_risk(cmd), Risk::Programs, "{cmd}");

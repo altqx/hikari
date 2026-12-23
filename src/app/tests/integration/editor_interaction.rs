@@ -520,7 +520,7 @@ fn editor_workflow_edit_commit_undo_redo_save_and_reopen(cx: &mut TestAppContext
         "only the edited line changed on disk"
     );
     let tail = &saved[expected.len()..];
-    assert_eq!(tail, b"\r\n[Hikari]\r\nlayout=SGVsbG8=\r\n");
+    assert_eq!(tail, b"\r\n[Hikari]\r\nLayout=SGVsbG8=\r\n");
 
     let reopened = load_ass_file_sync(&copy, None).expect("reopen saved file");
     let first_line = reopened

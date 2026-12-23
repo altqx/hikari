@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui::{App, Entity};
 use hikari_ai::HttpFetcher;
 use hikari_ai::broker::{
-    ANTIGRAVITY_TOKEN_FILE, antigravity_agent, channel_problem, claude_agent, codex_agent,
-    custom_acp_agent, lend_roots, open_code_agent, system_roots,
+    ANTIGRAVITY_TOKEN_FILE, LentRoots, antigravity_agent, channel_problem, claude_agent,
+    codex_agent, custom_acp_agent, lend_roots, open_code_agent, system_roots,
 };
 use hikari_ai::cli::{
     AgentHost, AgentLatestSources, AgentLatestVersions, claude_update_channel,
@@ -18,6 +18,7 @@ use hikari_ai::features::{
     ANTIGRAVITY_AGENT_ID, AiFeaturePorts, AiFeatures, DynKeyStore, OPENCODE_AGENT_ID,
     PrivateTokenFile, is_inside,
 };
+use hikari_ai::sandbox::low_rights_helper_beside;
 use hikari_ai::signin::{CodexLease, codex_auth_path};
 use hikari_os_hooks::{OsSandbox, is_for_user_alone, keep_for_user_alone};
 use hikari_shell::{ProjectChanged, ProjectsEntity, ProjectsHandle};
@@ -191,6 +192,7 @@ pub(crate) fn agent_ports(
             bridge.clone(),
         );
         let codex_sign_in = Arc::clone(&codex_sign_in);
+        let roots = Arc::new(LentRoots::new(&agents.join("codex/roots"), system_roots));
         move |broker, keys| {
             if let Some(claude) = projects.agent_program("claude") {
                 broker.register("claude", claude_agent(claude, &home, agents.join("claude")));
@@ -202,7 +204,7 @@ pub(crate) fn agent_ports(
                 if let Some(mut spec) = spec {
                     // Codex can't read the certificate stores with the low rights it runs with.
                     if cfg!(windows) && !system_roots().is_empty() {
-                        lend_roots(&mut spec, &agents.join("codex/roots"), system_roots);
+                        lend_roots(&mut spec, Arc::clone(&roots));
                     }
                     broker.register("codex", spec);
                 }
@@ -247,6 +249,7 @@ pub(crate) fn agent_ports(
             })
         }
     }));
+    let low_rights = low_rights_helper_beside(&bridge).is_some();
     ports.tools_channel_problem = Some(Arc::new(move || channel_problem(&bridge, &OsSandbox)));
     ports.find_agent = Some(Arc::new({
         let projects = projects.clone();
@@ -256,6 +259,7 @@ pub(crate) fn agent_ports(
         let host = this_machine(&home);
         move |cli| detect_agent_install(&cli.agent, &cli.path, &cli.real_path, &host)
     }));
+    ports.low_rights = low_rights;
     ports.codex_auth_path = Some(home.join(".codex/auth.json"));
     let versions = AgentLatestVersions::new(
         ai.join("agent-versions.json"),

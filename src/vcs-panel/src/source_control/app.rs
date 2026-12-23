@@ -34,7 +34,7 @@ pub trait SourceControlApp {
     /// Puts what the user is typing into its document.
     fn finish_edits(&self, cx: &mut App);
     /// Whether the document is on disk now. A failure was already shown.
-    fn save_document(&self, id: DocumentId, cx: &mut App) -> bool;
+    fn save_document(&self, id: DocumentId, cx: &mut App) -> Task<bool>;
 
     /// Git removed the documents' files, so what they show isn't unsaved work.
     fn note_removed(&self, documents: Vec<DocumentId>, cx: &mut App);

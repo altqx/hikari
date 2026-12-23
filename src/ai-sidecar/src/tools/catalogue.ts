@@ -12,8 +12,8 @@ export const kGroups = {
         "furigana; the karaoke check; the templater's preview and apply; the user's own forced aligner.",
     automation: "Automation macros and AI-written Lua.",
     effects: "The node-effect editor's node types and graphs.",
-    plugins: "Plugins: the installed ones, their manifests, commands and subtitle formats; scaffolding a new one " +
-        "from the guide's template and installing it once the user approves.",
+    plugins: "Plugins: the installed ones, their manifests, commands and subtitle formats; installing a " +
+        "package the user granted, once they approve.",
     git: "Git: a repository's state, changes per Line, commits and a Line's history; staging, committing, branches, " +
         "stashes, fetching, pulling and pushing; the pull requests at its site.",
     app: "Workspace panels and settings, and the Problems list with its quick fixes.",
@@ -45,6 +45,13 @@ function frameParams(schema: JsonSchema): JsonSchema {
             },
         },
     };
+}
+
+/** Without `plugin`, which only names a package plugins.scaffold made. */
+function grantedPackageParams(schema: JsonSchema): JsonSchema {
+    const { oneOf: _, ...rest } = schema;
+    const { file } = schema.properties as Record<string, JsonSchema>;
+    return { ...rest, properties: { file }, required: ["file"] };
 }
 
 /** Where each HA1 operation is offered. An operation added to HA1 is offered once it is placed here. */
@@ -122,16 +129,11 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "plugins.list": { group: "plugins" },
     "formats.list": { group: "plugins" },
     "plugins.manifest": { group: "plugins" },
-    "plugins.scaffold": {
-        group: "plugins",
-        description: "Writes a plugin into the AI plugins folder from the plugin guide's template and packs it; " +
-            "nothing installs. Give its commands, and main.lua as code, or the template registers each command. " +
-            "It stays restricted (sandboxed) unless tier is unrestricted. Then plugins_install asks the user.",
-    },
-    "plugins.review": { group: "plugins" },
+    "plugins.review": { group: "plugins", params: grantedPackageParams },
     "plugins.install": {
         group: "plugins",
-        description: "Asks the user to install a plugin plugins_scaffold made, or a .hikariplugin they granted; " +
+        params: grantedPackageParams,
+        description: "Asks the user to install a .hikariplugin they granted; " +
             "every install asks, in every mode. A declined install answers what the user said.",
     },
     "plugins.run": { group: "plugins" },
@@ -169,13 +171,13 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
  * Operations no tool offers as they are: search_commands wraps commands.list, read_skill the skills, the sidecar
  * knows the version, project.info answers for the window the user works in, not the thread's, and only a
  * translation run Qt approved writes the project files. video.frames answers raw pixel batches no model reads;
- * video.frame gives images. The plugin-only operations refuse every other caller.
+ * video.frame gives images. plugins.scaffold answers unavailable. The plugin-only operations refuse every other caller.
  */
 const kUnoffered: readonly OperationName[] = ["commands.list", "skills.list", "skills.read", "api.version", "project.info",
     "translation.project_write", "video.frames", "automation.run_macro", "vcs.refs", "vcs.show", "marks.set",
     "marks.clear", "marks.list", "presence.set_text", "document.group_begin", "document.group_end", "programs.run",
     "programs.start", "programs.send", "programs.stop", "problems.set", "problems.clear",
-    "status_items.set"];
+    "status_items.set", "plugins.scaffold"];
 
 /** MCP's Tool, as `tools/list` gives it. */
 export interface Tool {

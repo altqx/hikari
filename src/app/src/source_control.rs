@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::{env, fs};
 
+use futures::channel::oneshot;
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Task, Window};
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_i18n::FluentArgs;
@@ -16,8 +17,8 @@ use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
     LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore, ProjectChanged,
     ProjectsHandle, SettingRowExtra, SettingsChanged, SettingsHandle, SettingsPageRegistry,
-    StatusBarHandle, WorkspaceHandle, apply_unapplied_work, command_window, commit_pending_edits,
-    post_notice, register_setting_row_extra, window_project,
+    WorkspaceHandle, apply_unapplied_work, command_window, commit_pending_edits, post_notice,
+    register_setting_row_extra, status_bar_in, window_project,
 };
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::hosts::sign_in::HostSignIns;
@@ -37,7 +38,7 @@ use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::folder_trusted;
 use serde_json::{Value, json};
 
-use crate::document_commands::{SaveFailure, try_save_document};
+use crate::document_commands::{SaveFailure, save_and_then};
 use crate::{ai_questions, background_open, file_bars, panels, projects};
 
 const ANY_WINDOW: WindowId = WindowId(0);
@@ -81,21 +82,22 @@ impl SourceControlApp for AppAround {
         commit_pending_edits(cx);
     }
 
-    fn save_document(&self, id: DocumentId, cx: &mut App) -> bool {
+    fn save_document(&self, id: DocumentId, cx: &mut App) -> Task<bool> {
         if !apply_unapplied_work(id, cx) {
-            return false;
+            return Task::ready(false);
         }
-        match try_save_document(id, None, cx) {
-            Ok(_) => true,
-            Err(SaveFailure::NotConverted(_) | SaveFailure::NotWritten(_)) => false,
-            Err(SaveFailure::Refused(error)) => {
+        let (answer, answered) = oneshot::channel();
+        let saved = move |saved: Result<Value, SaveFailure>, cx: &mut App| {
+            if let Err(SaveFailure::Refused(error)) = &saved {
                 let i18n = cx.global::<I18nHandle>().0.read(cx);
                 let title = i18n.get("source-control-save-failed").into_owned();
                 let notice = LogNoticeRequest::new(LogSeverity::Error, title, error.to_string());
                 post_notice(cx, notice);
-                false
             }
-        }
+            let _ = answer.send(saved.is_ok());
+        };
+        save_and_then(id, None, Box::new(saved), cx);
+        cx.spawn(async move |_| answered.await.unwrap_or(false))
     }
 
     fn note_removed(&self, documents: Vec<DocumentId>, cx: &mut App) {
@@ -281,25 +283,28 @@ fn follow_tabs(source_control: &Entity<SourceControl>, cx: &mut App) {
     });
 }
 
+/// Shows each window its own repository in its status bar and side bars.
 fn show_status(source_control: &Entity<SourceControl>, cx: &mut App) {
-    let shell = command_window(None, cx).unwrap_or(ANY_WINDOW);
-    let actions = status_actions(source_control, shell, cx);
-    if let Some(bar) = cx.try_global::<StatusBarHandle>().map(|it| it.0.clone()) {
-        bar.update(cx, |bar, cx| bar.set_actions(actions, cx));
-    }
-    let current = source_control.read(cx).current(ANY_WINDOW);
-    let changed = current.map_or(0, |repo| repo.groups.changed_files);
-    let pull_requests = cx.try_global::<PullRequestsHandle>();
-    let waiting = pull_requests.map_or(0, |it| it.0.read(cx).waiting(ANY_WINDOW, cx));
-    if let Some(dock) = panels::dock(cx) {
-        dock.update(cx, |dock, cx| {
-            dock.set_badge(PANEL_SOURCE_CONTROL, changed, cx);
-            dock.set_badge(PANEL_PULL_REQUESTS, waiting, cx);
-        });
+    let windows: Vec<WindowId> = source_control.read(cx).windows().collect();
+    for window in windows {
+        let actions = status_actions(source_control, window, cx);
+        if let Some(bar) = status_bar_in(window, cx) {
+            bar.update(cx, |bar, cx| bar.set_actions(actions, cx));
+        }
+        let current = source_control.read(cx).current(window);
+        let changed = current.map_or(0, |repo| repo.groups.changed_files);
+        let pull_requests = cx.try_global::<PullRequestsHandle>();
+        let waiting = pull_requests.map_or(0, |it| it.0.read(cx).waiting(window, cx));
+        if let Some(dock) = panels::dock(window, cx) {
+            dock.update(cx, |dock, cx| {
+                dock.set_badge(PANEL_SOURCE_CONTROL, changed, cx);
+                dock.set_badge(PANEL_PULL_REQUESTS, waiting, cx);
+            });
+        }
     }
 }
 
-/// Shows the window's repository in the status bar, and looks for new commits.
+/// Looks for new commits and pull requests.
 pub(crate) fn window_got_focus(cx: &mut App) {
     let Some(source_control) = cx
         .try_global::<SourceControlHandle>()

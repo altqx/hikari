@@ -8,11 +8,15 @@ use gpui::{App, AsyncApp, Entity, Global, Subscription};
 use hikari_ai::AiApiHost;
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
 use hikari_ai::review_controller::ReviewController;
+use hikari_automation_ui::{AutomationRuntimeConfig, AutomationRuntimeHandle, edit_script};
 use hikari_shell::{
     ActiveDocumentChanged, I18nHandle, ProjectChanged, ProjectsHandle, WorkspaceChanged,
     WorkspaceEntity, WorkspaceHandle, active_project,
 };
+use serde_json::Value;
 
+use crate::agent_scripts::{script_needs, scripts_folder};
+use crate::automation_include_dir;
 use crate::project_key_providers::folder_id;
 
 #[derive(Default)]
@@ -22,14 +26,17 @@ struct WorkspaceSnapshot {
     project: Option<String>,
 }
 
-pub(crate) enum Opening {
-    Link(String),
-    File(PathBuf),
+pub(crate) enum HostRequest {
+    OpenLink(String),
+    OpenFile(PathBuf),
+    EditScript(PathBuf),
+    ForceStopScript,
 }
 
 pub(crate) struct AppAgentWorkspaceHost {
     snapshot: RwLock<WorkspaceSnapshot>,
-    openings: UnboundedSender<Opening>,
+    requests: UnboundedSender<HostRequest>,
+    user_folder: Option<PathBuf>,
     api: Arc<dyn AiApiHost>,
     review: Arc<ReviewController>,
 }
@@ -38,15 +45,21 @@ impl AppAgentWorkspaceHost {
     pub(crate) fn new(
         api: Arc<dyn AiApiHost>,
         review: Arc<ReviewController>,
-    ) -> (Arc<Self>, UnboundedReceiver<Opening>) {
-        let (openings, rx) = unbounded();
+        user_folder: Option<&Path>,
+    ) -> (Arc<Self>, UnboundedReceiver<HostRequest>) {
+        let (requests, rx) = unbounded();
         let host = Arc::new(Self {
             snapshot: RwLock::new(WorkspaceSnapshot::default()),
-            openings,
+            requests,
+            user_folder: user_folder.map(Path::to_path_buf),
             api,
             review,
         });
         (host, rx)
+    }
+
+    fn request(&self, request: HostRequest) -> bool {
+        self.requests.unbounded_send(request).is_ok()
     }
 
     fn refresh(&self, workspace: &Entity<WorkspaceEntity>, controller: &AgentController, cx: &App) {
@@ -123,17 +136,36 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
 
     fn open_url(&self, url: &str) -> bool {
         let allowed = url.starts_with("https://") || url.starts_with("http://");
-        allowed
-            && self
-                .openings
-                .unbounded_send(Opening::Link(url.to_owned()))
-                .is_ok()
+        allowed && self.request(HostRequest::OpenLink(url.to_owned()))
     }
 
     fn open_file(&self, path: &Path) -> bool {
-        self.openings
-            .unbounded_send(Opening::File(path.to_owned()))
-            .is_ok()
+        self.request(HostRequest::OpenFile(path.to_owned()))
+    }
+
+    fn edit_script(&self, path: &Path) -> bool {
+        self.request(HostRequest::EditScript(path.to_path_buf()))
+    }
+
+    fn force_stop_script(&self) -> bool {
+        self.request(HostRequest::ForceStopScript)
+    }
+
+    fn scripts_folder(&self) -> Option<PathBuf> {
+        self.user_folder.as_deref().map(scripts_folder)
+    }
+
+    fn script_needs(&self, script: &str) -> Value {
+        let Some(user_folder) = &self.user_folder else {
+            return Value::Array(Vec::new());
+        };
+        let config = AutomationRuntimeConfig::from_include_dir(
+            PathBuf::new(),
+            &automation_include_dir(),
+            Some(user_folder.clone()),
+        );
+        let includes: Vec<_> = config.include_dirs().lines().map(PathBuf::from).collect();
+        script_needs(script, user_folder, &includes)
     }
 
     fn project_folder(&self) -> Option<String> {
@@ -148,6 +180,13 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
     }
 }
 
+fn force_stop_script(cx: &mut App) {
+    let runtime = cx.try_global::<AutomationRuntimeHandle>();
+    if let Some(runtime) = runtime.map(|runtime| runtime.0.clone()) {
+        runtime.update(cx, |runtime, _| runtime.force_stop_run());
+    }
+}
+
 struct AgentHostSync {
     _subs: Vec<Subscription>,
 }
@@ -157,7 +196,7 @@ impl Global for AgentHostSync {}
 pub(crate) fn bind_agent_host(
     host: Arc<AppAgentWorkspaceHost>,
     controller: AgentController,
-    mut openings: UnboundedReceiver<Opening>,
+    mut requests: UnboundedReceiver<HostRequest>,
     cx: &mut App,
 ) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) else {
@@ -194,10 +233,12 @@ pub(crate) fn bind_agent_host(
     }
     cx.set_global(AgentHostSync { _subs: subs });
     cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some(opening) = openings.next().await {
-            cx.update(|cx| match opening {
-                Opening::Link(url) => cx.open_url(&url),
-                Opening::File(path) => cx.open_with_system(&path),
+        while let Some(request) = requests.next().await {
+            cx.update(|cx| match request {
+                HostRequest::OpenLink(url) => cx.open_url(&url),
+                HostRequest::OpenFile(path) => cx.open_with_system(&path),
+                HostRequest::EditScript(path) => edit_script(&path.to_string_lossy(), false, cx),
+                HostRequest::ForceStopScript => force_stop_script(cx),
             });
         }
     })
@@ -206,12 +247,12 @@ pub(crate) fn bind_agent_host(
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use gpui::{AppContext as _, TestAppContext};
     use hikari_ai::features::{AiFeaturePorts, AiFeatures};
     use hikari_ai::{ApiCaller, ApiError};
     use hikari_ai_ui::new_ai_settings_store;
-    use hikari_settings::WindowId;
-    use hikari_shell::{OpenProject, SettingsHandle, install_shell_globals};
+    use hikari_settings::{Defaults, WindowId};
+    use hikari_shell::{OpenProject, SettingsEntity, SettingsHandle, install_shell_globals};
     use serde_json::Value;
 
     use super::*;
@@ -227,10 +268,12 @@ mod tests {
     #[gpui::test]
     fn the_agent_follows_the_window_in_use_when_no_window_has_a_document(cx: &mut TestAppContext) {
         let (host, urls) =
-            AppAgentWorkspaceHost::new(Arc::new(NoApi), Arc::new(ReviewController::new()));
+            AppAgentWorkspaceHost::new(Arc::new(NoApi), Arc::new(ReviewController::new()), None);
         let second = WindowId(1);
         cx.update(|cx| {
             install_shell_globals(cx);
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace));
             let projects = cx.global::<ProjectsHandle>().0.clone();
             for (window, root) in [(WindowId(0), "/first"), (second, "/second")] {
                 let project = OpenProject {
@@ -240,7 +283,8 @@ mod tests {
                 };
                 projects.update(cx, |p, cx| p.set_project(window, Some(project), cx));
             }
-            let settings = cx.global::<SettingsHandle>().0.clone();
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings.clone()));
             let store = new_ai_settings_store(settings.read(cx));
             let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
             let controller = AgentController::new(features, store, host.clone(), None);

@@ -45,7 +45,7 @@ impl HikariPlugin for AssTagsPlugin {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let mut ops = Vec::new();
+        let mut edits = Vec::new();
         for line in &lines {
             let Some(line_id) = line.get("id").and_then(Value::as_u64) else {
                 continue;
@@ -53,18 +53,18 @@ impl HikariPlugin for AssTagsPlugin {
             let text = line.get("text").and_then(Value::as_str).unwrap_or("");
             let stripped = strip_ass_tags(text);
             if stripped != text {
-                ops.push(json!({
-                    "op": "update",
+                edits.push(json!({
+                    "op": "set_line",
                     "line": line_id,
                     "fields": { "text": stripped }
                 }));
             }
         }
-        let changed = ops.len();
-        if !ops.is_empty() {
+        let changed = edits.len();
+        if !edits.is_empty() {
             call(
                 "document.apply",
-                json!({ "revision": revision, "ops": ops }),
+                json!({ "revision": revision, "name": "Strip override tags", "edits": edits }),
             )
             .map_err(|e| e.message)?;
         }

@@ -131,6 +131,8 @@ Q923, Q937, with the owner's change that there is no separate mux file:
 - **What a rule holds:**
 
   ```toml
+  version = 1                 # project.toml only: the file's first line
+
   [mux]
   output = "mux/{video}.mkv"
   title = "{title} – {episode}"

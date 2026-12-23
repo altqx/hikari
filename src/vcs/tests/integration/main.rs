@@ -2,7 +2,7 @@ mod ass_diff_merge_tests;
 mod ass_merge_tests;
 mod file_change_tests;
 mod git_engine_tests;
-mod git_reader_parity;
+mod git_reader_tests;
 mod guards_tests;
 mod hosts_tests;
 mod line_ends_tests;

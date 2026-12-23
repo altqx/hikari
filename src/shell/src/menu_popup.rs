@@ -830,16 +830,17 @@ pub fn render_menu_popups<V: MenuPopupHost>(
         .resize(nav.path.len() + 1, None);
     let mut items = props.root;
     for level in 0..=nav.path.len() {
+        let largest = if level == 0 {
+            props.anchor.largest_popup(viewport.height)
+        } else {
+            size(px(POPUP_MAX_WIDTH + 2.0), viewport.height)
+        };
         let popup = render_level(
             &props,
             &painter,
             items,
             level,
-            if level == 0 {
-                props.anchor.largest_popup(viewport.height)
-            } else {
-                size(px(POPUP_MAX_WIDTH + 2.0), viewport.height)
-            },
+            size(largest.width.min(viewport.width), largest.height),
             nav,
             rows_out,
             &geometry,

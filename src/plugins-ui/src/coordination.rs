@@ -3,7 +3,6 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_plugin_protocol::conditions::{ConditionFacts, failing_condition};
 use hikari_plugin_protocol::manifest::{AiTool, Manifest, TrustTier};
 use hikari_plugin_protocol::text::{Catalog, localize};
 use serde_json::Value;
@@ -384,11 +383,6 @@ pub fn validate_hover(val: &Value, text_len: usize) -> Option<ValidatedHover> {
         from,
         to,
     })
-}
-
-/// Evaluates whether a manifest command is enabled under the active `ConditionFacts`.
-pub fn command_enabled_for_state(when: &[String], facts: &ConditionFacts) -> bool {
-    failing_condition(when, facts).is_none()
 }
 
 /// Resolves localized manifest title/summary while keeping AI tool descriptions in English.

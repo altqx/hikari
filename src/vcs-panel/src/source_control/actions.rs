@@ -834,11 +834,11 @@ async fn save_unsaved(
         return Ok(false);
     }
     let answer = ask(cx, |_, cx| questions::unsaved_work(&unsaved, can_stash, cx)).await?;
-    let all_saved = cx
-        .update(|_, cx| unsaved.iter().all(|it| app.save_document(it.id, cx)))
-        .map_err(|_| Stop::ByUser)?;
-    if !all_saved {
-        return Err(Stop::ByUser);
+    for document in &unsaved {
+        let saved = cx.update(|_, cx| app.save_document(document.id, cx));
+        if !saved.map_err(|_| Stop::ByUser)?.await {
+            return Err(Stop::ByUser);
+        }
     }
     Ok(answer == questions::STASH)
 }

@@ -34,21 +34,18 @@ impl HikariPlugin for GitLineMarksPlugin {
                 continue;
             };
             let text = line.get("text").and_then(Value::as_str).unwrap_or("");
-            let kind = match baseline.get(idx) {
-                None => Some("added"),
-                Some(old) if old != text => Some("changed"),
-                Some(_) => None,
+            let (colour, tooltip) = match baseline.get(idx) {
+                None => ("success", "Git: added"),
+                Some(old) if old != text => ("warning", "Git: changed"),
+                Some(_) => continue,
             };
-            if let Some(k) = kind {
-                marks.push(json!({
-                    "line": line_id,
-                    "kind": k,
-                    "tooltip": format!("Git: {k}"),
-                }));
-            }
+            marks.push(json!({ "line": line_id, "colour": colour, "tooltip": tooltip }));
         }
         let count = marks.len();
-        call("marks.set", json!({ "marks": marks })).map_err(|e| e.message)?;
+        call("marks.clear", json!({})).map_err(|e| e.message)?;
+        if count > 0 {
+            call("marks.set", json!({ "marks": marks })).map_err(|e| e.message)?;
+        }
         Ok(json!({ "marked": count }))
     }
 }

@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
-use crate::lifecycle::Wording;
-use crate::panels::{current_preset, current_saved_layout, layout_rows};
+use crate::lifecycle::{Wording, telemetry};
+use crate::panels::{current_preset, current_saved_layout, edge_slot, is_locked, layout_rows};
 use crate::quick_open::{QuickOpen, store_recent_commands};
 use crate::translation_question::TranslationQuestion;
 use gpui::{
@@ -18,10 +18,11 @@ use hikari_ai_ui::{AiReviewHub, ReviewHubChanged};
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
 use hikari_panel_home::{
-    GettingStartedOutcome, GettingStartedSetup, HomeEvent, HomePageView, SAMPLE_FRAME_HEIGHT,
-    SAMPLE_FRAME_WIDTH, open_getting_started, open_settings_import,
+    GettingStartedOutcome, GettingStartedSetup, HomeEvent, HomePageView, HomePluginsSummary,
+    SAMPLE_FRAME_HEIGHT, SAMPLE_FRAME_WIDTH, open_getting_started, open_settings_import,
 };
 use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
+use hikari_plugins_ui::{MarketplaceHandle, PluginRuntimeGlobal};
 use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
 use hikari_shell::controls::mark_focused_as_tab;
 use hikari_shell::menu_bar::{LiteralMenuItem, MenuItem};
@@ -65,6 +66,33 @@ fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
     ) {
         eprintln!("GLOBAL_SETTINGS: {err}");
     }
+}
+
+/// The marketplace notifies its observers after every change to the installed plugins.
+fn sync_home_plugins(home: &Entity<HomePageView>, cx: &mut App) {
+    let Some(plugins) = cx.try_global::<PluginRuntimeGlobal>() else {
+        return;
+    };
+    let market = cx.try_global::<MarketplaceHandle>();
+    let updates = market.map_or(0, |market| market.0.read(cx).updates());
+    let marketplace = market.is_some();
+    let summary = plugins.with_state(|state| {
+        let listed = state.listed_plugins();
+        let mut asking = listed.values().filter(|plugin| !plugin.held.is_empty());
+        HomePluginsSummary {
+            marketplace,
+            turned_on: listed
+                .values()
+                .filter(|plugin| plugin.enabled)
+                .map(|plugin| plugin.name.clone())
+                .collect(),
+            installed: listed.len(),
+            updates,
+            asking: asking.clone().count(),
+            asking_plugin: asking.next().map(|plugin| plugin.id.clone()),
+        }
+    });
+    home.update(cx, |home, cx| home.set_plugins(summary, cx));
 }
 
 /// Runs `act` with the chrome of the main window a command from `window` acts on, after the command.
@@ -129,7 +157,7 @@ fn register_chrome_commands(cx: &mut App) {
         });
         reg.register_handler("GLOBAL_IMPORT_LEGACY_SETTINGS", |args, window, cx| {
             let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
-            let folder = UserFolder::locate(&UserFolderEnv::current(false, None));
+            let folder = UserFolder::current();
             let renderers = crate::sample_frame::SampleRenderers::discover().names();
             let roll_back = args["rollBack"] == true;
             let macros = Arc::new(hikari_automation_ui::imported_macro_problems(cx));
@@ -226,19 +254,17 @@ fn show_getting_started(due: bool, window: &mut Window, cx: &mut App) {
         open_anything_keys,
         sample_frames,
         sample_spelling: crate::sample_frame::sample_spelling(crate::dictionary_folders(Some(
-            UserFolder::locate(&UserFolderEnv::current(false, None)).root(),
+            UserFolder::locate(&UserFolderEnv::current()).root(),
         ))),
     };
     open_getting_started(setup, after_getting_started, window, cx);
 }
 
 fn setup_dictionaries(cx: &App) -> Vec<(String, String)> {
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
     cx.try_global::<SpellingServiceHandle>()
-        .map(|spelling| spelling.0.read(cx).available_languages())
+        .map(|spelling| spelling.0.read(cx).dictionary_choices(i18n.runtime()))
         .unwrap_or_default()
-        .into_iter()
-        .map(|symbol| (symbol.clone(), symbol))
-        .collect()
 }
 
 fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx: &mut App) {
@@ -247,7 +273,11 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
             layout,
             ai_on,
             setting_shown,
+            pages_changed,
         } => {
+            telemetry::with_analytics(cx, |a| {
+                a.getting_started_finished(&pages_changed.into_iter().collect::<Vec<_>>());
+            });
             let preset = if layout == "fullScreen" {
                 "Typesetting"
             } else {
@@ -266,7 +296,11 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
                 open_setting(&setting, window, cx);
             }
         }
-        GettingStartedOutcome::Skipped { due: true } => {
+        GettingStartedOutcome::Skipped { due } => {
+            telemetry::with_analytics(cx, |a| a.getting_started_skipped());
+            if !due {
+                return;
+            }
             let i18n = cx.global::<I18nHandle>().0.read(cx);
             let title = i18n
                 .get("getting-started-default-settings-in-use")
@@ -278,7 +312,6 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
                 toasts.update(cx, |t, cx| t.push_notice(ToastLevel::Info, title, text, cx));
             }
         }
-        GettingStartedOutcome::Skipped { due: false } => {}
     }
 }
 
@@ -413,6 +446,11 @@ impl WindowChrome {
                     .update(cx, |tabs, cx| tabs.set_reviews(reviews, cx));
             }));
         }
+        if let Some(market) = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone()) {
+            sync_home_plugins(&home, cx);
+            let home = home.clone();
+            subscriptions.push(cx.observe(&market, move |_, _, cx| sync_home_plugins(&home, cx)));
+        }
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe_in(
                 &ws,
@@ -443,7 +481,7 @@ impl WindowChrome {
             strip,
             center: None,
             custom: draws_own_frame(window, cx),
-            translation_question: TranslationQuestion::new(Rc::clone(&switcher_bounds), cx),
+            translation_question: TranslationQuestion::new(Rc::clone(&switcher_bounds), shell, cx),
             switcher_bounds,
             lead_bounds: Rc::default(),
             tail_bounds: Rc::default(),
@@ -506,7 +544,15 @@ impl WindowChrome {
                     });
                 }
             }
-            HomeEvent::Plugins => {
+            HomeEvent::InstalledPlugins(plugin) => {
+                dispatch("GLOBAL_PLUGINS", json!({ "plugin": plugin }), window, cx)
+            }
+            HomeEvent::UpdatePlugins => {
+                if let Some(market) = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone()) {
+                    market.update(cx, |market, cx| market.update_all(cx));
+                }
+            }
+            HomeEvent::PluginMarketplace => {
                 dispatch("GLOBAL_PLUGINS", json!({ "view": "market" }), window, cx)
             }
             HomeEvent::AllNews if crate::lifecycle::has_release_notes(cx) => {
@@ -578,18 +624,16 @@ impl WindowChrome {
         self.context_menu.update(cx, |menu, cx| menu.open(spec, cx));
     }
 
-    fn layout_label(cx: &App) -> (SharedString, bool) {
-        let reg = cx.global::<CommandRegistry>();
-        let locked = reg.is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
-        let label = current_saved_layout(cx).unwrap_or_else(|| {
-            let preset = current_preset(cx).unwrap_or_default();
+    fn layout_label(shell: WindowId, cx: &App) -> (SharedString, bool) {
+        let label = current_saved_layout(shell, cx).unwrap_or_else(|| {
+            let preset = current_preset(shell, cx).unwrap_or_default();
             let ftl = LAYOUT_PRESETS
                 .iter()
                 .find(|(name, _, _)| *name == preset)
                 .map_or(LAYOUT_PRESETS[0].2, |(_, _, ftl)| ftl);
             cx.global::<I18nHandle>().0.read(cx).get(ftl).into_owned()
         });
-        (label.into(), locked)
+        (label.into(), is_locked(shell, cx))
     }
 
     fn render_switcher(
@@ -600,7 +644,7 @@ impl WindowChrome {
     ) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let (label, locked) = Self::layout_label(cx);
+        let (label, locked) = Self::layout_label(self.shell, cx);
         let open = self
             .context_menu
             .read(cx)
@@ -951,9 +995,7 @@ impl Render for WindowChrome {
         let has_document = cx
             .try_global::<WorkspaceHandle>()
             .is_some_and(|ws| ws.0.read(cx).active_in(self.shell).is_some());
-        let layout_locked = cx
-            .global::<CommandRegistry>()
-            .is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
+        let layout_locked = self.dock.read(cx).is_locked(cx);
         let node_enabled = node_checked || (has_document && !layout_locked);
         self.title_stops = [TitleStop::Switcher]
             .into_iter()
@@ -1001,9 +1043,9 @@ impl Render for WindowChrome {
                 cx,
             ))
             .child(record_bounds(&self.lead_bounds));
-        let reg = cx.global::<CommandRegistry>();
-        let left_open = reg.is_checked(LEFT_SIDE_BAR, cx);
-        let right_open = reg.is_checked(RIGHT_SIDE_BAR, cx);
+        let side_bars = self.dock.read(cx).sidebars();
+        let left_open = edge_slot(side_bars, true).open;
+        let right_open = edge_slot(side_bars, false).open;
         let trail = div()
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .flex()
@@ -1070,7 +1112,7 @@ impl Render for WindowChrome {
             .w_full()
             .h(px(height))
             .bg(colour_to_rgba(roles.background()))
-            .text_size(type_role_size(13.0))
+            .text_size(type_role_size(13.0, cx))
             .text_color(colour_to_rgba(roles.text()))
             .when(theme.theme_type.is_high_contrast(), |d| {
                 d.border_b_1().border_color(colour_to_rgba(roles.line()))

@@ -425,6 +425,9 @@ pub const VIDEO_UNTAGGED_MATRIX_WARNING: &str = "video.untaggedMatrixWarning";
 pub const VIDEO_HDR_WARNING: &str = "video.hdrWarning";
 pub const AUTOSAVE_INTERVAL_SECONDS: &str = "autosave.intervalSeconds";
 pub const AUTOSAVE_SAVED_COPIES: &str = "autosave.savedCopies";
+pub const DOCUMENTS_ALSO_WRITE_ASS: &str = "documents.alsoWriteAss";
+pub const WORKSPACE_TOLD_HSS_PLAYERS: &str = "workspace.toldHssPlayers";
+pub const DOCUMENTS_NEW_FORMAT: &str = "documents.newFormat";
 pub const SCM_GIT_PATH: &str = "scm.gitPath";
 pub const SCM_FETCH_AUTOMATICALLY: &str = "scm.fetchAutomatically";
 pub const SCM_NOTIFICATIONS: &str = "scm.notifications";
@@ -854,6 +857,9 @@ pub const ALL_IDS: &[&str] = &[
     VIDEO_HDR_WARNING,
     AUTOSAVE_INTERVAL_SECONDS,
     AUTOSAVE_SAVED_COPIES,
+    DOCUMENTS_NEW_FORMAT,
+    DOCUMENTS_ALSO_WRITE_ASS,
+    WORKSPACE_TOLD_HSS_PLAYERS,
     SCM_GIT_PATH,
     SCM_FETCH_AUTOMATICALLY,
     SCM_NOTIFICATIONS,

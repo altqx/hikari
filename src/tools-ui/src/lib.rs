@@ -82,13 +82,13 @@ pub use export_dialog::{
     BASE_DIALOG_HEIGHT_PX, BeforeExportState, EXPORT_COMMAND_ID, EXPORT_ENCODINGS, EXPORT_FORMATS,
     EncodedBytes, ExportDialogEvent, ExportDialogView, ExportFormatMeta, ExportFrameTimes,
     ExportLineScope, ExportQuestion, ExportQuestionKind, ExportReport, ExportReportLineNote,
-    ExportReportLossRow, FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX,
-    REPORT_EXTRA_HEIGHT_PX, SavedExportRecipe, Srv3ColourPopoverState, Srv3ColourSlot,
-    Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry, deserialize_recipe, encode_text_for_export,
-    export_filters_to_save, format_meta, format_meta_by_id, format_takes_encoding,
-    format_uses_frames, is_ttml_format, is_valid_language_tag, loss_description,
-    loss_description_with, loss_kind_label, loss_kind_label_with, open_export_window,
-    save_export_recipe_to_settings, serialize_recipe,
+    ExportReportLossRow, FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX, PluginExport,
+    PluginExportDone, PluginExportFormat, PluginExported, PluginExports, REPORT_EXTRA_HEIGHT_PX,
+    SavedExportRecipe, Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse,
+    TextEncodingEntry, deserialize_recipe, encode_text_for_export, export_filters_to_save,
+    format_meta, format_meta_by_id, format_takes_encoding, format_uses_frames, is_ttml_format,
+    is_valid_language_tag, loss_description, loss_description_with, loss_kind_label,
+    loss_kind_label_with, open_export_window, save_export_recipe_to_settings, serialize_recipe,
 };
 pub use external_problems::{
     ExternalProblems, ExternalProblemsChanged, ExternalProblemsHandle, ExternalSet, ExternalSetKey,
@@ -158,8 +158,8 @@ pub use translation_matching::{
 pub use translation_panel::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
     TRANSLATION_MODE_COMMAND_ID, TranslationModeChange, TranslationModeHook,
-    translation_mode_available, translation_mode_on, turn_off_translation_mode_now,
-    turn_off_translation_mode_of, turn_on_translation_mode,
+    translation_mode_available, translation_mode_available_for, translation_mode_on,
+    turn_off_translation_mode_now, turn_off_translation_mode_of, turn_on_translation_mode,
 };
 
 struct ActiveDocReadHost<'a> {

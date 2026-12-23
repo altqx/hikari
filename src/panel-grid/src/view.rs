@@ -4,13 +4,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask,
-    Context, CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
-    FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, IntoElement, KeyDownEvent, LayoutId, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent,
-    ShapedLine, SharedString, Style, Subscription, Task, TextAlign, TextRun, Window, div, fill,
-    font, outline, point, prelude::*, px, relative, size,
+    AnchoredPositionMode, AnyView, App, AppContext as _, BorrowAppContext as _, Bounds,
+    ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, Font, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render,
+    ScrollEvent, ShapedLine, SharedString, Style, Subscription, Task, TextAlign, TextRun, Window,
+    anchored, deferred, div, fill, font, outline, point, prelude::*, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::core::{LivePoliteness, ViewportWindow};
@@ -33,16 +33,18 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry, ContextMenuSpec,
-    CurrentMisspellGlobal, DocumentSessionChanged, DocumentSessionEntity, EditorFocusHandle,
-    EmptyStateView, GRID_AI_SUBMENU, HotkeyWindow, I18nEntity, InlineAiHandle, KeymapHandle,
-    LineJump, LineJumpGlobal, LinesToReviewHandle, LocaleChanged, MediaSessionChanged,
-    MediaSessionEntity, MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged,
-    ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
-    SettingsHandle, ShellPreferences, ShowFocusedContextMenu, StatusBarHandle,
-    WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
-    controls::{ControlColours, TextField, ToolButton, rgba},
-    shell_window_of, show_context_menu, shown_lines_changed, window_spell_checker,
+    ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry, CommandVia,
+    ContextMenuSpec, CurrentMisspellGlobal, DocumentSessionChanged, DocumentSessionEntity,
+    EditorFocusHandle, EmptyStateView, GRID_AI_SUBMENU, HotkeyWindow, I18nEntity, InlineAiHandle,
+    KeymapHandle, LineJump, LineJumpGlobal, LinesToReviewHandle, LocaleChanged,
+    MediaSessionChanged, MediaSessionEntity, MediaSessionHandle, MenuContributions,
+    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, SearchHitsGlobal,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
+    ShowFocusedContextMenu, ShownLines, WindowDocumentChanged, WindowSpelling, WorkspaceHandle,
+    active_theme,
+    controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
+    note_command_use, shell_window_of, show_context_menu, shown_lines_changed, status_bar_in,
+    window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
@@ -129,6 +131,7 @@ const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const CELL_PAD_X: f32 = 4.0;
 const WEDGE_WIDTH: f32 = 8.0;
 const WEDGE_HEIGHT: f32 = 6.0;
+const HOVER_TOOLTIP_GAP: f32 = 2.0;
 const KEYBOARD_MENU_INSET: f32 = 12.0;
 const HEADER_TOOLS_GAP: f32 = 8.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
@@ -1838,7 +1841,8 @@ impl GridView {
                 .is_some_and(|line| Self::review_thread_on(line, cx).is_some()),
         };
         let selected = self.selected_count();
-        let items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
+        let mut items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
+        items.extend(MenuContributions::rows("grid.context", cx));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
     }
@@ -2095,6 +2099,8 @@ impl GridView {
         let dy = wheel_rows_distance(event.delta, event.modifiers.shift, row_height);
         if dy != 0.0 {
             self.wheel_scroll(0.0, dy, cx);
+            let (x, y) = self.local_point(event.position);
+            self.update_hover(x, y, cx);
         }
     }
 
@@ -2313,6 +2319,11 @@ impl GridView {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                if !inside {
+                    this.clear_hover(cx);
+                }
+            }))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_key_down(cx.listener(Self::on_key_down))
             .when(self.own_menus, |grid| {
@@ -2322,7 +2333,17 @@ impl GridView {
             })
             .child(SubtitleGridElement {
                 view: cx.entity().clone(),
-            });
+            })
+            .children(self.hover_tooltip_cell.map(|cell| {
+                let below = point(cell.left(), cell.bottom() + px(HOVER_TOOLTIP_GAP));
+                let text = SharedString::from(self.hover_tooltip.clone());
+                let tip = anchored()
+                    .position(below)
+                    .position_mode(AnchoredPositionMode::Local)
+                    .snap_to_window()
+                    .child(tooltip_body(text, window, cx));
+                div().absolute().top_0().left_0().child(deferred(tip))
+            }));
 
         if !window.is_a11y_active() {
             return root.into_any_element();
@@ -3960,6 +3981,7 @@ impl GridPanelView {
             panel.sync_problems(&problems, cx);
         }
 
+        subs.push(cx.observe_global::<ShownLines>(|this, cx| this.publish_selection_counts(cx)));
         subs.push(cx.observe_global::<SearchHitsGlobal>(Self::sync_search_hits));
         subs.push(cx.observe_global::<CurrentMisspellGlobal>(Self::sync_current_misspell));
         subs.push(cx.observe_global::<LineJumpGlobal>(Self::follow_line_jump));
@@ -4216,10 +4238,7 @@ impl GridPanelView {
     }
 
     fn publish_selection_counts(&self, cx: &mut Context<Self>) {
-        if !self.in_active_window(cx) {
-            return;
-        }
-        let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+        let Some(status_bar) = status_bar_in(self.window, cx) else {
             return;
         };
         let (selected, hidden) = {
@@ -4518,7 +4537,9 @@ impl GridPanelView {
                 _ => None,
             };
             if let Some(id) = clipboard {
-                let _ = CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx);
+                if CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx).is_ok() {
+                    note_command_use(id, CommandVia::Key, cx);
+                }
                 cx.stop_propagation();
                 return;
             }
@@ -4541,7 +4562,9 @@ impl GridPanelView {
         {
             return;
         }
-        let _ = CommandRegistry::dispatch_global(&action_id, &Value::Null, Some(window), cx);
+        if CommandRegistry::dispatch_global(&action_id, &Value::Null, Some(window), cx).is_ok() {
+            note_command_use(&action_id, CommandVia::Key, cx);
+        }
         cx.stop_propagation();
     }
 }

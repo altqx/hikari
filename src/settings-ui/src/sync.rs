@@ -1,12 +1,10 @@
-use std::collections::BTreeSet;
-
 use gpui::{App, Entity, Global, SharedString, Subscription, WindowAppearance};
 use gpui_component::Theme;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, DialogMemoryStore,
     FontRegistry, I18nEntity, I18nHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    ShellPreferences, StatusBarHandle, ToastHandle, UiFont, WorkspaceHandle, points_to_px,
+    ShellPreferences, ToastHandle, UiFont, WorkspaceHandle, hide_status_items, points_to_px,
     set_active_theme, theme_pair_setting,
 };
 use hikari_theme::{
@@ -42,6 +40,20 @@ impl Global for SystemColorScheme {}
 const MIN_UI_FONT_POINTS: f32 = 8.0;
 const MAX_UI_FONT_POINTS: f32 = 48.0;
 
+/// The built-in theme on screen: the chosen one, or its pair for the system's side while following.
+pub(crate) fn shown_theme(
+    settings: &SettingsEntity,
+    system_scheme: Option<ThemeType>,
+    window: WindowId,
+) -> BuiltinTheme {
+    BuiltinTheme::effective(
+        &settings.text(ids::APPEARANCE_THEME, window),
+        settings.boolean(ids::APPEARANCE_FOLLOW_SYSTEM, window),
+        system_scheme.map(ThemeType::is_dark),
+        |side| settings.text(theme_pair_setting(side), window),
+    )
+}
+
 /// The look title bars get for the theme `shown`; `None` leaves them the system's.
 pub fn title_bar_look(follows_system: bool, shown: ThemeType) -> Option<WindowAppearance> {
     if follows_system {
@@ -59,13 +71,7 @@ pub fn resolve_theme_from_settings(
     system_scheme: Option<ThemeType>,
     window: WindowId,
 ) -> (String, ResolvedTheme) {
-    let builtin = BuiltinTheme::effective(
-        &settings.text(ids::APPEARANCE_THEME, window),
-        settings.boolean(ids::APPEARANCE_FOLLOW_SYSTEM, window),
-        system_scheme.map(ThemeType::is_dark),
-        |side| settings.text(theme_pair_setting(side), window),
-    );
-
+    let builtin = shown_theme(settings, system_scheme, window);
     let accents = settings.list(ids::APPEARANCE_ACCENTS, window);
     let colours = settings.list(ids::APPEARANCE_COLOURS, window);
     let picks = picks_from_settings(builtin.id(), &accents, &colours);
@@ -208,13 +214,8 @@ fn apply_toasts_enabled(enabled: bool, cx: &mut App) {
 }
 
 fn apply_status_bar_hidden_items(hidden: &[String], cx: &mut App) {
-    if let Some(handle) = cx.try_global::<StatusBarHandle>() {
-        let items: BTreeSet<String> = hidden.iter().filter(|id| !id.is_empty()).cloned().collect();
-        let status_bar = handle.0.clone();
-        status_bar.update(cx, |host, cx| {
-            let _ = host.set_hidden_items(items, cx);
-        });
-    }
+    let items = hidden.iter().filter(|id| !id.is_empty()).cloned().collect();
+    hide_status_items(items, cx);
 }
 
 fn apply_dialog_memory(fill_last_answers: bool, rows: Option<&[String]>, cx: &mut App) {

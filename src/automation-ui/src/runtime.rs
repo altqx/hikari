@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -42,17 +43,22 @@ use crate::script_dialog::{
     open_script_dialog,
 };
 
+mod approved_script;
 mod editor;
 mod listed;
+mod media;
 mod packages;
 mod requested;
 mod runs;
 mod services;
 
+use approved_script::ApprovedRun;
+pub use approved_script::{ApprovedScript, ApprovedScriptEnd, ScriptNotStarted};
 pub use editor::edit_script;
 pub(crate) use editor::{edit_in_set_editor, show_unapproved};
 use listed::Listed;
 pub use listed::{AskedAbout, ScriptAnswer, ScriptQuestion};
+pub use media::{FrameReply, MacroMediaHandle, MacroMediaSource, MediaPlace};
 use packages::ActiveTask;
 use requested::add_to_log;
 pub use requested::{FinishedRun, MacroOutcome, MacroRequest, NotStarted};
@@ -236,6 +242,18 @@ impl Asks {
     }
 }
 
+async fn let_the_window_draw() {
+    let mut waited = false;
+    std::future::poll_fn(|cx| {
+        if std::mem::replace(&mut waited, true) {
+            return Poll::Ready(());
+        }
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
+}
+
 /// Owns the loaded Lua scripts, runs macros against the active document and shows their dialogs.
 pub struct AutomationRuntime {
     config: AutomationRuntimeConfig,
@@ -246,6 +264,7 @@ pub struct AutomationRuntime {
     scripts: Vec<ScriptStatus>,
     listed: Listed,
     run: Option<ActiveRun>,
+    approved: Option<ApprovedRun>,
     task: Option<ActiveTask>,
     packages: ScriptPackages,
     asks: Asks,
@@ -277,9 +296,12 @@ impl AutomationRuntime {
     ) -> Self {
         let (tx, mut rx) = mpsc::unbounded::<Wake>();
         let mut manager = AutomationManager::new(&config.helper_path, config.include_dirs());
-        let observer_tx = tx.clone();
+        let events_wait = Arc::new(AtomicBool::new(false));
+        let (observer_tx, observed) = (tx.clone(), Arc::clone(&events_wait));
         manager.set_observer(Arc::new(move || {
-            let _ = observer_tx.unbounded_send(Wake::Events);
+            if !observed.swap(true, Ordering::AcqRel) {
+                let _ = observer_tx.unbounded_send(Wake::Events);
+            }
         }));
         let asks = Asks::new(tx, services);
         manager.set_dialog_handler(Some(Arc::clone(&asks.dialog)));
@@ -308,7 +330,10 @@ impl AutomationRuntime {
         let pump = cx.spawn(async move |this, cx| {
             while let Some(wake) = rx.next().await {
                 let alive = this.update(cx, |rt, cx| match wake {
-                    Wake::Events => rt.pump(cx),
+                    Wake::Events => {
+                        events_wait.swap(false, Ordering::AcqRel);
+                        rt.pump(cx);
+                    }
                     Wake::Dialog(request, reply) => rt.present_dialog(request, reply, cx),
                     Wake::Service(request, reply) => rt.serve(&request, reply, cx),
                     Wake::Task(run, event) => rt.task_event(run, event, cx),
@@ -316,6 +341,7 @@ impl AutomationRuntime {
                 if alive.is_err() {
                     break;
                 }
+                let_the_window_draw().await;
             }
         });
         Self {
@@ -324,6 +350,7 @@ impl AutomationRuntime {
             scripts: Vec::new(),
             listed,
             run: None,
+            approved: None,
             task: None,
             packages: ScriptPackages::default(),
             asks,
@@ -797,7 +824,17 @@ impl AutomationRuntime {
 
     fn pump(&mut self, cx: &mut Context<Self>) {
         let mut finished = None;
-        for (path, event) in self.manager.drain_events() {
+        let events = self.manager.drain_events();
+        let only_said = events.iter().all(|(_, event)| {
+            matches!(
+                event,
+                ScriptHostEvent::Logged { .. }
+                    | ScriptHostEvent::Progress(_)
+                    | ScriptHostEvent::Task(_)
+                    | ScriptHostEvent::Title(_)
+            )
+        });
+        for (path, event) in events {
             match event {
                 ScriptHostEvent::Logged { text, level } => {
                     if let Some(run) = self.run.as_mut() {
@@ -833,12 +870,17 @@ impl AutomationRuntime {
                 _ => {}
             }
         }
+        if only_said {
+            cx.notify();
+            return;
+        }
         if let Some((outcome, message)) = finished {
             self.step_finished(outcome, message, cx);
         }
         self.scripts = self.manager.scripts();
         self.drop_builtin_clashes(cx);
         self.continue_run_last(cx);
+        self.continue_approved_script(cx);
         self.start_next_package(cx);
         self.refresh(cx);
     }

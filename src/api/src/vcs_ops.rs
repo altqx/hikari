@@ -1,12 +1,12 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use hikari_document::SubtitleDocument;
+use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_subtitle::LineId;
 use hikari_vcs::{AskedGit, GitWork, VcsFailure, VcsPort, VcsProblem, VcsRef, VcsRefs};
 use serde_json::{Value, json};
 
-use crate::host::ApiHost;
+use crate::host::{ApiHost, ProjectHost, ProjectState};
 use crate::operations::{resolve_document, target};
 use crate::registry::{ApiError, ApiResult, Caller, err, err_with, errors, fail, fail_with};
 
@@ -115,6 +115,14 @@ fn refs_json(refs: &VcsRefs, file: Option<&str>) -> Value {
     })
 }
 
+/// The Project a git call is about: its document's, or the one of the window used last.
+pub fn project_of_call(projects: &dyn ProjectHost, params: &Value) -> Option<ProjectState> {
+    match params.get("document").and_then(Value::as_u64) {
+        Some(document) => projects.project_of(DocumentId(document)),
+        None => projects.project(),
+    }
+}
+
 pub(crate) fn op_vcs_refs(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
     let vcs = vcs_for(host, caller)?;
     let path = document_path(host, caller, params);
@@ -128,7 +136,10 @@ pub(crate) fn op_vcs_refs(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
             let (folder, name) = folder_and_name(&path);
             (folder, Some(name))
         }
-        unsaved => match host.project.and_then(|project| project.project()) {
+        unsaved => match host
+            .project
+            .and_then(|projects| project_of_call(projects, params))
+        {
             Some(project) => (project.root, None),
             None => {
                 unsaved?;

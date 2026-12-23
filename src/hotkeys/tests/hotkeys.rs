@@ -666,10 +666,10 @@ fn script_shortcut_registry_handles_defaults_conflicts_tombstones_and_disabled_p
     );
     assert_eq!(reg.active_shortcut("plugin.hello.clashes_save"), None);
     assert!(
-        reg.taken_defaults()
-            .contains_key("plugin.hello.clashes_save")
+        reg.taken_defaults()["plugin.hello.clashes_save"]
+            .owner
+            .contains("Save")
     );
-    assert!(reg.taken_defaults()["plugin.hello.clashes_save"].contains("Save"));
     assert_eq!(
         reg.active_shortcut("Script clean.lua-0"),
         Some((HotkeyWindow::Grid, "Ctrl-Num +"))

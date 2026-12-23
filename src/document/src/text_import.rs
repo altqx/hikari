@@ -7,6 +7,13 @@ use crate::{
     Command, CommandRefusal, DEFAULT_ASS_SCRIPT, DocumentSession, Selection, SubtitleDocument,
 };
 
+fn line_records(lines: &[TextImportLine], style: &[u8], change_version: u64) -> Vec<SharedLine> {
+    lines
+        .iter()
+        .map(|line| SharedLine::new(line_record(line, style, change_version)))
+        .collect()
+}
+
 fn line_record(line: &TextImportLine, style: &[u8], change_version: u64) -> Line {
     Line {
         comment: line.comment,
@@ -26,9 +33,7 @@ pub fn text_import_file(lines: &[TextImportLine]) -> Loaded {
         .unwrap_or(DEFAULT_ASS_SCRIPT.len());
     let mut loaded = load_ass(&DEFAULT_ASS_SCRIPT[..header_len]);
     let mut doc = SubtitleDocument::new(loaded.document);
-    for line in lines {
-        let _ = doc.append_line(&SharedLine::new(line_record(line, b"Default", 0)));
-    }
+    doc.append_lines(&line_records(lines, b"Default", 0));
     loaded.document = doc.parts().clone();
     loaded
 }
@@ -42,7 +47,7 @@ pub fn add_text_lines(
     if session.document().parts().format != SubtitleFormat::Ass || lines.is_empty() {
         return Err(CommandRefusal::Invalid);
     }
-    let change_version = session.next_change_version();
+    let added = line_records(lines, style, session.next_change_version());
     let mut ids: Vec<LineId> = Vec::new();
     session.run(Command::new(
         b"Import text",
@@ -50,16 +55,8 @@ pub fn add_text_lines(
         BTreeSet::new(),
         false,
         |doc| {
-            ids.clear();
-            for line in lines {
-                let Some(id) =
-                    doc.append_line(&SharedLine::new(line_record(line, style, change_version)))
-                else {
-                    return false;
-                };
-                ids.push(id);
-            }
-            true
+            ids = doc.append_lines(&added).unwrap_or_default();
+            !ids.is_empty()
         },
     ))?;
     let first = ids.first().copied();

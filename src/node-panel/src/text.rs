@@ -1,7 +1,9 @@
 use gpui::{App, Keystroke, Window};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{CommandRegistry, HotkeyWindow, I18nHandle, KeymapHandle};
+use serde_json::Value;
 
+use crate::catalogue_text::field_display_name;
 use crate::controller::{WireProblem, port_type_title_id};
 use crate::with_bundled_i18n;
 
@@ -15,6 +17,11 @@ fn with<R>(cx: &App, f: impl FnOnce(&hikari_i18n::I18n) -> R) -> R {
 /// The current locale's text for `id`.
 pub fn tr(cx: &App, id: &str) -> String {
     with(cx, |i18n| i18n.get(id).into_owned())
+}
+
+/// What the Inspector and the cards call the node field `name`.
+pub fn field_title(cx: &App, name: &str) -> String {
+    with(cx, |i18n| field_display_name(name, Some(i18n)))
 }
 
 /// `id` formatted with `$arg1`, `$arg2`… in order.
@@ -72,21 +79,26 @@ pub fn with_key(cx: &App, label: &str, action: &str) -> String {
 }
 
 /// Runs the application-wide hotkey bound to `ks`, as Qt's application shortcuts do outside text input.
-pub fn dispatch_global_key(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some(action) = cx.try_global::<KeymapHandle>().and_then(|k| {
-        k.0.read(cx)
-            .keymap()
-            .resolve_keystroke(HotkeyWindow::Global, ks, false, true)
-            .map(str::to_owned)
-    }) else {
+pub fn global_command(ks: &Keystroke, typing: bool, cx: &App) -> Option<String> {
+    let keymap = cx.try_global::<KeymapHandle>()?.0.read(cx);
+    let command = keymap
+        .keymap()
+        .resolve_keystroke(HotkeyWindow::Global, ks, typing, true)?;
+    let has_handler = cx
+        .try_global::<CommandRegistry>()
+        .is_some_and(|reg| reg.has_handler(command));
+    has_handler.then(|| command.to_owned())
+}
+
+pub fn dispatch_global_key(
+    ks: &Keystroke,
+    typing: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(command) = global_command(ks, typing, cx) else {
         return false;
     };
-    if !cx
-        .try_global::<CommandRegistry>()
-        .is_some_and(|reg| reg.has_handler(&action))
-    {
-        return false;
-    }
-    let _ = CommandRegistry::dispatch_global(&action, &serde_json::Value::Null, Some(window), cx);
+    let _ = CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx);
     true
 }

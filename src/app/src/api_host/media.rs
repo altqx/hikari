@@ -49,8 +49,22 @@ impl OpenVideo {
     }
 
     fn titles(&self, document: &SubtitleDocument, frames: impl Iterator<Item = u64>) -> Titles {
+        let script = encode_ass(document.parts(), SaveOptions::default());
+        self.drawn(script, frames)
+    }
+
+    /// One frame, with `script` drawn on it if given.
+    pub(super) fn picture(&self, frame: u64, script: Option<Vec<u8>>) -> VideoWork {
+        VideoWork::Picture {
+            video: self.file(),
+            frame,
+            titles: script.map(|script| self.drawn(script, std::iter::once(frame))),
+        }
+    }
+
+    fn drawn(&self, script: Vec<u8>, frames: impl Iterator<Item = u64>) -> Titles {
         Titles {
-            script: encode_ass(document.parts(), SaveOptions::default()).into(),
+            script: script.into(),
             times_ms: frames
                 .map(|frame| self.start_ms(frame).unwrap_or_default())
                 .collect(),

@@ -28,7 +28,7 @@ pub use manager::{
 pub use parse::{
     accent_from_setting_list, builtin_file, builtin_json, builtin_resolved, check_contrast,
     complete, default_accent, load, parse, picks_from_settings, resolve,
-    user_colours_from_setting_list, write,
+    user_colours_from_setting_list, with_setting_entry, without_user_colours, write,
 };
 pub use system_scheme::{
     PORTAL_APPEARANCE_NAMESPACE, PORTAL_COLOR_SCHEME_KEY, PortalColourScheme, PortalReadError,

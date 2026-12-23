@@ -90,7 +90,7 @@ pub(crate) fn dispatch_operation(
         OpKind::Git => op_git(host, caller, op, params),
         OpKind::PluginsList => op_plugins_list(host),
         OpKind::PluginsManifest => op_plugins_manifest(host, params),
-        OpKind::PluginsScaffold => op_plugins_scaffold(host, caller, params),
+        OpKind::PluginsScaffold => op_plugins_scaffold(),
         OpKind::PluginsReview => op_plugins_review(api, host, caller, params),
         OpKind::PluginsInstall => op_plugins_install(api, host, caller, params),
         OpKind::PluginsRun => op_plugins_run(host, caller, params),

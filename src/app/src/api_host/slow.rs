@@ -6,8 +6,9 @@ use std::thread::JoinHandle;
 use futures::channel::oneshot;
 use hikari_ai::StillWaiting;
 use hikari_api::{
-    AlignRequest, AlignResult, AlignedWord, AskedGit, OverlayFrame, PixelRect, SmallFrames,
-    VcsFailure, VideoFrameData, VideoFrameRequest, composite_overlay,
+    AlignRequest, AlignResult, AlignedWord, AskedGit, LuaRun, LuaScript, LuaStart, MacroRequest,
+    MacroStart, OverlayFrame, PixelRect, SmallFrames, VcsFailure, VideoFrameData,
+    VideoFrameRequest, composite_overlay,
 };
 use hikari_audio_core::{DisplayAudio, detect_vocal_onsets};
 use hikari_external_aligner::{AlignJob, AlignOutcomeKind, AlignProgram, AudioSource, run_aligner};
@@ -16,9 +17,10 @@ use hikari_seams::{
     SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory,
     SubtitleSurface,
 };
-use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
+use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::MatrixInput;
+use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
 use serde_json::Value;
 
 /// The renderer the video's subtitles are drawn with, and its fonts besides the installed ones.
@@ -73,7 +75,7 @@ pub(super) enum VideoWork {
     },
 }
 
-/// Work an operation needs done off the UI thread.
+/// Work an operation waits for: slow work off the UI thread, or a script that runs.
 #[derive(Clone)]
 pub(super) enum Wanted {
     Video(VideoWork),
@@ -82,17 +84,25 @@ pub(super) enum Wanted {
         request: AlignRequest,
         audio: Option<Arc<DisplayAudio>>,
     },
+    Macro {
+        request: MacroRequest,
+        wait: bool,
+    },
+    Script(LuaScript),
     Git(Box<AskedGit>),
 }
 
 impl Wanted {
-    /// Whether `other`'s answer serves this too. The user approves each run of an aligner and each
-    /// change to a repository, so one call never gets a second one, whatever changes meanwhile.
+    /// Whether `other`'s answer serves this too. One call never gets a second run of an aligner, a
+    /// macro, a script or Git, whatever changes meanwhile.
     fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Video(work), Self::Video(other)) => work == other,
             (Self::Onsets(audio), Self::Onsets(other)) => Arc::ptr_eq(audio, other),
-            (Self::Align { .. }, Self::Align { .. }) | (Self::Git(_), Self::Git(_)) => true,
+            (Self::Align { .. }, Self::Align { .. })
+            | (Self::Macro { .. }, Self::Macro { .. })
+            | (Self::Script(_), Self::Script(_))
+            | (Self::Git(_), Self::Git(_)) => true,
             _ => false,
         }
     }
@@ -106,6 +116,8 @@ pub(super) enum Done {
     Overlay(Option<OverlayFrame>),
     Onsets(Option<Vec<i32>>),
     Align(AlignResult),
+    Macro(Result<LuaRun, MacroStart>),
+    Script(Result<LuaRun, LuaStart>),
     Git(Result<Value, VcsFailure>),
 }
 
@@ -129,6 +141,11 @@ impl SlowWork {
         }
         self.missing = Some(wanted);
         None
+    }
+
+    pub(super) fn has_run_macro(&self) -> bool {
+        let mut done = self.done.iter();
+        done.any(|(_, done)| matches!(done, Done::Macro(Ok(_))))
     }
 
     /// The frame the video showed when the call began, however far playback is by now.
@@ -237,7 +254,7 @@ impl Studio {
                 aligners.retain(|aligner| !aligner.is_finished());
                 aligners.extend(started);
             }
-            Wanted::Git(_) => {}
+            Wanted::Macro { .. } | Wanted::Script(_) | Wanted::Git(_) => {}
         }
         done
     }
@@ -409,7 +426,7 @@ impl Desk {
                 path: video.path.clone(),
                 matrix: None,
             };
-            self.video = Some((opened, self.decoders.open(&video.path).ok()?));
+            self.video = Some((opened, self.open(&video.path).ok()?));
         }
         let (open, decoder) = self.video.as_mut()?;
         if let Some(matrix) = video.matrix.filter(|_| open.matrix != video.matrix) {
@@ -419,6 +436,14 @@ impl Desk {
             open.matrix = video.matrix;
         }
         Some(decoder.as_mut())
+    }
+
+    fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+        let spec = path.to_string_lossy();
+        if is_dummy_video(&spec) {
+            return Ok(Box::new(DummyVideoDecoder::from_spec(&spec)?));
+        }
+        self.decoders.open(path)
     }
 
     fn small(

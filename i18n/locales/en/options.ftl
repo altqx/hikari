@@ -189,6 +189,18 @@ options-characters = characters
 
 options-saving-1f0e8abe = Saving
 
+options-new-documents-save-as = New documents save as
+
+options-opened-file-keeps-its-format = An opened file always keeps its own format.
+
+options-hikarisub-source-hss = HikariSub Source (*.hss)
+
+options-ass-subtitles-ass = ASS Subtitles (*.ass)
+
+options-also-write-an-ass-file = Also write an .ass file when saving a .hss
+
+options-ass-is-written-beside-the-hss = For players and other programs. The .ass is written beside the .hss.
+
 options-autosave-files-kept = Autosave files kept
 
 options-show-notices-as-toasts = Show notices as toasts

@@ -1,0 +1,198 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::App;
+use hikari_api::registry::{ApiResult, fail};
+use hikari_api::{
+    Api, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost, ProjectHost,
+    ProjectState, Registry, errors, project_of_call,
+};
+use hikari_document::DocumentId;
+use hikari_plugin_runtime::api_hosts::ProgramsPort;
+use hikari_plugin_runtime::programs::PluginPrograms;
+use hikari_plugins_ui::PluginMarks;
+use hikari_shell::WorkspaceHandle;
+use serde_json::Value;
+
+use super::ports::DocumentsPort;
+use super::{AppApi, PluginReach, chosen_git, with_api_host, with_plugin_reach};
+
+/// What a plugin's call came to: its answer, or work that takes too long for the window's thread.
+pub(crate) enum PluginAnswer {
+    Now(ApiResult),
+    Later(Box<dyn FnOnce() -> ApiResult + Send>),
+    /// The call needs slow work of the app: make it again through [`super::call_api`].
+    Slow(Box<Caller>, Value),
+}
+
+/// The Project of the one call it is made for.
+struct ProjectOfCall(Option<ProjectState>);
+
+impl ProjectHost for ProjectOfCall {
+    fn project(&self) -> Option<ProjectState> {
+        self.0.clone()
+    }
+
+    fn project_of(&self, _: DocumentId) -> Option<ProjectState> {
+        self.0.clone()
+    }
+
+    fn ai_exclude(&self, _: &str) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+fn copy_to_read(documents: &dyn DocumentHost) -> DocumentsPort {
+    let listed = documents.documents();
+    let sessions: HashMap<_, _> = listed
+        .iter()
+        .filter_map(|doc| Some((doc.id, documents.session(doc.id)?.read_only_copy())))
+        .collect();
+    DocumentsPort {
+        documents: listed,
+        editing_target: documents.editing_target(),
+        reference: documents.reference(),
+        sessions,
+    }
+}
+
+/// Git may take its time, so it reads a copy of what is open.
+fn read_git(caller: Caller, operation: String, params: Value, cx: &mut App) -> PluginAnswer {
+    let (documents, project) = with_api_host(cx, |_, host| {
+        let project = host
+            .project
+            .and_then(|projects| project_of_call(projects, &params));
+        (host.documents.as_deref().map(copy_to_read), project)
+    });
+    let git = chosen_git(cx);
+    PluginAnswer::Later(Box::new(move || {
+        let mut documents = documents;
+        let project = ProjectOfCall(project);
+        let mut host = ApiHost {
+            documents: documents.as_mut().map(|port| port as &mut dyn DocumentHost),
+            project: Some(&project),
+            vcs: Some(&git),
+            ..ApiHost::default()
+        };
+        Api::new().call(&mut host, &caller, &operation, &params)
+    }))
+}
+
+/// Makes an API call for a plugin. `problems` stands in for the app's problems when given.
+pub(crate) fn call_for_plugin(
+    caller: Caller,
+    programs: &Arc<PluginPrograms>,
+    problems: Option<&mut Problems>,
+    operation: &str,
+    params: Value,
+    cx: &mut App,
+) -> PluginAnswer {
+    if operation.starts_with("vcs.") {
+        return read_git(caller, operation.to_owned(), params, cx);
+    }
+    if operation == "karaoke.align" {
+        let why = "The user approves every run of an aligner, and a plugin can't ask for that.";
+        return PluginAnswer::Now(fail(errors::REFUSED, why));
+    }
+    let slow = RefCell::default();
+    let mut port = ProgramsPort::new(programs);
+    let reach = PluginReach {
+        programs: Some(&mut port as &mut dyn ProgramHost),
+        problems,
+        packages: None,
+        slow: Some(&slow),
+    };
+    let result = with_plugin_reach(cx, reach, |api, host| {
+        api.call(host, &caller, operation, &params)
+    });
+    if slow.borrow_mut().take_missing().is_some() {
+        return PluginAnswer::Slow(Box::new(caller), params);
+    }
+    match port.waiting {
+        Some(program) => {
+            let programs = Arc::clone(programs);
+            PluginAnswer::Later(Box::new(move || program.answer(&programs)))
+        }
+        None => PluginAnswer::Now(result),
+    }
+}
+
+/// Calls `callback` for each `event` that `caller` may hear, until [`forget_caller`]. Returns
+/// whether the API has that event.
+pub(crate) fn subscribe_caller(
+    caller: &Caller,
+    event: &str,
+    callback: EventCallback,
+    cx: &App,
+) -> bool {
+    let Some(app_api) = cx.try_global::<AppApi>() else {
+        return false;
+    };
+    if Registry::global().find_event(event).is_none() {
+        return false;
+    }
+    app_api.events.clone().subscribe(
+        caller.id.clone(),
+        caller.all_documents,
+        Vec::new(),
+        [event.to_owned()],
+        callback,
+    );
+    true
+}
+
+pub(crate) fn marks_of_caller(caller: &str, cx: &App) -> Vec<PluginMarks> {
+    let marks = cx
+        .try_global::<AppApi>()
+        .and_then(|app_api| app_api.state.as_ref())
+        .map(|state| &state.marks);
+    marks
+        .into_iter()
+        .flat_map(|marks| marks.documents_of(caller))
+        .map(|(document, first, lines)| PluginMarks {
+            document,
+            file: cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|workspace| workspace.0.read(cx).tab_text(document, cx))
+                .map(|text| text.name)
+                .unwrap_or_default(),
+            colour: first.colour,
+            lines,
+        })
+        .collect()
+}
+
+pub(crate) fn clear_marks_of_caller(caller: &str, document: DocumentId, cx: &mut App) {
+    with_api_host(cx, |_, host| {
+        if let Some(marks) = host.marks.as_deref_mut() {
+            marks.clear(caller, document, &[]);
+        }
+    });
+}
+
+/// Folds the steps `caller` left in an open group.
+pub(crate) fn end_open_group(caller: &str, cx: &mut App) {
+    let is_open = cx
+        .try_global::<AppApi>()
+        .and_then(|app_api| app_api.state.as_ref())
+        .is_some_and(|state| state.api.has_open_group(caller));
+    if is_open {
+        with_api_host(cx, |api, host| api.end_group(caller, host));
+    }
+}
+
+/// Takes back all a stopped plugin held: its events, file handles, open group, marks and problems.
+pub(crate) fn forget_caller(caller: &str, cx: &mut App) {
+    with_api_host(cx, |api, host| {
+        api.end_group(caller, host);
+        api.revoke_files(caller);
+        api.unsubscribe_caller(caller);
+        if let Some(marks) = host.marks.as_deref_mut() {
+            marks.clear_owner(caller);
+        }
+        if let Some(problems) = host.problems.as_deref_mut() {
+            problems.clear_owner(caller);
+        }
+    });
+}
