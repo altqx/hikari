@@ -12,12 +12,12 @@ use hikari_automation_ui::{AutomationRuntimeEvent, AutomationRuntimeHandle};
 use hikari_document::{DraftChange, Selection};
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{ProjectFileSearch, open_project_file};
-use hikari_panel_video::active_video_panel;
+use hikari_panel_video::video_panel_in;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{QuickPick, QuickPickEvent, QuickPickOptions, QuickPlace};
 use hikari_shell::{
     CommandRegistry, DocumentSessionEntity, I18nHandle, LayoutKind, LocaleChanged, SettingsHandle,
-    WorkspaceHandle, api_open_panel, apply_layout, show_panel,
+    WorkspaceHandle, api_open_panel, apply_layout, shell_window_of, show_panel,
 };
 use hikari_subtitle::LineId;
 use hikari_workspace::explorer::FileKind;
@@ -109,17 +109,18 @@ fn tr_with(id: &str, values: &[&str], count: Option<usize>, cx: &App) -> String 
     i18n.runtime().format(id, &args)
 }
 
-fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+fn session_in(shell: WindowId, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    workspace.active_session_entity()
+    workspace.session_entity(workspace.active_in(shell)?)
 }
 
-fn selected_count(cx: &App) -> usize {
-    active_session(cx).map_or(0, |session| session.read(cx).selection().selected.len())
+fn selected_count(shell: WindowId, cx: &App) -> usize {
+    session_in(shell, cx).map_or(0, |session| session.read(cx).selection().selected.len())
 }
 
 /// qt-final's Quick Open and command palette: one list whose typed prefix chooses what it searches.
 pub(crate) struct QuickOpen {
+    shell: WindowId,
     pick: Entity<QuickPick>,
     built: Option<Mode>,
     targets: HashMap<String, Target>,
@@ -144,6 +145,7 @@ impl QuickOpen {
             })
         });
         Self {
+            shell: shell_window_of(window.window_handle().window_id(), cx).unwrap_or(WindowId(0)),
             _picked: cx.subscribe_in(&pick, window, Self::on_pick),
             _language: language,
             pick,
@@ -203,7 +205,7 @@ impl QuickOpen {
 
     fn find_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.project_files.clear();
-        self.search = ProjectFileSearch::new(cx).map(|search| {
+        self.search = ProjectFileSearch::new(self.shell, cx).map(|search| {
             let found = cx.background_spawn(async move { search.run() });
             cx.spawn_in(window, async move |this, cx| {
                 let found = found.await;
@@ -232,11 +234,11 @@ impl QuickOpen {
 
     fn list(&self, mode: Mode, query: &str, cx: &mut App) -> Listing {
         match mode {
-            Mode::Files => lists::files(&self.project_files, cx),
+            Mode::Files => lists::files(self.shell, &self.project_files, cx),
             Mode::Commands => commands::commands(cx),
-            Mode::Lines => lists::lines(query, cx),
-            Mode::Time => lists::time(query, cx),
-            Mode::Styles => lists::styles(cx),
+            Mode::Lines => lists::lines(self.shell, query, cx),
+            Mode::Time => lists::time(self.shell, query, cx),
+            Mode::Styles => lists::styles(self.shell, cx),
             Mode::View => lists::view(cx),
             Mode::Help => lists::help(cx),
         }
@@ -347,7 +349,7 @@ impl QuickOpen {
         else {
             return String::new();
         };
-        let selected = Some(selected_count(cx));
+        let selected = Some(selected_count(self.shell, cx));
         let applies = tr_with("quick-pick-enter-applies-to-lines", &[name], selected, cx);
         let selects = tr_count("quick-pick-shift-enter-selects-its-lines", *lines, cx);
         format!("{applies} · {selects}")
@@ -384,14 +386,15 @@ impl QuickOpen {
                 self.finish(window, cx);
                 let show_in_folder = window.modifiers().secondary(cx)
                     && window.modifiers().number_of_modifiers() == 1;
+                let shell = self.shell;
                 window.defer(cx, move |window, cx| {
-                    run(target, show_in_folder, window, cx);
+                    run(shell, target, show_in_folder, window, cx);
                 });
             }
             QuickPickEvent::Secondary(Some(id)) => {
                 if let Some(Target::Style { name, .. }) = self.targets.get(id).cloned() {
                     self.finish(window, cx);
-                    select_lines_with_style(&name, cx);
+                    select_lines_with_style(self.shell, &name, cx);
                 }
             }
             _ => {}
@@ -409,7 +412,7 @@ impl Render for QuickOpen {
     }
 }
 
-fn run(target: Target, show_in_folder: bool, window: &mut Window, cx: &mut App) {
+fn run(shell: WindowId, target: Target, show_in_folder: bool, window: &mut Window, cx: &mut App) {
     match target {
         Target::Prefix(_) => {}
         Target::Command(command) => {
@@ -423,16 +426,16 @@ fn run(target: Target, show_in_folder: bool, window: &mut Window, cx: &mut App) 
         }
         Target::ProjectFile(path, kind) => open_project_file(&path, kind, window, cx),
         Target::Line(line) => {
-            if let Some(session) = active_session(cx) {
+            if let Some(session) = session_in(shell, cx) {
                 session.update(cx, |session, cx| session.navigate_to(line, cx));
             }
         }
         Target::Frame(frame) => {
-            if let Some(video) = active_video_panel(cx) {
+            if let Some(video) = video_panel_in(shell, cx) {
                 video.update(cx, |video, cx| video.stop_at_frame(frame, window, cx));
             }
         }
-        Target::Style { name, .. } => apply_style(&name, cx),
+        Target::Style { name, .. } => apply_style(shell, &name, cx),
         Target::Panel(panel) => {
             let _ = api_open_panel(&panel, cx) || show_panel(&panel, cx);
         }
@@ -470,8 +473,8 @@ fn remember_command(command: &str, cx: &mut App) {
     store_recent_commands(recent, cx);
 }
 
-fn apply_style(style: &str, cx: &mut App) {
-    let Some(session) = active_session(cx) else {
+fn apply_style(shell: WindowId, style: &str, cx: &mut App) {
+    let Some(session) = session_in(shell, cx) else {
         return;
     };
     session.update(cx, |session, cx| {
@@ -495,8 +498,8 @@ fn apply_style(style: &str, cx: &mut App) {
     });
 }
 
-fn select_lines_with_style(style: &str, cx: &mut App) {
-    let Some(session) = active_session(cx) else {
+fn select_lines_with_style(shell: WindowId, style: &str, cx: &mut App) {
+    let Some(session) = session_in(shell, cx) else {
         return;
     };
     let shown = hikari_tools_ui::shown_lines(cx);
@@ -627,7 +630,7 @@ mod tests {
 
     fn styles_and_selection(cx: &mut VisualTestContext) -> (Vec<String>, Vec<usize>) {
         cx.update(|_, cx| {
-            let session = active_session(cx).unwrap();
+            let session = session_in(WindowId(0), cx).unwrap();
             let session = session.read(cx);
             let styles = session.document().lines();
             let styles = styles.map(|line| String::from_utf8_lossy(&line.style).into_owned());
@@ -703,7 +706,7 @@ mod tests {
         assert_eq!(styles, ["Sign", "Sign", "Sign"]);
         assert_eq!(selected, [0, 1]);
         cx.update(|_, cx| {
-            let session = active_session(cx).unwrap();
+            let session = session_in(WindowId(0), cx).unwrap();
             session.update(cx, |session, cx| session.undo(cx));
         });
         let (styles, _) = styles_and_selection(cx);

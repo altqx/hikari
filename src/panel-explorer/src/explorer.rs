@@ -21,9 +21,9 @@ use hikari_shell::{
     CommandDescriptor, CommandError, CommandRegistry, ContextMenuSpec, DialogButton,
     DialogButtonRole, DialogSpec, HotkeyWindow, I18nEntity, I18nHandle, LayoutDirection,
     LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor, PanelRegistration,
-    ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle, WorkspaceHandle,
-    active_project, active_theme, colour_to_rgba, register_panel_menu, show_context_menu,
-    show_dialog, window_project,
+    ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle, WorkspaceHandle, active_theme,
+    colour_to_rgba, command_window, register_panel_menu, show_context_menu, show_dialog,
+    window_project,
 };
 use hikari_theme::{Roles, ThemeMetrics, TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
@@ -1695,11 +1695,11 @@ fn dispatch(command: &str, args: serde_json::Value, window: &mut Window, cx: &mu
     let _ = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
 }
 
-/// The tab of the active shell window whose file is `path`, as qt-final's `tabOfFile`.
-pub fn tab_of_file(path: &Path, cx: &App) -> Option<DocumentId> {
+/// The tab of the shell window `window` whose file is `path`, as qt-final's `tabOfFile`.
+pub fn tab_of_file(window: SettingsWindowId, path: &Path, cx: &App) -> Option<DocumentId> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let wanted = clean_compare_path(path);
-    let mut tabs = workspace.documents_in(workspace.active_window());
+    let mut tabs = workspace.documents_in(window);
     tabs.find(|id| {
         workspace
             .destination(*id)
@@ -1719,7 +1719,7 @@ pub fn file_kind_icon(kind: FileKind) -> &'static str {
     kind_icon(ExplorerRowKind::from_file_kind(kind))
 }
 
-/// The search for the files of the open project that the Explorer would show; run it off the main thread.
+/// The search for the project files the Explorer shows in a shell window; run it off the main thread.
 pub struct ProjectFileSearch {
     root: PathBuf,
     excludes: Vec<String>,
@@ -1727,8 +1727,8 @@ pub struct ProjectFileSearch {
 }
 
 impl ProjectFileSearch {
-    pub fn new(cx: &App) -> Option<Self> {
-        let root = active_project(cx)?.root;
+    pub fn new(window: SettingsWindowId, cx: &App) -> Option<Self> {
+        let root = window_project(window, cx)?.root;
         let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
         Some(Self {
             root,
@@ -1747,7 +1747,8 @@ impl ProjectFileSearch {
 }
 
 fn open_subtitles(path: &Path, tab: &str, window: &mut Window, cx: &mut App) {
-    if let Some(id) = tab_of_file(path, cx)
+    if let Some(id) =
+        command_window(Some(window), cx).and_then(|shell| tab_of_file(shell, path, cx))
         && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
     {
         workspace.update(cx, |ws, cx| ws.set_active(id, cx));

@@ -5,13 +5,14 @@ use gpui::App;
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::{JumpTargetKind, parse_jump_target};
 use hikari_panel_explorer::{file_kind_icon, tab_of_file, to_native_path};
-use hikari_panel_video::active_video_panel;
-use hikari_shell::{active_project, layout_statuses, panel_statuses};
+use hikari_panel_video::video_panel_in;
+use hikari_settings::WindowId;
+use hikari_shell::{layout_statuses, panel_statuses, window_project};
 use hikari_subtitle::{SharedLine, decode_styles};
 use hikari_workspace::explorer_model::ScannedFile;
 use hikari_workspace::quick_pick::QuickPickItem;
 
-use super::{Listing, PREFIXES, Target, active_session, selected_count, tr, tr_count, tr_with};
+use super::{Listing, PREFIXES, Target, selected_count, session_in, tr, tr_count, tr_with};
 use crate::lifecycle::recent::present_recent_subtitles;
 
 const RECENT_FILES: usize = 20;
@@ -32,11 +33,11 @@ fn home_short(folder: &Path) -> String {
     }
 }
 
-fn open_tag(path: &Path, cx: &App) -> String {
-    tab_of_file(path, cx).map_or(String::new(), |_| tr("quick-pick-open", cx))
+fn open_tag(shell: WindowId, path: &Path, cx: &App) -> String {
+    tab_of_file(shell, path, cx).map_or(String::new(), |_| tr("quick-pick-open", cx))
 }
 
-pub(super) fn files(project_files: &[ScannedFile], cx: &App) -> Listing {
+pub(super) fn files(shell: WindowId, project_files: &[ScannedFile], cx: &App) -> Listing {
     let recent = present_recent_subtitles(RECENT_FILES, cx);
     let mut entries = Vec::new();
     for (rank, file) in recent.iter().enumerate() {
@@ -45,7 +46,7 @@ pub(super) fn files(project_files: &[ScannedFile], cx: &App) -> Listing {
         let mut item = QuickPickItem::new(format!("recent:{file}"), name);
         item.description = path.parent().map(home_short).unwrap_or_default();
         item.icon = "file-subtitles".to_owned();
-        item.trailing = open_tag(path, cx);
+        item.trailing = open_tag(shell, path, cx);
         item.rank = i32::try_from(rank).ok();
         item.group = Some(tr("quick-pick-recently-opened", cx));
         entries.push((item, Target::RecentFile(path.to_owned())));
@@ -59,11 +60,11 @@ pub(super) fn files(project_files: &[ScannedFile], cx: &App) -> Listing {
         let folder = file.relative.rsplit_once('/').map(|(folder, _)| folder);
         item.description = folder.unwrap_or_default().to_owned();
         item.icon = file_kind_icon(file.kind).to_owned();
-        item.trailing = open_tag(&file.path, cx);
+        item.trailing = open_tag(shell, &file.path, cx);
         item.group = Some(tr("quick-pick-project-files", cx));
         entries.push((item, Target::ProjectFile(file.path.clone(), file.kind)));
     }
-    let foot = match active_project(cx) {
+    let foot = match window_project(shell, cx) {
         Some(_) => String::new(),
         None => tr("quick-pick-open-a-folder-as-a", cx),
     };
@@ -79,8 +80,8 @@ fn start_ms(line: &SharedLine) -> i64 {
     line.start.value.microseconds() / 1000
 }
 
-pub(super) fn lines(query: &str, cx: &App) -> Listing {
-    let Some(session) = active_session(cx) else {
+pub(super) fn lines(shell: WindowId, query: &str, cx: &App) -> Listing {
+    let Some(session) = session_in(shell, cx) else {
         return Listing {
             empty: tr(NO_MATCHES, cx),
             ..Listing::default()
@@ -125,7 +126,7 @@ fn line_at(ms: i64, document: &SubtitleDocument) -> Option<&SharedLine> {
     shown.or_else(|| later().min_by_key(|line| start_ms(line)))
 }
 
-pub(super) fn time(query: &str, cx: &App) -> Listing {
+pub(super) fn time(shell: WindowId, query: &str, cx: &App) -> Listing {
     let message = |empty: String| Listing {
         empty,
         ..Listing::default()
@@ -141,7 +142,7 @@ pub(super) fn time(query: &str, cx: &App) -> Listing {
             cx,
         ));
     };
-    let video = active_video_panel(cx);
+    let video = video_panel_in(shell, cx);
     if let Some((frame, ms)) = video.and_then(|video| video.read(cx).resolve_jump(target, cx)) {
         let (at, number) = (time_text(ms), frame.to_string());
         let label = tr_with("quick-pick-go-to-frame", &[&at, &number], None, cx);
@@ -154,7 +155,7 @@ pub(super) fn time(query: &str, cx: &App) -> Listing {
         return message(tr("quick-pick-frames-need-a-video", cx));
     }
     let at = time_text(target.value);
-    let session = active_session(cx);
+    let session = session_in(shell, cx);
     let document = session.as_ref().map(|session| session.read(cx).document());
     let Some(line) = document.and_then(|document| line_at(target.value, document)) else {
         return message(tr_with("quick-pick-no-line-shows-at-or", &[&at], None, cx));
@@ -166,15 +167,15 @@ pub(super) fn time(query: &str, cx: &App) -> Listing {
     }
 }
 
-pub(super) fn styles(cx: &App) -> Listing {
+pub(super) fn styles(shell: WindowId, cx: &App) -> Listing {
     let mut entries = Vec::new();
-    if let Some(session) = active_session(cx) {
+    if let Some(session) = session_in(shell, cx) {
         let document = session.read(cx).document();
         let mut counts: HashMap<&[u8], usize> = HashMap::new();
         for line in document.lines() {
             *counts.entry(&line.style).or_default() += 1;
         }
-        let disabled = match selected_count(cx) {
+        let disabled = match selected_count(shell, cx) {
             0 => tr("quick-pick-needs-a-selection", cx),
             _ => String::new(),
         };
