@@ -1,4 +1,4 @@
-use gpui::{App, Context, Div, ParentElement as _, Styled as _, Window, div, px};
+use gpui::{App, AppContext as _, Context, Div, ParentElement as _, Styled as _, Window, div, px};
 use hikari_shell::controls::{ControlColours, LinkButton, rgba};
 use hikari_shell::{
     LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, panel_padding_px, post_notice,
