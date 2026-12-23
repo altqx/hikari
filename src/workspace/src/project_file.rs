@@ -1,14 +1,14 @@
 use crate::project_keys::{KeyName, ProjectKeyNames};
 use crate::toml_file::{
-    edit_toml_file, format_toml_file, from_toml, parse_toml_file, patch_toml_setting,
-    patch_toml_value_only, path_of, toml_from_setting, toml_node, toml_value_to_json,
+    edit_toml_file, format_toml_file, from_toml, parse_toml_file, patch_toml_keys,
+    patch_toml_setting, path_of, toml_from_setting, toml_node, toml_value_to_json,
 };
 use hikari_settings::{
     FileProblem, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingValue,
     SettingsStorage, convert, find_setting, load_owned_file_in_place, read_owned_file,
     write_in_project,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 /// Why a project file stays as it is.
@@ -263,8 +263,45 @@ impl ProjectFile {
 
     /// Replaces `[mux.preset."<name>"]`, or the keys of `[mux]` itself without a name. What
     /// `project.local.toml` sets is replaced there, because its values win.
-    pub fn set_mux_preset(&mut self, name: Option<&str>, preset: &toml::Table) -> bool {
-        self.set_mux_table(name.map(|name| ["preset", name]), preset)
+    pub fn set_mux_preset(
+        &mut self,
+        name: Option<&str>,
+        preset: &toml::Table,
+    ) -> Result<(), NotChanged> {
+        let mut place = vec!["mux".to_owned()];
+        place.extend(
+            name.into_iter()
+                .flat_map(|name| ["preset", name])
+                .map(str::to_owned),
+        );
+        let set_in = |file: ProjectFileKind| {
+            let tables = &self.tables[file.index()];
+            let table = place
+                .iter()
+                .try_fold(tables, |table, key| table.get(key)?.as_table());
+            let mut table = table?.clone();
+            if name.is_none() {
+                table.retain(|key, _| !["preset", "files"].contains(&key));
+            }
+            Some(table)
+        };
+        let local = set_in(ProjectFileKind::Local);
+        let shared = set_in(ProjectFileKind::Shared).unwrap_or_default();
+        if let Some(local) = local.as_ref().filter(|_| name.is_some()) {
+            return self.change_keys(&[(ProjectFileKind::Local, &place, local, preset)]);
+        }
+        let local = local.unwrap_or_default();
+        let (new_local, mut new_shared): (toml::Table, toml::Table) = preset
+            .clone()
+            .into_iter()
+            .partition(|(key, _)| local.contains_key(key));
+        for key in new_local.keys() {
+            new_shared.extend(shared.get(key).map(|hidden| (key.clone(), hidden.clone())));
+        }
+        self.change_keys(&[
+            (ProjectFileKind::Shared, &place, &shared, &new_shared),
+            (ProjectFileKind::Local, &place, &local, &new_local),
+        ])
     }
 
     /// Makes `picks` the choices kept for one file, `[mux.files."<path from the root>"]`, in the
@@ -283,74 +320,24 @@ impl ProjectFile {
             None => ProjectFileKind::Shared,
         };
         let old = kept_in(kind).cloned().unwrap_or_default();
-        let keys: BTreeSet<&String> = old.keys().chain(picks.keys()).collect();
-        let changed: Vec<&String> = keys
-            .into_iter()
-            .filter(|key| old.get(*key) != picks.get(*key))
-            .collect();
-        if changed.is_empty() {
-            return Ok(());
-        }
-        let mut text = self.text_of(kind).ok_or(NotChanged::NotWritten)?;
-        for key in changed {
-            let path: Vec<String> = place
-                .iter()
-                .chain([&key.as_str()])
-                .map(|part| (*part).to_owned())
-                .collect();
-            text = patch_toml_value_only(&text, &path, picks.get(key))
-                .ok_or(NotChanged::WouldLoseText)?;
-        }
-        if self.write_text(kind, &text) {
-            Ok(())
-        } else {
-            Err(NotChanged::NotWritten)
-        }
+        self.change_keys(&[(kind, &place.map(str::to_owned), &old, picks)])
     }
 
-    fn set_mux_table(&mut self, inner: Option<[&str; 2]>, table: &toml::Table) -> bool {
-        let mut place = vec!["mux".to_owned()];
-        place.extend(inner.into_iter().flatten().map(str::to_owned));
-        let set_in = |file: ProjectFileKind| {
-            place
-                .iter()
-                .try_fold(&self.tables[file.index()], |table, key| {
-                    table.get(key)?.as_table()
-                })
-                .cloned()
-        };
-        let (shared, local) = (
-            set_in(ProjectFileKind::Shared),
-            set_in(ProjectFileKind::Local),
-        );
-        let is_all_local = inner.is_some() && local.is_some();
-        let shared = shared.filter(|_| !is_all_local).unwrap_or_default();
-        let local = local.unwrap_or_default();
-        let is_preset_key = |key: &str| inner.is_some() || !["preset", "files"].contains(&key);
-
-        let mut edits = Vec::new();
-        for (file, old) in [
-            (ProjectFileKind::Shared, &shared),
-            (ProjectFileKind::Local, &local),
-        ] {
-            let gone = old
-                .keys()
-                .filter(|key| is_preset_key(key) && !table.contains_key(*key));
-            edits.extend(gone.map(|key| (file, key, None)));
+    /// Turns each table at its place from the old keys into the new ones, or changes no file.
+    fn change_keys(
+        &mut self,
+        changes: &[(ProjectFileKind, &[String], &toml::Table, &toml::Table)],
+    ) -> Result<(), NotChanged> {
+        let mut texts = Vec::new();
+        for (kind, place, old, new) in changes.iter().filter(|(_, _, old, new)| old != new) {
+            let text = self.text_of(*kind).ok_or(NotChanged::NotWritten)?;
+            let text = patch_toml_keys(&text, place, old, new);
+            texts.push((*kind, text.ok_or(NotChanged::WouldLoseText)?));
         }
-        edits.extend(table.iter().map(|(key, node)| {
-            let file = if is_all_local || local.contains_key(key) {
-                ProjectFileKind::Local
-            } else {
-                ProjectFileKind::Shared
-            };
-            (file, key, Some(node))
-        }));
-        edits.into_iter().all(|(file, key, node)| {
-            let mut path = place.clone();
-            path.push(key.clone());
-            self.store_in(file, &path, node)
-        })
+        let are_written = texts
+            .iter()
+            .all(|(kind, text)| self.write_text(*kind, text));
+        are_written.then_some(()).ok_or(NotChanged::NotWritten)
     }
 
     /// `[export]` as a JSON object, `project.local.toml`'s keys over `project.toml`'s; empty

@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -8,8 +8,8 @@ use crate::mux::error::refuse_redirected_messages;
 use crate::mux::presets::{Expand, pattern_for, stays_inside};
 use crate::mux::recipes::{TRACK_PROPERTIES, bad_recipe, join_shell_options, split_shell_options};
 use crate::mux::{
-    ChapterSourceChoice, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens, TrackFlags,
-    TrackType, expand_output_pattern, expand_title,
+    AddedFile, ChapterSourceChoice, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens,
+    TrackFlags, TrackType, expand_output_pattern, expand_title,
 };
 
 const THIS: &str = "this";
@@ -83,6 +83,8 @@ pub struct PicksPlace<'a> {
     /// The folder of that file, for relative paths.
     pub folder: &'a Path,
     pub tokens: &'a OutputTokens,
+    /// The other files that were read for the mux.
+    pub added: &'a [AddedFile],
     /// Set for picks that aren't trusted: they add no options, and use no file outside it.
     pub confined_to: Option<&'a Path>,
 }
@@ -91,6 +93,27 @@ impl PicksPlace<'_> {
     fn file(&self, named: &str) -> PathBuf {
         named_file(self.folder, named)
     }
+
+    fn added(&self, named: &str) -> Option<&AddedFile> {
+        let file = without_detours(&self.file(named));
+        let mut added = self.added.iter();
+        added.find(|added| without_detours(&added.file) == file)
+    }
+}
+
+/// The path without its `.` and `..`, found without looking at the disk.
+fn without_detours(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        let goes_up = part == Component::ParentDir;
+        let has_parent = matches!(plain.components().next_back(), Some(Component::Normal(_)));
+        if goes_up && has_parent {
+            plain.pop();
+        } else if part != Component::CurDir {
+            plain.push(part);
+        }
+    }
+    plain
 }
 
 /// The file that picks name from `folder`, with either system's separators.
@@ -128,6 +151,16 @@ impl PicksLeftOut {
 }
 
 impl MuxPicks {
+    /// The other files whose tracks these picks name, as they name them.
+    pub fn files(&self) -> BTreeSet<&str> {
+        let keys = self.track.iter().map(|track| TrackKey::parse(&track.key));
+        keys.filter_map(|key| match key {
+            TrackKey::File { file, .. } => Some(file),
+            _ => None,
+        })
+        .collect()
+    }
+
     /// Whether it sets more than a file's source, output, title, chapters and splitting, and its
     /// tracks' names, languages and places.
     pub fn sets_more_than_the_basics(&self) -> bool {
@@ -267,7 +300,15 @@ pub fn apply_picks(
     };
     for (picks, at) in picks.track.iter().zip(keys) {
         let Some(mut track) = at.and_then(|at| rest[at].take()) else {
-            left_out.unmatched.push(picks.key.clone());
+            let is_outside = |folder| match TrackKey::parse(&picks.key) {
+                TrackKey::File { file, .. } => !stays_inside(&place.file(file), folder),
+                _ => false,
+            };
+            if place.confined_to.is_some_and(is_outside) {
+                left_out.files = true;
+            } else {
+                left_out.unmatched.push(picks.key.clone());
+            }
             continue;
         };
         let options = allowed_options(&picks.options, &mut left_out)?;
@@ -324,11 +365,22 @@ enum TrackKey<'a> {
         language: Option<&'a str>,
         number: usize,
     },
-    File,
+    File {
+        file: &'a str,
+        number: usize,
+    },
 }
 
 impl<'a> TrackKey<'a> {
     fn parse(key: &'a str) -> Self {
+        let numbered = key.rsplit_once('#').and_then(|(file, number)| {
+            let number = number.parse().ok().filter(|number| *number > 0)?;
+            Some(Self::File { file, number })
+        });
+        let file = numbered.unwrap_or(Self::File {
+            file: key,
+            number: 1,
+        });
         let mut parts = key.split_whitespace();
         let first = parts.next();
         if first == Some(THIS) && parts.next().is_none() {
@@ -341,7 +393,7 @@ impl<'a> TrackKey<'a> {
             _ => None,
         });
         let Some(kind) = kind.filter(|_| first == Some(SOURCE)) else {
-            return Self::File;
+            return file;
         };
         let rest: Vec<&str> = parts.collect();
         let number = |part: &str| part.parse::<usize>().ok().filter(|number| *number > 0);
@@ -353,9 +405,9 @@ impl<'a> TrackKey<'a> {
             },
             [language, last] => match number(last) {
                 Some(number) => (Some(language), number),
-                None => return Self::File,
+                None => return file,
             },
-            _ => return Self::File,
+            _ => return file,
         };
         Self::Source {
             kind,
@@ -389,7 +441,15 @@ fn track_of_key(key: &str, tracks: &[&MuxTrackPlan], place: PicksPlace<'_>) -> O
                 .iter()
                 .position(|track| track.from_source && track.source_track_id == id)
         }
-        TrackKey::File => None,
+        TrackKey::File { file, number } => {
+            let added = place.added(file)?;
+            let id = added.source.tracks.get(number - 1)?.id;
+            tracks.iter().position(|track| {
+                !track.from_source
+                    && track.source_file == added.muxed
+                    && track.source_track_id == id
+            })
+        }
     }
 }
 
@@ -416,9 +476,27 @@ pub(super) fn has_language(language: &str, prefix: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
-fn key_of(track: &MuxTrackPlan, place: PicksPlace<'_>) -> Option<String> {
+fn key_of(
+    track: &MuxTrackPlan,
+    place: PicksPlace<'_>,
+    relative: &impl Fn(&Path) -> Option<String>,
+) -> Option<String> {
     if !track.from_source {
-        return (track.source_file == place.this).then(|| THIS.to_owned());
+        if track.source_file == place.this {
+            return Some(THIS.to_owned());
+        }
+        let mut added = place.added.iter();
+        let added = added.find(|added| added.muxed == track.source_file)?;
+        let mut tracks = added.source.tracks.iter();
+        let at = tracks.position(|own| own.id == track.source_track_id)?;
+        let mut key = relative(&added.file)?;
+        if !matches!(TrackKey::parse(&key), TrackKey::File { .. }) {
+            key.insert_str(0, "./");
+        }
+        if added.source.tracks.len() > 1 || key.contains('#') {
+            key.push_str(&format!("#{}", at + 1));
+        }
+        return Some(key);
     }
     let id = track.source_track_id;
     let own = place.source.tracks.iter().find(|own| own.id == id)?;
@@ -486,6 +564,32 @@ pub fn changed_picks(
     picks.options = pick(options, &own.options, |options| {
         Ok(join_shell_options(options))
     })?;
+    let named = |file: &Option<PathBuf>| match file {
+        Some(file) => relative(file)
+            .map(Some)
+            .ok_or_else(|| MuxError::NotNameable { file: file.clone() }),
+        None => Ok(None),
+    };
+    let named_pick = |files: [&Option<PathBuf>; 3], own: &Option<String>| {
+        let pick = pick(files, &own.clone().map(Some), named)?;
+        Ok::<_, MuxError>(pick.flatten())
+    };
+    picks.global_tags = named_pick(
+        [
+            &plan.global_tags_file,
+            &with.global_tags_file,
+            &without.global_tags_file,
+        ],
+        &own.global_tags,
+    )?;
+    picks.segment_info = named_pick(
+        [
+            &plan.segment_info_file,
+            &with.segment_info_file,
+            &without.segment_info_file,
+        ],
+        &own.segment_info,
+    )?;
     picks.legacy_font_types |= plan.legacy_font_types && !with.legacy_font_types;
     picks.subset_fonts |= plan.subset_fonts && !with.subset_fonts;
     picks.title = pick(
@@ -511,33 +615,49 @@ pub fn changed_picks(
         |choice| Ok(*choice),
     )?;
 
-    if shows_same_tracks(plan, with) {
+    if shows_same_tracks(plan, with, place) {
         return Ok(picks);
     }
-    let key = |track: &MuxTrackPlan| key_of(track, place);
     let no_picks = TrackPicks::default();
     let mut tracks = Vec::with_capacity(plan.tracks.len());
-    let mut differ = plan.tracks.len() != without.tracks.len();
-    for (at, track) in plan.tracks.iter().enumerate() {
-        let same = |other: &&MuxTrackPlan| {
-            (other.from_source, &other.source_file, other.source_track_id)
-                == (track.from_source, &track.source_file, track.source_track_id)
-        };
+    let first_order: Vec<_> = without
+        .tracks
+        .iter()
+        .filter(|track| track.from_source || track.source_file == place.this)
+        .map(place_of)
+        .collect();
+    let mut differ = false;
+    for track in &plan.tracks {
         if track.from_source && track.track_type == TrackType::Buttons {
             continue;
         }
-        let shown = with.tracks.iter().find(same);
-        let first = without.tracks.iter().find(same);
-        let (Some(key), Some(shown), Some(first)) = (key(track), shown, first) else {
+        let same = |other: &&MuxTrackPlan| place_of(other) == place_of(track);
+        let of_added = place
+            .added
+            .iter()
+            .filter(|_| !track.from_source)
+            .flat_map(AddedFile::tracks)
+            .find(|added| same(&added));
+        let find = |plan: &'_ MuxPlan| plan.tracks.iter().find(same).cloned();
+        let shown = find(with).or_else(|| of_added.clone());
+        let first = find(without).or(of_added);
+        let (Some(shown), Some(first)) = (shown, first) else {
             return Err(bad_recipe(track.source_file.display()));
         };
+        let key = key_of(track, place, &relative).ok_or_else(|| MuxError::NotNameable {
+            file: track.source_file.clone(),
+        })?;
         let own = own
             .track
             .iter()
-            .find(|own| is_same_track(own, &key, shown, with, place))
-            .unwrap_or(&no_picks);
+            .find(|own| is_same_track(own, &key, track, with, place));
+        let is_added = !track.from_source && track.source_file != place.this;
+        if is_added && !track.keep && own.is_none() {
+            continue;
+        }
+        let own = own.unwrap_or(&no_picks);
         let flag = |of: fn(&TrackFlags) -> Option<bool>, own: Option<bool>| {
-            let [now, with, without] = [track, shown, first].map(|track| of(&track.flags));
+            let [now, with, without] = [track, &shown, &first].map(|track| of(&track.flags));
             match now {
                 None => own,
                 _ if now == with => own,
@@ -545,6 +665,21 @@ pub fn changed_picks(
                 _ => now,
             }
         };
+        fn value<T: Clone + PartialEq>(
+            of: fn(&MuxTrackPlan) -> &Option<T>,
+            [now, with, without]: [&MuxTrackPlan; 3],
+            own: &Option<T>,
+        ) -> Option<T> {
+            let now = of(now);
+            if now == of(with) {
+                own.clone()
+            } else if now == of(without) {
+                None
+            } else {
+                now.clone()
+            }
+        }
+        let of = [track, &shown, &first];
         let picks = TrackPicks {
             default: flag(|flags| flags.default, own.default),
             forced: flag(|flags| flags.forced, own.forced),
@@ -561,7 +696,7 @@ pub fn changed_picks(
             },
             drop: !track.keep,
             name: pick(
-                [&name_of(track), &name_of(shown), &name_of(first)],
+                [&name_of(track), &name_of(&shown), &name_of(&first)],
                 &own.name,
                 |name| Ok((*name).to_owned()),
             )?,
@@ -570,7 +705,23 @@ pub fn changed_picks(
                 &own.language,
                 |language| Ok(language.clone().unwrap_or_default()),
             )?,
-            ..own.clone()
+            delay_ms: value(|track| &track.delay_ms, of, &own.delay_ms),
+            stretch: value(|track| &track.stretch_by, of, &own.stretch),
+            default_duration: value(|track| &track.default_duration, of, &own.default_duration),
+            character_set: value(|track| &track.charset, of, &own.character_set),
+            cues: value(|track| &track.cues, of, &own.cues),
+            compression: value(|track| &track.compression, of, &own.compression),
+            timestamps: named_pick(of.map(|track| &track.timestamps_file), &own.timestamps)?,
+            tags: named_pick(of.map(|track| &track.tags_file), &own.tags)?,
+            options: pick(
+                of.map(|track| &track.additional_options),
+                &own.options,
+                |options| {
+                    let own = options.strip_prefix(first.additional_options.as_slice());
+                    Ok(join_shell_options(own.unwrap_or(options)))
+                },
+            )?,
+            properties: changed_properties(of, &own.properties),
         };
         let is_plain = picks
             == TrackPicks {
@@ -580,7 +731,7 @@ pub fn changed_picks(
             };
         differ |= !is_plain
             || track.keep != first.keep
-            || !without.tracks.get(at).is_some_and(|first| same(&first));
+            || first_order.get(tracks.len()) != Some(&place_of(track));
         tracks.push(picks);
     }
     if differ || !own.track.is_empty() {
@@ -589,14 +740,42 @@ pub fn changed_picks(
     Ok(picks)
 }
 
-fn shows_same_tracks(plan: &MuxPlan, with: &MuxPlan) -> bool {
-    let shown = |plan: &MuxPlan| -> Vec<_> {
-        let tracks = plan.tracks.iter().cloned();
+fn changed_properties(
+    [now, with, without]: [&MuxTrackPlan; 3],
+    own: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let value = |track: &MuxTrackPlan, name: &str| {
+        let mut all = track.properties.iter();
+        all.find(|(other, _)| other == name)
+            .map(|(_, value)| value.clone())
+    };
+    let mut picks = own.clone();
+    for name in TRACK_PROPERTIES {
+        let now = value(now, name);
+        if now == value(with, name) {
+            continue;
+        }
+        picks.retain(|own, _| own.replace("color", "colour") != name);
+        if let Some(now) = now.clone().filter(|_| now != value(without, name)) {
+            picks.insert(name.to_owned(), now);
+        }
+    }
+    picks
+}
+
+fn place_of(track: &MuxTrackPlan) -> (bool, &Path, u64) {
+    (track.from_source, &track.source_file, track.source_track_id)
+}
+
+fn shows_same_tracks(plan: &MuxPlan, with: &MuxPlan, place: PicksPlace<'_>) -> bool {
+    let is_shown =
+        |track: &&MuxTrackPlan| track.keep || track.from_source || track.source_file == place.this;
+    let shown = |plan: &MuxPlan| -> Vec<MuxTrackPlan> {
+        let tracks = plan.tracks.iter().filter(is_shown).cloned();
         tracks
-            .map(|track| {
-                let name = track.name.filter(|name| !name.is_empty());
-                let place = (track.from_source, track.source_file, track.source_track_id);
-                (place, track.keep, name, track.language, track.flags)
+            .map(|mut track| {
+                track.name = track.name.filter(|name| !name.is_empty());
+                track
             })
             .collect()
     };
@@ -632,13 +811,14 @@ fn name_of(track: &MuxTrackPlan) -> &str {
 fn is_same_track(
     own: &TrackPicks,
     key: &str,
-    shown: &MuxTrackPlan,
+    track: &MuxTrackPlan,
     with: &MuxPlan,
     place: PicksPlace<'_>,
 ) -> bool {
     let tracks: Vec<&MuxTrackPlan> = with.tracks.iter().collect();
     own.key == key
-        || track_of_key(&own.key, &tracks, place).is_some_and(|at| std::ptr::eq(tracks[at], shown))
+        || track_of_key(&own.key, &tracks, place)
+            .is_some_and(|at| place_of(tracks[at]) == place_of(track))
 }
 
 #[cfg(test)]
@@ -698,6 +878,7 @@ mod tests {
             this: Path::new("/tmp/w/subtitles.ass"),
             folder: Path::new("/show"),
             tokens,
+            added: &[],
             confined_to: None,
         }
     }
@@ -829,6 +1010,68 @@ mod tests {
     }
 
     #[test]
+    fn tracks_of_another_file_and_every_field_come_back_from_the_file() {
+        let (video, tokens) = (source(), OutputTokens::default());
+        let mut extra = source();
+        extra.tracks.truncate(2);
+        let added = [AddedFile {
+            file: "/show/subs/../../raws/more.mka".into(),
+            muxed: "/show/subs/../../raws/more.mka".into(),
+            source: extra,
+            language: None,
+        }];
+        let relative = |file: &Path| {
+            Some(match file.strip_prefix("/show/subs/../..") {
+                Ok(inner) => format!("../../{}", inner.display()),
+                Err(_) => file.file_name()?.to_string_lossy().into_owned(),
+            })
+        };
+        let place = PicksPlace {
+            folder: Path::new("/show/subs"),
+            added: &added,
+            ..place(&video, &tokens)
+        };
+        let mut without = preset_plan(&video, &tokens);
+        without.output_path = "/show/subs/ep04.mkv".into();
+        without.tracks.extend(added[0].tracks());
+        let own = MuxPicks::default();
+        let before = PicksBefore {
+            without: &without,
+            with: &without,
+            own: &own,
+        };
+        let changed = |plan: &MuxPlan| changed_picks(plan, before, place, relative).unwrap();
+        assert_eq!(changed(&without), own);
+
+        let mut plan = without.clone();
+        plan.global_tags_file = Some("/show/subs/tags.xml".into());
+        let audio = plan.tracks.last_mut().unwrap();
+        audio.keep = true;
+        audio.delay_ms = Some(-120);
+        audio.stretch_by = Some("25/24".into());
+        audio.default_duration = Some("24p".into());
+        audio.charset = Some("UTF-8".into());
+        audio.cues = Some("all".into());
+        audio.compression = Some("none".into());
+        audio.timestamps_file = Some("/show/subs/times.txt".into());
+        audio.tags_file = Some("/show/subs/track.xml".into());
+        audio.additional_options = vec!["--no-track-tags".into(), "a b".into()];
+        audio.properties = vec![("aac-is-sbr".into(), "1".into())];
+        let picks = changed(&plan);
+        assert_eq!(picks.files(), BTreeSet::from(["../../raws/more.mka"]));
+        assert_eq!(picks.track.last().unwrap().key, "../../raws/more.mka#2");
+        let mut again = without.clone();
+        let left_out = apply_picks(&picks, place, &mut again).unwrap();
+        assert_eq!(left_out, PicksLeftOut::default());
+        let kept = |plan: &MuxPlan| -> Vec<MuxTrackPlan> {
+            let tracks = plan.tracks.iter().filter(|track| track.keep);
+            tracks.cloned().collect()
+        };
+        assert_eq!(kept(&again), kept(&plan));
+        assert_eq!(again.global_tags_file, plan.global_tags_file);
+    }
+
+    #[test]
     fn picks_order_the_tracks_and_name_the_ones_that_are_gone() {
         let source = source();
         let tokens = OutputTokens::default();
@@ -867,12 +1110,18 @@ mod tests {
             output: Some("../elsewhere.mkv".into()),
             options: Some("--no-cues".into()),
             segment_info: Some("../info.xml".into()),
-            track: vec![TrackPicks {
-                key: "source video".into(),
-                options: Some("--no-chapters".into()),
-                tags: Some("/etc/passwd".into()),
-                ..TrackPicks::default()
-            }],
+            track: vec![
+                TrackPicks {
+                    key: "source video".into(),
+                    options: Some("--no-chapters".into()),
+                    tags: Some("/etc/passwd".into()),
+                    ..TrackPicks::default()
+                },
+                TrackPicks {
+                    key: "../more.mka#1".into(),
+                    ..TrackPicks::default()
+                },
+            ],
             ..MuxPicks::default()
         };
         let confined = PicksPlace {

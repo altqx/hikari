@@ -4,11 +4,12 @@ use std::path::{self, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crc32fast::Hasher as Crc32Hasher;
-use serde::{Deserialize, Serialize};
 
 use crate::mux::check::check_against_plan;
 use crate::mux::error::{not_writable, refuse_redirected_messages, unreadable};
 use crate::mux::input_hash::tags_xml;
+use crate::mux::output::{OutputLock, refuse_subtitles_as_output};
+use crate::mux::queue::MuxJobState;
 use crate::mux::recipes::build_mkvmerge_options;
 use crate::mux::tool::{
     DONE_WITH_WARNINGS, TempFile, path_argument, run_for_lines, run_to_its_end, tool_name,
@@ -94,6 +95,7 @@ pub fn run_mkvmerge(
         return Err(MuxError::NoOutput);
     }
     let output = path::absolute(&plan.output_path).map_err(not_writable(&plan.output_path))?;
+    refuse_subtitles_as_output(&output)?;
     let name_needs_crc = output.to_string_lossy().contains(CRC_TOKEN);
     if !allow_overwrite && !name_needs_crc {
         refuse_existing(&output)?;
@@ -112,6 +114,7 @@ pub fn run_mkvmerge(
     if let Some(folder) = partial.parent() {
         fs::create_dir_all(folder).map_err(not_writable(folder))?;
     }
+    let _only_this_mux = OutputLock::take(&partial, &output)?;
     match fs::remove_file(&partial) {
         Err(e) if e.kind() != ErrorKind::NotFound => {
             return Err(not_writable(&partial)(e));
@@ -355,7 +358,6 @@ fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
 
 const CRC_TOKEN: &str = "{crc32}";
 const STREAM_HASH_CHUNK_BYTES: usize = 64 * 1024;
-const MAX_QUEUE_FILE_BYTES: u64 = 16 << 20;
 
 /// Computes uppercase 8-hex-digit CRC-32 for a file (`{crc32}` output token).
 pub fn compute_file_crc32_hex(
@@ -569,241 +571,4 @@ fn run_propedit(tools: &MkvToolNixTools, args: &[String]) -> Result<(), MuxError
         });
     }
     Ok(())
-}
-
-/// Lifecycle state of one job in [`MuxQueue`] (Q925/Q938).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MuxJobState {
-    Pending,
-    Running,
-    Done,
-    DoneWithWarnings,
-    Failed,
-    Cancelled,
-}
-
-/// One queued mux job persisted across app restarts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MuxJob {
-    pub id: u64,
-    pub label: String,
-    pub plan: MuxPlan,
-    pub state: MuxJobState,
-    pub progress: u8,
-    pub warnings: Vec<String>,
-    pub log: Vec<String>,
-}
-
-/// Persistent mux queue (saves across restarts and resets `Running` → `Pending`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MuxQueue {
-    pub next_id: u64,
-    pub jobs: Vec<MuxJob>,
-}
-
-impl MuxQueue {
-    pub fn enqueue(&mut self, label: impl Into<String>, plan: MuxPlan) -> u64 {
-        self.next_id += 1;
-        let id = self.next_id;
-        self.jobs.push(MuxJob {
-            id,
-            label: label.into(),
-            plan,
-            state: MuxJobState::Pending,
-            progress: 0,
-            warnings: Vec::new(),
-            log: Vec::new(),
-        });
-        id
-    }
-
-    pub fn active_count(&self) -> usize {
-        self.jobs
-            .iter()
-            .filter(|j| matches!(j.state, MuxJobState::Pending | MuxJobState::Running))
-            .count()
-    }
-
-    pub fn clear_finished(&mut self) {
-        self.jobs.retain(|j| {
-            !matches!(
-                j.state,
-                MuxJobState::Done | MuxJobState::DoneWithWarnings | MuxJobState::Cancelled
-            )
-        });
-    }
-
-    /// Removes and returns a job so the Mux window can edit it again.
-    pub fn take_for_edit(&mut self, id: u64) -> Option<MuxJob> {
-        let pos = self.jobs.iter().position(|j| j.id == id)?;
-        Some(self.jobs.remove(pos))
-    }
-
-    pub fn save_to_path(&self, path: &Path) -> Result<(), MuxError> {
-        let json = serde_json::to_vec_pretty(self).map_err(bad_queue_file)?;
-        let staged = path.with_extension("json.new");
-        fs::write(&staged, json)
-            .and_then(|()| fs::rename(&staged, path))
-            .map_err(not_writable(path))
-    }
-
-    /// Loads a persisted queue, resetting any `Running` job back to `Pending` per Q925.
-    pub fn load_from_path(path: &Path) -> Result<Self, MuxError> {
-        let file = fs::File::open(path).map_err(unreadable(path))?;
-        let mut bytes = Vec::new();
-        file.take(MAX_QUEUE_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(unreadable(path))?;
-        if bytes.len() as u64 > MAX_QUEUE_FILE_BYTES {
-            return Err(bad_queue_file("too large"));
-        }
-        let mut q: Self = serde_json::from_slice(&bytes).map_err(bad_queue_file)?;
-        for job in &mut q.jobs {
-            if job.state == MuxJobState::Running {
-                job.state = MuxJobState::Pending;
-                job.progress = 0;
-            }
-        }
-        Ok(q)
-    }
-}
-
-fn bad_queue_file(reason: impl std::fmt::Display) -> MuxError {
-    MuxError::BadQueueFile {
-        reason: reason.to_string(),
-    }
-}
-
-/// Parsed `hikarisub mux` CLI arguments (ADR 0037 / docs/ux/mkv-mux.md).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MuxCliCommand {
-    Single {
-        input: PathBuf,
-        output: Option<PathBuf>,
-        preset: Option<String>,
-        force: bool,
-        dry_run: bool,
-        trust: bool,
-    },
-    All {
-        folder: Option<PathBuf>,
-        force: bool,
-        jobs: u8,
-        dry_run: bool,
-    },
-    Changed {
-        folder: Option<PathBuf>,
-        jobs: u8,
-        dry_run: bool,
-    },
-    ExportRecipe {
-        input: PathBuf,
-        output: Option<PathBuf>,
-    },
-    ImportMtxcfg {
-        input: PathBuf,
-        output: PathBuf,
-    },
-}
-
-/// Parses arguments after `hikarisub mux`.
-pub fn parse_mux_cli_args(args: &[String]) -> Result<MuxCliCommand, MuxError> {
-    let mut all = false;
-    let mut changed = false;
-    let mut export_recipe = false;
-    let mut import_mtxcfg = false;
-    let mut force = false;
-    let mut dry_run = false;
-    let mut trust = false;
-    let mut jobs: u8 = 1;
-    let mut output: Option<PathBuf> = None;
-    let mut preset: Option<String> = None;
-    let mut positional: Vec<String> = Vec::new();
-
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--all" => all = true,
-            "--changed" => changed = true,
-            "--export-recipe" => export_recipe = true,
-            "--import-mtxcfg" => import_mtxcfg = true,
-            "--force" => force = true,
-            "--dry-run" => dry_run = true,
-            "--trust" => trust = true,
-            option @ ("-o" | "--output" | "--preset" | "--jobs") => {
-                i += 1;
-                let value = args.get(i).ok_or_else(|| missing_after(option))?;
-                match option {
-                    "--preset" => preset = Some(value.clone()),
-                    "--jobs" => {
-                        jobs = value
-                            .parse()
-                            .ok()
-                            .filter(|jobs| (1..=4).contains(jobs))
-                            .ok_or_else(|| bad_argument(value))?;
-                    }
-                    _ => output = Some(PathBuf::from(value)),
-                }
-            }
-            other if other.starts_with('-') => return Err(bad_argument(other)),
-            other => positional.push(other.to_owned()),
-        }
-        i += 1;
-    }
-
-    if all {
-        return Ok(MuxCliCommand::All {
-            folder: positional.first().map(PathBuf::from),
-            force,
-            jobs,
-            dry_run,
-        });
-    }
-    if changed {
-        return Ok(MuxCliCommand::Changed {
-            folder: positional.first().map(PathBuf::from),
-            jobs,
-            dry_run,
-        });
-    }
-    if export_recipe {
-        let input = positional
-            .first()
-            .map(PathBuf::from)
-            .ok_or_else(|| missing_after("--export-recipe"))?;
-        return Ok(MuxCliCommand::ExportRecipe { input, output });
-    }
-    if import_mtxcfg {
-        let input = positional
-            .first()
-            .map(PathBuf::from)
-            .ok_or_else(|| missing_after("--import-mtxcfg"))?;
-        let out = output.ok_or_else(|| missing_after("-o"))?;
-        return Ok(MuxCliCommand::ImportMtxcfg { input, output: out });
-    }
-    let input = positional
-        .first()
-        .map(PathBuf::from)
-        .ok_or_else(|| missing_after("mux"))?;
-    Ok(MuxCliCommand::Single {
-        input,
-        output,
-        preset,
-        force,
-        dry_run,
-        trust,
-    })
-}
-
-fn missing_after(argument: &str) -> MuxError {
-    MuxError::MissingArgument {
-        after: argument.to_owned(),
-    }
-}
-
-fn bad_argument(argument: &str) -> MuxError {
-    MuxError::BadArgument {
-        argument: argument.to_owned(),
-    }
 }

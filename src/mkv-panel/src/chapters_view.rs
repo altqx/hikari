@@ -32,8 +32,8 @@ use crate::chapters::{
     ChapterRow, ChaptersNotChanged, change_chapters, chapter_rows, chapter_source, chapters_in,
     delete_chapter, names_language, rename_chapter, same_source, set_chapter_hidden,
 };
-use crate::views::PANEL_CHAPTERS;
 
+pub const PANEL_CHAPTERS: &str = "Chapters";
 pub const ADD_CHAPTER_COMMAND: &str = "VIDEO_ADD_CHAPTER";
 pub const EDIT_CHAPTERS_COMMAND: &str = "chapters.edit";
 

@@ -16,7 +16,7 @@ use hikari_matroska::mux::{
 };
 use hikari_subtitle::{Document, SharedLine, embedding_restricted};
 
-use super::Script;
+use super::{not_writable, unreadable};
 
 const ASS_CODEC: &str = "SubStationAlpha";
 const MATROSKA: &str = "Matroska";
@@ -66,18 +66,19 @@ impl FontInputs {
         tools: &MkvToolNixTools,
         source: &MuxSource,
         plan: &MuxPlan,
-        script: &Script,
+        in_script: &[FontAttachment],
+        folder: &Path,
         in_folders: Vec<FontAttachment>,
         cancel: &AtomicBool,
     ) -> Result<Self, MuxError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let folder = script.folder.join(format!("fonts-{number}"));
+        let folder = folder.join(format!("fonts-{number}"));
         fs::create_dir_all(&folder).map_err(not_writable(&folder))?;
         let mut inputs = Self {
             texts: Vec::new(),
             in_video: Vec::new(),
-            in_script: script.fonts.iter().map(font_from).collect(),
+            in_script: in_script.iter().map(font_from).collect(),
             in_folders,
             folder,
         };
@@ -86,9 +87,18 @@ impl FontInputs {
             inputs.read_video(tools, source, &video.source_file, plan, cancel)?;
         }
         for (track, planned) in plan.tracks.iter().enumerate() {
-            if !planned.from_source {
-                inputs.add_text(track, &planned.source_file)?;
+            if planned.from_source || planned.codec != ASS_CODEC {
+                continue;
             }
+            let file = &planned.source_file;
+            if file.extension().is_some_and(|ending| ending == "ass") {
+                inputs.add_text(track, file)?;
+                continue;
+            }
+            let text = inputs.folder.join(format!("track-{track}.ass"));
+            let part = [(planned.source_track_id, text.clone())];
+            extract_to_files(tools, file, MatroskaPart::Tracks, &part, Some(cancel))?;
+            inputs.add_text(track, &text)?;
         }
         Ok(inputs)
     }
@@ -164,6 +174,21 @@ fn is_font(attachment: &SourceAttachment) -> bool {
         || ending.is_some_and(|e| ENDINGS.iter().any(|known| e.eq_ignore_ascii_case(known)))
 }
 
+/// The fonts that `file` has attached.
+pub(super) fn fonts_in(
+    tools: &MkvToolNixTools,
+    file: &Path,
+    source: &MuxSource,
+    folder: &Path,
+) -> Result<Vec<FontAttachment>, MuxError> {
+    if source.container_type != MATROSKA {
+        return Ok(Vec::new());
+    }
+    let fonts = extract_fonts(tools, file, source, folder, &AtomicBool::new(false))?;
+    let fonts = fonts.iter().map(|(_, font)| font.as_attachment());
+    Ok(fonts.collect())
+}
+
 /// The font attachments of a Matroska file, with their places in its list of attachments.
 fn extract_fonts(
     tools: &MkvToolNixTools,
@@ -200,20 +225,6 @@ fn extract_fonts(
             Ok((index, Font::new(attachment.file_name.clone(), bytes.into())))
         })
         .collect()
-}
-
-fn unreadable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
-    move |e| MuxError::Unreadable {
-        file: file.to_path_buf(),
-        reason: e.to_string(),
-    }
-}
-
-fn not_writable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
-    move |e| MuxError::NotWritable {
-        file: file.to_path_buf(),
-        reason: e.to_string(),
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -274,8 +285,27 @@ impl FontCheck {
         self.fonts.iter().any(left_out)
     }
 
-    fn may_be_proven(&self, ticks: &FontTicks) -> bool {
+    pub(super) fn may_be_proven(&self, ticks: &FontTicks) -> bool {
         self.looks_the_same && !self.waits_for_a_tick(ticks)
+    }
+
+    /// The ticks that made `plan`, whichever folder its fonts were written to.
+    pub(super) fn ticks_in(&self, plan: &MuxPlan) -> FontTicks {
+        let attached = |file: &Path| {
+            let mut files = plan.attachments.iter().map(|attachment| &attachment.path);
+            files.any(|attached| attached.file_name() == file.file_name())
+        };
+        let ticked = |font: &MuxFont| match &font.place {
+            FontPlace::InVideo(index) => plan
+                .source_attachments
+                .get(*index)
+                .is_some_and(|attachment| attachment.keep),
+            FontPlace::New(file) => attached(file),
+        };
+        let fonts = self.fonts.iter();
+        fonts
+            .map(|font| (font.place.clone(), ticked(font)))
+            .collect()
     }
 
     pub(super) fn apply(&self, ticks: &FontTicks, plan: &mut MuxPlan) {
@@ -457,11 +487,11 @@ fn written(font: &Font, folder: &Path) -> Result<PathBuf, FontCheckError> {
     Ok(file)
 }
 
-/// What to attach when the check couldn't run: all the script brings, as MKVToolNix would.
-pub(super) fn unchecked(script: &Script) -> FontCheck {
-    let fonts = script.fonts.iter().filter_map(|font| {
+/// What to attach when the check couldn't run: all the subtitles bring, as MKVToolNix would.
+pub(super) fn unchecked(fonts: &[FontAttachment], folder: &Path) -> FontCheck {
+    let fonts = fonts.iter().filter_map(|font| {
         let font = font_from(font);
-        let file = written(&font, &script.folder).ok()?;
+        let file = written(&font, folder).ok()?;
         Some(MuxFont {
             place: FontPlace::New(file),
             restricted: embedding_restricted(&font.bytes),
@@ -679,6 +709,14 @@ Dialogue: 0,0:00:00.00,0:00:02.00,A,,0,0,0,,Abc\n";
             fs::read(&plan.attachments[0].path).unwrap(),
             *test_font().bytes
         );
+
+        let mut elsewhere = plan.clone();
+        for attachment in &mut elsewhere.attachments {
+            attachment.path = Path::new("/kept").join(attachment.path.file_name().unwrap());
+        }
+        let mut again = plan.clone();
+        check.apply(&check.ticks_in(&elsewhere), &mut again);
+        assert_eq!(again, plan);
 
         plan.tracks[1].keep = false;
         let check = check_fonts(service.as_ref(), &inputs, &plan, &never).unwrap();

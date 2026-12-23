@@ -436,6 +436,7 @@ pub const SCM_ROW_MARKS: &str = "scm.rowMarks";
 pub const SCM_LINE_HISTORY_HOVER: &str = "scm.lineHistoryHover";
 pub const HOSTS_INSTANCES: &str = "hosts.instances";
 pub const MUX_MKVTOOLNIX_FOLDER: &str = "mux.mkvToolNixFolder";
+pub const MUX_JOBS_AT_ONCE: &str = "mux.jobsAtOnce";
 
 pub const ALL_IDS: &[&str] = &[
     AUDIO_AUTO_COMMIT,
@@ -871,4 +872,5 @@ pub const ALL_IDS: &[&str] = &[
     SCM_LINE_HISTORY_HOVER,
     HOSTS_INSTANCES,
     MUX_MKVTOOLNIX_FOLDER,
+    MUX_JOBS_AT_ONCE,
 ];

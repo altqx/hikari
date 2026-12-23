@@ -76,6 +76,12 @@ pub fn compute_mux_input_hash(
     let mut recipe = plan.clone();
     recipe.output_path = PathBuf::new();
     recipe.input_hash = None;
+    let no_text = |text: &mut Option<String>| *text = text.take().filter(|text| !text.is_empty());
+    no_text(&mut recipe.title);
+    recipe
+        .tracks
+        .iter_mut()
+        .for_each(|track| no_text(&mut track.name));
     let used: Vec<PathBuf> = plan
         .track_files()
         .into_iter()
