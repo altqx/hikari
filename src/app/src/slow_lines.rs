@@ -7,7 +7,8 @@ use hikari_document::{Command, DocumentId, SubtitleDocument};
 use hikari_hss::{HssBlock, HssId};
 use hikari_hss_generate::{Stop, quicker_blocks};
 use hikari_hss_session::{
-    GeneratedView, HssBinding, QuickerWay, SlowSource, SourcesAlone, generator_of, replace_block,
+    GeneratedView, HssBinding, QuickerChange, QuickerWay, SlowSource, SourcesAlone, generator_of,
+    replace_block,
 };
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -28,7 +29,7 @@ use crate::window_media::for_document;
 
 mod measure;
 
-use measure::{Busy, Drawing, Remembered, Unfinished};
+use measure::{Busy, Drawing, Remembered, Stopped};
 
 const USE_TRIED: &str = "hss.slow_lines.use";
 const END_TRY: &str = "hss.slow_lines.end_try";
@@ -67,7 +68,7 @@ impl Global for SlowLines {}
 pub(crate) fn install(cx: &mut App) {
     let generated = GeneratedLinesStore::global(cx);
     let ready = cx.subscribe(&generated, |_, event: &GeneratedLinesReady, cx| {
-        search(event.document, cx);
+        search(event.document, event.revision, cx);
     });
     let changed = cx.observe(&generated, |_, cx| forget_closed(cx));
     cx.default_global::<SlowLines>()._subscriptions = vec![ready, changed];
@@ -143,18 +144,25 @@ fn show(document: DocumentId, slow: Vec<(HssId, SlowSource)>, cx: &mut App) {
 /// What one search needs of the document and its video, as they are now.
 struct Job {
     document: SubtitleDocument,
-    alone: SourcesAlone,
+    revision: u64,
     view: GeneratedView,
     drawing: Drawing,
 }
 
 enum Next {
     Nothing,
+    /// The document changed. Its new Lines start a search of their own.
+    Outdated,
     AfterPlaying,
     Now(Box<Job>),
 }
 
-fn next(document: DocumentId, stop: &Stop, cx: &mut App) -> Next {
+fn next(document: DocumentId, revision: u64, stop: &Stop, cx: &mut App) -> Next {
+    let workspace = cx.try_global::<WorkspaceHandle>();
+    let session = workspace.and_then(|ws| ws.0.read(cx).session(document, cx));
+    if session.is_some_and(|session| session.revision() != revision) {
+        return Next::Outdated;
+    }
     let video = for_document(document, cx, |cx| live_video(cx)).flatten();
     let job = || {
         let video = video.as_ref()?;
@@ -168,8 +176,8 @@ fn next(document: DocumentId, stop: &Stop, cx: &mut App) -> Next {
         let playing = Arc::clone(video);
         let stop = stop.clone();
         Some(Job {
-            alone: SourcesAlone::of(&shown)?,
             document: shown,
+            revision,
             view,
             drawing: Drawing {
                 renderer: separate_renderer(&*factory)?,
@@ -190,7 +198,7 @@ fn next(document: DocumentId, stop: &Stop, cx: &mut App) -> Next {
 }
 
 /// Measures the document's sources, once its Lines are made and while the video stands still.
-fn search(document: DocumentId, cx: &mut App) {
+fn search(document: DocumentId, revision: u64, cx: &mut App) {
     end_search(document, cx);
     let stop = Stop::default();
     let work = {
@@ -198,12 +206,13 @@ fn search(document: DocumentId, cx: &mut App) {
         cx.spawn(async move |cx| {
             cx.background_executor().timer(AFTER_AN_EDIT).await;
             while !stop.is_stopped() {
-                let job = match cx.update(|cx| next(document, &stop, cx)) {
+                let job = match cx.update(|cx| next(document, revision, &stop, cx)) {
                     Next::Now(job) => job,
                     Next::AfterPlaying => {
                         cx.background_executor().timer(WHILE_PLAYING).await;
                         continue;
                     }
+                    Next::Outdated => return,
                     Next::Nothing => {
                         cx.update(|cx| show(document, Vec::new(), cx));
                         return;
@@ -235,32 +244,39 @@ async fn look_at(
     job: Job,
     stop: &Stop,
     cx: &mut gpui::AsyncApp,
-) -> Result<(), Unfinished> {
+) -> Result<(), Stopped> {
     let measured = cx.background_spawn(async move {
         let mut job = job;
-        let found = job.drawing.slow_sources(&job.alone, &job.view);
-        found.map(|found| (job, found))
+        let Some(alone) = SourcesAlone::of(&job.document) else {
+            return Ok(None);
+        };
+        let found = job.drawing.slow_sources(&alone, &job.view)?;
+        Ok(Some((job, alone, found)))
     });
-    let (mut job, mut found) = measured.await?;
-    let known = cx.update(|cx| slow_sources(document, cx));
-    for (source, slow, _) in &mut found {
-        if let Some(before) = known
-            .get(source)
-            .filter(|before| before.lines == slow.lines)
-        {
-            slow.ways.clone_from(&before.ways);
-        }
-    }
+    let Some((mut job, mut alone, mut found)) = measured.await? else {
+        cx.update(|cx| show(document, Vec::new(), cx));
+        return Ok(());
+    };
     cx.update(|cx| show(document, without_frames(&found), cx));
     for at in 0..found.len() {
         let (source, slow, busy) = found[at].clone();
         let mut ways = Vec::new();
         let candidates = if at < MOST_SOURCES_TRIED {
-            quicker_copies(&job.document, &source)
+            let (shown, source) = (job.document.clone(), source.clone());
+            cx.background_spawn(async move { quicker_changes(&shown, &source) })
+                .await
         } else {
             Vec::new()
         };
-        for (change, block, copy) in candidates {
+        for (change, block) in candidates {
+            if stop.is_stopped() {
+                return Err(Stopped);
+            }
+            let (shown, changed) = (job.document.clone(), block.clone());
+            let copy = cx.background_spawn(async move { with_block(shown, &changed) });
+            let Some(copy) = copy.await else {
+                continue;
+            };
             let make = cx.update(|cx| lines_of_copy(document, copy, stop.clone(), cx));
             let Some(make) = make else {
                 continue;
@@ -268,24 +284,27 @@ async fn look_at(
             let (source, busy) = (source.clone(), busy.clone());
             let tried = cx.background_spawn(async move {
                 let Some(view) = make() else {
-                    return Ok((job, None));
+                    return Ok((job, alone, None));
                 };
-                let frame_ms = job.drawing.frame_ms(&job.alone, &view, &source, &busy)?;
-                let others = view.lines.iter().filter(|(id, lines)| {
-                    **id != source && job.view.lines.get(*id) != Some(*lines)
+                let frame_ms = job.drawing.frame_ms(&alone, &view, &source, &busy)?;
+                let way = frame_ms.map(|frame_ms| {
+                    let others = view.lines.iter().filter(|(id, lines)| {
+                        **id != source && job.view.lines.get(*id) != Some(*lines)
+                    });
+                    QuickerWay {
+                        change,
+                        made_from: job.revision,
+                        block,
+                        frame_ms,
+                        lines: view.lines.get(&source).map_or(0, Vec::len),
+                        other_sources: others.count(),
+                        view,
+                    }
                 });
-                let way = QuickerWay {
-                    change,
-                    block,
-                    frame_ms,
-                    lines: view.lines.get(&source).map_or(0, Vec::len),
-                    other_sources: others.count(),
-                    view,
-                };
-                Ok((job, Some(way)))
+                Ok((job, alone, way))
             });
-            let (back, way) = tried.await?;
-            job = back;
+            let way;
+            (job, alone, way) = tried.await?;
             let is_worth_it = |way: &QuickerWay| {
                 let saved = slow.frame_ms - way.frame_ms;
                 saved >= 1.0 && saved >= slow.frame_ms * WORTH_IT
@@ -301,14 +320,8 @@ async fn look_at(
     Ok(())
 }
 
-type QuickerCopy = (
-    hikari_hss_session::QuickerChange,
-    HssBlock,
-    SubtitleDocument,
-);
-
-/// The document with each change to a block that can make Lines of `source`.
-fn quicker_copies(document: &SubtitleDocument, source: &HssId) -> Vec<QuickerCopy> {
+/// The changes to each block that can make Lines of `source`.
+fn quicker_changes(document: &SubtitleDocument, source: &HssId) -> Vec<(QuickerChange, HssBlock)> {
     let Some(binding) = HssBinding::of(document) else {
         return Vec::new();
     };
@@ -321,14 +334,21 @@ fn quicker_copies(document: &SubtitleDocument, source: &HssId) -> Vec<QuickerCop
             hss.blocks.iter().filter(shared).collect()
         }
     };
-    let quicker = blocks.into_iter().flat_map(quicker_blocks);
-    quicker
-        .filter_map(|(change, block)| {
-            let mut copy = document.clone();
-            replace_block(&mut copy, &block).ok()?;
-            Some((change, block, copy))
-        })
-        .collect()
+    blocks.into_iter().flat_map(quicker_blocks).collect()
+}
+
+fn with_block(mut document: SubtitleDocument, block: &HssBlock) -> Option<SubtitleDocument> {
+    replace_block(&mut document, block).ok()?;
+    Some(document)
+}
+
+fn tell_outdated(cx: &mut App) {
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+        let (name, text) = (tr(cx, "hss-quicker-step"), tr(cx, "hss-quicker-stale"));
+        toasts.update(cx, |toasts, cx| {
+            toasts.push_notice(ToastLevel::Warning, name, text, cx);
+        });
+    }
 }
 
 fn try_way(
@@ -342,7 +362,8 @@ fn try_way(
     let workspace = cx.try_global::<WorkspaceHandle>();
     let session = workspace.and_then(|ws| ws.0.read(cx).session_entity(document));
     let (Some((way, before_ms)), Some(session)) = (found, session) else {
-        return Err(CommandError::Execution("nothing to try".into()));
+        tell_outdated(cx);
+        return Ok(json!({ "tried": false }));
     };
     let edits = cx.subscribe(&session, move |_, event: &DocumentSessionChanged, cx| {
         if event.diff.document {
@@ -380,19 +401,17 @@ fn use_tried(document: DocumentId, cx: &mut App) {
     let session = workspace.and_then(|ws| ws.0.read(cx).session_entity(document));
     let used = session.is_some_and(|session| {
         session.update(cx, |session, cx| {
-            let revision = session.session().revision();
             let touches = [tried.source].into();
-            let block = tried.way.block;
+            let QuickerWay {
+                block, made_from, ..
+            } = tried.way;
             let change = |doc: &mut SubtitleDocument| replace_block(doc, &block).is_ok();
-            let step = Command::new(name.as_bytes().to_vec(), revision, touches, true, change);
+            let step = Command::new(name.as_bytes().to_vec(), made_from, touches, true, change);
             session.run(step, cx).is_ok()
         })
     });
-    if !used && let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        let text = tr(cx, "hss-quicker-stale");
-        toasts.update(cx, |toasts, cx| {
-            toasts.push_notice(ToastLevel::Warning, name, text, cx);
-        });
+    if !used {
+        tell_outdated(cx);
     }
 }
 
@@ -504,7 +523,6 @@ mod tests {
     use crate::background_save::tests::Desk;
     use gpui::TestAppContext;
     use hikari_hss::GeneratedAssLine;
-    use hikari_hss_session::QuickerChange;
     use hikari_settings::Defaults;
     use hikari_shell::{SettingsEntity, tried_lines};
     use std::fs;
@@ -550,33 +568,36 @@ glow: 12 6 - &HA0
                 }
             };
 
-            let copies = quicker_copies(&shown, &source);
-            let (change, block, _) = copies.into_iter().next().unwrap();
+            let changes = quicker_changes(&shown, &source);
+            let (change, block) = changes.into_iter().next().unwrap();
             assert_eq!(change, QuickerChange::Glows { from: 2, to: 1 });
             let view = GeneratedView {
                 lines: Arc::new([(source.clone(), Vec::<GeneratedAssLine>::new())].into()),
                 ..GeneratedView::default()
             };
-            let way = QuickerWay {
-                change,
-                block,
-                frame_ms: 20.0,
-                lines: 1,
-                other_sources: 0,
-                view: view.clone(),
+            let slow_now = |cx: &App| {
+                let way = QuickerWay {
+                    change: change.clone(),
+                    made_from: session.read(cx).session().revision(),
+                    block: block.clone(),
+                    frame_ms: 20.0,
+                    lines: 1,
+                    other_sources: 0,
+                    view: view.clone(),
+                };
+                SlowSource {
+                    lines: 3,
+                    frame_ms: 60.0,
+                    budget_ms: 40.0,
+                    ways: vec![way],
+                    is_trying: false,
+                }
             };
-            let slow = SlowSource {
-                lines: 3,
-                frame_ms: 60.0,
-                budget_ms: 40.0,
-                ways: vec![way],
-                is_trying: false,
-            };
-            show(id, vec![(source.clone(), slow.clone())], cx);
+            show(id, vec![(source.clone(), slow_now(cx))], cx);
 
             let try_it = json!({ "line": line.0, "way": 0 });
             run(TRY_QUICKER_LINES, try_it.clone(), cx);
-            assert_eq!(tried_lines(id, cx), Some(view));
+            assert_eq!(tried_lines(id, cx), Some(view.clone()));
             assert_eq!(
                 (glows(cx), session.read(cx).session().can_undo()),
                 (2, false)
@@ -584,7 +605,7 @@ glow: 12 6 - &HA0
             run(END_TRY, Value::Null, cx);
             assert_eq!((tried_lines(id, cx), glows(cx)), (None, 2));
 
-            run(TRY_QUICKER_LINES, try_it, cx);
+            run(TRY_QUICKER_LINES, try_it.clone(), cx);
             run(USE_TRIED, Value::Null, cx);
             assert_eq!((tried_lines(id, cx), glows(cx)), (None, 1));
             session.update(cx, |session, cx| session.undo(cx));
@@ -593,8 +614,32 @@ glow: 12 6 - &HA0
                 (2, false)
             );
 
+            show(id, vec![(source.clone(), slow_now(cx))], cx);
+            run(TRY_QUICKER_LINES, try_it.clone(), cx);
+            let block_now = |cx: &App| {
+                let binding = HssBinding::of(session.read(cx).document()).unwrap();
+                generator_of(binding.hss(), &source).unwrap().clone()
+            };
+            let mut edited = block_now(cx);
+            if let HssBlock::Effect(effect) = &mut edited {
+                effect.seed = HssId::parse("bbbbbbbb");
+            }
+            session.update(cx, |session, cx| {
+                let revision = session.session().revision();
+                let change = |doc: &mut SubtitleDocument| replace_block(doc, &edited).is_ok();
+                let step = Command::new(b"Edit".to_vec(), revision, [line].into(), true, change);
+                session.run(step, cx).unwrap();
+            });
+            run(USE_TRIED, Value::Null, cx);
+            assert_eq!(block_now(cx), edited, "a newer edit stays");
+            let slow = slow_line(id, line, cx).unwrap();
+            assert_eq!((slow.ways, slow.is_trying), (Vec::new(), true));
+            run(TRY_QUICKER_LINES, try_it, cx);
+            assert_eq!(tried_lines(id, cx), None);
+
             run(IGNORE_SLOW_LINES, json!({ "line": line.0 }), cx);
             assert_eq!(slow_line(id, line, cx), None);
+            let slow = slow_now(cx);
             let after_a_search = |cx: &mut App| {
                 show(id, vec![(source.clone(), slow.clone())], cx);
                 slow_line(id, line, cx)

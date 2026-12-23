@@ -19,7 +19,8 @@ const MISSES_SHOW: usize = 2;
 const MOST_FRAMES: i64 = 500_000;
 const MOST_REMEMBERED: usize = 20_000;
 
-/// The time of a picture of each script drawn so far, `None` when it is quick enough.
+/// The time of a picture of each script drawn so far, `None` when it is quick enough or the
+/// renderer can't draw it.
 #[derive(Clone, Default)]
 pub(super) struct Remembered(Arc<Mutex<HashMap<u64, Option<f64>>>>);
 
@@ -82,14 +83,33 @@ pub(super) struct Drawing {
     pub is_stopped: Box<dyn Fn() -> bool + Send>,
 }
 
-/// The drawing was stopped, or the renderer can't draw.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unfinished;
+pub(super) struct Stopped;
+
+enum NotDrawn {
+    Stopped,
+    CannotDraw,
+}
+
+/// `None` when the renderer can't draw it.
+fn drawn<T>(result: Result<T, NotDrawn>) -> Result<Option<T>, Stopped> {
+    match result {
+        Ok(drawn) => Ok(Some(drawn)),
+        Err(NotDrawn::CannotDraw) => Ok(None),
+        Err(NotDrawn::Stopped) => Err(Stopped),
+    }
+}
+
+#[derive(Hash)]
+enum Asked {
+    IsItSlow,
+    FrameTime,
+}
 
 impl Drawing {
-    fn key(&self, script: &[u8], busy: &Busy) -> u64 {
+    fn key(&self, asked: Asked, script: &[u8], busy: &Busy) -> u64 {
         let mut key = DefaultHasher::new();
-        (script, &busy.times_us, &self.renderer_name).hash(&mut key);
+        (asked, script, &busy.times_us, &self.renderer_name).hash(&mut key);
         let size = self.size;
         (size.width, size.height, size.video_width, size.video_height).hash(&mut key);
         for font in &self.fonts {
@@ -98,26 +118,26 @@ impl Drawing {
         key.finish()
     }
 
-    fn load(&mut self, script: Vec<u8>) -> Result<(), Unfinished> {
+    fn load(&mut self, script: Vec<u8>) -> Result<(), NotDrawn> {
         let snapshot = RenderSnapshot {
             script,
             fonts: self.fonts.clone(),
             default_family: String::new(),
             system_fonts: true,
         };
-        self.renderer.prepare(snapshot).map_err(|_| Unfinished)?;
-        Ok(())
+        let prepared = self.renderer.prepare(snapshot);
+        prepared.map(drop).map_err(|_| NotDrawn::CannotDraw)
     }
 
-    fn costs(&mut self, times_us: &[i64]) -> Result<Vec<f64>, Unfinished> {
+    fn costs(&mut self, times_us: &[i64]) -> Result<Vec<f64>, NotDrawn> {
         let is_stopped = &*self.is_stopped;
         let renderer = &mut *self.renderer;
         let costs = frame_costs(renderer, times_us, self.size, LONGEST_LOOK, is_stopped);
-        let costs = costs.map_err(|_| Unfinished)?;
-        if (self.is_stopped)() || costs.is_empty() {
-            return Err(Unfinished);
+        if (self.is_stopped)() {
+            return Err(NotDrawn::Stopped);
         }
-        Ok(costs)
+        let costs = costs.ok().filter(|costs| !costs.is_empty());
+        costs.ok_or(NotDrawn::CannotDraw)
     }
 
     fn script(&self, alone: &SourcesAlone, view: &GeneratedView, source: &HssId) -> Vec<u8> {
@@ -125,27 +145,30 @@ impl Drawing {
     }
 
     /// How long a picture of the source takes, when playback can't keep up with it.
-    fn slow_frame_ms(&mut self, script: Vec<u8>, busy: &Busy) -> Result<Option<f64>, Unfinished> {
-        let key = self.key(&script, busy);
+    fn slow_frame_ms(&mut self, script: Vec<u8>, busy: &Busy) -> Result<Option<f64>, Stopped> {
+        let key = self.key(Asked::IsItSlow, &script, busy);
         if let Some(known) = self.remembered.get(key) {
             return Ok(known);
         }
+        let slow = drawn(self.draw_if_slow(script, busy))?.flatten();
+        self.remembered.keep(key, slow);
+        Ok(slow)
+    }
+
+    fn draw_if_slow(&mut self, script: Vec<u8>, busy: &Busy) -> Result<Option<f64>, NotDrawn> {
         self.load(script)?;
         let middle = busy.times_us.len().saturating_sub(FIRST_LOOK) / 2;
         let some = busy.times_us.iter().skip(middle).take(FIRST_LOOK);
         let some: Vec<i64> = some.copied().collect();
         let slowest = self.costs(&some)?.into_iter().fold(0.0, f64::max);
-        let slow = if slowest * 2.0 < busy.budget_ms {
-            None
-        } else {
-            let first = self.costs(&busy.times_us)?;
-            let again = self.costs(&busy.times_us)?;
-            let costs: Vec<f64> = first.iter().zip(&again).map(|(a, b)| a.min(*b)).collect();
-            let is_slow = missed_frames(&costs, busy.budget_ms) >= MISSES_SHOW;
-            is_slow.then(|| average(&costs))
-        };
-        self.remembered.keep(key, slow);
-        Ok(slow)
+        if slowest * 2.0 < busy.budget_ms {
+            return Ok(None);
+        }
+        let first = self.costs(&busy.times_us)?;
+        let again = self.costs(&busy.times_us)?;
+        let costs: Vec<f64> = first.iter().zip(&again).map(|(a, b)| a.min(*b)).collect();
+        let is_slow = missed_frames(&costs, busy.budget_ms) >= MISSES_SHOW;
+        Ok(is_slow.then(|| average(&costs)))
     }
 
     /// The slow sources of `view`, those with the most Lines first. It gives up after a while;
@@ -154,14 +177,14 @@ impl Drawing {
         &mut self,
         alone: &SourcesAlone,
         view: &GeneratedView,
-    ) -> Result<Vec<(HssId, SlowSource, Busy)>, Unfinished> {
+    ) -> Result<Vec<(HssId, SlowSource, Busy)>, Stopped> {
         let started = Instant::now();
         let mut sources: Vec<_> = view.lines.iter().collect();
         sources.sort_by_key(|(_, lines)| std::cmp::Reverse(lines.len()));
         let mut slow = Vec::new();
         for (source, lines) in sources {
             if (self.is_stopped)() {
-                return Err(Unfinished);
+                return Err(Stopped);
             }
             if started.elapsed() > LONGEST_SEARCH {
                 break;
@@ -185,15 +208,23 @@ impl Drawing {
     }
 
     /// How long a picture of `source` takes with the Lines of `view`, on the frames in `busy`.
+    /// `None` when the renderer can't draw it.
     pub fn frame_ms(
         &mut self,
         alone: &SourcesAlone,
         view: &GeneratedView,
         source: &HssId,
         busy: &Busy,
-    ) -> Result<f64, Unfinished> {
-        self.load(self.script(alone, view, source))?;
-        Ok(average(&self.costs(&busy.times_us)?))
+    ) -> Result<Option<f64>, Stopped> {
+        let script = self.script(alone, view, source);
+        let key = self.key(Asked::FrameTime, &script, busy);
+        if let Some(known) = self.remembered.get(key) {
+            return Ok(known);
+        }
+        let costs = self.load(script).and_then(|()| self.costs(&busy.times_us));
+        let frame_ms = drawn(costs)?.map(|costs| average(&costs));
+        self.remembered.keep(key, frame_ms);
+        Ok(frame_ms)
     }
 }
 
@@ -218,7 +249,13 @@ style: Sign
 @bbbbbbbb 0:03 0:05
 style: Sign
 > Many
+
+@cccccccc 0:06 0:08
+style: Sign
+> Too many
 ";
+
+    const MOST_IT_CAN_DRAW: u64 = 200;
 
     /// Takes one millisecond for each Line of its script.
     struct EachLineTakesTime {
@@ -231,6 +268,9 @@ style: Sign
             let script = String::from_utf8(snapshot.script).unwrap();
             self.lines = script.matches("Dialogue:").count() as u64;
             self.scripts.fetch_add(1, Ordering::Relaxed);
+            if self.lines > MOST_IT_CAN_DRAW {
+                return Err(RenderError::BackendFailure);
+            }
             Ok(1)
         }
 
@@ -269,7 +309,7 @@ style: Sign
     }
 
     #[test]
-    fn only_a_source_that_playback_cant_keep_up_with_is_slow_and_nothing_is_drawn_twice() {
+    fn only_a_source_that_playback_cant_keep_up_with_is_slow_and_nothing_is_tried_twice() {
         let document = SubtitleDocument::new(open_hss(FILE.as_bytes(), None).document);
         let alone = SourcesAlone::of(&document).unwrap();
         let view = GeneratedView {
@@ -277,6 +317,7 @@ style: Sign
                 [
                     (id("aaaaaaaa"), lines(1, 1000, 2000)),
                     (id("bbbbbbbb"), lines(120, 3000, 5000)),
+                    (id("cccccccc"), lines(300, 6000, 8000)),
                 ]
                 .into(),
             ),
@@ -309,9 +350,9 @@ style: Sign
         let mut fewer = view.clone();
         Arc::make_mut(&mut fewer.lines).insert(id("bbbbbbbb"), lines(10, 3000, 5000));
         let quicker = drawing.frame_ms(&alone, &fewer, source, busy).unwrap();
-        assert_eq!(quicker, 10.0);
+        assert_eq!(quicker, Some(10.0));
 
         drawing.is_stopped = Box::new(|| true);
-        assert_eq!(drawing.slow_sources(&alone, &view), Err(Unfinished));
+        assert_eq!(drawing.slow_sources(&alone, &view), Err(Stopped));
     }
 }

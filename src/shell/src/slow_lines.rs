@@ -101,15 +101,21 @@ pub fn tried_lines(document: DocumentId, cx: &App) -> Option<GeneratedView> {
     store.0.read(cx).tried.get(&document).cloned()
 }
 
-/// What the source `line` is slow with, if it is.
+/// What the source `line` is slow with, if it is. Ways that were tried before the last edit aren't
+/// in it: they are being tried again.
 pub fn slow_line(document: DocumentId, line: LineId, cx: &App) -> Option<SlowSource> {
     let slow = slow_sources(document, cx);
     if slow.is_empty() {
         return None;
     }
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let binding = HssBinding::of(workspace.session(document, cx)?.document())?;
-    slow.get(&binding.hss_id(line)?).cloned()
+    let session = workspace.session(document, cx)?;
+    let binding = HssBinding::of(session.document())?;
+    let mut slow = slow.get(&binding.hss_id(line)?)?.clone();
+    let tried = slow.ways.len();
+    slow.ways.retain(|way| way.made_from == session.revision());
+    slow.is_trying |= slow.ways.len() < tried;
+    Some(slow)
 }
 
 /// "Slow to play: 2,400 lines"
