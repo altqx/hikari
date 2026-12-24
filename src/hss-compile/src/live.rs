@@ -170,7 +170,11 @@ impl LiveLines {
                 SourceState::Failed(failures)
             };
             let calls = Arc::clone(&finished.from.calls);
+            let has_failed = matches!(state, SourceState::Failed(_));
             next.put(&id, finished.made.map_err(refused)?, state, calls);
+            if has_failed {
+                next.show_if_nothing_else_does(&id, finished.from.effect.as_ref());
+            }
             next.made.insert(id, finished.from);
             next.view.styles = Arc::new(newer_styles(run.added_styles(), &self.view.styles));
             if told.elapsed() >= BETWEEN_NEWS {
@@ -248,6 +252,23 @@ impl LiveLines {
             };
         }
         Arc::make_mut(&mut self.view.sources).insert(id.clone(), state);
+    }
+
+    /// A source that had no Lines of its own shows itself, unless its effect still has some at another source.
+    fn show_if_nothing_else_does(&mut self, id: &HssId, effect: Option<&EffectBlock>) {
+        let mut sources = effect.into_iter().flat_map(|effect| &effect.sources);
+        let has_lines = |id| {
+            self.view
+                .lines
+                .get(id)
+                .is_some_and(|lines| !lines.is_empty())
+        };
+        if has_lines(id) || sources.any(has_lines) || !self.view.lines.contains_key(id) {
+            return;
+        }
+        Arc::make_mut(&mut self.view.lines).remove(id);
+        Arc::make_mut(&mut self.view.before_own).remove(id);
+        Arc::make_mut(&mut self.view.made).remove(id);
     }
 }
 
