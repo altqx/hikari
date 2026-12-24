@@ -480,3 +480,13 @@ styles-direction-left-to-right = Left to right
 styles-direction-right-to-left = Right to left
 
 styles-vertical-text = Vertical text
+
+styles-change-included-style = Change it for every file that uses { $file }, or only here?
+
+styles-only-in-this-file = Only in this file
+
+styles-in-included-file = In { $file }
+
+styles-included-file-has-unsaved-changes = { $file } has unsaved changes in another tab. Save or close it first.
+
+styles-included-file-not-editable = { $file } can’t be changed right now.

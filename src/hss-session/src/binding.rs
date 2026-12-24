@@ -228,6 +228,7 @@ impl IncludedContent {
             .collect();
         Self {
             styles: resolved.included_styles,
+            style_files: resolved.included_style_files,
             blocks,
             diagnostics: resolved.diagnostics,
         }
@@ -563,6 +564,35 @@ impl HssBinding {
         let included = self.included.as_ref();
         included.is_some_and(|included| included.styles.iter().any(has))
             && !self.hss.blocks.iter().any(own)
+    }
+
+    /// The relative path of the included file that provides the style shown as `name`, when it is not overridden in
+    /// this file (either as opened or by an unsaved edit in `document`).
+    pub fn included_style_file(&self, document: &SubtitleDocument, name: &[u8]) -> Option<&str> {
+        let included = self.included.as_ref()?;
+        let has = |style: &StyleBlock| shown_style_name(&style.name).as_bytes() == name;
+        if self
+            .hss
+            .blocks
+            .iter()
+            .any(|block| matches!(block, HssBlock::Style(style) if has(style)))
+        {
+            return None;
+        }
+        let block = included.styles.iter().find(|style| has(style))?;
+        let file = included.style_files.get(&block.name)?;
+        let shown = document_styles(document)
+            .into_iter()
+            .find(|record| record.name == name)?;
+        let baseline = self
+            .baseline_styles
+            .iter()
+            .find(|record| record.name == name)?;
+        let shown_name = shown_style_name(&block.name);
+        if shown.fields != baseline.fields || self.directions.contains_key(&shown_name) {
+            return None;
+        }
+        Some(file.as_str())
     }
 
     pub fn read_only(&self) -> &[ReadOnlyReason] {
