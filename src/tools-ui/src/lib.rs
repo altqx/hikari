@@ -756,9 +756,11 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 SHOW_PROBLEMS_COMMAND_ID,
                 HotkeyWindow::Global,
             ));
-            reg.register_handler(SHOW_PROBLEMS_COMMAND_ID, |_args, _window, cx| {
-                problems_panel::in_shown_qc_notes_panel(cx, |panel, window, cx| {
-                    panel.show_problems(window, cx);
+            reg.register_handler(SHOW_PROBLEMS_COMMAND_ID, |args, _window, cx| {
+                let line = args.get("line").and_then(Value::as_u64).map(LineId);
+                let block = args.get("block").and_then(Value::as_str).map(str::to_owned);
+                problems_panel::in_shown_qc_notes_panel(cx, move |panel, window, cx| {
+                    panel.show_problems(line, block.as_deref(), window, cx);
                 });
                 Ok(json!({ "panel": PROBLEMS_PANEL_NAME }))
             });

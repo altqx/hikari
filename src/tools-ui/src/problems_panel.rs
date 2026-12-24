@@ -1487,18 +1487,37 @@ impl ProblemsPanelView {
         cx.notify();
     }
 
-    pub(crate) fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Chooses the failure of `block`, which may be listed on another Line, or else the first problem of `line`.
+    /// Without either the chosen one stays.
+    pub(crate) fn show_problems(
+        &mut self,
+        line: Option<LineId>,
+        block: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.read_file_problems(cx);
         self.turn_to(Page::Problems, cx);
         self.severity_filter = None;
         self.source_filter = None;
-        if self.page().is_some() && self.chosen_key.is_none() {
-            let first = self
-                .listed(cx)
-                .entries
-                .first()
-                .map(|entry| entry.key.clone());
-            self.chosen_key = first;
+        if self.page().is_some() {
+            let listed = self.listed(cx);
+            let entries = &listed.entries;
+            let is_on_line = |entry: &&ProblemListEntry| line.is_some() && entry.line_id == line;
+            let keys = block.map(made_problems::keys_of);
+            let is_of_block = |entry: &&ProblemListEntry| {
+                keys.as_ref().is_some_and(|it| entry.key.starts_with(it))
+            };
+            let asked = entries
+                .iter()
+                .find(|entry| is_of_block(entry) && is_on_line(entry))
+                .or_else(|| entries.iter().find(is_of_block))
+                .or_else(|| entries.iter().find(is_on_line));
+            if let Some(entry) = asked {
+                self.chosen_key = Some(entry.key.clone());
+            } else if self.chosen_key.is_none() {
+                self.chosen_key = entries.first().map(|entry| entry.key.clone());
+            }
         }
         self.scroll_to_chosen = true;
         self.focus_handle.focus(window, cx);
