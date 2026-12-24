@@ -47,8 +47,8 @@ use hikari_shell::{
     active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
     generated_lines, note_command_use, shell_window_of, show_context_menu, shown_lines_changed,
-    shows_generated_lines, slow_line_menu, slow_sources, status_bar_in, unseen_generated_sources,
-    window_spell_checker,
+    shows_generated_lines, slow_line_choices, slow_line_menu, slow_sources, status_bar_in,
+    unseen_generated_sources, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
@@ -2000,7 +2000,7 @@ impl GridView {
             generated: self.generated_menu(cx),
         };
         let selected = self.selected_count();
-        let mut items = self.slow_line_rows(self.model.selection().active, cx);
+        let mut items = self.slow_line_rows(self.model.selection().active, slow_line_menu, cx);
         items.extend(self.undo_change_row(cx));
         items.extend(self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles)));
         items.extend(MenuContributions::rows("grid.context", cx));
@@ -2025,12 +2025,17 @@ impl GridView {
         })
     }
 
-    fn slow_line_rows(&self, line: Option<LineId>, cx: &App) -> Vec<hikari_shell::MenuItem> {
+    fn slow_line_rows(
+        &self,
+        line: Option<LineId>,
+        rows: fn(DocumentId, LineId, &App) -> Vec<hikari_shell::MenuItem>,
+        cx: &App,
+    ) -> Vec<hikari_shell::MenuItem> {
         let workspace = cx.try_global::<WorkspaceHandle>();
         let document = workspace.and_then(|ws| ws.0.read(cx).active_in(self.window));
         let rows = document
             .zip(line)
-            .map(|(document, line)| slow_line_menu(document, line, cx));
+            .map(|(document, line)| rows(document, line, cx));
         rows.unwrap_or_default()
     }
 
@@ -2042,7 +2047,7 @@ impl GridView {
         cx: &mut Context<Self>,
     ) {
         cx.defer_in(window, move |grid, window, cx| {
-            let items = grid.slow_line_rows(Some(source), cx);
+            let items = grid.slow_line_rows(Some(source), slow_line_choices, cx);
             let spec = grid.menu_spec(anchor, items, cx);
             show_context_menu(window, cx, spec);
         });
