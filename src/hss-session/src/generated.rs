@@ -105,16 +105,15 @@ impl HssBinding {
 
     /// Whether the file has a block that makes Lines.
     pub fn makes_lines(&self) -> bool {
-        self.blocks().any(|block| {
-            matches!(
-                block,
-                HssBlock::Template(_)
-                    | HssBlock::Graph(_)
-                    | HssBlock::Effect(_)
-                    | HssBlock::Motion(_)
-            )
-        })
+        self.blocks().any(is_generator)
     }
+}
+
+pub(crate) fn is_generator(block: &HssBlock) -> bool {
+    matches!(
+        block,
+        HssBlock::Template(_) | HssBlock::Graph(_) | HssBlock::Effect(_) | HssBlock::Motion(_)
+    )
 }
 
 /// Adds each of `styles` that `lines` use and `document` doesn't have.

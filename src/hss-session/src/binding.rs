@@ -4,6 +4,7 @@ use crate::convert::Converted;
 use crate::draft::{Draft, DraftBlock};
 use crate::follow::follow;
 use crate::fs_includes::FsIncludeResolver;
+use crate::generated::is_generator;
 use crate::info::{InfoPair, reconcile_info};
 use crate::karaoke::KaraokeEdits;
 use crate::media::{LocalPath, Media, unheld_sections};
@@ -210,7 +211,7 @@ impl IncludedContent {
         let blocks = resolved
             .blocks
             .into_iter()
-            .filter(is_line_region)
+            .filter(|block| is_line_region(block) || is_generator(block))
             .filter_map(|block| {
                 let id = block.id()?;
                 if own.contains(id) {
