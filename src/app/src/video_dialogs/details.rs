@@ -1,16 +1,20 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, IntoElement, Render, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, Render,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
+use gpui_component::input::{Input, InputState};
 use hikari_i18n::FluentValue;
+use hikari_panel_video::VideoFrameSource as _;
+use hikari_seams::Timecodes;
 use hikari_shell::controls::{ControlColours, rgba, with_tooltip};
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _,
     MediaSessionChanged, Modality, WorkspaceHandle, dialog_body, open_dialog_window,
     program_direction,
 };
+use hikari_theme::UiFont;
 use hikari_video::frame::PixelFormat;
 use hikari_video::sources::{Ratio, is_dummy_video, length_text, rate_decimal, rate_is_rounded};
 
@@ -96,6 +100,15 @@ fn nominal_rate(frames: i64, duration_ms: i64) -> Ratio {
     Ratio::reduced((fps * 1000.0).round() as i64, 1000)
 }
 
+fn is_variable_rate(times: &Timecodes) -> bool {
+    let Timecodes::Vfr { pts_ms, .. } = times else {
+        return false;
+    };
+    let lengths = || pts_ms.windows(2).map(|pair| pair[1] - pair[0]);
+    let longest_and_shortest = lengths().max().zip(lengths().min());
+    longest_and_shortest.is_some_and(|(longest, shortest)| longest - shortest > 1)
+}
+
 fn pixel_format_parts(
     format: PixelFormat,
     depth: i32,
@@ -116,7 +129,7 @@ fn pixel_format_parts(
 
 fn gather(cx: &App) -> Option<Details> {
     let live = live_video(cx)?;
-    let (path, meta, _, _) = live.timeline_snapshot()?;
+    let (path, meta, stream_times, _) = live.timeline_snapshot()?;
     let dummy = path
         .as_ref()
         .is_some_and(|path| is_dummy_video(&path.to_string_lossy()));
@@ -141,7 +154,9 @@ fn gather(cx: &App) -> Option<Details> {
     };
     let fps = nominal_rate(meta.frame_count, meta.duration_ms);
     let decimal = rate_decimal(fps);
-    let frame_rate = if rate_is_rounded(fps) {
+    let frame_rate = if is_variable_rate(&stream_times) {
+        tr(cx, "video-variable").to_string()
+    } else if rate_is_rounded(fps) {
         tr_args(
             cx,
             "video-fps-64e0dd4f",
@@ -159,11 +174,7 @@ fn gather(cx: &App) -> Option<Details> {
         )
     };
     let frames = meta.frame_count;
-    let last_ms = if frames > 0 && meta.duration_ms > 0 {
-        meta.duration_ms - meta.duration_ms / frames
-    } else {
-        0
-    };
+    let last_ms = live.frame_time_ms(frames - 1).unwrap_or_default();
     let length = tr_args(
         cx,
         "video-frames",
@@ -247,6 +258,7 @@ struct OpenVideoDetails(DialogWindowHandle);
 pub(crate) struct VideoDetailsWindow {
     close_focus: FocusHandle,
     details: Details,
+    values: Vec<Entity<InputState>>,
     handle: DialogHandle,
     _media: Option<Subscription>,
 }
@@ -275,6 +287,7 @@ impl VideoDetailsWindow {
         Self {
             close_focus: cx.focus_handle().tab_stop(true),
             details,
+            values: Vec::new(),
             handle,
             _media: media,
         }
@@ -282,7 +295,7 @@ impl VideoDetailsWindow {
 }
 
 impl Render for VideoDetailsWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dir = program_direction(cx);
         let muted = rgba(ControlColours::active(cx).muted);
         let d = &self.details;
@@ -318,15 +331,25 @@ impl Render for VideoDetailsWindow {
         let line = || div().h(px(24.0)).pt(px(4.0)).whitespace_nowrap();
         let mut names = column(4.0, dir).flex_none().text_color(muted);
         let mut values = column(4.0, dir).flex_1().min_w_0();
+        while self.values.len() < rows.len() {
+            self.values.push(cx.new(|cx| InputState::new(window, cx)));
+        }
         for (ix, (name, value, tip)) in rows.into_iter().enumerate() {
-            names = names.child(line().child(name));
-            let value = line()
-                .id(("video-detail", ix))
-                .w_full()
-                .text_align_by(&value)
-                .overflow_hidden()
-                .text_ellipsis_start()
-                .child(SharedString::from(value));
+            let shown = &self.values[ix];
+            if shown.read(cx).value() != value.as_str() {
+                shown.update(cx, |shown, cx| shown.set_value(value, window, cx));
+            }
+            names = names.child(line().child(name.clone()));
+            let value = line().id(("video-detail", ix)).w_full().child(
+                Input::new(shown)
+                    .readonly(true)
+                    .appearance(false)
+                    .h(px(20.0))
+                    .px(px(0.0))
+                    .py(px(0.0))
+                    .text_size(UiFont::current(cx).size)
+                    .aria_label(name),
+            );
             values = values.child(with_tooltip(value, tip.map(SharedString::from)));
         }
         let table = div()

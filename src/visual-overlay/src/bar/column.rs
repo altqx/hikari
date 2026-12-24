@@ -5,7 +5,8 @@ use gpui::{
     relative,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_shell::LocaleDirectionExt as _;
+use hikari_shell::controls::body_text;
+use hikari_shell::{LocaleDirectionExt as _, type_role_size};
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{Family, ToolOption, ToolValue};
 
@@ -116,9 +117,9 @@ fn mark_glyph(mark: Mark, p: &Palette) -> Div {
     }
 }
 
-fn small_label(text: impl Into<gpui::SharedString>, p: &Palette) -> Div {
+fn small_label(text: impl Into<gpui::SharedString>, p: &Palette, cx: &App) -> Div {
     div()
-        .text_size(px(12.0))
+        .text_size(type_role_size(12.0, cx))
         .text_color(p.muted)
         .child(text.into())
 }
@@ -256,7 +257,7 @@ impl VisualSubBar {
         for seg in &segments {
             let mut field = div().w_full().flex().flex_col().gap(px(4.0));
             if !seg.group.is_empty() {
-                field = field.child(small_label(group_label_text(&seg.group, cx), &p));
+                field = field.child(small_label(group_label_text(&seg.group, cx), &p, cx));
             }
             let mut flow = div()
                 .w_full()
@@ -268,7 +269,9 @@ impl VisualSubBar {
             for item in &seg.items {
                 flow = flow.child(match item {
                     Item::Opt(o) => self.render_option(o, true, enabled, window, cx),
-                    Item::Val(v) => self.render_value(v, true, enabled, window, cx),
+                    Item::Val { value, mark_room } => {
+                        self.render_value(value, *mark_room, true, enabled, window, cx)
+                    }
                 });
             }
             column = column.child(field.child(flow));
@@ -286,7 +289,11 @@ impl VisualSubBar {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(small_label(translate(cx, "visual-tools-on-the-frame"), &p));
+                .child(small_label(
+                    translate(cx, "visual-tools-on-the-frame"),
+                    &p,
+                    cx,
+                ));
             for row in shown {
                 let text = translate_args(
                     cx,
@@ -343,7 +350,7 @@ impl VisualSubBar {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(small_label(translate(cx, "visual-tools-apply-to"), &p))
+                .child(small_label(translate(cx, "visual-tools-apply-to"), &p, cx))
                 .child(segmented(
                     picked,
                     Rc::new(move |index: usize, _: &mut Window, cx: &mut App| {
@@ -379,17 +386,12 @@ impl VisualSubBar {
             .overflow_y_scroll()
             .bg(p.panel)
             .text_color(p.text)
-            .text_size(px(13.0))
+            .text_size(body_text(cx))
             .child(bounds_probe(self.area.clone(), Some(entity)))
             .child(column);
 
         root = root.child(self.scrub_tracker(cx));
         match self.popup.clone() {
-            Some(Popup::Choice { name, at }) => {
-                if let Some(opt) = options.iter().find(|o| o.name == name) {
-                    root = root.child(self.render_choice_menu(opt, at, window, cx));
-                }
-            }
             Some(Popup::Tags { at, picker, .. }) => root = root.child(tag_popup(at, picker)),
             Some(Popup::Guide { at }) => {
                 let body = render_guide(family, cx);
