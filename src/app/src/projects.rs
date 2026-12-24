@@ -1197,6 +1197,7 @@ mod tests {
             ws.update(cx, |ws, cx| ws.set_active(a, cx));
         });
         cx.quit();
+        crate::background_writes::finish();
 
         start_app(&tmp, next);
         next.update(install_session);
@@ -1223,6 +1224,7 @@ mod tests {
             let media = tab_media(documents[0], cx).expect("media");
             assert_eq!((&media.video, media.position_ms), (&display(&video), 1500));
         });
+        crate::background_writes::finish();
         fs::remove_dir_all(&tmp).expect("clean up");
     }
 
