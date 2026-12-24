@@ -199,26 +199,20 @@ fn format_changes<'a>(
     let mut out = String::new();
 
     for prop in &diff.properties {
+        let sign = match prop.kind {
+            ChangeKind::Added => '+',
+            ChangeKind::Removed => '-',
+            ChangeKind::Changed => '~',
+        };
         let line = prop.source_line.map(|line| format!(" #{}", line + 1));
-        let section = format!("[{}]{}", prop.section, line.unwrap_or_default());
-        match prop.kind {
-            ChangeKind::Added => out.push_str(&format!(
-                "+ {section} {}: {}\n",
-                prop.key,
-                prop.new_value.as_deref().unwrap_or("")
-            )),
-            ChangeKind::Removed => out.push_str(&format!(
-                "- {section} {}: {}\n",
-                prop.key,
-                prop.old_value.as_deref().unwrap_or("")
-            )),
-            ChangeKind::Changed => out.push_str(&format!(
-                "~ {section} {}: {} -> {}\n",
-                prop.key,
-                prop.old_value.as_deref().unwrap_or(""),
-                prop.new_value.as_deref().unwrap_or("")
-            )),
-        }
+        let line = line.unwrap_or_default();
+        let value = match (&prop.old_value, &prop.new_value) {
+            (Some(old), Some(new)) => format!(": {old} -> {new}"),
+            (Some(only), None) | (None, Some(only)) if !only.is_empty() => format!(": {only}"),
+            _ => String::new(),
+        };
+        let (section, key) = (&prop.section, &prop.key);
+        out.push_str(&format!("{sign} {section}{line} {key}{value}\n"));
     }
 
     for st in &diff.styles {

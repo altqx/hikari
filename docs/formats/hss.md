@@ -954,9 +954,9 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
   ```
   [merge "hikarisub"]
       name = HikariSub per-Line merge
-      driver = "<HikariSub>" git-merge %O %A %B %P
+      driver = "<HikariSub>" --git-merge-driver %O %A %B %L %X %Y
   [diff "hikarisub"]
-      command = "<HikariSub>" git-diff
+      command = "<HikariSub>" --git-diff-driver
   ```
 
   - The merge driver matches Lines by id. It merges as the Merge tab does, and keeps both of two Lines inserted at the same place, ordered by start (Q882). It leaves Git's markers around conflicting blocks only.
@@ -1015,5 +1015,5 @@ Eight parts in beta.7, after beta.6, in Q916's order. The `[edition]`, `[chapter
 | 4. The `.hss` Grid | [The `.hss` Grid](../ux/hss-grid.md): row kinds with typed roles in place of the magic ints, karaoke rows with their syllable strip, group headers by id, note marks, generated output folded under its source, read-only and dimmed, typing offering Bake. The same Grid for `.ass`, with kinds inferred (Q902) | 1; 3 for generated rows | Part 3's row marks go on these rows | `hikari_ui` tests drive each row kind, fold and expand generated output, Bake from typing, and an `.ass` with inferred kinds. RF has shots in four themes against the gate board |
 | 5. Karaoke | The syllable bar edits the block; the Line editor's `hi\|ka\|ri\|no_` text, whose timings follow edits; the kanji timer writes `kanji:`; `subs` for karaoke blocks (Q901, Q913); templates and graphs selecting blocks; Bake | 4 | none | Tests: syllable edits in the bar and in text give the expected block, the kanji timer's pairing survives save and load, `subs` builds and parses a block back to the same block, and a compile without a template gives the expected `\k` Line |
 | 6. Effects and motion | The gradient, layers and frames tools and Apply motion data write `[effect]` and `[motion]` blocks in a `.hss`, generated at compile; one generator for each Line; Bake; Revert | 3, 4 | none | Tests: each tool's block compiles to the Lines the tool makes on an `.ass` today, Bake gives those Lines, a second generator on one Line is a Problem, and motion from the a-mo fixtures matches a-mo |
-| 7. Git drivers | `hikarisub git-merge` and `git-diff`, merging by id with Q882's rule for same-place inserts; the `.gitattributes` and `.gitignore` suggestions | 1 | It is part 5's driver for `.hss`, and lands with or after it | The [merge table](#merging-in-git)'s conflicting cases merge with the driver in a terminal `git merge`, and `git diff` shows changes per Line |
+| 7. Git drivers | The `hikarisub` merge and diff drivers, merging by id with Q882's rule for same-place inserts; the `.gitattributes` and `.gitignore` suggestions | 1 | It is part 5's driver for `.hss`, and lands with or after it | The [merge table](#merging-in-git)'s conflicting cases merge with the driver in a terminal `git merge`, and `git diff` shows changes per Line |
 | 8. File association and grammar | The MIME type, shared-mime-info, the `.desktop` association and the Windows ProgID; `docs/formats/hss.tmLanguage.json`; the linguist line | 1 | none | On Linux and the Winix VM, double-clicking a `.hss` opens it in HikariSub. The grammar colours every block kind in this page's examples |
