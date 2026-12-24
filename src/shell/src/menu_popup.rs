@@ -237,6 +237,14 @@ impl MenuNav {
         self.levels.last()?.highlight
     }
 
+    fn current_row(&self) -> Option<(usize, usize)> {
+        self.levels
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(level, state)| Some((level, state.highlight?)))
+    }
+
     pub fn popup_bounds(&self) -> Option<Bounds<Pixels>> {
         let geometry = self.geometry.borrow();
         geometry
@@ -1092,6 +1100,9 @@ fn render_level<V: MenuPopupHost>(
     let mut popup = div()
         .id((props.id_prefix, level))
         .a11y_menu(a11y_name)
+        .when(level == 0 && nav.current_row().is_none(), |menu| {
+            menu.aria_overlay_focus()
+        })
         .occlude()
         .child(crate::covers_web_views())
         .flex()
@@ -1348,6 +1359,9 @@ fn render_row<V: MenuPopupHost>(
     row = row.aria_selected(lit).flex().flex_col().w_full();
     if lit {
         row = row.bg(accent);
+        if nav.current_row() == Some((level, idx)) {
+            row = row.aria_overlay_focus();
+        }
     }
 
     let text_height = f32::from(UiFont::current(cx).role_line_height(TypeRole::BODY));
