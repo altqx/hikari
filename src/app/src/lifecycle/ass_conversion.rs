@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, SharedString};
 use hikari_ass::{ConversionReport, ConversionResult};
-use hikari_document::{Command, DocumentId, Selection, SubtitleDocument};
+use hikari_document::{Command, DocumentId, SaveRefusal, Selection, SubtitleDocument};
 use hikari_seams::Timecodes;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -16,7 +16,7 @@ use hikari_tools::style_manager::StyleCatalogs;
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::{Then, tab_title};
-use crate::document_commands::{SaveFailure, window_of};
+use crate::document_commands::{SaveFailure, refused, window_of};
 
 /// qt-final's `extensionFor`: the extension a document's own format is saved with.
 pub(super) fn own_extension(format: SubtitleFormat) -> &'static str {
@@ -197,10 +197,6 @@ pub(super) fn confirm(id: DocumentId, path: &Path, then: Then, cancelled: Then, 
     );
 }
 
-fn refused(why: String) -> SaveFailure {
-    SaveFailure::Refused(CommandError::Execution(why))
-}
-
 /// Converts `id` in one undo step when it is about to be written to an `.ass` file in another format.
 pub(crate) fn convert_for_save(
     id: DocumentId,
@@ -215,7 +211,7 @@ pub(crate) fn convert_for_save(
     }
     entity
         .update(cx, |doc, cx| doc.prepare_save_with_flush(cx).map(drop))
-        .map_err(|err| refused(format!("cannot save document: {err:?}")))?;
+        .map_err(|_| refused(id, SaveRefusal::InvalidDraft, cx))?;
     let title = tr(cx, "documents-save-as-ass");
     let Some(result) = converted(id, entity.read(cx).document(), cx) else {
         let text = tr(cx, "documents-the-frame-rate-in-settings");
@@ -255,7 +251,10 @@ pub(crate) fn convert_for_save(
         }
         ran
     });
-    ran.map_err(|err| refused(format!("cannot convert to ASS: {err:?}")))?;
+    ran.map_err(|err| {
+        eprintln!("converting {id:?} to ASS: {err:?}");
+        SaveFailure::Refused(tr(cx, "editor-the-document-can-t-be"))
+    })?;
     let changes = changes(id, &report, cx);
     if !changes.is_empty() {
         let mut notice = LogNoticeRequest::new(LogSeverity::Info, title, changes.join(" "));
