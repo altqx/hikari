@@ -424,3 +424,23 @@ fn export_uses_shared_tag_precision_formatter() {
     let fixed_lines = export_template_lines(&fixed_g, "g", TemplateFormat::Stock, false).unwrap();
     assert_eq!(fixed_lines[0].text, r"{\frz-12.3457}");
 }
+
+#[test]
+fn texture_presets_export_as_template_lines() {
+    for (example, loop_count) in [("noise-fill", "loop 4"), ("striped-text", "loop 2")] {
+        let graph = graph_of(example_graph(example));
+        for format in [TemplateFormat::Stock, TemplateFormat::KaraOK] {
+            let lines = export_template_lines(&graph, "g", format, false)
+                .unwrap_or_else(|e| panic!("{example} ({format:?}): {e:?}"));
+            assert!(
+                lines.iter().any(|l| l.effect.contains(loop_count)),
+                "{example} ({format:?}): {lines:?}"
+            );
+            assert!(
+                lines.iter().any(|l| l.text.contains("hk_tx_go(")),
+                "{example} ({format:?}): {lines:?}"
+            );
+        }
+    }
+    assert_eq!(blockers_of(example_graph("gradient-strips")), vec!["strip"]);
+}

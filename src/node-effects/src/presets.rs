@@ -433,7 +433,7 @@ const ECHO: &str = r##"{"format": 1, "nodes": [
     {"from": "lineTime.end", "to": "text.end"}, {"from": "light.tags", "to": "text.tags"}]}"##;
 
 const GRADIENT_STRIPS: &str = r##"{"format": 1, "nodes": [
-    {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+    {"id": "line", "type": "units.for_each", "fields": {"unit": "line", "skip_blank": false}},
     {"id": "strip", "type": "units.clip_gradient", "fields": {"strips": 8, "colours": ["#FF7AC6", "#5AB4FF"], "padding": 4}},
     {"id": "info", "type": "units.info"},
     {"id": "colour", "type": "tags.tag", "fields": {"tag": "1c"}},
@@ -608,7 +608,7 @@ const STRIPED_LETTERS: &str = r##"{"format": 1, "nodes": [
     {"from": "striped.drawing", "to": "emit.drawing"}]}"##;
 
 const NOISE_FILL: &str = r##"{"format": 1, "nodes": [
-    {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+    {"id": "line", "type": "units.for_each", "fields": {"unit": "line", "skip_blank": false}},
     {"id": "texture", "type": "textures.noise", "fields": {"size": 60}},
     {"id": "contrast", "type": "textures.adjust", "fields": {"low": 0.3, "high": 0.7}},
     {"id": "levels", "type": "units.texture_levels", "fields": {"colours": ["#5AB4FF", "#FFFFFF"], "padding": 4}},
@@ -628,7 +628,7 @@ const NOISE_FILL: &str = r##"{"format": 1, "nodes": [
     {"from": "levels.units", "to": "emit.units"}, {"from": "pos.tags", "to": "emit.tags"}]}"##;
 
 const STRIPED_TEXT: &str = r##"{"format": 1, "nodes": [
-    {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+    {"id": "line", "type": "units.for_each", "fields": {"unit": "line", "skip_blank": false}},
     {"id": "texture", "type": "textures.pattern", "fields": {"shape": "stripes", "size": 16, "angle": 45}},
     {"id": "levels", "type": "units.texture_levels", "fields": {"levels": 2, "colours": ["#FF7AC6", "#FFF0A8"], "padding": 4}},
     {"id": "info", "type": "units.info"},
