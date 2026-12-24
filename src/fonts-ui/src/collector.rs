@@ -541,7 +541,7 @@ impl FontCollectorEntity {
             videos: self
                 .documents
                 .iter()
-                .filter_map(|(_, id, _)| self.catalogs.read(cx).video(*id, cx))
+                .flat_map(|(_, id, _)| self.catalogs.read(cx).videos(*id, cx))
                 .collect(),
         };
         let (faces, checked) = mpsc::channel();
@@ -611,7 +611,7 @@ impl FontCollectorEntity {
         let mut listed = BTreeSet::new();
         documents
             .iter()
-            .filter_map(|&document| catalogs.video(document, cx))
+            .flat_map(|&document| catalogs.videos(document, cx))
             .filter(|video| listed.insert(video.clone()))
             .collect()
     }

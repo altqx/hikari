@@ -1426,6 +1426,7 @@ struct DocumentMeta {
     destination: Option<PathBuf>,
     imported_from: Option<PathBuf>,
     suggested_path: Option<PathBuf>,
+    track_of: Option<PathBuf>,
     known_bytes: Option<Vec<u8>>,
     generation: u64,
     last_save: Option<SaveStatus>,
@@ -1713,6 +1714,18 @@ impl WorkspaceEntity {
         }
     }
 
+    /// The video that `id` was a subtitle track of when it was opened.
+    pub fn track_of(&self, id: DocumentId) -> Option<&Path> {
+        self.meta.get(&id)?.track_of.as_deref()
+    }
+
+    pub fn set_track_of(&mut self, id: DocumentId, video: PathBuf, cx: &mut Context<Self>) {
+        if let Some(meta) = self.meta.get_mut(&id) {
+            meta.track_of = Some(video);
+            cx.notify();
+        }
+    }
+
     /// The tab title of a document that has no file yet, such as "name (recovered)".
     pub fn set_title(&mut self, id: DocumentId, title: impl Into<String>, cx: &mut Context<Self>) {
         if self.meta.contains_key(&id) {
@@ -1838,6 +1851,7 @@ impl WorkspaceEntity {
                 destination,
                 imported_from: None,
                 suggested_path: None,
+                track_of: None,
                 known_bytes,
                 generation: 1,
                 last_save: None,
