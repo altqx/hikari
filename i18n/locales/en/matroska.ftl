@@ -116,14 +116,15 @@ matroska-mux-cli-exists =
     }
 matroska-mux-cli-no-lines = This file has no lines to mux.
 matroska-mux-cli-no-preset = There is no preset “{ $name }”.
-matroska-mux-cli-no-video = No video. Name one with --video.
+matroska-mux-cli-no-video = No video. Name one with --video, or with “video:” in the header of the .hss.
 matroska-mux-cli-up-to-date = Up to date, skipped
 matroska-mux-not-queued-same-output = Another episode makes the same file. Give one of them another output.
 matroska-mux-not-queued-series-missing = Its series file wasn’t found: { $file }
 matroska-mux-not-queued-series-unreadable = One of its series files can’t be used. Problems says why when you open this file.
 matroska-mux-project-file-unreadable = Couldn’t read { $file }: { $reason }
 matroska-mux-cli-no-folder = There is no such folder.
-matroska-mux-cli-no-episodes = No episode to mux was found.
+matroska-mux-cli-no-recipes = Nothing to mux: no .hss file here has a recipe. Mux a file once in the Mux window with “Remember these choices”, or add a [mux] block to it.
+matroska-mux-cli-none-muxed-before = Nothing to mux: no .hss file here with a recipe was muxed before. Use --all to mux those too.
 matroska-mux-not-queued-twice = A mux in the queue makes the same file.
 matroska-mux-batch-summary = { $arg1 }: { $arg2 } queued · { $arg3 } up to date, skipped
 
@@ -231,7 +232,7 @@ matroska-mux-preset-unreadable = Couldn’t read the preset “{ $name }”: { $
 matroska-mux-hss-making = Making the lines of { $file }…
 matroska-mux-hss-problem = Can’t mux { $file } because of line { $line }. { $why }
 matroska-mux-hss-no-frame-times = Can’t mux { $file }: line { $line } needs the frame times of its video. Open the file and its video in HikariSub, then mux it there.
-matroska-mux-hss-lua-not-allowed = Can’t mux { $file }: line { $line } runs Lua that isn’t allowed. Trust its folder to allow it.
+matroska-mux-hss-lua-not-allowed = Can’t mux { $file }: line { $line } runs Lua that isn’t allowed. Trust its folder to allow it, or use --trust on the command line.
 matroska-mux-hss-read-only = Can’t mux { $file }: it’s read-only because it needs a newer HikariSub.
 matroska-mux-hss-not-saveable = Can’t mux { $file }: a .hss file can’t hold some of the changes. Save it to see which.
 matroska-mux-picks-options-left-out = This file isn’t in a trusted project, so the additional options kept in it were left out.

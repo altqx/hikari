@@ -10,6 +10,7 @@ use hikari_matroska::mux::picks::{MuxPicks, PicksBefore, PicksPlace, changed_pic
 use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::{MuxError, MuxPlan};
 use hikari_shell::{DocumentSessionEntity, OpenProject, WorkspaceHandle};
+use hikari_video::sources::is_dummy_video;
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::{NotChanged, ProjectFile};
 
@@ -42,6 +43,8 @@ pub(super) struct FilePicks {
     pub series: MuxPicks,
     pub series_unread: Option<IncludeError>,
     pub imported: MuxPicks,
+    /// The video of a `.hss` header, for a recipe that names no source.
+    header_video: Option<String>,
     /// Set when the file isn't in a trusted project.
     pub confined_to: Option<PathBuf>,
     file: PathBuf,
@@ -68,6 +71,11 @@ pub(super) enum NotRemembered {
     NotWritten,
 }
 
+fn video_in_header(hss: &HssDocument) -> Option<String> {
+    let video = hss.header.video.clone();
+    video.filter(|video| !is_dummy_video(video))
+}
+
 impl FilePicks {
     /// `None` when the choices for `file` have no place, and an error when they can't be read.
     pub(super) fn of_document(
@@ -78,8 +86,10 @@ impl FilePicks {
     ) -> Result<Option<Self>, String> {
         let project = project.filter(|project| file.starts_with(&project.root));
         let document = session.read(cx).document();
+        let mut header_video = None;
         let (kept_in, own, series) = if let Some(binding) = HssBinding::of(document) {
             let hss = binding.hss();
+            header_video = video_in_header(hss);
             let kept_in = KeptIn::Hss(session.downgrade());
             let series = series_picks(hss, file).unwrap_or_default();
             (kept_in, picks_of(hss), series)
@@ -101,7 +111,10 @@ impl FilePicks {
             };
             (kept_in, own, MuxPicks::default())
         };
-        Ok(Some(Self::new(file, project, Some(kept_in), own, series)))
+        Ok(Some(Self {
+            header_video,
+            ..Self::new(file, project, Some(kept_in), own, series)
+        }))
     }
 
     /// The choices of a saved `.hss` in `project`.
@@ -112,6 +125,7 @@ impl FilePicks {
         };
         Self {
             series_unread,
+            header_video: video_in_header(hss),
             ..Self::new(file, Some(project), None, picks_of(hss), series)
         }
     }
@@ -149,6 +163,7 @@ impl FilePicks {
             series,
             series_unread: None,
             imported: MuxPicks::default(),
+            header_video: None,
             confined_to,
             file: file.to_path_buf(),
             folder,
@@ -172,17 +187,24 @@ impl FilePicks {
 
     pub(super) fn video(&self) -> Option<PickedVideo> {
         let source = self.own.source.as_ref().or(self.series.source.as_ref())?;
-        let video = named_file(&self.folder, source);
+        Some(self.look_for(source))
+    }
+
+    /// The video of the file's header.
+    pub(super) fn header_video(&self) -> Option<PickedVideo> {
+        self.header_video.as_deref().map(|name| self.look_for(name))
+    }
+
+    fn look_for(&self, name: &str) -> PickedVideo {
+        let video = named_file(&self.folder, name);
         let folder = self.confined_to.as_deref();
-        Some(
-            if folder.is_some_and(|folder| !stays_inside(&video, folder)) {
-                PickedVideo::Outside
-            } else if video.is_file() {
-                PickedVideo::Here(video)
-            } else {
-                PickedVideo::Missing(source.clone())
-            },
-        )
+        if folder.is_some_and(|folder| !stays_inside(&video, folder)) {
+            PickedVideo::Outside
+        } else if video.is_file() {
+            PickedVideo::Here(video)
+        } else {
+            PickedVideo::Missing(name.to_owned())
+        }
     }
 
     /// The files besides the video that the choices name, except the ones they may not use.
