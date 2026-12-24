@@ -3,10 +3,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, EntityId,
-    ImageSource, IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage,
-    Rgba, SharedString, Stateful, Subscription, Window, anchored, canvas, deferred, div, img,
-    point, prelude::*, px,
+    AnyElement, AnyView, App, AppContext as _, Bounds, Context, Div, ElementId, EntityId,
+    ImageSource, IntoElement, Pixels, Point, Render, RenderImage, Rgba, SharedString, Stateful,
+    Subscription, Window, canvas, div, img, point, prelude::*, px,
 };
 use hikari_shell::{
     ContextMenuEvent, ContextMenuSpec, LayoutDirection, LocaleDirectionExt as _, active_theme,
@@ -25,7 +24,6 @@ pub(crate) struct Palette {
     pub control: Rgba,
     pub disabled: Rgba,
     pub accent: Rgba,
-    pub on_accent: Rgba,
     pub select: Rgba,
     pub hover: Rgba,
     pub pressed: Rgba,
@@ -49,7 +47,6 @@ impl Palette {
             control: colour_to_rgba(r.control()),
             disabled: colour_to_rgba(r.disabled()),
             accent: colour_to_rgba(r.accent()),
-            on_accent: colour_to_rgba(r.on_accent()),
             select: colour_to_rgba(r.select()),
             hover: colour_to_rgba(r.hover()),
             pressed: colour_to_rgba(r.pressed()),
@@ -243,187 +240,6 @@ pub(crate) fn fitted_picture(
         .h(px(height as f32 * zoom))
 }
 
-#[derive(Clone)]
-pub(crate) struct MenuEntry {
-    pub label: SharedString,
-    pub icon: Option<SharedString>,
-    pub checked: Option<bool>,
-    pub enabled: bool,
-    pub separator_before: bool,
-    pub help: Option<SharedString>,
-}
-
-impl MenuEntry {
-    pub fn new(label: impl Into<SharedString>) -> Self {
-        Self {
-            label: label.into(),
-            icon: None,
-            checked: None,
-            enabled: true,
-            separator_before: false,
-            help: None,
-        }
-    }
-}
-
-pub(crate) type MenuPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-pub(crate) type MenuHover = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
-pub(crate) type MenuClose = Rc<dyn Fn(&mut Window, &mut App)>;
-
-fn highlight(highlighted: &Entity<Option<usize>>, row: Option<usize>, cx: &mut App) {
-    highlighted.update(cx, |highlighted, cx| {
-        if *highlighted != row {
-            *highlighted = row;
-            cx.notify();
-        }
-    });
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn popup_menu(
-    id: impl Into<ElementId>,
-    at: Point<Pixels>,
-    entries: Vec<MenuEntry>,
-    on_pick: MenuPick,
-    on_hover: Option<MenuHover>,
-    on_close: MenuClose,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
-    let id = id.into();
-    let highlighted = window.use_keyed_state((id.clone(), "highlighted"), cx, |_, _| None::<usize>);
-    let highlighted_row = *highlighted.read(cx);
-    let p = Palette::of(cx);
-    let any_check = entries.iter().any(|e| e.checked.is_some());
-    let any_icon = entries.iter().any(|e| e.icon.is_some());
-    let close_out = on_close.clone();
-    let mut list = div()
-        .id(id)
-        .occlude()
-        .child(hikari_shell::covers_web_views())
-        .min_w(px(200.0))
-        .max_w(px(480.0))
-        .py(px(4.0))
-        .rounded(px(ThemeMetrics::POPUP_RADIUS))
-        .bg(p.panel)
-        .border_1()
-        .border_color(p.line)
-        .shadow_md()
-        .text_color(p.text)
-        .text_size(body_text(cx))
-        .flex()
-        .flex_col()
-        .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| close_out(window, cx));
-    let left = highlighted.clone();
-    let hover = on_hover.clone();
-    list = list.on_hover(move |inside: &bool, window, cx| {
-        if !*inside {
-            highlight(&left, None, cx);
-            if let Some(hover) = &hover {
-                hover(None, window, cx);
-            }
-        }
-    });
-    for (ix, entry) in entries.into_iter().enumerate() {
-        if entry.separator_before {
-            list = list.child(div().h(px(1.0)).my(px(3.0)).mx(px(1.0)).bg(p.line));
-        }
-        let enabled = entry.enabled;
-        let lit = enabled && highlighted_row == Some(ix);
-        let (fg, icon_tint) = if lit {
-            (p.on_accent, p.roles.on_accent())
-        } else if enabled {
-            (p.text, p.roles.text())
-        } else {
-            (p.disabled, p.roles.disabled())
-        };
-        let mut row = div()
-            .id(("visual-menu-row", ix))
-            .h(px(26.0))
-            .mx(px(4.0))
-            .px(px(8.0))
-            .gap(px(8.0))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .flex()
-            .items_center()
-            .text_color(fg);
-        if enabled {
-            row = row.when(lit, |row| row.bg(p.accent));
-            let pick = on_pick.clone();
-            let close = on_close.clone();
-            row = row.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                cx.stop_propagation();
-                close(window, cx);
-                pick(ix, window, cx);
-            });
-            let highlighted = highlighted.clone();
-            let hover = on_hover.clone();
-            row = row.on_hover(move |inside: &bool, window, cx| {
-                if *inside {
-                    highlight(&highlighted, Some(ix), cx);
-                    if let Some(hover) = &hover {
-                        hover(Some(ix), window, cx);
-                    }
-                }
-            });
-        }
-        if let Some(help) = entry.help.clone() {
-            row = row.tooltip(tip_builder(help));
-        }
-        if any_check {
-            let on = entry.checked == Some(true) && enabled;
-            let mut check = div()
-                .w(px(14.0))
-                .h(px(14.0))
-                .rounded(px(3.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(11.0));
-            if entry.checked.is_some() {
-                check = check
-                    .bg(if on { p.accent } else { p.field })
-                    .border_1()
-                    .border_color(if !enabled {
-                        p.disabled
-                    } else if on && lit {
-                        p.on_accent
-                    } else if on {
-                        p.accent
-                    } else {
-                        p.control
-                    });
-                if entry.checked == Some(true) {
-                    check = check
-                        .text_color(if enabled { p.on_accent } else { p.disabled })
-                        .child("✓");
-                }
-            }
-            row = row.child(check);
-        }
-        if any_icon {
-            let slot = div().w(px(16.0)).h(px(16.0)).flex_shrink_0();
-            row = row.child(match entry.icon.as_ref() {
-                Some(role) => match icon(role, 16.0, icon_tint, window, cx) {
-                    Some(el) => slot.child(el),
-                    None => slot,
-                },
-                None => slot,
-            });
-        }
-        row = row.child(div().flex_1().overflow_hidden().child(entry.label));
-        list = list.child(row);
-    }
-    deferred(
-        anchored()
-            .position(at)
-            .snap_to_window_with_margin(px(4.0))
-            .child(list),
-    )
-    .with_priority(2)
-}
-
 /// A button that opens the window's shared menu; pressing it again closes the menu.
 #[derive(Default)]
 pub(crate) struct MenuButton {
@@ -523,63 +339,4 @@ pub(crate) fn widest_label(current: String, entries: Vec<String>, cap: f32) -> D
                 .whitespace_nowrap()
                 .child(e)
         }))
-}
-
-pub(crate) fn combo_list(
-    at: Point<Pixels>,
-    width: Pixels,
-    entries: Vec<String>,
-    current: Option<usize>,
-    on_pick: MenuPick,
-    on_close: MenuClose,
-    cx: &App,
-) -> impl IntoElement {
-    let p = Palette::of(cx);
-    let close_out = on_close.clone();
-    let mut list = div()
-        .id("visual-option-combo")
-        .occlude()
-        .child(hikari_shell::covers_web_views())
-        .min_w(width)
-        .py(px(1.0))
-        .rounded(px(ThemeMetrics::RADIUS))
-        .bg(p.panel)
-        .border_1()
-        .border_color(p.line)
-        .shadow_md()
-        .text_color(p.text)
-        .flex()
-        .flex_col()
-        .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| close_out(window, cx));
-    for (ix, text) in entries.into_iter().enumerate() {
-        let pick = on_pick.clone();
-        let close = on_close.clone();
-        let select = p.select;
-        list = list.child(
-            div()
-                .id(("visual-combo-row", ix))
-                .h(px(24.0))
-                .px(px(6.0))
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .when(current == Some(ix), |d| {
-                    d.font_weight(gpui::FontWeight::BOLD)
-                })
-                .hover(move |s| s.bg(select))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    cx.stop_propagation();
-                    close(window, cx);
-                    pick(ix, window, cx);
-                })
-                .child(text),
-        );
-    }
-    deferred(
-        anchored()
-            .position(at)
-            .snap_to_window_with_margin(px(8.0))
-            .child(list),
-    )
-    .with_priority(2)
 }

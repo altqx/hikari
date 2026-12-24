@@ -392,11 +392,6 @@ impl VisualSubBar {
 
         root = root.child(self.scrub_tracker(cx));
         match self.popup.clone() {
-            Some(Popup::Choice { name, at }) => {
-                if let Some(opt) = options.iter().find(|o| o.name == name) {
-                    root = root.child(self.render_choice_menu(opt, at, window, cx));
-                }
-            }
             Some(Popup::Tags { at, picker, .. }) => root = root.child(tag_popup(at, picker)),
             Some(Popup::Guide { at }) => {
                 let body = render_guide(family, cx);
