@@ -173,6 +173,10 @@ pub trait AudioOutputControl: Send + Sync {
     /// Starts playing and returns the play's number, which [`Self::current_play`] reports while it
     /// is the one heard.
     fn play(&self, start_sample: i64, sample_count: i64, volume: f64, speed: f64) -> u64;
+    /// [`Self::play`] for a play that the user didn't press play for, such as one on a line change.
+    fn play_unasked(&self, start_sample: i64, sample_count: i64, volume: f64, speed: f64) -> u64 {
+        self.play(start_sample, sample_count, volume, speed)
+    }
     fn play_clip(&self, clip: Arc<DisplayAudio>, volume: f64) -> u64;
     fn stop(&self);
     /// Moves the end of what is playing to `end_sample`.
@@ -201,6 +205,12 @@ pub trait AudioPanelVideo {
 pub struct AudioPanelVideoHandle(pub Rc<dyn AudioPanelVideo>);
 
 impl Global for AudioPanelVideoHandle {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlayedBy {
+    User,
+    LineChange,
+}
 
 #[derive(Default)]
 struct TimingCommit {
@@ -913,7 +923,7 @@ impl AudioPanelView {
     /// Takes over the line that is active now, then plays its selection.
     pub fn play_shown_line(&mut self, cx: &mut Context<Self>) {
         self.on_workspace_session_changed(cx);
-        self.play_mode(PlayMode::Selection, cx);
+        self.play_mode_by(PlayedBy::LineChange, PlayMode::Selection, cx);
     }
 
     /// Scrolls `ms` to the middle of the waveform, and puts the mark there when `mark` is set.
@@ -998,6 +1008,19 @@ impl AudioPanelView {
     }
 
     pub fn play_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) -> bool {
+        self.play_mode_by(PlayedBy::User, mode, cx)
+    }
+
+    /// Plays what was played last once more.
+    pub fn play_again(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(range) = self.last_play_range else {
+            return false;
+        };
+        let start_ms = range.start * 1000 / i64::from(self.view.sample_rate().max(1));
+        self.play_range(start_ms as i32, self.last_play_end_ms, cx)
+    }
+
+    fn play_mode_by(&mut self, by: PlayedBy, mode: PlayMode, cx: &mut Context<Self>) -> bool {
         let mark = self.mark_ms();
         let (start, end) = match mode {
             PlayMode::Line | PlayMode::BeforeMark | PlayMode::AfterMark => {
@@ -1014,7 +1037,7 @@ impl AudioPanelView {
         ) else {
             return false;
         };
-        self.play_range(req.start_ms, req.end_ms, cx)
+        self.play_range_by(by, req.start_ms, req.end_ms, cx)
     }
 
     /// The current syllable's times in karaoke, else the selection's.
@@ -1045,6 +1068,16 @@ impl AudioPanelView {
     }
 
     fn play_range(&mut self, start_ms: i32, end_ms: i32, cx: &mut Context<Self>) -> bool {
+        self.play_range_by(PlayedBy::User, start_ms, end_ms, cx)
+    }
+
+    fn play_range_by(
+        &mut self,
+        by: PlayedBy,
+        start_ms: i32,
+        end_ms: i32,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.tap_blocks_play() {
             return false;
         }
@@ -1062,7 +1095,7 @@ impl AudioPanelView {
         self.last_play_end_ms = end_ms;
         let range = legacy_play_range(audio.sample_rate(), audio.sample_count(), start_ms, end_ms);
         self.last_play_range = Some(range);
-        self.play_through_output(range, cx);
+        self.play_through_output(by, range, cx);
         let now = Instant::now();
         if let Ok(mut clock) = self.shared.clock.lock() {
             let start = i64::from(start_ms.max(0));
@@ -1151,7 +1184,7 @@ impl AudioPanelView {
         cx.notify();
     }
 
-    fn play_through_output(&mut self, range: PlayRange, cx: &mut Context<Self>) {
+    fn play_through_output(&mut self, by: PlayedBy, range: PlayRange, cx: &mut Context<Self>) {
         take_playback(self.shell, cx);
         let Some(player) = self.player(cx) else {
             return;
@@ -1165,8 +1198,11 @@ impl AudioPanelView {
             .and_then(|guard| guard.as_ref().map(|audio| i64::from(audio.sample_rate())))
             .filter(|rate| *rate > 0);
         self.output_end_ms = rate.map(|rate| (range.start + range.count.max(0)) * 1000 / rate);
-        self.output_play =
-            Some(player.play(range.start, range.count.max(0), self.playback_volume, speed));
+        let (start, count) = (range.start, range.count.max(0));
+        self.output_play = Some(match by {
+            PlayedBy::User => player.play(start, count, self.playback_volume, speed),
+            PlayedBy::LineChange => player.play_unasked(start, count, self.playback_volume, speed),
+        });
     }
 
     pub(crate) fn follow_output(&mut self, cx: &App) {
@@ -1361,7 +1397,7 @@ impl AudioPanelView {
         }
         if play {
             let (start, end) = self.times_selection(false);
-            self.play_range(start, end, cx);
+            self.play_range_by(PlayedBy::LineChange, start, end, cx);
         }
         cx.notify();
         moved
