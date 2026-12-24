@@ -1,3 +1,5 @@
+use hikari_override_tags::{TagName, TokenKind, parse_number, tokenize};
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum GridTagsMode {
     Show,
@@ -11,6 +13,54 @@ pub struct DisplayRun {
     pub start: usize,
     pub end: usize,
     pub is_tag: bool,
+}
+
+/// What the Text cell of a generated Line shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MadeText {
+    /// Its words, with `mark` for each tag block and without the points of a drawing.
+    Words(String),
+    /// Nothing but a drawing.
+    Drawing,
+}
+
+pub fn made_text(text: &str, mark: &str) -> MadeText {
+    let mut words = String::new();
+    let (mut in_block, mut drawing) = (false, false);
+    let (mut has_words, mut has_drawing) = (false, false);
+    for token in tokenize(text) {
+        match token.kind {
+            TokenKind::BlockOpen => {
+                in_block = true;
+                words.push_str(mark);
+            }
+            TokenKind::BlockClose => in_block = false,
+            TokenKind::Tag {
+                name: TagName::P,
+                value_span,
+                ..
+            } => {
+                let scale = parse_number(value_span.as_str(text));
+                drawing = scale.map_or(drawing, |scale| scale as i64 != 0);
+            }
+            TokenKind::PlainText if !in_block => {
+                let plain = token.span.as_str(text);
+                let is_blank = plain.trim().is_empty();
+                if drawing {
+                    has_drawing |= !is_blank;
+                } else {
+                    has_words |= !is_blank;
+                    words.push_str(plain);
+                }
+            }
+            _ => {}
+        }
+    }
+    if has_drawing && !has_words {
+        MadeText::Drawing
+    } else {
+        MadeText::Words(words)
+    }
 }
 
 /// Formats ASS dialogue text for display in the Grid according to `mode`, returning

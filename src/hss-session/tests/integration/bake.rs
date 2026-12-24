@@ -2,7 +2,7 @@ use crate::{MemoryIncludes, encode, line_of, open};
 use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{
     CompileError, CompileOptions, CompiledAssReadBack, EffectBlock, GeneratedAssLine,
-    GeneratorContext, GeneratorProvider, GraphBlock, HssBlock, KanjiGroup, KaraokeBlock,
+    GeneratorContext, GeneratorProvider, GraphBlock, HssBlock, HssId, KanjiGroup, KaraokeBlock,
     MotionBlock, TemplateBlock, compile_to_ass, parse_hss, verify_compiled_ass,
 };
 use hikari_hss_session::{
@@ -335,7 +335,8 @@ fn a_bake_that_would_lose_lines_is_refused() {
 
 #[test]
 fn reroll_and_remove_change_only_their_blocks() {
-    let mut doc = open(SOURCE, &includes());
+    let drawn = "\n@k3m5x2qf 19 20\nstyle: Graphed\n> Drawn\n";
+    let mut doc = open(&format!("{SOURCE}{drawn}"), &includes());
     let (before, _) = compiled(&doc);
     let changed = |doc: &SubtitleDocument, before: &[String]| -> Vec<String> {
         let after = compiled(doc).0;
@@ -353,9 +354,26 @@ fn reroll_and_remove_change_only_their_blocks() {
     reroll(&mut doc, &[gradient]).unwrap();
     assert_eq!(
         changed(&doc, &before).len(),
-        8,
-        "a graph runs on its style too"
+        4,
+        "no graph runs on a Line with an effect"
     );
+
+    let seeds = |doc: &SubtitleDocument| -> Vec<Option<HssId>> {
+        let blocks = &HssBinding::of(doc).unwrap().hss().blocks;
+        let graphs = blocks.iter().filter_map(|block| match block {
+            HssBlock::Graph(graph) => Some(graph.seed.clone()),
+            _ => None,
+        });
+        graphs.collect()
+    };
+    let (graphed, moving) = (id_of(&doc, "k3m5x2qf"), id_of(&doc, "k3m5x2qe"));
+    assert_eq!(
+        reroll(&mut doc, &[graphed, moving]),
+        Err(GeneratedEditError::NothingGenerated(moving))
+    );
+    assert_eq!(seeds(&doc), [None, None]);
+    reroll(&mut doc, &[graphed]).unwrap();
+    assert!(matches!(seeds(&doc)[..], [Some(_), None]));
 
     let (before, _) = compiled(&doc);
     reroll_all(&mut doc).unwrap();

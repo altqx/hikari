@@ -636,6 +636,13 @@ fn tell_folds_converted(folds: FoldConversion, cx: &mut App) {
 
 fn copy_lines(cx: &mut App) -> Result<Value, CommandError> {
     let session = require_session(cx)?;
+    let made =
+        active_grid(cx).and_then(|grid| grid.read(cx).copied_made_row(session.read(cx).document()));
+    if let Some(made) = made {
+        let made = String::from_utf8_lossy(&made).into_owned();
+        cx.write_to_clipboard(ClipboardItem::new_string(made));
+        return Ok(json!({ "copied": true }));
+    }
     let (text, extradata, effects) = {
         let s = session.read(cx).session();
         let selected = &s.selection().selected;

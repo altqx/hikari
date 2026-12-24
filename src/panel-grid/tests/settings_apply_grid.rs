@@ -1101,6 +1101,9 @@ body:
         GridPanelView::new(&i18n, WindowId(0), cx)
     });
     let grid = cx.read(|cx| panel.read(cx).grid().clone());
+    grid.update(cx, |grid, cx| {
+        grid.set_tags_mode(GridTagsMode::Show, "☀", cx)
+    });
     let line = |start: i64, text: &str| GeneratedAssLine {
         comment: false,
         layer: 1,
@@ -1117,7 +1120,9 @@ body:
         place: None,
     };
     let source = HssId::parse("r6m2q4za").unwrap();
-    let both = vec![line(6_000_000, "mi"), line(5_000_000, "ki")];
+    let tagged = r"{\an5\pos(584,52)\t(800,900,\fscx120)}m{\r}i";
+    let shape = r"{\pos(5,5)\p1}m 0 0 l 9 9{\p0}";
+    let both = vec![line(6_000_000, tagged), line(5_000_000, shape)];
     let view_of = |made: &[GeneratedAssLine]| GeneratedView {
         lines: Arc::new([(source.clone(), made.to_vec())].into()),
         sources: Arc::new([(source.clone(), SourceState::Ready)].into()),
@@ -1168,7 +1173,7 @@ body:
     assert!(states(cx)[1].contains(made));
 
     cx.simulate_keystrokes("end right down");
-    let unfolded = ["Hello", "kimi", "mi", "ki"];
+    let unfolded = ["Hello", "kimi", "☀m☀i", "Drawing"];
     assert_eq!(cells(GridColumn::Text, cx), unfolded);
     let karaoke = cx.read(|cx| session.read(cx).document().lines().nth(1).unwrap().id);
     let before = cx.read(|cx| session.read(cx).document().clone());
@@ -1176,6 +1181,10 @@ body:
         cx.read(|cx| session.read(cx).selection().selected.clone()),
         [karaoke].into()
     );
+    cx.simulate_keystrokes("ctrl-c");
+    let copied = cx.read(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    let copied = copied.expect("a generated Line copies");
+    assert!(copied.contains(tagged) && copied.lines().count() == 1);
     cx.simulate_keystrokes("ctrl-x backspace down enter b");
     cx.update(|window, cx| {
         let paste = "GRID_PASTE_COLUMNS";
@@ -1216,7 +1225,7 @@ body:
         store.update(cx, |store, cx| store.set(document, Some(fewer), cx));
     });
     cx.run_until_parked();
-    assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi", "mi"]);
+    assert_eq!(cells(GridColumn::Text, cx), unfolded[..3]);
     assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(2));
 
     cx.simulate_keystrokes("left");

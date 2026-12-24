@@ -316,6 +316,9 @@ grid-generated-lines =
        *[other] { $count } generated lines
     }
 
+# In the Text cell of a generated line that has no words
+grid-drawing = Drawing
+
 grid-folded = folded
 
 grid-unfolded = unfolded

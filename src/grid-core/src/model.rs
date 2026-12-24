@@ -14,7 +14,7 @@ use hikari_subtitle::{
 use crate::filtering::{HiddenBlockKind, is_filtered};
 use crate::made_rows::{MadeRow, MadeRows, MadeRun, ShownRow};
 use crate::source_rows::{SourceKind, SourceRow, SourceRows, StripSyllable};
-use crate::tags::{GridTagsMode, format_grid_text};
+use crate::tags::{GridTagsMode, MadeText, format_grid_text, made_text};
 use crate::timebase::LegacyTimebase;
 use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
 
@@ -2162,7 +2162,13 @@ impl LineTableModel {
     }
 
     /// A made Line's cell. It has no number, and its speed and wraps say nothing about the source.
-    pub fn made_line_text(&self, line: &GeneratedAssLine, column: GridColumn) -> String {
+    /// Its text folds tags in every tags mode, and `drawing` stands for one that is only a drawing.
+    pub fn made_line_text(
+        &self,
+        line: &GeneratedAssLine,
+        column: GridColumn,
+        drawing: &str,
+    ) -> String {
         match column {
             GridColumn::Number => "\u{21b3}".to_owned(),
             GridColumn::Layer => line.layer.to_string(),
@@ -2174,10 +2180,10 @@ impl LineTableModel {
             GridColumn::MarginRight => line.margin_right.to_string(),
             GridColumn::MarginVertical => line.margin_vertical.to_string(),
             GridColumn::Effect => line.effect.clone(),
-            GridColumn::Text if self.tags_swapped() => {
-                swap_tags_str(&line.text, self.format, self.effective_tag_swap())
-            }
-            GridColumn::Text => line.text.clone(),
+            GridColumn::Text => match made_text(&line.text, &self.tag_swap.replace('&', "")) {
+                MadeText::Words(words) => words,
+                MadeText::Drawing => drawing.to_owned(),
+            },
             GridColumn::Status | GridColumn::Cps | GridColumn::Wraps | GridColumn::Translation => {
                 String::new()
             }
