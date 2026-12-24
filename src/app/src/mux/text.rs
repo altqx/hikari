@@ -324,9 +324,21 @@ pub(super) fn left_out(preset: LeftOut, picks: &PicksLeftOut, cx: &App) -> Vec<S
 }
 
 /// What a `.hss` has that the mux doesn't.
-pub(super) fn hss_left_out(hss: Option<&FromHss>, cx: &App) -> Option<SharedString> {
-    hss.is_some_and(|hss| hss.included_chapters_left_out)
-        .then(|| tr(cx, "matroska-mux-hss-included-chapters-left-out"))
+pub(super) fn hss_left_out(hss: Option<&FromHss>, cx: &App) -> Vec<SharedString> {
+    let Some(hss) = hss else {
+        return Vec::new();
+    };
+    let chapters = (hss.included_chapters_left_out)
+        .then(|| tr(cx, "matroska-mux-hss-included-chapters-left-out"));
+    let video = hss
+        .unread_video
+        .iter()
+        .cloned()
+        .map(ProblemKind::VideoNotRead);
+    let fonts = hss.missing_fonts.iter().cloned();
+    let fonts = video.chain(fonts.map(ProblemKind::FontNotFound));
+    let fonts = fonts.map(|problem| problem_text(&problem, cx));
+    chapters.into_iter().chain(fonts).collect()
 }
 
 pub(super) fn preset_unread(why: &PresetUnread, cx: &App) -> SharedString {

@@ -27,7 +27,7 @@ use hikari_settings::{FolderLock, WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, HotkeyWindow, LogSeverity, MenuItem,
     PanelRegistrationStore, SettingsChanged, SettingsHandle, WorkspaceHandle, active_project,
-    command_window, log_notice, register_panel_menu, window_project,
+    active_settings_window, command_window, log_notice, register_panel_menu, window_project,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -413,7 +413,7 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
     let lines = SavedFileGenerators::for_app(settings_window, Arc::clone(&cancel).into(), cx);
     let search = shell.and_then(|shell| ProjectFileSearch::new(shell, cx));
     let tools_folder = chosen_folder(cx);
-    let fonts = font_service(cx).map(|service| (service, fonts_in_folders(cx)));
+    let fonts = font_service(cx).map(|service| (service, fonts_in_folders(settings_window, cx)));
     let (sender, mut steps) = mpsc::unbounded();
     let stop = Arc::clone(&cancel);
     std::thread::spawn(move || {
@@ -500,7 +500,7 @@ fn take_step(step: Step, tally: &mut Tally, cx: &mut App) -> Option<(String, New
         Step::Unsaved(name) => tally.unsaved.push(name),
         Step::NoTools(why) => tally.not_queued.push(text::error(&why, cx).to_string()),
         Step::Looked(name, Ok(Looked::ToMux(ready))) => {
-            if ready.fonts_differ() {
+            if ready.fonts_differ() || ready.measures_with_other_fonts() {
                 tally.fonts_differ.push(name.clone());
             }
             if ready.leaves_chapters_out() {
@@ -725,7 +725,8 @@ fn start(id: u64, cx: &mut App) {
     };
     runner.running.insert(id, running);
     let tools_folder = chosen_folder(cx);
-    let fonts = font_service(cx).map(|service| (service, fonts_in_folders(cx)));
+    let in_folders = fonts_in_folders(active_settings_window(cx), cx);
+    let fonts = font_service(cx).map(|service| (service, in_folders));
     let (sender, mut progress) = mpsc::unbounded();
     let outcome = on_own_thread(move || {
         let _counted = (ending, CountedMux::new());

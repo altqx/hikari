@@ -426,9 +426,10 @@ pub(crate) fn is_muxing() -> bool {
     MUXES.load(Ordering::Relaxed) > 0
 }
 
-fn fonts_in_folders(cx: &App) -> Vec<FontAttachment> {
+/// The fonts in the folders of `window`'s Project and in the one that Settings names.
+pub(crate) fn fonts_in_folders(window: WindowId, cx: &App) -> Vec<FontAttachment> {
     cx.try_global::<FontCatalogsHandle>()
-        .map(|catalogs| catalogs.0.read(cx).environment().external_fonts)
+        .map(|catalogs| catalogs.0.read(cx).font_leases(window, None, cx))
         .unwrap_or_default()
 }
 
