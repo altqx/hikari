@@ -121,7 +121,7 @@ const COMMANDS: &[Command] = &[
     Command {
         id: COMMIT,
         name_ftl: "source-control-commit",
-        icon: "commit",
+        icon: "git-commit",
         needs: Needs::Idle(|repo, bar| {
             let blocked = bar.commit_button(&repo.message).blocked;
             matches!(blocked, None | Some(CommitBlocked::NoMessage))
