@@ -199,7 +199,7 @@ fn subtitle_rows(diff: &AssDiff, most: usize) -> Vec<String> {
         let value = |value: &Option<String>| shortened(value.as_deref().unwrap_or("nothing"), most);
         let (old, new) = (value(&property.old_value), value(&property.new_value));
         rows.push(format!(
-            "[{}] {}: {old} → {new}",
+            "{} {}: {old} → {new}",
             property.section, property.key
         ));
     }
