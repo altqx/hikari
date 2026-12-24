@@ -26,7 +26,7 @@ use super::dialog_window::{
     body_text, danger_button, default_button, field_box, footer, open_hosted, palette,
     plain_button, scroll_list, tr, tr_args, tr_count,
 };
-use super::message_box::{Severity, message_body};
+use super::message_box::{Severity, message_body, spoken_message};
 use super::saving::{
     ask_for_encoding, confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as,
     save_then, tab_title,
@@ -767,10 +767,16 @@ fn answer_save(question: &WeakEntity<CloseQuestion>, cx: &mut App) {
     resolve(kind, vec![Choice::save(doc)], cx);
 }
 
+impl CloseQuestion {
+    fn message(&self, cx: &App) -> (SharedString, Vec<SharedString>) {
+        let text = words(self.kind, 1, &self.doc.title, cx).one;
+        (text, vec![tr(cx, "documents-changes-you-don-t-save")])
+    }
+}
+
 impl Render for CloseQuestion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let text = words(self.kind, 1, &self.doc.title, cx).one;
-        let detail = vec![tr(cx, "documents-changes-you-don-t-save")];
+        let (text, detail) = self.message(cx);
         message_body(Severity::Warning, text, detail, window, cx)
     }
 }
@@ -1125,9 +1131,11 @@ fn review(kind: CloseKind, docs: Vec<Unsaved>, cx: &mut App) {
                 doc,
             });
             let default = view.read(cx).default.clone();
+            let (text, detail) = view.read(cx).message(cx);
             let on_enter = view.downgrade();
             let mut spec = DialogWindowSpec::new("", title);
             spec.modality = Modality::Window;
+            spec.spoken_message = Some(spoken_message(&text, &detail));
             spec.default_button = Some(default);
             spec.on_enter = Some(Rc::new(move |_, cx| answer_save(&on_enter, cx)));
             spec.on_reject = Some(Rc::new(|_, cx| cancel_close(cx)));
