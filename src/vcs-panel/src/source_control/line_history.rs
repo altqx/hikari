@@ -1,6 +1,9 @@
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, SharedString, Task};
+use futures::{FutureExt as _, select_biased};
+use gpui::{App, AppContext as _, AsyncApp, BorrowAppContext as _, Entity, SharedString, Task};
 use hikari_document::LineId;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -18,9 +21,11 @@ use super::panel::age;
 use super::row_marks::{RowMarks, RowMarksHandle, field_name, setting_is_on, short_name};
 use super::service::SourceControl;
 use super::text::{tr, tr_args, tr_name};
+use crate::pull_requests::main_remote;
 
 const LINE_HISTORY: &str = "source_control.line_history";
 const MOST_CHANGES: usize = 50;
+const LONGEST_LOOK: Duration = Duration::from_secs(5);
 
 struct Asked {
     source_control: Entity<SourceControl>,
@@ -81,28 +86,92 @@ fn show_history(window: Option<WindowId>, cx: &mut App) {
         return;
     };
     cx.spawn(async move |cx| {
-        let history = asked.history.await;
-        cx.update(|cx| match history {
-            Ok(history) => pick_version(history, asked.source_control, asked.root, window, cx),
-            Err(failure) => show_failure("source-control-line-history-failed", &failure, cx),
+        let history = match asked.history.await {
+            Ok(history) => history,
+            Err(failure) => {
+                cx.update(|cx| {
+                    show_failure("source-control-line-history-failed", &failure, cx);
+                });
+                return;
+            }
+        };
+        let verified = verified_commits(&asked.source_control, &asked.root, &history, cx).await;
+        cx.update(|cx| {
+            pick_version(
+                history,
+                verified,
+                asked.source_control,
+                asked.root,
+                window,
+                cx,
+            );
         });
     })
     .detach();
 }
 
+async fn verified_commits(
+    source_control: &Entity<SourceControl>,
+    root: &Path,
+    history: &LineHistory,
+    cx: &mut AsyncApp,
+) -> HashSet<String> {
+    if history.entries.is_empty() {
+        return HashSet::new();
+    }
+    let Some((git, hosts, remote_url)) = cx.update(|cx| {
+        let source = source_control.read(cx);
+        let hosts = source.hosts()?;
+        let snapshot = source.repository(root)?.snapshot.as_ref()?;
+        let remote = main_remote(snapshot)?;
+        Some((source.engine_for(root, cx), hosts, remote.fetch_url.clone()))
+    }) else {
+        return HashSet::new();
+    };
+    if hosts.find(&remote_url).and_then(|(_, site)| site).is_none() {
+        return HashSet::new();
+    }
+    let commits: Vec<String> = history
+        .entries
+        .iter()
+        .map(|entry| entry.commit.commit.clone())
+        .collect();
+    let root = root.to_path_buf();
+    let looking = cx.background_spawn(async move {
+        let signed = git.signed_commits(&root, &commits).unwrap_or_default();
+        if signed.is_empty() {
+            return HashSet::new();
+        }
+        hosts.verified_commits(&remote_url, &signed)
+    });
+    let mut looking = looking.fuse();
+    let mut too_long = cx.background_executor().timer(LONGEST_LOOK).fuse();
+    select_biased! {
+        found = looking => found,
+        () = too_long => HashSet::new(),
+    }
+}
+
 fn pick_version(
     history: LineHistory,
+    verified: HashSet<String>,
     source_control: Entity<SourceControl>,
     root: PathBuf,
     window: Option<WindowId>,
     cx: &mut App,
 ) {
+    let badge = tr(cx, "source-control-pr-verified");
     let entries = history.entries.iter().enumerate();
     let mut items: Vec<QuickPickItem> = entries
         .map(|(index, entry)| QuickPickItem {
             icon: "git-commit".to_owned(),
             description: who_and_when(&entry.commit, cx),
             detail: what_changed(entry, cx),
+            trailing: if verified.contains(&entry.commit.commit) {
+                badge.to_string()
+            } else {
+                String::new()
+            },
             ..QuickPickItem::new(index.to_string(), entry.commit.summary.clone())
         })
         .collect();
