@@ -1329,6 +1329,9 @@ mod tests {
                 c.set_shown(true, s);
                 assert!(c.insert_template("template syl", s));
             });
+        });
+        cx.run_until_parked();
+        editor.update(cx, |e, cx| {
             e.edit(cx, |c, s| c.set_text("{\\frz!syl.i!}", s));
         });
         cx.update(|cx| assert!(hss_lua_codes(document, cx).is_empty()));

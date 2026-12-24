@@ -7,7 +7,7 @@ use gpui::{
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
     DialogContent, DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality,
-    open_dialog_window,
+    dialog_text_size, open_dialog_window,
 };
 use hikari_visual_tools::OrgMode;
 
@@ -154,7 +154,7 @@ impl Render for PerspectiveTrackingWindow {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(12.0))
+                                            .text_size(dialog_text_size(12.0, cx))
                                             .text_color(p.muted)
                                             .whitespace_nowrap()
                                             .child(SharedString::from(format1(
@@ -215,7 +215,7 @@ impl Render for PerspectiveTrackingWindow {
             .child(
                 div()
                     .w_full()
-                    .text_size(px(12.0))
+                    .text_size(dialog_text_size(12.0, cx))
                     .text_color(p.muted)
                     .child(translate(cx, "tracking-the-plane-is-saved-with")),
             );
@@ -236,7 +236,7 @@ impl DialogContent for PerspectiveTrackingWindow {
         let p = Palette::of(cx);
         let frames = self.state.frame_count.max(1);
         let footer = div()
-            .text_size(px(12.0))
+            .text_size(dialog_text_size(12.0, cx))
             .text_color(p.muted)
             .child(SharedString::from(format1(
                 cx,

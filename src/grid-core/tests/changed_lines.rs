@@ -3,10 +3,11 @@ mod common;
 use common::{select, session_of};
 use hikari_document::{ChangeState, DocumentSession};
 use hikari_grid_core::{
-    FilterSettings, delete_lines, filter_by, filter_lines, hide_selected_lines, make_groups,
-    remove_group, rename_group, toggle_group, turn_off_filtering,
+    FilterSettings, LineTableModel, delete_lines, filter_by, filter_lines, hide_selected_lines,
+    line_state, make_groups, remove_group, rename_group, toggle_group, turn_off_filtering,
 };
 use hikari_subtitle::{LineId, LineVisibility};
+use std::sync::Arc;
 
 const SAMPLE: &str = "\
 [Events]
@@ -82,4 +83,56 @@ fn deleting_every_line_leaves_an_unchanged_default_line() {
     delete_lines(&mut session).expect("delete all lines");
     assert_eq!(session.document().lines().count(), 1);
     assert_eq!(states(&session), vec![0]);
+}
+
+#[test]
+fn every_save_turns_the_marks_of_changed_lines_into_saved_ones() {
+    let (mut session, a, b, _c) = three_line_session();
+    let mut model = LineTableModel::new();
+    let mut shown = |session: &DocumentSession| {
+        model.set_saved_versions(session.saved_versions());
+        model.set_document(session.document(), None);
+        [0, 1, 2].map(|row| model.line_state_at(row))
+    };
+    let edit = |session: &mut DocumentSession, line, text: &str| {
+        assert!(session.edit_draft_text(line, text.into()));
+        assert!(session.commit_draft());
+    };
+    let save = |session: &mut DocumentSession| {
+        let content = session
+            .prepare_save()
+            .expect("nothing blocks the save")
+            .content;
+        session.mark_saved(content);
+    };
+    assert_eq!(shown(&session), [0, 0, 0]);
+    for (line, text, changed, saved) in [
+        (
+            a,
+            "a1",
+            [line_state::CHANGED, 0, 0],
+            [line_state::SAVED, 0, 0],
+        ),
+        (
+            b,
+            "b1",
+            [line_state::SAVED, line_state::CHANGED, 0],
+            [line_state::SAVED, line_state::SAVED, 0],
+        ),
+    ] {
+        let before = session.saved_versions().clone();
+        edit(&mut session, line, text);
+        assert_eq!(shown(&session), changed);
+        assert!(Arc::ptr_eq(&before, session.saved_versions()));
+        save(&mut session);
+        assert_eq!(shown(&session), saved);
+    }
+
+    let before = session.saved_versions().clone();
+    edit(&mut session, a, "a2");
+    assert_eq!(shown(&session), [line_state::CHANGED, line_state::SAVED, 0]);
+    assert!(session.undo());
+    assert_eq!(shown(&session), [line_state::SAVED, line_state::SAVED, 0]);
+    save(&mut session);
+    assert!(Arc::ptr_eq(&before, session.saved_versions()));
 }

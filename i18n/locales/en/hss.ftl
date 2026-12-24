@@ -178,6 +178,16 @@ hss-bar-graphs = { $count ->
    *[other] This file has { $count } graphs with Lua code that haven’t run on this computer, so their lines are missing.
 }
 
+hss-bar-templates-waiting = { $count ->
+    [one] This file has { $count } template that needs your permission to run.
+   *[other] This file has { $count } templates that need your permission to run.
+}
+
+hss-bar-graphs-waiting = { $count ->
+    [one] This file has { $count } graph with Lua code that needs your permission to run.
+   *[other] This file has { $count } graphs with Lua code that need your permission to run.
+}
+
 hss-bar-run-templates = Run templates
 
 hss-bar-run-graphs = Run graphs
@@ -297,6 +307,9 @@ hss-bake-bar-edit = Edit line { $line }
 # Keeps the line generated and stores the change beside its source
 hss-bake-bar-change = Change only this line
 
+# In the place of “Change only this line” after Delete: it does so at once
+hss-bake-bar-leave-out = Leave only this line out
+
 hss-bake-bar-bake = Bake into ordinary lines
 
 hss-generated-bake = Bake
@@ -317,6 +330,9 @@ hss-reroll-try = Try { $number }
 
 # In the place of a picture that isn’t there yet
 hss-reroll-making = Making…
+
+# Said instead of a small picture of how generated lines will look
+hss-picture-not-drawn = The picture of these lines can’t be drawn.
 
 hss-reroll-six-more = Six more
 
@@ -388,7 +404,9 @@ hss-gallery-not-deleted = It couldn’t be deleted.
 
 hss-gallery-holds-lua = This one holds Lua code from someone else, so it hasn’t run yet.
 
-hss-gallery-run = Run and show…
+hss-gallery-run-ask = Run and show…
+
+hss-gallery-run = Run and show
 
 hss-gallery-run-title = Run this template’s Lua code?
 
@@ -404,6 +422,9 @@ hss-generated-remove = Remove effect
 hss-generated-undo = Undo
 
 hss-change-line = Change only this line
+
+# In the menu of a generated line: opens a window
+hss-change-line-menu = Change only this line…
 
 # { $line } is the number of the source line
 hss-change-stays = Line { $line } makes this line. Your change stays when its lines are made again.

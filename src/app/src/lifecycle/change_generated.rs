@@ -35,8 +35,9 @@ use super::generated_lines::{
 use crate::generated_lines::{is_being_made, make_to_change};
 
 const ID: &str = "changeGeneratedLine";
-pub(super) const CHANGE_LINE: &str = "hss.generated.change_line";
+const CHANGE_LINE: &str = "hss.generated.change_line";
 pub(super) const UNDO_CHANGE: &str = "hss.generated.undo_change";
+const LEAVE_OUT: &str = "hss.generated.leave_out";
 const REMOVE_LINES: &str = "GLOBAL_REMOVE_LINES";
 const WIDTH: f32 = 520.0;
 const TIME_WIDTH: f32 = 110.0;
@@ -148,6 +149,16 @@ struct Waiting {
 }
 
 impl Global for Waiting {}
+
+/// What the bar for a generated Line offers besides its source and Bake, with the text of the button: after a Delete the
+/// Line can only be left out.
+pub(super) fn offered_after(asked: &Value) -> (&'static str, &'static str) {
+    let is = |name: &str, wanted: &str| asked.get(name).and_then(Value::as_str) == Some(wanted);
+    match is("then", REMOVE_LINES) || is("key", "delete") {
+        true => (LEAVE_OUT, "hss-bake-bar-leave-out"),
+        false => (CHANGE_LINE, "hss-bake-bar-change"),
+    }
+}
 
 type Act = fn(&Open, Place, EditableLine, &mut App);
 
@@ -521,18 +532,16 @@ pub(super) fn register(registry: &mut CommandRegistry) {
         let open = open_in(window.as_deref(), cx)?;
         let place = place_in(args, &open, cx)?;
         close_bar_in(window.as_deref(), cx);
-        let is = |name: &str, wanted: &str| args.get(name).and_then(Value::as_str) == Some(wanted);
-        if is("then", REMOVE_LINES) || is("key", "delete") {
-            act_on(
-                &open,
-                place,
-                |open, place, _, cx| leave_out(open, place, cx),
-                cx,
-            );
-            return Ok(Value::Null);
-        }
         act_on(&open, place, show_window, cx);
         Ok(json!({ "dialog": ID }))
+    });
+    registry.register_handler(LEAVE_OUT, |args, window, cx| {
+        let open = open_in(window.as_deref(), cx)?;
+        let place = place_in(args, &open, cx)?;
+        close_bar_in(window.as_deref(), cx);
+        let leave: Act = |open, place, _, cx| leave_out(open, place, cx);
+        act_on(&open, place, leave, cx);
+        Ok(Value::Null)
     });
     registry.register_handler(UNDO_CHANGES, |_, window, cx| {
         let open = open_in(window.as_deref(), cx)?;

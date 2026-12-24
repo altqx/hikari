@@ -54,7 +54,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 | 3 | Errors in the file | ep04.hss has 3 errors, so it is open read-only. | Show problems · Save a copy… |
 | 4 | Missing include | op.hss can't be found, so its lines and styles are missing here. | Find file… · Remove from this file · × |
 | 5 | Finished `.ass` edited by hand | ep04.ass was changed in another program. Making its lines again would lose those changes. | Bake the edits · Make them again… · × |
-| 6 | Templates not run | This file has 3 templates that haven't run on this computer, so their lines are missing. | Run templates · Trust this folder… · × |
+| 6 | Templates not run | This file has 3 templates that haven't run on this computer, so their lines are missing. While their lines are there from an earlier run: This file has 3 templates that need your permission to run. | Run templates · Trust this folder… · × |
 | 7 | Another video | This video has 34,567 frames. The subtitles were timed to one with 34,519. | Use this video · Open another video… · × |
 | 8 | Path outside the project | ep04.mkv is outside the project folder. HikariSub remembers it on this computer only, not in the file. | Choose another video… · × |
 | 9 | The offer, on an `.ass` | [Above](#convert-to-hss-2) | Convert to .hss… · Not now · × |
@@ -65,7 +65,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 - **5: Make them again…** asks first: "Make the lines again? The changes in ep04.ass are lost." **Make them again** · **Cancel**.
 - **7** names what differs: the frames, the frame rate or the length. **Use this video** is one undo step.
 - **8** shows once for each path and file.
-- **The bar for a generated Line** answers a key press, so it goes in front of the others: "This line is made from line 12." **Edit line 12** (primary) · **Change only this line** · **Bake into ordinary lines** · ×. Bake then applies the key press. Escape closes it. [hss-grid.md](hss-grid.md#typing-in-a-generated-line) has the details.
+- **The bar for a generated Line** answers a key press, so it goes in front of the others: "This line is made from line 12." **Edit line 12** (primary) · **Change only this line** (after Delete **Leave only this line out**) · **Bake into ordinary lines** · ×. Bake then applies the key press. Escape closes it. [hss-grid.md](hss-grid.md#typing-in-a-generated-line) has the details.
 
 ## Line details (4)
 

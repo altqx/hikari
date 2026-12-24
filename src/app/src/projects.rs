@@ -611,7 +611,7 @@ fn keep_tabs(window: WindowId, root: &Path, cx: &mut App) {
     }
 }
 
-/// Keeps the tabs of every open project, for Home's "Reopen last tabs".
+/// Keeps the tabs of every open project when the app closes, for Home's "Reopen last tabs".
 pub(crate) fn keep_open_tabs(cx: &mut App) {
     let Some(projects) = projects(cx) else {
         return;
@@ -622,7 +622,9 @@ pub(crate) fn keep_open_tabs(cx: &mut App) {
         .map(|(window, project)| (window, project.root.clone()))
         .collect();
     for (window, root) in open {
-        keep_tabs(window, &root, cx);
+        if let Some(file) = tabs_file(&root, cx) {
+            project_tabs::keep_before_exit(window, &display(&root), file, cx);
+        }
     }
 }
 

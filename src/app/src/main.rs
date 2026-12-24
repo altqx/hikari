@@ -20,6 +20,7 @@ mod api_host;
 mod assistant_wiring;
 mod audio_open;
 mod audio_player;
+mod audio_track_menu;
 mod audio_wiring;
 mod automation_plugins;
 mod background_open;
@@ -41,6 +42,7 @@ mod file_fonts;
 mod file_io;
 mod freed_memory;
 mod generated_lines;
+mod last_writes;
 mod launch_handover;
 mod layout_modes;
 mod library_check;
@@ -921,6 +923,7 @@ fn install_standard_globals(
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
     chapters_wiring::install_chapters_wiring(cx);
+    audio_track_menu::install(cx);
     let audio_sources = audio_open::AudioSources {
         helper: helper_path("hikari-media-helper"),
         folders: audio_folders,
@@ -1946,6 +1949,7 @@ fn run() -> ExitCode {
         show_error_box(windows::APP_NAME, text);
     }
     hikari_vcs::wait_for_running_writes(LONGEST_WAIT_FOR_GIT);
+    last_writes::finish();
     lifecycle::exec_exit_action(handover.and_then(|h| h.close()));
     if failed.get().is_some() {
         ExitCode::FAILURE
