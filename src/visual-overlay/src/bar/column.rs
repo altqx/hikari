@@ -392,10 +392,18 @@ impl VisualSubBar {
 
         root = root.child(self.scrub_tracker(cx));
         match self.popup.clone() {
-            Some(Popup::Tags { at, picker, .. }) => root = root.child(tag_popup(at, picker)),
+            Some(Popup::Tags { at, picker, .. }) => {
+                root = root.child(tag_popup(at, picker, window, cx))
+            }
             Some(Popup::Guide { at }) => {
                 let body = render_guide(family, cx);
-                root = root.child(popover(at, "visual-inspector-guide-popover", body, cx));
+                root = root.child(popover(
+                    at,
+                    "visual-inspector-guide-popover",
+                    body,
+                    window,
+                    cx,
+                ));
             }
             None => {}
         }

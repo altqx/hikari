@@ -1622,6 +1622,8 @@ mod tests {
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
             cx.set_global(CommandRegistry::with_builtin_actions());
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
             install(Some(&folder), cx);
             cx.global::<Autosave>().pool.submit(move || {
                 let _ = released.recv();

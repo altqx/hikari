@@ -821,7 +821,7 @@ body:
                     SourceState::Failed(failures) => failures
                         .iter()
                         .any(|failed| failed.failure == GeneratorFailure::LuaNotAllowed),
-                    state => panic!("{state:?}"),
+                    _ => false,
                 },
             )
         };

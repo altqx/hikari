@@ -56,6 +56,12 @@ impl Drop for PopoverLevel {
     }
 }
 
+/// Counts a popover that isn't a [`Popover`] as open for as long as `window` draws it, so the
+/// focus doesn't follow the pointer to a panel under it.
+pub fn note_open_popover(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
+    window.use_keyed_state(id, cx, |_, cx| PopoverLevel::push(cx));
+}
+
 struct PopoverState {
     focus: FocusHandle,
     focused: bool,
@@ -81,7 +87,7 @@ pub(crate) fn popover_backdrop(
     cx: &mut App,
 ) -> AnyElement {
     let id = id.into();
-    window.use_keyed_state(id.clone(), cx, |_, cx| PopoverLevel::push(cx));
+    note_open_popover(id.clone(), window, cx);
     let cover = backdrop(id, window.viewport_size()).on_any_mouse_down(move |_, _, cx| {
         cx.stop_propagation();
         on_press(cx);
@@ -334,5 +340,44 @@ impl RenderOnce for Popover {
                 .into_any_element(),
         };
         deferred(div().child(backdrop).child(placed)).with_priority(2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Host {
+        shows_popover: bool,
+    }
+
+    impl gpui::Render for Host {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            if self.shows_popover {
+                note_open_popover("popover", window, cx);
+            }
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn a_noted_popover_counts_as_open_only_while_it_is_drawn(cx: &mut gpui::TestAppContext) {
+        let (host, cx) = cx.add_window_view(|_, _| Host {
+            shows_popover: false,
+        });
+        for shows_popover in [false, true, true, false, false] {
+            host.update(cx, |host, cx| {
+                host.shows_popover = shows_popover;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let frees_what_the_frame_dropped = |_: &mut Window, _: &mut App| {};
+            cx.update(frees_what_the_frame_dropped);
+            assert_eq!(cx.update(|_, cx| popover_is_open(cx)), shows_popover);
+        }
     }
 }
