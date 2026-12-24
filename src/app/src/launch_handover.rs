@@ -144,23 +144,11 @@ impl Handover {
         std::mem::take(&mut self.lists.borrow_mut().to_open).finish();
     }
 
-    fn release(&self) {
+    /// Lets the next start take over. Call once the app has closed and its files are written.
+    pub fn close(&self) -> Option<StartAgain> {
         self.lists.take();
         self.instance.release();
-    }
-
-    /// Lets the next start take over. Call once the app has closed.
-    pub fn close(&self) -> Option<StartAgain> {
-        self.release();
         self.unopened.take()
-    }
-}
-
-/// Keeps what is still unopened, then lets the version an AppImage update starts become the running instance.
-pub fn give_up_running_instance(cx: &mut App) {
-    if let Some(handover) = cx.try_global::<Handover>().cloned() {
-        handover.keep_unopened(cx);
-        handover.release();
     }
 }
 
@@ -373,11 +361,10 @@ mod tests {
         cx.update(|cx| {
             updating.install(cx);
             queue(&["/late.ass"], cx);
-            give_up_running_instance(cx);
-            assert!(start(&folder).instance.listening());
-            give_up_running_instance(cx);
+            updating.keep_unopened(cx);
         });
         let again = updating.close().expect("starts again");
+        assert!(start(&folder).instance.listening());
         assert_eq!(again.files, Vec::<String>::new());
         assert_eq!(kept(&folder), ["/late.ass"]);
         let _ = std::fs::remove_dir_all(folder);
@@ -397,7 +384,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             queue(&["/alone.ass"], cx);
-            give_up_running_instance(cx);
+            alone.keep_unopened(cx);
         });
         assert_eq!(kept(&folder), ["/alone.ass"]);
         running.close();
