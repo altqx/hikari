@@ -10,8 +10,7 @@ mod fontconfig;
 mod subset;
 
 use std::collections::HashMap;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -19,7 +18,8 @@ use hikari_fonts::subset::SubsetNames;
 use hikari_fonts::{
     CachedTextMeasurePort, FaceListProgress, FontCollection, FontError, FontReport, FontRequest,
     FontServiceEnvironment, FontServicePort, ReimportCheck, SfntGlyphOutlinePort, SystemFace,
-    face_covers_all, reload_subtitle_fonts, subtitle_fonts_generation,
+    face_covers_all, fallback_faces, read_font_file, reload_subtitle_fonts,
+    subtitle_fonts_generation,
 };
 use hikari_seams::{FontFaceInfo, FontQuery, FontResolver, GlyphStyle, TextMeasureStyle};
 
@@ -37,7 +37,6 @@ type FaceLookupCache = HashMap<(String, bool, bool), CachedFaceLookup>;
 
 const MAX_CACHED_FACES: usize = 1024;
 const MAX_CACHED_FILES: usize = 256;
-pub(crate) const MAX_FONT_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 struct VersionedFaceCache {
     generation: u64,
@@ -61,15 +60,6 @@ impl VersionedFaceCache {
             self.generation = generation;
         }
     }
-}
-
-pub(crate) fn read_bounded_font_file(path: &Path) -> Option<Vec<u8>> {
-    let file = std::fs::File::open(path).ok()?;
-    let mut out = Vec::new();
-    file.take((MAX_FONT_FILE_BYTES as u64) + 1)
-        .read_to_end(&mut out)
-        .ok()?;
-    (out.len() <= MAX_FONT_FILE_BYTES).then_some(out)
 }
 
 impl LibassFontService {
@@ -118,31 +108,7 @@ impl LibassFontService {
         }
         let resolved = self
             .resolve_face_file(family, bold, italic)
-            .and_then(|(path, index)| {
-                let existing = cache.lock().ok().and_then(|mut guard| {
-                    guard.advance_to(generation);
-                    guard.files.get(&path).cloned()
-                });
-                let bytes = match existing {
-                    Some(data) => data,
-                    None => {
-                        let data: Arc<[u8]> = read_bounded_font_file(&path)?.into();
-                        if subtitle_fonts_generation() == generation
-                            && let Ok(mut guard) = cache.lock()
-                        {
-                            guard.advance_to(generation);
-                            if guard.generation == generation {
-                                if guard.files.len() >= MAX_CACHED_FILES {
-                                    guard.files.clear();
-                                }
-                                guard.files.insert(path, Arc::clone(&data));
-                            }
-                        }
-                        data
-                    }
-                };
-                Some((bytes, index))
-            });
+            .and_then(|(path, index)| Some((Self::load_cached_file(cache, path)?, index)));
         if subtitle_fonts_generation() == generation
             && let Ok(mut guard) = cache.lock()
         {
@@ -157,6 +123,27 @@ impl LibassFontService {
         resolved
     }
 
+    fn load_cached_file(cache: &Mutex<VersionedFaceCache>, path: PathBuf) -> Option<Arc<[u8]>> {
+        let generation = subtitle_fonts_generation();
+        if let Ok(mut guard) = cache.lock() {
+            guard.advance_to(generation);
+            if let Some(known) = guard.files.get(&path) {
+                return Some(Arc::clone(known));
+            }
+        }
+        let bytes: Arc<[u8]> = read_font_file(&path)?.into();
+        if let Ok(mut guard) = cache.lock() {
+            guard.advance_to(subtitle_fonts_generation());
+            if guard.generation == generation {
+                if guard.files.len() >= MAX_CACHED_FILES {
+                    guard.files.clear();
+                }
+                guard.files.insert(path, Arc::clone(&bytes));
+            }
+        }
+        Some(bytes)
+    }
+
     /// Creates a [`CachedTextMeasurePort`] resolving system fonts through this service and caching file bytes per face.
     pub fn text_measure_port(&self) -> CachedTextMeasurePort {
         let service = *self;
@@ -169,9 +156,22 @@ impl LibassFontService {
     /// Creates an [`SfntGlyphOutlinePort`] resolving system fonts through this service and caching file bytes per face.
     pub fn glyph_outline_port(&self) -> SfntGlyphOutlinePort {
         let service = *self;
-        let cache = Mutex::new(VersionedFaceCache::new());
+        let cache = Arc::new(Mutex::new(VersionedFaceCache::new()));
+        let files = Arc::clone(&cache);
         SfntGlyphOutlinePort::new(move |style: &GlyphStyle| {
             service.load_cached_face(&cache, &style.family, style.bold, style.italic)
+        })
+        .with_fallback(move |style, characters| {
+            fallback_faces(
+                &service,
+                &FontServiceEnvironment::default(),
+                (&style.family, style.bold, style.italic),
+                characters,
+                |face| {
+                    let bytes = Self::load_cached_file(&files, PathBuf::from(&face.path))?;
+                    Some((bytes, u32::try_from(face.face_index).ok()?))
+                },
+            )
         })
     }
 }

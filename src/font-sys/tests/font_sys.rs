@@ -1612,6 +1612,49 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         }
 
         #[test]
+        fn outlines_use_fallback_fonts_and_named_styles_of_variable_fonts() {
+            use hikari_seams::{GlyphOutlinePort, GlyphStyle};
+
+            let _guard = env().fc_lock.lock().expect("lock");
+            let service = LibassFontService::new();
+            let outlines = service.glyph_outline_port();
+            let width = |family: &str, bold, text: &str| {
+                let style = GlyphStyle {
+                    family: family.to_owned(),
+                    bold,
+                    ..GlyphStyle::default()
+                };
+                outlines.outline(&style, text).expect("outline").width
+            };
+            let together = width("HikariProbeBase", false, "A中");
+            let apart =
+                width("HikariProbeBase", false, "A") + width("HikariProbeFallback", false, "中");
+            assert!((together - apart).abs() < 0.01, "{together} {apart}");
+            assert_ne!(together, width("HikariProbeBase", false, "AA"));
+
+            let bold = TextMeasureStyle {
+                font_family: "HikariProbeVar".to_owned(),
+                font_size: 40.0,
+                bold: true,
+                ..TextMeasureStyle::default()
+            };
+            let query = FontQuery {
+                family: bold.font_family.clone(),
+                weight: 700,
+                italic: false,
+            };
+            let named = FontResolver::resolve(&service, &query).expect("bold style");
+            assert!(named.face_index > 0xFFFF, "{}", named.face_index);
+            let bytes = fs::read(fixture("variable.ttf")).expect("font");
+            let measured = service.text_measure_port().measure(&bold, "AB");
+            assert_eq!(measured, measure_face_extents(&bytes, 0, &bold, "AB"));
+            assert_eq!(
+                width("HikariProbeVar", true, "AB"),
+                width("HikariProbeVar", false, "AB")
+            );
+        }
+
+        #[test]
         fn a_font_installed_after_a_conversion_is_used_once_fonts_change() {
             use hikari_seams::{GlyphOutlinePort, GlyphStyle};
 
