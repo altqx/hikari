@@ -283,7 +283,7 @@ source: bbbbbbbb
                 let texts = ass.lines().filter(|line| !line.comment);
                 let shown = texts.map(|line| {
                     let text = String::from_utf8_lossy(&line.text).into_owned();
-                    (line.start, line.end, text)
+                    (line.start.value, line.end.value, text)
                 });
                 shown.collect()
             };
