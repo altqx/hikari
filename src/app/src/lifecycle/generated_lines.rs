@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use crate::assistant_wiring::line_editor;
 use crate::generated_lines::{is_being_made, typed_source};
 
-use super::change_generated::CHANGE_LINE;
+use super::change_generated::offered_after;
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 
@@ -421,11 +421,12 @@ fn bake_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         BarCommand::with_args(EDIT_SOURCE, asked.args.clone()),
     )];
     let commands = cx.try_global::<CommandRegistry>();
-    if asked.index.is_some() && commands.is_some_and(|all| all.descriptor(CHANGE_LINE).is_some()) {
+    let (change, text) = offered_after(&asked.args);
+    if asked.index.is_some() && commands.is_some_and(|all| all.descriptor(change).is_some()) {
         actions.push(button(
-            tr(cx, "hss-bake-bar-change").to_string(),
+            tr(cx, text).to_string(),
             secondary,
-            BarCommand::with_args(CHANGE_LINE, asked.args.clone()),
+            BarCommand::with_args(change, asked.args.clone()),
         ));
     }
     actions.push(button(
@@ -964,6 +965,13 @@ mod tests {
                     "Bake into ordinary lines"
                 ]
             );
+            for deletes in [
+                json!({ "line": source.0, "index": 1, "key": "delete" }),
+                json!({ "line": source.0, "index": 1, "then": "GLOBAL_REMOVE_LINES" }),
+            ] {
+                run(ASK_BAKE, deletes, cx);
+                assert_eq!(labels(cx)[1], "Leave only this line out");
+            }
             run(CLOSE_BAR, Value::Null, cx);
             assert!(!shown_bars(cx).contains(&"hss-bake-bar".to_owned()));
 
