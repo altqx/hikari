@@ -57,3 +57,33 @@ workload = "application.keyframes.open_50mib_x264_stats_legacy_cpp"
 kind = "drop"
 decision = "owner-2026-12-14"
 reason = "retired A/B bench comparing deleted C++ vs Rust inside qt-final (owner approved 2026-12-14)"
+
+[[entry]]
+workload = "blackbox.grid.scroll.50k"
+kind = "exception"
+decision = "owner-2026-12-23"
+reason = "0.90× vs qt-final per frame (2.06 against 1.85 ms processor time), the whole window is drawn for each frame; at the 60 Hz of the test screen the app uses 12.4 % of a core, qt-final drew 125 frames/s with 23.1 %; owner: Grid scrolling may stay under 2× in beta.8"
+
+[[entry]]
+workload = "blackbox.undo.step.50k"
+kind = "exception"
+decision = "owner-2026-12-23"
+reason = "1.10× vs qt-final for 45,000 changed lines; owner's bar for beta.8: not noticeably slower than qt-final"
+
+[[entry]]
+workload = "blackbox.search.plain.50k"
+kind = "exception"
+decision = "owner-2026-12-23"
+reason = "1.07× vs qt-final; owner's bar for beta.8: not noticeably slower than qt-final"
+
+[[entry]]
+workload = "app.overlay_drag.position.125hz"
+kind = "exception"
+decision = "owner-2026-12-23"
+reason = "1.41× vs qt-final per frame; owner's bar for beta.8: not noticeably slower than qt-final"
+
+[[entry]]
+workload = "blackbox.audio.open_peaks"
+kind = "exception"
+decision = "owner-2026-12-23"
+reason = "1.25× vs qt-final; owner's bar for beta.8: not noticeably slower than qt-final"
