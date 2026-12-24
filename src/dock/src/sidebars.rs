@@ -717,10 +717,11 @@ impl SideBarFrameState {
                 .as_ref()
                 .map(|m| m.title.clone())
                 .unwrap_or_else(|| name.clone().into());
+            let title = labels.side_bar_title(name, &title);
             let badge = header.badges.borrow().get(name).copied();
             let label = match badge {
                 Some(count) => SharedString::from(format!("{title} ({count})")),
-                None => title.clone(),
+                None => title,
             };
             let is_active = slot.active.as_deref() == Some(name.as_str());
             let role = meta

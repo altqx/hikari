@@ -528,8 +528,8 @@ pub(super) fn save_to_within(
     cx: &mut App,
 ) {
     let saved = move |saved: Result<Value, SaveFailure>, cx: &mut App| {
-        if let Err(SaveFailure::Refused(_)) = saved {
-            tell_refused(id, cx);
+        if let Err(SaveFailure::Refused(why)) = &saved {
+            tell_refused(id, why, cx);
         }
         let saved = saved
             .map_err(CommandError::from)
