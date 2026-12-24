@@ -82,6 +82,7 @@ fn map_failure(f: VcsFailure) -> VcsApiError {
         VcsProblem::PushRejected => ("refused", "push_rejected"),
         VcsProblem::SignInNeeded => ("refused", "sign_in_needed"),
         VcsProblem::NoCommitter => ("refused", "no_committer"),
+        VcsProblem::NoCredentialStore => ("unavailable", "no_credential_store"),
         VcsProblem::HostNotTrusted => ("refused", "host_not_trusted"),
         VcsProblem::ChangedMeanwhile => ("refused", "changed_meanwhile"),
         VcsProblem::TooManyRequests => ("unavailable", "too_many_requests"),

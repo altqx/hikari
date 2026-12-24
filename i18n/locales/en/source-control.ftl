@@ -364,6 +364,7 @@ source-control-touch-key = Touch your security key to go on
 source-control-new-host-title = Unknown server
 source-control-new-host-question = SSH connects to { $name } for the first time. Trust it only if this is the key the server’s owner gives:
 source-control-trust-host = Trust this host
+source-control-no-password-store = Your system’s password store can’t be used now
 source-control-not-signed-in = The sign-in is missing, or the site refused it
 source-control-server-not-trusted = SSH doesn’t trust the server’s key. The details say why.
 

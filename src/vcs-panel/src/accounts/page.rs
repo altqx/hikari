@@ -13,7 +13,7 @@ use hikari_vcs::hosts::SignInMethod;
 use hikari_vcs::hosts::shared::AccountState;
 
 use super::{Accounts, Site, accounts, connect_host, edit_host, kind_name, sign_in_to, sign_out};
-use crate::source_control::{direction, tr, tr_args, tr_name};
+use crate::source_control::{direction, reason_of, tr, tr_args, tr_name};
 
 pub const ACCOUNTS_PAGE: &str = "accounts";
 /// After Automation and Plugins, before Shortcuts.
@@ -73,7 +73,7 @@ impl AccountsPage {
         let state = match &site.account {
             None => SharedString::default(),
             Some(AccountState::SignedOut) => tr(cx, "source-control-account-signed-out"),
-            Some(AccountState::CannotRead(failure)) => failure.message.clone().into(),
+            Some(AccountState::CannotRead(failure)) => reason_of(failure, cx),
             Some(AccountState::SignedIn {
                 username,
                 is_only_in_memory: false,

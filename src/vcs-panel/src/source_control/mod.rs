@@ -32,7 +32,7 @@ mod write_message;
 pub(crate) use actions::Actions;
 pub(crate) use changes::{ChangesView, NEXT_CHANGE, PREVIOUS_CHANGE, Remark, Remarks, ShownFile};
 pub(crate) use commands::in_window;
-pub(crate) use flow::{Action, Flow, Stop, Where, ask, show_failure};
+pub(crate) use flow::{Action, Flow, Stop, Where, ask, reason_of, show_failure};
 pub(crate) use panel::{
     ListFocus, age, buttons, column, direction, file_icon, filling, measured, needs_git, one_line,
 };
