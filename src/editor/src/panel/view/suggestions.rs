@@ -30,7 +30,8 @@ impl EditorPanel {
                     .h(px(ROW_HEIGHT))
                     .px(px(ROW_INSET))
                     .when(current, |row| {
-                        row.bg(colour_to_rgba(roles.accent()))
+                        row.aria_active_descendant()
+                            .bg(colour_to_rgba(roles.accent()))
                             .text_color(colour_to_rgba(roles.on_accent()))
                     })
                     .child(SharedString::from(word.clone()))

@@ -956,7 +956,7 @@ impl Render for ManageLayoutsBody {
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
-                .when(selected, |d| d.bg(rgba(c.select)))
+                .when(selected, |d| d.aria_active_descendant().bg(rgba(c.select)))
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         this.select(index, cx);

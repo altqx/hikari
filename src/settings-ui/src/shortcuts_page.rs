@@ -980,6 +980,7 @@ impl ShortcutsPageView {
             .role(accesskit::Role::ListBoxOption)
             .aria_label(SharedString::from(format!("{title} {keys}")))
             .aria_selected(selected)
+            .when(selected, |el| el.aria_active_descendant())
             .relative()
             .size_full()
             .when(selected, |el| {

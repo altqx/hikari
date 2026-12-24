@@ -241,6 +241,7 @@ impl DropdownList {
                             .role(accesskit::Role::ListBoxOption)
                             .aria_label(text.clone())
                             .aria_selected(this.content.selected == Some(index))
+                            .when(lit, |row| row.aria_active_descendant())
                             .w_full()
                             .h(px(height))
                             .px(px(ROW_PADDING))
