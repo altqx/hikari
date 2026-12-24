@@ -357,9 +357,15 @@ impl VisualSubBar {
         cx.notify();
     }
 
-    fn press_outside_popover(&mut self) {
+    fn press_outside_popover(&mut self, at: Point<Pixels>) {
         let list_open = self.choice.is_some() || matches!(self.popup, Some(Popup::Tags { .. }));
-        if !list_open {
+        let opener = match (&self.more, self.column) {
+            (Some(_), _) => "__more",
+            (None, true) => "__inspector_guide",
+            (None, false) => "__guide",
+        };
+        let on_opener = (self.anchors.get(opener)).is_some_and(|button| button.get().contains(&at));
+        if !list_open && !on_opener {
             self.popup = None;
             self.more = None;
         }
@@ -1401,9 +1407,10 @@ fn popover(
                     .text_align_for(p.dir)
                     .text_color(p.text)
                     .text_size(body_text(cx))
-                    .on_mouse_down_out(move |_, _, cx| {
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down_out(move |event, _, cx| {
                         let _ = this.update(cx, |bar, cx| {
-                            bar.press_outside_popover();
+                            bar.press_outside_popover(event.position);
                             cx.notify();
                         });
                     })
