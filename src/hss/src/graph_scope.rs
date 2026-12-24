@@ -60,6 +60,11 @@ impl GraphScope {
         self.targets_lines
     }
 
+    /// Whether the graph is for the karaoke of `style` and of no other style.
+    pub fn is_only_for(&self, style: &str) -> bool {
+        !self.targets_lines && self.style.is_some() && self.takes_style(style)
+    }
+
     /// Whether the graph's Lines stand in place of the source's Lines in `style`, once it made some.
     pub fn takes_style(&self, style: &str) -> bool {
         let own = self.style.as_deref();
