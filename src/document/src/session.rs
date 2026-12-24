@@ -14,6 +14,7 @@ use hikari_subtitle::{
     LockedLine, NativeSource, STEP_CAPACITY, SharedLine, same_line,
 };
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A subtitle `Document` sharing every line payload through [`SharedLine`].
@@ -139,7 +140,7 @@ pub struct DocumentSession {
     transaction: Option<Transaction>,
     next_change_version: u64,
     prepared_versions: HashMap<u64, Vec<u64>>,
-    saved_versions: HashSet<u64>,
+    saved_versions: Arc<HashSet<u64>>,
     last_group_break: Vec<LineId>,
     group_break_count: usize,
     last_locked_lines: Vec<LockedLine>,
@@ -169,7 +170,7 @@ impl DocumentSession {
             transaction: None,
             next_change_version: 1,
             prepared_versions: HashMap::new(),
-            saved_versions: HashSet::new(),
+            saved_versions: Arc::default(),
             last_group_break: Vec::new(),
             group_break_count: 0,
             last_locked_lines: Vec::new(),
@@ -1201,17 +1202,31 @@ impl DocumentSession {
     pub fn mark_saved(&mut self, content: ContentId) {
         self.saved = Some(content);
         if let Some(versions) = self.prepared_versions.remove(&content.0) {
-            self.saved_versions.extend(versions);
+            self.add_saved_versions(versions);
         } else if let Some(step) = self.history.index_of(content.0)
             && let Some(step) = self.history.step(step)
         {
-            for line in step.document.lines() {
-                if line.change_version != 0 {
-                    self.saved_versions.insert(line.change_version);
-                }
-            }
+            let versions = step
+                .document
+                .lines()
+                .map(|line| line.change_version)
+                .filter(|&version| version != 0)
+                .collect();
+            self.add_saved_versions(versions);
         }
         self.notify_save_state(None);
+    }
+
+    fn add_saved_versions(&mut self, mut versions: Vec<u64>) {
+        versions.retain(|version| !self.saved_versions.contains(version));
+        if !versions.is_empty() {
+            Arc::make_mut(&mut self.saved_versions).extend(versions);
+        }
+    }
+
+    /// The change versions of Lines that a save has written. It is another `Arc` only after a save that adds to them.
+    pub fn saved_versions(&self) -> &Arc<HashSet<u64>> {
+        &self.saved_versions
     }
 
     pub fn mark_unsaved(&mut self) {
