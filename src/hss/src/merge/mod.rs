@@ -1,5 +1,6 @@
 mod diff;
 mod order;
+mod same_line;
 mod sequence;
 mod side;
 mod units;
@@ -7,8 +8,10 @@ mod units;
 pub use diff::{HssChangeKind, HssDiff, HssDiffRow, HssFieldChange, diff_hss, stage_row};
 
 use crate::diagnostics::HssSeverity;
+use crate::generated_change::LineChange;
 use crate::id::HssId;
 use crate::merge::order::{Weave, moved_keys};
+use crate::merge::same_line::match_changes_of_one_line;
 use crate::merge::side::{Entry, Side, read_block, text, times};
 use crate::merge::units::{BlockShape, HEAD, changed_keys, merge_units, units};
 use crate::model::HssBlock;
@@ -258,7 +261,8 @@ fn header_units(fields: &str) -> Option<Vec<units::Unit>> {
 
 /// Merges two edits of a `.hss` file, matching blocks by id or name and merging each by field.
 pub fn merge_hss(base: &[u8], ours: &[u8], theirs: &[u8]) -> Result<HssMerge, HssMergeRefusal> {
-    let [base, ours, theirs] = [Side::read(base)?, Side::read(ours)?, Side::read(theirs)?];
+    let [mut base, ours, mut theirs] = [Side::read(base)?, Side::read(ours)?, Side::read(theirs)?];
+    match_changes_of_one_line(&mut base, &ours, &mut theirs);
     let mut merge = HssMerge {
         conflicts: Vec::new(),
         merged_alone: 0,
@@ -460,6 +464,17 @@ fn sound(merged: &str, ours: &Entry, theirs: &Entry) -> Option<String> {
         }
         _ => false,
     };
+    let changes_a_removed_line = |block: &HssBlock| match block {
+        HssBlock::Change(block) => {
+            let only_removed = LineChange {
+                removed: true,
+                ..LineChange::default()
+            };
+            block.change.removed && block.change != only_removed
+        }
+        _ => false,
+    };
     let newly = |wrong: &dyn Fn(&HssBlock) -> bool| wrong(&block) && !sides.iter().any(wrong);
-    (!newly(&backwards) && !newly(&broken_graph)).then(|| text(encode_block(&block)))
+    (!newly(&backwards) && !newly(&broken_graph) && !newly(&changes_a_removed_line))
+        .then(|| text(encode_block(&block)))
 }

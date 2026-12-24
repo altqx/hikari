@@ -46,6 +46,7 @@ use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
 use crate::style_row::{
     RowData, RowMarks, StyleRowOptions, missing_font, missing_font_text, rgb, style_row,
 };
+use crate::style_rows::StyleRows;
 use crate::style_use::StyleUse;
 
 pub const STYLE_MANAGER_DIALOG_ID: &str = "styleManager";
@@ -265,6 +266,12 @@ pub(crate) struct Widgets {
     colour_picker: Entity<ColourPopover>,
 }
 
+struct DrawnRow {
+    listed_at: Option<usize>,
+    data: RowData,
+    marks: RowMarks,
+}
+
 #[derive(Default)]
 pub(crate) struct WindowUi {
     widgets: Option<Widgets>,
@@ -291,7 +298,7 @@ pub(crate) struct WindowUi {
     initial_focus_given: bool,
     sidebar_width: Pixels,
     pub(crate) cursors: [ListCursor; 2],
-    pub(crate) list_scroll: [gpui::ScrollHandle; 2],
+    pub(crate) style_rows: [StyleRows; 2],
 }
 
 /// What takes the Style manager away from the style being edited.
@@ -578,21 +585,6 @@ impl StyleManagerView {
             },
             cx,
         )
-    }
-
-    fn font_catalog_box(&self, cx: &mut Context<Self>) -> ComboBox {
-        let items = self
-            .editor
-            .font_catalog_choices_with(self.i18n.read(cx).runtime())
-            .into_iter()
-            .map(SharedString::from)
-            .collect();
-        let combo = ComboBox::new(
-            "styleFontCatalog",
-            items,
-            Some(self.editor.font_catalog_index),
-        );
-        self.select_with(combo, |this, i, _, cx| this.choose_font_catalog(i, cx), cx)
     }
 
     fn persist_preview_text(&mut self, cx: &mut Context<Self>) {
@@ -1387,13 +1379,18 @@ impl StyleManagerView {
         &self,
         store: bool,
         focus: gpui::FocusHandle,
-        rows: Vec<AnyElement>,
+        rows: Option<AnyElement>,
         empty: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = if store { "storeStyles" } else { "assStyles" };
+        let (id, bar, label) = if store {
+            ("storeStyles", "storeStylesBar", "styles-catalogue-styles")
+        } else {
+            ("assStyles", "assStylesBar", "styles-styles-in-this-file")
+        };
+        let list = self.ui.style_rows[usize::from(store)].list();
         let roles = active_theme(cx).roles;
-        let empty = empty.filter(|_| rows.is_empty());
+        let empty = empty.filter(|_| rows.is_none());
         div()
             .relative()
             .flex_1()
@@ -1404,17 +1401,16 @@ impl StyleManagerView {
             .child(
                 div()
                     .id(id)
+                    .role(gpui::accesskit::Role::List)
+                    .aria_label(self.t(label, cx))
                     .track_focus(&focus)
                     .on_key_down(cx.listener(move |this, event, window, cx| {
                         this.list_key(store, event, window, cx);
                     }))
                     .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.ui.list_scroll[usize::from(store)])
-                    .flex()
-                    .flex_col()
                     .children(rows),
             )
+            .child(hikari_shell::controls::ScrollBar::vertical(bar, list).at_edge())
             .children(empty.map(|text| {
                 div()
                     .absolute()
@@ -1442,10 +1438,10 @@ impl StyleManagerView {
     fn list_rows(
         &mut self,
         store: bool,
-        rows: &[RowData],
+        rows: Vec<RowData>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Option<AnyElement> {
         let names = rows.iter().map(|row| row.style.name.as_slice());
         let shown = self.visible_rows(store, names, cx);
         let edits_here = self.editor.active && self.editor.in_store == store;
@@ -1454,62 +1450,86 @@ impl StyleManagerView {
         let current = (self.list_focus(store, cx).is_focused(window))
             .then_some(self.ui.cursors[usize::from(store)].row)
             .flatten();
-        let prefix = if store { "storeRow" } else { "assRow" };
-        let sample = self.preview_text.clone();
-        let i18n = self.i18n.clone();
-        let mut elements = Vec::with_capacity(shown.len() + 1);
-        for row in shown {
-            let chosen = self.selected_rows(store).contains(&row);
-            let marks = RowMarks {
-                chosen,
-                unapplied: unapplied && chosen,
-                marked: line_style.as_ref() == Some(&rows[row].style.name),
-                focused: current == Some(row),
-            };
-            let on_click = cx.listener(move |this, event: &ClickEvent, window, cx| {
-                this.click_row(store, row, event, window, cx);
-            });
-            elements.push(style_row(
-                StyleRowOptions {
-                    id: SharedString::from(format!("{prefix}{row}")),
-                    row: &rows[row],
+        let selected = self.selected_rows(store);
+        let mut rows: Vec<Option<RowData>> = rows.into_iter().map(Some).collect();
+        let mut drawn: Vec<DrawnRow> = shown
+            .into_iter()
+            .filter_map(|row| {
+                let data = rows.get_mut(row)?.take()?;
+                let chosen = selected.contains(&row);
+                let marks = RowMarks {
+                    chosen,
+                    unapplied: unapplied && chosen,
+                    marked: line_style.as_ref() == Some(&data.style.name),
+                    focused: current == Some(row),
+                };
+                Some(DrawnRow {
+                    listed_at: Some(row),
+                    data,
                     marks,
-                    sample: &sample,
-                    trailing_count: true,
-                    i18n: &i18n,
-                },
-                on_click,
-                window,
-                cx,
-            ));
-        }
+                })
+            })
+            .collect();
         if edits_here && self.editor.original.is_none() {
             let style = self.editor.draft.clone();
-            let pending = RowData {
-                lines: (!store).then_some(0),
-                missing: missing_font(&style, cx),
-                style,
-            };
-            elements.push(style_row(
-                StyleRowOptions {
-                    id: SharedString::from(format!("{prefix}Pending")),
-                    row: &pending,
-                    marks: RowMarks {
-                        chosen: true,
-                        unapplied: true,
-                        marked: false,
-                        focused: false,
-                    },
-                    sample: &sample,
-                    trailing_count: true,
-                    i18n: &i18n,
+            drawn.push(DrawnRow {
+                listed_at: None,
+                data: RowData {
+                    lines: (!store).then_some(0),
+                    missing: missing_font(&style, cx),
+                    style,
                 },
-                |_, _, _| {},
-                window,
-                cx,
-            ));
+                marks: RowMarks {
+                    chosen: true,
+                    unapplied: true,
+                    marked: false,
+                    focused: false,
+                },
+            });
         }
-        elements
+        if drawn.is_empty() {
+            return None;
+        }
+        let names = drawn.iter().map(|row| row.data.style.name.clone());
+        let names = names.collect();
+        let render_row = cx.processor(move |this, at: usize, window, cx| {
+            this.list_row(store, &drawn[at], window, cx)
+        });
+        let list = self.ui.style_rows[usize::from(store)].draw(names, window, render_row);
+        Some(list.into_any_element())
+    }
+
+    fn list_row(
+        &self,
+        store: bool,
+        drawn: &DrawnRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let prefix = if store { "storeRow" } else { "assRow" };
+        let row = drawn.listed_at;
+        let id = row.map_or_else(
+            || format!("{prefix}Pending"),
+            |row| format!("{prefix}{row}"),
+        );
+        let on_click = cx.listener(move |this, event: &ClickEvent, window, cx| {
+            if let Some(row) = row {
+                this.click_row(store, row, event, window, cx);
+            }
+        });
+        style_row(
+            StyleRowOptions {
+                id: SharedString::from(id),
+                row: &drawn.data,
+                marks: drawn.marks,
+                sample: &self.preview_text,
+                trailing_count: true,
+                i18n: &self.i18n,
+            },
+            on_click,
+            window,
+            cx,
+        )
     }
 
     /// Makes room for the catalogue row beside its tier chip, and the window wider by as much.
@@ -1538,8 +1558,6 @@ impl StyleManagerView {
         let store_rows = self.store_rows(cx);
         let doc_focus = self.list_focus(false, cx);
         let store_focus = self.list_focus(true, cx);
-        let doc_elements = self.list_rows(false, &doc_rows, window, cx);
-        let store_elements = self.list_rows(true, &store_rows, window, cx);
         let doc_empty = if !available {
             Some(self.t("styles-this-document-has-no-ass", cx))
         } else if doc_rows.is_empty() {
@@ -1547,6 +1565,8 @@ impl StyleManagerView {
         } else {
             None
         };
+        let doc_list = self.list_rows(false, doc_rows, window, cx);
+        let store_list = self.list_rows(true, store_rows, window, cx);
         let heading = |label: SharedString| {
             div()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -1602,7 +1622,7 @@ impl StyleManagerView {
                     .child(heading(self.t("styles-this-file-9b623a01", cx)))
                     .child(self.list_tools(false, available, cx)),
             )
-            .child(self.list_frame(false, doc_focus, doc_elements, doc_empty, cx))
+            .child(self.list_frame(false, doc_focus, doc_list, doc_empty, cx))
             .child(
                 div()
                     .flex()
@@ -1656,7 +1676,7 @@ impl StyleManagerView {
                     .flex_row_for(dir)
                     .child(self.list_tools(true, !read_only, cx)),
             )
-            .child(self.list_frame(true, store_focus, store_elements, None, cx))
+            .child(self.list_frame(true, store_focus, store_list, None, cx))
             .into_any_element()
     }
 
@@ -2090,11 +2110,7 @@ impl StyleManagerView {
         let roles = active_theme(cx).roles;
         let w = self.window_widgets(window, cx);
         let (name, sample, font) = (w.name.clone(), w.sample.clone(), w.font.clone());
-        let (border, encoding, font_catalog) = (
-            self.border_box(cx),
-            self.encoding_box(cx),
-            self.font_catalog_box(cx),
-        );
+        let (border, encoding) = (self.border_box(cx), self.encoding_box(cx));
         let grid_total = f32::from(self.ui.editor_scroll.bounds().size.width) - 48.0;
         let grid = GridCells::new(grid_total, dir);
         let row4 = |cells: Vec<AnyElement>| grid.row(cells.into_iter().map(|c| (1, c)).collect());
@@ -2292,7 +2308,7 @@ impl StyleManagerView {
                     3,
                     match self.ui.font_catalog_bar.as_ref() {
                         Some(bar) => bar.view.clone().into_any_element(),
-                        None => font_catalog.into_any_element(),
+                        None => div().into_any_element(),
                     },
                 ),
             ]));

@@ -141,9 +141,22 @@ impl WholeFile {
     }
 }
 
-/// A Line a tool made, as compile takes it.
+/// `text` with `instead` for each line break, which would end the Line in an ASS.
+pub(crate) fn on_one_line(text: &str, instead: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    text.replace(['\r', '\n'], instead)
+}
+
+/// A Line a tool made, as compile takes it. Scripts can put line breaks anywhere.
 pub fn generated_line(line: &Line) -> GeneratedAssLine {
-    GeneratedAssLine::from(line)
+    let line = GeneratedAssLine::from(line);
+    GeneratedAssLine {
+        style: on_one_line(&line.style, " "),
+        actor: on_one_line(&line.actor, " "),
+        effect: on_one_line(&line.effect, " "),
+        text: on_one_line(&line.text, "\\N"),
+        ..line
+    }
 }
 
 #[cfg(test)]
@@ -171,6 +184,8 @@ mod tests {
             derived_seed: 0,
             lua_seed_53: 0,
             include_sources_for_aegisub: false,
+            forced_only: false,
+            no_sdh: false,
         };
         let last = doc.blocks.last().cloned();
         let scratch = source_document(last, &ctx).expect("it compiles");
@@ -181,5 +196,11 @@ mod tests {
             ("two", "Romaji"),
             "no direction mark"
         );
+        let broken = generated_line(&Line {
+            text: b"a\r\nb\nc".to_vec(),
+            actor: b"d\re".to_vec(),
+            ..Line::default()
+        });
+        assert_eq!((&*broken.text, &*broken.actor), ("a\\Nb\\Nc", "d e"));
     }
 }

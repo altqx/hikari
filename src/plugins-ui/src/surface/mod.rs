@@ -854,6 +854,7 @@ impl PluginSurface {
                 let combo = ComboBox::new(id, texts.collect(), current)
                     .aria_label(accessible_name(node))
                     .disabled(!enabled)
+                    .in_own_window()
                     .on_select(move |index, _, cx| change(json!(options[index].0), cx));
                 Self::labelled(node, combo, true, cx).into_any_element()
             }
@@ -1183,5 +1184,50 @@ impl Render for PluginSurface {
             })
             .children(body)
             .children(picker)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::{TestAppContext, VisualTestContext, point};
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_long_list_in_a_small_plugin_window_opens_beside_it(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            hikari_shell::install_shell_globals(cx);
+        });
+        let options: Vec<Value> = (1..=60)
+            .map(|n| json!({"value": n.to_string(), "text": format!("Option {n}")}))
+            .collect();
+        let tree = json!({"kind": "dropdown", "id": "pick", "options": options, "value": "1"});
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let events = sent.clone();
+        let (_, small) = cx.add_window_view(|_, cx| {
+            let send = Rc::new(move |event, _: &mut App| events.borrow_mut().push(event));
+            let mut surface = PluginSurface::new(PathBuf::new(), send);
+            surface.set_tree(Some(Arc::new(tree)), cx);
+            surface
+        });
+        small.simulate_resize(gpui::size(px(200.0), px(60.0)));
+        small.run_until_parked();
+        let before = small.windows();
+        small.simulate_click(point(px(20.0), px(12.0)), gpui::Modifiers::default());
+        small.run_until_parked();
+        let list = small.windows().into_iter().find(|w| !before.contains(w));
+        let list = list.expect("the list has its own window");
+        let mut list = VisualTestContext::from_window(list, small);
+        assert!(list.update(|window, _| window.viewport_size().height) > px(400.0));
+        list.simulate_keystrokes("end enter");
+        small.run_until_parked();
+        assert_eq!(small.windows().len(), before.len(), "the list closed");
+        assert_eq!(
+            Value::from(sent.borrow().clone()),
+            json!([{"kind": "change", "widget": "pick", "value": "60"}])
+        );
     }
 }

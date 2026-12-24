@@ -45,6 +45,7 @@ mod layout_modes;
 mod library_check;
 mod lifecycle;
 mod line_generators;
+mod line_pictures;
 mod mcp_switch;
 mod media_association;
 mod media_commands;

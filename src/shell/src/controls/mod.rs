@@ -50,8 +50,8 @@ pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
 pub use lazy_rows::{
     LazyRows, draw_while_focused, expect_row_height, follow_rows, reveal_row, when_in_view,
 };
-pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
+pub(crate) use popover::{popover_backdrop, popover_is_open, popover_panel};
 pub use quick_frame::QuickPlace;
 pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 pub(crate) use range::window_drag_listeners;
@@ -64,7 +64,7 @@ pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
     RADIUS, body_text, button_height, darker, focus_outline, label_height, over, paint_check_mark,
     paint_chevron, paint_fold_arrow, popover_shadow, pressed_button_colour, qt_uniform_cells, rgba,
-    with_opacity,
+    text_width, with_opacity,
 };
 pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,

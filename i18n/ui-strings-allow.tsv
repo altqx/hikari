@@ -15,7 +15,6 @@ src/settings-ui/src/qt_page.rs	HikariSub	application brand name of the built-in 
 src/tools-ui/src/export_dialog/srv3_table.rs	YTSubConverter	product name on a style's tag, untranslated as in qt-final ExportDialog.qml
 src/tools-ui/src/export_dialog.rs	en	example language code in the empty Language field, untranslated as in qt-final ExportDialog.qml
 src/tools-ui/src/find_replace_panel/view.rs	Aa	Match case button face, untranslated as in qt-final SearchTool.qml
-src/tools-ui/src/style_manager_window.rs	{prefix}Pending	element id of a style row, never shown
 src/tools-ui/src/style_manager_window.rs	styleAlpha{}	element id of a transparency field, never shown
 src/tools-ui/src/style_manager_window.rs	styleColour{}	element id of a colour swatch, never shown
 src/tools-ui/src/styles_panel.rs	stylesRow{vis_index}	element id of a style row, never shown

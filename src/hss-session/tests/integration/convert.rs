@@ -1,15 +1,15 @@
 use crate::fixtures;
 use hikari_ass::load_ass;
-use hikari_document::SubtitleDocument;
+use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{
     BlockMeta, CompileOptions, HssBlock, HssId, ImportOptions, NoopGeneratorProvider,
     TemplateBlock, TemplaterKind, compile_to_ass, import_ass, parse_hss,
 };
 use hikari_hss_session::{
-    Conversion, HssBinding, HssSaveRefusal, NameOnDisk, NotCarried, UnsupportedEdit,
+    BeforeBlocks, Conversion, HssBinding, HssSaveRefusal, NameOnDisk, NotCarried, UnsupportedEdit,
     convert_to_hss, karaoke_to_blocks, open_hss, templates_to_blocks,
 };
-use hikari_subtitle::{Line, LineFields, Record, SavePlace, SectionKind};
+use hikari_subtitle::{Line, LineFields, Record, SavePlace, SectionKind, SharedLine};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -249,6 +249,8 @@ Comment: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,karaoke,{\\kf40}ka{\\kf60}ze
 Comment: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,karaoke,{\\k100}no template
 Dialogue: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,fx,{\\k40}ka
 Dialogue: 1,0:00:03.00,0:00:04.00,Sign,,0,0,0,,{\\k30}hi {\\k50}ka
+Dialogue: 1,0:00:03.00,0:00:04.00,Sign,,0,0,0,,{\\k30}hi {\\kf70}ka
+Dialogue: 1,0:00:03.00,0:00:04.00,Song,,0,0,0,,{\\k30}hi {\\kf70}ka
 ";
     let without_made: String = ass
         .split_inclusive('\n')
@@ -265,8 +267,10 @@ Dialogue: 1,0:00:03.00,0:00:04.00,Sign,,0,0,0,,{\\k30}hi {\\k50}ka
     };
     for (ass, stays_a_comment) in [(ass, true), (&without_made, false)] {
         let (mut document, _) = converted(ass.as_bytes(), Path::new("song.ass"));
-        assert_eq!(karaoke_to_blocks(&mut document), 2);
-        let converted = karaoke(parse_hss(&saved(&document)).document.blocks);
+        assert_eq!(karaoke_to_blocks(&mut document), 3);
+        let file = String::from_utf8(saved(&document)).unwrap();
+        assert!(file.contains("style: Sign\nlayer: 1\n> {\\k30}hi {\\kf70}ka\n"));
+        let converted = karaoke(parse_hss(file.as_bytes()).document.blocks);
         let imported = import_ass(ass.as_bytes(), &ImportOptions::default()).unwrap();
         assert_eq!(converted, karaoke(imported.document.blocks));
         let block = |style: &str, comment, text: &str| (style.to_owned(), comment, text.to_owned());
@@ -275,8 +279,75 @@ Dialogue: 1,0:00:03.00,0:00:04.00,Sign,,0,0,0,,{\\k30}hi {\\k50}ka
             [
                 block("Song", stays_a_comment, "{\\kf40}ka{\\kf60}ze"),
                 block("Sign", false, "{\\k30}hi {\\k50}ka{\\k20}"),
+                block("Song", false, "{\\k30}hi {\\k70}ka"),
             ]
         );
+    }
+}
+
+#[test]
+fn a_conversion_taken_back_leaves_every_undo_step_the_lines_its_blocks_took() {
+    let ass = "[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:00.00,Song,,0,0,0,template syl,{\\an5}
+Comment: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,karaoke,{\\kf40}ka
+Comment: 0,0:00:00.00,0:00:00.00,Song,,0,0,0,code once,x = 1
+Dialogue: 0,0:00:03.00,0:00:04.00,Song,,0,0,0,,One
+Dialogue: 0,0:00:05.00,0:00:06.00,Song,,0,0,0,karaoke,{\\k30}hi
+";
+    let lines = |session: &DocumentSession| -> Vec<String> {
+        let shown = session.document().lines().map(|line| {
+            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            let (effect, words) = (text(&line.effect), text(&line.text));
+            format!("{} {effect}: {words}", line.comment)
+        });
+        shown.collect()
+    };
+    let run = |session: &mut DocumentSession, edit: &dyn Fn(&mut SubtitleDocument) -> bool| {
+        let revision = session.revision();
+        let command = Command::new("Edit", revision, BTreeSet::new(), false, edit);
+        session.run(command).unwrap();
+    };
+    let retype = |doc: &mut SubtitleDocument, at: usize, text: &str| {
+        let mut line = Line::clone(doc.lines().nth(at).unwrap());
+        line.text = text.as_bytes().to_vec();
+        doc.replace_line(SharedLine::new(line))
+    };
+
+    let document = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+    let mut session = DocumentSession::new(document, false);
+    let first = lines(&session);
+    run(&mut session, &|doc| retype(doc, 3, "Two"));
+    let second = lines(&session);
+    let conversion = convert_to_hss(session.document(), Path::new("song.ass")).unwrap();
+    session.set_native(Some(&conversion.native));
+    let before = session.document().clone();
+    run(&mut session, &|doc| {
+        karaoke_to_blocks(doc) == 2 && templates_to_blocks(doc, TemplaterKind::Karaok) == 2
+    });
+    assert_eq!(session.document().lines().count(), 3);
+    let blocks = BeforeBlocks::new(before, session.document().clone());
+    run(&mut session, &|doc| {
+        retype(doc, 0, "{\\kf40}ze") && retype(doc, 1, "Three")
+    });
+    let edited = ["{\\kf40}ka", "Two"].map(|was| second.iter().position(|l| l.ends_with(was)));
+    let mut third = second.clone();
+    third[edited[0].unwrap()] = "true karaoke: {\\kf40}ze{\\kf60}".to_owned();
+    third[edited[1].unwrap()] = "false : Three".to_owned();
+
+    blocks.take_back(&mut session);
+    assert!(session.document().parts().native.is_none());
+    assert_eq!(lines(&session), third);
+    for step in [&second, &second, &first] {
+        assert!(session.undo());
+        assert_eq!(&lines(&session), step);
+    }
+    for step in [&second, &second, &third] {
+        assert!(session.redo());
+        assert_eq!(&lines(&session), step);
     }
 }
 

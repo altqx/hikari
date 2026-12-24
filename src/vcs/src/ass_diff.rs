@@ -139,6 +139,8 @@ pub enum ChangeKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PropertyDiff {
     pub section: String,
+    /// The Line that the section changes a generated Line of, counted from 0 among Lines.
+    pub source_line: Option<usize>,
     pub key: String,
     pub kind: ChangeKind,
     pub old_value: Option<String>,
@@ -427,6 +429,7 @@ fn diff_property_sections(
             match new_map.get(k) {
                 None => diffs.push(PropertyDiff {
                     section: sec.clone(),
+                    source_line: None,
                     key: (*k).to_owned(),
                     kind: ChangeKind::Removed,
                     old_value: Some((*old_v).to_owned()),
@@ -434,6 +437,7 @@ fn diff_property_sections(
                 }),
                 Some(new_v) if new_v != old_v => diffs.push(PropertyDiff {
                     section: sec.clone(),
+                    source_line: None,
                     key: (*k).to_owned(),
                     kind: ChangeKind::Changed,
                     old_value: Some((*old_v).to_owned()),
@@ -446,6 +450,7 @@ fn diff_property_sections(
             if !old_map.contains_key(k) {
                 diffs.push(PropertyDiff {
                     section: sec.clone(),
+                    source_line: None,
                     key: (*k).to_owned(),
                     kind: ChangeKind::Added,
                     old_value: None,

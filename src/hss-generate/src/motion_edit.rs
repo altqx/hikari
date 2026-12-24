@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MotionRefusal {
-    /// A selected Line already is the source of an effect, and a Line has one generator.
-    HasEffect,
+    /// An effect or a graph already makes Lines from a selected Line, and a Line has one generator.
+    OtherGenerator,
     Command(CommandRefusal),
 }
 
@@ -68,12 +68,10 @@ pub fn set_motion(
     let ids = target.lines.iter().map(|&line| binding.id_for(line));
     let ids: Vec<HssId> = ids.collect::<Result<_, _>>().map_err(|_| refused)?;
     let made_by = |id: &HssId| generator_of(binding.hss(), id);
-    if ids
-        .iter()
-        .filter_map(made_by)
-        .any(|block| !is_motion(block))
-    {
-        return Err(MotionRefusal::HasEffect);
+    let chosen = binding.hss().lines_chosen_by_graphs();
+    let is_others = |id: &HssId| made_by(id).map_or(chosen.contains(id), |by| !is_motion(by));
+    if ids.iter().any(is_others) {
+        return Err(MotionRefusal::OtherGenerator);
     }
     let (width, height) = target.play_res;
     let play_res = u32::try_from(width).ok().zip(u32::try_from(height).ok());
@@ -306,7 +304,10 @@ mod tests {
     use crate::{Generators, Inputs};
     use hikari_ass::load_ass;
     use hikari_document::{Selection, SubtitleDocument};
-    use hikari_hss::{CompileError, CompileOptions, GeneratorFailure, compile_to_ass, parse_hss};
+    use hikari_hss::{
+        CompileError, CompileOptions, GeneratorFailure, IncludeError, IncludeResolver,
+        compile_to_ass, parse_hss,
+    };
     use hikari_hss_session::open_hss;
     use hikari_motion_data::{MotionFollow, check_motion};
     use hikari_subtitle::{Line, SharedLine};
@@ -495,6 +496,80 @@ style: Sign
         }
     }
 
+    struct Files<'a>(&'a [(&'a str, &'a str)]);
+
+    impl IncludeResolver for Files<'_> {
+        fn load(&self, path: &str) -> Result<Vec<u8>, IncludeError> {
+            let mut files = self.0.iter();
+            let found = files.find(|(name, _)| *name == path);
+            let (_, text) = found.ok_or_else(|| IncludeError::NotFound(path.to_owned()))?;
+            Ok(text.as_bytes().to_vec())
+        }
+    }
+
+    #[test]
+    fn an_include_with_an_offset_moves_the_lines_its_motion_makes() {
+        let still = SOURCE
+            .replace("\\t(\\fscx150)", "")
+            .replace("\\move(10,20,500,400)", "\\pos(10,20)");
+        let document = SubtitleDocument::new(open_hss(still.as_bytes(), None).document);
+        let mut session = DocumentSession::new(document, false);
+        select(&mut session, &[b"one", b"three"]);
+        let frames = check_motion(&session, &times(), 0, None).frames;
+        let track = track(frames, 1.25);
+        let options = MotionOptions::default();
+        set_motion(&mut session, &times(), &track, &options, None).expect("the .hss takes it");
+        let opening = saved(&session);
+
+        let generators = Generators {
+            inputs: Inputs {
+                frame_times: Some(times()),
+                ..Inputs::default()
+            },
+        };
+        let compile = |source: &str, files: &[(&str, &str)]| {
+            let parsed = parse_hss(source.as_bytes()).document;
+            let options = CompileOptions::default();
+            compile_to_ass(&parsed, Some(&Files(files)), &generators, &options)
+                .expect("the track covers its Lines")
+        };
+        let lines = |ass: &[u8], moved_ms: i64| {
+            let document = SubtitleDocument::new(load_ass(ass).document);
+            let line = |line: &SharedLine| {
+                let moved = |time: DocumentTime| (time.microseconds() / 1000 + moved_ms).max(0);
+                let text = String::from_utf8_lossy(&line.text).into_owned();
+                (moved(line.start.value), moved(line.end.value), text)
+            };
+            let lines: Vec<_> = document.lines().map(line).collect();
+            lines
+                .into_iter()
+                .filter(|(start, end, _)| start < end)
+                .collect::<Vec<_>>()
+        };
+        let own = compile(&opening, &[]).ass_bytes;
+        for (offset, moved_ms) in [
+            ("1:30.2", 90_200),
+            ("-1:00.2", -60_200),
+            ("-1:00.6", -60_600),
+        ] {
+            let episode =
+                format!("HikariSub Source 1\nplayres: 1280 720\ninclude: op.hss {offset}\n");
+            let made = compile(&episode, &[("op.hss", &opening)]).ass_bytes;
+            assert_eq!(lines(&made, 0), lines(&own, moved_ms), "{offset}");
+        }
+
+        let nested = |offset: &str, opening: &str| {
+            let songs = format!("HikariSub Source 1\ninclude: op.hss {offset}\n");
+            let episode = "HikariSub Source 1\ninclude: songs.hss\n";
+            compile(episode, &[("songs.hss", &songs), ("op.hss", opening)]).input_hash
+        };
+        let earlier = opening.replace("1:00 1:00.5", "0:59.99 1:00.49");
+        let earlier = earlier.replace("1:00.2 1:00.8", "1:00.19 1:00.79");
+        let earlier = earlier.replace("1:05 1:06", "1:04.99 1:05.99");
+        assert_ne!(earlier, opening);
+        assert_ne!(nested("1", &opening), nested("1.01", &earlier));
+    }
+
     #[test]
     fn a_line_the_data_does_not_cover_and_a_second_generator_are_refused() {
         let session = |source: &str| {
@@ -513,7 +588,16 @@ style: Sign
             (session, set)
         };
         let effect = format!("{SOURCE}\n[effect p7d4n2ch] frames\nsource: p7d4n2ce\n");
-        assert_eq!(session(&effect).1, Err(MotionRefusal::HasEffect));
+        assert_eq!(session(&effect).1, Err(MotionRefusal::OtherGenerator));
+        let graph = |line: &str| {
+            let body = format!(r#"{{"target":"lines","sources":[{{"id":"{line}"}}]}}"#);
+            format!("{SOURCE}\n[graph g2b3c4d5] Sparkles\nbody:\n  {body}\n")
+        };
+        assert_eq!(
+            session(&graph("p7d4n2ce")).1,
+            Err(MotionRefusal::OtherGenerator)
+        );
+        assert_eq!(session(&graph("p7d4n2cg")).1, Ok(()));
 
         let (session, set) = session(SOURCE);
         assert_eq!(set, Ok(()));

@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
@@ -31,7 +32,7 @@ use crate::graph::{
     generated_effect, graph_name_of, is_generated_by, is_graph_name, node_field, node_ports,
     resolve_line_refs_with,
 };
-use crate::graph_blocks::{block_id, runs_its_own_graphs};
+use crate::graph_blocks::{block_id, lines_with_a_maker, runs_its_own_graphs};
 use crate::karaoke_layout::{
     ExtentsCache, LaidLine, Layout, LineOptions, MacroDialogueLine, Resolution, StyleColour,
     StyleInfo, Unit, lacks_script_resolution, layout_resolution_doc, stamp_script_resolution,
@@ -1337,7 +1338,7 @@ fn path_stops(drawing: &NodeDrawing, count: usize) -> Result<Vec<PathStop>, Stri
 
     let total: f64 = segments
         .iter()
-        .map(|(a, b)| (b.x - a.x).hypot(b.y - a.y))
+        .map(|(a, b)| (b.x - a.x).exact_hypot(b.y - a.y))
         .sum();
     if !total.is_finite() || total <= 0.0 {
         return Err("has a path with no length".to_owned());
@@ -1352,8 +1353,8 @@ fn path_stops(drawing: &NodeDrawing, count: usize) -> Result<Vec<PathStop>, Stri
             0.0
         };
         while at + 1 < segments.len() {
-            let seg_len =
-                (segments[at].1.x - segments[at].0.x).hypot(segments[at].1.y - segments[at].0.y);
+            let seg_len = (segments[at].1.x - segments[at].0.x)
+                .exact_hypot(segments[at].1.y - segments[at].0.y);
             if walked + seg_len < target {
                 walked += seg_len;
                 at += 1;
@@ -1362,13 +1363,13 @@ fn path_stops(drawing: &NodeDrawing, count: usize) -> Result<Vec<PathStop>, Stri
             }
         }
         let (a, b) = segments[at];
-        let len = (b.x - a.x).hypot(b.y - a.y);
+        let len = (b.x - a.x).exact_hypot(b.y - a.y);
         let f = if len > 0.0 {
             ((target - walked) / len).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let angle = (-(b.y - a.y)).atan2(b.x - a.x) * 180.0 / PI;
+        let angle = (-(b.y - a.y)).exact_atan2(b.x - a.x) * 180.0 / PI;
         stops.push(PathStop {
             at: NodePoint {
                 x: to_thousandths(a.x + (b.x - a.x) * f),
@@ -2116,7 +2117,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 return true;
             }
             let rad = rot * PI / 180.0;
-            (rot, rad.cos(), rad.sin(), sc / 100.0)
+            (rot, rad.exact_cos(), rad.exact_sin(), sc / 100.0)
         } else {
             (0.0, 1.0, 0.0, 1.0)
         };
@@ -2225,8 +2226,8 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     k + 1,
                     count,
                     NodePoint {
-                        x: to_thousandths(radius * rad.cos()),
-                        y: to_thousandths(-radius * rad.sin()),
+                        x: to_thousandths(radius * rad.exact_cos()),
+                        y: to_thousandths(-radius * rad.exact_sin()),
                     },
                     to_thousandths(degrees),
                 );
@@ -2286,8 +2287,8 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 let r = a.sqrt();
                 let turn = 2.0 * PI * b;
                 NodePoint {
-                    x: width / 2.0 * r * turn.cos(),
-                    y: height / 2.0 * r * turn.sin(),
+                    x: width / 2.0 * r * turn.exact_cos(),
+                    y: height / 2.0 * r * turn.exact_sin(),
                 }
             } else {
                 NodePoint {
@@ -3395,7 +3396,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                     let rot = this.number(node, "rotation", e, memo);
                     let sc = this.number(node, "scale", e, memo);
                     let rad = rot * PI / 180.0;
-                    let (c, s, k) = (rad.cos(), rad.sin(), sc / 100.0);
+                    let (c, s, k) = (rad.exact_cos(), rad.exact_sin(), sc / 100.0);
                     move |o: NodePoint| NodePoint {
                         x: ux + to_thousandths((o.x * c + o.y * s) * k),
                         y: uy + to_thousandths((-o.x * s + o.y * c) * k),
@@ -4056,6 +4057,11 @@ pub fn graph_candidates<'a>(
     graph: &NodeGraph,
 ) -> Vec<&'a Line> {
     let comments_make_nothing = runs_its_own_graphs(document);
+    let taken = if graph.target == GraphTarget::Lines {
+        lines_with_a_maker(document)
+    } else {
+        BTreeSet::new()
+    };
     document
         .lines()
         .filter(|l| {
@@ -4063,7 +4069,7 @@ pub fn graph_candidates<'a>(
                 return false;
             }
             if graph.target == GraphTarget::Lines {
-                is_typesetting_source(l)
+                is_typesetting_source(l) && !taken.contains(&l.id)
             } else {
                 is_karaoke_line(l) && (graph.all_styles || l.style == style.as_bytes())
             }

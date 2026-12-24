@@ -47,8 +47,8 @@ use hikari_shell::{
     active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
     generated_lines, note_command_use, shell_window_of, show_context_menu, shown_lines_changed,
-    shows_generated_lines, slow_line_menu, slow_sources, status_bar_in, unseen_generated_sources,
-    window_spell_checker,
+    shows_generated_lines, slow_line_choices, slow_line_menu, slow_sources, status_bar_in,
+    unseen_generated_sources, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
@@ -71,7 +71,7 @@ use crate::commands::{RowNotes, active_grid, active_window};
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{
     self, GeneratedMenu, GeneratorKind, GridMenuToggles, KEEP_AI_CHANGE, LINE_HISTORY,
-    OPEN_REVIEW_THREAD, grid_group_menu, grid_row_menu,
+    OPEN_REVIEW_THREAD, PASTE_EFFECT, grid_group_menu, grid_row_menu,
 };
 use crate::folds::{
     GridToggleRequested, RowLabels, paint_block_mark, paint_fold_arrow, paint_folded_edges,
@@ -85,7 +85,8 @@ use crate::group_description::GroupDescriptionEdit;
 use crate::hss_rows::{same_source_rows, source_rows};
 use crate::karaoke_strip::{KARAOKE_ICON, KaraokeStrip, StripCache, paint_source_glyph};
 use crate::made_rows::{
-    BakeFor, MadeLabel, MadeRuns, RowLook, ask_to_bake, asks_to_bake, tool_icon,
+    BakeFor, MadeLabel, MadeRuns, RowLook, ask_to_bake, asks_to_bake, run_after_press,
+    tool_command, tool_icon,
 };
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::run_marks::unplaced_runs_rule;
@@ -1598,6 +1599,7 @@ impl GridView {
         local_y: f32,
         modifiers: Modifiers,
         double_click: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<GridClickEvent> {
         if self.layout.on_horizontal_bar(local_y) {
@@ -1652,7 +1654,7 @@ impl GridView {
         let line_id = self.line_at_row(proxy_row)?;
         if self.made_label_at(local_x, proxy_row).is_some() {
             if !double_click {
-                self.press_made_label(proxy_row, line_id, local_x, modifiers.alt, cx);
+                self.press_made_label(proxy_row, line_id, local_x, modifiers.alt, window, cx);
             }
             return None;
         }
@@ -1669,9 +1671,10 @@ impl GridView {
                 self.toggle_fold(first, cx);
                 return None;
             }
-            if let Some(tool) = self.source_tool_at(local_x, proxy_row) {
+            let tool = self.source_tool_at(local_x, proxy_row);
+            if let Some(command) = tool.and_then(tool_command) {
                 self.apply_row_click(proxy_row, modifiers, cx);
-                self.open_source_tool(tool, cx);
+                run_after_press(command, json!({ "edit": true }), window, cx);
                 return None;
             }
         }
@@ -1995,9 +1998,12 @@ impl GridView {
                 commands.availability(KEEP_AI_CHANGE, cx) == CommandAvailability::Enabled
             }),
             generated: self.generated_menu(cx),
+            can_paste_effect: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
+                commands.availability(PASTE_EFFECT, cx) == CommandAvailability::Enabled
+            }),
         };
         let selected = self.selected_count();
-        let mut items = self.slow_line_rows(self.model.selection().active, cx);
+        let mut items = self.slow_line_rows(self.model.selection().active, slow_line_menu, cx);
         items.extend(self.undo_change_row(cx));
         items.extend(self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles)));
         items.extend(MenuContributions::rows("grid.context", cx));
@@ -2022,12 +2028,17 @@ impl GridView {
         })
     }
 
-    fn slow_line_rows(&self, line: Option<LineId>, cx: &App) -> Vec<hikari_shell::MenuItem> {
+    fn slow_line_rows(
+        &self,
+        line: Option<LineId>,
+        rows: fn(DocumentId, LineId, &App) -> Vec<hikari_shell::MenuItem>,
+        cx: &App,
+    ) -> Vec<hikari_shell::MenuItem> {
         let workspace = cx.try_global::<WorkspaceHandle>();
         let document = workspace.and_then(|ws| ws.0.read(cx).active_in(self.window));
         let rows = document
             .zip(line)
-            .map(|(document, line)| slow_line_menu(document, line, cx));
+            .map(|(document, line)| rows(document, line, cx));
         rows.unwrap_or_default()
     }
 
@@ -2039,7 +2050,7 @@ impl GridView {
         cx: &mut Context<Self>,
     ) {
         cx.defer_in(window, move |grid, window, cx| {
-            let items = grid.slow_line_rows(Some(source), cx);
+            let items = grid.slow_line_rows(Some(source), slow_line_choices, cx);
             let spec = grid.menu_spec(anchor, items, cx);
             show_context_menu(window, cx, spec);
         });
@@ -2207,7 +2218,7 @@ impl GridView {
         let double_click = event.click_count >= 2;
         if self.layout.on_horizontal_bar(y) {
             window.prevent_default();
-            self.handle_press_at(x, y, event.modifiers, double_click, cx);
+            self.handle_press_at(x, y, event.modifiers, double_click, window, cx);
             return;
         }
         window.focus(&self.focus_handle, cx);
@@ -2230,7 +2241,7 @@ impl GridView {
             });
         }
         if self
-            .handle_press_at(x, y, event.modifiers, double_click, cx)
+            .handle_press_at(x, y, event.modifiers, double_click, window, cx)
             .is_some()
             && !event.modifiers.shift
             && !event.modifiers.control
@@ -2310,6 +2321,25 @@ impl GridView {
         }
     }
 
+    /// Folds or unfolds with Left and Right. True when the key did something.
+    fn fold_with_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let foldable = match ks.key.as_str() {
+            "left" => GridFoldState::Unfolded,
+            "right" => GridFoldState::Folded,
+            _ => return false,
+        };
+        if ks.modifiers.modified() {
+            return false;
+        }
+        match self.fold_at_active_row(foldable) {
+            Some(first) => {
+                self.toggle_fold(first, cx);
+                true
+            }
+            None => self.made_row_key(&ks.key, cx),
+        }
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         if (ks.modifiers.control || ks.modifiers.platform)
@@ -2332,15 +2362,8 @@ impl GridView {
         }
         match ks.key.as_str() {
             "left" | "right" => {
-                let (foldable, delta) = if ks.key == "left" {
-                    (GridFoldState::Unfolded, -1)
-                } else {
-                    (GridFoldState::Folded, 1)
-                };
-                match self.fold_at_active_row(foldable) {
-                    Some(first) if !ks.modifiers.modified() => self.toggle_fold(first, cx),
-                    _ if !ks.modifiers.modified() && self.made_row_key(&ks.key, cx) => {}
-                    _ => self.move_column(delta, cx),
+                if !self.fold_with_key(ks, cx) {
+                    self.move_column(if ks.key == "left" { -1 } else { 1 }, cx);
                 }
             }
             "up" | "down" | "pageup" | "pagedown" | "home" | "end" => {
@@ -4973,6 +4996,15 @@ impl GridPanelView {
         let allow_numpad = cx
             .try_global::<ShellPreferences>()
             .is_some_and(|p| p.allow_numpad_hotkeys);
+        let own = cx.try_global::<KeymapHandle>().is_some_and(|h| {
+            let keymap = h.0.read(cx).keymap();
+            keymap.own_shortcut(HotkeyWindow::Grid, ks).is_some()
+        });
+        if !own && grid.is_focused(window) && self.grid.update(cx, |g, cx| g.fold_with_key(ks, cx))
+        {
+            cx.stop_propagation();
+            return;
+        }
         let action_id = cx.try_global::<KeymapHandle>().and_then(|h| {
             h.0.read(cx)
                 .keymap()

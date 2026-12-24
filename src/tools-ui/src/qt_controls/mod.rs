@@ -1,59 +1,18 @@
-use std::collections::HashMap;
-
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement as _,
     PathBuilder, Pixels, SharedString, Stateful, Styled as _, Window, canvas, div, point,
     prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt as _;
-use hikari_seams::FontQuery;
 use hikari_shell::controls::icon_element;
 use hikari_shell::{
-    LocaleDirectionExt as _, ServiceRegistryGlobal, TypeRole, UiFont, active_theme, colour_to_rgba,
-    program_direction,
+    LocaleDirectionExt as _, TypeRole, UiFont, active_theme, colour_to_rgba, program_direction,
 };
 use hikari_theme::Colour;
 
 pub const CONTROL_HEIGHT: f32 = 24.0;
 pub const RADIUS: f32 = 4.0;
 pub const POPUP_RADIUS: f32 = 6.0;
-
-#[derive(Default)]
-struct ResolvedFamilies(HashMap<String, SharedString>);
-
-impl gpui::Global for ResolvedFamilies {}
-
-const SANS_SUBSTITUTES: [&str; 4] = ["Liberation Sans", "Arial", "DejaVu Sans", "Noto Sans"];
-
-fn installed_family(family: &str, cx: &App) -> Option<String> {
-    cx.try_global::<ServiceRegistryGlobal>()?
-        .font_resolver()
-        .resolve(&FontQuery {
-            family: family.to_owned(),
-            weight: 400,
-            italic: false,
-        })
-        .map(|face| face.family)
-}
-
-// MUST KILL: GPUI skips fontconfig aliases and the FontResolver seam exact-matches, so substitutes are guessed here
-pub fn resolve_font_family(requested: &str, cx: &mut App) -> SharedString {
-    if let Some(found) = cx
-        .try_global::<ResolvedFamilies>()
-        .and_then(|cache| cache.0.get(requested))
-    {
-        return found.clone();
-    }
-    let family: SharedString = std::iter::once(requested)
-        .chain(SANS_SUBSTITUTES)
-        .find_map(|family| installed_family(family, cx))
-        .unwrap_or_else(|| requested.to_owned())
-        .into();
-    cx.default_global::<ResolvedFamilies>()
-        .0
-        .insert(requested.to_owned(), family.clone());
-    family
-}
 
 pub fn ui_font_family(cx: &App) -> SharedString {
     UiFont::current(cx).family

@@ -3,12 +3,12 @@ use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, Selection};
 use hikari_grid_core::{FrameAnimations, LegacyTimebase, split_into_frames};
 use hikari_hss::{
-    BlockMeta, CompileOptions, CompileRun, EffectBlock, EffectKind, ExtraItem, GeneratedAssLine,
-    GeneratorContext, GeneratorProvider, HssBlock, HssId, NoopGeneratorProvider, SourceTimes,
-    change_place, compile_to_ass, encode_block, parse_hss,
+    BlockMeta, CompileError, CompileOptions, CompileRun, EffectBlock, EffectKind, ExtraItem,
+    GeneratedAssLine, GeneratorContext, GeneratorFailure, GeneratorProvider, HssBlock, HssId,
+    NoopGeneratorProvider, SourceTimes, change_place, compile_to_ass, encode_block, parse_hss,
 };
 use hikari_motion_data::FrameTimes;
-use hikari_subtitle::DocumentTime;
+use hikari_subtitle::{DocumentTime, Line};
 use hikari_visual_tools::{Colour, GlowLayer, LayerOptions, UnderBorder, build_layer_stacks};
 
 const HEAD: &str = "HikariSub Source 1\nseed: q4m7d2xa\nplayres: 1280 720\n\n\
@@ -47,6 +47,8 @@ fn made_by_block(kind: EffectKind, items: Vec<ExtraItem>, starts: &[i64]) -> Vec
         derived_seed: 0,
         lua_seed_53: 0,
         include_sources_for_aegisub: false,
+        forced_only: false,
+        no_sdh: false,
     };
     let generators = Generators {
         inputs: Inputs {
@@ -163,4 +165,57 @@ fn a_frames_block_makes_what_the_tool_makes_on_an_ass() {
         assert_eq!(places[..3], ["time 0.01", "time 0.06", "time 0.1"]);
         assert!(by_block.iter().all(|line| !line.extradata.is_empty()));
     }
+}
+
+/// What a compile shows of the sign with an `effect`, as whether each Line is a comment, and its text.
+fn compiled(
+    source: &str,
+    effect: &str,
+    starts: &[i64],
+) -> Result<Vec<(bool, String)>, GeneratorFailure> {
+    let text = format!("{source}\n[effect eeeeeeee] {effect}\nsource: aaaaaaaa\n");
+    let read = parse_hss(text.as_bytes());
+    assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+    let generators = Generators {
+        inputs: Inputs {
+            frame_times: FrameTimes::from_frame_starts(starts.to_vec()),
+            ..Inputs::default()
+        },
+    };
+    match compile_to_ass(
+        &read.document,
+        None,
+        &generators,
+        &CompileOptions::default(),
+    ) {
+        Ok(compiled) => {
+            let lines = compiled.document.lines();
+            let shown = |line: &Line| (line.comment, String::from_utf8_lossy(&line.text).into());
+            Ok(lines.map(shown).collect())
+        }
+        Err(CompileError::Generator { failure, .. }) => Err(failure),
+        Err(other) => panic!("{other}"),
+    }
+}
+
+#[test]
+fn a_source_is_written_once_and_a_commented_one_makes_nothing() {
+    const SIGN: &str = "HikariSub Source 1\n\n[style Sign]\nfont: 60 Arial\n\n\
+        @aaaaaaaa 1 2\nstyle: Sign\n> Sign\n";
+    let glow = "layers\nglow: 4 2 - &H00\ndefault-blur: 0.6";
+    let shown = compiled(SIGN, glow, &[]).unwrap();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+
+    let turned_off = SIGN.replace("style: Sign\n>", "style: Sign\ncomment\n>");
+    for effect in [glow, "frames\nanimations: keep"] {
+        let shown = compiled(&turned_off, effect, &[]).unwrap();
+        assert_eq!(shown, [(true, "Sign".to_owned())], "{effect}");
+    }
+
+    let endless = SIGN.replace("1 2", "0 9999:00:00");
+    let frames: Vec<i64> = (0..60).map(|frame| frame * 42).collect();
+    assert_eq!(
+        compiled(&endless, "frames\nanimations: keep", &frames),
+        Err(GeneratorFailure::Tool("hss-failure-too-many-frames"))
+    );
 }

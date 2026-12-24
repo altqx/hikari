@@ -2,12 +2,13 @@ use crate::bake::generators;
 use crate::binding::HssBinding;
 use crate::edit::edit_hss;
 use crate::effects::insert_block;
+use crate::project::OriginKind;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     BlockMeta, ChangeBlock, ChangePlace, HssBlock, HssDocument, HssId, KaraokeBlock, SourceTimes,
 };
 use hikari_subtitle::{Line, LineId, NativeSource};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The syllable of `karaoke` that `place` is about, counted from 0, or the one its word, reading or character starts in.
@@ -180,7 +181,7 @@ impl LeftOut {
 }
 
 /// Notes in `document` that the edit it comes from left `changes` out.
-pub(crate) fn note_left_out(document: &mut SubtitleDocument, changes: usize) {
+pub fn note_left_out(document: &mut SubtitleDocument, changes: usize) {
     if let (Some(left_out), Some(binding)) = (LeftOut::new(changes), HssBinding::of(document)) {
         let mut binding = binding.clone();
         binding.left_out = Some(left_out);
@@ -225,35 +226,61 @@ struct Follower<'a> {
     after: &'a SubtitleDocument,
     was: &'a HssBinding,
     now: &'a HssBinding,
-    makers: HashMap<HssId, HssId>,
+    makers: Makers<'a>,
+    changes: &'a HashMap<HssId, Vec<&'a ChangeBlock>>,
+    /// Where each change was before the edit.
+    places: HashMap<&'a HssId, &'a ChangePlace>,
+    joins: HashMap<LineId, LineId>,
+    /// The Lines that this edit changed and kept.
+    changed: Vec<LineId>,
     followed: Followed,
 }
 
-impl<'a> Follower<'a> {
-    /// The block that makes of `source` what `by` makes of another one, for a change that moves there.
-    fn maker(&self, by: &HssId, source: &HssId) -> Option<HssId> {
-        let is_shared = |block: &HssBlock| {
-            block.id() == Some(by) && matches!(block, HssBlock::Template(_) | HssBlock::Graph(_))
-        };
-        if self.now.hss.blocks.iter().any(is_shared) {
-            return Some(by.clone());
-        }
-        let is_of_one = |block: &HssBlock| {
-            block.id() == Some(by) && matches!(block, HssBlock::Effect(_) | HssBlock::Motion(_))
-        };
-        if self.was.hss.blocks.iter().any(is_of_one) {
-            self.makers.get(source).cloned()
-        } else {
-            Some(by.clone())
+/// The blocks that make Lines.
+struct Makers<'a> {
+    /// Templates and graphs, which any source can have.
+    shared: HashSet<&'a HssId>,
+    /// Effects and motions before the edit, which only their own sources have.
+    of_one: HashSet<&'a HssId>,
+    by_source: HashMap<HssId, HssId>,
+}
+
+impl<'a> Makers<'a> {
+    fn of(was: &'a HssBinding, now: &'a HssBinding) -> Self {
+        let shared = now.hss.blocks.iter().filter_map(|block| match block {
+            HssBlock::Template(_) | HssBlock::Graph(_) => block.id(),
+            _ => None,
+        });
+        let of_one = was.hss.blocks.iter().filter_map(|block| match block {
+            HssBlock::Effect(_) | HssBlock::Motion(_) => block.id(),
+            _ => None,
+        });
+        let by_source = generators(&now.hss).into_iter();
+        let by_source = by_source
+            .filter_map(|(source, at)| Some((source.clone(), now.hss.blocks[at].id()?.clone())));
+        Self {
+            shared: shared.collect(),
+            of_one: of_one.collect(),
+            by_source: by_source.collect(),
         }
     }
 
+    /// The block that makes of `source` what `by` makes of another one, for a change that moves there.
+    fn like(&self, by: &HssId, source: &HssId) -> Option<HssId> {
+        if self.shared.contains(by) || !self.of_one.contains(by) {
+            return Some(by.clone());
+        }
+        self.by_source.get(source).cloned()
+    }
+}
+
+impl Follower<'_> {
     fn put(&mut self, change: &ChangeBlock, source: LineId, place: ChangePlace, is_new: bool) {
         let Ok(id) = self.now.id_for(source) else {
             self.followed.has_failed = true;
             return;
         };
-        let Some(by) = self.maker(&change.by, &id) else {
+        let Some(by) = self.makers.like(&change.by, &id) else {
             self.followed.left_out += 1;
             return;
         };
@@ -286,8 +313,7 @@ impl<'a> Follower<'a> {
         let parts: Vec<Counted<'_>> = lines.iter().map(|line| counted(self.now, line)).collect();
         let times: Vec<SourceTimes> = parts.iter().map(Counted::times).collect();
         for change in changes {
-            let mut whole = self.was.changes().filter(|was| was.id == change.id);
-            let place = &whole.next().unwrap_or(change).place;
+            let place = *self.places.get(&change.id).unwrap_or(&&change.place);
             let by_unit = || {
                 let word = place.unit_word()?;
                 let ways = before.units(word).into_iter().enumerate();
@@ -311,18 +337,30 @@ impl<'a> Follower<'a> {
         }
     }
 
-    /// The Line that `line`, which is gone, was joined to: it now covers the times of both.
+    /// The Line that `line`, which is gone, was joined to. An edit that doesn't say so made it cover the times of both.
     fn joined_to(&self, line: &Line) -> Option<LineId> {
         let covers = |other: &Line| {
             other.start.value <= line.start.value && line.end.value <= other.end.value
         };
-        let mut others = self.after.touched().iter();
-        let found = others.find(|&&other| {
-            let (was, now) = (self.before.line(other), self.after.line(other));
+        let covers_it_now = |other: &LineId| {
+            let (was, now) = (self.before.line(*other), self.after.line(*other));
             was.zip(now)
                 .is_some_and(|(was, now)| !covers(was) && covers(now))
-        });
-        found.copied()
+        };
+        let told = self.joins.get(&line.id).copied();
+        let told = told.filter(|kept| self.after.line(*kept).is_some());
+        told.or_else(|| self.changed.iter().copied().find(covers_it_now))
+    }
+
+    /// Whether `source` has a change of its own at `place`, or got one from another Line that was joined to it.
+    fn is_taken(&self, source: &HssId, by: &HssId, place: &ChangePlace) -> bool {
+        let is_there = |it: &ChangeBlock| {
+            it.source == *source && it.by == *by && it.place.parts == place.parts
+        };
+        let own = self.changes.get(source).into_iter().flatten();
+        let mut unmoved = own.filter(|it| !self.followed.now.contains_key(&it.id));
+        let mut moved = self.followed.now.values().flatten();
+        unmoved.any(|it| is_there(it)) || moved.any(is_there)
     }
 
     fn join(&mut self, changes: &[&ChangeBlock], line: &Line, kept: LineId) {
@@ -340,10 +378,15 @@ impl<'a> Follower<'a> {
                     .find_map(|(units, joined)| place.unit_at_end_of(&joined, &units))
             };
             let by_time = place.moment_in(&[joined.times()]).map(|(_, place)| place);
-            let is_same_maker = source
-                .as_ref()
-                .is_some_and(|source| self.maker(&change.by, source).as_ref() == Some(&change.by));
-            match by_time.or_else(by_unit).filter(|_| is_same_maker) {
+            let is_same_maker = source.as_ref().is_some_and(|source| {
+                self.makers.like(&change.by, source).as_ref() == Some(&change.by)
+            });
+            let is_free = |place: &ChangePlace| {
+                let source = source.as_ref();
+                source.is_some_and(|source| !self.is_taken(source, &change.by, place))
+            };
+            let place = by_time.or_else(by_unit);
+            match place.filter(|_| is_same_maker).filter(is_free) {
                 Some(place) => self.put(change, kept, place, false),
                 None => {
                     self.followed.left_out += 1;
@@ -378,7 +421,8 @@ impl<'a> Follower<'a> {
             for copy in copies {
                 self.put(change, *copy, change.place.clone(), true);
             }
-            if is_edited && self.now.karaoke_block(line).is_none() {
+            let is_followed = self.was.karaoke_block(line).is_some();
+            if is_edited && !is_followed {
                 let (before, after) = (counted(self.was, was), counted(self.now, now));
                 let place = followed(&change.place, &before, &after);
                 self.put(change, line, place, false);
@@ -408,29 +452,52 @@ pub(crate) fn follow_changes(before: &SubtitleDocument, after: &mut SubtitleDocu
             copies_of.entry(*of).or_default().push(*copy);
         }
     }
-    let makers = generators(&now.hss).into_iter();
-    let makers =
-        makers.filter_map(|(source, at)| Some((source.clone(), now.hss.blocks[at].id()?.clone())));
-    let mut follower = Follower {
-        before,
-        after,
-        was,
-        now,
-        makers: makers.collect(),
-        followed: Followed::default(),
-    };
     let touched: BTreeSet<LineId> = after
         .touched()
         .iter()
         .chain(copies_of.keys())
         .copied()
         .collect();
-    for line in touched {
-        let of_line = now.hss_id(line).and_then(|id| changes.get(&id));
-        if let Some(changes) = of_line {
-            let copies = copies_of.get(&line).map_or(&[][..], Vec::as_slice);
-            follower.line(changes, line, copies);
-        }
+    let is_part = |line: LineId| {
+        let origin = was.origin(line).or_else(|| now.origin(line));
+        origin.is_some_and(|origin| matches!(origin.kind, OriginKind::KaraokePart(_)))
+    };
+    let of_line = |line: LineId| {
+        let id = was.hss_id(line).or_else(|| now.hss_id(line));
+        id.filter(|_| !is_part(line))
+            .and_then(|id| changes.get(&id))
+    };
+    let mut changed: Vec<(LineId, &Vec<&ChangeBlock>)> = touched
+        .iter()
+        .filter_map(|line| Some((*line, of_line(*line)?)))
+        .collect();
+    changed.sort_by_key(|(line, _)| after.line(*line).is_none());
+    if changed.is_empty() {
+        return true;
+    }
+    let copies = changed.iter().filter_map(|(line, _)| copies_of.get(line));
+    let copies: Vec<LineId> = copies.flatten().copied().collect();
+    if now.ids_for(&copies, 0).is_err() {
+        return false;
+    }
+    let is_kept = |line: &LineId| {
+        before.line(*line).is_some() && after.line(*line).is_some() && !is_part(*line)
+    };
+    let mut follower = Follower {
+        before,
+        after,
+        was,
+        now,
+        makers: Makers::of(was, now),
+        changes: &changes,
+        places: was.changes().map(|it| (&it.id, &it.place)).collect(),
+        joins: after.joins().iter().copied().collect(),
+        changed: touched.iter().copied().filter(is_kept).collect(),
+        followed: Followed::default(),
+    };
+    for (line, changes) in changed {
+        let copies = copies_of.get(&line).map_or(&[][..], Vec::as_slice);
+        follower.line(changes, line, copies);
     }
     let Followed {
         now: mut followed,
@@ -444,19 +511,13 @@ pub(crate) fn follow_changes(before: &SubtitleDocument, after: &mut SubtitleDocu
     if followed.is_empty() && new.is_empty() && left_out == 0 {
         return true;
     }
-    let new: Result<Vec<ChangeBlock>, _> = {
-        let mut used = BTreeSet::new();
-        let with_id = |change: ChangeBlock| loop {
-            let id = now.id_for_block()?;
-            if used.insert(id.clone()) {
-                return Ok::<_, hikari_hss::IdError>(ChangeBlock { id, ..change });
-            }
-        };
-        new.into_iter().map(with_id).collect()
-    };
-    let Ok(new) = new else {
+    let Ok((_, ids)) = now.ids_for(&[], new.len()) else {
         return false;
     };
+    let new = ids.into_iter().zip(new);
+    let new: Vec<ChangeBlock> = new
+        .map(|(id, change)| ChangeBlock { id, ..change })
+        .collect();
     let edited = edit_hss(after, |hss| {
         hss.blocks.retain_mut(|block| {
             let HssBlock::Change(change) = block else {

@@ -28,8 +28,8 @@ mod suggestions;
 
 use super::EditorPanel;
 use crate::fields::{
-    DraggedField, EditorFocusField, InspectorHeights, InspectorSlot, InspectorStep,
-    alignment_icon_role,
+    DraggedField, EditorFocusField, INSPECTOR_CHROME_X, InspectorHeights, InspectorSlot,
+    InspectorStep, alignment_icon_role,
 };
 use crate::tag_buttons::visual_button_indices;
 use crate::tag_popup::LINES_PER_NOTCH;
@@ -463,6 +463,16 @@ impl EditorPanel {
         .collect()
     }
 
+    /// Returns the body width that puts all the fields on two rows.
+    pub fn wide_width(&self) -> f32 {
+        self.inspector_layout().wide_minimum + INSPECTOR_CHROME_X
+    }
+
+    /// Returns the least body height that shows two lines of text and all the fields at `width`.
+    pub fn least_height_at(&self, width: f32, window: &Window) -> f32 {
+        self.height_with(self.inspector_layout_at(width).height, window)
+    }
+
     pub(super) fn body_minimum(&self, window: &Window, cx: &App) -> Size<Pixels> {
         let row = |slots: &[InspectorSlot]| {
             slots
@@ -493,6 +503,11 @@ impl EditorPanel {
             + TOOL
             + STRIP_GAP
             + self.counters_width(window, cx).ceil();
+        let height = self.height_with(self.inspector_layout().height, window);
+        size(px(inspector.max(strip) + 2.0 * COLUMN_MARGIN_X), px(height))
+    }
+
+    fn height_with(&self, inspector: f32, window: &Window) -> f32 {
         let shown_texts =
             usize::from(!self.original_shown()) + usize::from(self.state.translation_mode());
         let caption = if self.state.translation_mode() && !self.original_shown() {
@@ -502,11 +517,9 @@ impl EditorPanel {
         };
         let gaps = 1 + shown_texts;
         let text_minimum = 2.0 * f32::from(window.line_height()) + TEXT_CHROME_Y;
-        let height = TOOL
-            + shown_texts as f32 * (caption + text_minimum)
-            + self.inspector_layout().height
-            + gaps as f32 * COLUMN_SPACING;
-        size(px(inspector.max(strip) + 2.0 * COLUMN_MARGIN_X), px(height))
+        TOOL + shown_texts as f32 * (caption + text_minimum)
+            + inspector
+            + gaps as f32 * COLUMN_SPACING
     }
 
     fn sets_shortcut(

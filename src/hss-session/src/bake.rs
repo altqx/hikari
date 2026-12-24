@@ -10,8 +10,8 @@ use crate::rows::GeneratedLines;
 use hikari_ass::KARA_FROM_KEY;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    CURRENT_ENGINE, ChangeBlock, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, GraphBlock,
-    HssBlock, HssDocument, HssId, IdError, KaraokeBlock, TextDirection,
+    CURRENT_ENGINE, ChangeBlock, EFFECT_FROM_KEY, GeneratedAssLine, GraphBlock, HssBlock,
+    HssDocument, HssId, IdError, KaraokeBlock, TextDirection,
 };
 use hikari_subtitle::{Arranged, Extradata, Line, LineId, LineVisibility, SharedLine};
 use std::collections::{HashMap, HashSet};
@@ -405,18 +405,10 @@ fn place(
 }
 
 impl GeneratedView {
-    /// The Lines read back from a compiled ASS, as a finished run on `document` gives them.
-    pub fn read_back(document: &SubtitleDocument, lines: GeneratedLines) -> Self {
-        let blocks = HssBinding::of(document).map_or(&[][..], |binding| &binding.hss.blocks);
-        let layers = blocks.iter().filter_map(|block| match block {
-            HssBlock::Effect(effect) if effect.kind == EffectKind::Layers => Some(&effect.sources),
-            _ => None,
-        });
-        let before = |id: &HssId| Some((id.clone(), lines.get(id)?.len()));
-        let before_own = layers.flatten().filter_map(before).collect();
+    /// The Lines read back from a compiled ASS, as a finished run gives them.
+    pub fn read_back(lines: GeneratedLines) -> Self {
         let sources = lines.keys().map(|id| (id.clone(), SourceState::Ready));
         Self {
-            before_own: Arc::new(before_own),
             sources: Arc::new(sources.collect()),
             lines: Arc::new(lines),
             ..Self::default()

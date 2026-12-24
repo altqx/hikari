@@ -1,4 +1,5 @@
 use crate::template_preview::template_kind_of;
+use hikari_cmath_sys::ExactMaths;
 use hikari_document::{DocumentSession, SubtitleDocument};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -896,7 +897,7 @@ pub fn number_text(v: f64) -> String {
         };
     }
     let abs = v.abs();
-    let exp = abs.log10().floor() as i32;
+    let exp = abs.exact_log10().floor() as i32;
     if (-4..14).contains(&exp) {
         let frac_digits = (13 - exp).max(0) as usize;
         let mut s = format!("{v:.frac_digits$}");

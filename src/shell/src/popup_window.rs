@@ -6,10 +6,11 @@ use std::time::Duration;
 use gpui::popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Global, Pixels, Render, Size, Task,
-    Window, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, point, px,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId, WindowKind,
+    WindowOptions, point, px,
 };
 
-const SCREEN_MARGIN: Pixels = px(8.0);
+pub(crate) const SCREEN_MARGIN: Pixels = px(8.0);
 // X11 window managers report one focus change as a loss and a gain some time apart.
 const FOCUS_SETTLES: Duration = Duration::from_millis(100);
 const FOCUS_RETURNS: Duration = Duration::from_millis(300);
@@ -228,6 +229,7 @@ pub(crate) fn popup_window_options(
     };
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_background: WindowBackgroundAppearance::Transparent,
         titlebar: None,
         focus: true,
         show: true,

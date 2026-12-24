@@ -698,6 +698,16 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GRID_COPY_LINE_EFFECT",
+        "main-window-copies-what-makes-the-lines",
+        "",
+    ),
+    (
+        "GRID_PASTE_LINE_EFFECT",
+        "main-window-gives-the-selected-lines",
+        "",
+    ),
+    (
         "GRID_SUBS_FROM_MKV",
         "main-window-imports-a-subtitle-track-from",
         "",

@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -1261,7 +1262,7 @@ fn distance_to_segment(p: PointF, a: PointF, b: PointF) -> f32 {
     } else {
         0.0
     };
-    (p.x - (a.x + t * dx)).hypot(p.y - (a.y + t * dy))
+    (p.x - (a.x + t * dx)).exact_hypot(p.y - (a.y + t * dy))
 }
 
 fn inside_polygon(polygon: &[PointF], p: PointF) -> bool {
@@ -1281,7 +1282,7 @@ fn inside_polygon(polygon: &[PointF], p: PointF) -> bool {
 fn distance_to_handle(handle: &NamedHandle, p: PointF) -> f32 {
     let path = &handle.path;
     if path.len() == 1 {
-        return (p.x - path[0].x).hypot(p.y - path[0].y);
+        return (p.x - path[0].x).exact_hypot(p.y - path[0].y);
     }
     if handle.filled && path.len() > 2 && inside_polygon(path, p) {
         return 0.0;

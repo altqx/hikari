@@ -437,12 +437,13 @@ A Line-making tool's settings and its source Line, generated at compile (Q899). 
 | --- | --- | --- |
 | `gradient` | `mode:` (`rect`, `rotated`, `skew`, `clip-edge`, `wedge`, `by-char`, `by-line`); `tag: key from to`, repeated; `from:` and `to:` points; `skew:`; `strip:`, `overlap:`, `accel:`; `blend:` (`rgb` or `hsl`); `merge`; `shape:` (`wedge`, `box`, `ring`, `star`, `vignette`), `mask:`, `spacing:`, `thickness:`, `centre:`, `hole:`, `spikes:`; `measured` | Strips in place of the source Line |
 | `layers` | `glow: blur border colour alpha`, repeated; `border`, `under:`, `border-blur:`, `fade-fix:`, `second-border: width colour`; `shadow`, `steps:`, `near: colour alpha`, `far: colour alpha`; `default-blur:` | The built Lines, then the source Line as the tool leaves it: on a layer above them, without what now has its own Line. Together they take the source Line's place |
-| `frames` | `animations:` (`keep` or `bake`) | One Line for each frame, in place of the source Line |
+| `frames` | `animations:` (`keep` or `bake`) | One Line for each frame, in place of the source Line. A source with more than 20,000 frames is an error in the block |
 
 - **Edits keep it whole,** in the same undo step. A copy, a pasted Line and each part of a split Line have the effect of the original: an effect gets its own copy when all its Lines were copied, and `[motion]` lists the new Line too. A deleted, cut or joined Line leaves its block, and a block with no Line left goes.
 - **A gradient's settings.** `tag:` is a tag's name and its first and last value, `tag: 1c &H000000FF &H00FF0000`: a colour as elsewhere in the file, an alpha as `&HFF`, any other tag a number. Points are `x y` in script pixels, and `mask:` is the mask's two or three points in a row. The tool writes at most three decimals and only what its mode uses. The two flags are on when they are there: `merge` joins equal strips, `measured` spaces characters by their width instead of their count. A value the tool wouldn't take is an error in the block.
-- **A gradient with more than one `source:`** blends from Line to Line in the strip modes, with no `tag:`: all its strips come at the last Line and the others give none. In `by-line` each Line gets one step of the `tag:` values. In the other modes each Line gets the whole gradient, and the tool writes one block for each Line. A Line that moves (`\move`) is measured where it starts.
-- **One generator for each Line** (Q918). A Line is the source of at most one effect or motion block. A second one is listed in Problems. To chain (motion over gradient strips, say), Bake the first.
+- **A gradient with more than one `source:`** blends from Line to Line in the strip modes, with no `tag:`: all its strips come at the last Line and the others give none. When the last is a comment Line, or isn't in a forced-only or no-SDH version, they come at the last one that shows, and the values of the hidden Lines still count. A Line that is missing, or named twice, is an error in the block. In `by-line` each Line gets one step of the `tag:` values. In the other modes each Line gets the whole gradient, and the tool writes one block for each Line. A Line that moves (`\move`) is measured where it starts.
+- **A comment Line makes nothing.** Its effect or motion block stays, and runs again once the Line isn't a comment.
+- **One generator for each Line** (Q918). A Line is the source of at most one effect or motion block, and a graph makes nothing from such a Line, whether it names the Line or takes its style. A second block for a Line leaves it alone: an effect goes before motion, and both before a graph. Problems lists it, except for a graph that only takes the style of a Line without karaoke timing. The effect tools refuse a Line that a graph names. To chain (motion over gradient strips, say), Bake the first.
 - **`layers` values.** A colour is `&H00BBGGRR`, or `-` for the Line's own. An alpha is `&HAA`. No `glow:`, `border`, `second-border:` or `shadow` means that part is off. `under:` is `border` or `transparent`, and `fade-fix:` is milliseconds or `off`. Without `border-blur:` and `steps:` the tool works them out from the Line.
 - Lua macros that add Lines, Gradient Factory among them, still make real Lines (Q892).
 
@@ -486,6 +487,8 @@ Motion data and its options, generated at compile (Q892, Q911):
 | `clip-track:` | The separate clip track, the same way | none |
 
 A source Line with a frame outside `frames:` can't follow the track: the block is listed in Problems and nothing is compiled. A comment Line stays as it is.
+
+In an included file with an offset, `frames:` counts from the times in that file, and the offset moves the Lines that come out.
 
 ### `[change id]`
 
@@ -801,7 +804,7 @@ hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-
 - **Never stored** in the `.hss` (Q869). The app previews them live, folded under their source in the Grid. Export and the CLI produce them.
 - **Bake** turns a source's generated Lines into ordinary Lines, in the source's place, cut loose from it:
   - a karaoke block gets the `comment` flag, so it stays as data and isn't compiled again. Its kanji and translation Lines that no template or graph took the place of are baked too;
-  - an effect or motion block is removed, and its source Line becomes a comment Line right before the baked Lines, as the tools do in `.ass` today. The source of `layers` stays as it is, right after them. An effect with several `source:` Lines is baked with all of them; a `[motion]` block keeps the Lines that weren't baked;
+  - an effect or motion block is removed, and its source Line becomes a comment Line right before the baked Lines, as the tools do in `.ass` today. An effect with several `source:` Lines is baked with all of them; a `[motion]` block keeps the Lines that weren't baked;
   - a graph's block stays, for its other sources;
   - the Lines are baked with their changes, and those `[change]` blocks are removed. A change that has no Line stays, and stays in Problems.
 - **Baking changes nothing that shows.** The file compiles to the same Lines before and after. If one source's Lines aren't made yet or failed, Bake changes nothing; **Bake all** leaves such a source, and one in an included file, as it is.
@@ -840,7 +843,7 @@ hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-
 | A template or graph is deleted, or a tool takes its block away | Stay without a Line, so Problems lists them |
 | Duplicate, copy and paste | Copied with new ids. `source:` and `by:` name the pasted blocks, or the same template or graph as before. When that block isn't in the file pasted into, they are left out and the notice says how many |
 | Split | A change goes to the part that has its unit, or its moment for `time`. Any other is copied to both parts |
-| Join | The first Line's stay. The second's come along, counted on from the first's, when the same block makes the joined Line's output and their place is a unit or a `time`. The others go, and the notice says how many |
+| Join | The first Line's stay. The second's come along, counted on from the first's, when the same block makes the joined Line's output, their place is a unit or a `time`, and the first has no change there. The others go, and the notice says how many |
 | Bake | Baked into the Lines, as above |
 
 A change of an included file's Line is made in that file, as any other edit of it.
@@ -855,7 +858,9 @@ A change of an included file's Line is made in that file, as any other edit of i
   - the block's source and settings;
   - the Lines and styles it reads;
   - Script Info;
-  - the video size and frame times;
+  - the video's frame times, if the file has `frames`, motion that follows the video, or template Lua that can ask for them;
+  - the video's size, if that Lua can ask for it, or the file has templates or graphs and the video isn't the shape of `playres:`;
+  - the sound, if a graph reads it. So a file that reads none of these has the same stamp from the app with a video open and from `hikarisub compile`;
   - each font it uses, by content;
   - the seed;
   - the file's `engine:` level and `requires:` features;
@@ -906,7 +911,7 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
 | Comment, Effect empty or ordinary | A comment Line (Q889) |
 | Comment, Effect `template …` or `code …` | `[template]` with its modifiers as fields; unknown ones in `extra:` |
 | Comment, Effect `graph <name>` | `[graph]` |
-| Karaoke Lines (Dialogue with `\k`, Effect empty or `karaoke`, or Comment with Effect `karaoke`) | `[karaoke]` blocks, the Comment ones only when a template or graph selects their style |
+| Karaoke Lines (Dialogue with `\k`, Effect empty or `karaoke`, or Comment with Effect `karaoke`) | `[karaoke]` blocks, the Comment ones only when a template or graph selects their style. A block has one tag kind, so a Dialogue that mixes `\k`, `\kf` and `\ko` stays a Line, unless a template or graph selects its style |
 | Lines with `_hikari_kara_from`, or Effect `fx` or `fx <graph>` | Dropped if regenerating gives the same Lines, otherwise kept as Lines (Q887). Then the karaoke blocks of the Comment Lines have the `comment` flag, as after Bake |
 | TLMode pairs (an original as a Comment above its translation) | The translation Line's `source:` |
 | Group markers in Actor (`[tree_description]` …), `_aegi_folddata` folds | `[group]` blocks and `group:` (Q887) |
@@ -957,7 +962,12 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
 
   - The merge driver matches Lines by id. It merges as the Merge tab does, and keeps both of two Lines inserted at the same place, ordered by start (Q882). It leaves Git's markers around conflicting blocks only.
   - The diff driver prints changes per Line.
-  - `[change]` blocks merge by id and field by field, as other blocks do. When both sides changed the same generated Line, each has its own block: both are kept, the first one applies, and Problems lists the other.
+  - `[change]` blocks merge by id and field by field, as other blocks do, with these rules:
+    - An old value and its new one (`was-layer:` and `layer:`, `was-text:` and `>`) come from the same side. They conflict when the sides give different new values.
+    - `at:` and `source-times:` come from the same side too, and never conflict: a moment is right with the times beside it.
+    - `removed` on one side and another change on the other conflict.
+    - When both sides started to change the same generated Line (the same `source:`, `by:`, `node:`, `at:`, `unit:` and `source-times:`), their two blocks merge as one, with our id. So two people who changed different values of it both keep them.
+    - Two blocks that name the same Line in other words, after a syllable was added on one side for example, are both kept. The first one applies, and Problems lists the other.
 
 ### Merging in Git
 

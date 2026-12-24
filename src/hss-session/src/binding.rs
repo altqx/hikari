@@ -4,6 +4,7 @@ use crate::convert::Converted;
 use crate::draft::{Draft, DraftBlock};
 use crate::follow::follow;
 use crate::fs_includes::FsIncludeResolver;
+use crate::generated::is_generator;
 use crate::info::{InfoPair, reconcile_info};
 use crate::karaoke::KaraokeEdits;
 use crate::media::{LocalPath, Media, unheld_sections};
@@ -210,7 +211,7 @@ impl IncludedContent {
         let blocks = resolved
             .blocks
             .into_iter()
-            .filter(is_line_region)
+            .filter(|block| is_line_region(block) || is_generator(block))
             .filter_map(|block| {
                 let id = block.id()?;
                 if own.contains(id) {
@@ -613,6 +614,11 @@ impl HssBinding {
             OriginKind::KaraokePart(_) => Some(LockReason::KaraokePart),
             OriginKind::Included { .. } => Some(LockReason::Included),
         }
+    }
+
+    /// The file's name of the style that the Document shows as `shown`.
+    pub fn stored_style(&self, shown: &str) -> String {
+        self.style_names().stored(shown.as_bytes())
     }
 
     pub(crate) fn style_names(&self) -> StyleNames {

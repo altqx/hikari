@@ -29,6 +29,7 @@ mod save_as;
 mod shown_script;
 mod slow;
 mod styles;
+mod take_back;
 mod templates;
 mod tool_info;
 mod under_pointer;
@@ -42,7 +43,7 @@ pub use binding::{
     UnsupportedEdit, open_hss, open_hss_file,
 };
 pub use blocks::OpenBlock;
-pub use change_follow::LeftOut;
+pub use change_follow::{LeftOut, note_left_out};
 pub use changes::{
     EditableLine, change_generated_line, editable_line, remove_changes, remove_generated_line,
     syllable_of_line,
@@ -51,13 +52,14 @@ pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
 pub use effects::{
     EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block,
-    release_sources, set_effect,
+    release_effects, release_sources, set_effect,
 };
 pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
-pub use follow::{copied_effects, paste_effects};
+pub use follow::{copied_effects, give_copy, paste_effects};
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{
-    BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, with_generated_lines,
+    BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, compiled_line_counts,
+    with_generated_lines,
 };
 pub use hikari_subtitle::LockReason;
 pub use includes::ChangedIncludes;
@@ -66,7 +68,7 @@ pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};
 pub use media::LocalPath;
 pub use new_file::{is_new_hss, new_hss};
-pub use project::KaraokePart;
+pub use project::{KaraokePart, shown_style_name};
 pub use rows::{
     GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef, RunPlace,
     infer_ass_rows,
@@ -74,5 +76,6 @@ pub use rows::{
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
 pub use shown_script::ShownScript;
 pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};
+pub use take_back::BeforeBlocks;
 pub use templates::templates_to_blocks;
 pub use under_pointer::{GeneratedLineAt, ShownGeneratedLines};
