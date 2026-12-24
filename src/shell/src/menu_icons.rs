@@ -273,6 +273,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("GRID_PASTE_TRANSLATION", "paste-translation"),
     ("GRID_REMOVE_LINE_EFFECT", "delete"),
     ("GRID_REROLL_GENERATED_LINES", "refresh"),
+    ("GRID_REROLL_WITH_PREVIEWS", "refresh"),
     ("GRID_SELECT_VISIBLE_LINES", "select-visible"),
     ("GRID_SET_FPS_FROM_VIDEO", "fps-from-video"),
     ("GRID_SET_NEW_FPS", "fps"),

@@ -15,7 +15,7 @@ dependencies = [
 [[package]]
 name = "accesskit_atspi_common"
 version = "0.19.1"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.17#2adf881ebcef22b064d54946ae203f97e1436134"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.18#bca4acc6b95740edd737db576a6eac6401d243c3"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -52,7 +52,7 @@ dependencies = [
 [[package]]
 name = "accesskit_unix"
 version = "0.22.1"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.17#2adf881ebcef22b064d54946ae203f97e1436134"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.18#bca4acc6b95740edd737db576a6eac6401d243c3"
 dependencies = [
  "accesskit",
  "accesskit_atspi_common",
@@ -69,7 +69,7 @@ dependencies = [
 [[package]]
 name = "accesskit_windows"
 version = "0.34.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.17#2adf881ebcef22b064d54946ae203f97e1436134"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.18#bca4acc6b95740edd737db576a6eac6401d243c3"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -2952,7 +2952,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.17#2adf881ebcef22b064d54946ae203f97e1436134"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.18#bca4acc6b95740edd737db576a6eac6401d243c3"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3023,7 +3023,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.9#412bf474b53a6a765de22b675c41401b0eb9e603"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.10#9eb75e8ad76e659ca2f15b96554260e0625dcc32"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3064,7 +3064,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.9#412bf474b53a6a765de22b675c41401b0eb9e603"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.10#9eb75e8ad76e659ca2f15b96554260e0625dcc32"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3111,7 +3111,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.9#412bf474b53a6a765de22b675c41401b0eb9e603"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.10#9eb75e8ad76e659ca2f15b96554260e0625dcc32"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3122,7 +3122,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.9#412bf474b53a6a765de22b675c41401b0eb9e603"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.10#9eb75e8ad76e659ca2f15b96554260e0625dcc32"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3268,7 +3268,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.17#2adf881ebcef22b064d54946ae203f97e1436134"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.18#bca4acc6b95740edd737db576a6eac6401d243c3"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3382,7 +3382,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.17#2adf881ebcef22b064d54946ae203f97e1436134"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.18#bca4acc6b95740edd737db576a6eac6401d243c3"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3418,7 +3418,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.17#2adf881ebcef22b064d54946ae203f97e1436134"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.18#bca4acc6b95740edd737db576a6eac6401d243c3"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3435,7 +3435,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.17#2adf881ebcef22b064d54946ae203f97e1436134"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.18#bca4acc6b95740edd737db576a6eac6401d243c3"
 dependencies = [
  "anyhow",
  "ash",
@@ -4323,6 +4323,7 @@ dependencies = [
  "hikari-hss",
  "hikari-hss-generate",
  "hikari-hss-session",
+ "hikari-seams",
  "hikari-subtitle",
  "sha2 0.11.3",
 ]
