@@ -16,6 +16,8 @@ whats-new-more-from-plugins = More from plugins
 
 whats-new-plugins-can-add-formats-themes = Plugins can add formats, themes, icons, layouts, style catalogues and dictionaries, and can be written in any language.
 
+whats-new-a-source-line-and-the = A source line and the lines it makes
+
 whats-new-faster-and-lighter-on-memory = Faster, and lighter on memory
 
 whats-new-hikarisub-is-rebuilt-from-the = HikariSub is rebuilt from the ground up. It starts sooner, big files open and edit faster, and it uses less memory.
@@ -30,4 +32,4 @@ whats-new-put-the-video-subtitles-chapters = Put the video, subtitles, chapters 
 
 whats-new-hikarisub-source-files = HikariSub source files
 
-whats-new-an-hss-file-keeps-your = An .hss file keeps your lines, karaoke, templates and nodes in plain text that is easy to compare, and compiles to ASS.
+whats-new-an-hss-file-keeps-karaoke = An .hss file keeps karaoke, templates and nodes in plain text, makes the finished lines as you type, and compiles to ASS.
