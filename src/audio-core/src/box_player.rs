@@ -27,8 +27,8 @@ pub enum Pumping {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioPlayerFailure {
-    OpenFailed,
-    PlaybackFailed,
+    OpenFailed(OutputError),
+    PlaybackFailed(OutputError),
 }
 
 pub struct SharedOutput<O>(pub Arc<Mutex<O>>);
@@ -270,6 +270,7 @@ struct PlayerState {
     base: i64,
     waiting: bool,
     retry_at: Option<Instant>,
+    refused: Option<OutputError>,
     attempts: i32,
     max_attempts: i32,
     retry_ms: i32,
@@ -406,7 +407,7 @@ impl PlayerState {
                 self.out_format = opened;
                 true
             }
-            Err(_) => {
+            Err(error) => {
                 self.src_format = OutputFormat {
                     sample_rate: 0,
                     channels: 0,
@@ -415,7 +416,7 @@ impl PlayerState {
                     sample_rate: 0,
                     channels: 0,
                 };
-                self.emit_failure(AudioPlayerFailure::OpenFailed);
+                self.emit_failure(AudioPlayerFailure::OpenFailed(error));
                 false
             }
         }
@@ -506,8 +507,9 @@ impl PlayerState {
         let opened = self.open_device(want);
         self.src_format = want;
         match opened {
-            Err(_) => {
+            Err(error) => {
                 self.waiting = true;
+                self.refused = Some(error);
                 self.attempts += 1;
                 if self.attempts >= self.max_attempts {
                     self.halt(playing_flag);
@@ -519,7 +521,7 @@ impl PlayerState {
                         sample_rate: 0,
                         channels: 0,
                     };
-                    self.emit_failure(AudioPlayerFailure::PlaybackFailed);
+                    self.emit_failure(AudioPlayerFailure::PlaybackFailed(error));
                     return;
                 }
                 self.retry_at =
@@ -528,6 +530,7 @@ impl PlayerState {
             Ok(fmt) => {
                 self.out_format = fmt;
                 self.waiting = false;
+                self.refused = None;
                 self.base_consumed = self.output_mut().status().frames_consumed;
                 let rem = (self.end - frame).max(0);
                 let out_frames = rem * i64::from(self.out_format.sample_rate)
@@ -684,11 +687,12 @@ impl PlayerState {
         }
 
         if playing_flag.load(Ordering::Acquire) && !self.started && self.written > 0 {
-            if self.output_mut().start().is_err() {
+            if let Err(error) = self.output_mut().start() {
+                self.refused = Some(error);
                 self.attempts += 1;
                 if self.attempts >= self.max_attempts {
                     self.halt(playing_flag);
-                    self.emit_failure(AudioPlayerFailure::PlaybackFailed);
+                    self.emit_failure(AudioPlayerFailure::PlaybackFailed(error));
                     return;
                 }
                 self.lost_locked();
@@ -740,6 +744,7 @@ impl AudioBoxPlayer {
             base: 0,
             waiting: false,
             retry_at: None,
+            refused: None,
             attempts: 0,
             max_attempts: 12,
             retry_ms: 250,
@@ -896,6 +901,7 @@ impl AudioBoxPlayer {
             s.next = start;
             s.waiting = false;
             s.retry_at = None;
+            s.refused = None;
             s.attempts = 0;
             s.end = start + count;
             s.written = 0;
@@ -945,6 +951,17 @@ impl AudioBoxPlayer {
     pub fn stop(&self) {
         let mut s = self.inner.lock.lock().unwrap();
         s.stop_locked(&self.inner.playing);
+    }
+
+    /// Stops playing on an output that stays silent, and reports that as a failure.
+    pub fn give_up(&self) {
+        let mut s = self.inner.lock.lock().unwrap();
+        if !self.inner.playing.load(Ordering::Acquire) {
+            return;
+        }
+        let why = s.refused.unwrap_or(OutputError::DeviceLost);
+        s.stop_locked(&self.inner.playing);
+        s.emit_failure(AudioPlayerFailure::PlaybackFailed(why));
     }
 
     /// The sample being heard, or where playback started while nothing is heard.
