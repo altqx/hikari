@@ -64,7 +64,8 @@ pub(crate) fn rgb(colour: StyleColour) -> gpui::Rgba {
 }
 
 pub(crate) fn missing_font(style: &StyleValues, cx: &mut App) -> Option<String> {
-    font_family_substitute(&text(&style.fontname), cx)
+    let family = text(&style.fontname);
+    font_family_substitute(family.strip_prefix('@').unwrap_or(&family), cx)
 }
 
 pub(crate) fn missing_font_text(shown_in: &str, i18n: &I18nEntity) -> SharedString {
