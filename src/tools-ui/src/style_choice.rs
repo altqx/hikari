@@ -413,11 +413,11 @@ impl StyleManagerView {
         cx.notify();
     }
 
-    fn scroll_to_cursor(&self, store: bool, cx: &App) {
+    fn scroll_to_cursor(&mut self, store: bool, cx: &App) {
         let row = self.ui.cursors[usize::from(store)].row;
         let shown = self.shown_rows(store, cx);
         if let Some(at) = shown.iter().position(|&shown| Some(shown) == row) {
-            self.ui.list_scroll[usize::from(store)].scroll_to_item(at);
+            self.ui.style_rows[usize::from(store)].reveal(at);
         }
     }
 }
