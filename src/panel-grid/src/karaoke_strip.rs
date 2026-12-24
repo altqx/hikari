@@ -88,7 +88,7 @@ fn strip_boxes(syllables: &[StripSyllable], text_widths: &[f32], room: f32) -> V
 #[derive(Default)]
 pub(crate) struct StripCache {
     look: u64,
-    rows: HashMap<LineId, Arc<Vec<ShapedLine>>>,
+    rows: HashMap<LineId, (Vec<StripSyllable>, Arc<Vec<ShapedLine>>)>,
 }
 
 impl StripCache {
@@ -108,13 +108,16 @@ impl StripCache {
             self.rows.clear();
             self.look = look;
         }
-        let texts = self.rows.entry(line).or_insert_with(|| {
+        let is_known = |(known, _): &(Vec<StripSyllable>, _)| known == syllables;
+        if !self.rows.get(&line).is_some_and(is_known) {
             let shaped = syllables.iter().map(|syllable| match syllable.text.trim() {
                 "" => ShapedLine::default(),
                 text => shape(text),
             });
-            Arc::new(shaped.collect())
-        });
+            let texts = Arc::new(shaped.collect());
+            self.rows.insert(line, (syllables.to_vec(), texts));
+        }
+        let texts = &self.rows[&line].1;
         let widths: Vec<f32> = texts.iter().map(|text| f32::from(text.width)).collect();
         KaraokeStrip {
             boxes: strip_boxes(syllables, &widths, room),
