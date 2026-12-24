@@ -10,8 +10,8 @@ use crate::rows::GeneratedLines;
 use hikari_ass::KARA_FROM_KEY;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    CURRENT_ENGINE, ChangeBlock, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, GraphScope,
-    HssBlock, HssDocument, HssId, IdError, KaraokeBlock, TemplateBlock, TextDirection,
+    CURRENT_ENGINE, ChangeBlock, EFFECT_FROM_KEY, GeneratedAssLine, GraphScope, HssBlock,
+    HssDocument, HssId, IdError, KaraokeBlock, TemplateBlock, TextDirection,
 };
 use hikari_subtitle::{Arranged, Extradata, Line, LineId, LineVisibility, SharedLine};
 use std::collections::{HashMap, HashSet};
