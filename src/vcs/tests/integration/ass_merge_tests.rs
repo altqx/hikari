@@ -5,7 +5,7 @@ use hikari_vcs::{
     AssMergeResult, ConflictResolution, HeaderResolution, merge_ass_three_way, run_git_merge_driver,
 };
 
-const BASE: &str = "\u{FEFF}[Script Info]\r\n; a comment\r\nTitle: One\r\nPlayResX: 1920\r\n\r\n\
+const BASE: &str = "\u{FEFF}[Script Info]\r\n; a comment\r\nTitle: One\r\nPlayResX: 1920\r\nActive Line: 0\r\n\r\n\
 [Aegisub Project Garbage]\r\nScroll Position: 3\r\n\r\n\
 [V4+ Styles]\r\nFormat: Name, Fontname, Fontsize\r\nStyle: Default,Arial,48\r\n\r\n\
 [Events]\r\n\
@@ -127,11 +127,13 @@ fn the_result_has_our_encoding() {
 fn only_what_both_sides_changed_differently_is_a_conflict() {
     let ours = BASE
         .replace("Title: One", "Title: Mine")
+        .replace("Active Line: 0", "Active Line: 1")
         .replace("Position: 3", "Position: 4")
         .replace("First", "My first")
         .replace(&line(5, "Third").replace("09.00", "06.00"), "");
     let theirs = BASE
         .replace("Title: One", "Title: Theirs")
+        .replace("Active Line: 0", "Active Line: 2")
         .replace("Position: 3", "Position: 5")
         .replace("First", "Their first")
         .replace("Third", "Their third");

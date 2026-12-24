@@ -47,7 +47,6 @@ pub struct HeaderConflict {
     pub theirs: Option<String>,
 }
 
-/// Aegisub's own view state, such as the scroll position. Yours always wins.
 pub(crate) const VIEW_STATE: &[u8] = b"[Aegisub Project Garbage]";
 
 /// How a row is known on all three sides.
@@ -516,7 +515,11 @@ impl Merge {
             ours
         } else if same(ours, base) {
             theirs
-        } else if section.name.text.eq_ignore_ascii_case(VIEW_STATE) {
+        } else if [base, ours, theirs]
+            .into_iter()
+            .flatten()
+            .all(|row| section.is_view_state(row))
+        {
             ours
         } else {
             return Some(self.conflict(section, is_line, base, ours, theirs));
