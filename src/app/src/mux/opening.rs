@@ -264,6 +264,7 @@ track:
 
 [effect eeeeeeee] frames
 source: bbbbbbbb
+animations: bake
 ";
 
     #[gpui::test]
