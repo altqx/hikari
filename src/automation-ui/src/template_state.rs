@@ -1294,7 +1294,13 @@ mod tests {
             });
         });
         cx.run_until_parked();
-        for folders in [vec![], vec!["folder".to_owned()], vec![]] {
+        editor.update(cx, |e, cx| {
+            e.edit(cx, |c, s| {
+                c.set_templater(Some(Rc::new(RefCell::new(OneLineTemplater))));
+                c.set_shown(true, s);
+            });
+        });
+        for folders in [vec!["folder".to_owned()], vec![]] {
             let trusted = !folders.is_empty();
             settings.update(cx, |s, cx| {
                 s.set(ids::TRUST_FOLDERS, SettingValue::List(folders), cx)
