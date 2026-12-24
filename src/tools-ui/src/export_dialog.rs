@@ -3171,6 +3171,7 @@ pub fn open_export_window(
         size: gpui::size(px(760.0), px(396.0)),
         modal: true,
         resizable: false,
+        flush: false,
         plain_initial_focus: false,
     };
     open_dialog_view(spec, opener, cx, move |window, cx| {

@@ -25,7 +25,7 @@ use hikari_shell::{
     ContextMenuHost, DialogButton, DialogButtonRole, DialogHost, DialogSpec, Keymap, KeymapHandle,
     LayoutDirection, LocaleChanged, LocaleDirectionExt as _, NoticeSeverity, SettingsHandle,
     TagColour, ToastHandle, ToastLevel, TypeRole, UiFont, WorkspaceHandle, active_theme,
-    colour_to_rgba, document_settings_window, program_direction,
+    colour_to_rgba, document_settings_window, program_direction, set_window_title,
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
@@ -34,9 +34,7 @@ use hikari_tools::style_manager::{
     set_document_styles, style_field,
 };
 
-use crate::dialog_window::{
-    DialogLayout, DialogWindowSpec, open_dialog_handle, open_dialog_window,
-};
+use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_of, open_dialog_window};
 use crate::qt_controls::{RADIUS, icon, role_px, text_width_at};
 pub use crate::style_catalogue_actions::CopyTarget;
 use crate::style_catalogue_actions::{CatalogueUi, ListsKey};
@@ -411,7 +409,7 @@ impl StyleManagerView {
             let mut subs = vec![
                 cx.subscribe_in(&colour_picker, window, Self::colour_picked),
                 cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
-                    window.set_window_title(&this.t("styles-style-manager", cx));
+                    set_window_title(this.t("styles-style-manager", cx), window, cx);
                     let placeholder = this.t("styles-filter-styles", cx);
                     let font_label = this.t("styles-font-dfe3b88c", cx);
                     if let Some(w) = &this.ui.widgets {
@@ -2831,8 +2829,7 @@ pub fn request_style_manager(
     opener: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<(), CommandError> {
-    if let Some(handle) = open_dialog_handle(STYLE_MANAGER_DIALOG_ID, cx)
-        .and_then(|h| h.downcast::<StyleManagerView>())
+    if let Some(handle) = open_dialog_of::<StyleManagerView>(STYLE_MANAGER_DIALOG_ID, cx)
         && handle
             .update(cx, |view, window, cx| {
                 window.activate_window();
@@ -2880,6 +2877,7 @@ fn open_style_manager_with(
         size: size(px(WIDTH), px(HEIGHT)),
         modal: false,
         resizable: true,
+        flush: true,
         plain_initial_focus: false,
     };
     open_dialog_window(spec, opener, cx, move |window, cx| {

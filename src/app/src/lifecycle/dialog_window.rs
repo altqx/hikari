@@ -3,22 +3,22 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div,
-    Entity, FocusHandle, FontWeight, Global, Hsla, IntoElement, KeyDownEvent, ParentElement,
-    Pixels, Render, ScrollHandle, SharedString, Size, Styled, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowId, WindowKind, WindowOptions, accesskit, div, prelude::*, px, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity,
+    FocusHandle, FontWeight, Global, Hsla, IntoElement, KeyDownEvent, ParentElement, Pixels,
+    Render, ScrollHandle, SharedString, Styled, WeakEntity, Window, WindowBounds, WindowKind,
+    WindowOptions, accesskit, div, prelude::*, px, size,
 };
 use hikari_shell::controls::{
-    self, Button, CheckBox, ControlColours, DialogCard, FooterRole, LinkButton, ScrollBar,
-    focus_outline, footer_order, pressable, push_button_focused,
+    self, Button, CheckBox, ControlColours, FooterRole, LinkButton, ScrollBar, focus_outline,
+    footer_order, pressable, push_button_focused,
 };
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, FrameMode, GuideSurface, I18nHandle,
-    LocaleChanged, LocaleDirectionExt as _, active_theme, dialog_text_size, frame_mode,
-    granted_frame, has_guide_page, is_user_guide_key, open_dialog_window, open_guide,
-    program_direction, resize_edges,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, FramedWindowSpec, I18nHandle,
+    LocaleChanged, LocaleDirectionExt as _, active_theme, dialog_text_size, dialog_top_margin,
+    framed_dialog_size, new_dialog_size, open_dialog_window, open_framed_window, program_direction,
+    set_window_title,
 };
-use hikari_theme::{Colour, IconBridge, UiFont, UiFontStyled as _};
+use hikari_theme::{Colour, IconBridge, UiFont};
 
 struct HostedDialog {
     handle: DialogWindowHandle,
@@ -28,7 +28,6 @@ struct HostedDialog {
 #[derive(Default)]
 struct OpenDialogs {
     windows: HashMap<&'static str, AnyWindowHandle>,
-    frames: HashMap<WindowId, WeakEntity<DialogFrame>>,
     hosted: HashMap<&'static str, HostedDialog>,
     main: Option<AnyWindowHandle>,
     main_bounds: Option<Bounds<Pixels>>,
@@ -243,124 +242,13 @@ pub(crate) struct DialogSpec {
     pub activate: bool,
 }
 
-type MayClose = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
-
-struct DialogFrame {
-    id: &'static str,
-    title: SharedString,
-    resizable: bool,
-    closable: bool,
-    may_close: Option<MayClose>,
-    view: Option<AnyView>,
-}
-
-impl DialogFrame {
-    fn may_close(frame: &WeakEntity<Self>, window: &mut Window, cx: &mut App) -> bool {
-        let Some(frame) = frame.upgrade() else {
-            return true;
-        };
-        let frame = frame.read(cx);
-        if !frame.closable {
-            return false;
-        }
-        let may_close = frame.may_close.clone();
-        may_close.is_none_or(|may_close| may_close(window, cx))
-    }
-}
-
-impl Render for DialogFrame {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut card = DialogCard::new(self.id, self.title.clone())
-            .windowed(granted_frame(window, cx))
-            .direction(program_direction(cx))
-            .whole_body();
-        if has_guide_page(GuideSurface::Window, self.id) {
-            let id = self.id;
-            card = card.title_button(
-                "help",
-                tr(cx, "main-window-help-6d7d018d"),
-                move |_, _, cx| {
-                    open_guide(GuideSurface::Window, id, cx);
-                },
-            );
-        }
-        if self.resizable {
-            let maximized = window.is_maximized();
-            let label = if maximized {
-                "main-window-restore"
-            } else {
-                "main-window-maximise"
-            };
-            card = card.zoom_button(maximized, tr(cx, label));
-        }
-        if self.closable {
-            let frame = cx.entity().downgrade();
-            card = card.on_close(tr(cx, "main-window-close"), move |_, window, cx| {
-                if Self::may_close(&frame, window, cx) {
-                    window.remove_window();
-                }
-            });
-        }
-        let view = self.view.clone();
-        let card = card.body(div().flex_1().min_h_0().w_full().children(view));
-        div()
-            .relative()
-            .size_full()
-            .ui_font(cx)
-            .child(card)
-            .when(self.resizable, |root| {
-                root.children(resize_edges(window, cx))
-            })
-    }
-}
-
-fn frame_of(window: &Window, cx: &App) -> Option<WeakEntity<DialogFrame>> {
-    let dialogs = cx.try_global::<OpenDialogs>()?;
-    let id = window.window_handle().window_id();
-    dialogs.frames.get(&id).cloned()
-}
-
-pub(crate) fn ask_before_close(
-    window: &Window,
-    cx: &mut App,
-    may_close: impl Fn(&mut Window, &mut App) -> bool + 'static,
-) {
-    if let Some(frame) = frame_of(window, cx) {
-        let _ = frame.update(cx, |frame, _| frame.may_close = Some(Rc::new(may_close)));
-    }
-}
-
-pub(crate) fn set_title(title: SharedString, window: &mut Window, cx: &mut App) {
-    window.set_window_title(&title);
-    if let Some(frame) = frame_of(window, cx) {
-        cx.defer(move |cx| {
-            let _ = frame.update(cx, |frame, cx| {
-                frame.title = title;
-                cx.notify();
-            });
-        });
-    }
-}
-
-fn frame_room(frame: FrameMode) -> Size<Pixels> {
-    let border = if cfg!(windows) { 0.0 } else { 2.0 };
-    match frame {
-        FrameMode::Custom => size(px(border), px(DialogCard::TITLE_BAR_HEIGHT + border)),
-        FrameMode::System => Size::default(),
-    }
-}
-
-pub(crate) fn framed_size(content: Size<Pixels>, window: &Window, cx: &App) -> Size<Pixels> {
-    content + frame_room(granted_frame(window, cx))
-}
-
 /// Opens a top-level dialog window centred over the main window, or raises the one already open.
 pub(crate) fn open_dialog<V: Render + 'static>(
     spec: DialogSpec,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) {
-    let frame = frame_mode(cx);
+    let dialog_size = new_dialog_size(size(px(spec.width), px(spec.height)), false, cx);
     let dialogs = cx.default_global::<OpenDialogs>();
     if dialogs.opening.contains(spec.id) {
         return;
@@ -373,7 +261,6 @@ pub(crate) fn open_dialog<V: Render + 'static>(
     }
     dialogs.opening.insert(spec.id);
 
-    let dialog_size = size(px(spec.width), px(spec.height)) + frame_room(frame);
     let bounds = match dialogs.main_bounds {
         Some(owner) => {
             hikari_dock::opened_on_screen(Bounds::centered_at(owner.center(), dialog_size), cx)
@@ -383,42 +270,30 @@ pub(crate) fn open_dialog<V: Render + 'static>(
     super::telemetry::dialog_opened(spec.id, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some(spec.title.clone()),
-            appears_transparent: frame == FrameMode::Custom,
-            ..Default::default()
-        }),
         focus: spec.activate,
         show: true,
         kind: WindowKind::Floating,
         is_movable: true,
-        is_resizable: spec.resizable,
         is_minimizable: false,
         window_min_size: Some(bounds.size),
-        window_decorations: Some(frame.decorations()),
         ..Default::default()
     };
     let id = spec.id;
-    let root = DialogFrame {
+    let framed = FramedWindowSpec {
         id,
         title: spec.title,
         resizable: spec.resizable,
         closable: spec.closable,
-        may_close: None,
-        view: None,
     };
-    let opened = cx.open_window(options, move |window, cx| {
+    let opened = open_framed_window(framed, options, cx, move |window, cx| {
         let handle = window.window_handle();
         let window_id = handle.window_id();
-        let root = cx.new(|_| root);
         let dialogs = cx.default_global::<OpenDialogs>();
         dialogs.opening.remove(id);
         dialogs.windows.insert(id, handle);
-        dialogs.frames.insert(window_id, root.downgrade());
         cx.on_window_closed(move |cx, closed| {
             if closed == window_id && cx.has_global::<OpenDialogs>() {
                 let dialogs = cx.global_mut::<OpenDialogs>();
-                dialogs.frames.remove(&window_id);
                 if dialogs
                     .windows
                     .get(id)
@@ -429,13 +304,7 @@ pub(crate) fn open_dialog<V: Render + 'static>(
             }
         })
         .detach();
-        let closing = root.downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
-            DialogFrame::may_close(&closing, window, cx)
-        });
-        let view = cx.new(|cx| build(window, cx));
-        root.update(cx, |root, _| root.view = Some(view.into()));
-        root
+        cx.new(|cx| build(window, cx))
     });
     cx.spawn(async move |cx| {
         if opened.await.is_err() {
@@ -454,7 +323,7 @@ pub(crate) fn retitle_with_language<V: 'static>(
         return;
     };
     cx.subscribe_in(&i18n, window, move |_, _, _: &LocaleChanged, window, cx| {
-        set_title(title(cx), window, cx);
+        set_window_title(title(cx), window, cx);
         cx.notify();
     })
     .detach();
@@ -721,27 +590,26 @@ pub(crate) struct DialogChrome {
     pub body: Vec<AnyElement>,
     pub leading: Vec<AnyElement>,
     pub buttons: Vec<AnyElement>,
-    pub flush: bool,
 }
 
 /// Lays out a Qt `DialogWindow`: a 24 px padded body column (spacing 12) and a footer row.
 pub(crate) fn dialog_chrome(
     chrome: DialogChrome,
     focus: &FocusHandle,
+    window: &Window,
     cx: &App,
     on_escape: impl Fn(&mut Window, &mut App) + 'static,
     on_enter: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
     let p = palette(cx);
-    let pad = if chrome.flush { 0.0 } else { 24.0 };
     let mut body = div()
         .flex()
         .flex_col()
         .gap(px(12.0))
         .flex_1()
         .min_h_0()
-        .pt(px(pad))
-        .px(px(pad));
+        .pt(dialog_top_margin(window, cx))
+        .px(px(24.0));
     for child in chrome.body {
         body = body.child(child);
     }
@@ -772,11 +640,6 @@ pub(crate) fn dialog_chrome(
         .track_focus(focus)
         .key_context("HikariDialog")
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            if is_user_guide_key(&event.keystroke, window, cx) {
-                super::open_user_guide(Some(&*window), cx);
-                cx.stop_propagation();
-                return;
-            }
             if event.keystroke.modifiers.modified() {
                 return;
             }
@@ -822,7 +685,7 @@ pub(crate) fn footer_button_height(cx: &App) -> f32 {
 
 pub(crate) fn grow_window(height: f32, window: &mut Window, cx: &App) {
     let width = window.bounds().size.width;
-    let height = framed_size(size(width, px(height)), window, cx).height;
+    let height = framed_dialog_size(size(width, px(height)), window, cx).height;
     if window.bounds().size.height < height {
         hikari_dock::resize_on_screen(window, size(width, height), cx);
     }

@@ -3,16 +3,17 @@ use std::collections::HashMap;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, Focusable,
     Global, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, Size, Styled as _, TitlebarOptions, Window, WindowBounds, WindowId, WindowKind,
-    WindowOptions, canvas, div, prelude::*, px, relative, size,
+    SharedString, Size, Styled as _, Window, WindowBounds, WindowId, WindowKind, WindowOptions,
+    canvas, div, prelude::*, px, relative, size,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{ScrollBar, mark_focused_as_tab, push_button_focused};
 use hikari_shell::{
-    DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, LocaleDirectionExt as _, LogSeverity,
-    UiFontStyled as _, active_theme, centred_dialog_rect, colour_to_rgba, log_notice,
-    program_direction,
+    DIALOG_MARGIN_PX, FramedView, FramedWindowSpec, IntMargins, IntRect, IntSize,
+    LocaleDirectionExt as _, LogSeverity, UiFontStyled as _, active_theme, centred_dialog_rect,
+    colour_to_rgba, dialog_top_margin, log_notice, new_dialog_size, open_framed_window,
+    program_direction, title_bar_height,
 };
 
 use crate::with_app_i18n;
@@ -92,6 +93,8 @@ pub struct DialogWindowSpec {
     pub size: Size<Pixels>,
     pub modal: bool,
     pub resizable: bool,
+    /// The body brings its own margins, as qt-final's `flush`.
+    pub flush: bool,
     /// Focus the first control without Qt's `TabFocusReason`, so no ring shows: for dialogs whose
     /// qt-final `open()` refocuses it with a bare `forceActiveFocus()` after `DialogWindow.qml`'s
     /// Tab-reason focus.
@@ -144,12 +147,9 @@ pub(crate) fn open_dialog_view<V: Render + Focusable>(
         cx.default_global::<OpenDialogs>().0.remove(spec.id);
     }
     let place = opener.map(|opener| DialogPlace::over(opener, cx));
+    let size = new_dialog_size(spec.size, spec.flush, cx);
     let options = WindowOptions {
-        window_bounds: place.map(|place| WindowBounds::Windowed(place.centred(spec.size))),
-        titlebar: Some(TitlebarOptions {
-            title: Some(spec.title.clone()),
-            ..Default::default()
-        }),
+        window_bounds: place.map(|place| WindowBounds::Windowed(place.centred(size))),
         focus: true,
         show: true,
         kind: if spec.modal {
@@ -158,14 +158,19 @@ pub(crate) fn open_dialog_view<V: Render + Focusable>(
             WindowKind::Floating
         },
         is_movable: true,
-        is_resizable: spec.resizable,
         is_minimizable: false,
         ..Default::default()
     };
     let id = spec.id;
     let title = spec.title;
     let plain_initial_focus = spec.plain_initial_focus;
-    let opened = cx.open_window(options, move |window, cx| {
+    let framed = FramedWindowSpec {
+        id,
+        title: title.clone(),
+        resizable: spec.resizable,
+        closable: true,
+    };
+    let opened = open_framed_window(framed, options, cx, move |window, cx| {
         let window_id = window.window_handle().window_id();
         if let Some(place) = place {
             cx.default_global::<DialogPlaces>()
@@ -220,8 +225,9 @@ fn report_unopened(title: &str, reason: &str, cx: &mut App) {
     log_notice(cx, LogSeverity::Error, headline, reason);
 }
 
-pub(crate) fn open_dialog_handle(id: &str, cx: &App) -> Option<AnyWindowHandle> {
-    cx.try_global::<OpenDialogs>()?.0.get(id).copied()
+pub(crate) fn open_dialog_of<V: 'static>(id: &str, cx: &App) -> Option<FramedView<V>> {
+    let window = cx.try_global::<OpenDialogs>()?.0.get(id).copied()?;
+    FramedView::in_window(window, cx)
 }
 
 pub fn close_dialog_window(window: &mut Window) {
@@ -321,6 +327,12 @@ impl DialogLayout {
         let margin = if self.flush { 0.0 } else { BODY_MARGIN };
         let width = self.width;
         let viewport = window.viewport_size();
+        let bar = title_bar_height(window, cx);
+        let top = if self.flush {
+            px(12.0)
+        } else {
+            dialog_top_margin(window, cx)
+        };
         let (fill, fit_width) = (self.fill, self.fit_width);
         let place = (cx.try_global::<DialogPlaces>())
             .and_then(|places| places.0.get(&window.window_handle().window_id()))
@@ -348,7 +360,7 @@ impl DialogLayout {
                         } else {
                             width
                         };
-                        let wanted = size(width, bounds.size.height.ceil());
+                        let wanted = size(width, bounds.size.height.ceil() + bar);
                         let place = fit_width.then(|| first_fit(window, cx)).flatten();
                         if (wanted.height - viewport.height).abs() > px(0.5)
                             || (wanted.width - viewport.width).abs() > px(0.5)
@@ -374,11 +386,11 @@ impl DialogLayout {
             .flex_col()
             .gap(px(BODY_SPACING))
             .px(px(margin))
-            .pt(px(if self.flush { 12.0 } else { margin }))
+            .pt(top)
             .children(self.body);
         column = match self.scroll {
             Some(scroll) => column
-                .when_some(place, |column, place| column.max_h(place.tallest()))
+                .when_some(place, |column, place| column.max_h(place.tallest() - bar))
                 .child(
                     div()
                         .relative()

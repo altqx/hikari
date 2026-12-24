@@ -963,6 +963,7 @@ pub fn open_resample_window(opener: Option<&mut Window>, cx: &mut App) -> Result
         size: size(px(WIDTH), px(HEIGHT)),
         modal: true,
         resizable: false,
+        flush: false,
         plain_initial_focus: false,
     };
     open_dialog_window(spec, opener, cx, move |window, cx| {

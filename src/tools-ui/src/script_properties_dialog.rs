@@ -1015,6 +1015,7 @@ pub fn open_script_properties_window(
         size: size(px(WIDTH), px(COLLAPSED_HEIGHT)),
         modal: true,
         resizable: false,
+        flush: false,
         plain_initial_focus: false,
     };
     open_dialog_window(spec, opener, cx, move |window, cx| {

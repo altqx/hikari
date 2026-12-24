@@ -22,14 +22,14 @@ use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, body_text, focus_as_tab};
 use hikari_shell::{
     CommandRegistry, I18nHandle, LocaleChanged, LocaleDirectionExt as _, SettingsHandle,
-    ToastButton, ToastHandle, ToastLevel, dialog_text_size,
+    ToastButton, ToastHandle, ToastLevel, ask_before_close, dialog_text_size, framed_dialog_size,
 };
 use serde_json::Value;
 
 use super::dialog_window::{
-    DialogChrome, DialogSpec, SectionToggle, ask_before_close, check_box, default_button,
-    dialog_chrome, field_box, framed_size, icon, icon_text_button, open_dialog, palette,
-    plain_button, primary_button, retitle_with_language, row, tr, tr_args, tr_count,
+    DialogChrome, DialogSpec, SectionToggle, check_box, default_button, dialog_chrome, field_box,
+    icon, icon_text_button, open_dialog, palette, plain_button, primary_button,
+    retitle_with_language, row, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
 use super::telemetry::{self, EntitySettings};
@@ -785,7 +785,7 @@ impl Render for CrashReportWindow {
         if let Some(body) = self.body_height {
             let now = window.bounds().size;
             let content = gpui::size(now.width, px(body + AROUND_BODY));
-            let height = framed_size(content, window, cx).height;
+            let height = framed_dialog_size(content, window, cx).height;
             if now.height != height {
                 hikari_dock::resize_on_screen(window, gpui::size(now.width, height), cx);
             }
@@ -947,9 +947,9 @@ impl Render for CrashReportWindow {
                 body: vec![measured_body(body, cx)],
                 leading,
                 buttons,
-                flush: false,
             },
             &self.focus,
+            window,
             cx,
             move |window, cx| {
                 dismiss_unanswered(source, cx);
