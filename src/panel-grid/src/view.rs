@@ -22,10 +22,11 @@ use hikari_dock::{BasePanel, DockPanelEntry, DockToolbarRoom, Panel, PanelEvent}
 use hikari_document::{CommandRefusal, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{
     ComparisonKind, CurrentMisspell, FilterPredicate, FoldState as GridFoldState, GridColumn,
-    GridSelection, GridTagsMode, HiddenBlockKind, LineComparison, LineFilterModel, LineTableModel,
-    MadeRow, MarkColour, MinimapExternalMarks, OriginalColumns, PasteConversion, ReviewMark,
-    ReviewState, RowKind, RowMarkKind as ShownMark, ShowOnly, ShownRow, SourceControlMark,
-    SourceKind, column, copy_columns, filter_by, label_slot, line_state, paste_columns,
+    GridSelection, GridTagsMode, HiddenBlockKind, LegacyTimebase, LineComparison, LineFilterModel,
+    LineTableModel, MadeRow, MarkColour, MinimapExternalMarks, OriginalColumns, PasteConversion,
+    ReviewMark, ReviewState, RowKind, RowMarkKind as ShownMark, ShowOnly, ShownRow,
+    SourceControlMark, SourceKind, column, copy_columns, filter_by, label_slot, line_state,
+    paste_columns,
 };
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{HssBinding, is_split_group, move_together};
@@ -402,6 +403,21 @@ impl GridView {
         self.apply_preferences(next, emit_filter, cx);
     }
 
+    pub fn set_frame_timebase(&mut self, frames: Option<LegacyTimebase>, cx: &mut Context<Self>) {
+        if self.model.set_frame_timebase(frames) {
+            self.clear_shaped_lines();
+            cx.notify();
+        }
+    }
+
+    pub fn sync_frame_timebase(&mut self, cx: &mut Context<Self>) {
+        let frames = self
+            .prefs
+            .show_frames
+            .then(|| crate::commands::timebase(cx));
+        self.set_frame_timebase(frames, cx);
+    }
+
     fn apply_preferences(
         &mut self,
         next: GridPreferences,
@@ -433,6 +449,15 @@ impl GridView {
         }
         if !self.prefs.mark_current_frame {
             self.set_lines_on_frame(&[], cx);
+        }
+        if !was_managed || prev.show_frames != self.prefs.show_frames {
+            let frames = self
+                .prefs
+                .show_frames
+                .then(|| crate::commands::timebase(cx));
+            if self.model.set_frame_timebase(frames) {
+                self.clear_shaped_lines();
+            }
         }
         self.sync_i18n_headers(cx);
 
@@ -4460,11 +4485,15 @@ impl GridPanelView {
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subs.push(
                 cx.subscribe(&media, |this, media, event: &MediaSessionChanged, cx| {
+                    if event.timeline_changed {
+                        this.grid.update(cx, |g, cx| g.sync_frame_timebase(cx));
+                    }
                     if event.timeline_changed || event.frame_changed || event.clock_changed {
                         this.follow_shown_frame(&media, cx);
                     }
                 }),
             );
+            panel.grid.update(cx, |g, cx| g.sync_frame_timebase(cx));
             panel.sync_playing_frame(&media, cx);
             if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
                 subs.push(

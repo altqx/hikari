@@ -999,11 +999,15 @@ impl LineTableModel {
         })
     }
 
-    pub fn set_frame_timebase(&mut self, mut frames: Option<LegacyTimebase>) {
+    pub fn set_frame_timebase(&mut self, mut frames: Option<LegacyTimebase>) -> bool {
         if frames.as_ref().is_some_and(|f| !f.exact()) {
             frames = None;
         }
+        if self.frames == frames {
+            return false;
+        }
         self.frames = frames;
+        true
     }
 
     pub fn set_qc_marks(&mut self, marks: HashMap<LineId, Vec<String>>, current: Option<LineId>) {
