@@ -1,6 +1,6 @@
 use crate::Inputs;
-use crate::motion::{frame_times, frames_of, motion_block, options_of, track_of};
-use hikari_document::{Command, CommandRefusal, DocumentSession};
+use crate::motion::{frame_times, frames_of, motion_block, options_of, shift, track_of};
+use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_hss::{HssBlock, HssDocument, HssId, MotionBlock};
 use hikari_hss_session::{HssBinding, edit_hss, generator_of, insert_block, release_sources};
 use hikari_motion_data::{
@@ -107,6 +107,21 @@ pub fn selected_motion(session: &DocumentSession) -> Option<SelectedMotion> {
         track: track_of(motion, &motion.track).ok()?,
         options: options_of(motion).ok()?,
     })
+}
+
+/// How far a `[motion]` block moves `line` of `document` at `ms` of the video, in script pixels. `None` when no block
+/// moves it.
+pub fn motion_shift(
+    document: &SubtitleDocument,
+    line: &Line,
+    video: &FrameTimes,
+    ms: i64,
+) -> Option<[f64; 2]> {
+    let binding = HssBinding::of(document)?;
+    let HssBlock::Motion(motion) = generator_of(binding.hss(), &binding.hss_id(line.id)?)? else {
+        return None;
+    };
+    shift(motion, document, line, video, ms).filter(|_| !line.comment)
 }
 
 fn followed_block(session: &DocumentSession) -> Option<(&MotionBlock, Vec<LineId>)> {
@@ -403,6 +418,27 @@ style: Sign
         document.lines().map(line).collect()
     }
 
+    fn assert_shift_leads_to(made: &SubtitleDocument, document: &SubtitleDocument) {
+        let is_sign = |line: &&SharedLine| line.text.ends_with(b"two");
+        let sign = document.lines().find(is_sign).expect("the sign");
+        for line in made.lines().filter(is_sign) {
+            let text = String::from_utf8_lossy(&line.text);
+            let Some((_, place)) = text.split_once("\\pos(") else {
+                continue;
+            };
+            let (place, _) = place.split_once(')').expect("a place");
+            let place = place
+                .split(',')
+                .map(|n| n.parse::<f64>().expect("a number"));
+            let frame = times().frame_from_ms(line.start.value.microseconds() / 1000);
+            let shift = motion_shift(document, sign, &times(), times().start_of(frame));
+            let shift = shift.expect("the block moves it");
+            for ((own, by), wanted) in [300.0, 200.0].into_iter().zip(shift).zip(place) {
+                assert!((own + by - wanted).abs() < 1e-6, "{own} {by} {wanted}");
+            }
+        }
+    }
+
     #[test]
     fn a_motion_block_makes_the_lines_apply_motion_data_makes_in_an_ass() {
         let options = |change: fn(&mut MotionOptions)| {
@@ -475,6 +511,7 @@ style: Sign
             let with_motion = saved(&hss);
             assert_eq!(with_motion.matches("[motion ").count(), 1, "{with_motion}");
             let made = compiled(&with_motion, false).expect("it compiles");
+            assert_shift_leads_to(&made, hss.document());
             let mut wanted = shown(ass.document());
             let mut got = shown(&made);
             assert!(got.len() > 20 || options.linear, "{got:#?}");

@@ -1030,6 +1030,16 @@ impl VideoView {
         )
     }
 
+    /// This view with every script point `by` script pixels further.
+    pub fn moved_by(&self, by: PointF) -> Self {
+        let mut view = self.clone();
+        if by != PointF::default() {
+            view.zoom_move.x -= by.x / self.coeff_w();
+            view.zoom_move.y -= by.y / self.coeff_h();
+        }
+        view
+    }
+
     pub fn set_device_pixel_ratio(&mut self, ratio: f64) {
         self.dpr = if ratio > 0.0 { ratio } else { 1.0 };
     }

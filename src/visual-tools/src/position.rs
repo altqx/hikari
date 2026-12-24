@@ -946,6 +946,10 @@ impl VisualTool for PositionTool {
                 if let Some(mov) = pos.mov {
                     conv = calc_move_position(conv, &mov, time);
                 }
+                let beside = host.view().script_to_view(host.shown_beside(pos.line));
+                let origin = host.view().script_to_view(PointF::default());
+                conv.x += beside.x - origin.x;
+                conv.y += beside.y - origin.y;
                 draw_cross(&mut out, conv, 0xFFFF_0000);
                 draw_rect(&mut out, conv, false, 5.0);
                 out.named.push(NamedHandle {
