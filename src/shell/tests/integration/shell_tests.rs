@@ -634,12 +634,14 @@ fn each_window_keeps_its_own_notices_and_a_closed_one_leaves_only_running_work(
     workspace.update(cx, |w, cx| w.activate_window(second, cx));
     host.update(cx, |h, cx| {
         h.push_logged(
-            ToastLevel::Error,
-            "of first",
-            "",
-            None,
-            Some(first),
-            Vec::new(),
+            hikari_shell::LoggedToast {
+                level: ToastLevel::Error,
+                title: "of first".into(),
+                text: "".into(),
+                details: None,
+                window: Some(first),
+                actions: Vec::new(),
+            },
             cx,
         );
         h.push_progress(ToastLevel::Info, "loading", None, None, None, cx);
@@ -663,12 +665,14 @@ fn each_window_keeps_its_own_notices_and_a_closed_one_leaves_only_running_work(
 
     host.update(cx, |h, cx| {
         h.push_logged(
-            ToastLevel::Error,
-            "late",
-            "",
-            None,
-            Some(second),
-            Vec::new(),
+            hikari_shell::LoggedToast {
+                level: ToastLevel::Error,
+                title: "late".into(),
+                text: "".into(),
+                details: None,
+                window: Some(second),
+                actions: Vec::new(),
+            },
             cx,
         );
     });
