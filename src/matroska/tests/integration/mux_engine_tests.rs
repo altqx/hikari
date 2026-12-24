@@ -19,8 +19,8 @@ use hikari_matroska::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
     MIN_MKVTOOLNIX_VERSION, MayReplace, MkvToolNixTools, MkvToolNixVersion, MuxAttachmentPlan,
     MuxError, MuxMismatch, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens, TrackFlag,
-    TrackMismatch, TrackType, VideoHashCache, compute_mux_input_hash, deterministic_seed,
-    expand_output_pattern, find_mkvtoolnix, font_mime_type, mkvmerge_version,
+    TrackMismatch, TrackType, TypedName, VideoHashCache, compute_mux_input_hash,
+    deterministic_seed, expand_output_pattern, find_mkvtoolnix, font_mime_type, mkvmerge_version,
     parse_mkvmerge_version, read_source, verify_muxed_output,
 };
 use hikari_matroska::timecodes::Timecodes;
@@ -266,6 +266,21 @@ keep = false
             part: "resolution".to_owned()
         })
     );
+    let typed = |typed| {
+        let shown = "/raws {BD}/mux/ep04_{crc32}.mkv";
+        TypedName { typed, shown }.output(&tokens)
+    };
+    assert_eq!(
+        typed("/raws {BD}/mux/{title} {episode}_{crc32}.mkv").unwrap(),
+        "/raws {BD}/mux/Show 04_{crc32}.mkv"
+    );
+    let unknown = |part: &str| {
+        Err(MuxError::UnknownNamePart {
+            part: part.to_owned(),
+        })
+    };
+    assert_eq!(typed("/raws {BD}/{resolution}.mkv"), unknown("resolution"));
+    assert_eq!(typed("/raws {BD}/{hss.mkv"), unknown("hss.mkv"));
     let climbing = OutputTokens {
         title: "../../a:b".to_owned(),
         episode: "..".to_owned(),

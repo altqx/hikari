@@ -4084,6 +4084,17 @@ impl<'a> Parser<'a> {
         });
         let maker_ids: HashSet<HssId> = makers.filter_map(HssBlock::id).cloned().collect();
         let in_parent_cycle = ids_in_parent_cycles(&chapter_parents);
+        let editions = doc.blocks.iter().filter_map(|block| match block {
+            HssBlock::Edition(edition) => Some(edition),
+            _ => None,
+        });
+        let default_edition = editions.clone().find(|edition| edition.default);
+        let default_edition = default_edition.or_else(|| editions.clone().next());
+        let default_edition = default_edition.map(|edition| &edition.id);
+        let ordered_editions: HashSet<&HssId> = editions
+            .filter(|edition| edition.ordered)
+            .map(|edition| &edition.id)
+            .collect();
         for block in &doc.blocks {
             match block {
                 HssBlock::Group(g) => {
@@ -4140,6 +4151,18 @@ impl<'a> Parser<'a> {
                     }
                 }
                 HssBlock::Chapter(c) => {
+                    let edition = edition_of(&c.id, &chapter_parents, &edition_ids);
+                    let edition = edition.or(default_edition);
+                    if c.end.is_none() && edition.is_some_and(|id| ordered_editions.contains(id)) {
+                        self.push_diag(
+                            HssSeverity::Warning,
+                            HssDiagnosticKind::ChapterWithoutEndInOrderedEdition {
+                                chapter_id: c.id.clone(),
+                            },
+                            self.pos_for_offset(c.meta.span.offset),
+                            c.id.as_str(),
+                        );
+                    }
                     if let Some(parent) = &c.parent {
                         if !edition_ids.contains(parent) && !chapter_ids.contains(parent) {
                             self.push_diag(
@@ -4420,6 +4443,17 @@ fn parse_hashed_file(s: &str) -> Option<HashedFile> {
         path: path.to_owned(),
         sha256: hash.to_owned(),
     })
+}
+
+/// `None` for a chapter that goes to the default edition.
+fn edition_of<'a>(
+    chapter: &'a HssId,
+    parents: &'a HashMap<HssId, HssId>,
+    editions: &HashSet<HssId>,
+) -> Option<&'a HssId> {
+    const MAX_DEPTH: usize = 64;
+    let above = std::iter::successors(Some(chapter), |id| parents.get(*id));
+    above.take(MAX_DEPTH + 1).find(|id| editions.contains(*id))
 }
 
 fn ids_in_parent_cycles(parents: &HashMap<HssId, HssId>) -> HashSet<&HssId> {

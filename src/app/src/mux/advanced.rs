@@ -1355,7 +1355,28 @@ impl MuxWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let line = palette(cx).line;
+        let p = palette(cx);
+        let line = p.line;
+        let problems = self.problems(plan, cx).into_iter();
+        let problems = problems.map(|problem| {
+            row(cx)
+                .flex_none()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(12.0))
+                .py(px(6.0))
+                .text_color(p.raw_danger.to_hsla())
+                .children(icon(
+                    "notice-warning",
+                    14.0,
+                    p.raw_danger,
+                    p.raw_danger,
+                    window,
+                    cx,
+                ))
+                .child(div().flex_1().min_w_0().child(problem))
+        });
+        let problems: Vec<Div> = problems.collect();
         div()
             .flex_1()
             .min_h_0()
@@ -1364,6 +1385,7 @@ impl MuxWindow {
             .border_1()
             .border_color(line)
             .rounded(px(5.0))
+            .children(problems)
             .child(
                 row(cx)
                     .flex_1()
