@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnchoredPositionMode, AnyView, App, AppContext as _, BorrowAppContext as _, Bounds,
+    Anchor, AnchoredPositionMode, AnyView, App, AppContext as _, BorrowAppContext as _, Bounds,
     ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, Font, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent, Keystroke, LayoutId, Modifiers,
@@ -1520,88 +1520,73 @@ impl GridView {
         let mut rests_on = None;
 
         if local_x >= 0.0 && local_y >= 0.0 && !self.layout.on_horizontal_bar(local_y) {
-            if local_x > self.layout.viewport_width() && self.layout.vertical_scrollbar_shown() {
-                let track_top = self.layout.geometry.header_height;
-                let track_h = (self.layout.viewport_height() - track_top).max(1.0);
-                let (hover_row, _) = MinimapState::scroll_y_for_track_y(
-                    local_y,
-                    track_top,
-                    track_h,
-                    &self.layout,
-                    self.row_count(),
-                );
-                self.minimap.set_hover_row(hover_row);
-                if let Some(row) = hover_row
-                    && let Some(tip) =
-                        MinimapState::hover_tooltip_for(&self.model, &self.filter, row)
-                {
+            if self.on_vertical_bar(local_x) {
+                if let Some(tip) = self.minimap_words_at(local_y, cx) {
                     next_tip = tip;
+                    next_cell = Some(Bounds::new(
+                        point(px(self.layout.viewport_width()), px(local_y)),
+                        size(px(self.layout.v_scrollbar_room), px(0.0)),
+                    ));
                 }
-            } else {
-                self.minimap.set_hover_row(None);
-                if local_y < self.layout.geometry.header_height {
-                    if let Some(vis_col) = self.layout.column_at(local_x)
-                        && let Some(col) = self.layout.column(vis_col)
-                        && let Some(tip) = self.header_tooltip_for(col)
-                    {
-                        next_tip = tip.to_owned();
-                        next_cell = Some(self.layout.header_cell_rect(vis_col));
-                    }
-                } else if let Some(proxy_row) = self.row_at(local_y)
-                    && let Some(label) = self.made_label_at(local_x, proxy_row)
+            } else if local_y < self.layout.geometry.header_height {
+                if let Some(vis_col) = self.layout.column_at(local_x)
+                    && let Some(col) = self.layout.column(vis_col)
+                    && let Some(tip) = self.header_tooltip_for(col)
                 {
-                    let source = self.line_at_row(proxy_row);
-                    next_tip = source
-                        .and_then(|line| self.made_run_words(line))
-                        .unwrap_or_default();
-                    next_cell = Some(label);
-                } else if let Some(proxy_row) = self.row_at(local_y)
-                    && let Some(made) = self.made_row_at(proxy_row)
+                    next_tip = tip.to_owned();
+                    next_cell = Some(self.layout.header_cell_rect(vis_col));
+                }
+            } else if let Some(proxy_row) = self.row_at(local_y)
+                && let Some(label) = self.made_label_at(local_x, proxy_row)
+            {
+                let source = self.line_at_row(proxy_row);
+                next_tip = source
+                    .and_then(|line| self.made_run_words(line))
+                    .unwrap_or_default();
+                next_cell = Some(label);
+            } else if let Some(proxy_row) = self.row_at(local_y)
+                && let Some(made) = self.made_row_at(proxy_row)
+            {
+                let column = self.layout.index_of(GridColumn::Text);
+                if let Some(vis_col) = column.filter(|c| self.layout.column_at(local_x) == Some(*c))
+                    && let Some(text) = self.made_full_text(made)
                 {
-                    let column = self.layout.index_of(GridColumn::Text);
-                    if let Some(vis_col) =
-                        column.filter(|c| self.layout.column_at(local_x) == Some(*c))
-                        && let Some(text) = self.made_full_text(made)
-                    {
-                        next_tip = text;
-                        next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
+                    next_tip = text;
+                    next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
+                }
+            } else if let Some(proxy_row) = self.row_at(local_y)
+                && let Some(vis_col) = self.layout.column_at(local_x)
+                && self.layout.column(vis_col) == Some(GridColumn::Number)
+                && let Some(src) = self.filter.source_row(proxy_row)
+            {
+                let mut notes: Vec<&str> = self
+                    .model
+                    .qc_notes_at(src)
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
+                if let Some(source) = self.model.source_row(src) {
+                    notes.extend(source.open_notes.iter().map(|note| note.text.as_str()));
+                    if let Some(SourceKind::Included { file }) = &source.kind {
+                        notes.insert(0, file);
                     }
-                } else if let Some(proxy_row) = self.row_at(local_y)
-                    && let Some(vis_col) = self.layout.column_at(local_x)
-                    && self.layout.column(vis_col) == Some(GridColumn::Number)
-                    && let Some(src) = self.filter.source_row(proxy_row)
-                {
-                    let mut notes: Vec<&str> = self
-                        .model
-                        .qc_notes_at(src)
-                        .iter()
-                        .map(String::as_str)
-                        .collect();
-                    if let Some(source) = self.model.source_row(src) {
-                        notes.extend(source.open_notes.iter().map(|note| note.text.as_str()));
-                        if let Some(SourceKind::Included { file }) = &source.kind {
-                            notes.insert(0, file);
-                        }
+                }
+                for mark in self.model.row_marks_at(src) {
+                    if !mark.note.is_empty() {
+                        notes.push(mark.note.as_str());
                     }
-                    for mark in self.model.row_marks_at(src) {
-                        if !mark.note.is_empty() {
-                            notes.push(mark.note.as_str());
-                        }
-                    }
-                    rests_on = self.model.line_at(src);
-                    let rest = self
-                        .rest
-                        .as_ref()
-                        .filter(|rest| Some(rest.line) == rests_on);
-                    notes.extend(rest.and_then(|rest| rest.note.as_deref()));
-                    if !notes.is_empty() {
-                        next_tip = notes.join("\n");
-                        next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
-                    }
+                }
+                rests_on = self.model.line_at(src);
+                let rest = self
+                    .rest
+                    .as_ref()
+                    .filter(|rest| Some(rest.line) == rests_on);
+                notes.extend(rest.and_then(|rest| rest.note.as_deref()));
+                if !notes.is_empty() {
+                    next_tip = notes.join("\n");
+                    next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
                 }
             }
-        } else {
-            self.minimap.set_hover_row(None);
         }
 
         if rests_on != self.rest.as_ref().map(|rest| rest.line) {
@@ -1615,9 +1600,44 @@ impl GridView {
         &self.hover_tooltip
     }
 
+    fn on_vertical_bar(&self, local_x: f32) -> bool {
+        local_x > self.layout.viewport_width() && self.layout.vertical_scrollbar_shown()
+    }
+
+    fn minimap_words_at(&self, local_y: f32, cx: &App) -> Option<String> {
+        let panel = self.layout.total_size;
+        let track_top = self.layout.geometry.header_height;
+        let on_minimap = local_y >= track_top
+            && self.minimap.effective_mode(panel.width, panel.height) == ScrollbarMode::Minimap;
+        if !on_minimap {
+            return None;
+        }
+        let track_h = (self.layout.viewport_height() - track_top).max(1.0);
+        let (row, _) = MinimapState::scroll_y_for_track_y(
+            local_y,
+            track_top,
+            track_h,
+            &self.layout,
+            self.row_count(),
+        );
+        let shown = self.filter.shown_row(row?)?;
+        let line = match shown {
+            ShownRow::Line(line) => line,
+            ShownRow::Made(made) => self.model.row_of(made.source)?,
+        };
+        let time = |column| match shown {
+            ShownRow::Line(line) => self.model.display_text(line, column),
+            ShownRow::Made(made) => self.made_cell_text(made, column),
+        };
+        let mut args = FluentArgs::new();
+        args.set("arg1", self.model.display_text(line, GridColumn::Number));
+        let line = self.with_menu_i18n(cx, |i18n| i18n.format("grid-line", &args));
+        let (start, end) = (time(GridColumn::Start), time(GridColumn::End));
+        Some(format!("{line} · {start}–{end}"))
+    }
+
     pub fn clear_hover(&mut self, cx: &mut Context<Self>) {
         self.rest = None;
-        self.minimap.set_hover_row(None);
         if !self.hover_tooltip.is_empty() || self.hover_tooltip_cell.is_some() {
             self.hover_tooltip.clear();
             self.hover_tooltip_cell = None;
@@ -1641,7 +1661,8 @@ impl GridView {
             return None;
         }
 
-        if local_x > self.layout.viewport_width() && self.layout.vertical_scrollbar_shown() {
+        if self.on_vertical_bar(local_x) {
+            self.clear_hover(cx);
             let track_top = self.layout.geometry.header_height;
             let track_h = (self.layout.viewport_height() - track_top).max(1.0);
             let (_, target_y) = MinimapState::scroll_y_for_track_y(
@@ -2672,10 +2693,17 @@ impl GridView {
                 view: cx.entity().clone(),
             })
             .children(self.hover_tooltip_cell.map(|cell| {
-                let below = point(cell.left(), cell.bottom() + px(HOVER_TOOLTIP_GAP));
+                let gap = px(HOVER_TOOLTIP_GAP);
+                let on_minimap = cell.left() >= px(self.layout.viewport_width());
+                let (corner, place) = if on_minimap {
+                    (Anchor::TopRight, point(cell.left() - gap, cell.top()))
+                } else {
+                    (Anchor::TopLeft, point(cell.left(), cell.bottom() + gap))
+                };
                 let text = SharedString::from(self.hover_tooltip.clone());
                 let tip = anchored()
-                    .position(below)
+                    .anchor(corner)
+                    .position(place)
                     .position_mode(AnchoredPositionMode::Local)
                     .snap_to_window()
                     .child(tooltip_body(text, window, cx));
