@@ -527,6 +527,7 @@ function Change:set_info(key, value) end
 ---@field revision hikari.Revision
 ---@field inserted hikari.LineId[] New Lines, in edit order.
 ---@field changed boolean False when the edits changed nothing: no undo step was added.
+---@field idleTemplates? hikari.LineId[] Edited Lines of a .hss that hold an ASS template, its code or a graph. There they are plain comments and make no Lines: a .hss runs only its own template and graph blocks. Given only when there are any.
 
 ---The params of selection.set.
 ---@class hikari.SelectionSetParams
@@ -1341,6 +1342,7 @@ function Change:set_info(key, value) end
 ---@field revision hikari.Revision
 ---@field inserted hikari.LineId[] New Lines, in edit order.
 ---@field changed boolean False when the edits changed nothing: no undo step was added.
+---@field idleTemplates? hikari.LineId[] Edited Lines of a .hss that hold an ASS template, its code or a graph. There they are plain comments and make no Lines: a .hss runs only its own template and graph blocks. Given only when there are any.
 
 ---The params of programs.run.
 ---@class hikari.ProgramsRunParams

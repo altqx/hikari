@@ -579,6 +579,7 @@ Applies edits prepared against a revision as one undo step; a stale revision cha
 | `revision` | [Revision](#revision) | yes |  |
 | `inserted` | array of [LineId](#lineid) | yes | New Lines, in edit order. |
 | `changed` | boolean | yes | False when the edits changed nothing: no undo step was added. |
+| `idleTemplates` | array of [LineId](#lineid) |  | Edited Lines of a .hss that hold an ASS template, its code or a graph. There they are plain comments and make no Lines: a .hss runs only its own template and graph blocks. Given only when there are any. |
 
 ### `selection.set`
 
@@ -2219,6 +2220,7 @@ Applies one of a problem's quick fixes through document.apply, as one undo step 
 | `revision` | [Revision](#revision) | yes |  |
 | `inserted` | array of [LineId](#lineid) | yes | New Lines, in edit order. |
 | `changed` | boolean | yes | False when the edits changed nothing: no undo step was added. |
+| `idleTemplates` | array of [LineId](#lineid) |  | Edited Lines of a .hss that hold an ASS template, its code or a graph. There they are plain comments and make no Lines: a .hss runs only its own template and graph blocks. Given only when there are any. |
 
 ### `programs.run`
 
