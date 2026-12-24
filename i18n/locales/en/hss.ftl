@@ -297,6 +297,9 @@ hss-bake-bar-edit = Edit line { $line }
 # Keeps the line generated and stores the change beside its source
 hss-bake-bar-change = Change only this line
 
+# In the place of “Change only this line” after Delete: it does so at once
+hss-bake-bar-leave-out = Leave only this line out
+
 hss-bake-bar-bake = Bake into ordinary lines
 
 hss-generated-bake = Bake
@@ -404,6 +407,9 @@ hss-generated-remove = Remove effect
 hss-generated-undo = Undo
 
 hss-change-line = Change only this line
+
+# In the menu of a generated line: opens a window
+hss-change-line-menu = Change only this line…
 
 # { $line } is the number of the source line
 hss-change-stays = Line { $line } makes this line. Your change stays when its lines are made again.
