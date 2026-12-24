@@ -64,6 +64,7 @@ Typing in, pasting into or deleting a generated Line doesn't change it. The shar
 
 > This line is made from line 12. **Edit line 12** · **Change only this line** · **Bake into ordinary lines** · ×
 
+- A letter that is a shortcut in the Grid runs the shortcut. The ones shared with the Audio and Video panels ask too while no audio or video is open.
 - **Edit line 12** is the primary button. It goes to the source line, for karaoke to the right syllable. Enter on a generated Line does the same.
 - **Change only this line** keeps the line generated, and lays the change over it each time it is made (["Changes to generated Lines"](../formats/hss.md#changes-to-generated-lines)). A window opens with the Line's text, start, end, layer and style. It also has **Leave this line out**, and **Undo this change** once there is one. Delete on a generated Line and then **Change only this line** leaves it out at once.
 - A changed generated Line has a dot. The context menu has **Undo this change** on it, and **Undo changes in its generated lines** on its source, which also brings back the lines left out.
