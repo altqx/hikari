@@ -48,6 +48,18 @@ impl ChapterSet {
     pub fn is_empty(&self) -> bool {
         self.editions.iter().all(|e| e.atoms.is_empty())
     }
+
+    /// The first chapter without the end that each one of an ordered edition needs.
+    pub fn without_needed_end(&self) -> Option<&ChapterAtom> {
+        fn without_end(atoms: &[ChapterAtom]) -> Option<&ChapterAtom> {
+            atoms.iter().find_map(|atom| match atom.end_ns {
+                None => Some(atom),
+                Some(_) => without_end(&atom.children),
+            })
+        }
+        let mut ordered = self.editions.iter().filter(|edition| edition.ordered);
+        ordered.find_map(|edition| without_end(&edition.atoms))
+    }
 }
 
 const MAX_CHAPTER_DEPTH: usize = 64;

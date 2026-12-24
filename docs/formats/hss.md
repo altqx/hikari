@@ -568,7 +568,7 @@ A Matroska edition (Q932). Chapters without an edition don't need one: a file wi
 | `default`, `hidden`, `ordered` | Flags | off |
 
 - **One default edition.** When none has `default`, the first is the default. A second `default` is listed in Problems.
-- **Ordered editions** need an `end:` on each of their chapters. Linked segments are a Future card.
+- **Ordered editions** need an `end:` on each of their chapters. One without it is listed in Problems, and the mux refuses these chapters. Linked segments are a Future card.
 
 ### `[chapter id] start`
 

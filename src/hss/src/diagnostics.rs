@@ -106,6 +106,9 @@ pub enum HssDiagnosticKind {
         chapter_id: HssId,
         target: HssId,
     },
+    ChapterWithoutEndInOrderedEdition {
+        chapter_id: HssId,
+    },
     SyllableOrderDecreasing,
     SyllablePastBlockEnd,
     BodyEndsWithEmptyLine {
