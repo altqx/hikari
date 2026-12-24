@@ -787,7 +787,7 @@ impl Render for CrashReportWindow {
             let content = gpui::size(now.width, px(body + AROUND_BODY));
             let height = framed_size(content, window, cx).height;
             if now.height != height {
-                window.resize(gpui::size(now.width, height));
+                hikari_dock::resize_on_screen(window, gpui::size(now.width, height), cx);
             }
         }
         let entity = cx.entity().downgrade();

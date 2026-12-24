@@ -822,7 +822,7 @@ pub(crate) fn grow_window(height: f32, window: &mut Window, cx: &App) {
     let width = window.bounds().size.width;
     let height = framed_size(size(width, px(height)), window, cx).height;
     if window.bounds().size.height < height {
-        window.resize(size(width, height));
+        hikari_dock::resize_on_screen(window, size(width, height), cx);
     }
 }
 

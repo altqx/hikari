@@ -2502,7 +2502,7 @@ fn holds(outer: &Bounds<Pixels>, inner: &Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
-fn whole_on(frame: Bounds<Pixels>, target: Bounds<Pixels>) -> Bounds<Pixels> {
+pub(crate) fn whole_on(frame: Bounds<Pixels>, target: Bounds<Pixels>) -> Bounds<Pixels> {
     let outer = Size {
         width: frame.size.width.min(target.size.width),
         height: frame.size.height.min(target.size.height),

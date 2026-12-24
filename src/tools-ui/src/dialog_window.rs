@@ -353,10 +353,12 @@ impl DialogLayout {
                         if (wanted.height - viewport.height).abs() > px(0.5)
                             || (wanted.width - viewport.width).abs() > px(0.5)
                         {
-                            window.on_next_frame(move |window, _| {
-                                window.resize(wanted);
+                            window.on_next_frame(move |window, cx| {
                                 if let Some(place) = place {
+                                    window.resize(wanted);
                                     window.set_position(place.centred(wanted).origin);
+                                } else {
+                                    hikari_dock::resize_on_screen(window, wanted, cx);
                                 }
                             });
                         }
