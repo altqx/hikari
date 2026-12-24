@@ -1,8 +1,9 @@
 use gpui::{
-    App, CursorStyle, Hsla, PathBuilder, Pixels, Point, Rgba, SharedString, TextAlign, TextRun,
-    Window, point, px, rgba,
+    App, CursorStyle, Hsla, PathBuilder, Pixels, Point, Rgba, SharedString, Size, TextAlign,
+    TextRun, Window, WindowTextSystem, point, px, rgba, size,
 };
 use hikari_seams::VideoViewport;
+use hikari_theme::{UiFont, points_to_px};
 use hikari_visual_tools::{
     Overlay, OverlayCircle, OverlayLine, OverlayPolygon, OverlayText, PointD, PointF, PointerShape,
     SourceGeometry, VideoView,
@@ -205,6 +206,58 @@ fn paint_circle(
     }
 }
 
+/// qt-final's label font: bold, four points above the program font.
+pub(crate) struct LabelFont {
+    font: gpui::Font,
+    size: Pixels,
+    line_height: Pixels,
+}
+
+impl LabelFont {
+    pub(crate) fn current(cx: &App) -> Self {
+        let program = UiFont::current(cx);
+        let size = px(points_to_px(program.points + 4.0));
+        Self {
+            line_height: program.text_line_height(size, cx),
+            font: gpui::font(program.family).bold(),
+            size,
+        }
+    }
+
+    pub(crate) fn measure(&self, text: &str, cx: &App) -> Size<Pixels> {
+        let run = self.run(text, Hsla::default());
+        let line = WindowTextSystem::new(cx.text_system().clone()).shape_line(
+            SharedString::from(text.replace('\n', " ")),
+            self.size,
+            &[run],
+            None,
+        );
+        size(line.width(), self.line_height)
+    }
+
+    fn run(&self, text: &str, color: Hsla) -> TextRun {
+        TextRun {
+            len: text.len(),
+            font: self.font.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }
+    }
+}
+
+const AROUND: [(f32, f32); 8] = [
+    (-1.0, -1.0),
+    (0.0, -1.0),
+    (1.0, -1.0),
+    (-1.0, 0.0),
+    (1.0, 0.0),
+    (-1.0, 1.0),
+    (0.0, 1.0),
+    (1.0, 1.0),
+];
+
 fn paint_text(
     item: &OverlayText,
     origin_x: f32,
@@ -216,68 +269,38 @@ fn paint_text(
     if item.text.is_empty() || !argb_has_ink(item.argb) {
         return;
     }
-    let font = window.text_style().font();
-    let font_size = px(if item.pixel_size > 0 {
-        (item.pixel_size as f32 * inv_dpr).max(9.0)
+    let label = LabelFont::current(cx);
+    let (font_size, line_height) = if item.pixel_size > 0 {
+        let size = px((item.pixel_size as f32 * inv_dpr).max(9.0));
+        (size, UiFont::current(cx).text_line_height(size, cx))
     } else {
-        12.0
-    });
-    let line_height = px(f32::from(font_size) * 1.25);
+        (label.size, label.line_height)
+    };
     let x = origin_x + item.rect.left as f32 * inv_dpr;
     let y = origin_y + item.rect.top as f32 * inv_dpr;
-    let color: Hsla = argb_to_rgba(item.argb).into();
+    let ink: Hsla = argb_to_rgba(item.argb).into();
 
     for (idx, line) in item.text.split('\n').enumerate() {
         if line.is_empty() {
             continue;
         }
-        let ly = y + idx as f32 * f32::from(line_height);
-        if item.outline {
-            let outline_run = [TextRun {
-                len: line.len(),
-                font: font.clone(),
-                color: argb_to_rgba(0xCC00_0000).into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }];
-            let shaped_outline = window.text_system().shape_line(
+        let top = y + idx as f32 * f32::from(line_height);
+        let mut draw = |color: Hsla, places: &[(f32, f32)]| {
+            let shaped = window.text_system().shape_line(
                 SharedString::from(line),
                 font_size,
-                &outline_run,
+                &[label.run(line, color)],
                 None,
             );
-            for (dx, dy) in [(-1.0f32, 0.0f32), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-                let _ = shaped_outline.paint(
-                    point(px(x + dx), px(ly + dy)),
-                    line_height,
-                    TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                );
+            for (dx, dy) in places {
+                let at = point(px(x + dx), px(top + dy));
+                let _ = shaped.paint(at, line_height, TextAlign::Left, None, window, cx);
             }
+        };
+        if item.outline {
+            draw(gpui::black(), &AROUND);
         }
-        let run = [TextRun {
-            len: line.len(),
-            font: font.clone(),
-            color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        }];
-        let shaped =
-            window
-                .text_system()
-                .shape_line(SharedString::from(line), font_size, &run, None);
-        let _ = shaped.paint(
-            point(px(x), px(ly)),
-            line_height,
-            TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
+        draw(ink, &[(0.0, 0.0)]);
     }
 }
 
