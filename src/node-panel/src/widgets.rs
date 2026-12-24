@@ -1021,12 +1021,19 @@ pub fn render_menu_rows(
                             .whitespace_nowrap()
                             .child(SharedString::from(item.text.clone())),
                     );
+                let keys_colour = if !item.enabled {
+                    pal.disabled
+                } else if lit {
+                    pal.on_accent
+                } else {
+                    pal.muted
+                };
                 if !item.keys.is_empty() {
                     row = row.child(
                         div()
                             .ps_for(pal.dir, px(24.0))
                             .pe_for(pal.dir, px(5.0))
-                            .text_color(if lit { pal.on_accent } else { pal.muted })
+                            .text_color(keys_colour)
                             .whitespace_nowrap()
                             .child(SharedString::from(item.keys.clone())),
                     );

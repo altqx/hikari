@@ -46,12 +46,17 @@ pub struct RenderedMenuRow {
     pub colours: MenuRowColours,
 }
 
-/// A menu row's label and shortcut colours. Disabled rows keep them, as in qt-final: only
-/// their icon and check box dim.
-pub fn menu_row_colours(theme: &ResolvedTheme) -> MenuRowColours {
+/// A menu row's label and shortcut colours while it isn't highlighted.
+pub fn menu_row_colours(theme: &ResolvedTheme, enabled: bool) -> MenuRowColours {
+    let roles = &theme.roles;
+    let (label, shortcut) = if enabled {
+        (roles.text(), roles.muted())
+    } else {
+        (roles.disabled(), roles.disabled())
+    };
     MenuRowColours {
-        label: colour_to_rgba(theme.roles.text()),
-        shortcut: colour_to_rgba(theme.roles.muted()),
+        label: colour_to_rgba(label),
+        shortcut: colour_to_rgba(shortcut),
     }
 }
 
