@@ -1,7 +1,10 @@
 use gpui::{Context, Subscription};
 use hikari_document::{SessionSerial, SharedLine};
 use hikari_export::ExportFormat;
-use hikari_shell::ShownLines;
+use hikari_hss_session::compiled_line_counts;
+use hikari_shell::{GeneratedLinesChanged, GeneratedLinesStore, ShownLines, generated_lines};
+use hikari_subtitle::LineId;
+use std::collections::HashMap;
 
 use super::ExportDialogView;
 use super::versions::MarkedLines;
@@ -20,21 +23,38 @@ pub(super) struct LineCounts {
     all: usize,
     shown: usize,
     marked: MarkedLines,
-    _shown_lines_sub: Subscription,
+    /// How many each Line writes, when that isn't one.
+    compiled: Option<HashMap<LineId, usize>>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl LineCounts {
     pub(super) fn new(cx: &mut Context<ExportDialogView>) -> Self {
+        let shown = cx.observe_global::<ShownLines>(|this, cx| {
+            this.line_counts.counted = None;
+            cx.notify();
+        });
+        let generated = GeneratedLinesStore::global(cx);
+        let generated = cx.subscribe(&generated, |this, _, event: &GeneratedLinesChanged, cx| {
+            if this.document_id == Some(event.document) {
+                this.line_counts.counted = None;
+                cx.notify();
+            }
+        });
         Self {
             counted: None,
             all: 0,
             shown: 0,
             marked: MarkedLines::default(),
-            _shown_lines_sub: cx.observe_global::<ShownLines>(|this, cx| {
-                this.line_counts.counted = None;
-                cx.notify();
-            }),
+            compiled: None,
+            _subscriptions: [shown, generated],
         }
+    }
+
+    /// How many a Line writes that the format takes.
+    pub(super) fn written_by(&self, line: LineId) -> usize {
+        let compiled = self.compiled.as_ref();
+        compiled.map_or(1, |counts| counts.get(&line).copied().unwrap_or(0))
     }
 
     pub(super) fn marked(&self) -> &MarkedLines {
@@ -60,6 +80,10 @@ impl ExportDialogView {
         };
         if self.line_counts.counted != Some(now) {
             self.take_shown_lines_while_active(cx);
+            let view = self.document_id.and_then(|id| generated_lines(id, cx));
+            let document = entity.read(cx).document();
+            self.line_counts.compiled =
+                view.map(|view| compiled_line_counts(document, &view, comments));
             let (mut all, mut shown) = (0, 0);
             for line in entity
                 .read(cx)
@@ -67,9 +91,10 @@ impl ExportDialogView {
                 .lines()
                 .filter(|line| writes(line))
             {
-                all += 1;
+                let written = self.line_counts.written_by(line.id);
+                all += written;
                 if (self.shown_lines.as_ref()).is_none_or(|lines| lines.contains(&line.id)) {
-                    shown += 1;
+                    shown += written;
                 }
             }
             self.line_counts.marked = MarkedLines::of(entity.read(cx).document(), comments);
@@ -80,7 +105,8 @@ impl ExportDialogView {
         let selected = (session.selection().selected.iter())
             .filter_map(|&id| session.document().line(id))
             .filter(|line| writes(line))
-            .count();
+            .map(|line| self.line_counts.written_by(line.id))
+            .sum();
         (self.line_counts.all, selected, self.line_counts.shown)
     }
 }

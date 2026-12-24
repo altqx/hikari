@@ -35,9 +35,7 @@ use hikari_shell::{
     maker_is_on_video, picture_shows_generated_lines, post_notice, shell_window_of, tried_lines,
     unseen_generated_sources, window_value,
 };
-use hikari_subtitle::{
-    AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
-};
+use hikari_subtitle::{AttachedFontSections, DocumentParts, LineFields, attached_fonts};
 use hikari_telemetry::FrameCounter;
 use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
@@ -93,10 +91,10 @@ struct SyncDedupe {
     fonts: Option<FontsKey>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 struct FontsKey {
     document: Option<DocumentId>,
-    attached: AttachedFontsKey,
+    attached: Option<AttachedFontSections<SharedLine>>,
     folders: Vec<(String, usize)>,
 }
 
@@ -116,9 +114,7 @@ fn sync_fonts(
         .unwrap_or_default();
     let key = FontsKey {
         document: document.map(|(id, _)| id),
-        attached: document
-            .map(|(_, document)| attached_fonts_key(document.parts()))
-            .unwrap_or_default(),
+        attached: document.and_then(|(_, document)| AttachedFontSections::of(document.parts())),
         folders: folders
             .iter()
             .map(|font| (font.name.clone(), font.bytes.as_ptr() as usize))
@@ -189,9 +185,13 @@ pub(crate) fn renderer_options(cx: &App) -> SaveOptions {
     }
 }
 
-fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
+pub(crate) fn shows_typing(cx: &App) -> bool {
+    !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx)
+}
+
+pub(crate) fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
     let mut document = session.document().clone();
-    if !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx)
+    if shows_typing(cx)
         && let Some(draft) = session.draft_record()
     {
         let _ = document.replace_line(SharedLine::from(draft));

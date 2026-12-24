@@ -29,6 +29,7 @@ use hikari_grid_core::{
     ReviewState, RowKind, RowMarkKind as ShownMark, ShownRow, SourceControlMark, SourceKind,
     column, copy_columns, filter_by, label_slot, line_state, paste_columns,
 };
+use hikari_hss::{HssDocument, HssId, line_makers};
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::HssBinding;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
@@ -46,9 +47,9 @@ use hikari_shell::{
     SlowLinesChanged, SlowLinesStore, WindowDocumentChanged, WindowSpelling, WorkspaceHandle,
     active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
-    generated_lines, note_command_use, shell_window_of, show_context_menu, shown_lines_changed,
-    shows_generated_lines, slow_line_menu, slow_sources, status_bar_in, unseen_generated_sources,
-    window_spell_checker,
+    generated_lines, hotkey_id_of, hotkey_window_of, note_command_use, shell_window_of,
+    show_context_menu, shown_lines_changed, shows_generated_lines, slow_line_choices,
+    slow_line_menu, slow_sources, status_bar_in, unseen_generated_sources, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
@@ -85,7 +86,8 @@ use crate::group_description::GroupDescriptionEdit;
 use crate::hss_rows::{same_source_rows, source_rows};
 use crate::karaoke_strip::{KARAOKE_ICON, KaraokeStrip, StripCache, paint_source_glyph};
 use crate::made_rows::{
-    BakeFor, MadeLabel, MadeRuns, RowLook, ask_to_bake, asks_to_bake, tool_icon,
+    BakeFor, MadeLabel, MadeRuns, RowLook, ask_to_bake, asks_to_bake, run_after_press,
+    tool_command, tool_icon,
 };
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::run_marks::unplaced_runs_rule;
@@ -1598,6 +1600,7 @@ impl GridView {
         local_y: f32,
         modifiers: Modifiers,
         double_click: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<GridClickEvent> {
         if self.layout.on_horizontal_bar(local_y) {
@@ -1652,7 +1655,7 @@ impl GridView {
         let line_id = self.line_at_row(proxy_row)?;
         if self.made_label_at(local_x, proxy_row).is_some() {
             if !double_click {
-                self.press_made_label(proxy_row, line_id, local_x, modifiers.alt, cx);
+                self.press_made_label(proxy_row, line_id, local_x, modifiers.alt, window, cx);
             }
             return None;
         }
@@ -1669,9 +1672,10 @@ impl GridView {
                 self.toggle_fold(first, cx);
                 return None;
             }
-            if let Some(tool) = self.source_tool_at(local_x, proxy_row) {
+            let tool = self.source_tool_at(local_x, proxy_row);
+            if let Some(command) = tool.and_then(tool_command) {
                 self.apply_row_click(proxy_row, modifiers, cx);
-                self.open_source_tool(tool, cx);
+                run_after_press(command, json!({ "edit": true }), window, cx);
                 return None;
             }
         }
@@ -2000,7 +2004,7 @@ impl GridView {
             }),
         };
         let selected = self.selected_count();
-        let mut items = self.slow_line_rows(self.model.selection().active, cx);
+        let mut items = self.slow_line_rows(self.model.selection().active, slow_line_menu, cx);
         items.extend(self.undo_change_row(cx));
         items.extend(self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles)));
         items.extend(MenuContributions::rows("grid.context", cx));
@@ -2020,17 +2024,22 @@ impl GridView {
             || generated_lines(document, cx).is_some_and(|view| view.sources.contains_key(&id));
         is_source.then(|| GeneratedMenu {
             kind: blocks.iter().find_map(|block| GeneratorKind::of(block)),
-            uses_chance: blocks.iter().any(|block| uses_chance(block)),
+            uses_chance: made_by_chance(binding.hss(), &id),
             has_changes: binding.changes().any(|change| change.source == id),
         })
     }
 
-    fn slow_line_rows(&self, line: Option<LineId>, cx: &App) -> Vec<hikari_shell::MenuItem> {
+    fn slow_line_rows(
+        &self,
+        line: Option<LineId>,
+        rows: fn(DocumentId, LineId, &App) -> Vec<hikari_shell::MenuItem>,
+        cx: &App,
+    ) -> Vec<hikari_shell::MenuItem> {
         let workspace = cx.try_global::<WorkspaceHandle>();
         let document = workspace.and_then(|ws| ws.0.read(cx).active_in(self.window));
         let rows = document
             .zip(line)
-            .map(|(document, line)| slow_line_menu(document, line, cx));
+            .map(|(document, line)| rows(document, line, cx));
         rows.unwrap_or_default()
     }
 
@@ -2042,7 +2051,7 @@ impl GridView {
         cx: &mut Context<Self>,
     ) {
         cx.defer_in(window, move |grid, window, cx| {
-            let items = grid.slow_line_rows(Some(source), cx);
+            let items = grid.slow_line_rows(Some(source), slow_line_choices, cx);
             let spec = grid.menu_spec(anchor, items, cx);
             show_context_menu(window, cx, spec);
         });
@@ -2210,7 +2219,7 @@ impl GridView {
         let double_click = event.click_count >= 2;
         if self.layout.on_horizontal_bar(y) {
             window.prevent_default();
-            self.handle_press_at(x, y, event.modifiers, double_click, cx);
+            self.handle_press_at(x, y, event.modifiers, double_click, window, cx);
             return;
         }
         window.focus(&self.focus_handle, cx);
@@ -2233,7 +2242,7 @@ impl GridView {
             });
         }
         if self
-            .handle_press_at(x, y, event.modifiers, double_click, cx)
+            .handle_press_at(x, y, event.modifiers, double_click, window, cx)
             .is_some()
             && !event.modifiers.shift
             && !event.modifiers.control
@@ -2313,6 +2322,25 @@ impl GridView {
         }
     }
 
+    /// Folds or unfolds with Left and Right. True when the key did something.
+    fn fold_with_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let foldable = match ks.key.as_str() {
+            "left" => GridFoldState::Unfolded,
+            "right" => GridFoldState::Folded,
+            _ => return false,
+        };
+        if ks.modifiers.modified() {
+            return false;
+        }
+        match self.fold_at_active_row(foldable) {
+            Some(first) => {
+                self.toggle_fold(first, cx);
+                true
+            }
+            None => self.made_row_key(&ks.key, cx),
+        }
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         if (ks.modifiers.control || ks.modifiers.platform)
@@ -2335,15 +2363,8 @@ impl GridView {
         }
         match ks.key.as_str() {
             "left" | "right" => {
-                let (foldable, delta) = if ks.key == "left" {
-                    (GridFoldState::Unfolded, -1)
-                } else {
-                    (GridFoldState::Folded, 1)
-                };
-                match self.fold_at_active_row(foldable) {
-                    Some(first) if !ks.modifiers.modified() => self.toggle_fold(first, cx),
-                    _ if !ks.modifiers.modified() && self.made_row_key(&ks.key, cx) => {}
-                    _ => self.move_column(delta, cx),
+                if !self.fold_with_key(ks, cx) {
+                    self.move_column(if ks.key == "left" { -1 } else { 1 }, cx);
                 }
             }
             "up" | "down" | "pageup" | "pagedown" | "home" | "end" => {
@@ -2486,6 +2507,32 @@ impl Render for GridView {
             .size_full()
             .child(self.render_rows(window, cx))
             .children(popover)
+    }
+}
+
+/// Whether a new seed changes the Lines made from `source`.
+fn made_by_chance(hss: &HssDocument, source: &HssId) -> bool {
+    let mut by_chance = hss
+        .blocks
+        .iter()
+        .filter(|block| uses_chance(block))
+        .peekable();
+    if by_chance.peek().is_none() {
+        return false;
+    }
+    let makers = line_makers(hss);
+    let own = makers.iter().find(|(id, _)| id == source);
+    own.is_some_and(|(_, own)| by_chance.any(|block| block.id().is_some_and(|id| own.contains(id))))
+}
+
+/// A shortcut the Grid shares with the Audio or Video panel does nothing without audio or video.
+fn waits_for_media(action: &str, cx: &App) -> bool {
+    let media = cx.try_global::<MediaSessionHandle>();
+    let timeline = media.map(|media| media.0.read(cx).timeline());
+    match hotkey_id_of(action).map(hotkey_window_of) {
+        Some(HotkeyWindow::Audio) => timeline.is_none_or(|it| it.audio().is_none()),
+        Some(HotkeyWindow::Video) => timeline.is_none_or(|it| it.video().is_none()),
+        _ => false,
     }
 }
 
@@ -4976,22 +5023,35 @@ impl GridPanelView {
         let allow_numpad = cx
             .try_global::<ShellPreferences>()
             .is_some_and(|p| p.allow_numpad_hotkeys);
+        let own = cx.try_global::<KeymapHandle>().is_some_and(|h| {
+            let keymap = h.0.read(cx).keymap();
+            keymap.own_shortcut(HotkeyWindow::Grid, ks).is_some()
+        });
+        if !own && grid.is_focused(window) && self.grid.update(cx, |g, cx| g.fold_with_key(ks, cx))
+        {
+            cx.stop_propagation();
+            return;
+        }
         let action_id = cx.try_global::<KeymapHandle>().and_then(|h| {
             h.0.read(cx)
                 .keymap()
                 .resolve_keystroke(HotkeyWindow::Grid, &event.keystroke, false, allow_numpad)
                 .map(str::to_owned)
         });
+        let types = ks.key_char.is_some() || matches!(ks.key.as_str(), "backspace" | "delete");
+        if types
+            && !m.control
+            && !m.alt
+            && !m.platform
+            && action_id
+                .as_deref()
+                .is_none_or(|id| waits_for_media(id, cx))
+            && asks_to_bake(&self.grid, BakeFor::Key(ks), window, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         let Some(action_id) = action_id else {
-            let types = ks.key_char.is_some() || matches!(ks.key.as_str(), "backspace" | "delete");
-            if types
-                && !m.control
-                && !m.alt
-                && !m.platform
-                && asks_to_bake(&self.grid, BakeFor::Key(ks), window, cx)
-            {
-                cx.stop_propagation();
-            }
             return;
         };
         if !cx

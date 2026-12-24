@@ -283,6 +283,10 @@ hss-failure-too-many-lines = Makes too many lines. Lower its loop, or use it on 
 
 hss-failure-field = “{ $key }” is missing or can’t be used
 
+hss-failure-too-many-frames = Too many frames for one line, or it ends too late
+
+hss-failure-gradient-points = Needs “from” and “to” at two different points
+
 hss-generated-lines = Generated lines
 
 # { $line } is the number of the source line

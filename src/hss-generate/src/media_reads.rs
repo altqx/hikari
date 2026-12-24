@@ -1,4 +1,4 @@
-use crate::lua_code::filled_into_code;
+use crate::lua_code::names_of;
 use crate::motion::takes_video_frame_times;
 use hikari_hss::{EffectKind, GeneratorFile, GraphBlock, HssBlock, encode_block};
 use hikari_node_effects::{flatten_graph, parse_graph};
@@ -32,15 +32,19 @@ fn takes_frame_times(block: &HssBlock) -> bool {
     }
 }
 
+const HOST_NAMES: [&str; 2] = ["_G", "tenv"];
+
 /// Whether a template's Lua can get at `aegisub.video_size` and the like, which only these two names lead to.
 fn reaches_host_functions(block: &HssBlock) -> bool {
     match block {
         HssBlock::Template(_) => {
             let text = encode_block(block);
             let text = String::from_utf8_lossy(&text);
-            ["_G", "tenv"].iter().any(|name| text.contains(name))
+            HOST_NAMES.iter().any(|name| text.contains(name))
         }
-        HssBlock::Karaoke(karaoke) => filled_into_code(karaoke).next().is_some(),
+        HssBlock::Karaoke(karaoke) => names_of(karaoke)
+            .iter()
+            .any(|text| text.contains('!') || HOST_NAMES.iter().any(|name| text.contains(name))),
         _ => false,
     }
 }

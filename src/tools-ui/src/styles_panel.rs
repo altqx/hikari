@@ -3,16 +3,18 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
-    Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, accesskit, canvas, div,
-    prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Window, accesskit,
+    canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use hikari_document::Command;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::{ScrollBar, TextField, ToolButton, focus_as_tab, tab_focused};
+use hikari_shell::controls::{
+    ScrollBar, TextField, ToolButton, focus_as_tab, tab_focused, when_in_view,
+};
 use hikari_shell::font_checks::{FontFamiliesAnswered, FontFamilyChecksHandle};
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, EmptyStateView,
@@ -28,6 +30,7 @@ use crate::select_lines_dialog::select_lines_with_style;
 use crate::style_manager_panel::STYLE_MANAGER_PANEL_NAME;
 use crate::style_manager_window::StyleManagerEditing;
 use crate::style_row::{RowData, RowMarks, StyleRowOptions, missing_font, style_row};
+use crate::style_rows::StyleRows;
 use crate::styles_panel_actions::MenuPlace;
 
 const STEP_TOGGLE_MIN_WIDTH: f32 = 160.0;
@@ -35,7 +38,7 @@ const STEP_TOGGLE_MIN_WIDTH: f32 = 160.0;
 pub struct StylesPanelView {
     focus_handle: FocusHandle,
     list_focus: FocusHandle,
-    list_scroll: ScrollHandle,
+    list_rows: StyleRows,
     workspace: Entity<WorkspaceEntity>,
     pub(crate) i18n: Entity<I18nEntity>,
     filter_input: Entity<InputState>,
@@ -130,7 +133,7 @@ impl StylesPanelView {
         let mut view = Self {
             focus_handle,
             list_focus,
-            list_scroll: ScrollHandle::new(),
+            list_rows: StyleRows::default(),
             workspace,
             i18n,
             filter_input,
@@ -439,14 +442,14 @@ impl StylesPanelView {
             "home" => {
                 if let Some(&first) = shown.first() {
                     self.choose_row(first, cx);
-                    self.list_scroll.scroll_to_item(0);
+                    self.list_rows.reveal(0);
                 }
                 cx.stop_propagation();
             }
             "end" => {
                 if let Some(&last) = shown.last() {
                     self.choose_row(last, cx);
-                    self.list_scroll.scroll_to_item(shown.len() - 1);
+                    self.list_rows.reveal(shown.len() - 1);
                 }
                 cx.stop_propagation();
             }
@@ -457,7 +460,7 @@ impl StylesPanelView {
                         .and_then(|row| shown.iter().position(|&r| r == row));
                     let next_vis = current_vis.map_or(0, |i| i.saturating_sub(1));
                     self.choose_row(shown[next_vis], cx);
-                    self.list_scroll.scroll_to_item(next_vis);
+                    self.list_rows.reveal(next_vis);
                 }
                 cx.stop_propagation();
             }
@@ -468,7 +471,7 @@ impl StylesPanelView {
                         .and_then(|row| shown.iter().position(|&r| r == row));
                     let next_vis = current_vis.map_or(0, |i| (i + 1).min(shown.len() - 1));
                     self.choose_row(shown[next_vis], cx);
-                    self.list_scroll.scroll_to_item(next_vis);
+                    self.list_rows.reveal(next_vis);
                 }
                 cx.stop_propagation();
             }
@@ -554,6 +557,59 @@ impl Panel for StylesPanelView {
 
     fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(self.header_tools(cx))
+    }
+}
+
+impl StylesPanelView {
+    fn render_row(
+        &self,
+        vis_index: usize,
+        row_index: usize,
+        keyboard_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(row) = self.rows.get(row_index) else {
+            return div().into_any_element();
+        };
+        let chosen = self.chosen_at == Some(row_index);
+        let marks = RowMarks {
+            chosen,
+            unapplied: false,
+            marked: self.active_line_style.as_deref() == Some(row.style.name.as_slice()),
+            focused: chosen && keyboard_focus,
+        };
+        let on_click = cx.listener(move |this, event: &ClickEvent, window, cx| {
+            this.choose_row(row_index, cx);
+            window.focus(&this.list_focus, cx);
+            if event.click_count() >= 2 {
+                this.apply_from_list(window, cx);
+            }
+        });
+        let on_menu = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            this.choose_row(row_index, cx);
+            window.focus(&this.list_focus, cx);
+            this.open_row_menu(MenuPlace::Pointer(event.position), window, cx);
+        });
+        let element = style_row(
+            StyleRowOptions {
+                id: SharedString::from(format!("stylesRow{vis_index}")),
+                row,
+                marks,
+                sample: &self.preview_text,
+                trailing_count: false,
+                i18n: &self.i18n,
+            },
+            on_click,
+            window,
+            cx,
+        );
+        div()
+            .w_full()
+            .on_mouse_down(MouseButton::Right, on_menu)
+            .child(element)
+            .into_any_element()
     }
 }
 
@@ -653,62 +709,22 @@ impl Render for StylesPanelView {
             );
         }
 
-        let list_keyboard_focus = tab_focused(&self.list_focus, window, cx);
-        let sample = self.preview_text.clone();
-        let i18n = self.i18n.clone();
-        let mut row_elements = Vec::with_capacity(shown.len());
-        for (vis_index, row_index) in shown.into_iter().enumerate() {
-            let row = &self.rows[row_index];
-            let chosen = self.chosen_at == Some(row_index);
-            let marks = RowMarks {
-                chosen,
-                unapplied: false,
-                marked: self.active_line_style.as_deref() == Some(row.style.name.as_slice()),
-                focused: chosen && list_keyboard_focus,
-            };
-            let id = SharedString::from(format!("stylesRow{vis_index}"));
-            let on_click = cx.listener(move |this, event: &ClickEvent, window, cx| {
-                this.choose_row(row_index, cx);
-                window.focus(&this.list_focus, cx);
-                if event.click_count() >= 2 {
-                    this.apply_from_list(window, cx);
-                }
-            });
-            let on_menu = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                this.choose_row(row_index, cx);
-                window.focus(&this.list_focus, cx);
-                this.open_row_menu(MenuPlace::Pointer(event.position), window, cx);
-            });
-            let element = style_row(
-                StyleRowOptions {
-                    id,
-                    row,
-                    marks,
-                    sample: &sample,
-                    trailing_count: false,
-                    i18n: &i18n,
-                },
-                on_click,
-                window,
-                cx,
-            );
-            row_elements.push(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .on_mouse_down(MouseButton::Right, on_menu)
-                    .child(element),
-            );
-        }
+        let keyboard_focus = tab_focused(&self.list_focus, window, cx);
+        let names = shown.iter().map(|&row| self.rows[row].style.name.clone());
+        let names = names.collect();
+        let render_row = cx.processor(move |this, at: usize, window, cx| {
+            this.render_row(at, shown[at], keyboard_focus, window, cx)
+        });
+        let rows = self.list_rows.draw(names, window, render_row);
 
-        let overflows = f32::from(self.list_scroll.max_offset().y) > 0.5;
+        let list_state = self.list_rows.list();
+        let overflows = f32::from(list_state.max_offset_for_scrollbar().y) > 0.5;
         let scroll_watch = {
-            let scroll = self.list_scroll.clone();
+            let list_state = list_state.clone();
             canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
-                    let now_overflows = f32::from(scroll.max_offset().y) > 0.5;
+                    let now_overflows = f32::from(list_state.max_offset_for_scrollbar().y) > 0.5;
                     if now_overflows != overflows {
                         window.redraw_before_present();
                     }
@@ -718,7 +734,7 @@ impl Render for StylesPanelView {
             .size_0()
         };
         let list_label = self.t("styles-styles", cx);
-        let scroll_bar = ScrollBar::vertical("stylesScrollBar", &self.list_scroll).always_on();
+        let scroll_bar = ScrollBar::vertical("stylesScrollBar", list_state).always_on();
         let list = div()
             .relative()
             .flex_1()
@@ -732,22 +748,29 @@ impl Render for StylesPanelView {
                     .role(accesskit::Role::List)
                     .aria_label(list_label)
                     .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.list_scroll)
-                    .flex()
-                    .flex_col()
                     .on_key_down(cx.listener(Self::handle_list_key_down))
                     .on_action(cx.listener(|this, _: &ShowFocusedContextMenu, window, cx| {
                         let at = this.chosen_row().and_then(|row| {
                             let shown = this.shown_row_indices();
-                            let place = shown.iter().position(|&other| other == row)?;
-                            this.list_scroll.bounds_for_item(place)
+                            shown.iter().position(|&other| other == row)
                         });
-                        if let Some(bounds) = at {
-                            this.open_row_menu(MenuPlace::Below(bounds), window, cx);
-                        }
+                        let Some(at) = at else {
+                            return;
+                        };
+                        let panel = cx.entity().downgrade();
+                        when_in_view(
+                            this.list_rows.list(),
+                            at,
+                            window,
+                            cx,
+                            move |bounds, window, cx| {
+                                let _ = panel.update(cx, |this, cx| {
+                                    this.open_row_menu(MenuPlace::Below(bounds), window, cx);
+                                });
+                            },
+                        );
                     }))
-                    .children(row_elements),
+                    .child(rows),
             )
             .child(scroll_watch)
             .when(overflows, |d| d.child(scroll_bar.at_edge()));
