@@ -4,10 +4,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, DragMoveEvent, Entity,
-    EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    MouseMoveEvent, ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _,
-    Task, WeakFocusHandle, Window, WindowId, canvas, div, prelude::FluentBuilder as _, px,
+    AnyView, AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Div, DragMoveEvent,
+    Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, SharedString, Size,
+    Styled as _, Task, WeakFocusHandle, Window, WindowId, canvas, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::dock::{DockEvent, NodeId, PaneNode, PaneRef, PanelId};
 use gpui_component::h_flex;
@@ -1635,8 +1636,8 @@ impl DockWorkspace {
         node_rect(tree.root(), tree.find_panel_node(panel)?, middle)
     }
 
-    /// The part of the middle that the overlay covers. `None` when it covers all of it.
-    fn covered_part(&self, cx: &App) -> Option<Bounds<Pixels>> {
+    /// How the overlay leaves room for a panel. `None` when it covers all of the middle.
+    fn cover(&self, cx: &App) -> Option<Cover> {
         let mut covered = Bounds::new(Point::default(), self.middle_size.get());
         let inset = self.overlay_inset(cx);
         if let Some(inset) = inset {
@@ -1646,9 +1647,12 @@ impl DockWorkspace {
         let beside = self.beside_overlay.as_deref();
         let group = beside.and_then(|panel| self.docked_group(panel, cx));
         if let Some(group) = group {
-            covered = largest_part_beside(covered, group);
+            return Some(Cover::beside(covered, group));
         }
-        (inset.is_some() || group.is_some()).then_some(covered)
+        inset.is_some().then_some(Cover {
+            overlay: covered,
+            blank: Vec::new(),
+        })
     }
 
     /// The width a panel at the left edge keeps beside the overlay, as qt-final's `homeInset`.
@@ -2131,7 +2135,7 @@ fn collect_active_panels(state: &PanelState, out: &mut Vec<String>) {
 
 impl Render for DockWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let covered = self.covered_part(cx);
+        let cover = self.cover(cx);
         self.ensure_sidebar_actives(window, cx);
         self.sync_active_in_side_bars(window, cx);
         cx.defer_in(window, |this, window, cx| {
@@ -2305,33 +2309,29 @@ impl Render for DockWorkspace {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .when(
-                        self.center_overlay.is_none() || covered.is_some(),
-                        |middle| {
-                            middle.child(self.dock_area.clone()).children(border_layer(
-                                &self.dock_area,
-                                &self.panel_least_sizes(cx),
-                                cx,
-                            ))
-                        },
-                    )
+                    .when(self.center_overlay.is_none() || cover.is_some(), |middle| {
+                        middle.child(self.dock_area.clone()).children(border_layer(
+                            &self.dock_area,
+                            &self.panel_least_sizes(cx),
+                            cx,
+                        ))
+                    })
                     .child(self.middle_measurer(cx))
                     .children(edge_highlight(
                         &self.floating_host,
                         window.window_handle().window_id(),
                         cx,
                     ))
+                    .children(
+                        cover
+                            .iter()
+                            .flat_map(|cover| &cover.blank)
+                            .map(|&part| filling(part).occlude().bg(palette.background)),
+                    )
                     .children(self.center_overlay.clone().map(|overlay| {
-                        let over = div().absolute();
-                        let over = match covered {
-                            Some(part) => over
-                                .left(part.left())
-                                .top(part.top())
-                                .w(part.size.width)
-                                .h(part.size.height)
-                                .overflow_hidden()
-                                .occlude(),
-                            None => over.inset_0(),
+                        let over = match &cover {
+                            Some(cover) => filling(cover.overlay).overflow_hidden().occlude(),
+                            None => div().absolute().inset_0(),
                         };
                         over.child(overlay.view)
                     })),
@@ -2351,24 +2351,43 @@ impl Render for DockWorkspace {
 
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
 
-fn largest_part_beside(room: Bounds<Pixels>, group: Bounds<Pixels>) -> Bounds<Pixels> {
-    let part = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
-        let size = Size {
-            width: (right - left).max(px(0.0)),
-            height: (bottom - top).max(px(0.0)),
+struct Cover {
+    overlay: Bounds<Pixels>,
+    blank: Vec<Bounds<Pixels>>,
+}
+
+impl Cover {
+    /// The overlay takes the largest part of `room` beside `group`, and the rest stays blank.
+    fn beside(room: Bounds<Pixels>, group: Bounds<Pixels>) -> Self {
+        let part = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
+            let size = Size {
+                width: (right - left).max(px(0.0)),
+                height: (bottom - top).max(px(0.0)),
+            };
+            Bounds::new(Point::new(left, top), size)
         };
-        Bounds::new(Point::new(left, top), size)
-    };
-    let (left, top, right, bottom) = (room.left(), room.top(), room.right(), room.bottom());
-    let parts = [
-        part(left, top, right, group.top()),
-        part(left, group.bottom(), right, bottom),
-        part(left, top, group.left(), bottom),
-        part(group.right(), top, right, bottom),
-    ];
-    let area = |part: &Bounds<Pixels>| f32::from(part.size.width) * f32::from(part.size.height);
-    let largest = parts.into_iter().max_by(|a, b| area(a).total_cmp(&area(b)));
-    largest.unwrap_or(room)
+        let (left, top, right, bottom) = (room.left(), room.top(), room.right(), room.bottom());
+        let mut blank = vec![
+            part(left, top, right, group.top()),
+            part(left, group.bottom(), right, bottom),
+            part(left, top, group.left(), bottom),
+            part(group.right(), top, right, bottom),
+        ];
+        blank.retain(|part| !part.is_empty());
+        let area = |part: &Bounds<Pixels>| f32::from(part.size.width) * f32::from(part.size.height);
+        blank.sort_by(|a, b| area(a).total_cmp(&area(b)));
+        let overlay = blank.pop().unwrap_or(room);
+        Self { overlay, blank }
+    }
+}
+
+fn filling(part: Bounds<Pixels>) -> Div {
+    div()
+        .absolute()
+        .left(part.left())
+        .top(part.top())
+        .w(part.size.width)
+        .h(part.size.height)
 }
 
 pub(crate) fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
@@ -3084,6 +3103,18 @@ pub(crate) mod tests {
         assert!(field_focused(vcx, "grid"));
     }
 
+    #[test]
+    fn only_the_panel_asked_for_shows_beside_an_overlay() {
+        let at = |x: f32, y: f32, width: f32, height: f32| {
+            Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(width), px(height)))
+        };
+        let room = at(0.0, 0.0, 960.0, 746.0);
+        let group = at(0.0, 0.0, 448.0, 578.0);
+        let Cover { overlay, blank } = Cover::beside(room, group);
+        assert_eq!(overlay, at(448.0, 0.0, 512.0, 746.0));
+        assert_eq!(blank, [at(0.0, 578.0, 960.0, 168.0)]);
+    }
+
     #[gpui::test]
     fn a_panel_asked_for_behind_an_overlay_stays_beside_it_until_it_closes(
         cx: &mut TestAppContext,
@@ -3126,7 +3157,10 @@ pub(crate) mod tests {
         };
         let state = |vcx: &gpui::VisualTestContext| {
             ws.read_with(vcx, |ws, cx| {
-                (ws.is_covered("Grid", cx), ws.covered_part(cx))
+                (
+                    ws.is_covered("Grid", cx),
+                    ws.cover(cx).map(|cover| cover.overlay),
+                )
             })
         };
         let ask = |vcx: &mut gpui::VisualTestContext| {
