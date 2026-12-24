@@ -358,6 +358,7 @@ impl SettingsPanelView {
 
     pub fn set_search_query(&mut self, query: impl Into<String>, cx: &mut Context<Self>) {
         let query = query.into();
+        let changed = query.trim() != self.search_query.trim();
         self.search_query = query.clone();
         self.page_state.update(cx, |state, cx| {
             state.search_query = query.clone();
@@ -366,9 +367,16 @@ impl SettingsPanelView {
         if query.trim().is_empty() {
             if self.search_result.take().is_some() {
                 self.column.follow_new_parts();
+                self.column.go_to(match &self.active_section {
+                    Some(section) => Anchor::Section(section.clone()),
+                    None => Anchor::Page(self.active_page.clone()),
+                });
             }
         } else {
             self.recompute_search(&query, cx);
+            if changed {
+                self.column.show_from_top();
+            }
         }
         self.announce_search_result(cx);
         cx.notify();
