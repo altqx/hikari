@@ -84,6 +84,12 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
         (settings, grid)
     });
 
+    cx.read(|cx| {
+        let g = grid.read(cx);
+        assert_eq!(g.model.display_text(0, GridColumn::Cps), "4");
+        assert_eq!(g.model.display_text(0, GridColumn::Wraps), "9");
+    });
+
     cx.update(|cx| {
         settings.update(cx, |s, cx| {
             s.set(ids::GRID_TAGS_MODE, 1i64, cx).unwrap();
@@ -174,6 +180,9 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
             }
         );
         assert!(g.model.lines_on_frame().is_empty());
+
+        assert_eq!(g.model.display_text(0, GridColumn::Cps), "5");
+        assert_eq!(g.model.display_text(0, GridColumn::Wraps), "10");
 
         let prefs = g.preferences();
         assert!(!prefs.mark_current_frame);
@@ -376,6 +385,8 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
         assert_eq!(g.model.hidden_columns(), 0);
         assert!(g.model.auto_hide_columns());
         assert_eq!(g.model.reading_limits(), ReadingLimits::default());
+        assert_eq!(g.model.display_text(0, GridColumn::Cps), "5");
+        assert_eq!(g.model.display_text(0, GridColumn::Wraps), "5");
         assert!(g.preferences().mark_current_frame);
         assert!(g.preferences().change_active_on_selection);
         assert!(g.preferences().split_frames_bake_animations);
@@ -744,6 +755,114 @@ fn frame_marks_follow_the_shown_frame_and_unsaved_times(cx: &mut TestAppContext)
     media.update(cx, |media, cx| media.pause(Instant::now(), cx));
     cx.run_until_parked();
     assert_eq!(marked(cx), [true, false, true]);
+}
+
+#[gpui::test]
+fn show_video_frames_setting_switches_grid_start_and_end_columns(cx: &mut TestAppContext) {
+    let (settings, media, panel) = cx.update(|cx| {
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.set_global(SettingsHandle(settings.clone()));
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        ws.update(cx, |w, cx| {
+            w.create_unsaved(
+                load_doc(
+                    "[Script Info]\nScriptType: v4.00+\n\n\
+                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                     Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one second\n",
+                ),
+                cx,
+            )
+        });
+        cx.set_global(WorkspaceHandle(ws));
+        let media = cx.new(|_| MediaSessionEntity::new());
+        media.update(cx, |media, cx| {
+            media.update_timeline(
+                |timeline| {
+                    let timecodes = Timecodes::Cfr {
+                        fps_num: 24,
+                        fps_den: 1,
+                        frame_count: 240,
+                    };
+                    timeline.set_video(None, VideoMetadata::default(), timecodes, Vec::new());
+                },
+                cx,
+            );
+        });
+        cx.set_global(MediaSessionHandle(media.clone()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+        (settings, media, panel)
+    });
+    cx.run_until_parked();
+
+    let times = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let grid = panel.read(cx).grid().read(cx);
+            (
+                grid.model.display_text(0, GridColumn::Start),
+                grid.model.display_text(0, GridColumn::End),
+            )
+        })
+    };
+
+    assert_eq!(
+        times(cx),
+        ("0:00:01.00".to_owned(), "0:00:02.00".to_owned())
+    );
+
+    cx.update(|cx| {
+        settings.update(cx, |s, cx| {
+            s.set(ids::EDITOR_TIMES_TO_FRAMES_SWITCH, true, cx).unwrap();
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(times(cx), ("24".to_owned(), "47".to_owned()));
+
+    cx.update(|cx| {
+        media.update(cx, |media, cx| {
+            media.update_timeline(
+                |timeline| {
+                    timeline.set_video(None, VideoMetadata::default(), Timecodes::None, Vec::new());
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        times(cx),
+        ("0:00:01.00".to_owned(), "0:00:02.00".to_owned())
+    );
+
+    cx.update(|cx| {
+        media.update(cx, |media, cx| {
+            media.update_timeline(
+                |timeline| {
+                    let timecodes = Timecodes::Cfr {
+                        fps_num: 24,
+                        fps_den: 1,
+                        frame_count: 240,
+                    };
+                    timeline.set_video(None, VideoMetadata::default(), timecodes, Vec::new());
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(times(cx), ("24".to_owned(), "47".to_owned()));
+
+    cx.update(|cx| {
+        settings.update(cx, |s, cx| {
+            s.set(ids::EDITOR_TIMES_TO_FRAMES_SWITCH, false, cx)
+                .unwrap();
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        times(cx),
+        ("0:00:01.00".to_owned(), "0:00:02.00".to_owned())
+    );
 }
 
 #[gpui::test]
