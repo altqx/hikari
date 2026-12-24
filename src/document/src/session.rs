@@ -281,6 +281,11 @@ impl DocumentSession {
         ContentId(self.history.current().content)
     }
 
+    /// Whether the Document still has a step made after the content `after`, up to `last`.
+    pub fn builds_on(&self, after: ContentId, last: ContentId) -> bool {
+        self.history.builds_on(after.0, last.0)
+    }
+
     pub fn saved_content_id(&self) -> Option<ContentId> {
         self.saved
     }
