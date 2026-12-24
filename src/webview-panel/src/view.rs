@@ -922,10 +922,14 @@ impl WebViewPanelView {
         let Some(command) = command_for_page_key(shortcut, cx) else {
             return;
         };
-        let window = self.window;
+        let (window, panel) = (self.window, cx.weak_entity());
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
+                let focused_before = window.focused(cx);
                 let _ = CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx);
+                if window.focused(cx) != focused_before {
+                    let _ = panel.read_with(cx, |panel, _| panel.session.focus_parent());
+                }
             });
         });
     }
@@ -1564,6 +1568,55 @@ mod tests {
             assert_eq!(page.finished_text_menus, chosen);
             assert_eq!(page.focus_calls, 2, "the page has the keyboard again");
         }
+        APP.set(None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[gpui::test]
+    fn a_command_from_the_page_takes_the_keyboard_only_when_it_moves_the_focus(
+        cx: &mut TestAppContext,
+    ) {
+        let OpenedBoard {
+            backend, root, cx, ..
+        } = open_board("panel-command", cx);
+        next_tick(cx);
+        let tell = |cx: &mut VisualTestContext, message: &str| {
+            backend.0.emit_ipc(0, message);
+            next_tick(cx);
+        };
+        tell(cx, r#"{"kind":"limits_checked","contained":true}"#);
+        tell(cx, r#"{"kind":"page_opened"}"#);
+
+        let ran = Arc::new(AtomicUsize::new(0));
+        cx.update(|_, cx| {
+            let list = cx.focus_handle();
+            let commands = cx.global_mut::<CommandRegistry>();
+            let counted = ran.clone();
+            commands.register_handler("GLOBAL_COMMAND_PALETTE", move |_, window, cx| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                window.unwrap().focus(&list, cx);
+                Ok(Value::Null)
+            });
+            let counted = ran.clone();
+            commands.register_handler("GLOBAL_UNDO", move |_, _, _| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                Ok(Value::Null)
+            });
+        });
+        let given_to_app = || backend.0.records()[0].lock().unwrap().focus_parent_calls;
+
+        let before = given_to_app();
+        tell(cx, r#"{"kind":"shortcut","key":"z","ctrl":true}"#);
+        assert_eq!(ran.load(Ordering::Relaxed), 1);
+        assert_eq!(given_to_app(), before, "undo leaves it in the page");
+
+        tell(
+            cx,
+            r#"{"kind":"shortcut","key":"P","ctrl":true,"shift":true}"#,
+        );
+        assert_eq!(ran.load(Ordering::Relaxed), 2);
+        assert_eq!(given_to_app(), before + 1, "the command list gets it");
+
         APP.set(None);
         let _ = std::fs::remove_dir_all(&root);
     }
