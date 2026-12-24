@@ -300,6 +300,7 @@ const BINDINGS: &[OptionsBinding] = &[
     OptionsBinding::number("autosave.savedCopies", General, 0, 100),
     OptionsBinding::choice("documents.newFormat", General, 2),
     OptionsBinding::simple("documents.alsoWriteAss", Check, General),
+    OptionsBinding::choice("documents.generatedLines", General, 2),
     OptionsBinding::number("mux.jobsAtOnce", Conversion, 1, 4),
     OptionsBinding::choice("grid.tagsMode", Grid, 3),
     OptionsBinding::simple("grid.markCurrentFrame", Check, Grid),

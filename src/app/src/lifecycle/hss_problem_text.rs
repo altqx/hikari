@@ -1,5 +1,5 @@
 use gpui::{App, SharedString};
-use hikari_hss::{HssDiagnosticKind, IncludeError};
+use hikari_hss::{GeneratorFailure, HssDiagnosticKind, IncludeError};
 
 use super::dialog_window::{tr, tr_args};
 
@@ -74,6 +74,7 @@ pub(crate) fn diagnostic_text(kind: &HssDiagnosticKind, cx: &App) -> SharedStrin
         Kind::IncludeCycle { .. } => tr(cx, "hss-problem-include-cycle"),
         Kind::IncludePlayResMismatch { .. } => tr(cx, "hss-problem-playres"),
         Kind::IncludeChaptersDropped { .. } => tr(cx, "hss-problem-chapters-dropped"),
+        Kind::ChangeWithoutLine { .. } => tr(cx, "hss-problem-change-without-line"),
         Kind::ScriptPathDoesNotFitAss { path } => with(cx, "hss-problem-script-path", "file", path),
         Kind::ScriptFoundByImport { path } => with(cx, "hss-problem-script-found", "file", path),
     }
@@ -107,5 +108,18 @@ pub(crate) fn file_text(error: &IncludeError, cx: &App) -> SharedString {
             ];
             tr_args(cx, "hss-problem-id-in-two-files", &args)
         }
+    }
+}
+
+/// Why a template, graph, effect or motion block made no Lines, as one sentence.
+pub(crate) fn generator_text(why: &GeneratorFailure, cx: &App) -> SharedString {
+    match why {
+        GeneratorFailure::NotSupported => tr(cx, "hss-problem-cant-make-lines"),
+        GeneratorFailure::LuaNotAllowed => tr(cx, "hss-problem-lua-not-allowed"),
+        GeneratorFailure::Stopped => tr(cx, "hss-problem-lines-stopped"),
+        GeneratorFailure::NoFrameTimes => tr(cx, "hss-problem-no-frame-times"),
+        GeneratorFailure::Field(field) => with(cx, "hss-problem-bad-field", "field", field),
+        GeneratorFailure::Tool(id) => tr(cx, id),
+        GeneratorFailure::Script(text) => with(cx, "hss-problem-script", "text", text),
     }
 }

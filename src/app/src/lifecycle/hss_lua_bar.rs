@@ -1,0 +1,272 @@
+//! The bar that asks before a `.hss` runs its Lua, and the question in front of an export.
+
+use std::path::Path;
+
+use gpui::{App, BorrowAppContext as _};
+use hikari_automation_ui::template_state::open_template_block;
+use hikari_document::DocumentId;
+use hikari_hss::{HssBlock, HssId};
+use hikari_hss_session::HssBinding;
+use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::{
+    BarCommand, CommandError, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
+    PushButtonKind, SettingsHandle, WaitingLua, WorkspaceHandle, allow_hss_lua, close_hss_lua_bar,
+    install_hss_lua, is_hss_lua_bar_closed, waiting_hss_lua,
+};
+use hikari_tools_ui::hss_export::Answered;
+use serde_json::Value;
+
+use super::dialog_window::{tr, tr_args, tr_count};
+use super::message_box::{DefaultButton, Message, Severity, ask};
+use crate::document_commands::document_to_save;
+use crate::projects;
+
+/// Allows the Lua of the document as it is now.
+pub(crate) const RUN_TEMPLATES: &str = "app.hss.run_templates";
+const TRUST_FOLDER: &str = "app.hss.trust_folder";
+const CLOSE_BAR: &str = "app.hss.close_templates_bar";
+/// Opens the Template editor on `block`, or on the first template of the active karaoke Line.
+pub(crate) const EDIT_TEMPLATE: &str = "app.hss.edit_template";
+
+fn text(waiting: WaitingLua, cx: &App) -> String {
+    let (key, count) = match waiting.templates {
+        0 => ("hss-bar-graphs", waiting.graphs),
+        templates => ("hss-bar-templates", templates),
+    };
+    let count = i64::try_from(count).unwrap_or(i64::MAX);
+    tr_count(cx, key, count, &[]).to_string()
+}
+
+fn run_label(waiting: WaitingLua) -> &'static str {
+    match waiting.templates {
+        0 => "hss-bar-run-graphs",
+        _ => "hss-bar-run-templates",
+    }
+}
+
+pub(super) fn lua_bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
+    let waiting = waiting_hss_lua(id, cx).filter(|_| !is_hss_lua_bar_closed(id, cx))?;
+    let button = |label, kind, command| InlineBarAction {
+        icon_role: None,
+        label: tr(cx, label).to_string(),
+        kind,
+        enabled: true,
+        command: BarCommand::new(command),
+    };
+    let mut actions = vec![button(
+        run_label(waiting),
+        PushButtonKind::Primary,
+        RUN_TEMPLATES,
+    )];
+    if folder_of(id, cx).is_some() {
+        let label = "hss-bar-trust-folder";
+        actions.push(button(label, PushButtonKind::Normal, TRUST_FOLDER));
+    }
+    Some(InlineBarSpec {
+        key: "hss-file-bar".into(),
+        severity: InlineBarSeverity::Warning,
+        icon_role: None,
+        text: text(waiting, cx),
+        progress: None,
+        actions,
+        close: Some(BarCommand::new(CLOSE_BAR)),
+    })
+}
+
+fn folder_of(id: DocumentId, cx: &App) -> Option<&Path> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    workspace.destination(id)?.parent()
+}
+
+fn ask_to_trust_folder(id: DocumentId, cx: &mut App) {
+    let Some(folder) = folder_of(id, cx).map(Path::to_path_buf) else {
+        return;
+    };
+    let folder_arg = ("folder", folder.display().to_string());
+    let message = Message {
+        id: "hssTrustFolder",
+        severity: Severity::Warning,
+        title: tr(cx, "hss-trust-folder-title"),
+        text: tr_args(cx, "hss-trust-folder-text", &[folder_arg]),
+        detail: Vec::new(),
+        accept: tr(cx, "project-trust-folder"),
+        reject: Some(tr(cx, "documents-cancel")),
+        default: DefaultButton::Reject,
+        destructive: false,
+    };
+    let answered = move |yes: bool, cx: &mut App| {
+        if yes {
+            trust_folder(&folder, cx);
+        }
+    };
+    ask(message, Box::new(answered), cx);
+}
+
+fn trust_folder(folder: &Path, cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) else {
+        return;
+    };
+    if projects::trusted(folder, cx) {
+        return;
+    }
+    settings.update(cx, |settings, cx| {
+        let mut folders = settings.list(ids::TRUST_FOLDERS, WindowId(0));
+        folders.push(projects::display(folder));
+        let _ = settings.set(ids::TRUST_FOLDERS, SettingValue::List(folders), cx);
+        settings.flush();
+    });
+}
+
+/// Asks before `id` is compiled, when some of its Lua may not run yet. `then` hears whether all may.
+pub(crate) fn ask_before_compile(id: DocumentId, then: Answered, cx: &mut App) {
+    let Some(waiting) = waiting_hss_lua(id, cx) else {
+        then(true, cx);
+        return;
+    };
+    let message = Message {
+        id: "hssRunLua",
+        severity: Severity::Warning,
+        title: tr(cx, "hss-run-lua-title"),
+        text: format!("{} {}", text(waiting, cx), tr(cx, "hss-run-lua-text")).into(),
+        detail: Vec::new(),
+        accept: tr(cx, run_label(waiting)),
+        reject: Some(tr(cx, "documents-cancel")),
+        default: DefaultButton::Reject,
+        destructive: false,
+    };
+    let answered = move |yes: bool, cx: &mut App| {
+        if yes {
+            allow_hss_lua(id, cx);
+        }
+        then(yes, cx);
+    };
+    ask(message, Box::new(answered), cx);
+}
+
+fn template_of_active_line(id: DocumentId, cx: &App) -> Option<HssId> {
+    let session = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let session = session.session(id, cx)?;
+    let binding = HssBinding::of(session.document())?;
+    let karaoke = binding.karaoke_block(session.selection().active?)?;
+    binding.blocks().find_map(|block| match block {
+        HssBlock::Template(template) if karaoke.shown_styles().any(|s| template.replaces(s)) => {
+            Some(template.id.clone())
+        }
+        _ => None,
+    })
+}
+
+pub(super) fn register(cx: &mut App) {
+    install_hss_lua(projects::trusted, cx);
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler(EDIT_TEMPLATE, |args, window, cx| {
+            let block = match args.get("block").and_then(Value::as_str) {
+                Some(block) => HssId::parse(block).ok(),
+                None => template_of_active_line(document_to_save(window.as_deref(), cx)?, cx),
+            };
+            let block = block.ok_or_else(|| CommandError::InvalidArgs("no template".into()))?;
+            open_template_block(block, cx);
+            Ok(Value::Null)
+        });
+        for (command, run) in [
+            (RUN_TEMPLATES, allow_hss_lua as fn(DocumentId, &mut App)),
+            (TRUST_FOLDER, ask_to_trust_folder),
+            (CLOSE_BAR, close_hss_lua_bar),
+        ] {
+            reg.register_handler(command, move |_, window, cx| {
+                run(document_to_save(window.as_deref(), cx)?, cx);
+                Ok(Value::Null)
+            });
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::convert::Infallible;
+    use std::fs;
+
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_document::{Command, SubtitleDocument};
+    use hikari_hss_session::edit_hss;
+    use hikari_settings::Defaults;
+    use hikari_shell::{SettingsEntity, edit_hss_lua};
+    use serde_json::json;
+
+    use super::*;
+    use crate::background_save::tests::Desk;
+
+    const KARAOKE: &str = "HikariSub Source 1\n\n[style Romaji]\nfont: 60 Arial\n\n\
+        [karaoke k7d4n2ce] 0:01 0:03\nstyle: Romaji\n~ 0 hi\n\n\
+        [template t5k2m7qa]\nclass: syl\nstyle: Romaji\nbody:\n  {\\frz!syl.i!}\n";
+
+    fn open(desk: &Desk, name: &str, cx: &mut App) -> DocumentId {
+        let args = json!({ "file": desk.folder.join(name) });
+        CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+        desk.workspace.read(cx).active_document().unwrap()
+    }
+
+    fn set_body(desk: &Desk, id: DocumentId, body: &str, cx: &mut App) {
+        let session = desk.workspace.read(cx).session_entity(id).unwrap();
+        session.update(cx, |session, cx| {
+            let revision = session.session().revision();
+            let edit = |doc: &mut SubtitleDocument| {
+                let changed = edit_hss(doc, |hss| {
+                    for block in &mut hss.blocks {
+                        if let HssBlock::Template(template) = block {
+                            template.body = vec![body.to_owned()];
+                            template.meta.edited = true;
+                        }
+                    }
+                    Ok::<_, Infallible>(())
+                });
+                changed.is_ok()
+            };
+            let command = Command::new("Edit", revision, BTreeSet::new(), true, edit);
+            session.run(command, cx).unwrap();
+        });
+    }
+
+    #[gpui::test]
+    fn a_file_asks_once_for_its_lua_and_again_when_others_change_it(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let desk = Desk::new("hss-lua", cx);
+            fs::write(desk.folder.join("ep.hss"), KARAOKE).unwrap();
+            fs::write(desk.folder.join("copy.hss"), KARAOKE).unwrap();
+            let asks = |id, cx: &App| lua_bar(id, cx).is_some();
+
+            let id = open(&desk, "ep.hss", cx);
+            assert!(asks(id, cx));
+            CommandRegistry::dispatch_global(RUN_TEMPLATES, &Value::Null, None, cx).unwrap();
+            assert!(!asks(id, cx));
+
+            set_body(&desk, id, "{\\frz!os.exit()!}", cx);
+            assert!(asks(id, cx), "the code changed");
+            set_body(&desk, id, "{\\frz!syl.i!}", cx);
+            assert!(!asks(id, cx), "it is the allowed code again");
+            edit_hss_lua(id, cx, |cx| set_body(&desk, id, "{\\frz!syl.i * 2!}", cx));
+            assert!(!asks(id, cx), "the user wrote it in the editor");
+
+            let copy = open(&desk, "copy.hss", cx);
+            assert!(asks(copy, cx), "a yes is for one file");
+            CommandRegistry::dispatch_global(CLOSE_BAR, &Value::Null, None, cx).unwrap();
+            assert!(!asks(copy, cx));
+            assert!(waiting_hss_lua(copy, cx).is_some(), "closing isn't a yes");
+
+            desk.workspace.update(cx, |ws, cx| ws.close(id, cx));
+            let again = open(&desk, "ep.hss", cx);
+            assert!(!asks(again, cx), "remembered");
+            desk.workspace.update(cx, |ws, cx| ws.close(again, cx));
+            fs::write(
+                desk.folder.join("ep.hss"),
+                KARAOKE.replace("syl.i", "os.exit()"),
+            )
+            .unwrap();
+            let other = open(&desk, "ep.hss", cx);
+            assert!(asks(other, cx), "changed outside");
+        });
+    }
+}

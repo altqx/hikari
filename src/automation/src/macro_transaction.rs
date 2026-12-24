@@ -202,6 +202,7 @@ pub fn macro_line_of(line: &Line) -> MacroDialogueLine {
         translation,
         raw: lossy(&raw_bytes),
         extra,
+        made_at: None,
     }
 }
 

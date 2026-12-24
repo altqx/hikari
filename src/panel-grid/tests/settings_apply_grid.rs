@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Focusable as _, TestAppContext};
+use gpui::{AppContext as _, BorrowAppContext as _, Focusable as _, TestAppContext};
+use hikari_a11y::core::VirtualTableSource as _;
 use hikari_ass::load_ass;
 use hikari_document::{
     Document, DocumentSession, DraftChange, ReloadTarget, Selection, StagedOpen, SubtitleDocument,
@@ -13,20 +14,20 @@ use hikari_document::{
 use hikari_grid_core::{
     GridColumn, GridTagsMode, PasteConversion, ReadingLimits, RowKind, SplitUnit, column,
 };
-use hikari_hss::{IncludeError, IncludeResolver};
-use hikari_hss_session::{IncludeSource, open_hss};
+use hikari_hss::{GeneratedAssLine, HssId, IncludeError, IncludeResolver};
+use hikari_hss_session::{GeneratedView, IncludeSource, SourceState, open_hss};
 use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
-    GridPanelView, GridView, PANEL_GRID, SplitEveryPreference, filter_opened_file,
+    ASK_BAKE, GridPanelView, GridView, PANEL_GRID, SplitEveryPreference, filter_opened_file,
     format_column_widths, format_split_every, grid_row_height, grid_scroll_position,
     parse_column_tag_names, parse_column_widths, parse_split_every,
 };
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, I18nEntity, LiteralMenuItem, MediaSessionEntity, MediaSessionHandle, MenuItem,
-    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
-    panel_menu_rows, show_line_in_grid,
+    CommandRegistry, GeneratedLinesStore, I18nEntity, LiteralMenuItem, MediaSessionEntity,
+    MediaSessionHandle, MenuItem, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    install_shell_globals, panel_menu_rows, show_line_in_grid,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
 use hikari_theme::{BuiltinTheme, ThemePicks, UiFont, builtin_resolved};
@@ -489,8 +490,6 @@ fn cells_follow_a_theme_switch_and_rows_the_program_font(cx: &mut TestAppContext
 
 #[gpui::test]
 fn column_header_bounds_sit_directly_above_their_column_cells(cx: &mut TestAppContext) {
-    use hikari_a11y::core::VirtualTableSource as _;
-
     let grid = cx.update(|cx| {
         cx.new(|cx| {
             let mut view = GridView::new(cx);
@@ -1054,6 +1053,146 @@ kind: review
     show(sample_doc(), cx);
     assert_eq!(cells(GridColumn::Speaker, cx), None);
     assert!(!cx.read(|cx| grid.read(cx).model.has_source_rows()));
+}
+
+#[gpui::test]
+fn generated_lines_fold_below_their_source_and_ask_to_bake_before_a_change(
+    cx: &mut TestAppContext,
+) {
+    let asked: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+    let (session, document) = cx.update(|cx| {
+        gpui_component::init(cx);
+        install_shell_globals(cx);
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        let song = "HikariSub Source 1
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+> Hello
+
+[karaoke r6m2q4za] 5 8
+style: Default
+~ 0 ki
+~ 100 mi
+
+[template t5k2m7qa]
+class: syl
+style: Default
+body:
+  $syl
+";
+        let document = ws.update(cx, |w, cx| w.create_unsaved(load_hss(song), cx));
+        let session = ws
+            .read(cx)
+            .active_session_entity()
+            .expect("active document");
+        cx.set_global(WorkspaceHandle(ws));
+        (session, document)
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| {
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        GridPanelView::new(&i18n, WindowId(0), cx)
+    });
+    let grid = cx.read(|cx| panel.read(cx).grid().clone());
+    let line = |start: i64, text: &str| GeneratedAssLine {
+        comment: false,
+        layer: 1,
+        start: DocumentTime::from_microseconds(start),
+        end: DocumentTime::from_microseconds(start + 500_000),
+        style: "Default".to_owned(),
+        actor: String::new(),
+        margin_left: 0,
+        margin_right: 0,
+        margin_vertical: 0,
+        effect: "fx".to_owned(),
+        text: text.to_owned(),
+        extradata: Vec::new(),
+        place: None,
+    };
+    let source = HssId::parse("r6m2q4za").unwrap();
+    let made = vec![line(6_000_000, "mi"), line(5_000_000, "ki")];
+    let view = GeneratedView {
+        lines: Arc::new([(source.clone(), made)].into()),
+        sources: Arc::new([(source, SourceState::Ready)].into()),
+        ..GeneratedView::default()
+    };
+    cx.update(|window, cx| {
+        let log = Arc::clone(&asked);
+        cx.update_global(|commands: &mut CommandRegistry, _| {
+            commands.register_handler(ASK_BAKE, move |args, _, _| {
+                log.lock().unwrap().push(args.clone());
+                Ok(serde_json::Value::Null)
+            });
+        });
+        let store = GeneratedLinesStore::global(cx);
+        store.update(cx, |store, cx| store.set(document, Some(view), cx));
+        window.focus(&grid.focus_handle(cx), cx);
+    });
+    cx.run_until_parked();
+    let cells = |column: GridColumn, cx: &mut gpui::VisualTestContext| -> Vec<String> {
+        cx.update(|_, cx| {
+            grid.update(cx, |grid, cx| {
+                grid.a11y_source(cx);
+                let column = grid.layout.index_of(column).unwrap();
+                let rows = 0..grid.row_count();
+                rows.map(|row| grid.cell_text(row, column)).collect()
+            })
+        })
+    };
+    let states = |cx: &mut gpui::VisualTestContext| -> Vec<String> {
+        cx.update(|_, cx| {
+            grid.update(cx, |grid, cx| {
+                let rows = 0..grid.row_count();
+                let source = grid.a11y_source(cx);
+                rows.map(|row| source.row_state_text(row)).collect()
+            })
+        })
+    };
+    let made = "2 generated lines, template syl";
+    assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi"]);
+    assert!(states(cx)[1].contains(made));
+
+    cx.simulate_keystrokes("end right down");
+    let unfolded = ["Hello", "kimi", "mi", "ki"];
+    assert_eq!(cells(GridColumn::Text, cx), unfolded);
+    let karaoke = cx.read(|cx| session.read(cx).document().lines().nth(1).unwrap().id);
+    let before = cx.read(|cx| session.read(cx).document().clone());
+    assert_eq!(
+        cx.read(|cx| session.read(cx).selection().selected.clone()),
+        [karaoke].into()
+    );
+    cx.simulate_keystrokes("ctrl-x backspace down enter");
+    let typed = |index: usize, key: &str, text: Option<&str>| serde_json::json!({ "line": karaoke.0, "index": index, "key": key, "text": text });
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [
+            serde_json::json!({ "line": karaoke.0, "index": 0, "then": "GRID_CUT" }),
+            typed(0, "backspace", None),
+            typed(1, "enter", Some("\n")),
+        ]
+    );
+    assert!(cx.read(|cx| session.read(cx).document().lines().eq(before.lines())));
+
+    let show = |shown: bool, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            let store = GeneratedLinesStore::global(cx);
+            store.update(cx, |store, cx| store.set_shown(document, shown, cx));
+        });
+        cx.run_until_parked();
+    };
+    show(false, cx);
+    assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi"]);
+    assert!(!states(cx)[1].contains(made));
+    assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(1));
+    show(true, cx);
+    assert_eq!(cells(GridColumn::Text, cx), unfolded, "it stays unfolded");
+
+    cx.simulate_keystrokes("down left");
+    assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi"]);
+    assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(1));
 }
 
 #[gpui::test]

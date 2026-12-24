@@ -12,6 +12,8 @@ template-editor-the-karaoke-templater-runs-on = The karaoke templater runs on an
 
 template-editor-new = New
 
+template-editor-delete = Delete template
+
 template-editor-line-baa1bbac = Line { $arg1 }, { $arg2 }
 
 template-editor-apply-templates = Apply templates

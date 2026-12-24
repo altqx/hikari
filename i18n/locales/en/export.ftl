@@ -486,8 +486,6 @@ export-open = Open
 
 export-saved-file = Saved { $arg1 }.
 
-export-hss-has-generated-lines = Not exported: this file has templates, graphs or effects that HikariSub can’t turn into lines yet.
-
 export-hss-has-a-problem = Not exported: there is a problem in line { $line } of { $file }.
 
 export-hss-misses-a-file = Not exported: { $file } can’t be found, so its lines would be missing.

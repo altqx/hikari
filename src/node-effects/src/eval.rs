@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -29,8 +29,9 @@ use crate::catalogue::{
 use crate::graph::{
     GraphNode, GraphProblem, GraphTarget, NodeGraph, NodePorts, document_graphs, flatten_graph,
     generated_effect, graph_name_of, is_generated_by, is_graph_name, node_field, node_ports,
-    resolve_line_refs,
+    resolve_line_refs_with,
 };
+use crate::graph_blocks::{block_id, runs_its_own_graphs};
 use crate::karaoke_layout::{
     ExtentsCache, LaidLine, Layout, LineOptions, MacroDialogueLine, Resolution, StyleColour,
     StyleInfo, Unit, lacks_script_resolution, layout_resolution_doc, stamp_script_resolution,
@@ -99,15 +100,76 @@ pub struct TextureLook {
 pub struct NodeEffectProgress {
     pub total: AtomicUsize,
     pub done: AtomicUsize,
-    pub stop: AtomicBool,
+    pub stop: Arc<AtomicBool>,
 }
 
-type CachedEmitLines = Vec<(Vec<i32>, Line)>;
+/// Where a generated Line is in what its graph makes from one source. Numbers count from 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedPlace {
+    /// The id of the Emit node.
+    pub emit: String,
+    /// `syl` or `furi` in the Line, then `char` in the syllable. Empty for the whole Line.
+    pub units: Vec<(&'static str, usize)>,
+    /// The text of the first unit.
+    pub unit_text: Option<String>,
+    /// The nodes that make several of one, the outer one first.
+    pub loops: Vec<(String, usize)>,
+}
+
+fn number_from(index: i32) -> usize {
+    usize::try_from(index).unwrap_or_default()
+}
+
+/// The nodes that add a loop to each element of `emit`, the outer one first.
+fn loop_nodes(c: &Compiled, emit: usize) -> Vec<String> {
+    let mut nodes = Vec::new();
+    let mut at = emit;
+    loop {
+        at = c.nodes[at].inputs[c.nodes[at].in_idx("units")].node;
+        if at == UNWIRED || matches!(c.nodes[at].kind, Kind::ForEach | Kind::Build) {
+            nodes.reverse();
+            return nodes;
+        }
+        if c.nodes[at].kind != Kind::InlineFx {
+            nodes.push(c.nodes[at].graph.id.clone());
+        }
+    }
+}
+
+fn place_of(key: &[i32], line: &LaidLine, emit: &str, loops: &[String]) -> GeneratedPlace {
+    let (kind, unit, ch) = (key[0], key[1], key[3]);
+    let at = number_from(unit);
+    let (units, unit) = match kind {
+        0 => (Vec::new(), None),
+        2 => (vec![("furi", at + 1)], line.furi.get(at)),
+        _ if ch < 0 => (vec![("syl", at)], line.syls.get(at)),
+        _ => (
+            vec![("syl", at), ("char", number_from(ch) + 1)],
+            line.syls.get(at),
+        ),
+    };
+    let indices = key[4..].iter().copied().map(number_from);
+    GeneratedPlace {
+        emit: emit.to_owned(),
+        units,
+        unit_text: unit.map(|unit| unit.text.clone()),
+        loops: loops.iter().cloned().zip(indices).collect(),
+    }
+}
+
+#[derive(Debug)]
+struct CachedEmit {
+    lines: Vec<(Vec<i32>, Line)>,
+    last_run: u64,
+}
+
+const MAX_CACHED_LINES: usize = 100_000;
 
 /// Thread-safe cross-run cache of generated lines keyed by emit signature, line layout, and audio identity.
 #[derive(Debug, Default)]
 pub struct NodeEffectCache {
-    lines: Mutex<BTreeMap<String, CachedEmitLines>>,
+    lines: Mutex<BTreeMap<String, CachedEmit>>,
+    runs: AtomicU64,
 }
 
 impl NodeEffectCache {
@@ -128,6 +190,17 @@ impl NodeEffectCache {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Past the limit, drops what `run` of the graph `name` didn't use.
+    fn drop_unused(&self, name: &str, run: u64) {
+        let Ok(mut cached) = self.lines.lock() else {
+            return;
+        };
+        if cached.values().map(|emit| emit.lines.len()).sum::<usize>() > MAX_CACHED_LINES {
+            let of_graph = format!("{name}\x1e");
+            cached.retain(|key, emit| emit.last_run >= run || !key.starts_with(&of_graph));
+        }
+    }
 }
 
 /// Snapshot of audio state passed to `audio.peaks` and folded into cache keys.
@@ -144,10 +217,16 @@ pub struct NodeEffectOptions<'a> {
     pub glyphs: Option<&'a dyn GlyphOutlinePort>,
     pub video: Option<Resolution>,
     pub sources: Option<BTreeSet<LineId>>,
+    /// Further seeds for single source Lines.
+    pub line_seeds: BTreeMap<LineId, u64>,
+    /// What stands before the Lines, when the Document itself doesn't hold all of it.
+    pub before_lines: Option<&'a SubtitleDocument>,
     pub trust_lua: bool,
     pub new_document: bool,
     pub threads: usize,
     pub cache: Option<&'a NodeEffectCache>,
+    /// Whether the run tells the [`GeneratedPlace`] of each Line.
+    pub wants_places: bool,
     pub progress: Option<&'a NodeEffectProgress>,
     pub trace: Option<&'a mut NodeValueTrace>,
 }
@@ -161,10 +240,13 @@ impl Default for NodeEffectOptions<'_> {
             glyphs: None,
             video: None,
             sources: None,
+            line_seeds: BTreeMap::new(),
+            before_lines: None,
             trust_lua: false,
             new_document: false,
             threads: 1,
             cache: None,
+            wants_places: false,
             progress: None,
             trace: None,
         }
@@ -181,6 +263,8 @@ pub struct NodeEffectRun {
     pub sources: Vec<LineId>,
     pub applied: BTreeSet<LineId>,
     pub lines: Vec<Line>,
+    /// One for each of `lines`, when the options ask for them.
+    pub places: Vec<GeneratedPlace>,
     pub styles: Vec<Vec<Vec<u8>>>,
     pub resolution: Option<Resolution>,
     pub problems: Vec<NodeEffectProblem>,
@@ -1487,6 +1571,7 @@ struct Evaluator<'a, 'b> {
     line: &'a LaidLine,
     name: &'a str,
     seed: i64,
+    line_seed: Option<u64>,
     seed_offset: u64,
     seed_scope: Option<RandomScope>,
     seed_per: String,
@@ -1535,6 +1620,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             line,
             name,
             seed,
+            line_seed: None,
             seed_offset: 0,
             seed_scope: None,
             seed_per: String::new(),
@@ -2486,6 +2572,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             ch: e.ch,
             furi: e.furi,
             loops: &loops,
+            line_seed: self.line_seed,
         };
         random::seed(
             scope,
@@ -3968,9 +4055,13 @@ pub fn graph_candidates<'a>(
     style: &str,
     graph: &NodeGraph,
 ) -> Vec<&'a Line> {
+    let comments_make_nothing = runs_its_own_graphs(document);
     document
         .lines()
         .filter(|l| {
+            if comments_make_nothing && l.comment {
+                return false;
+            }
             if graph.target == GraphTarget::Lines {
                 is_typesetting_source(l)
             } else {
@@ -3988,6 +4079,17 @@ pub fn stored_choice(
     style: &str,
     graph: &NodeGraph,
 ) -> GraphChoice {
+    let id_of = |line| block_id(document, line);
+    stored_choice_with(document, name, style, graph, &id_of)
+}
+
+fn stored_choice_with(
+    document: &SubtitleDocument,
+    name: &str,
+    style: &str,
+    graph: &NodeGraph,
+    id_of: &dyn Fn(LineId) -> Option<String>,
+) -> GraphChoice {
     let typesetting = graph.target == GraphTarget::Lines;
     let refs = if typesetting {
         &graph.sources
@@ -3995,7 +4097,7 @@ pub fn stored_choice(
         &graph.skip
     };
     let cands = graph_candidates(document, style, graph);
-    let found = resolve_line_refs(&cands, refs);
+    let found = resolve_line_refs_with(&cands, refs, id_of);
     let mut choice = GraphChoice {
         lines: found.lines.into_iter().collect(),
         missing: found.missing,
@@ -4026,7 +4128,19 @@ pub fn chosen_sources(
     style: &str,
     graph: &NodeGraph,
 ) -> Option<BTreeSet<LineId>> {
-    let choice = stored_choice(document, name, style, graph);
+    let id_of = |line| block_id(document, line);
+    chosen_sources_with(document, name, style, graph, &id_of)
+}
+
+/// [`chosen_sources`], for a Document whose Lines have the `.hss` ids that `id_of` gives.
+pub fn chosen_sources_with(
+    document: &SubtitleDocument,
+    name: &str,
+    style: &str,
+    graph: &NodeGraph,
+    id_of: &dyn Fn(LineId) -> Option<String>,
+) -> Option<BTreeSet<LineId>> {
+    let choice = stored_choice_with(document, name, style, graph, id_of);
     if graph.target == GraphTarget::Lines {
         return Some(choice.lines);
     }
@@ -4077,10 +4191,12 @@ fn cache_key(
     name: &str,
     audio: &str,
     typesetting: bool,
+    line_seed: Option<u64>,
 ) -> String {
     let suffix = if typesetting { "\x1eL" } else { "" };
+    let line_seed = line_seed.map_or_else(String::new, |seed| format!("\x1eS{seed}"));
     format!(
-        "{name}\x1e{}\x1e{}\x1e{}\x1e{audio}{suffix}",
+        "{name}\x1e{}\x1e{}\x1e{}\x1e{audio}{suffix}{line_seed}",
         c.flat.seed, c.emit_signature[emit_rank], line.signature
     )
 }
@@ -4192,7 +4308,8 @@ pub fn run_node_effect(
     }
     let mut info_count = 0usize;
     let mut style_count = 0usize;
-    for section in &document.parts().sections {
+    let head = options.before_lines.unwrap_or(document);
+    for section in &head.parts().sections {
         for rec in section.records.iter() {
             if section.kind == SectionKind::ScriptInfo && matches!(rec, Record::Property(_)) {
                 info_count += 1;
@@ -4203,7 +4320,10 @@ pub fn run_node_effect(
         }
     }
     let mut li = (info_count + style_count + layout.furigana_styles_added()) as f64;
-    let kara_ok = is_kara_ok_document(document, options.new_document);
+    li += options
+        .before_lines
+        .map_or(0, |before| before.lines().count()) as f64;
+    let kara_ok = is_kara_ok_document(head, options.new_document);
 
     let mut lines: Vec<LaidLine> = Vec::new();
     let mut layout_problems: Vec<Vec<String>> = Vec::new();
@@ -4280,7 +4400,7 @@ pub fn run_node_effect(
         p.total.store(lines.len(), Ordering::Relaxed);
     }
 
-    let stop_flag = options.progress.map(|p| &p.stop);
+    let stop_flag = options.progress.map(|p| &*p.stop);
     let is_stopped = || {
         lua_stopped.load(Ordering::SeqCst) || stop_flag.is_some_and(|s| s.load(Ordering::Relaxed))
     };
@@ -4290,6 +4410,9 @@ pub fn run_node_effect(
         .collect();
     let trace_slot = Mutex::new(options.trace.take());
 
+    let cache_run = options
+        .cache
+        .map_or(0, |cache| cache.runs.fetch_add(1, Ordering::Relaxed) + 1);
     let run_one = |i: usize| {
         if is_stopped() {
             return;
@@ -4325,6 +4448,8 @@ pub fn run_node_effect(
             init_probs,
             line_trace.as_deref_mut(),
         );
+        let line_seed = options.line_seeds.get(&lines[i].macro_line.id).copied();
+        eval.line_seed = line_seed;
         let mut generated = Vec::new();
         for k in 0..compiled.emits.len() {
             if lua_stopped.load(Ordering::SeqCst) {
@@ -4332,15 +4457,24 @@ pub fn run_node_effect(
             }
             let t0 = Instant::now();
             let mut out = Vec::new();
-            let key = options
-                .cache
-                .map(|_| cache_key(&compiled, k, &lines[i], name, &audio_sig, typesetting));
+            let key = options.cache.map(|_| {
+                cache_key(
+                    &compiled,
+                    k,
+                    &lines[i],
+                    name,
+                    &audio_sig,
+                    typesetting,
+                    line_seed,
+                )
+            });
             let mut cached = false;
             if let (Some(cache), Some(kstr)) = (options.cache, &key)
-                && let Ok(guard) = cache.lines.lock()
-                && let Some(entries) = guard.get(kstr)
+                && let Ok(mut guard) = cache.lines.lock()
+                && let Some(entry) = guard.get_mut(kstr)
             {
-                for (ord, line) in entries {
+                entry.last_run = cache_run;
+                for (ord, line) in &entry.lines {
                     out.push(Generated {
                         key: ord.clone(),
                         line: line.clone(),
@@ -4356,12 +4490,12 @@ pub fn run_node_effect(
                     && !is_stopped()
                     && let Ok(mut guard) = cache.lines.lock()
                 {
-                    guard.insert(
-                        kstr.clone(),
-                        out.iter()
-                            .map(|g| (g.key.clone(), g.line.clone()))
-                            .collect(),
-                    );
+                    let lines = out.iter().map(|g| (g.key.clone(), g.line.clone()));
+                    let entry = CachedEmit {
+                        lines: lines.collect(),
+                        last_run: cache_run,
+                    };
+                    guard.insert(kstr.clone(), entry);
                 }
             }
             for g in &mut out {
@@ -4418,6 +4552,13 @@ pub fn run_node_effect(
         });
     }
 
+    if let Some(cache) = options.cache.filter(|_| !is_stopped()) {
+        cache.drop_unused(name, cache_run);
+    }
+
+    let emits = compiled.emits.iter().filter(|_| options.wants_places);
+    let emits = emits.map(|&emit| (&*compiled.nodes[emit].graph.id, loop_nodes(&compiled, emit)));
+    let emits: Vec<(&str, Vec<String>)> = emits.collect();
     let mut seen_styles = BTreeSet::new();
     for (i, slot) in per_line_out.iter_mut().enumerate() {
         let (gen_lines, probs) = std::mem::take(slot.get_mut().unwrap());
@@ -4436,6 +4577,9 @@ pub fn run_node_effect(
             {
                 run.styles.push(fields.clone());
             }
+            if let Some((emit, loops)) = emits.get(number_from(g.key[2])) {
+                run.places.push(place_of(&g.key, &lines[i], emit, loops));
+            }
             run.lines.push(g.line);
         }
     }
@@ -4450,6 +4594,7 @@ pub fn run_node_effect(
         run.ran = false;
         run.applied.clear();
         run.lines.clear();
+        run.places.clear();
         run.styles.clear();
     }
     run.seconds = began.elapsed().as_secs_f64();

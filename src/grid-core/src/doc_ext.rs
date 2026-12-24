@@ -135,6 +135,30 @@ pub(crate) fn insert_shared_after(
     doc.insert_line_after(after, &SharedLine::new(line))
 }
 
+/// Inserts `line`, a copy or a part of the Line whose id it still has.
+pub(crate) fn insert_copy_before(
+    doc: &mut SubtitleDocument,
+    before: LineId,
+    line: Line,
+) -> Option<LineId> {
+    let of = line.id;
+    let added = insert_shared_before(doc, before, line)?;
+    doc.mark_copy(added, of);
+    Some(added)
+}
+
+/// As [`insert_copy_before`], after `after`.
+pub(crate) fn insert_copy_after(
+    doc: &mut SubtitleDocument,
+    after: LineId,
+    line: Line,
+) -> Option<LineId> {
+    let of = line.id;
+    let added = insert_shared_after(doc, after, line)?;
+    doc.mark_copy(added, of);
+    Some(added)
+}
+
 pub(crate) fn append_shared(doc: &mut SubtitleDocument, line: Line) -> Option<LineId> {
     doc.append_line(&SharedLine::new(line))
 }

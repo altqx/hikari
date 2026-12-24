@@ -8,6 +8,7 @@ pub mod filtering;
 pub mod folds;
 pub mod groups;
 pub mod jump;
+pub mod made_rows;
 pub mod minimap;
 pub mod model;
 pub mod selection;
@@ -48,6 +49,7 @@ pub use groups::{
 };
 pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 pub use jump::{JumpTarget, JumpTargetKind, jump_frame, parse_jump_target};
+pub use made_rows::{MadeRow, MadeRun, ShownRow};
 pub use minimap::{
     MinimapBucket, MinimapExternalMarks, MinimapProjection, SourceControlMark, overlapping_rows,
 };
@@ -60,7 +62,7 @@ pub use model::{
     script_reading_limits,
 };
 pub use selection::GridSelection;
-pub use source_rows::{SourceKind, SourceNote, SourceRow, SourceRows, StripSyllable};
+pub use source_rows::{SourceKind, SourceNote, SourceRow, SourceRows, SourceTool, StripSyllable};
 pub use split::{
     CursorSplit, FrameAnimations, SplitText, SplitTimes, SplitUnit, TextExtents, TextMeasurePort,
     WordSegments, append_float_text, default_word_segments, float_text, legacy_split_by_char,

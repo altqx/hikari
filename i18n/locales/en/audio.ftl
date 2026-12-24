@@ -112,6 +112,23 @@ audio-each-syllable = Each syllable
 
 audio-click-to-split-here = Click to split here
 
+# Opens a field for the furigana over one karaoke syllable
+audio-edit-reading = Edit reading…
+
+# Title of the field for the furigana over one karaoke syllable
+audio-reading = Reading
+
+# Opens a field for the name of the effect that karaoke templates give the selected syllables
+audio-set-inline-fx = Set inline-fx…
+
+audio-clear-inline-fx = Clear inline-fx
+
+# Title of the field for the name of an inline effect of karaoke templates
+audio-inline-fx = Inline-fx
+
+# The button that takes the text typed in the field over it
+audio-set = Set
+
 audio-hold-the-key-releasing-it = Hold the key: releasing it leaves a gap
 
 audio-press-the-key-no-gaps = Press the key: no gaps

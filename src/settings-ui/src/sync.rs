@@ -434,12 +434,12 @@ pub fn apply_validated_settings(
             {
                 continue;
             }
-            if id == "trust.folders" {
+            if hikari_settings::GIVEN_HERE_ONLY.contains(&id.as_str()) {
                 let kept = entity.list(id, WindowId(0));
                 if let SettingValue::List(list) = value {
                     let filtered: Vec<String> = list
                         .iter()
-                        .filter(|folder| kept.contains(folder))
+                        .filter(|trusted| kept.contains(trusted))
                         .cloned()
                         .collect();
                     if filtered != kept {

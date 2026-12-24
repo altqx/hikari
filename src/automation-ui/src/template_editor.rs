@@ -292,6 +292,9 @@ impl DocumentScan {
 /// unmarked generated-line owner matching, completions, effect picker, mode switching, and presets.
 pub struct TemplateEditorController {
     trust: SharedLuaTrust,
+    trusted_by_host: Option<bool>,
+    keeps_host_trust: bool,
+    keeps_text_lines: bool,
     media: MediaAnswers,
     scan: RefCell<Option<Rc<DocumentScan>>>,
     templater: Option<SharedTemplater>,
@@ -355,6 +358,9 @@ impl TemplateEditorController {
     pub fn new(trust: SharedLuaTrust) -> Self {
         Self {
             trust,
+            trusted_by_host: None,
+            keeps_host_trust: false,
+            keeps_text_lines: false,
             media: MediaAnswers::default(),
             scan: RefCell::new(None),
             templater: None,
@@ -974,14 +980,44 @@ impl TemplateEditorController {
     }
 
     pub fn trusted(&self, session: &DocumentSession) -> bool {
-        self.trust.borrow().trusts(session)
+        self.trusted_by_host
+            .unwrap_or_else(|| self.trust.borrow().trusts(session))
+    }
+
+    fn trusted_without_draft(&self, session: &DocumentSession) -> bool {
+        self.trusted_by_host
+            .unwrap_or_else(|| self.trust.borrow().trusts_without_draft(session))
+    }
+
+    fn keep_trust(&mut self, session: &DocumentSession) {
+        if self.trusted_by_host.is_some() {
+            self.keeps_host_trust = true;
+        } else {
+            self.trust.borrow_mut().trust(session);
+        }
+    }
+
+    /// The host keeps the trust of this document itself, and says here whether it has it.
+    pub fn set_trusted_by_host(&mut self, trusted: Option<bool>) {
+        self.trusted_by_host = trusted;
+        self.keeps_host_trust = false;
+    }
+
+    /// Whether the edits since [`Self::set_trusted_by_host`] are the user's own in trusted code.
+    pub fn take_host_trust(&mut self) -> bool {
+        std::mem::take(&mut self.keeps_host_trust)
+    }
+
+    /// Whether a newline in a template's text stays one.
+    pub fn set_keeps_text_lines(&mut self, keeps: bool) {
+        self.keeps_text_lines = keeps;
     }
 
     pub fn trust_document(&mut self, session: &DocumentSession) {
         if self.trusted(session) {
             return;
         }
-        self.trust.borrow_mut().trust(session);
+        self.keep_trust(session);
         self.trust_changed(session);
         self.document_trusted_count += 1;
     }
@@ -1094,7 +1130,7 @@ impl TemplateEditorController {
             return false;
         }
         if chosen {
-            self.trust.borrow_mut().trust(session);
+            self.keep_trust(session);
         }
         self.seen_revision = Some(session.revision());
         self.document_edited_count += 1;
@@ -1154,7 +1190,10 @@ impl TemplateEditorController {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>, session: &mut DocumentSession) {
-        let text = on_one_line(&text.into());
+        let mut text = text.into();
+        if !self.keeps_text_lines {
+            text = on_one_line(&text);
+        }
         if text != self.text(session) {
             self.edit(
                 PendingEdit {
@@ -1277,7 +1316,7 @@ impl TemplateEditorController {
         self.pending = None;
         self.commit_timer_active = false;
         if chosen {
-            self.trust.borrow_mut().trust(session);
+            self.keep_trust(session);
         }
         self.seen_revision = Some(session.revision());
         self.document_edited_count += 1;
@@ -1316,7 +1355,7 @@ impl TemplateEditorController {
         };
         let ready = allowed && self.pending.is_none();
         if ready {
-            self.trust.borrow_mut().trust(session);
+            self.keep_trust(session);
         }
         ready
     }
@@ -1500,6 +1539,41 @@ impl TemplateEditorController {
         )
     }
 
+    pub fn delete_current(&mut self, session: &mut DocumentSession) -> bool {
+        self.commit(session);
+        let rows = self.templates(session);
+        let Some(at) = rows.iter().position(|row| Some(row.id) == self.current) else {
+            return false;
+        };
+        if !self.editable {
+            return false;
+        }
+        let trusted = self.trusted(session);
+        let id = rows[at].id;
+        let delete = Command::new(
+            b"Delete template".to_vec(),
+            session.revision(),
+            BTreeSet::from([id]),
+            false,
+            move |document: &mut SubtitleDocument| {
+                document.remove_lines_if(|line| line.id == id);
+                true
+            },
+        );
+        if session.run(delete).is_err() {
+            return false;
+        }
+        if trusted {
+            self.keep_trust(session);
+        }
+        let next = rows.get(at + 1).or_else(|| rows.get(at.checked_sub(1)?));
+        self.current = next.map(|row| row.id);
+        self.document_edited_count += 1;
+        self.refresh(session);
+        self.schedule_preview(session);
+        true
+    }
+
     pub fn insert_preset(&mut self, index: usize, session: &mut DocumentSession) -> bool {
         let Some(preset) = load_preset_at(index, &self.plugin_presets) else {
             return false;
@@ -1627,7 +1701,7 @@ impl TemplateEditorController {
             return false;
         };
         if chosen {
-            self.trust.borrow_mut().trust(session);
+            self.keep_trust(session);
         }
         self.seen_revision = Some(session.revision());
         self.current = Some(first_added);
@@ -1833,7 +1907,7 @@ impl TemplateEditorController {
         if !self.shown
             || !self.available()
             || !self.trusted(session)
-            || !self.trust.borrow().trusts_without_draft(session)
+            || !self.trusted_without_draft(session)
         {
             return false;
         }
@@ -1977,7 +2051,7 @@ impl TemplateEditorController {
         } else {
             generated_key(session.document())
         };
-        let file_chosen = self.trust.borrow().trusts_without_draft(session);
+        let file_chosen = self.trusted_without_draft(session);
         let rev = session.revision();
         if !marked
             && !unmarked.is_empty()
@@ -2428,11 +2502,11 @@ impl TemplateEditorController {
         has_modifier(effect, word)
     }
 
-    pub fn video_badge_text(&self, session: &DocumentSession) -> Option<String> {
+    /// `number` is the one the Grid gives the previewed Line.
+    pub fn video_badge_text(&self, number: usize, session: &DocumentSession) -> Option<String> {
         if !self.video_preview(session) {
             return None;
         }
-        let number = self.source_number(session);
         let kept = self.preview_kept();
         Some(with_i18n(&self.i18n_language, self.i18n_pseudo, |i18n| {
             let status = if kept {

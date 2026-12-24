@@ -86,9 +86,20 @@ impl Default for LayerOptions {
     }
 }
 
+/// What a Line under the text is for. Glows count in the order of their settings, shadow steps from the text down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerPart {
+    Glow(usize),
+    Shadow(usize),
+    SecondBorder,
+    Border,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BuiltLayers {
     pub below: Vec<Vec<u8>>,
+    /// What each of `below` is.
+    pub parts: Vec<LayerPart>,
     pub top: Vec<u8>,
     pub skipped_border: bool,
     pub skipped_shadow: bool,
@@ -834,12 +845,14 @@ pub fn build_layers(
     let mut base = text.clone();
     add_default_blur(&mut base, &cx, o.default_blur);
     if o.glow {
-        for g in &o.glows {
+        for (n, g) in (1..).zip(&o.glows) {
+            out.parts.push(LayerPart::Glow(n));
             out.below
                 .push(serialize(&glow_layer(base.clone(), &cx, g, shadow)));
         }
     }
     for k in (1..=steps).rev() {
+        out.parts.push(LayerPart::Shadow(k as usize));
         out.below
             .push(serialize(&shadow_copy(base.clone(), &cx, o, k, steps)));
     }
@@ -850,11 +863,13 @@ pub fn build_layers(
             if shadow {
                 hide_shadow(&mut second, &cx);
             }
+            out.parts.push(LayerPart::SecondBorder);
             out.below.push(serialize(&second));
         }
         if shadow || o.second_border {
             hide_shadow(&mut ring, &cx);
         }
+        out.parts.push(LayerPart::Border);
         out.below.push(serialize(&ring));
     }
     if border || shadow {

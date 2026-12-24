@@ -6,9 +6,9 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton,
-    Pixels, Point, Render, ScrollHandle, SharedString, Size, StyledText, Subscription, TextRun,
-    UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div, fill, point, prelude::*,
-    px, size,
+    MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Size, StyledText,
+    Subscription, TextRun, UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div,
+    fill, point, prelude::*, px, size,
 };
 use gpui_component::input::{
     Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp, TextDecoration,
@@ -59,6 +59,7 @@ const TRUST_GUIDE_PANEL: &str = "NodeGraph";
 
 const NEW_TEMPLATE: &str = "template-editor.new";
 const NEW_FROM_PRESET: &str = "template-editor.preset";
+const DELETE_TEMPLATE: &str = "template-editor.delete";
 
 const NEW_ROWS: [(&str, &str); 9] = [
     ("template syl", "template-editor-template-for-each-syllable"),
@@ -377,7 +378,7 @@ struct Shown {
 }
 
 impl Shown {
-    fn read(editor: &TemplateEditor, session: &DocumentSession) -> Self {
+    fn read(editor: &TemplateEditor, session: &DocumentSession, cx: &App) -> Self {
         let c = editor.controller();
         let effect = c.effect(session);
         Self {
@@ -402,7 +403,7 @@ impl Shown {
             outcome_range: c.outcome_range(session),
             source: c.source(),
             source_unknown: c.source_unknown(),
-            source_number: c.source_number(session),
+            source_number: editor.source_number(cx),
             source_style: c.source_style(session),
             source_text: c.source_text(session),
             has_preview: c.has_preview(),
@@ -697,9 +698,49 @@ impl TemplateEditorView {
                     index.is_some_and(|index| c.insert_preset(index, session))
                 });
             }
+            DELETE_TEMPLATE => return self.delete_template(cx),
             _ => return false,
         }
         true
+    }
+
+    /// Whether the selected template can be deleted here. In an `.ass` the Grid does that.
+    fn can_delete(&self, cx: &App) -> bool {
+        let editor = self.editor.read(cx);
+        editor.makes_lines_live()
+            && self
+                .read(cx, |c, _| c.editable() && c.current().is_some())
+                .unwrap_or(false)
+    }
+
+    fn delete_template(&mut self, cx: &mut Context<Self>) -> bool {
+        self.can_delete(cx)
+            && self
+                .edit(cx, TemplateEditorController::delete_current)
+                .unwrap_or(false)
+    }
+
+    fn open_row_menu(
+        &mut self,
+        row: LineId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editor.read(cx).makes_lines_live() {
+            return;
+        }
+        self.edit(cx, |c, session| c.set_current(Some(row), session));
+        let delete = MenuItem::literal(DELETE_TEMPLATE, tr(cx, "template-editor-delete"))
+            .icon("delete")
+            .enabled(self.can_delete(cx));
+        let this = cx.weak_entity();
+        let menu =
+            ContextMenuSpec::new(at, vec![delete.into()]).on_activate(move |id, args, _, cx| {
+                this.update(cx, |this, cx| this.insert_menu_row(id, args, cx))
+                    .unwrap_or(false)
+            });
+        show_context_menu(window, cx, menu);
     }
 
     fn preset_rows(&self, cx: &App) -> Vec<MenuItem> {
@@ -1157,6 +1198,12 @@ impl TemplateEditorView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.edit(cx, |c, session| c.set_current(Some(id), session));
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_row_menu(id, event.position, window, cx);
+                }),
+            )
             .hk_tooltip_after(tip, TIP_DELAY)
             .into_any_element()
     }
@@ -1226,7 +1273,11 @@ impl TemplateEditorView {
                             .track_focus(&self.list_focus)
                             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                                 let key = &event.keystroke;
-                                if !key.modifiers.modified() && this.choose_by_key(&key.key, cx) {
+                                let deletes = key.key == "delete" && this.can_delete(cx);
+                                if !key.modifiers.modified()
+                                    && (deletes && this.delete_template(cx)
+                                        || this.choose_by_key(&key.key, cx))
+                                {
                                     cx.stop_propagation();
                                 }
                             }))
@@ -2214,13 +2265,14 @@ impl TemplateEditorView {
             .into_any_element()
     }
 
-    fn header_tools(&self, cx: &mut Context<Self>) -> [HeaderTool; 3] {
+    fn header_tools(&self, cx: &mut Context<Self>) -> Vec<HeaderTool> {
         let editor = self.editor.read(cx);
         let c = editor.controller();
         let on_video = c.preview_on_video();
         let (can_apply, has_source) = editor.session(cx).map_or((false, false), |session| {
             (c.can_apply(session), c.source().is_some())
         });
+        let lines_come_live = editor.makes_lines_live();
         let looping = self.line_loop.is_looping(cx);
         let view = cx.weak_entity();
         let does = |act: fn(&mut Self, &mut Context<Self>)| {
@@ -2229,7 +2281,7 @@ impl TemplateEditorView {
                 let _ = view.update(cx, act);
             }
         };
-        [
+        let mut tools = vec![
             HeaderTool::new(
                 "template-on-video",
                 tr(cx, "template-editor-preview-on-the-video"),
@@ -2262,12 +2314,19 @@ impl TemplateEditorView {
                 }),
             )
             .enabled(can_apply),
-        ]
+        ];
+        if lines_come_live {
+            tools.pop();
+        }
+        tools
     }
 
-    fn render_toolbar(&self, tools: &[HeaderTool; 3], cx: &App) -> AnyElement {
+    fn render_toolbar(&self, tools: &[HeaderTool], cx: &App) -> AnyElement {
+        let row = header_row(cx).children(tools.iter().take(2).map(HeaderTool::button));
+        let Some(apply) = tools.get(2) else {
+            return row.into_any_element();
+        };
         let dir = program_direction(cx);
-        let [on_video, looping, apply] = tools;
         let run = Rc::clone(&apply.run);
         let button = Button::new(apply.id.clone(), apply.text.clone())
             .primary()
@@ -2284,11 +2343,7 @@ impl TemplateEditorView {
         } else {
             hint
         };
-        header_row(cx)
-            .child(on_video.button())
-            .child(looping.button())
-            .child(hint)
-            .into_any_element()
+        row.child(hint).into_any_element()
     }
 }
 
@@ -2493,7 +2548,7 @@ impl Panel for TemplateEditorView {
         let tools = self.header_tools(cx);
         let row = self.render_toolbar(&tools, cx);
         self.header
-            .fit(PANEL_TEMPLATE_EDITOR, tools.into(), row, window, cx)
+            .fit(PANEL_TEMPLATE_EDITOR, tools, row, window, cx)
     }
 }
 
@@ -2507,7 +2562,7 @@ impl Render for TemplateEditorView {
             let editor = self.editor.read(cx);
             editor
                 .session(cx)
-                .map(|session| Shown::read(editor, session))
+                .map(|session| Shown::read(editor, session, cx))
         };
         let mut root = control_scope(div())
             .id("template-editor")

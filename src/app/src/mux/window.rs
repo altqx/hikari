@@ -678,10 +678,6 @@ impl MuxWindow {
         let Some(video) = &mut self.video else {
             return;
         };
-        let removed = video.added.iter().filter(|added| added.muxed == muxed);
-        let removed: Vec<PathBuf> = removed.map(|added| added.file.clone()).collect();
-        let effects = &mut video.effects_left_out;
-        effects.retain(|(file, _)| !removed.contains(file));
         video.added.retain(|added| added.muxed != muxed);
         video.added_fonts.retain(|(file, _)| file != muxed);
         let tracks = mem::take(&mut self.plan.tracks).into_iter();
@@ -2005,10 +2001,7 @@ impl MuxWindow {
         if sets_more == Some(true) && !is_left_out && is_simple {
             notes.push(tr(cx, "matroska-mux-picks-set-more"));
         }
-        let video = self.video.as_ref();
-        let effects = video.map(|video| video.effects_left_out.as_slice());
-        let hss = self.script.hss.as_ref();
-        notes.extend(text::hss_left_out(hss, effects.unwrap_or_default(), cx));
+        notes.extend(text::hss_left_out(self.script.hss.as_ref(), cx));
         notes.extend(self.picks_unreadable.iter().map(|reason| {
             let first_line = reason.lines().next().unwrap_or_default().to_owned();
             tr_args(

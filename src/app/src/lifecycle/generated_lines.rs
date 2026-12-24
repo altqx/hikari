@@ -1,0 +1,731 @@
+//! Bake, Reroll and Remove for the generated Lines of an open `.hss`, and the Bake bar.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{App, BorrowAppContext as _, Entity, FocusHandle, Global, Keystroke, Window};
+use hikari_document::{Command, CommandRefusal, DocumentId, Selection, SubtitleDocument};
+use hikari_editor::{EDITOR_PANEL_NAME, EditorFocusField};
+use hikari_hss::{CURRENT_ENGINE, HssBlock};
+use hikari_hss_generate::uses_chance;
+use hikari_hss_session::{
+    Baked, GeneratedEditError, GeneratedView, HssBinding, bake, bake_all, remove_effects, reroll,
+    reroll_all, update_rules,
+};
+use hikari_panel_grid::context_menu::{
+    BAKE_GENERATED as BAKE, EDIT_EFFECT as EDIT, GeneratorKind, REMOVE_EFFECT as REMOVE,
+    REROLL_GENERATED as REROLL,
+};
+use hikari_settings::WindowId;
+use hikari_shell::{
+    BarCommand, CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity,
+    InlineBarAction, InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, PanelAction,
+    PushButtonKind, ToastButton, ToastHandle, ToastLevel, WorkspaceHandle, command_window,
+    escape_is_free, generated_lines, inline_bar_order, post_notice, register_inline_bar_source,
+    request_panel, shell_window_of,
+};
+use hikari_subtitle::LineId;
+use serde_json::{Value, json};
+
+use crate::assistant_wiring::line_editor;
+
+use super::change_generated::CHANGE_LINE;
+use super::dialog_window::{tr, tr_args, tr_count};
+use super::message_box::{DefaultButton, Message, Severity, ask};
+
+const BAKE_ALL: &str = "GLOBAL_BAKE_ALL_GENERATED_LINES";
+const REROLL_ALL: &str = "GLOBAL_REROLL_ALL_GENERATED_LINES";
+const UPDATE_RULES: &str = "GLOBAL_UPDATE_GENERATED_LINE_RULES";
+const ASK_BAKE: &str = "hss.generated.ask_bake";
+const BAKE_ASKED: &str = "hss.generated.bake_asked";
+const CLOSE_BAR: &str = "hss.generated.close_bar";
+const EDIT_SOURCE: &str = "hss.generated.edit_source";
+
+/// The key press that a generated Line refused.
+#[derive(Clone)]
+struct Asked {
+    document: DocumentId,
+    source: LineId,
+    index: Option<usize>,
+    then: Then,
+    args: Value,
+    focus: Option<FocusHandle>,
+}
+
+#[derive(Clone)]
+enum Then {
+    Run(String),
+    Press(Keystroke),
+    Nothing,
+}
+
+#[derive(Default)]
+struct BakeBars(HashMap<WindowId, Asked>);
+
+impl Global for BakeBars {}
+
+pub(super) struct Open {
+    pub id: DocumentId,
+    pub session: Entity<DocumentSessionEntity>,
+}
+
+impl Open {
+    pub fn of(id: DocumentId, cx: &App) -> Option<Self> {
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let session = workspace.session_entity(id)?;
+        Some(Self { id, session })
+    }
+}
+
+pub(super) fn open_in(window: Option<&Window>, cx: &mut App) -> Result<Open, CommandError> {
+    let shell = command_window(window, cx);
+    let workspace = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx));
+    let active = shell
+        .zip(workspace)
+        .and_then(|(shell, workspace)| workspace.active_in(shell));
+    let open = active.and_then(|id| Open::of(id, cx));
+    open.ok_or_else(|| CommandError::Execution("no active document".into()))
+}
+
+fn sources_in(open: &Open, cx: &App) -> Vec<LineId> {
+    let session = open.session.read(cx);
+    let Some(binding) = HssBinding::of(session.document()) else {
+        return Vec::new();
+    };
+    let view = generated_lines(open.id, cx).unwrap_or_default();
+    let is_source = |line: &LineId| {
+        binding
+            .hss_id(*line)
+            .is_some_and(|id| view.sources.contains_key(&id))
+            || !binding.generator_blocks(*line).is_empty()
+    };
+    let selection = session.selection();
+    let active = selection
+        .active
+        .filter(|line| !selection.selected.contains(line));
+    let lines = selection.selected.iter().copied().chain(active);
+    lines.filter(is_source).collect()
+}
+
+/// The sources with a block that `wanted` takes.
+fn sources_with(open: &Open, cx: &App, wanted: impl Fn(&HssBlock) -> bool) -> Vec<LineId> {
+    let mut sources = sources_in(open, cx);
+    if let Some(binding) = HssBinding::of(open.session.read(cx).document()) {
+        let has = |line: &LineId| binding.generator_blocks(*line).into_iter().any(&wanted);
+        sources.retain(has);
+    }
+    sources
+}
+
+fn is_effect(block: &HssBlock) -> bool {
+    matches!(block, HssBlock::Effect(_) | HssBlock::Motion(_))
+}
+
+/// The command that opens the tool of the active Line's block, which shows the block's settings.
+fn editor_of(open: &Open, cx: &App) -> Option<(&'static str, Value)> {
+    let session = open.session.read(cx);
+    let binding = HssBinding::of(session.document())?;
+    let blocks = binding.generator_blocks(session.selection().active?);
+    let kind = blocks.into_iter().find_map(GeneratorKind::of)?;
+    match kind {
+        GeneratorKind::Gradient => Some(("VIDEO_TOOL_GRADIENT", Value::Null)),
+        GeneratorKind::Layers => Some(("GLOBAL_BLUR_AND_GLOW_LAYERS", Value::Null)),
+        GeneratorKind::Motion => Some(("GLOBAL_APPLY_MOTION_DATA", json!({ "edit": true }))),
+        GeneratorKind::Graph => Some(("GLOBAL_NODE_EFFECTS", Value::Null)),
+        GeneratorKind::Template => Some(("app.hss.edit_template", Value::Null)),
+        GeneratorKind::Frames => None,
+    }
+}
+
+/// Runs `edit` as one undo step called `name`.
+fn change<T>(
+    open: &Open,
+    name: &str,
+    cx: &mut App,
+    edit: impl FnOnce(&mut SubtitleDocument) -> Result<T, GeneratedEditError>,
+) -> Option<T> {
+    change_or_tell(open, name, cx, tell_refused, edit)
+}
+
+pub(super) fn change_or_tell<T>(
+    open: &Open,
+    name: &str,
+    cx: &mut App,
+    tell: fn(&Open, &GeneratedEditError, &mut App),
+    edit: impl FnOnce(&mut SubtitleDocument) -> Result<T, GeneratedEditError>,
+) -> Option<T> {
+    let name = tr(cx, name);
+    let mut done = None;
+    let run = open.session.update(cx, |session, cx| {
+        let revision = session.session().revision();
+        let touches = Default::default();
+        let command = Command::new(name.as_bytes().to_vec(), revision, touches, true, |doc| {
+            let result = edit(doc);
+            let is_done = result.is_ok();
+            done = Some(result);
+            is_done
+        });
+        session.run(command, cx)
+    });
+    match (done, run) {
+        (Some(Ok(done)), Ok(())) => Some(done),
+        (Some(Err(why)), _) => {
+            tell(open, &why, cx);
+            None
+        }
+        (_, Err(CommandRefusal::ReadOnly | CommandRefusal::Protected)) => {
+            tell(open, &GeneratedEditError::ReadOnly, cx);
+            None
+        }
+        (_, _) => None,
+    }
+}
+
+pub(super) fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) {
+    let row = |line: LineId, cx: &App| {
+        let row = open.session.read(cx).document().row(line);
+        [("line", row.map_or(0, |row| row + 1).to_string())]
+    };
+    let text = match why {
+        GeneratedEditError::Included(line) => {
+            tr_args(cx, "hss-generated-included", &row(*line, cx))
+        }
+        GeneratedEditError::NothingGenerated(line) => {
+            tr_args(cx, "hss-generated-nothing", &row(*line, cx))
+        }
+        GeneratedEditError::NotMade(_) => tr(cx, "hss-generated-not-ready"),
+        GeneratedEditError::ReadOnly | GeneratedEditError::NotHss => {
+            tr(cx, "hss-generated-read-only")
+        }
+        GeneratedEditError::Id(_) => tr(cx, "hss-generated-no-seed"),
+        GeneratedEditError::NoPlace(_) => tr(cx, "hss-change-no-place"),
+    };
+    let title = tr(cx, "hss-generated-lines");
+    let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
+    notice.window = crate::document_commands::window_of(open.id, cx);
+    post_notice(cx, notice);
+}
+
+pub(super) fn view_of(open: &Open, cx: &App) -> GeneratedView {
+    generated_lines(open.id, cx).unwrap_or_default()
+}
+
+fn bake_lines(open: &Open, sources: &[LineId], cx: &mut App) -> Option<Baked> {
+    let view = view_of(open, cx);
+    change(open, "hss-generated-bake", cx, |doc| {
+        bake(doc, &view, sources)
+    })
+}
+
+fn bake_every_line(open: &Open, cx: &mut App) -> usize {
+    let view = view_of(open, cx);
+    let baked = change(open, "hss-generated-bake-all", cx, |doc| {
+        bake_all(doc, &view)
+    });
+    let Some(baked) = baked else {
+        return 0;
+    };
+    tell_baked(open, &baked, cx);
+    baked.line_count()
+}
+
+fn tell_baked(open: &Open, baked: &Baked, cx: &mut App) {
+    let Some(toasts) = cx
+        .try_global::<ToastHandle>()
+        .map(|toasts| toasts.0.clone())
+    else {
+        return;
+    };
+    let counted = |count: usize| i64::try_from(count).unwrap_or(i64::MAX);
+    let title = tr_count(cx, "hss-baked-lines", counted(baked.line_count()), &[]);
+    let text = match baked.left {
+        0 => gpui::SharedString::default(),
+        left => tr_count(cx, "hss-baked-left", counted(left), &[]),
+    };
+    let step = open.session.read(cx).session().history_cursor();
+    let session = open.session.downgrade();
+    let undo = ToastButton::new(
+        "hss-generated-undo",
+        Some(Arc::new(move |cx: &mut App| {
+            let _ = session.update(cx, |session, cx| {
+                if session.session().history_cursor() == step {
+                    session.undo(cx);
+                }
+            });
+        })),
+    );
+    toasts.update(cx, |host, cx| {
+        host.push_notice_with_actions(ToastLevel::Success, title, text, vec![undo], cx);
+    });
+}
+
+fn ask_to_update_rules(open: Open, cx: &mut App) {
+    let question = Message {
+        id: "hssUpdateRules",
+        severity: Severity::Info,
+        title: tr(cx, "hss-update-rules-title"),
+        text: tr(cx, "hss-update-rules-text"),
+        detail: Vec::new(),
+        accept: tr(cx, "hss-update-rules"),
+        reject: Some(tr(cx, "documents-cancel")),
+        default: DefaultButton::Accept,
+        destructive: false,
+    };
+    let answered = move |update: bool, cx: &mut App| {
+        if update {
+            change(&open, "hss-update-rules-title", cx, update_rules);
+        }
+    };
+    ask(question, Box::new(answered), cx);
+}
+
+fn active_session_of(asked: &Asked, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    workspace.session_entity(asked.document)
+}
+
+fn asked_in(window: WindowId, cx: &App) -> Option<&Asked> {
+    let asked = cx.try_global::<BakeBars>()?.0.get(&window)?;
+    let session = active_session_of(asked, cx)?.read(cx);
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let is_there = workspace.active_in(window) == Some(asked.document)
+        && session.selection().active == Some(asked.source);
+    is_there.then_some(asked)
+}
+
+fn bake_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
+    let Some(asked) = asked_in(window, cx) else {
+        return Vec::new();
+    };
+    let session = active_session_of(asked, cx);
+    let row = session.and_then(|session| session.read(cx).document().row(asked.source));
+    let line = [("line", row.map_or(0, |row| row + 1).to_string())];
+    let button = |label, kind, command| InlineBarAction {
+        icon_role: None,
+        label,
+        kind,
+        enabled: true,
+        command,
+    };
+    let secondary = PushButtonKind::Normal;
+    let mut actions = vec![button(
+        tr_args(cx, "hss-bake-bar-edit", &line).to_string(),
+        PushButtonKind::Primary,
+        BarCommand::with_args(EDIT_SOURCE, asked.args.clone()),
+    )];
+    let commands = cx.try_global::<CommandRegistry>();
+    if asked.index.is_some() && commands.is_some_and(|all| all.descriptor(CHANGE_LINE).is_some()) {
+        actions.push(button(
+            tr(cx, "hss-bake-bar-change").to_string(),
+            secondary,
+            BarCommand::with_args(CHANGE_LINE, asked.args.clone()),
+        ));
+    }
+    actions.push(button(
+        tr(cx, "hss-bake-bar-bake").to_string(),
+        secondary,
+        BarCommand::new(BAKE_ASKED),
+    ));
+    vec![InlineBarSpec {
+        key: "hss-bake-bar".into(),
+        severity: InlineBarSeverity::Info,
+        icon_role: Some("bake".into()),
+        text: tr_args(cx, "hss-bake-bar", &line).to_string(),
+        progress: None,
+        actions,
+        close: Some(BarCommand::new(CLOSE_BAR)),
+    }]
+}
+
+fn then_of(args: &Value, cx: &App) -> Then {
+    let named = |key: &str| args.get(key).and_then(Value::as_str);
+    if let Some(command) = named("then") {
+        return Then::Run(command.to_owned());
+    }
+    let system = cx.platform_info().os;
+    match named("key").map(|key| Keystroke::parse_with_os(key, system)) {
+        Some(Ok(key)) => Then::Press(Keystroke {
+            key_char: named("text").map(str::to_owned),
+            ..key
+        }),
+        _ => Then::Nothing,
+    }
+}
+
+pub(super) fn line_in(args: &Value) -> Result<LineId, CommandError> {
+    let line = args.get("line").and_then(Value::as_u64).map(LineId);
+    line.ok_or_else(|| CommandError::Execution("no line".into()))
+}
+
+/// Makes the source of a generated Line the active Line, ready to type in.
+fn edit_source(
+    args: &Value,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    let open = open_in(window.as_deref(), cx)?;
+    let source = line_in(args)?;
+    let shell = command_window(window.as_deref(), cx);
+    open.session.update(cx, |session, cx| {
+        session.set_selection(Selection::single(source), cx);
+    });
+    let Some(shell) = shell else {
+        return Ok(json!({ "line": source.0 }));
+    };
+    close_bar(shell, cx);
+    request_panel(EDITOR_PANEL_NAME, PanelAction::Show, cx);
+    let editor = crate::panels::dock(shell, cx).and_then(|dock| line_editor(&dock, cx));
+    if let (Some(editor), Some(window)) = (editor, window) {
+        window.defer(cx, move |window, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.focus_field(EditorFocusField::LineText, Some(window), cx);
+            });
+        });
+    }
+    Ok(json!({ "line": source.0 }))
+}
+
+fn ask_bake(
+    args: &Value,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    if args.get("key").and_then(Value::as_str) == Some("enter") {
+        return edit_source(args, window, cx);
+    }
+    let open = open_in(window.as_deref(), cx)?;
+    let Some(shell) = command_window(window.as_deref(), cx) else {
+        return Ok(json!({ "asked": false }));
+    };
+    let source = line_in(args)?;
+    let asked = Asked {
+        document: open.id,
+        source,
+        index: args
+            .get("index")
+            .and_then(Value::as_u64)
+            .and_then(|index| usize::try_from(index).ok()),
+        then: then_of(args, cx),
+        args: args.clone(),
+        focus: window.and_then(|window| window.focused(cx)),
+    };
+    cx.default_global::<BakeBars>().0.insert(shell, asked);
+    cx.refresh_windows();
+    Ok(json!({ "asked": true }))
+}
+
+fn close_bar(window: WindowId, cx: &mut App) -> Option<Asked> {
+    let asked = cx.default_global::<BakeBars>().0.remove(&window);
+    cx.refresh_windows();
+    asked
+}
+
+pub(super) fn close_bar_in(window: Option<&Window>, cx: &mut App) {
+    if let Some(shell) = command_window(window, cx) {
+        close_bar(shell, cx);
+    }
+}
+
+fn bake_asked(window: Option<&mut Window>, cx: &mut App) -> Result<Value, CommandError> {
+    let open = open_in(window.as_deref(), cx)?;
+    let shell = command_window(window.as_deref(), cx);
+    let Some(asked) = shell.and_then(|shell| close_bar(shell, cx)) else {
+        return Ok(json!({ "baked": 0 }));
+    };
+    if asked.document != open.id {
+        return Ok(json!({ "baked": 0 }));
+    }
+    let Some(baked) = bake_lines(&open, &[asked.source], cx) else {
+        return Ok(json!({ "baked": 0 }));
+    };
+    let lines = baked.lines_of(asked.source);
+    if let Some(&line) = lines.get(asked.index.unwrap_or(0)) {
+        open.session.update(cx, |session, cx| {
+            session.set_selection(Selection::single(line), cx);
+        });
+    }
+    if let Some(window) = window {
+        if let Some(focus) = &asked.focus {
+            window.focus(focus, cx);
+        }
+        window.defer(cx, move |window, cx| match asked.then {
+            Then::Run(command) => {
+                let _ = CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx);
+            }
+            Then::Press(key) => {
+                window.dispatch_keystroke(key, cx);
+            }
+            Then::Nothing => {}
+        });
+    }
+    Ok(json!({ "baked": baked.line_count() }))
+}
+
+fn close_bar_on_escape(cx: &mut App) {
+    cx.intercept_keystrokes(|event, window, cx| {
+        let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
+        if !is_escape {
+            return;
+        }
+        let shell = shell_window_of(window.window_handle().window_id(), cx);
+        if let Some(shell) = shell
+            && asked_in(shell, cx).is_some()
+            && escape_is_free(&event.context_stack, window, cx)
+        {
+            close_bar(shell, cx);
+            cx.stop_propagation();
+        }
+    })
+    .detach();
+}
+
+fn active_open(cx: &App) -> Option<Open> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    Open::of(workspace.active_document()?, cx)
+}
+
+/// The open `.hss`, unless it can't be edited.
+fn editable(cx: &App) -> Result<Open, CommandAvailability> {
+    let Some(open) = active_open(cx) else {
+        return Err(CommandAvailability::Disabled(None));
+    };
+    match HssBinding::of(open.session.read(cx).document()) {
+        None => Err(CommandAvailability::Disabled(Some("hss-only-in-hss"))),
+        Some(binding) if !binding.read_only().is_empty() => Err(CommandAvailability::Disabled(
+            Some("hss-generated-read-only"),
+        )),
+        Some(_) => Ok(open),
+    }
+}
+
+fn enabled_if(is_enabled: bool, otherwise: &'static str) -> CommandAvailability {
+    if is_enabled {
+        CommandAvailability::Enabled
+    } else {
+        CommandAvailability::Disabled(Some(otherwise))
+    }
+}
+
+fn on_sources(cx: &App, has_some: impl FnOnce(&Open) -> bool) -> CommandAvailability {
+    match editable(cx) {
+        Ok(open) => enabled_if(has_some(&open), "hss-generated-none-selected"),
+        Err(unavailable) => unavailable,
+    }
+}
+
+fn on_all(cx: &App) -> CommandAvailability {
+    match editable(cx) {
+        Ok(open) => {
+            let binding = HssBinding::of(open.session.read(cx).document());
+            let makes_lines = binding.is_some_and(HssBinding::makes_lines);
+            enabled_if(makes_lines, "hss-generated-none")
+        }
+        Err(unavailable) => unavailable,
+    }
+}
+
+fn on_rules(cx: &App) -> CommandAvailability {
+    match editable(cx) {
+        Ok(open) => {
+            let binding = HssBinding::of(open.session.read(cx).document());
+            let is_older =
+                binding.is_some_and(|binding| binding.hss().header.engine < CURRENT_ENGINE);
+            enabled_if(is_older, "hss-rules-are-newest")
+        }
+        Err(unavailable) => unavailable,
+    }
+}
+
+pub(super) fn register(cx: &mut App) {
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler(BAKE, |_, window, cx| {
+            let open = open_in(window.as_deref(), cx)?;
+            let sources = sources_in(&open, cx);
+            let baked = bake_lines(&open, &sources, cx);
+            Ok(json!({ "baked": baked.map_or(0, |baked| baked.line_count()) }))
+        });
+        reg.register_handler(REROLL, |_, window, cx| {
+            let open = open_in(window.as_deref(), cx)?;
+            let sources = sources_with(&open, cx, uses_chance);
+            let done = change(&open, "hss-generated-reroll", cx, |doc| {
+                reroll(doc, &sources)
+            });
+            Ok(json!({ "applied": done.is_some() }))
+        });
+        reg.register_handler(REMOVE, |_, window, cx| {
+            let open = open_in(window.as_deref(), cx)?;
+            let sources = sources_with(&open, cx, is_effect);
+            let removed = change(&open, "hss-generated-remove", cx, |doc| {
+                remove_effects(doc, &sources)
+            });
+            Ok(json!({ "removed": removed.unwrap_or(0) }))
+        });
+        reg.register_handler(EDIT, |_, window, cx| {
+            let open = open_in(window.as_deref(), cx)?;
+            match editor_of(&open, cx) {
+                Some((tool, args)) => CommandRegistry::dispatch_global(tool, &args, window, cx),
+                None => Ok(Value::Null),
+            }
+        });
+        reg.register_handler(BAKE_ALL, |_, window, cx| {
+            let open = open_in(window.as_deref(), cx)?;
+            Ok(json!({ "baked": bake_every_line(&open, cx) }))
+        });
+        reg.register_handler(REROLL_ALL, |_, window, cx| {
+            let open = open_in(window.as_deref(), cx)?;
+            let done = change(&open, "hss-generated-reroll-all", cx, reroll_all);
+            Ok(json!({ "applied": done.is_some() }))
+        });
+        reg.register_handler(UPDATE_RULES, |_, window, cx| {
+            let open = open_in(window.as_deref(), cx)?;
+            ask_to_update_rules(open, cx);
+            Ok(json!({ "question": true }))
+        });
+        super::change_generated::register(reg);
+        reg.register_handler(ASK_BAKE, ask_bake);
+        reg.register_handler(EDIT_SOURCE, edit_source);
+        reg.register_handler(BAKE_ASKED, |_, window, cx| bake_asked(window, cx));
+        reg.register_handler(CLOSE_BAR, |_, window, cx| {
+            close_bar_in(window.as_deref(), cx);
+            Ok(Value::Null)
+        });
+        reg.set_availability(BAKE, |cx| {
+            on_sources(cx, |open| !sources_in(open, cx).is_empty())
+        });
+        reg.set_availability(REROLL, |cx| {
+            on_sources(cx, |open| !sources_with(open, cx, uses_chance).is_empty())
+        });
+        reg.set_availability(REMOVE, |cx| {
+            on_sources(cx, |open| !sources_with(open, cx, is_effect).is_empty())
+        });
+        reg.set_availability(EDIT, |cx| {
+            on_sources(cx, |open| editor_of(open, cx).is_some())
+        });
+        for command in [BAKE_ALL, REROLL_ALL] {
+            reg.set_availability(command, on_all);
+        }
+        reg.set_availability(UPDATE_RULES, on_rules);
+    });
+    register_inline_bar_source(inline_bar_order::BAKE, bake_bar, cx);
+    close_bar_on_escape(cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
+
+    use gpui::TestAppContext;
+    use hikari_hss::GeneratedAssLine;
+    use hikari_hss_session::SourceState;
+    use hikari_shell::{GeneratedLinesStore, inline_bars};
+
+    use super::*;
+    use crate::background_save::tests::Desk;
+
+    const SOURCE: &str = "HikariSub Source 1\n\n@aaaaaaaa 0:01.000 0:02.000\nstyle: Default\n> Mine\n\n\
+        [effect bbbbbbbb] gradient\nsource: aaaaaaaa\n";
+
+    fn made(text: &str) -> GeneratedAssLine {
+        GeneratedAssLine {
+            comment: false,
+            layer: 0,
+            start: Default::default(),
+            end: Default::default(),
+            style: "Default".to_owned(),
+            actor: String::new(),
+            margin_left: 0,
+            margin_right: 0,
+            margin_vertical: 0,
+            effect: String::new(),
+            text: text.to_owned(),
+            extradata: Vec::new(),
+            place: None,
+        }
+    }
+
+    fn run(command: &str, args: Value, cx: &mut App) -> Value {
+        CommandRegistry::dispatch_global(command, &args, None, cx).unwrap()
+    }
+
+    fn shown_bars(cx: &App) -> Vec<String> {
+        let bars = inline_bars(WindowId(0), cx).into_iter();
+        bars.map(|bar| bar.key).collect()
+    }
+
+    #[gpui::test]
+    fn the_bake_bar_bakes_the_source_and_makes_the_asked_line_active(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let desk = Desk::new("bake-bar", cx);
+            let file = desk.folder.join("ep.hss");
+            fs::write(&file, SOURCE).unwrap();
+            run("document.open_sync", json!({ "file": file }), cx);
+            let open = active_open(cx).unwrap();
+            let source = open.session.read(cx).document().lines().next().unwrap().id;
+            let id = {
+                let binding = HssBinding::of(open.session.read(cx).document()).unwrap();
+                binding.hss_id(source).unwrap()
+            };
+            let view = GeneratedView {
+                lines: Arc::new(BTreeMap::from([(id.clone(), vec![made("a"), made("b")])])),
+                sources: Arc::new(BTreeMap::from([(id, SourceState::Ready)])),
+                ..GeneratedView::default()
+            };
+            let store = GeneratedLinesStore::global(cx);
+            store.update(cx, |store, cx| store.set(open.id, Some(view), cx));
+            open.session.update(cx, |session, cx| {
+                session.set_selection(Selection::single(source), cx);
+            });
+
+            let asked = json!({ "line": source.0, "index": 1, "then": "GLOBAL_NONE" });
+            run(ASK_BAKE, asked.clone(), cx);
+            assert_eq!(
+                shown_bars(cx).first().map(String::as_str),
+                Some("hss-bake-bar")
+            );
+            let labels = |cx: &App| -> Vec<String> {
+                let bar = inline_bars(WindowId(0), cx).remove(0);
+                bar.actions.into_iter().map(|action| action.label).collect()
+            };
+            assert_eq!(
+                labels(cx),
+                [
+                    "Edit line 1",
+                    "Change only this line",
+                    "Bake into ordinary lines"
+                ]
+            );
+            run(CLOSE_BAR, Value::Null, cx);
+            assert!(!shown_bars(cx).contains(&"hss-bake-bar".to_owned()));
+
+            run(
+                ASK_BAKE,
+                json!({ "line": source.0, "index": 1, "key": "enter" }),
+                cx,
+            );
+            assert!(!shown_bars(cx).contains(&"hss-bake-bar".to_owned()));
+
+            run(ASK_BAKE, asked, cx);
+            assert_eq!(run(BAKE_ASKED, Value::Null, cx), json!({ "baked": 2 }));
+            let texts = |open: &Open, cx: &App| -> Vec<(String, bool)> {
+                let document = open.session.read(cx).document();
+                let text = |line: &[u8]| String::from_utf8_lossy(line).into_owned();
+                document
+                    .lines()
+                    .map(|line| (text(&line.text), line.comment))
+                    .collect()
+            };
+            let baked = [("Mine", true), ("a", false), ("b", false)];
+            let baked = baked.map(|(text, comment)| (text.to_owned(), comment));
+            assert_eq!(texts(&open, cx), baked);
+            let session = open.session.read(cx);
+            let active = session.document().line(session.selection().active.unwrap());
+            assert_eq!(active.unwrap().text, b"b");
+            assert!(shown_bars(cx).is_empty());
+
+            assert!(open.session.update(cx, |session, cx| session.undo(cx)));
+            assert_eq!(texts(&open, cx), [("Mine".to_owned(), false)]);
+            assert_eq!(sources_in(&open, cx), [source]);
+        });
+    }
+}
