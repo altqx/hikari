@@ -1,7 +1,7 @@
 use gpui::App;
 use hikari_document::DocumentId;
 use hikari_shell::WorkspaceEntity;
-use hikari_tools::reference_navigation::{Occurrence, seek_occurrences_for_line};
+use hikari_tools::reference_navigation::{Occurrence, seek_occurrences};
 
 /// One "Also in" row of the reference context menu: the same line found in another open document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub fn also_in(workspace: &WorkspaceEntity, cx: &App) -> Vec<AlsoInRow> {
         let document = other.document();
         let active = other.selection().active;
         let title = file_title(workspace, id);
-        for occurrence in seek_occurrences_for_line(document, clicked) {
+        for occurrence in seek_occurrences(document, session.document(), clicked) {
             if occurrence.length == 0 {
                 continue;
             }

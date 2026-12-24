@@ -412,6 +412,7 @@ fn apply(import: &Import, loaded: MatroskaLoaded, cx: &mut App) {
             return;
         };
         ws.suggest_path(new, path, cx);
+        ws.set_track_of(new, import.mkv.clone(), cx);
         let Some(entity) = ws.session_entity(new) else {
             return;
         };
@@ -545,5 +546,54 @@ impl Render for SaveQuestion {
                         ),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_shell::{
+        DialogHost, I18nEntity, I18nHandle, install_shell_globals, register_shell_window,
+    };
+
+    use super::*;
+
+    #[gpui::test]
+    fn cancel_closes_the_save_question_from_inside_its_own_update(cx: &mut TestAppContext) {
+        let i18n = cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n.clone()));
+            i18n
+        });
+        let main = cx.add_window(|_, _| DialogHost::new(i18n));
+        let window = main
+            .update(cx, |_, window, cx| register_shell_window(window, cx))
+            .expect("main window");
+        cx.run_until_parked();
+
+        let built = Rc::new(RefCell::new(None));
+        let building = built.clone();
+        cx.update(|cx| {
+            kit::open_dialog(SAVE_QUESTION_ID, true, window, cx, move |_, cx| {
+                *building.borrow_mut() = Some(cx.weak_entity());
+                SaveQuestion {
+                    focus: cx.focus_handle(),
+                    default_button: cx.focus_handle().tab_stop(true),
+                    title: "ep.ass".into(),
+                    path: "ep.mkv".into(),
+                    window,
+                }
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|cx| kit::is_open(SAVE_QUESTION_ID, window, cx)));
+
+        let question = built.take().expect("built");
+        question
+            .update(cx, |question, cx| question.answer(None, cx))
+            .expect("still open");
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| kit::is_open(SAVE_QUESTION_ID, window, cx)));
     }
 }

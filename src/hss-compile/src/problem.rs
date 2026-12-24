@@ -26,6 +26,8 @@ pub enum ProblemKind {
     Generator(GeneratorFailure),
     /// No font has this family, so text in it is measured with another one. The place is the style's.
     FontNotFound(String),
+    /// The video that the header names can't be read, so the fonts attached to it are missed.
+    VideoNotRead(String),
     IncludesNotLoaded,
     CannotCompile(Vec<ReadOnlyReason>),
 }
@@ -124,6 +126,15 @@ impl Problem {
             line: text.lines().position(is_font_field).map_or(1, |at| at + 1),
             column: 1,
             kind: ProblemKind::FontNotFound(family),
+        }
+    }
+
+    pub fn of_video(root: &Path, source: &[u8], name: String) -> Self {
+        Self {
+            file: root.to_path_buf(),
+            line: field_line(source, "video", &name),
+            column: 1,
+            kind: ProblemKind::VideoNotRead(name),
         }
     }
 

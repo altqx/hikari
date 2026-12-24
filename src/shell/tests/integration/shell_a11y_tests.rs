@@ -14,8 +14,7 @@ use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogButton,
     DialogButtonRole, DialogHost, DialogSpec, I18nEntity, Keymap, MenuBarHost, MenuBarModel,
     MenuItem, SheetHost, SheetSide, SheetSpec, StatusAlignment, StatusBarHost, ToastHost,
-    ToastLevel, TopMenu, colour_to_rgba, ensure_theme_initialized, menu_row_colours,
-    set_active_theme,
+    ToastLevel, TopMenu, colour_to_rgba, ensure_theme_initialized, set_active_theme,
 };
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 
@@ -280,7 +279,7 @@ fn screen_readers_follow_the_keyboard_through_menus(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn disabled_menu_rows_keep_text_colours_in_every_builtin_theme(cx: &mut TestAppContext) {
+fn disabled_menu_rows_use_the_disabled_colour_in_every_builtin_theme(cx: &mut TestAppContext) {
     let disabled_invoked = Arc::new(Mutex::new(0usize));
     let disabled_invoked_cb = Arc::clone(&disabled_invoked);
 
@@ -375,9 +374,6 @@ fn disabled_menu_rows_keep_text_colours_in_every_builtin_theme(cx: &mut TestAppC
             expected_disabled, expected_raised,
             "{builtin:?}: disabled colour must differ from menu surface colour"
         );
-        let row_pair = menu_row_colours(&resolved);
-        assert_eq!(row_pair.label, expected_text);
-        assert_eq!(row_pair.shortcut, expected_muted);
 
         vcx.update(|_, cx| set_active_theme(builtin.id(), resolved, cx));
 
@@ -395,8 +391,8 @@ fn disabled_menu_rows_keep_text_colours_in_every_builtin_theme(cx: &mut TestAppC
             );
             for row in rows {
                 assert!(!row.enabled);
-                assert_eq!(row.colours.label, expected_text);
-                assert_eq!(row.colours.shortcut, expected_muted);
+                assert_eq!(row.colours.label, expected_disabled);
+                assert_eq!(row.colours.shortcut, expected_disabled);
             }
         });
 
@@ -433,8 +429,8 @@ fn disabled_menu_rows_keep_text_colours_in_every_builtin_theme(cx: &mut TestAppC
             );
             for row in rows {
                 assert!(!row.enabled);
-                assert_eq!(row.colours.label, expected_text);
-                assert_eq!(row.colours.shortcut, expected_muted);
+                assert_eq!(row.colours.label, expected_disabled);
+                assert_eq!(row.colours.shortcut, expected_disabled);
             }
         });
 
@@ -466,8 +462,8 @@ fn disabled_menu_rows_keep_text_colours_in_every_builtin_theme(cx: &mut TestAppC
             );
             for row in rows {
                 assert!(!row.enabled);
-                assert_eq!(row.colours.label, expected_text);
-                assert_eq!(row.colours.shortcut, expected_muted);
+                assert_eq!(row.colours.label, expected_disabled);
+                assert_eq!(row.colours.shortcut, expected_disabled);
             }
         });
 

@@ -10,7 +10,8 @@ use hikari_hotkeys::{
 };
 use hikari_minisign::parse_public_key;
 use hikari_plugin_protocol::manifest::{
-    DEFAULT_PANEL_ICON, Manifest, Panel, PanelArea, PanelIcon, TrustTier, WebViewPanelSpec,
+    DEFAULT_PANEL_ICON, Manifest, MinHikariVersion, Panel, PanelArea, PanelIcon, TrustTier,
+    WebViewPanelSpec,
 };
 use hikari_plugin_protocol::project_plugins::{
     ProjectPlugins, missing_plugins, plugin_on, plugin_runs_anywhere,
@@ -25,7 +26,7 @@ use hikari_plugin_runtime::registry_bridge::{PluginRegistryBridge, plugin_nodes_
 use hikari_seams::{NodePluginProvider, SandboxLauncher};
 use hikari_settings::WindowId;
 use hikari_shell::KeymapHandle;
-use hikari_theme::{IconBridge, plugin_icon_role};
+use hikari_theme::{IconBridge, IconManifest, plugin_icon_role};
 use serde_json::{Map, Value};
 
 use crate::package_files::read_package_file;
@@ -97,6 +98,8 @@ pub struct ManagedPluginSnapshot {
     pub enabled: bool,
     /// Whether it stays stopped until the user reviewed what its changed files ask for.
     pub waits_for_review: bool,
+    /// The HikariSub version it needs when this one is older. It stays stopped until then.
+    pub needed_hikari: Option<MinHikariVersion>,
     pub is_dev: bool,
     pub official: bool,
     pub revoked_reason: Option<String>,
@@ -130,11 +133,11 @@ impl ManagedPluginSnapshot {
 
     /// Whether its switch shows as on.
     pub fn is_switched_on(&self) -> bool {
-        self.enabled && !self.waits_for_review
+        self.enabled && !self.waits_for_review && self.needed_hikari.is_none()
     }
 
     fn may_run(&self) -> bool {
-        self.revoked_reason.is_none() && !self.waits_for_review
+        self.revoked_reason.is_none() && !self.waits_for_review && self.needed_hikari.is_none()
     }
 
     fn keeps_its_key(&self) -> bool {
@@ -161,20 +164,23 @@ const MAX_PLUGIN_ICON_BYTES: u64 = 256 * 1024;
 const MANIFEST_ICON_KEY: &str = "__manifest__";
 
 /// Resolves a plugin panel's icon into a `hikari_theme::IconBridge` role (`own:` or built-in),
-/// falling back to `manifest.icon` and then `"plugins"` (#1666).
+/// falling back to `manifest.icon` and then `"plugins"` (#1666), also for a role HikariSub doesn't have.
 pub fn resolved_panel_icon_role(plugin_id: &str, panel: &Panel, manifest: &Manifest) -> String {
     match manifest.panel_icon(panel) {
         PanelIcon::Own(own_id) => plugin_icon_role(plugin_id, &format!("own:{own_id}")),
-        PanelIcon::Role(role) => role,
-        PanelIcon::PluginIcon(raw) => {
-            if raw.starts_with("own:") {
-                plugin_icon_role(plugin_id, &raw)
-            } else if raw.to_ascii_lowercase().ends_with(".svg") {
-                plugin_icon_role(plugin_id, &format!("own:{MANIFEST_ICON_KEY}"))
-            } else {
-                DEFAULT_PANEL_ICON.to_owned()
-            }
-        }
+        PanelIcon::Role(role) if IconManifest::global().exists(&role) => role,
+        PanelIcon::Role(_) | PanelIcon::PluginIcon(_) => own_icon_role(plugin_id, manifest),
+    }
+}
+
+fn own_icon_role(plugin_id: &str, manifest: &Manifest) -> String {
+    let icon = &manifest.icon;
+    if icon.starts_with("own:") {
+        plugin_icon_role(plugin_id, icon)
+    } else if icon.to_ascii_lowercase().ends_with(".svg") {
+        plugin_icon_role(plugin_id, &format!("own:{MANIFEST_ICON_KEY}"))
+    } else {
+        DEFAULT_PANEL_ICON.to_owned()
     }
 }
 
@@ -589,11 +595,7 @@ impl PluginRuntimeState {
         manifest: Manifest,
         data_dir: PathBuf,
     ) -> ManagedPluginSnapshot {
-        let icon_role = if manifest.icon.is_empty() {
-            DEFAULT_PANEL_ICON.to_owned()
-        } else {
-            plugin_icon_role(plugin_id, &manifest.icon)
-        };
+        let icon_role = own_icon_role(plugin_id, &manifest);
         let remembered_folders = installed
             .grants
             .iter()
@@ -622,6 +624,7 @@ impl PluginRuntimeState {
             tier: manifest.tier,
             enabled: installed.enabled,
             waits_for_review: false,
+            needed_hikari: None,
             is_dev: installed.source == Source::Dev,
             official: OfficialAuthor::hikarisub().owns(
                 plugin_id,
@@ -825,6 +828,29 @@ mod tests {
                 settings: BTreeMap::new(),
             },
         })
+    }
+
+    #[test]
+    fn an_unknown_panel_icon_falls_back_to_the_plugins_own() {
+        let role = |panel: &str, icon: &str| {
+            let panel = Panel {
+                id: "checks".into(),
+                title: "Checks".into(),
+                icon: panel.into(),
+                area: PanelArea::Right,
+                qml: String::new(),
+                entry: String::new(),
+            };
+            let manifest = Manifest {
+                icon: icon.into(),
+                ..Default::default()
+            };
+            resolved_panel_icon_role(PLUGIN, &panel, &manifest)
+        };
+        assert_eq!(role("styles", "icon.svg"), "styles");
+        let own = plugin_icon_role(PLUGIN, "own:__manifest__");
+        assert_eq!(role("no-such-role", "icon.svg"), own);
+        assert_eq!(role("no-such-role", "icon.png"), DEFAULT_PANEL_ICON);
     }
 
     #[test]

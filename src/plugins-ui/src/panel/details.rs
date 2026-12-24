@@ -21,7 +21,7 @@ use super::{PluginsPanelView, open_setting, set_enabled, with_i18n};
 use crate::controller::ChosenPlugin;
 use crate::dev_reload::{DevProblem, dev_plugin};
 use crate::files::forget_plugin_folder;
-use crate::installed_icon::{InstalledIcon, InstalledIcons};
+use crate::installed_icon::InstalledIcon;
 use crate::installing::{
     ask_uninstall, edit_installed, install_dev_folder, no_user_folder, pick_plugin_package,
     plugin_installer, roll_back, tell,
@@ -128,8 +128,7 @@ fn title(text: String) -> Div {
 fn header(plugin: &ManagedPluginSnapshot, window: &mut Window, cx: &mut App) -> AnyElement {
     let c = Colours::active(cx);
     let revoked = plugin.revoked_reason.is_some();
-    let picture =
-        InstalledIcon::of(plugin).and_then(|icon| window.use_asset::<InstalledIcons>(&icon, cx)?);
+    let picture = InstalledIcon::of(plugin).and_then(|icon| icon.picture(window, cx));
     let mut name = row(cx)
         .flex_wrap()
         .gap_y(px(0.0))

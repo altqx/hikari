@@ -298,6 +298,7 @@ fn export_recipe(
         plan: &ready.plan,
         video: &ready.video,
         script: &ready.script,
+        names: &ready.names,
         fonts: &ready.chosen_fonts,
     };
     let beside = || file.with_extension("");
@@ -370,13 +371,15 @@ fn tell(file: &Path, ready: &Ready, outcome: Result<MuxRunOutcome, MuxError>, cx
     ended
 }
 
-fn tell_chapters(file: &Path, ready: &Ready, cx: &App) -> Ended {
-    if !ready.leaves_chapters_out() {
-        return Ended::Done;
+fn tell_left_out(file: &Path, ready: &Ready, cx: &App) -> Ended {
+    let notes = text::hss_left_out(ready.script.hss.as_ref(), cx);
+    for note in &notes {
+        eprintln!("{}: {note}", file.display());
     }
-    let note = tr(cx, "matroska-mux-hss-included-chapters-left-out");
-    eprintln!("{}: {note}", file.display());
-    Ended::WithWarnings
+    match notes.is_empty() {
+        true => Ended::Done,
+        false => Ended::WithWarnings,
+    }
 }
 
 /// Warns when the subtitles may look different. Answers whether it did.
@@ -497,11 +500,11 @@ fn mux_folder(cli: &MuxCli, folder: Option<&Path>, episodes: Episodes, cx: &App)
             }
             Episode::Planned(ready) => {
                 let ended = show_plan(&file, &ready, &batch.tools, cx);
-                ended.max(tell_chapters(&file, &ready, cx))
+                ended.max(tell_left_out(&file, &ready, cx))
             }
             Episode::Muxed(ready, outcome) => {
                 let ended = tell(&file, &ready, outcome, cx);
-                ended.max(tell_chapters(&file, &ready, cx))
+                ended.max(tell_left_out(&file, &ready, cx))
             }
         });
         let ended = ends.max();

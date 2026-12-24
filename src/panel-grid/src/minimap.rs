@@ -54,7 +54,6 @@ pub struct MinimapState {
     projection: MinimapProjection,
     external_gen: u64,
     external: MinimapExternalMarks,
-    hover_row: Option<usize>,
     dragging: bool,
     rebuild_count: u64,
 }
@@ -109,20 +108,12 @@ impl MinimapState {
         self.rebuild_count
     }
 
-    pub fn hover_row(&self) -> Option<usize> {
-        self.hover_row
-    }
-
     pub fn is_dragging(&self) -> bool {
         self.dragging
     }
 
     pub fn set_dragging(&mut self, dragging: bool) {
         self.dragging = dragging;
-    }
-
-    pub fn set_hover_row(&mut self, row: Option<usize>) {
-        self.hover_row = row;
     }
 
     /// Refreshes the cached bucket projection only if generations or bucket count changed.
@@ -258,19 +249,6 @@ impl MinimapState {
             });
         }
         None
-    }
-
-    /// Formats the hover tooltip for a hovered minimap row (`Line N · Start–End`).
-    pub fn hover_tooltip_for(
-        model: &LineTableModel,
-        filter: &LineFilterModel,
-        proxy_row: usize,
-    ) -> Option<String> {
-        let src = filter.source_row(proxy_row)?;
-        let num = model.display_text(src, hikari_grid_core::GridColumn::Number);
-        let start = model.display_text(src, hikari_grid_core::GridColumn::Start);
-        let end = model.display_text(src, hikari_grid_core::GridColumn::End);
-        Some(format!("Line {num} · {start}–{end}"))
     }
 }
 

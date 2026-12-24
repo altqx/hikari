@@ -1019,6 +1019,13 @@ fn invalid_time_text(i18n: &I18n, role: TimeFieldRole, editor: &LineEditorState)
     }
 }
 
+pub fn draft_problem_key(problem: DraftProblem) -> &'static str {
+    match problem {
+        DraftProblem::EndBeforeStart => "editor-end-time-is-before-start",
+        DraftProblem::MarginOutOfRange => "editor-margins-must-be-between-0",
+    }
+}
+
 pub fn editor_problem_text(i18n: &I18n, editor: &LineEditorState) -> String {
     let key = match editor.problem() {
         EditorProblem::None
@@ -1028,12 +1035,7 @@ pub fn editor_problem_text(i18n: &I18n, editor: &LineEditorState) -> String {
         EditorProblem::InvalidTime(role) => return invalid_time_text(i18n, role, editor),
         EditorProblem::ProtectedSpanEdit(refusal) => refusal_key(refusal),
         EditorProblem::MarginNotWhole => "editor-margins-must-be-whole-numbers",
-        EditorProblem::InvalidDraft(DraftProblem::EndBeforeStart) => {
-            "editor-end-time-is-before-start"
-        }
-        EditorProblem::InvalidDraft(DraftProblem::MarginOutOfRange) => {
-            "editor-margins-must-be-between-0"
-        }
+        EditorProblem::InvalidDraft(problem) => draft_problem_key(problem),
         EditorProblem::UnconfirmedTranslationOnly => {
             "editor-unconfirmed-applies-in-translation-mode"
         }

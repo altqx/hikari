@@ -331,15 +331,24 @@ fn follow_document(session: Option<Entity<DocumentSessionEntity>>, cx: &mut App)
     crate::video_follow::follow_line_change(cx);
 }
 
-/// Tells the font catalogues which video each tab has, so its subtitles can use the video's fonts.
+/// Tells the font catalogues which videos have the fonts of each tab's subtitles: the tab's own, and the one that
+/// they are a track of.
 fn share_tab_videos(cx: &mut App) {
     let catalogs = cx.try_global::<FontCatalogsHandle>().map(|h| h.0.clone());
     let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone());
     let (Some(catalogs), Some(workspace)) = (catalogs, workspace) else {
         return;
     };
-    let shown = workspace.read(cx).active_document();
-    let videos = tab_videos(cx);
+    let workspace = workspace.read(cx);
+    let shown = workspace.active_document();
+    let mut of_tabs = tab_videos(cx);
+    let mut videos = HashMap::new();
+    for id in workspace.documents() {
+        let track_of = workspace.track_of(id).map(Path::to_path_buf);
+        let mut of_document: Vec<_> = of_tabs.remove(&id).into_iter().chain(track_of).collect();
+        of_document.dedup();
+        videos.insert(id, of_document);
+    }
     catalogs.update(cx, |catalogs, cx| catalogs.set_videos(videos, shown, cx));
 }
 
@@ -934,10 +943,12 @@ mod tests {
     use gpui::AppContext as _;
     use hikari_ass::load_subtitle;
     use hikari_audio_core::{AudioTrack, MediaProbe};
+    use hikari_fonts_ui::{FallbackFontService, FontCatalogsEntity};
     use hikari_panel_video::{VideoPanelRegistration, video_panel_in};
     use hikari_seams::{
-        FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleDirtyRect,
-        SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleSurface,
+        FontDiagnostic, NoopFontResolver, ServiceError, SubtitleAtlas, SubtitleAtlasStatus,
+        SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
+        SubtitleSurface,
     };
     use hikari_settings::{Defaults, SettingValue};
     use hikari_shell::{
@@ -1224,6 +1235,63 @@ mod tests {
         assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/3.mkv"))));
         show(fourth, cx);
         assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/4.mkv"))));
+    }
+
+    #[gpui::test]
+    fn a_track_imported_into_a_tab_is_drawn_with_the_fonts_of_its_video(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (live, workspace) = cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            crate::tab_media::install(cx);
+            install_video_wiring(
+                cx,
+                Arc::new(NamedDummyFactory),
+                Arc::new(RecordingSubtitleFactory {
+                    scripts: Arc::default(),
+                    created: Arc::default(),
+                }),
+            );
+            crate::media_tabs::install_media_tabs(cx);
+            let catalogs = cx.new(|cx| {
+                let service = Arc::new(FallbackFontService::new(Arc::new(NoopFontResolver)));
+                let name = format!("hikari-import-fonts-{}", std::process::id());
+                let folder = std::env::temp_dir().join(name);
+                FontCatalogsEntity::new(folder, service, None, None, None, cx)
+            });
+            cx.set_global(FontCatalogsHandle(catalogs));
+            (live_video(cx).expect("a video source"), workspace)
+        });
+        let fonts = || {
+            let fonts = live.subtitle_fonts().into_iter();
+            fonts.map(|font| font.family).collect::<Vec<_>>()
+        };
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        let video = fixtures.join("matroska-muxed/multi.mkv");
+        let tab = workspace.update(cx, |workspace, cx| workspace.create_new(cx));
+        cx.update(|cx| crate::media_tabs::give_tab_video(tab, video.clone(), cx));
+        cx.run_until_parked();
+        let of_the_video = fonts();
+        assert!(of_the_video.contains(&"a.ttf".to_owned()));
+
+        let track = b"[Events]\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Hello\n";
+        let track = load_subtitle(track, "ass").expect("ASS").document;
+        workspace.update(cx, |workspace, cx| {
+            workspace.replace_with_unsaved(tab, SubtitleDocument::new(track), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(fonts(), of_the_video);
+
+        workspace.update(cx, |workspace, cx| {
+            let tab = workspace.create_new(cx);
+            workspace.set_track_of(tab, video, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(fonts(), of_the_video, "a track whose video isn't open");
     }
 
     struct AskingFactory;

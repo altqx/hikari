@@ -7,6 +7,7 @@ use std::time::Duration;
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
+use hikari_plugin_protocol::MinHikariVersion;
 use hikari_plugin_protocol::registry::Source;
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
@@ -226,9 +227,13 @@ pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &
         compiled_dir: installer.compiled_folder(id),
         background: manifest.permissions.background.is_some(),
     });
-    let old_code = manifest
-        .has_only_old_code()
-        .then(|| tr(cx, "plugins-made-for-an-older-hikarisub", &[]));
+    let needed_hikari = installer.needs_newer_hikari(&manifest);
+    let never_runs = match needed_hikari {
+        Some(needed) => Some(needs_hikari(needed, cx)),
+        None => manifest
+            .has_only_old_code()
+            .then(|| tr(cx, "plugins-made-for-an-older-hikarisub", &[])),
+    };
     let previous_runs = installer
         .previous_manifest(id)
         .is_ok_and(|previous| !previous.has_only_old_code());
@@ -237,9 +242,15 @@ pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &
         PluginRuntimeState::snapshot_from_installed(id, installed, manifest, data_dir);
     snapshot.take_choices(installed);
     snapshot.waits_for_review = is_held;
-    snapshot.last_error = old_code;
+    snapshot.needed_hikari = needed_hikari;
+    snapshot.last_error = never_runs;
     snapshot.rollback_version = snapshot.rollback_version.filter(|_| previous_runs);
     rt.with_state_mut(|st, bridge| st.register_plugin(bridge, snapshot, root, launch));
+}
+
+fn needs_hikari(needed: MinHikariVersion, cx: &App) -> String {
+    let needed = [("arg1", needed.to_string())];
+    tr(cx, "plugins-it-needs-hikarisub-or-later", &needed)
 }
 
 /// Turns a plugin on or off, saves it in `plugins.json` and updates its contributions.
@@ -255,6 +266,13 @@ pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Resul
             let installed = registry.get(plugin_id);
             if installed.is_some_and(|plugin| plugin.revoked.is_some()) {
                 return Err(tr(cx, "plugins-the-marketplace-revoked-this-version", &[]));
+            }
+            let needed = installer
+                .installed_manifest(plugin_id)
+                .ok()
+                .and_then(|manifest| installer.needs_newer_hikari(&manifest));
+            if let Some(needed) = needed {
+                return Err(needs_hikari(needed, cx));
             }
             if installed.is_some_and(|plugin| plugin.source == Source::Dev)
                 && waits_for_review(&installer, plugin_id)

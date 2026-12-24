@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use flate2::read::DeflateDecoder;
 use hikari_fonts::{
-    CollectorAction, CollectorDocument, CollectorOutput, FolderCollectorOutput, FontCollector,
-    FontError, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus, Note, NoteKind,
+    CollectorAction, CollectorDocument, CollectorOutput, FolderCollectorOutput, FontAttachment,
+    FontCollector, FontError, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus, Note, NoteKind,
     UsedFaceStatus, ZipCollectorOutput, existing_files, parse_tags, save_matroska_fonts, scan,
     variant_key,
 };
@@ -362,6 +362,35 @@ fn a_failed_link_is_counted_and_labelled() {
             .as_deref()
             .expect("label")
             .contains("Fonts that could not be written:\n  times.ttf\n")
+    );
+}
+
+#[test]
+fn a_font_inside_a_video_is_named_after_it_and_copied_where_others_are_linked() {
+    let name = "/videos/ep.mkv/sign.ttf";
+    let mut fonts = arial_and_times();
+    fonts.faces.push(FakeFace::simple("Sign", 400, false, name));
+    let given = FontAttachment {
+        name: name.to_owned(),
+        bytes: FakeFonts::font_bytes(name),
+    };
+    let tab = OwnedTab::new(
+        0,
+        build_ass_script(&["Default,Arial,0,0", "S,Sign,0,0"], &["Default,a", "S,b"]),
+    );
+    let mut collector = FontCollector::new(&fonts, None);
+    let link = CollectorAction::LinkToFolder;
+    let review = collector
+        .prepare(&[tab.as_doc()], link, None, vec![given], None)
+        .expect("prepare");
+    let of_sign = review.faces.iter().find(|face| face.family == "Sign");
+    assert_eq!(of_sign.expect("Sign").attachment, name);
+
+    let mut out = MemoryOutput::default();
+    let result = collector.apply(&review, &mut out, false, None);
+    assert_eq!(
+        (result.linked_count, out.written),
+        (1, vec!["sign.ttf".to_owned()])
     );
 }
 

@@ -1303,7 +1303,7 @@ fn render_row<V: MenuPopupHost>(
     let is_submenu = matches!(item, MenuItem::Submenu { .. });
     let lit = state.enabled && nav.highlighted(level) == Some(idx);
     let expanded = is_submenu && nav.path.get(level) == Some(&idx);
-    let base_colours = menu_row_colours(&painter.theme);
+    let base_colours = menu_row_colours(&painter.theme, state.enabled);
     let accent = painter.colour(|r| r.accent());
     let on_accent = painter.colour(|r| r.on_accent());
     let label_colour = if lit {
@@ -1431,11 +1431,7 @@ fn render_row<V: MenuPopupHost>(
     if any_arrow && is_submenu {
         line = line.child(space(ITEM_SPACING)).child(submenu_arrow(
             rtl,
-            if lit {
-                on_accent
-            } else {
-                painter.colour(|r| r.text())
-            },
+            if lit { on_accent } else { base_colours.label },
         ));
     }
     let mark = div().absolute().flex().items_center();
@@ -1550,7 +1546,9 @@ fn indicator(state: &MenuRowState, lit: bool, painter: &RowPainter<'_>) -> AnyEl
             boxed.into_any_element()
         }
         MenuCheck::Radio(checked) => {
-            let ink = if state.enabled && lit {
+            let ink = if !state.enabled {
+                disabled
+            } else if lit {
                 on_accent
             } else {
                 painter.colour(|r| r.text())

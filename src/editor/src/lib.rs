@@ -24,8 +24,9 @@ pub use fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, INSPECTOR_CONTROL_HEIGHT,
     InspectorHeights, InspectorLayout, InspectorSlot, InspectorStep, MaskedTimeFieldState,
     NumberFieldState, SlotPlacement, alignment_cell_grid, alignment_from_grid, alignment_icon_role,
-    alignment_tooltip, editor_problem_text, editor_tab_order, field_base_tooltip, field_label_text,
-    inspector_label_font_pt, margin_hint_text, pending_field_text,
+    alignment_tooltip, draft_problem_key, editor_problem_text, editor_tab_order,
+    field_base_tooltip, field_label_text, inspector_label_font_pt, margin_hint_text,
+    pending_field_text,
 };
 pub use hikari_shell::colour_popover::{
     self, ColourMode, ColourPickerOptions, ColourPopover, ColourPopoverEvent,

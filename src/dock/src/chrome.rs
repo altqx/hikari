@@ -16,7 +16,7 @@ use gpui_component::{
         DropIndicator, NodeId, PanelState, TabGroupContext, TabGroupRenderer,
     },
 };
-use hikari_i18n::I18n;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_theme::{Colour, HikariTheme, ThemeMetrics};
 
 use crate::group_header::{HeaderState, header_tabs, render_group_header};
@@ -98,6 +98,12 @@ impl DockPalette {
     }
 }
 
+pub fn is_plugin_panel(name: &str) -> bool {
+    name.starts_with("plugin:")
+}
+
+const TITLE_PLACE: &str = "{title}";
+
 /// Caller-supplied localized labels for chrome rendered by `hikari-dock`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DockLabels {
@@ -109,11 +115,14 @@ pub struct DockLabels {
     pub left_sidebar: SharedString,
     pub right_sidebar: SharedString,
     pub panels: SharedString,
+    plugin_panel: SharedString,
 }
 
 impl DockLabels {
     /// Resolves docking chrome labels from the active [`I18n`] catalog.
     pub fn from_i18n(i18n: &I18n) -> Self {
+        let mut title = FluentArgs::new();
+        title.set("arg1", TITLE_PLACE);
         Self {
             dock_back: SharedString::from(i18n.get("workspace-dock").into_owned()),
             float_panel: SharedString::from(i18n.get("workspace-float").into_owned()),
@@ -123,6 +132,15 @@ impl DockLabels {
             left_sidebar: SharedString::from(i18n.get("workspace-left-side-bar").into_owned()),
             right_sidebar: SharedString::from(i18n.get("workspace-right-side-bar").into_owned()),
             panels: SharedString::from(i18n.get("workspace-panels").into_owned()),
+            plugin_panel: SharedString::from(i18n.format("workspace-plugin", &title)),
+        }
+    }
+
+    pub(crate) fn side_bar_title(&self, panel: &str, title: &SharedString) -> SharedString {
+        if is_plugin_panel(panel) {
+            self.plugin_panel.replace(TITLE_PLACE, title).into()
+        } else {
+            title.clone()
         }
     }
 }

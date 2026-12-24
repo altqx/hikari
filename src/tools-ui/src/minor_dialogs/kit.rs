@@ -14,8 +14,8 @@ use hikari_shell::controls::{
     SpinBox, TextField,
 };
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _, Modality,
-    active_theme, colour_to_rgba, open_dialog_window, program_direction, shell_window_of,
+    AdmitClose, DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _,
+    Modality, active_theme, colour_to_rgba, open_dialog_window, program_direction, shell_window_of,
 };
 use hikari_theme::{Colour, IconBridge, Roles, TypeRole, UiFont, UiFontStyled as _};
 
@@ -108,9 +108,10 @@ pub(crate) trait DialogBody: DialogContent + Focusable {
     }
     fn press_enter(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
     fn closed(&mut self, _cx: &mut App) {}
-    /// qt-final's `onClosing`, under the rules of `DialogWindowSpec::admit_close`.
-    fn admit_close(&mut self, _cx: &mut Context<Self>) -> bool {
-        true
+    /// qt-final's `onClosing`, under the rules of `DialogWindowSpec::admit_close`. The answer can
+    /// be asked for while the dialog updates itself, so it may use the dialog only from `cx.defer`.
+    fn admit_close(&self, _cx: &Context<Self>) -> Option<AdmitClose> {
+        None
     }
     /// How far below its natural height a resizable dialog may shrink.
     fn shrink_height(&self) -> f32 {
@@ -210,12 +211,7 @@ fn open_deferred<V: DialogBody + 'static>(
                         Modality::None
                     };
                     spec.shrink.height = px(v.shrink_height());
-                    let closing_view = view.downgrade();
-                    spec.admit_close = Some(Rc::new(move |cx| {
-                        closing_view
-                            .update(cx, |view, cx| view.admit_close(cx))
-                            .unwrap_or(true)
-                    }));
+                    spec.admit_close = view.update(cx, |view, cx| view.admit_close(cx));
                     let enter_view = view.downgrade();
                     spec.on_enter = Some(Rc::new(move |window, cx| {
                         let _ = enter_view.update(cx, |view, cx| view.press_enter(window, cx));
