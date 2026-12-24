@@ -537,6 +537,10 @@ impl EditorPanel {
         size(px(inspector.max(strip) + 2.0 * COLUMN_MARGIN_X), px(height))
     }
 
+    pub(super) fn least_text_rows(&self) -> f32 {
+        if self.state.keeps_details() { 1.0 } else { 2.0 }
+    }
+
     fn height_with(&self, inspector: f32, window: &Window) -> f32 {
         let shown_texts =
             usize::from(!self.original_shown()) + usize::from(self.state.translation_mode());
@@ -546,8 +550,7 @@ impl EditorPanel {
             0.0
         };
         let gaps = 1 + shown_texts;
-        let text_lines = if self.state.keeps_details() { 1.0 } else { 2.0 };
-        let text_minimum = text_lines * f32::from(window.line_height()) + TEXT_CHROME_Y;
+        let text_minimum = self.least_text_rows() * f32::from(window.line_height()) + TEXT_CHROME_Y;
         TOOL + shown_texts as f32 * (caption + text_minimum)
             + inspector
             + gaps as f32 * COLUMN_SPACING

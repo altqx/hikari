@@ -435,6 +435,7 @@ pub struct AssTextInput {
     framed: bool,
     pub(crate) kind: AssInputKind,
     line_break: &'static str,
+    least_rows: f32,
     scroll_x: Pixels,
     selecting_mouse: bool,
     double_clicked: Option<Range<usize>>,
@@ -474,6 +475,7 @@ impl AssTextInput {
             framed: true,
             kind: AssInputKind::Paragraph,
             line_break: "\\N",
+            least_rows: 2.0,
             scroll_x: px(0.0),
             selecting_mouse: false,
             double_clicked: None,
@@ -494,6 +496,10 @@ impl AssTextInput {
     /// Sets the ASS break that pasted, dropped or composed line endings become: `\n` when `soft`, else `\N`.
     pub fn set_line_break(&mut self, soft: bool) {
         self.line_break = if soft { "\\n" } else { "\\N" };
+    }
+
+    pub(crate) fn set_least_rows(&mut self, rows: f32) {
+        self.least_rows = rows;
     }
 
     pub fn is_focused(&self, window: &Window) -> bool {
@@ -1983,10 +1989,11 @@ impl Element for AssTextElement {
         let line_height = window.line_height();
         let mut style = Style::default();
         style.size.width = relative(1.0).into();
-        if self.input.read(cx).kind.single_row() {
+        let input = self.input.read(cx);
+        if input.kind.single_row() {
             style.size.height = line_height.into();
         } else {
-            style.min_size.height = (line_height * 2.0).into();
+            style.min_size.height = (line_height * input.least_rows).into();
             style.size.height = relative(1.0).into();
         }
         (window.request_layout(style, [], cx), ())
