@@ -13,12 +13,6 @@ use hikari_subtitle::LineId;
 /// What the `.hss` behind `document` says about its Lines, or `None` for every other format.
 pub(crate) fn source_rows(document: &SubtitleDocument) -> Option<SourceRows> {
     let binding = HssBinding::of(document)?;
-    let blocks: HashMap<&HssId, &HssBlock> = binding
-        .hss()
-        .blocks
-        .iter()
-        .filter_map(|block| Some((block.id()?, block)))
-        .collect();
     let notes = open_notes(&binding.hss().blocks);
     let tools = source_tools(&binding.hss().blocks);
     let mut rows = HashMap::new();
@@ -28,7 +22,6 @@ pub(crate) fn source_rows(document: &SubtitleDocument) -> Option<SourceRows> {
             continue;
         };
         let id = binding.hss_id(line);
-        let block = id.as_ref().and_then(|id| blocks.get(id).copied());
         let kind = match facts.kind {
             HssRowKind::KaraokeBlock => {
                 last_block = Some(line);
