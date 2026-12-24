@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use gpui::{
-    App, AppContext as _, AsyncWindowContext, Context, Entity, EventEmitter, Focusable as _,
+    App, AppContext as _, AsyncWindowContext, Context, Div, Entity, EventEmitter, Focusable as _,
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_shell::controls::{Button, CheckBox, FieldError, ProgressBar};
+use hikari_shell::controls::{Button, CheckBox, ControlColours, FieldError, ProgressBar, rgba};
 use hikari_shell::{
     DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, LocaleDirectionExt as _,
     PickRequest, QuickPickItem, pick_from, show_dialog,
@@ -331,7 +331,15 @@ impl Render for CloneFields {
             ))
             .children(problem)
             .child(trust)
+            .children(self.trusts.then(|| what_trust_allows(cx)))
     }
+}
+
+fn what_trust_allows(cx: &App) -> Div {
+    let lines = ["project-trust-runs", "project-trust-uses"];
+    let muted = rgba(ControlColours::active(cx).muted);
+    let lines = lines.map(|line| div().child(tr(cx, line)));
+    div().text_color(muted).children(lines)
 }
 
 pub(super) fn signed_in_sites(accounts: &Entity<Accounts>, cx: &App) -> Vec<HostInstance> {
@@ -514,7 +522,7 @@ async fn ask_and_clone(
     };
     let _ = cx.update(|window, cx| {
         if wanted.trusts {
-            app.trust_folder(&folder, window, cx);
+            app.trust_folder(&folder, cx);
         }
         app.open_project(&folder, window, cx);
     });

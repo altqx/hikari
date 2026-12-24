@@ -201,7 +201,6 @@ fn a_leftover_index_lock_is_named_and_goes_only_while_it_is_the_one_asked_about(
 #[cfg(unix)]
 #[test]
 fn a_lock_our_own_git_may_hold_is_not_offered_for_removal() {
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     let repo = Repo::new();
@@ -210,8 +209,7 @@ fn a_lock_our_own_git_may_hold_is_not_offered_for_removal() {
     let hook = repo.root.join(".git/hooks/pre-commit");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     let wait = "#!/bin/sh\ntouch started\ni=0\nwhile [ ! -f go ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done\n";
-    fs::write(&hook, wait).unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::write_script(&hook, wait);
 
     std::thread::scope(|scope| {
         let commit = scope.spawn(|| repo.engine.commit(&repo.root, "Work", false));

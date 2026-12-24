@@ -101,7 +101,7 @@ The more specific source wins (attached, then Project, then the Fonts folder, th
 
 - **One Trusted folders list** replaces Automation's Trusted script folders. It sits on the General page and is kept as `trust.folders`; the old `automation.trustedFolders` moves there once (owner, 2026-11-10).
 - **An untrusted Project** still applies its styles, dictionaries, layouts and settings that only restrict. It loads no scripts, changes no plugin on/off, and doesn't widen AI permissions.
-- **The trust question** comes on first open only when `.hikari/` holds scripts or plugin settings. It is a bar across the top of that window, with Trust folder (which adds the folder to Trusted folders) and Not now, which isn't remembered ([#771](https://github.com/altqx/hikari/issues/771), owner Q224).
+- **The trust question** comes on first open only when `.hikari/` holds scripts or plugin settings. It is a bar across the top of that window, with Trust folder… (which asks, and then adds the folder to Trusted folders) and Not now, which isn't remembered ([#771](https://github.com/altqx/hikari/issues/771), owner Q224).
 
 ## Hikari AI in a Project
 

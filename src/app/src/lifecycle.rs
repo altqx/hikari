@@ -45,6 +45,7 @@ mod star_prompt;
 mod still_saving;
 pub(crate) mod telemetry;
 mod template_gallery;
+mod trust_question;
 mod updates_ui;
 mod view_close;
 
@@ -66,6 +67,7 @@ pub(crate) use open_video_question::ask_open_both;
 pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
 pub(crate) use saving::{save_active, tab_title};
 pub(crate) use still_saving::offer_to_save_elsewhere;
+pub(crate) use trust_question::ask_to_trust;
 #[cfg(windows)]
 pub(crate) use updates_ui::windows_process_mode;
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};

@@ -31,14 +31,14 @@ use hikari_workspace::{
 use serde_json::{Value, json};
 
 use crate::lifecycle::session::project_tabs;
-use crate::lifecycle::{Wording, after_review, review_tabs_then};
+use crate::lifecycle::{Wording, after_review, ask_to_trust, review_tabs_then};
 use crate::tab_menu::window_arg;
 
 pub(crate) const OPEN_FOLDER: &str = "GLOBAL_OPEN_FOLDER";
 pub(crate) const CLOSE_PROJECT: &str = "GLOBAL_CLOSE_PROJECT";
 const LAST_TABS: &str = "project.last_tabs";
 const REOPEN_TABS: &str = "project.reopen_tabs";
-pub(crate) const TRUST: &str = "project.trust";
+const TRUST: &str = "project.trust";
 const RELOAD: &str = "project.reload";
 const TRUST_NOT_NOW: &str = "project.trust_not_now";
 const KEY_VALUES_SETTINGS: &str = "project.key_values_settings";
@@ -371,27 +371,20 @@ fn trust_text(root: &Path, file: &ProjectFile, cx: &App) -> Option<String> {
     })
 }
 
-fn trust_window(window: WindowId, cx: &mut App) {
-    if let Some(root) = projects(cx).and_then(|p| p.read(cx).root(window).map(Path::to_path_buf)) {
-        trust_project(window, &root, cx);
-    }
-}
-
-/// qt-final `trustProject`: adds the project folder to Settings › Trusted folders.
-fn trust_project(window: WindowId, root: &Path, cx: &mut App) {
+/// Adds `folder` to Settings › Trusted folders.
+pub(crate) fn trust(folder: &Path, cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    if !trusted(root, cx) {
-        let mut folders = settings.read(cx).list(ids::TRUST_FOLDERS, MAIN);
-        folders.push(display(root));
-        settings.update(cx, |s, cx| {
-            let _ = s.set(ids::TRUST_FOLDERS, SettingValue::List(folders), cx);
-            s.flush();
-        });
+    if trusted(folder, cx) {
+        return;
     }
-    set_project_trusted(window, true, cx);
-    update_bars(window, cx, |bars| bars.trust = None);
+    settings.update(cx, |settings, cx| {
+        let mut folders = settings.list(ids::TRUST_FOLDERS, MAIN);
+        folders.push(display(folder));
+        let _ = settings.set(ids::TRUST_FOLDERS, SettingValue::List(folders), cx);
+        settings.flush();
+    });
 }
 
 /// Applies a change of Settings › Trusted folders to the open projects.
@@ -768,7 +761,10 @@ fn register_commands(cx: &mut App) {
         });
         reg.register_handler(TRUST, |_, window, cx| {
             let target = target_window(window.as_deref(), cx)?;
-            trust_window(target, cx);
+            let root = projects(cx).and_then(|p| p.read(cx).root(target).map(Path::to_path_buf));
+            if let Some(root) = root {
+                ask_to_trust(&root, cx);
+            }
             Ok(Value::Null)
         });
         reg.register_handler(RELOAD, |args, window, cx| {
@@ -834,7 +830,11 @@ fn register_bar_sources(cx: &mut App) {
                     text,
                     progress: None,
                     actions: vec![
-                        action(tr(cx, "project-trust-folder", &[]), Some("trust"), TRUST),
+                        action(
+                            tr(cx, "project-trust-folder-ask", &[]),
+                            Some("trust"),
+                            TRUST,
+                        ),
                         action(tr(cx, "main-window-not-now", &[]), None, TRUST_NOT_NOW),
                     ],
                     close: None,
@@ -1309,6 +1309,8 @@ mod tests {
         set_trusted(&[], cx);
         assert_eq!(state(cx), [waits.clone(), waits.clone()]);
         run(TRUST, Value::Null, windows[0], cx);
+        assert_eq!(state(cx), [waits.clone(), waits.clone()], "it only asks");
+        cx.update(|cx| trust(&folders[0], cx));
         assert_eq!(state(cx), [show, waits]);
         fs::remove_dir_all(&tmp).expect("clean up");
     }

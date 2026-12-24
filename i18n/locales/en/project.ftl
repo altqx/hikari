@@ -62,6 +62,20 @@ project-this-project-has-its-own-7bac3c1b = This project has its own scripts or 
 
 project-trust-folder = Trust folder
 
+project-trust-folder-ask = Trust folder…
+
+project-trust-title = Trust this folder?
+
+project-trust-question = Trust { $folder } only if you know where its files come from.
+
+project-trust-runs = Lua in templates and graphs, the project’s scripts, and Git’s hooks and filters then run with your rights, without asking.
+
+project-trust-uses = The project’s plugin settings and AI keys are used too.
+
+project-trust-wide = This folder holds many others. Everything in them is trusted too, also what you add later.
+
+project-trust-change-later = You can change this in Settings › General › Trusted folders.
+
 project-from = From { $arg1 }
 
 project-from-the-credentials-file = From the credentials file
