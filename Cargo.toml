@@ -146,15 +146,15 @@ hikari-webview-panel = { path = "src/webview-panel" }
 hikari-webview-wry = { path = "src/webview-wry" }
 
 [patch.crates-io]
-accesskit_atspi_common = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.23" }
-accesskit_unix = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.23" }
-accesskit_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.23" }
-cosmic-text = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.23" }
-gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.23" }
-gpui_platform_linux = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.23" }
-gpui_platform_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.23" }
-gpui_renderer_d3d11 = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.23" }
-gpui_renderer_wgpu = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.23" }
+accesskit_atspi_common = { git = "https://github.com/altqx/gpui", rev = "fb81e6d43d79817bc314d6e1d203d266198cf8d9" }
+accesskit_unix = { git = "https://github.com/altqx/gpui", rev = "fb81e6d43d79817bc314d6e1d203d266198cf8d9" }
+accesskit_windows = { git = "https://github.com/altqx/gpui", rev = "fb81e6d43d79817bc314d6e1d203d266198cf8d9" }
+cosmic-text = { git = "https://github.com/altqx/gpui", rev = "fb81e6d43d79817bc314d6e1d203d266198cf8d9" }
+gpui = { git = "https://github.com/altqx/gpui", rev = "fb81e6d43d79817bc314d6e1d203d266198cf8d9" }
+gpui_platform_linux = { git = "https://github.com/altqx/gpui", rev = "fb81e6d43d79817bc314d6e1d203d266198cf8d9" }
+gpui_platform_windows = { git = "https://github.com/altqx/gpui", rev = "fb81e6d43d79817bc314d6e1d203d266198cf8d9" }
+gpui_renderer_d3d11 = { git = "https://github.com/altqx/gpui", rev = "fb81e6d43d79817bc314d6e1d203d266198cf8d9" }
+gpui_renderer_wgpu = { git = "https://github.com/altqx/gpui", rev = "fb81e6d43d79817bc314d6e1d203d266198cf8d9" }
 
 [profile.release]
 panic = "unwind"
