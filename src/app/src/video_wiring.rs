@@ -904,7 +904,7 @@ fn use_next_subtitle_renderer(cx: &mut App) -> Result<String, String> {
                 cx,
             )
         })
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| format!("{err:?}"))?;
     let text = tr_args(cx, "video-subtitles-drawn-by", &[("name", next.clone())]);
     show_status_message(text, RENDERER_MESSAGE_TIME, cx);
     Ok(next)
@@ -1049,7 +1049,7 @@ mod tests {
             let settings = cx.new(|_| hikari_shell::SettingsEntity::in_memory(Defaults::default()));
             cx.set_global(SettingsHandle(settings));
             register_app_video_commands(cx);
-            let mut next = |cx: &mut App| {
+            let next = |cx: &mut App| {
                 let null = serde_json::Value::Null;
                 CommandRegistry::dispatch_global(NEXT_SUBTITLE_RENDERER, &null, None, cx)
                     .map(|_| requested_subtitle_provider(cx))
