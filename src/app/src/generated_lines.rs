@@ -21,7 +21,8 @@ use hikari_shell::{
     GeneratedLinesStore, HssLua, SHOW_GENERATED_LINES, ServiceRegistryGlobal, SettingsChanged,
     SettingsHandle, TOGGLE_GENERATED_IN_PICTURE, ToastHandle, ToastLevel, WorkspaceChanged,
     WorkspaceEntity, WorkspaceHandle, active_shell_window, generated_lines, hss_lua_permission,
-    media_session_in, shell_window_of, shows_generated_lines, unseen_generated_sources,
+    media_session_in, shell_window_of, shows_generated_lines, shows_typing, take_typed_karaoke,
+    typed_document, unseen_generated_sources,
 };
 use hikari_subtitle::LineId;
 use hikari_workspace::nearest_project_root;
@@ -33,7 +34,7 @@ use crate::lifecycle::dialog_window::tr_count;
 use crate::lifecycle::hss_finished::{finished_files, set_found};
 use crate::line_generators::LineGenerators;
 use crate::named_video::frame_times_of;
-use crate::video_wiring::{forget_script, live_video, shows_typing, typed_document};
+use crate::video_wiring::{forget_script, live_video};
 use crate::window_media::media_window;
 
 const TYPING: Duration = Duration::from_millis(150);
@@ -655,12 +656,6 @@ fn work(
             }
         });
     })
-}
-
-fn take_typed_karaoke(document: &mut SubtitleDocument) {
-    if let Some(native) = document.parts().native.clone() {
-        native.format().take_edits(document);
-    }
 }
 
 /// Once for each open file, before its first run.

@@ -12,7 +12,7 @@ use hikari_hss_generate::{LuaCodeId, LuaPermission, graph_code, lua_codes};
 use hikari_hss_session::HssBinding;
 use hikari_settings::{SettingValue, WindowId, ids};
 
-use crate::{SettingsHandle, WorkspaceHandle};
+use crate::{SettingsHandle, WorkspaceHandle, shows_typing, take_typed_karaoke, typed_document};
 
 const MAIN: WindowId = WindowId(0);
 const REMEMBERED: usize = 1000;
@@ -60,6 +60,13 @@ fn held(document: DocumentId, cx: &App) -> Option<Arc<HeldLua>> {
     {
         return Some(held);
     }
+    let is_typed = session.draft_line().is_some() && shows_typing(cx);
+    let typed = (is_typed && binding.makes_lines()).then(|| {
+        let mut document = typed_document(session, cx);
+        take_typed_karaoke(&mut document);
+        document
+    });
+    let binding = typed.as_ref().and_then(HssBinding::of).unwrap_or(binding);
     let graph_codes = binding.blocks().filter_map(|block| match block {
         HssBlock::Graph(graph) => graph_code(graph),
         _ => None,
