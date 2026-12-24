@@ -44,6 +44,7 @@ pub use includes::{
     IncludeError, IncludeLimits, IncludeResolver, MAX_INCLUDE_DEPTH, MAX_INCLUDED_FILES,
     MAX_TOTAL_INCLUDED_BYTES, ResolvedDocument, resolve_includes,
 };
+pub use karaoke::has_karaoke_marks;
 pub use merge::{
     BlockKey, HssChangeKind, HssConflict, HssDiff, HssDiffRow, HssFieldChange, HssMerge,
     HssMergeRefusal, HssResolutionError, Resolution, diff_hss, merge_hss, stage_row,
