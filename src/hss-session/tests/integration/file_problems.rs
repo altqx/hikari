@@ -1,7 +1,7 @@
 use crate::{MemoryIncludes, line_of, open};
 use hikari_document::SubtitleDocument;
-use hikari_hss::HssSeverity;
-use hikari_hss_session::{FileProblems, NearestLine};
+use hikari_hss::{HssDiagnosticKind, HssSeverity};
+use hikari_hss_session::{FileProblemCause, FileProblems, NearestLine};
 use std::collections::HashMap;
 
 const BROKEN: &str = "HikariSub Source 1
@@ -66,4 +66,54 @@ fn an_error_leads_to_the_nearest_line_that_is_still_there() {
         nearest(&problems, &document),
         [(11, 1), (15, 8), (18, 20)].map(|(row, column)| (row, column, NearestLine::After(first)))
     );
+}
+
+#[test]
+fn a_problem_leads_to_the_line_and_the_row_it_names() {
+    const FILE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+> Hello
+
+@x2b6t7mq 3 4
+style: Default
+group: g7x3m5ka
+> There
+
+@h4n8p3wc 5 6
+style: Default
+> Bye
+
+[effect e3m6k2qa] gradient
+source: k3m5x2qa
+
+[effect e3m6k2qb] layers
+source: k3m5x2qa
+";
+    let mut document = open(FILE, &MemoryIncludes(HashMap::new()));
+    let problems = FileProblems::of(&document).unwrap();
+    let find = |wanted: fn(&HssDiagnosticKind) -> bool| {
+        let mut list = problems.list().iter();
+        let of_text = |cause: &FileProblemCause| match cause {
+            FileProblemCause::Source(kind) => wanted(kind),
+            _ => false,
+        };
+        list.find(|problem| of_text(&problem.cause)).unwrap()
+    };
+    let no_group = find(|kind| matches!(kind, HssDiagnosticKind::DanglingReference { .. }));
+    let place = no_group.place.as_ref().unwrap();
+    assert_eq!((place.row, place.column), (13, 8));
+
+    let two = find(|kind| matches!(kind, HssDiagnosticKind::DuplicateGeneratorForLine { .. }));
+    let first = line_of(&document, "k3m5x2qa", 0).id;
+    let last = line_of(&document, "h4n8p3wc", 0).id;
+    let nearest = |document: &SubtitleDocument| problems.nearest_line(two, document);
+    assert_eq!(nearest(&document), Some(NearestLine::At(first)));
+    assert!(document.remove_line(first));
+    assert_eq!(nearest(&document), Some(NearestLine::After(last)));
 }

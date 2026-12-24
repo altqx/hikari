@@ -621,6 +621,12 @@ impl HssBinding {
         first.into_iter().map(|(id, line)| (line, id)).collect()
     }
 
+    /// The Line whose block has `id`.
+    pub fn line_with_id(&self, id: &HssId) -> Option<LineId> {
+        let held = self.lines_of(HashSet::from([id])).into_keys().next();
+        held.or_else(|| self.new_line(id))
+    }
+
     pub(crate) fn lock_of_origin(origin: &Origin) -> Option<LockReason> {
         match origin.kind {
             OriginKind::Own { .. } | OriginKind::Group { .. } => None,

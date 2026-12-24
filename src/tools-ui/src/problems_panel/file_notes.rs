@@ -160,6 +160,7 @@ impl ProblemsPanelView {
                     place: self.details(note, cx),
                     file_problem: None,
                     file_note: Some(index),
+                    repairs: Vec::new(),
                 };
                 ((place, 0, ms_of(note).unwrap_or(-1)), entry)
             })

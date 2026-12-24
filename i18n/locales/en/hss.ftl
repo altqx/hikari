@@ -246,6 +246,8 @@ hss-problem-default-editions = Only one edition can be the default.
 
 hss-problem-two-effects = Another block already makes lines from the line { $id }, so this one doesn’t. Bake that one first to use both.
 
+hss-problem-two-effects-on-line = Another block already makes lines from line { $line }, so this one doesn’t. Bake that one first to use both.
+
 hss-problem-chapter-parent = This chapter can’t be in the chapter that it names.
 
 hss-problem-syllable-order = This syllable starts before the one above it.

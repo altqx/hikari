@@ -499,8 +499,7 @@ mod tests {
             assert_eq!(edit(other, &desk, cx), Ok(()));
 
             fs::write(desk.folder.join("ep04.hss"), GOOD).unwrap();
-            CommandRegistry::dispatch_global("app.file_bars.reload", &Value::Null, None, cx)
-                .unwrap();
+            crate::file_bars::check_external_change(cx);
         });
         wait_for_files(cx);
         cx.update(|cx| {

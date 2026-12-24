@@ -36,8 +36,9 @@ use hikari_shell::controls::{
     label_height, rgba,
 };
 use hikari_shell::{
-    CommandAvailability, ContextMenuSpec, DocumentSessionChanged, DocumentSessionEntity,
-    EditedCaret, EditorFocusEntity, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
+    CommandAvailability, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
+    DocumentSessionEntity, EditedCaret, EditorFocusEntity, GeneratedLinesChanged,
+    GeneratedLinesStore, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
     LogNoticeRequest, LogSeverity, MediaSessionHandle, MenuItem, MessageBoxSpec, MessageChoice,
     MessageChoiceRole, MessageHost, NoticeSeverity, PanelDescriptor, PanelHost, PanelRegistration,
     ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
@@ -56,7 +57,7 @@ use hikari_tools::qc_notes::{
     normalised_qc_note, parse_qc_note_text, set_document_qc_notes,
 };
 use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::external_problems::{ExternalProblemsChanged, external_problems, external_sources};
 use crate::file_problems::{
@@ -68,9 +69,11 @@ use crate::qc_notes_panel::{
 };
 
 mod file_notes;
+mod made_problems;
 
 use file_notes::kind_id;
 pub(crate) use file_notes::{FileNotes, turn_comment_into_note, turn_into_note_availability};
+use made_problems::include_repairs;
 
 pub const PROBLEMS_PANEL_NAME: &str = "qc_notes";
 const PROBLEMS_DOCK_NAME: &str = "QcNotes";
@@ -915,6 +918,15 @@ pub struct ProblemListEntry {
     pub file_problem: Option<usize>,
     /// The place among the notes that only a `.hss` keeps.
     pub file_note: Option<usize>,
+    /// What the panel offers below the list while this one is chosen.
+    pub repairs: Vec<Repair>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repair {
+    label: &'static str,
+    command: &'static str,
+    args: Value,
 }
 
 impl ProblemListEntry {
@@ -942,6 +954,7 @@ struct ListedFrom {
     page: Option<Page>,
     document: Option<ReadKey>,
     notes: Option<ReadKey>,
+    made: u64,
     problems: u64,
     kind: Option<NoteKind>,
     section: String,
@@ -1068,6 +1081,8 @@ pub struct ProblemsPanelView {
     synced_documents: (Option<DocumentId>, Vec<ReadKey>),
     shown_markers: Vec<ProblemMarker>,
     follow_queued: bool,
+    /// How often the generated Lines of a Document changed.
+    made_changes: u64,
     session_subs: HashMap<DocumentId, Subscription>,
     listed: RefCell<Option<Rc<Listed>>>,
     list: ListState,
@@ -1078,6 +1093,7 @@ pub struct ProblemsPanelView {
     _settings_sub: Subscription,
     _external_sub: Subscription,
     _workspace_sub: Subscription,
+    _made_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for ProblemsPanelView {}
@@ -1129,6 +1145,11 @@ impl ProblemsPanelView {
         let _workspace_sub = cx.subscribe(&workspace, |this, _, _: &WorkspaceChanged, cx| {
             this.queue_follow(cx);
         });
+        let made = GeneratedLinesStore::global(cx);
+        let _made_sub = cx.subscribe(&made, |this, _, _: &GeneratedLinesChanged, cx| {
+            this.made_changes += 1;
+            cx.notify();
+        });
         let qc_messages = cx.new(|cx| MessageHost::new(i18n.clone(), cx));
         let mut panel = Self {
             focus_handle: cx.focus_handle(),
@@ -1165,6 +1186,7 @@ impl ProblemsPanelView {
             synced_documents: (None, Vec::new()),
             shown_markers: Vec::new(),
             follow_queued: false,
+            made_changes: 0,
             session_subs: HashMap::new(),
             listed: RefCell::new(None),
             list: ListState::new(0, ListAlignment::Top, LIST_OVERDRAW),
@@ -1175,6 +1197,7 @@ impl ProblemsPanelView {
             _settings_sub,
             _external_sub,
             _workspace_sub,
+            _made_sub,
         };
         panel.queue_follow(cx);
         panel
@@ -1489,6 +1512,7 @@ impl ProblemsPanelView {
                 .active_document(cx)
                 .map(|(id, session)| ReadKey::of(id, session.read(cx).session())),
             notes: self.qc.read_from(),
+            made: self.made_changes,
             problems: self.store.generation(),
             kind: self.note_kind,
             section: self.qc.section.clone(),
@@ -1529,6 +1553,7 @@ impl ProblemsPanelView {
             place: String::new(),
             file_problem: None,
             file_note: None,
+            repairs: Vec::new(),
         }
     }
 
@@ -1542,8 +1567,10 @@ impl ProblemsPanelView {
         i18n: &I18n,
     ) -> ProblemListEntry {
         let nearest = file.nearest_line(found, document);
+        let row = |line| Some(document.row(line)? + 1);
+        let around = nearest.filter(|_| found.about.is_none());
         let place = match &found.place {
-            Some(place) => place_text(place, nearest, document, i18n),
+            Some(place) => place_text(place, around, document, i18n),
             None => i18n.get("qc-notes-whole-file").into_owned(),
         };
         let key = format!("{FILE_SOURCE}:{index}");
@@ -1557,7 +1584,7 @@ impl ProblemsPanelView {
             severity: severity_of(found.severity),
             source: FILE_SOURCE.to_owned(),
             source_name: source_name.to_owned(),
-            message: sentence(found, i18n),
+            message: sentence(found, found.about.and_then(row), i18n),
             text: String::new(),
             section: String::new(),
             fixes: Vec::new(),
@@ -1568,6 +1595,7 @@ impl ProblemsPanelView {
             place,
             file_problem: Some(index),
             file_note: None,
+            repairs: include_repairs(found),
         }
     }
 
@@ -1613,21 +1641,29 @@ impl ProblemsPanelView {
         let active = self.active_document(cx);
         if let Some((id, session)) = active.filter(|_| from.page != Some(Page::Notes)) {
             let document = session.read(cx).document();
-            if let Some(file) = self.file().filter(|file| !file.list().is_empty()) {
+            if let Some(file) = self.file() {
                 let i18n = self.i18n.read(cx).runtime();
                 let name = i18n.get("qc-notes-the-file").into_owned();
-                let found = file.list().iter().take(MOST_PROBLEMS_PER_DOCUMENT);
-                problems = found.len();
-                sources.push(SourceCountChip {
-                    id: FILE_SOURCE.to_owned(),
-                    name: name.clone(),
-                    count: problems,
+                let of_text = file.list().iter().enumerate();
+                let of_text = of_text.map(|(index, found)| {
+                    self.file_entry(index, found, file, document, &name, i18n)
                 });
-                for (index, found) in found.enumerate() {
-                    let severity = severity_of(found.severity);
-                    counts[severity as usize] += 1;
-                    if shows(FILE_SOURCE, severity) {
-                        let entry = self.file_entry(index, found, file, document, &name, i18n);
+                let of_blocks = made_problems::entries(id, document, &name, cx);
+                let found: Vec<_> = of_text
+                    .chain(of_blocks)
+                    .take(MOST_PROBLEMS_PER_DOCUMENT)
+                    .collect();
+                problems = found.len();
+                if !found.is_empty() {
+                    sources.push(SourceCountChip {
+                        id: FILE_SOURCE.to_owned(),
+                        name,
+                        count: problems,
+                    });
+                }
+                for (index, entry) in found.into_iter().enumerate() {
+                    counts[entry.severity as usize] += 1;
+                    if shows(FILE_SOURCE, entry.severity) {
                         keyed.push(((0, 0, index as i64), entry));
                     }
                 }
@@ -1675,6 +1711,7 @@ impl ProblemsPanelView {
                         place: String::new(),
                         file_problem: None,
                         file_note: None,
+                        repairs: Vec::new(),
                         fixes: problem.fixes.iter().map(|f| f.title.clone()).collect(),
                     },
                 ));
@@ -3346,6 +3383,39 @@ impl ProblemsPanelView {
         )
     }
 
+    fn repair_buttons(
+        &self,
+        chosen: Option<&ProblemListEntry>,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let chosen = chosen.filter(|entry| !entry.repairs.is_empty())?;
+        let line = chosen.line_id;
+        let dir = self.i18n.read(cx).direction();
+        let buttons = chosen.repairs.iter().enumerate().map(|(index, repair)| {
+            let (command, args) = (repair.command, repair.args.clone());
+            Button::new(("problemsRepair", index), self.tr(repair.label, cx))
+                .elide()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(line) = line {
+                        this.select_line(line, cx);
+                    }
+                    let args = args.clone();
+                    window.defer(cx, move |window, cx| {
+                        let _ = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
+                    });
+                }))
+        });
+        let buttons: Vec<_> = buttons.collect();
+        Some(
+            div()
+                .flex()
+                .flex_row_for(dir)
+                .flex_wrap()
+                .gap(px(8.0))
+                .children(buttons),
+        )
+    }
+
     fn open_file_as_text(&mut self, cx: &mut Context<Self>) {
         let workspace = self.workspace.read(cx);
         let file = workspace
@@ -3634,7 +3704,9 @@ impl Render for ProblemsPanelView {
 
         if !shows_notes {
             let chosen = chosen_row.map(|row| &shown.entries[row]);
-            root = root.children(self.file_rows(chosen, &c, cx));
+            root = root
+                .children(self.repair_buttons(chosen, cx))
+                .children(self.file_rows(chosen, &c, cx));
         }
 
         if let Some(message) = self.qc_message.clone() {
