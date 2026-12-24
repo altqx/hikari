@@ -285,13 +285,13 @@ impl ScriptPropertiesDialogView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<FileDataForm>> {
-        let document = self.target_session(cx)?.read(cx).document().clone();
+        let session = self.target_session(cx)?;
         let workspace = self.workspace.read(cx);
         let shell = workspace.active_window();
         let file = self.document_id.and_then(|id| workspace.destination(id));
         let file = file.map(std::path::Path::to_path_buf);
         let project = window_project(shell, cx).map(|project| project.root);
-        FileDataForm::new(&document, file, project, shell, window, cx)
+        FileDataForm::new(session, file, project, shell, window, cx)
     }
 
     fn can_save(&self, cx: &App) -> bool {
@@ -965,6 +965,7 @@ impl Render for ScriptPropertiesDialogView {
                 [
                     form.episode_section(cx).into_any_element(),
                     form.includes_section(cx).into_any_element(),
+                    form.generated_lines_section(cx).into_any_element(),
                 ]
             })
         });
