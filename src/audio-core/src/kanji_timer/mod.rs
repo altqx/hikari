@@ -107,6 +107,8 @@ pub struct KanjiTimerLine {
     pub start_ms: i32,
     pub end_ms: i32,
     pub skipped: bool,
+    /// For each `\k` tag, how many syllables of the romaji line it spans, where the file keeps the pairing.
+    pub spans: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -437,6 +439,11 @@ pub fn kanji_row_text(text: &[u16]) -> Vec<u16> {
 }
 
 pub fn kanji_text(text: &[u16]) -> KanjiText {
+    read_kanji_text(text, false)
+}
+
+/// With `groups_every_tag`, `tagged` has a group for each tag of a line without `#` too.
+fn read_kanji_text(text: &[u16], groups_every_tag: bool) -> KanjiText {
     let mut out = KanjiText::default();
     let mut tags: Vec<usize> = Vec::new();
     let mut i = 0;
@@ -675,7 +682,7 @@ pub fn kanji_text(text: &[u16]) -> KanjiText {
             erased.push(u);
         }
     }
-    if erased.is_empty() {
+    if tags.is_empty() || (erased.is_empty() && !groups_every_tag) {
         finish(&mut out, &read);
         return out;
     }
@@ -1571,6 +1578,8 @@ pub fn kanji_output(
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct Work {
     linked: Vec<KanjiGroup>,
+    /// What `linked` was when the lines were read.
+    opened: Vec<KanjiGroup>,
     selection: Option<KanjiGroup>,
     done: bool,
     applied: bool,
@@ -1800,27 +1809,37 @@ impl KanjiTimer {
         let kanji_line = pair.kanji.as_ref().expect("pair has kanji");
         let work = self.state.works.entry(key).or_default();
         if work.romaji_text != romaji.text || work.kanji_text != kanji_line.text {
-            let had = work.done
-                || work.applied
-                || (!work.linked.is_empty() && work.linked != kanji_text(&work.kanji_text).tagged);
+            let is_kept = work.applied && !kanji_line.spans.is_empty();
+            let had = !is_kept
+                && (work.done
+                    || work.applied
+                    || (!work.linked.is_empty() && work.linked != work.opened));
             *work = Work {
                 changed: had,
                 romaji_text: romaji.text.clone(),
                 kanji_text: kanji_line.text.clone(),
                 ..Work::default()
             };
-            let kanji = kanji_text(&kanji_line.text);
+            let kanji = read_kanji_text(&kanji_line.text, !kanji_line.spans.is_empty());
             for reading in &kanji.readings {
                 work.typed
                     .insert((reading.begin, reading.end), reading.text.clone());
             }
-            let tagged = kanji.tagged;
-            if !tagged.is_empty()
-                && syllables_in(&tagged)
-                    == kanji_syllables(&romaji.text, romaji.start_ms, romaji.end_ms).len()
-            {
+            let mut tagged = kanji.tagged;
+            let syllables = kanji_syllables(&romaji.text, romaji.start_ms, romaji.end_ms).len();
+            if !kanji_line.spans.is_empty() {
+                let mut spans = kanji_line.spans.iter();
+                for group in &mut tagged {
+                    group.syllables = spans.by_ref().take(group.syllables).sum();
+                }
+                if syllables_in(&tagged) <= syllables {
+                    work.applied = !had && syllables_in(&tagged) == syllables;
+                    work.linked = tagged;
+                }
+            } else if !tagged.is_empty() && syllables_in(&tagged) == syllables {
                 work.linked = tagged;
             }
+            work.opened.clone_from(&work.linked);
         }
         work
     }
@@ -2892,14 +2911,17 @@ pub fn kanji_timer_lines(
                 start_ms,
                 end_ms,
                 skipped,
+                spans: Vec::new(),
             });
         } else if line.style == kanji_style {
+            let native = document.parts().native.as_ref();
             kanji.push(KanjiTimerLine {
                 id: line.id,
                 text,
                 start_ms,
                 end_ms,
                 skipped,
+                spans: native.map_or_else(Vec::new, |n| n.format().kanji_tag_spans(line.id)),
             });
         }
     }
