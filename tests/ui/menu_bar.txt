@@ -203,6 +203,7 @@ Video > Zoom level > 1:1 device pixels [GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS]
 Video > Zoom level > -
 Video > Zoom level > Zoom in [GLOBAL_VIDEO_ZOOM_IN]
 Video > Zoom level > Zoom out [GLOBAL_VIDEO_ZOOM_OUT]
+Video > Next subtitle renderer [GLOBAL_NEXT_SUBTITLE_RENDERER]
 Video > Render cost [GLOBAL_VIDEO_RENDER_COST]
 Video > Video details [GLOBAL_VIDEO_DETAILS]
 Audio

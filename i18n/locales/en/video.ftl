@@ -572,6 +572,12 @@ video-100 = 100 %
 video-200 = 200 %
 
 # $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitles-drawn-by = Subtitles drawn by { $name }.
+
+# Why “Next subtitle renderer” is off; libass is the renderer HikariSub always has
+video-only-libass-is-installed = libass is the only subtitle renderer installed.
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
 video-subtitle-renderer-not-installed = The subtitle renderer { $name } is not installed; libass is used.
 
 # $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has

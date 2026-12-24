@@ -774,6 +774,12 @@ impl SettingsPanelView {
                     }
                     _ => None,
                 };
+                let renderer = match (current, &values) {
+                    (Some(index), Some(names)) if id == ids::VIDEO_SUBTITLE_PROVIDER => {
+                        names.get(index).cloned()
+                    }
+                    _ => None,
+                };
                 let no_dictionary = (id == ids::EDITOR_DICTIONARY_LANGUAGE && current.is_none())
                     .then(|| self.no_dictionary_text(items.is_empty(), cx));
                 let offers_nothing = no_dictionary.is_some() && items.is_empty();
@@ -786,6 +792,8 @@ impl SettingsPanelView {
                             .aria_label(name)
                             .disabled(offers_nothing || !self.row_enabled(id, cx))
                             .when_some(no_dictionary, ComboBox::display_text)
+                            .when_some(renderer, ComboBox::display_text)
+                            .list_fits_text()
                             .on_select(move |index, _window, cx| {
                                 let value = match &values {
                                     Some(values) => SettingValue::Text(values[index].clone()),
