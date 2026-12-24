@@ -245,7 +245,7 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
     let mut bake = |document: &mut SubtitleDocument| {
         let view = GeneratedView {
             styles: Arc::new(made.styles.clone()),
-            ..GeneratedView::read_back(document, made.lines.clone())
+            ..GeneratedView::read_back(made.lines.clone())
         };
         baked = bake_all(document, &view).ok();
         if let Some(binding) = HssBinding::of(document) {

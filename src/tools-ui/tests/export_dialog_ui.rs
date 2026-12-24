@@ -778,6 +778,6 @@ sound
     });
     run(&dialog, cx);
     let problem = dialog.read_with(cx, |d, _| d.problem().to_owned());
-    assert!(problem.contains("graphs"), "{problem}");
+    assert!(problem.contains("line 22 of graph.hss"), "{problem}");
     assert!(!unmade.exists());
 }

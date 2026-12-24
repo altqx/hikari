@@ -349,7 +349,6 @@ track:
         texts,
         vec![
             "Effect Layers",
-            "Layer source",
             "Effect Gradient",
             "Tracked frame",
             "Generated karaoke",
@@ -363,22 +362,22 @@ track:
             .any(|(k, v)| k == EFFECT_FROM_KEY && v == b"1;a2b3c4d5")
     );
     assert!(
-        lines[2]
+        lines[1]
             .extra()
             .any(|(k, v)| k == EFFECT_FROM_KEY && v == b"1;b2b3c4d5")
     );
     assert!(
-        lines[3]
+        lines[2]
             .extra()
             .any(|(k, v)| k == EFFECT_FROM_KEY && v == b"1;c2b3c4d5")
     );
     assert!(
-        lines[4]
+        lines[3]
             .extra()
             .any(|(k, v)| k == hikari_ass::KARA_FROM_KEY && v == b"1;k2b3c4d5")
     );
     assert!(
-        lines[5]
+        lines[4]
             .extra()
             .any(|(k, v)| k == hikari_ass::KARA_FROM_KEY && v == b"1;k2b3c4d5")
     );
