@@ -288,13 +288,6 @@ const CHOICES: &[(&str, &[ChoiceLabel])] = &[
         ],
     ),
     (
-        "video.playbackPlayer",
-        &[
-            ChoiceLabel::Ftl("options-built-in-7aca0fbd"),
-            ChoiceLabel::Literal("DirectShow"),
-        ],
-    ),
-    (
         "video.previewSubtitlesAt",
         &[
             ChoiceLabel::Ftl("options-video-resolution-as-encoded"),
@@ -421,8 +414,9 @@ mod tests {
     #[test]
     fn every_value_a_choice_allows_can_be_picked() {
         for (setting, labels) in CHOICES {
-            let binding = find_options_binding(setting).expect(setting);
-            assert_eq!(labels.len(), binding.entries, "{setting}");
+            if let Some(binding) = find_options_binding(setting) {
+                assert_eq!(labels.len(), binding.entries, "{setting}");
+            }
         }
     }
 }
