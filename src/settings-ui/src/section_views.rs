@@ -1,6 +1,8 @@
 use gpui::{AnyElement, App, Context, IntoElement as _, Window};
-use hikari_settings::{CATALOGUE_SECTIONS, section_shows_in_yours};
-use hikari_shell::SettingsPageRegistry;
+use hikari_settings::{
+    CATALOGUE_SECTIONS, CatalogueSearchResult, WindowId, ids, section_shows_in_yours,
+};
+use hikari_shell::{SettingsPageRegistry, SettingsTab};
 
 use crate::appearance_page::has_icon_themes;
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -21,6 +23,8 @@ const OWN_SECTIONS: &[&str] = &[
     "updates.installing",
     "spelling.ruleGroups",
 ];
+
+const AI_SWITCH_SECTION: &str = "ai.aiFeatures";
 
 pub(crate) fn has_own_view(section: &str, cx: &App) -> bool {
     OWN_SECTIONS.contains(&section)
@@ -75,13 +79,50 @@ impl SettingsPanelView {
         })
     }
 
-    /// Whether the page leaves the section out, title included; the page list still shows it.
-    fn section_hidden(&self, section: &str, cx: &App) -> bool {
+    /// Whether the page leaves the section out, title included.
+    pub(crate) fn section_hidden(&self, section: &str, cx: &App) -> bool {
+        if self.tab(cx) == SettingsTab::Project {
+            return false;
+        }
         match section {
             "appearance.accentColour" => self.shown_theme(cx).file.accents.is_empty(),
             "appearance.uiColours" => self.shown_theme(cx).file.user_colours.is_empty(),
             "appearance.icons" => !has_icon_themes(cx),
-            _ => false,
+            AI_SWITCH_SECTION => false,
+            _ => parent_page_of(section) == "ai" && self.ai_is_off(cx),
+        }
+    }
+
+    fn ai_is_off(&self, cx: &App) -> bool {
+        let settings = self.settings.read(cx);
+        settings.boolean(ids::AI_OFF, WindowId::YOURS)
+    }
+
+    /// Takes the hidden sections out of `found`. What was found in the sections of AI that is off leads to its switch.
+    pub(crate) fn leave_out_hidden(&self, found: &mut CatalogueSearchResult, cx: &App) {
+        let hidden: Vec<String> = found
+            .sections
+            .keys()
+            .filter(|section| self.section_hidden(section, cx))
+            .cloned()
+            .collect();
+        for section in &hidden {
+            let hits = found.sections.remove(section).unwrap_or(0);
+            found.count = found.count.saturating_sub(hits);
+            let page = parent_page_of(section);
+            if let Some(of_page) = found.pages.get_mut(page) {
+                *of_page = of_page.saturating_sub(hits);
+                if *of_page == 0 {
+                    found.pages.remove(page);
+                }
+            }
+        }
+        let needs_ai = hidden.iter().any(|section| parent_page_of(section) == "ai");
+        if needs_ai && !found.modified && !found.sections.contains_key(AI_SWITCH_SECTION) {
+            found.settings.insert(ids::AI_OFF.to_owned());
+            found.sections.insert(AI_SWITCH_SECTION.to_owned(), 1);
+            *found.pages.entry("ai".to_owned()).or_insert(0) += 1;
+            found.count += 1;
         }
     }
 
@@ -119,5 +160,56 @@ impl SettingsPanelView {
                 (drawn && !self.section_hidden(id, cx)).then_some((id, own))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_settings::Defaults;
+    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+
+    use super::*;
+
+    #[gpui::test]
+    fn sections_the_page_leaves_out_are_neither_listed_nor_found(cx: &mut TestAppContext) {
+        cx.update(ensure_theme_initialized);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| SettingsPanelView::new(settings.clone(), i18n, cx));
+        let listed = |page: &str, search: &str, cx: &mut TestAppContext| {
+            panel.update(cx, |panel, cx| {
+                panel.select_page(page, cx);
+                panel.set_search_query(search, cx);
+                let entries = panel.sidebar_entries(cx).into_iter();
+                let entries = entries.filter(|entry| entry.id.starts_with(page));
+                let found = panel.search_result().map(|found| found.count);
+                let entries: Vec<_> = entries.map(|e| (e.id, e.match_count)).collect();
+                (entries, found)
+            })
+        };
+        let has = |entries: &[(String, Option<usize>)], id: &str| {
+            entries.iter().any(|(entry, _)| entry == id)
+        };
+
+        let (appearance, _) = listed("appearance", "", cx);
+        assert!(has(&appearance, "appearance.theme"));
+        assert!(!has(&appearance, "appearance.icons"));
+
+        let page = "ai".to_owned();
+        for (off, found) in [(true, "ai.aiFeatures"), (false, "ai.providers")] {
+            let found = found.to_owned();
+            settings.update(cx, |settings, cx| {
+                settings.set(ids::AI_OFF, off, cx).expect("it is a setting");
+            });
+            let (ai, _) = listed("ai", "", cx);
+            assert!(has(&ai, "ai.aiFeatures"));
+            assert_eq!(has(&ai, "ai.providers"), !off);
+            let (ai, count) = listed("ai", "providers", cx);
+            assert_eq!(
+                (ai, count),
+                (vec![(page.clone(), Some(1)), (found, Some(1))], Some(1))
+            );
+        }
     }
 }
