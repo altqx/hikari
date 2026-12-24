@@ -89,6 +89,7 @@ impl RenderOnce for EmptyStateView {
             .justify_center()
             .gap(px(ThemeMetrics::SPACING[1]))
             .children(self.actions);
+        let id = ElementId::Name(self.title.clone());
         let column = div()
             .my_auto()
             .flex_none()
@@ -109,7 +110,7 @@ impl RenderOnce for EmptyStateView {
             .when(has_actions, |column| column.child(actions));
 
         div()
-            .id(ElementId::Name(self.title.clone()))
+            .id(id)
             .size_full()
             .overflow_y_scroll()
             .p(panel_padding_px())
