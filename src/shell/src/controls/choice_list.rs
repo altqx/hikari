@@ -333,6 +333,8 @@ impl RenderOnce for ChoiceList {
     }
 }
 
+pub(super) type HoverHandler = Rc<dyn Fn(usize, &mut App)>;
+
 /// Non-focus-stealing filtered popup for a searchable [`super::field::EditableComboBox`].
 #[derive(IntoElement)]
 pub(super) struct FilteredChoiceList {
@@ -345,7 +347,7 @@ pub(super) struct FilteredChoiceList {
     pub(super) current: Option<usize>,
     pub(super) highlighted: Option<usize>,
     pub(super) scroll: ScrollHandle,
-    pub(super) on_hover: Rc<dyn Fn(usize, &mut App)>,
+    pub(super) on_hover: HoverHandler,
     pub(super) on_select: SelectHandler,
     pub(super) on_dismiss: DismissHandler,
 }
