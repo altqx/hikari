@@ -88,6 +88,7 @@ fn view(doc: &SubtitleDocument, tags: &str) -> GeneratedView {
     };
     let marked = laid.lines.into_iter().map(|laid| GeneratedAssLine {
         text: format!("\u{200f}{}", laid.line.text),
+        place: None,
         ..laid.line
     });
     GeneratedView {
@@ -204,6 +205,7 @@ fn a_change_goes_with_its_syllable_through_edits_of_the_karaoke() {
         text: "ra".to_owned(),
         ..karaoke[0].clone()
     };
+    let before = view(session.document(), "\\an5");
     run(&mut session, |doc| {
         edit_karaoke(doc, source, |karaoke| {
             let first = new(&karaoke.syllables);
@@ -212,6 +214,10 @@ fn a_change_goes_with_its_syllable_through_edits_of_the_karaoke() {
         .unwrap();
     });
     assert_eq!(layers(&session), [0, 0, 0, 7]);
+    let now = view(session.document(), "\\an5");
+    let id = HssId::parse("r6m2q4za").unwrap();
+    let moved = [0, 1].map(|index| before.index_in(&now, &id, index));
+    assert_eq!(moved, [Some(1), None], "one of two ra can't be told");
     run(&mut session, |doc| {
         edit_karaoke(doc, source, |karaoke| {
             karaoke.syllables[3].text = "ru".to_owned()
