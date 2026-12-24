@@ -1165,9 +1165,9 @@ impl Render for UpdateAvailableDialog {
                 body,
                 leading: vec![skip.into_any_element()],
                 buttons,
-                flush: false,
             },
             &self.focus,
+            window,
             cx,
             |window, _| window.remove_window(),
             move |window, cx| {
@@ -1324,7 +1324,7 @@ impl UpdateInstallingWindow {
 }
 
 impl Render for UpdateInstallingWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let text = if self.version.is_empty() {
             tr(cx, "main-window-installing-update")
@@ -1367,9 +1367,9 @@ impl Render for UpdateInstallingWindow {
                 body: vec![body.into_any_element()],
                 leading: Vec::new(),
                 buttons: Vec::new(),
-                flush: false,
             },
             &self.focus,
+            window,
             cx,
             |_, _| {},
             |_, _| {},
@@ -1596,9 +1596,9 @@ impl Render for WhatsNewDialog {
                 body,
                 leading: vec![all.into_any_element()],
                 buttons: vec![close.into_any_element()],
-                flush: false,
             },
             &self.focus,
+            window,
             cx,
             |window, _| window.remove_window(),
             |window, _| window.remove_window(),

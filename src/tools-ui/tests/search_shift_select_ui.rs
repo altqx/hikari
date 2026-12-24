@@ -11,7 +11,9 @@ use gpui::{App, AppContext as _, TestAppContext, VisualTestContext};
 use hikari_document::{LineId, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::{CommandAvailability, CommandRegistry, SearchHitsGlobal, WorkspaceHandle};
+use hikari_shell::{
+    CommandAvailability, CommandRegistry, FramedView, SearchHitsGlobal, WorkspaceHandle,
+};
 use hikari_subtitle::StyleValues;
 use hikari_tools::find_replace::{
     FindAnswer, FindLines, FindReplaceSettings, FindScope, find_replace_options,
@@ -1058,7 +1060,7 @@ fn the_open_manager_follows_changes_made_elsewhere(cx: &mut TestAppContext) {
     let manager = cx
         .windows()
         .into_iter()
-        .find_map(|window| window.downcast::<StyleManagerView>())
+        .find_map(|window| cx.update(|cx| FramedView::<StyleManagerView>::in_window(window, cx)))
         .expect("the manager's window");
     let sizes = |cx: &gpui::App| {
         let styles = document_styles(session.read(cx).session()).expect("ASS styles");
@@ -1177,9 +1179,11 @@ fn select_lines_cuts_once_and_only_lines_the_grid_shows(cx: &mut TestAppContext)
     let window = cx
         .windows()
         .into_iter()
-        .find_map(|window| window.downcast::<SelectLinesDialogView>())
+        .find_map(|window| {
+            cx.update(|cx| FramedView::<SelectLinesDialogView>::in_window(window, cx))
+        })
         .expect("the Select lines window");
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = VisualTestContext::from_window(window.window(), cx);
     cx.simulate_input("ähre");
     window
         .update(&mut cx, |view, _, cx| {
@@ -1259,7 +1263,7 @@ fn resample_keeps_cropping_when_the_target_changes(cx: &mut TestAppContext) {
     let window = cx
         .windows()
         .into_iter()
-        .find_map(|window| window.downcast::<ResampleDialogView>())
+        .find_map(|window| cx.update(|cx| FramedView::<ResampleDialogView>::in_window(window, cx)))
         .expect("the Resample window");
     window
         .update(cx, |view, window, cx| {
@@ -1301,9 +1305,11 @@ fn select_in_all_tabs_never_changes_the_reference(cx: &mut TestAppContext) {
     let window = cx
         .windows()
         .into_iter()
-        .find_map(|window| window.downcast::<SelectLinesDialogView>())
+        .find_map(|window| {
+            cx.update(|cx| FramedView::<SelectLinesDialogView>::in_window(window, cx))
+        })
         .expect("the Select lines window");
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = VisualTestContext::from_window(window.window(), cx);
     cx.simulate_input("one");
     let run = |cx: &mut VisualTestContext| {
         window

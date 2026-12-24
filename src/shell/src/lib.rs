@@ -28,6 +28,7 @@ pub mod font_checks;
 pub mod font_family_box;
 pub mod font_scan;
 pub mod fonts;
+pub mod framed_window;
 pub mod generated_lines;
 mod generator_failure;
 pub mod guide;
@@ -166,6 +167,10 @@ pub use font_family_box::{FontFamilyBoxEvent, FontFamilyBoxState, FontFamilyBoxV
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
+};
+pub use framed_window::{
+    FramedView, FramedWindowSpec, WindowFrame, ask_before_close, dialog_top_margin,
+    framed_dialog_size, new_dialog_size, open_framed_window, set_window_title, title_bar_height,
 };
 pub use generated_lines::{
     GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, SELECT_GENERATED_AT,

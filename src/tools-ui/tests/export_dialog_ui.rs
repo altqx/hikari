@@ -19,7 +19,7 @@ use hikari_export::{ExportFormat, srv3_style_options};
 use hikari_hss_session::open_hss_file;
 use hikari_i18n::Pseudo;
 use hikari_settings::{MemoryStorage, SettingValue, SettingsStorage as _, WindowId, find_setting};
-use hikari_shell::{CommandRegistry, UiFont, WorkspaceEntity, WorkspaceHandle};
+use hikari_shell::{CommandRegistry, FramedView, UiFont, WorkspaceEntity, WorkspaceHandle};
 use hikari_tools_ui::dialog_window::is_dialog_open;
 use hikari_tools_ui::hss_export::HssVersion;
 use hikari_tools_ui::{
@@ -445,9 +445,9 @@ fn escape_closes_the_report_after_the_focused_control_is_gone(cx: &mut TestAppCo
     let window = cx
         .windows()
         .into_iter()
-        .find_map(|window| window.downcast::<ExportDialogView>())
+        .find_map(|window| cx.update(|cx| FramedView::<ExportDialogView>::in_window(window, cx)))
         .expect("the Export window");
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = VisualTestContext::from_window(window.window(), cx);
     cx.simulate_keystrokes("tab");
     window
         .update(&mut cx, |dialog, _, cx| dialog.run_export(cx))
@@ -469,7 +469,9 @@ fn an_export_goes_on_without_its_window_and_a_stopped_one_writes_nothing(cx: &mu
         cx.run_until_parked();
         cx.windows()
             .into_iter()
-            .find_map(|window| window.downcast::<ExportDialogView>())
+            .find_map(|window| {
+                cx.update(|cx| FramedView::<ExportDialogView>::in_window(window, cx))
+            })
             .expect("the Export window")
     };
     let out = dir.join("out.srt");

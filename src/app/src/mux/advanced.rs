@@ -18,15 +18,14 @@ use hikari_shell::controls::{
     Button, ComboBox, ScrollBar, Segment, SegmentedButtons, Tab, TabBar, TextField,
 };
 use hikari_shell::{
-    FileDialogRole, FileFilter, OpenFileRequest, active_theme, dialog_text_size, program_direction,
-    video_filters,
+    FileDialogRole, FileFilter, OpenFileRequest, active_theme, dialog_text_size,
+    framed_dialog_size, program_direction, video_filters,
 };
 
 use super::text;
 use super::window::{MuxWindow, dialogs, language_box};
 use crate::lifecycle::dialog_window::{
-    check_box, framed_size, icon, icon_text_button, palette, row, scroll_list, section_label, tr,
-    tr_args,
+    check_box, icon, icon_text_button, palette, row, scroll_list, section_label, tr, tr_args,
 };
 
 const TREE_WIDTH: f32 = 360.0;
@@ -334,7 +333,7 @@ impl MuxWindow {
 
     pub(super) fn make_room(&self, window: &mut Window, cx: &App) {
         let now = window.bounds().size;
-        let least = framed_size(size(px(LEAST_WIDTH), px(LEAST_HEIGHT)), window, cx);
+        let least = framed_dialog_size(size(px(LEAST_WIDTH), px(LEAST_HEIGHT)), window, cx);
         let screen = window.display(cx);
         let screen = screen.map_or(least, |display| display.visible_bounds().size);
         let wanted = size(
