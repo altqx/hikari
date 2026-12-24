@@ -564,6 +564,41 @@ pub fn expand_title(pattern: &str, tokens: &OutputTokens) -> Result<String, MuxE
     Ok(title.trim().to_owned())
 }
 
+/// A name with the parts that the user typed into `shown` filled in. Braces that `shown` had already,
+/// from the name of a file or a folder, are text.
+#[derive(Debug, Clone, Copy)]
+pub struct TypedName<'a> {
+    pub typed: &'a str,
+    pub shown: &'a str,
+}
+
+impl TypedName<'_> {
+    pub fn output(self, tokens: &OutputTokens) -> Result<String, MuxError> {
+        self.expand(tokens, expand_output_pattern)
+    }
+
+    pub fn title(self, tokens: &OutputTokens) -> Result<String, MuxError> {
+        self.expand(tokens, expand_title)
+    }
+
+    fn expand(
+        self,
+        tokens: &OutputTokens,
+        fill: fn(&str, &OutputTokens) -> Result<String, MuxError>,
+    ) -> Result<String, MuxError> {
+        if self.typed == self.shown {
+            return Ok(self.typed.to_owned());
+        }
+        expand(self.typed, |part| {
+            let whole = format!("{{{part}}}");
+            match self.shown.contains(&whole) {
+                true => Some(whole),
+                false => fill(&whole, tokens).ok(),
+            }
+        })
+    }
+}
+
 impl OutputTokens {
     fn value(&self, part: &str) -> Option<&str> {
         Some(match part {

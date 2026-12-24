@@ -113,6 +113,7 @@ fn source_sentence(kind: &HssDiagnosticKind) -> (&'static str, Args<'_>) {
         Kind::ChapterParentCycle { .. } | Kind::InvalidChapterParent { .. } => {
             ("hss-problem-chapter-parent", vec![])
         }
+        Kind::ChapterWithoutEndInOrderedEdition { .. } => ("hss-problem-chapter-end", vec![]),
         Kind::SyllableOrderDecreasing => ("hss-problem-syllable-order", vec![]),
         Kind::SyllablePastBlockEnd => ("hss-problem-syllable-end", vec![]),
         Kind::BodyEndsWithEmptyLine { key } => ("hss-problem-empty-end", one("key", key)),

@@ -79,6 +79,10 @@ pub enum MuxError {
     BadChapters {
         reason: String,
     },
+    /// It is in an ordered edition.
+    ChapterWithoutEnd {
+        start_ns: u64,
+    },
     BadRecipe {
         reason: String,
     },
