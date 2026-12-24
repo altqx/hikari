@@ -232,6 +232,53 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
     assert!(tree.has_node("Button", "Delete"));
 }
 
+fn reported_focus(vcx: &mut VisualTestContext) -> Option<String> {
+    let _ = vcx.refresh();
+    vcx.run_until_parked();
+    let json = vcx.update(|window, _| window.debug_a11y_tree_json())?;
+    let tree: serde_json::Value = serde_json::from_str(&json).ok()?;
+    let id = tree["active_descendant_focus"].as_str()?;
+    Some(tree["nodes"][id]["aria"]["label"].as_str()?.to_owned())
+}
+
+#[gpui::test]
+fn screen_readers_follow_the_keyboard_through_menus(cx: &mut TestAppContext) {
+    let (root, _i18n, vcx) = build_root(cx);
+    activate_a11y(vcx);
+    let (menu_bar, context_menu) =
+        root.read_with(vcx, |r, _| (r.menu_bar.clone(), r.context_menu.clone()));
+    context_menu.update(vcx, |menu, cx| {
+        menu.open(
+            ContextMenuSpec::new(
+                point(px(20.0), px(20.0)),
+                vec![
+                    MenuItem::command("file.open", "Open…"),
+                    MenuItem::submenu(
+                        "move",
+                        "Move to",
+                        vec![MenuItem::command("file.save", "Save")],
+                    ),
+                ],
+            ),
+            cx,
+        );
+    });
+    let mut heard = vec![reported_focus(vcx).unwrap_or_default()];
+    for keys in ["down", "down", "right", "left", "escape"] {
+        vcx.simulate_keystrokes(keys);
+        heard.push(reported_focus(vcx).unwrap_or_default());
+    }
+    assert_eq!(
+        heard,
+        ["Context menu", "Open…", "Move to", "Save", "Move to", ""]
+    );
+
+    menu_bar.update(vcx, |bar, cx| bar.toggle_keyboard_focus(cx));
+    assert_eq!(reported_focus(vcx).as_deref(), Some("File"));
+    vcx.simulate_keystrokes("down down");
+    assert_eq!(reported_focus(vcx).as_deref(), Some("Open…"));
+}
+
 #[gpui::test]
 fn disabled_menu_rows_keep_text_colours_in_every_builtin_theme(cx: &mut TestAppContext) {
     let disabled_invoked = Arc::new(Mutex::new(0usize));
