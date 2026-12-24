@@ -90,7 +90,7 @@ pub(crate) const TOOLS_SIDE_BAR: [&str; 11] = [
 pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 18] = [
     (GRID, 240.0, 66.0),
     (REFERENCE, 240.0, 66.0),
-    (LOG, 240.0, 76.0),
+    (LOG, 440.0, 76.0),
     (STYLES, 180.0, 120.0),
     (EXPLORER, 180.0, 160.0),
     (SOURCE_CONTROL, 240.0, 240.0),
