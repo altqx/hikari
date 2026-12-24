@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use gpui::{App, SharedString};
 use hikari_automation::{KaraokePreset, line_of_macro, read_karaoke_preset};
 use hikari_automation_ui::{BUILTIN_PRESETS, PluginKaraokePreset, load_preset_at};
-use hikari_document::SubtitleDocument;
-use hikari_document::atomic::atomic_write;
+use hikari_document::{SubtitleDocument, atomic_write};
 use hikari_hss::{HssId, TemplateBlock, TemplaterKind};
 use hikari_hss_generate::{LuaCodeId, templates_code};
 use hikari_hss_session::{HSS_EXTENSION, TemplateSet, styles_with_templates};
 use hikari_lua_protocol::MacroDialogueLine;
 use hikari_shell::{SettingsHandle, is_hss_lua_remembered, plugin_content};
+use hikari_subtitle::LineFields as _;
 
 use super::dialog_window::{tr, tr_args};
 
