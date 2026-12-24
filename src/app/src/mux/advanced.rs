@@ -316,7 +316,7 @@ fn option_value(options: &[String], flag: &str) -> String {
 
 fn set_option_value(options: &mut Vec<String>, flag: &str, value: &str) {
     let mut cleaned = Vec::with_capacity(options.len() + 2);
-    let mut iter = options.drain(..);
+    let mut iter = mem::take(options).into_iter();
     while let Some(arg) = iter.next() {
         if arg == flag {
             let _ = iter.next();
