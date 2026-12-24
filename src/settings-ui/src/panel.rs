@@ -532,7 +532,7 @@ impl SettingsPanelView {
         let external_pages = self.external_page_metas(cx);
         let tab = self.page_state.read(cx).tab;
         let i18n = self.i18n.read(cx);
-        build_sidebar_entries(
+        let mut entries = build_sidebar_entries(
             i18n.runtime(),
             &external_pages,
             tab,
@@ -540,7 +540,12 @@ impl SettingsPanelView {
             self.search_result.as_ref(),
             &crate::project_pages::extra_project_pages(cx),
             &|page| self.project_section_keys(page, cx),
-        )
+        );
+        entries.retain(|entry| match &entry.kind {
+            SidebarEntryKind::Page { .. } => true,
+            SidebarEntryKind::Section { section_id, .. } => !self.section_hidden(section_id, cx),
+        });
+        entries
     }
 
     /// Computes fixed-height sidebar row geometry (`#1658`) independent of hover or selection.
@@ -777,6 +782,7 @@ impl SettingsPanelView {
                 }
             }
         }
+        self.leave_out_hidden(&mut res, cx);
         self.search_result = Some(res);
     }
 

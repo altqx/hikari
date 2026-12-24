@@ -76,6 +76,7 @@ The tree sits on the left, under the search (Q650). It lists the pages, each pag
 - Pages start folded, except the one in view. A click on a node scrolls the rows to its heading. The tree follows the scroll: the node whose heading is at the top of the rows is `select`.
 - Rows are 28 high and 2 apart, inset 8 from the tree's edges, with 8 padding at both ends. A page row has its chevron and K1's page icon (16 each, 6 apart) before its name; a section's name starts 12 right of its page's name. Hover (`hover`) and the current node (`select`) fill the row itself, with `Theme.radius` corners, so nothing moves when the pointer passes over the list.
 - While searching, the tree shows only the nodes with matches, unfolded, each with its count in `muted` at the trailing end.
+- A section that its page leaves out now, such as Icons without an icon plugin or Providers while AI is off, is not in the tree and not in the count. A search that finds only sections of AI that is off leads to **AI features**, with its switch.
 - The tree's right-click menu on a page has **Reset page…** (today's Reset page).
 
 ### How today's pages map into the tree

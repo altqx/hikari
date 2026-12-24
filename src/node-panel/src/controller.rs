@@ -3991,10 +3991,8 @@ impl NodeEffectsController {
             return false;
         };
         let name = free_graph_name(session.document(), title);
-        let style = default_style(
-            session.document(),
-            self.sources.first().copied().or(self.source),
-        );
+        let source = self.sources.first().copied().or(self.source);
+        let style = self.style_of_new(&graph, source, session.document());
         let mut laid = laid_out_graph(graph);
         self.name_targets(&mut laid, session.document());
         let mut added = None;
@@ -4012,12 +4010,28 @@ impl NodeEffectsController {
         ok
     }
 
+    fn target_lines<'a>(&self, doc: &'a SubtitleDocument) -> impl Iterator<Item = &'a Line> {
+        doc.lines()
+            .filter(|line| self.targets.contains(&line.id) && is_typesetting_source(line))
+            .map(|line| &**line)
+    }
+
     fn name_targets(&self, graph: &mut NodeGraph, doc: &SubtitleDocument) {
-        for line in doc.lines() {
-            if self.targets.contains(&line.id) && is_typesetting_source(line) {
-                graph.sources.push(line_ref_in(doc, line));
-            }
-        }
+        let lines = self.target_lines(doc);
+        graph
+            .sources
+            .extend(lines.map(|line| line_ref_in(doc, line)));
+    }
+
+    fn style_of_new(
+        &self,
+        graph: &NodeGraph,
+        source: Option<LineId>,
+        doc: &SubtitleDocument,
+    ) -> String {
+        let is_for_lines = self.applies_itself && graph.target == GraphTarget::Lines;
+        let chosen = self.target_lines(doc).next().filter(|_| is_for_lines);
+        default_style(doc, chosen.map(|line| line.id).or(source))
     }
 
     fn library_folder_of(&self, tier: &str) -> Option<&Path> {
@@ -4243,7 +4257,7 @@ impl NodeEffectsController {
         session: &mut DocumentSession,
     ) -> bool {
         let name = free_graph_name(session.document(), title);
-        let style = default_style(session.document(), self.source);
+        let style = self.style_of_new(&graph, self.source, session.document());
         let mut laid = laid_out_graph(graph);
         if self.applies_itself && laid.target == GraphTarget::Lines {
             self.name_targets(&mut laid, session.document());
@@ -5040,6 +5054,25 @@ mod tests {
         c.clear_chosen(&doc);
         c.commit(&mut doc);
         assert_eq!((named(&doc), counts(&c)), (0, (0, 0, 0)));
+    }
+
+    #[test]
+    fn a_new_graph_of_chosen_lines_gets_their_style() {
+        let file = "HikariSub Source 1\nseed: a2b3c4d5\n\n[style Romaji]\nfont: 60 Arial\n\n\
+             [style Sign, top]\nfont: 60 Arial\n\n\
+             [karaoke r7d4n2ce] 0:01 0:02\nstyle: Romaji\n~ 0 sa\n\n\
+             @p7d4n2ce 0:01 0:02\nstyle: Sign, top\n> Florist\n";
+        let opened = hikari_hss_session::open_hss(file.as_bytes(), None);
+        let mut doc = DocumentSession::from_loaded(opened);
+        let mut c = NodeEffectsController::new();
+        c.set_editable(true);
+        c.refresh(&doc);
+        let sign = doc.document().lines().last().expect("two Lines").id;
+        c.targets = BTreeSet::from([sign]);
+        assert!(c.add_typesetting_graph(0, "Sign", &mut doc));
+        let graph = document_graphs(doc.document()).remove(0);
+        assert_eq!(graph.style, "Sign; top");
+        assert_eq!(graph.graph.expect("it reads").sources.len(), 1);
     }
 
     #[test]
