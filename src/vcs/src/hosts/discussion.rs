@@ -184,7 +184,7 @@ impl Discussion {
     }
 }
 
-fn is_verified_at_gitlab(signature: &Value) -> bool {
+pub(super) fn is_verified_at_gitlab(signature: &Value) -> bool {
     let status = signature["verificationStatus"].as_str();
     matches!(status, Some("VERIFIED" | "VERIFIED_SYSTEM" | "VERIFIED_CA"))
 }
