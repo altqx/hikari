@@ -1328,6 +1328,7 @@ impl FontCatalogWindowView {
                         let font = shown[index].clone();
                         let is_selected = selected.contains(&font);
                         let member = members.contains(&font);
+                        let from_video = catalogs.is_from_video(&font);
                         let held = catalogs.catalogs_of(&font);
                         let held = if held.is_empty() {
                             "—".to_owned()
@@ -1393,7 +1394,24 @@ impl FontCatalogWindowView {
                                         }),
                                 )
                             })
-                            .child(div().w(px(FONT_COLUMN)).truncate().child(font.clone()))
+                            .child(
+                                div()
+                                    .w(px(FONT_COLUMN))
+                                    .flex()
+                                    .flex_row()
+                                    .items_baseline()
+                                    .gap(px(6.0))
+                                    .child(div().min_w_0().truncate().child(font.clone()))
+                                    .when(from_video, |el| {
+                                        el.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(px(NOTE_TEXT_PX))
+                                                .text_color(rgba(c.muted))
+                                                .child(tr(cx, "fonts-from-the-video")),
+                                        )
+                                    }),
+                            )
                             .child(
                                 div()
                                     .w(px(CATALOGUES_COLUMN))

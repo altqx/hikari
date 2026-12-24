@@ -124,6 +124,8 @@ pub struct UsedFace {
     pub italic: bool,
     pub status: UsedFaceStatus,
     pub file: String,
+    /// The name of the font given to the check that it was found in. Empty for an installed one.
+    pub attachment: String,
     pub lines: i32,
     pub first_use: (i32, i32),
     pub simulated_bold: bool,
@@ -138,6 +140,7 @@ impl Default for UsedFace {
             italic: false,
             status: UsedFaceStatus::default(),
             file: String::new(),
+            attachment: String::new(),
             lines: 0,
             first_use: (-1, -1),
             simulated_bold: false,
@@ -1034,6 +1037,7 @@ impl<'a> FontCollector<'a> {
                     italic: v.italic,
                     status: UsedFaceStatus::Found,
                     file: String::new(),
+                    attachment: String::new(),
                     lines: uses.len() as i32,
                     first_use: *uses.iter().next().unwrap_or(&(0, 0)),
                     simulated_bold: false,
@@ -1042,7 +1046,11 @@ impl<'a> FontCollector<'a> {
                 match base {
                     None => face.status = UsedFaceStatus::Missing,
                     Some(b) => {
+                        face.attachment.clone_from(&b.attachment);
                         face.file = file_basename(&b.path);
+                        if face.file.is_empty() {
+                            face.file = file_basename(&b.attachment);
+                        }
                         if face.file.is_empty() {
                             face.file = b.postscript_name.clone();
                         }
