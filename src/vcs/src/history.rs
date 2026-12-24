@@ -258,6 +258,32 @@ impl GitEngine {
         Ok(commits.filter_map(file_commit).collect())
     }
 
+    /// The commits among `commits` that carry a Git signature header.
+    pub fn signed_commits(
+        &self,
+        repo: &Path,
+        commits: &[String],
+    ) -> Result<Vec<String>, VcsFailure> {
+        let mut valid = Vec::new();
+        for id in commits {
+            if is_commit_hash(id) && !valid.contains(&id.as_str()) {
+                valid.push(id.as_str());
+            }
+        }
+        if valid.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut names = String::new();
+        for id in &valid {
+            names.push_str(id);
+            names.push('\n');
+        }
+        let args = svec(&["cat-file", "--batch=%(objecttype) %(objectsize)"]);
+        let out = self.run_untrusted(repo, &args, self.list_bytes(), names.as_bytes())?;
+        check_output(&out, repo)?;
+        Ok(signed_in_batch(&valid, &out.stdout))
+    }
+
     /// Follows a Line of `path` back through the commits that changed it, through renames and the
     /// conversion from `.ass`. `shown` is the file as the user sees it, and `most_changes` is how
     /// many changes to look for.
@@ -528,4 +554,131 @@ fn file_commit(line: &[u8]) -> Option<FileCommit> {
         summary: fields.next()?.to_owned(),
     };
     Some(FileCommit { commit, parents })
+}
+
+pub(crate) fn is_commit_hash(id: &str) -> bool {
+    (4..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn commit_has_signature(raw: &[u8]) -> bool {
+    for line in raw.split(|&b| b == b'\n') {
+        if line.is_empty() {
+            return false;
+        }
+        if line.starts_with(b"gpgsig ") || line.starts_with(b"gpgsig-sha256 ") {
+            return true;
+        }
+    }
+    false
+}
+
+fn signed_in_batch(commits: &[&str], stdout: &[u8]) -> Vec<String> {
+    let mut rest = stdout;
+    let mut signed = Vec::new();
+    for &id in commits {
+        let Some(end) = rest.iter().position(|&b| b == b'\n') else {
+            break;
+        };
+        let header = String::from_utf8_lossy(&rest[..end]);
+        rest = &rest[end + 1..];
+        let Some((kind, size)) = header.split_once(' ') else {
+            continue;
+        };
+        let Ok(size) = size.parse::<usize>() else {
+            continue;
+        };
+        if size >= rest.len() {
+            break;
+        }
+        if kind == "commit" && commit_has_signature(&rest[..size]) {
+            signed.push(id.to_owned());
+        }
+        rest = &rest[size + 1..];
+    }
+    signed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn batch_entry(kind: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!("{kind} {}\n", body.len()).into_bytes();
+        out.extend_from_slice(body);
+        out.push(b'\n');
+        out
+    }
+
+    #[test]
+    fn signed_commits_require_a_signature_header_and_stay_in_sync_across_batch_entries() {
+        let gpg_signed = concat!(
+            "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n",
+            "author Ana <ana@example.com> 1700000000 +0000\n",
+            "committer Ana <ana@example.com> 1700000000 +0000\n",
+            "gpgsig -----BEGIN PGP SIGNATURE-----\n",
+            " iQIzBAABCAAdFiEE\n",
+            " -----END PGP SIGNATURE-----\n",
+            "\n",
+            "Signed commit\n",
+        );
+        let sha256_signed = concat!(
+            "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n",
+            "author Ana <ana@example.com> 1700000000 +0000\n",
+            "committer Ana <ana@example.com> 1700000000 +0000\n",
+            "mergetag object deadbeef\n",
+            " tag v1\n",
+            "gpgsig-sha256 -----BEGIN SSH SIGNATURE-----\n",
+            " U1NIU0lH\n",
+            " -----END SSH SIGNATURE-----\n",
+            "\n",
+            "Signed with SSH\n",
+        );
+        let spoofed_in_body = concat!(
+            "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n",
+            "author Ana <ana@example.com> 1700000000 +0000\n",
+            "committer Ana <ana@example.com> 1700000000 +0000\n",
+            "\n",
+            "gpgsig -----BEGIN PGP SIGNATURE-----\n",
+            "fake signature in commit message\n",
+        );
+
+        let mut stream = Vec::new();
+        stream.extend(batch_entry("commit", gpg_signed.as_bytes()));
+        stream.extend(batch_entry("commit", spoofed_in_body.as_bytes()));
+        stream.extend_from_slice(b"cccccccccccccccccccccccccccccccccccccccc missing\n");
+        stream.extend(batch_entry(
+            "blob",
+            b"gpgsig -----BEGIN PGP SIGNATURE-----\n",
+        ));
+        stream.extend(batch_entry("commit", sha256_signed.as_bytes()));
+
+        let ids = [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "cccccccccccccccccccccccccccccccccccccccc",
+            "dddddddddddddddddddddddddddddddddddddddd",
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        ];
+        assert_eq!(
+            signed_in_batch(&ids, &stream),
+            vec![ids[0].to_owned(), ids[4].to_owned()]
+        );
+
+        let truncated = &stream[..stream.len() - 5];
+        assert_eq!(signed_in_batch(&ids, truncated), vec![ids[0].to_owned()]);
+
+        assert!(is_commit_hash("0123456789abcdef0123456789abcdef01234567"));
+        assert!(is_commit_hash(&"a".repeat(64)));
+        for bad in [
+            "",
+            "abc",
+            &"a".repeat(65),
+            "0123456789abcdefg",
+            "deadbeef\n",
+            "deadbeef\" } { viewer { login }",
+            "../deadbeef",
+        ] {
+            assert!(!is_commit_hash(bad), "{bad:?}");
+        }
+    }
 }
