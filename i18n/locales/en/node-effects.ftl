@@ -111,6 +111,8 @@ node-effects-this-graph-can-t-be = This graph can’t be read
 
 node-effects-a-graph-turns-karaoke-lines = A graph turns karaoke lines into new lines. It is saved in the file as a Comment line, and the lines it writes are marked fx with its name.
 
+node-effects-a-graph-in-a-hss = A graph turns karaoke lines into new lines. It is saved in the file as a block of its own. The karaoke lines stay as they are, and the new lines follow when you change them.
+
 node-effects-new-graph = New graph
 
 node-effects-from-a-preset = From a preset
