@@ -29,7 +29,7 @@ use hikari_grid_core::{
 };
 use hikari_hss::{HssDocument, HssId, line_makers};
 use hikari_hss_generate::uses_chance;
-use hikari_hss_session::HssBinding;
+use hikari_hss_session::{HssBinding, is_split_group, move_together};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -2154,10 +2154,15 @@ impl GridView {
         cx: &mut Context<Self>,
     ) {
         let selected = self.selected_count();
-        let has_folds = self
-            .own_session(cx)
-            .is_some_and(|session| has_aegisub_folds(&session, cx));
-        let items = self.with_menu_i18n(cx, |i18n| grid_group_menu(i18n, selected, has_folds));
+        let session = self.own_session(cx);
+        let has_folds = session
+            .as_ref()
+            .is_some_and(|session| has_aegisub_folds(session, cx));
+        let is_split =
+            session.is_some_and(|session| is_split_group(session.read(cx).document(), description));
+        let items = self.with_menu_i18n(cx, |i18n| {
+            grid_group_menu(i18n, selected, has_folds, is_split)
+        });
         let weak = cx.entity().downgrade();
         let spec = ContextMenuSpec::new(anchor, items).on_activate(move |id, _, window, cx| {
             weak.update(cx, |grid, cx| {
@@ -2189,6 +2194,14 @@ impl GridView {
         match id {
             context_menu::GROUP_SELECT => edit(cx, hikari_grid_core::select_group),
             context_menu::GROUP_ADD_LINES => edit(cx, hikari_grid_core::add_lines_to_group),
+            context_menu::GROUP_MOVE_TOGETHER => {
+                let step =
+                    self.with_menu_i18n(cx, |i18n| i18n.get("hss-move-together").into_owned());
+                session.update(cx, |session, cx| {
+                    let _ = session
+                        .update_session(cx, |session| move_together(session, &step, description));
+                });
+            }
             context_menu::GROUP_UNGROUP => edit(cx, hikari_grid_core::remove_group),
             context_menu::GROUP_COPY => {
                 let bytes = hikari_grid_core::copy_group(session.read(cx).session(), description);
