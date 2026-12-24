@@ -471,6 +471,14 @@ impl HssBinding {
         self.left_out
     }
 
+    /// The relative path of the included file `line` came from, or `None` for this file's own Lines.
+    pub fn included_file(&self, line: LineId) -> Option<&str> {
+        match &self.origin(line)?.kind {
+            OriginKind::Included { file, .. } => Some(file.as_str()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn origin(&self, line: LineId) -> Option<&Origin> {
         match self.karaoke.origins.get(&line) {
             Some(edited) => edited.as_ref(),
