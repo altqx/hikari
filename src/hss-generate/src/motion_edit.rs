@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MotionRefusal {
-    /// A selected Line already is the source of an effect, and a Line has one generator.
-    HasEffect,
+    /// An effect or a graph already makes Lines from a selected Line, and a Line has one generator.
+    OtherGenerator,
     Command(CommandRefusal),
 }
 
@@ -68,12 +68,10 @@ pub fn set_motion(
     let ids = target.lines.iter().map(|&line| binding.id_for(line));
     let ids: Vec<HssId> = ids.collect::<Result<_, _>>().map_err(|_| refused)?;
     let made_by = |id: &HssId| generator_of(binding.hss(), id);
-    if ids
-        .iter()
-        .filter_map(made_by)
-        .any(|block| !is_motion(block))
-    {
-        return Err(MotionRefusal::HasEffect);
+    let chosen = binding.hss().lines_chosen_by_graphs();
+    let is_others = |id: &HssId| made_by(id).map_or(chosen.contains(id), |by| !is_motion(by));
+    if ids.iter().any(is_others) {
+        return Err(MotionRefusal::OtherGenerator);
     }
     let (width, height) = target.play_res;
     let play_res = u32::try_from(width).ok().zip(u32::try_from(height).ok());
@@ -590,7 +588,16 @@ style: Sign
             (session, set)
         };
         let effect = format!("{SOURCE}\n[effect p7d4n2ch] frames\nsource: p7d4n2ce\n");
-        assert_eq!(session(&effect).1, Err(MotionRefusal::HasEffect));
+        assert_eq!(session(&effect).1, Err(MotionRefusal::OtherGenerator));
+        let graph = |line: &str| {
+            let body = format!(r#"{{"target":"lines","sources":[{{"id":"{line}"}}]}}"#);
+            format!("{SOURCE}\n[graph g2b3c4d5] Sparkles\nbody:\n  {body}\n")
+        };
+        assert_eq!(
+            session(&graph("p7d4n2ce")).1,
+            Err(MotionRefusal::OtherGenerator)
+        );
+        assert_eq!(session(&graph("p7d4n2cg")).1, Ok(()));
 
         let (session, set) = session(SOURCE);
         assert_eq!(set, Ok(()));
