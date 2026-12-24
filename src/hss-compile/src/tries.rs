@@ -3,10 +3,10 @@ use crate::{
 };
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::SubtitleDocument;
-use hikari_hss::{CompileRun, HssBlock, HssId, LiveBlocks, line_makers};
+use hikari_hss::{CompileRun, HssBlock, HssId, LiveBlocks};
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{GeneratedView, HssBinding, HssEditError, SourcesAlone, edit_hss};
-use hikari_subtitle::LineId;
+use hikari_subtitle::{GroupMarker, LineId};
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -42,14 +42,11 @@ impl Reroll {
     pub fn of(document: &SubtitleDocument, line: LineId) -> Option<Self> {
         let binding = HssBinding::of(document)?;
         let source = binding.hss_id(line)?;
-        let blocks = &binding.hss().blocks;
-        if !blocks.iter().any(uses_chance) {
+        if !binding.hss().blocks.iter().any(uses_chance) {
             return None;
         }
-        let makers = line_makers(binding.hss());
-        let (_, own) = makers.iter().find(|(id, _)| *id == source)?;
-        let own = |block: &&HssBlock| block.id().is_some_and(|id| own.contains(id));
-        let own: Vec<&HssBlock> = blocks.iter().filter(own).collect();
+        let makers = binding.line_makers(document);
+        let own = makers.run_for(line);
         let is_template = |block: &HssBlock| matches!(block, HssBlock::Template(_));
         let templates_use_chance = own.iter().any(|b| is_template(b) && uses_chance(b));
         let changing = own.into_iter().filter(|block| match is_template(block) {
@@ -60,11 +57,16 @@ impl Reroll {
         if changing.is_empty() {
             return None;
         }
-        let shares = |(id, makers): &&(HssId, Vec<HssId>)| {
-            *id != source && makers.iter().any(|maker| changing.contains(maker))
-        };
+        let is_changing = |block: &HssBlock| block.id().is_some_and(|id| changing.contains(id));
+        let others = document
+            .lines()
+            .filter(|line| line.group != GroupMarker::Description)
+            .filter_map(|line| Some((binding.hss_id(line.id)?, line.id)))
+            .filter(|(id, _)| *id != source);
+        let others: BTreeMap<HssId, LineId> = others.collect();
+        let shares = |line: &LineId| makers.run_for(*line).into_iter().any(is_changing);
         Some(Self {
-            shared_with: makers.iter().filter(shares).count(),
+            shared_with: others.into_values().filter(shares).count(),
             source,
             blocks: changing,
         })
