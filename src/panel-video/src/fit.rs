@@ -602,10 +602,21 @@ mod tests {
         turn_wheel(&video, -1.0, vcx);
         let smaller = shown_stage(&video, vcx);
         assert!(smaller.width < widest.width, "{widest:?} {smaller:?}");
-        assert_eq!(shown_stage(&video, vcx), smaller);
+        dock.update_in(vcx, |dock, window, cx| {
+            let less_tall = Some(size(px(700.0), px(560.0)));
+            dock.set_panel_min_size("editor", less_tall, window, cx);
+        });
+        turn_wheel(&video, -1.0, vcx);
+        let smallest = shown_stage(&video, vcx);
+        assert!(smallest.width < smaller.width, "{smaller:?} {smallest:?}");
+        dock.update_in(vcx, |dock, window, cx| {
+            let tall = Some(size(px(700.0), px(600.0)));
+            dock.set_panel_min_size("editor", tall, window, cx);
+        });
+        assert_eq!(shown_stage(&video, vcx).width, smallest.width);
         turn_wheel(&video, 1.0, vcx);
         let wider = shown_stage(&video, vcx);
-        assert!(wider.width > smaller.width, "{smaller:?} {wider:?}");
+        assert!(wider.width > smallest.width, "{smallest:?} {wider:?}");
     }
 
     #[gpui::test]
