@@ -41,6 +41,7 @@ mod file_fonts;
 mod file_io;
 mod freed_memory;
 mod generated_lines;
+mod last_writes;
 mod launch_handover;
 mod layout_modes;
 mod library_check;
@@ -1946,6 +1947,7 @@ fn run() -> ExitCode {
         show_error_box(windows::APP_NAME, text);
     }
     hikari_vcs::wait_for_running_writes(LONGEST_WAIT_FOR_GIT);
+    last_writes::finish();
     lifecycle::exec_exit_action(handover.and_then(|h| h.close()));
     if failed.get().is_some() {
         ExitCode::FAILURE
