@@ -11,9 +11,9 @@ use hikari_hss_generate::LuaCodeId;
 use hikari_hss_session::HssBinding;
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
-    PushButtonKind, SettingsHandle, WaitingLua, WorkspaceHandle, allow_hss_lua,
-    allow_hss_lua_codes, close_hss_lua_bar, generated_lines, hss_lua_codes, install_hss_lua,
-    is_hss_lua_bar_closed, waiting_hss_lua,
+    PushButtonKind, WaitingLua, WorkspaceHandle, allow_hss_lua, allow_hss_lua_codes,
+    close_hss_lua_bar, generated_lines, hss_lua_codes, install_hss_lua, is_hss_lua_bar_closed,
+    waiting_hss_lua,
 };
 use hikari_tools_ui::hss_export::Answered;
 use serde_json::Value;
@@ -189,7 +189,7 @@ mod tests {
     use hikari_document::{Command, SubtitleDocument};
     use hikari_hss_session::edit_hss;
     use hikari_settings::Defaults;
-    use hikari_shell::{SettingsEntity, hss_lua_saved};
+    use hikari_shell::{SettingsEntity, SettingsHandle, hss_lua_saved};
     use serde_json::json;
     use std::cell::Cell;
     use std::rc::Rc;
