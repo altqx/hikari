@@ -494,6 +494,10 @@ pub fn default_menu_bar() -> MenuBarModel {
                         MenuItem::command("GLOBAL_VIDEO_ZOOM_OUT", "main-window-zoom-out"),
                     ],
                 ),
+                MenuItem::command(
+                    "GLOBAL_NEXT_SUBTITLE_RENDERER",
+                    "main-window-next-subtitle-renderer",
+                ),
                 MenuItem::command("GLOBAL_VIDEO_RENDER_COST", "main-window-render-cost"),
                 MenuItem::command("GLOBAL_VIDEO_DETAILS", "main-window-video-details"),
             ],

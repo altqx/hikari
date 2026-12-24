@@ -302,6 +302,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GLOBAL_NEXT_SUBTITLE_RENDERER",
+        "main-window-draws-the-subtitles-with-the",
+        "",
+    ),
+    (
         "GLOBAL_NODE_EFFECTS",
         "node-effects-edits-this-file-s-node",
         "",
