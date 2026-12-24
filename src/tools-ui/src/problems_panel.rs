@@ -1649,7 +1649,8 @@ impl ProblemsPanelView {
                     self.file_entry(index, found, file, document, &name, i18n)
                 });
                 let of_blocks = made_problems::entries(id, document, &name, cx);
-                let mut found: Vec<_> = of_text.chain(of_blocks).collect();
+                let of_groups = made_problems::split_entries(document, &name, i18n);
+                let mut found: Vec<_> = of_text.chain(of_blocks).chain(of_groups).collect();
                 found.sort_by_key(|entry| entry.severity != ProblemSeverity::Error);
                 found.truncate(MOST_PROBLEMS_PER_DOCUMENT);
                 problems = found.len();

@@ -1,7 +1,7 @@
 //! The blocks of a `.hss` that make no Lines, and what the panel offers for a problem of the file.
 
 use hikari_hss::{EffectKind, HssBlock, HssId};
-use hikari_hss_session::{FileProblemCause, SourceState};
+use hikari_hss_session::{FileProblemCause, SourceState, SplitGroup, split_groups};
 use hikari_shell::generated_lines;
 
 use super::*;
@@ -9,6 +9,7 @@ use crate::generator_text;
 
 const FIND_INCLUDE: &str = "app.hss.find_include";
 const REMOVE_INCLUDE: &str = "app.hss.remove_include";
+const MOVE_TOGETHER: &str = "app.hss.move_together";
 const EDIT_LINE_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
 
 pub(super) fn include_repairs(found: &FileProblem) -> Vec<Repair> {
@@ -40,10 +41,71 @@ fn edit_label(block: &HssBlock) -> Option<&'static str> {
     }
 }
 
-fn line_text(row: usize, cx: &App) -> String {
+fn line_place(row: usize, i18n: &I18n) -> String {
     let mut args = FluentArgs::new();
     args.set("line", FluentValue::from(row as i64));
-    crate::with_app_i18n(cx, |i18n| i18n.format("qc-notes-for-line", &args))
+    i18n.format("qc-notes-for-line", &args)
+}
+
+fn line_entry(
+    key: String,
+    line: LineId,
+    message: String,
+    place: String,
+    source_name: &str,
+) -> ProblemListEntry {
+    ProblemListEntry {
+        id: key.clone(),
+        key,
+        kind: ProblemEntryKind::File,
+        line_id: Some(line),
+        line_index: None,
+        row: 0,
+        severity: ProblemSeverity::Warning,
+        source: FILE_SOURCE.to_owned(),
+        source_name: source_name.to_owned(),
+        message,
+        text: String::new(),
+        section: String::new(),
+        fixes: Vec::new(),
+        note_index: None,
+        ms: 0,
+        time_text: String::new(),
+        done: false,
+        place,
+        file_problem: None,
+        file_note: None,
+        repairs: Vec::new(),
+    }
+}
+
+/// One row for each group that isn't in one piece, on the header of its second part.
+pub(super) fn split_entries(
+    document: &SubtitleDocument,
+    source_name: &str,
+    i18n: &I18n,
+) -> Vec<ProblemListEntry> {
+    let is_read_only = HssBinding::of(document).is_none_or(|it| it.hss().is_read_only());
+    let entry = |group: SplitGroup| {
+        let row = document.row(group.header)? + 1;
+        let mut name = FluentArgs::new();
+        name.set("name", group.name);
+        let message = i18n.format("hss-problem-group-split", &name);
+        let place = line_place(row, i18n);
+        let key = format!("{FILE_SOURCE}:split:{}", group.header.0);
+        let label = "hss-move-together";
+        let repair = Repair {
+            label,
+            command: MOVE_TOGETHER,
+            args: json!({ "line": group.header.0 }),
+        };
+        Some(ProblemListEntry {
+            repairs: (!is_read_only).then_some(repair).into_iter().collect(),
+            ..line_entry(key, group.header, message, place, source_name)
+        })
+    };
+    let split = split_groups(document).into_iter();
+    split.filter_map(entry).collect()
 }
 
 /// One row for each failure of a block, on the first Line it is about.
@@ -96,27 +158,15 @@ pub(super) fn entries(
             });
             let key = format!("{FILE_SOURCE}:made:{}:{}", failure.block, entries.len());
             entries.push(ProblemListEntry {
-                id: key.clone(),
-                key,
-                kind: ProblemEntryKind::File,
-                line_id: Some(line),
-                line_index: None,
-                row: 0,
                 severity: ProblemSeverity::Error,
-                source: FILE_SOURCE.to_owned(),
-                source_name: source_name.to_owned(),
-                message,
-                text: String::new(),
-                section: String::new(),
-                fixes: Vec::new(),
-                note_index: None,
-                ms: 0,
-                time_text: String::new(),
-                done: false,
-                place: line_text(row + 1, cx),
-                file_problem: None,
-                file_note: None,
                 repairs: repair.into_iter().collect(),
+                ..line_entry(
+                    key,
+                    line,
+                    message,
+                    crate::with_app_i18n(cx, |i18n| line_place(row + 1, i18n)),
+                    source_name,
+                )
             });
         }
     }

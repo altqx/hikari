@@ -10,6 +10,7 @@ use hikari_document::{Command, DocumentId, SaveTarget, SubtitleDocument, atomic_
 use hikari_hss::{HssDiagnostic, HssSeverity, IncludeError, IncludeSpec, ReadOnlyReason};
 use hikari_hss_session::{
     ChangedIncludes, FsIncludeResolver, HSS_EXTENSION, HssBinding, IncludeProblem, IncludeSource,
+    move_together,
 };
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -19,6 +20,7 @@ use hikari_shell::{
     ToastHandle, ToastLevel, WorkspaceHandle, inline_bar_order, post_notice,
     register_inline_bar_source,
 };
+use hikari_subtitle::LineId;
 use hikari_tools_ui::{SHOW_PROBLEMS_COMMAND_ID, file_text};
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
@@ -35,6 +37,7 @@ const CHECK_FOR_UPDATES: &str = "GLOBAL_CHECK_FOR_UPDATES";
 const SAVE_COPY: &str = "app.hss.save_copy";
 const FIND_INCLUDE: &str = "app.hss.find_include";
 const REMOVE_INCLUDE: &str = "app.hss.remove_include";
+const MOVE_TOGETHER: &str = "app.hss.move_together";
 const CLOSE_INCLUDE: &str = "app.hss.close_include_bar";
 
 /// The included files whose bar the user closed, by the path in the file.
@@ -381,6 +384,20 @@ fn include_in(args: &Value) -> Result<String, CommandError> {
         .ok_or_else(|| CommandError::InvalidArgs("include".into()))
 }
 
+fn move_group_together(id: DocumentId, args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+    let header = args.get("line").and_then(Value::as_u64);
+    let header = header.ok_or_else(|| CommandError::InvalidArgs("line".into()))?;
+    let step = tr(cx, "hss-move-together").to_string();
+    let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+    if let Some(session) = workspace.session_entity(id) {
+        session.update(cx, |session, cx| {
+            let _ =
+                session.update_session(cx, |session| move_together(session, &step, LineId(header)));
+        });
+    }
+    Ok(Value::Null)
+}
+
 pub(super) fn register(cx: &mut App) {
     hss_video::register(cx);
     super::hss_lua_bar::register(cx);
@@ -402,6 +419,10 @@ pub(super) fn register(cx: &mut App) {
             let id = document_to_save(window.as_deref(), cx)?;
             change_include(id, include_in(args)?, None, cx);
             Ok(Value::Null)
+        });
+        reg.register_handler(MOVE_TOGETHER, |args, window, cx| {
+            let id = document_to_save(window.as_deref(), cx)?;
+            move_group_together(id, args, cx)
         });
         reg.register_handler(CLOSE_INCLUDE, |args, window, cx| {
             let id = document_to_save(window.as_deref(), cx)?;

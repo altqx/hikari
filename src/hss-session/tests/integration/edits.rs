@@ -3,13 +3,14 @@ use hikari_automation::{
     document_scripts_value, script_info_script_paths, script_info_with_script,
     set_document_scripts_value,
 };
-use hikari_document::SubtitleDocument;
+use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_hss::{
     HssBlock, IncludeError, IncludeResolver, TextDirection, attachment_file, format_hss_time,
     parse_hss,
 };
 use hikari_hss_session::{
-    AddedFile, FsIncludeResolver, HssBinding, HssSaveRefusal, UnsupportedEdit,
+    AddedFile, FsIncludeResolver, HssBinding, HssSaveRefusal, UnsupportedEdit, move_together,
+    split_groups,
 };
 use hikari_subtitle::{
     AttachmentKind, Extradata, GroupMarker, Line, LineId, OpaqueRecord, Record, SectionKind,
@@ -651,6 +652,74 @@ fn groups_are_edited_as_the_documents_group_lines() {
         assert_eq!(reopened[2..], *expected, "{name}\n{written}");
         let groups = expected.iter().filter(|line| line.contains('+')).count();
         assert_eq!(written.matches("[group ").count(), groups, "{name}");
+    }
+}
+
+const SPLIT: &str = "HikariSub Source 1
+
+[style Default]
+font: 72 Gandhi Sans
+
+[group g4h2k7ma] Cold open
+
+[group h5j3m2pb] Signs
+parent: g4h2k7ma
+
+@k3m5x2qa 1 2
+style: Default
+group: h5j3m2pb
+> One
+
+@p7d4n2ce 2 3
+style: Default
+> Between
+
+@x2b6t7mq 3 4
+style: Default
+group: h5j3m2pb
+> Two
+
+@r6m2q4za 4 5
+style: Default
+group: g4h2k7ma
+> Three
+";
+
+#[test]
+fn the_parts_of_a_split_group_become_one_as_the_saved_file_reads_back() {
+    let includes = MemoryIncludes(HashMap::new());
+    let together = [
+        "+Cold open",
+        "-+Signs",
+        "--One",
+        "--Two",
+        "-Three",
+        "Between",
+    ];
+    let by_command = |session: &mut DocumentSession| {
+        let split = split_groups(session.document());
+        let names: Vec<_> = split.iter().map(|group| group.name.as_str()).collect();
+        assert_eq!(names, ["Cold open", "Signs"]);
+        move_together(session, "Move together", split[0].header).unwrap();
+    };
+    let by_hand = |session: &mut DocumentSession| {
+        let headers = [0, 1].map(|nth| line_of(session.document(), "g4h2k7ma", nth).id);
+        session.set_selection(Selection::single(headers[1]));
+        hikari_grid_core::move_lines(session, true, None).unwrap();
+        assert_eq!(*session.selection(), Selection::single(headers[0]));
+    };
+    let edits: [fn(&mut DocumentSession); 2] = [by_command, by_hand];
+    for edit in edits {
+        let mut session = DocumentSession::new(open(SPLIT, &includes), false);
+        edit(&mut session);
+        assert_eq!(outline(session.document()), together);
+        assert!(split_groups(session.document()).is_empty());
+
+        let written = String::from_utf8(encode(session.document()).unwrap().bytes).unwrap();
+        assert_eq!(outline(&open(&written, &includes)), together, "{written}");
+        assert!(session.undo());
+        let undone = encode(session.document()).unwrap().bytes;
+        assert_eq!(String::from_utf8(undone).unwrap(), SPLIT);
     }
 }
 

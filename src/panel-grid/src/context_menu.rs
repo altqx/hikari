@@ -24,6 +24,7 @@ pub const GROUP_SELECT: &str = "grid.menu.group.select";
 pub const GROUP_ADD_LINES: &str = "grid.menu.group.addLines";
 pub const GROUP_COPY: &str = "grid.menu.group.copy";
 pub const GROUP_RENAME: &str = "grid.menu.group.rename";
+pub const GROUP_MOVE_TOGETHER: &str = "grid.menu.group.moveTogether";
 pub const GROUP_UNGROUP: &str = "grid.menu.group.ungroup";
 
 /// The kinds of block that make Lines.
@@ -501,7 +502,12 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
 }
 
 /// The `qt-final` line group menu, shown for a right-click on a group's description row.
-pub fn grid_group_menu(i18n: &I18n, selected: usize, has_aegisub_folds: bool) -> Vec<MenuItem> {
+pub fn grid_group_menu(
+    i18n: &I18n,
+    selected: usize,
+    has_aegisub_folds: bool,
+    is_split: bool,
+) -> Vec<MenuItem> {
     let row = |id: &'static str, label: String, icon: &str| -> MenuItem {
         LiteralMenuItem::new(id, label)
             .icon(icon)
@@ -530,6 +536,13 @@ pub fn grid_group_menu(i18n: &I18n, selected: usize, has_aegisub_folds: bool) ->
             "edit",
         ),
     ];
+    if is_split {
+        items.push(row(
+            GROUP_MOVE_TOGETHER,
+            i18n.get("hss-move-together").into_owned(),
+            "tree-add-lines",
+        ));
+    }
     if has_aegisub_folds {
         items.push(MenuItem::command(
             "GLOBAL_CONVERT_FOLDS_TO_GROUPS",

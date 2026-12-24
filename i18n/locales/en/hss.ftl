@@ -583,6 +583,12 @@ hss-include-must-be-inside = Included files must be in the project folder.
 
 hss-include-stale = The document changed meanwhile. Try again.
 
+# A line group of a .hss file whose lines aren't all next to each other
+hss-problem-group-split = “{ $name }” is split.
+
+# Brings the parts of a split line group together
+hss-move-together = Move together
+
 hss-step-find-include = Find an included file
 
 hss-step-remove-include = Remove an included file
