@@ -887,7 +887,6 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     let mut videos = tab_videos.into_iter();
     let several = staged.files.len() > 1;
     let mut had_loading_tab = false;
-    let mut took_over = false;
     let mut files = staged.files.into_iter();
     for _ in 0..files.len().max(videos.len()) {
         let opened = match files.next() {
@@ -898,7 +897,6 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
                     continue;
                 };
                 had_loading_tab = tab.is_some();
-                took_over = tab.is_some_and(|tab| tab.replaced_untouched);
                 opened
             }
             None => Ok(ws.update(cx, |w, cx| w.create_new_in(staged.window, cx))),
@@ -917,7 +915,7 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
         }
         if let Some(video) = videos.next() {
             give_tab_video(id, video, cx);
-        } else if (replaced.is_some() || took_over || several) && video.is_none() {
+        } else if (replaced.is_some() || had_loading_tab || several) && video.is_none() {
             offer_associations(id, cx);
         }
         last = Some(id);
@@ -1409,6 +1407,44 @@ pub(crate) mod tests {
             assert!(!session.is_read_only() && !session.is_dirty());
         });
         assert!(service.read_with(cx, |service, _| service.requests.is_empty()));
+    }
+
+    #[gpui::test]
+    fn a_slow_file_opened_from_home_offers_the_video_beside_it(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new("slow-offer");
+        let subtitles = dir.path().join("a.ass");
+        fs::write(&subtitles, SAMPLE_ASS).unwrap();
+        fs::write(dir.path().join("a.mkv"), b"").unwrap();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        let workspace = cx.update(|cx| {
+            cx.background_executor().allow_parking();
+            let (workspace, service) = install_with_media(&Arc::new(TaskPool::new(1)), cx);
+            crate::media_tabs::install_media_tabs(cx);
+            service.update(cx, |service, cx| {
+                service.set_load_options(BackgroundLoadOptions {
+                    import_hook: Some(Arc::new(move |_, _, _| {
+                        let _ = released.lock().map(|released| released.recv());
+                        None
+                    })),
+                    ..BackgroundLoadOptions::default()
+                });
+                let target = OpenTarget::default();
+                service.open_files(vec![subtitles], OpenEntryPoint::FileOpen, target, cx);
+            });
+            workspace
+        });
+        cx.executor().advance_clock(LOADING_TAB_DELAY);
+        cx.run_until_parked();
+        let document = workspace
+            .read_with(cx, |ws, _| {
+                ws.active_document().filter(|&id| ws.is_loading(id))
+            })
+            .expect("a loading tab");
+        release.send(()).unwrap();
+        wait_for_files(cx);
+
+        assert!(cx.update(|cx| crate::media_association::is_offered_media(document, cx)));
     }
 
     #[gpui::test]

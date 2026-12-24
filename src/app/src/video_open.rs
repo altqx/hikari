@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, BorrowAppContext as _, SharedString};
-use hikari_audio_core::legacy_audio_track_choice;
+use hikari_audio_core::{AudioTrack, legacy_audio_track_choice};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_panel_video::{CANCEL_VIDEO_OPEN_COMMAND, VideoIndexing, VideoSourceMeta};
@@ -17,6 +17,7 @@ use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
 use serde_json::{Value, json};
 
 use crate::audio_open::{accepted_streams, ask_track};
+use crate::audio_track_menu::set_video_tracks;
 use crate::audio_wiring::main_dock;
 use crate::lifecycle::telemetry;
 use crate::media_association::withdraw_offer;
@@ -166,6 +167,7 @@ fn start(
         opened_for,
         stop,
         opening_since: None,
+        tracks: Vec::new(),
         then: Box::new(then),
     };
     let prober = request.live.decoder_factory().prober();
@@ -199,6 +201,7 @@ struct VideoRequest {
     opened_for: OpenedFor,
     stop: Arc<AtomicBool>,
     opening_since: Option<Instant>,
+    tracks: Vec<AudioTrack>,
     then: OnShown,
 }
 
@@ -208,7 +211,7 @@ impl VideoRequest {
     }
 
     /// Asks which audio track the video comes with when the settings don't tell.
-    fn choose_track(self, probed: Result<Probed, VideoDecodeError>, cx: &mut App) {
+    fn choose_track(mut self, probed: Result<Probed, VideoDecodeError>, cx: &mut App) {
         if !self.is_current(cx) {
             return;
         }
@@ -228,6 +231,7 @@ impl VideoRequest {
             open_audio(self.path, cx);
             return;
         }
+        self.tracks.clone_from(&tracks.audio);
         let choice = legacy_audio_track_choice(&tracks.audio, &accepted_streams(cx));
         if choice.track.is_some() || choice.rows.is_empty() {
             self.index(Some((probed, choice.track)), cx);
@@ -320,6 +324,7 @@ impl VideoRequest {
         telemetry::video_opened(&self.path, took, shown.is_ok(), cx);
         match shown {
             Ok(meta) => {
+                set_video_tracks(&self.path, self.tracks, cx);
                 (self.then)(meta, cx);
                 enter_full_screen_once(cx);
             }
