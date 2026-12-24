@@ -1184,7 +1184,9 @@ impl MenuBarHost {
             .hover(move |s| s.bg(raised))
             .when(is_open || keyboard_current, |d| d.bg(raised))
             .when(keyboard_current, |d| {
-                d.border_1().border_color(colour_to_rgba(roles.focus()))
+                d.border_1()
+                    .border_color(colour_to_rgba(roles.focus()))
+                    .aria_overlay_focus()
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -1441,7 +1443,7 @@ impl Render for MenuBarHost {
                 btn = btn.hover(move |s| s.bg(raised));
             }
             if keyboard_current {
-                btn = btn.border_1().border_color(focus);
+                btn = btn.border_1().border_color(focus).aria_overlay_focus();
             }
             bar = bar.child(btn);
         }
