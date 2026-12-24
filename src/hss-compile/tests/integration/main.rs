@@ -4,16 +4,32 @@ use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportOptions};
 use hikari_hss::{
     CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, GeneratorProvider,
-    GraphBlock, HssBlock, HssDiagnosticKind, IncludeError, NoopGeneratorProvider,
+    GraphBlock, HssBlock, HssDiagnosticKind, HssId, IncludeError, NoopGeneratorProvider,
 };
 use hikari_hss_compile::{
-    CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_document, compile_file,
-    export_source,
+    CompileFailure, CompileJob, Compiled, ProblemKind, Reroll, Target, compile_document,
+    compile_file, export_source,
 };
+use hikari_hss_generate::{Generators, Inputs, Services};
 use hikari_hss_session::open_hss_file;
+use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{AttachmentKind, Line, LineId, SharedLine};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+struct Boxes;
+
+impl TextMeasurePort for Boxes {
+    fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
+        Some(TextExtents {
+            width: text.chars().count() as f64 * style.font_size * 0.5,
+            height: style.font_size,
+            descent: style.font_size * 0.2,
+            ext_lead: 0.0,
+        })
+    }
+}
 
 /// Runs every graph, and each makes no Lines.
 struct NoLines;
@@ -428,4 +444,80 @@ translation: Light
         assert_eq!(lines[0].id, chosen);
         assert!(lines[0].text.ends_with(&row.text), "{:?}", lines[0].text);
     }
+}
+
+const RANDOM_SPACING: &str = r#"{"format": 1, "seed": 7, "nodes": [
+  {"id": "syl", "type": "units.for_each"},
+  {"id": "rise", "type": "math.random", "fields": {"min": 0, "max": 1000, "scope": "graph"}},
+  {"id": "fsp", "type": "tags.tag", "fields": {"tag": "fsp"}},
+  {"id": "emit", "type": "output.emit"}],
+  "wires": [
+  {"from": "rise.value", "to": "fsp.value"},
+  {"from": "syl.units", "to": "emit.units"}, {"from": "fsp.tags", "to": "emit.tags"}]}"#;
+
+#[test]
+fn a_try_shows_what_taking_its_seed_makes_and_leaves_the_file_alone() {
+    let body: String = RANDOM_SPACING
+        .lines()
+        .map(|line| format!("  {line}\n"))
+        .collect();
+    let source = format!(
+        "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1920 1080\n\n[style Romaji]\nfont: 60 Arial\n\n\
+         [graph h3m6k2qa] Sparkles\nstyle: Romaji\nbody:\n{body}\n\
+         [karaoke p7d4n2ce] 1:00 1:02\nstyle: Romaji\n~ 0 sa\n~ 50 ku\n\n\
+         [karaoke p7d4n2cf] 1:03 1:05\nstyle: Romaji\n~ 0 ra\n"
+    );
+    let project = Project::new("tries", &[("song.hss", &source)]);
+    let file = project.0.join("song.hss");
+    let mut document =
+        SubtitleDocument::new(open_hss_file(source.as_bytes(), &file, Some(&project.0)).document);
+    let generators = Generators {
+        inputs: Inputs {
+            services: Services {
+                text: Some(Arc::new(Boxes)),
+                ..Services::default()
+            },
+            ..Inputs::default()
+        },
+    };
+    let job = CompileJob {
+        file: &file,
+        project: Some(&project.0),
+        output: &file,
+        target: Target::Export(ExportFormat::Ass),
+        forced_only: false,
+        no_sdh: false,
+        app_version: "test",
+        export: ExportOptions::default(),
+        generators: &generators,
+    };
+    let first = document.lines().next().unwrap().id;
+    let reroll = Reroll::of(&document, first).expect("the graph has a seed");
+    assert_eq!(reroll.shared_with, 1);
+
+    let seed = |text| HssId::parse(text).unwrap();
+    let tried = |document: &SubtitleDocument, with| {
+        reroll
+            .try_seed(document, &seed(with), &job)
+            .expect("it compiles")
+    };
+    let before = compile_document(&document, &job).unwrap().bytes;
+    let (one, other) = (tried(&document, "b7d2m4qa"), tried(&document, "c7d2m4qa"));
+    assert_ne!(one.script, other.script);
+    assert_eq!((one.start_ms, one.end_ms), (60_000, 62_000));
+    let script = String::from_utf8(one.script.clone()).unwrap();
+    let lines = |script: &str| -> Vec<String> {
+        let lines = script.lines().filter(|line| line.starts_with("Dialogue:"));
+        lines.map(|line| line.replace("{=1}", "")).collect()
+    };
+    let shown = lines(&script);
+    assert_eq!(shown.len(), 2);
+    assert!(shown.iter().all(|line| line.contains("\\fsp")));
+    assert_eq!(compile_document(&document, &job).unwrap().bytes, before);
+
+    reroll.take(&mut document, &seed("b7d2m4qa")).unwrap();
+    let taken = compile_document(&document, &job).unwrap().bytes;
+    let taken = String::from_utf8(taken).unwrap();
+    let taken = lines(&taken);
+    assert_eq!(shown[..], taken[..2]);
 }

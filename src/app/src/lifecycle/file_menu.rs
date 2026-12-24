@@ -1383,6 +1383,7 @@ pub(crate) fn register(cx: &mut App) {
     set_save_document(save_then, cx);
     super::generated_lines::register(cx);
     super::copy_effect::register(cx);
+    super::reroll_window::register(cx);
     super::hss_bars::register(cx);
     super::hss_convert::register(cx);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
