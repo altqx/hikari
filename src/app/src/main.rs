@@ -20,6 +20,7 @@ mod api_host;
 mod assistant_wiring;
 mod audio_open;
 mod audio_player;
+mod audio_track_menu;
 mod audio_wiring;
 mod automation_plugins;
 mod background_open;
@@ -919,6 +920,7 @@ fn install_standard_globals(
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
     chapters_wiring::install_chapters_wiring(cx);
+    audio_track_menu::install(cx);
     let audio_sources = audio_open::AudioSources {
         helper: helper_path("hikari-media-helper"),
         folders: audio_folders,

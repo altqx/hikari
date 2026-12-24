@@ -2631,10 +2631,31 @@ impl AudioPanelView {
         if matches!(menu, AudioMenu::Tap | AudioMenu::More) {
             self.register_tap_commands(cx);
         }
-        self.ensure_context_menu_sub(window, cx);
-        let items = self.build_menu_items(menu, cx);
         let bounds = self.split_face_bounds(menu).get();
         let anchor = bounds.map_or(fallback_anchor, |b| b.bottom_left());
+        self.open_menu_at(menu, anchor, bounds, window, cx);
+    }
+
+    /// Opens the menu of volume, speed and output device at `anchor` of any window.
+    pub fn open_output_menu(
+        &mut self,
+        anchor: gpui::Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_menu_at(AudioMenu::Output, anchor, None, window, cx);
+    }
+
+    fn open_menu_at(
+        &mut self,
+        menu: AudioMenu,
+        anchor: gpui::Point<Pixels>,
+        below: Option<Bounds<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_context_menu_sub(window, cx);
+        let items = self.build_menu_items(menu, cx);
         let entity = cx.entity().downgrade();
         let mut spec =
             ContextMenuSpec::new(anchor, items).on_activate(move |symbol, args, window, cx| {
@@ -2680,7 +2701,7 @@ impl AudioPanelView {
                         .unwrap_or(false),
                 }
             });
-        if let Some(face_bounds) = bounds {
+        if let Some(face_bounds) = below {
             spec = spec.below(face_bounds);
         }
         if show_context_menu(window, cx, spec) {
