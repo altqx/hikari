@@ -29,6 +29,7 @@ use hikari_grid_core::{
     ReviewState, RowKind, RowMarkKind as ShownMark, ShownRow, SourceControlMark, SourceKind,
     column, copy_columns, filter_by, label_slot, line_state, paste_columns,
 };
+use hikari_hss::{HssDocument, HssId, line_makers};
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::HssBinding;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
@@ -46,9 +47,9 @@ use hikari_shell::{
     SlowLinesChanged, SlowLinesStore, WindowDocumentChanged, WindowSpelling, WorkspaceHandle,
     active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
-    generated_lines, note_command_use, shell_window_of, show_context_menu, shown_lines_changed,
-    shows_generated_lines, slow_line_choices, slow_line_menu, slow_sources, status_bar_in,
-    unseen_generated_sources, window_spell_checker,
+    generated_lines, hotkey_id_of, hotkey_window_of, note_command_use, shell_window_of,
+    show_context_menu, shown_lines_changed, shows_generated_lines, slow_line_choices,
+    slow_line_menu, slow_sources, status_bar_in, unseen_generated_sources, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
@@ -2023,7 +2024,7 @@ impl GridView {
             || generated_lines(document, cx).is_some_and(|view| view.sources.contains_key(&id));
         is_source.then(|| GeneratedMenu {
             kind: blocks.iter().find_map(|block| GeneratorKind::of(block)),
-            uses_chance: blocks.iter().any(|block| uses_chance(block)),
+            uses_chance: made_by_chance(binding.hss(), &id),
             has_changes: binding.changes().any(|change| change.source == id),
         })
     }
@@ -2506,6 +2507,32 @@ impl Render for GridView {
             .size_full()
             .child(self.render_rows(window, cx))
             .children(popover)
+    }
+}
+
+/// Whether a new seed changes the Lines made from `source`.
+fn made_by_chance(hss: &HssDocument, source: &HssId) -> bool {
+    let mut by_chance = hss
+        .blocks
+        .iter()
+        .filter(|block| uses_chance(block))
+        .peekable();
+    if by_chance.peek().is_none() {
+        return false;
+    }
+    let makers = line_makers(hss);
+    let own = makers.iter().find(|(id, _)| id == source);
+    own.is_some_and(|(_, own)| by_chance.any(|block| block.id().is_some_and(|id| own.contains(id))))
+}
+
+/// A shortcut the Grid shares with the Audio or Video panel does nothing without audio or video.
+fn waits_for_media(action: &str, cx: &App) -> bool {
+    let media = cx.try_global::<MediaSessionHandle>();
+    let timeline = media.map(|media| media.0.read(cx).timeline());
+    match hotkey_id_of(action).map(hotkey_window_of) {
+        Some(HotkeyWindow::Audio) => timeline.is_none_or(|it| it.audio().is_none()),
+        Some(HotkeyWindow::Video) => timeline.is_none_or(|it| it.video().is_none()),
+        _ => false,
     }
 }
 
@@ -5011,16 +5038,20 @@ impl GridPanelView {
                 .resolve_keystroke(HotkeyWindow::Grid, &event.keystroke, false, allow_numpad)
                 .map(str::to_owned)
         });
+        let types = ks.key_char.is_some() || matches!(ks.key.as_str(), "backspace" | "delete");
+        if types
+            && !m.control
+            && !m.alt
+            && !m.platform
+            && action_id
+                .as_deref()
+                .is_none_or(|id| waits_for_media(id, cx))
+            && asks_to_bake(&self.grid, BakeFor::Key(ks), window, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         let Some(action_id) = action_id else {
-            let types = ks.key_char.is_some() || matches!(ks.key.as_str(), "backspace" | "delete");
-            if types
-                && !m.control
-                && !m.alt
-                && !m.platform
-                && asks_to_bake(&self.grid, BakeFor::Key(ks), window, cx)
-            {
-                cx.stop_propagation();
-            }
             return;
         };
         if !cx
