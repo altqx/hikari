@@ -289,7 +289,7 @@ impl AudioOutputPort for CpalOutput {
                 },
                 None,
             )
-            .map_err(|_| OutputError::BackendFailure)?;
+            .map_err(|err| open_error(&err, device_id.is_empty()))?;
 
         OPEN_STREAMS.fetch_add(1, Ordering::AcqRel);
         self.engine = Some(engine);
@@ -558,6 +558,21 @@ fn pick_stream_rate(ranges: &[RateRange], requested: u32, preferred: u32) -> Opt
         .min_by_key(|&(_, rate)| (rate.abs_diff(target), std::cmp::Reverse(rate)))
 }
 
+/// ALSA lists its default device on a machine without any, so only opening it tells that there is none.
+fn open_error(err: &cpal::Error, is_default: bool) -> OutputError {
+    match err.kind() {
+        ErrorKind::DeviceNotAvailable | ErrorKind::HostUnavailable if is_default => {
+            OutputError::NoDevice
+        }
+        ErrorKind::DeviceNotAvailable | ErrorKind::HostUnavailable => {
+            OutputError::DeviceUnavailable
+        }
+        ErrorKind::DeviceBusy => OutputError::DeviceBusy,
+        ErrorKind::UnsupportedConfig => OutputError::InvalidFormat,
+        _ => OutputError::BackendFailure,
+    }
+}
+
 fn negotiate_format(
     dev: &Device,
     requested: OutputFormat,
@@ -776,6 +791,15 @@ mod tests {
             }
         }
         assert!(defaults <= 1);
+    }
+
+    #[test]
+    fn a_default_device_that_is_not_there_means_there_is_no_output_device() {
+        let opened = |kind: ErrorKind, is_default| open_error(&kind.into(), is_default);
+        let missing = ErrorKind::DeviceNotAvailable;
+        assert_eq!(opened(missing, true), OutputError::NoDevice);
+        assert_eq!(opened(missing, false), OutputError::DeviceUnavailable);
+        assert_eq!(opened(ErrorKind::DeviceBusy, true), OutputError::DeviceBusy);
     }
 
     #[test]

@@ -53,7 +53,10 @@ pub(crate) fn tell(failed: FailedPlay, cx: &mut App) {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.read(cx)) else {
         return;
     };
-    let text = format!("{} {}", i18n.get(what), i18n.get(reason(error)));
+    let mut text = i18n.get(what).into_owned();
+    if let Some(reason) = reason(error) {
+        text = format!("{text} {}", i18n.get(reason));
+    }
     let told = play.audio.map_or(Told::AboutOwnSound, Told::About);
     show(told, ToastLevel::Error, text, cx);
 }
@@ -82,15 +85,15 @@ pub(crate) fn withdraw(cx: &mut App) {
     }
 }
 
-fn reason(error: OutputError) -> &'static str {
-    match error {
+fn reason(error: OutputError) -> Option<&'static str> {
+    Some(match error {
         OutputError::NoDevice => "audio-no-output-device",
         OutputError::InvalidFormat => "audio-output-refuses-format",
-        OutputError::DeviceUnavailable | OutputError::BackendFailure => {
-            "audio-output-may-be-in-use"
-        }
+        OutputError::DeviceUnavailable => "audio-output-not-available",
+        OutputError::DeviceBusy => "audio-output-in-use",
         OutputError::DeviceLost | OutputError::NotOpen => "audio-output-stopped",
-    }
+        OutputError::BackendFailure => return None,
+    })
 }
 
 fn show(told: Told, level: ToastLevel, text: String, cx: &mut App) {

@@ -41,6 +41,7 @@ impl Default for OutputFormat {
 pub enum OutputError {
     NoDevice,
     DeviceUnavailable,
+    DeviceBusy,
     InvalidFormat,
     NotOpen,
     DeviceLost,
