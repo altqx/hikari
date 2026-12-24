@@ -1,4 +1,5 @@
 use crate::{MemoryIncludes, encode, line_of, open};
+use hikari_ass::{SaveOptions, load_ass};
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, DraftChange, Selection, SubtitleDocument,
 };
@@ -6,8 +7,11 @@ use hikari_editor_core::{
     EditorProblem, EditorTextRole, LineEditorState, SplitTimeMode, TimeFieldRole,
 };
 use hikari_grid_core::duplicate_lines;
-use hikari_hss::{GeneratedAssLine, HssId, MadePlace};
-use hikari_hss_session::{GeneratedView, edit_karaoke, with_generated_lines};
+use hikari_hss::{
+    CompileOptions, GeneratedAssLine, HssId, MadePlace, NoopGeneratorProvider, compile_to_ass,
+    parse_hss,
+};
+use hikari_hss_session::{GeneratedView, ShownScript, edit_karaoke, with_generated_lines};
 use hikari_subtitle::{DocumentTime, Line, LineId, SharedLine};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -292,6 +296,48 @@ fn the_line_editor_types_into_a_karaoke_block_and_splits_it_before_a_syllable() 
         editor.reload_from_session(&session);
         assert_eq!(saved(&session), file);
     }
+}
+
+#[test]
+fn the_picture_shows_karaoke_as_a_compile_writes_it() {
+    let texts = |script: &[u8]| -> Vec<String> {
+        let document = load_ass(script).document;
+        let lines = document.lines().filter(|line| !line.comment);
+        lines
+            .map(|line| String::from_utf8(line.text.clone()).unwrap())
+            .collect()
+    };
+    let file = FILE.replace("  2 明日\n", "  1 明日|あした\n  1 #|た\n");
+    let mut session = session(&file);
+    let picture = |document: &SubtitleDocument| {
+        let options = SaveOptions::default();
+        texts(&ShownScript::default().write(document, None, &BTreeSet::new(), options))
+    };
+    let compiled = |file: &str| {
+        let hss = parse_hss(file.as_bytes()).document;
+        let options = CompileOptions::default();
+        let compiled = compile_to_ass(&hss, None, &NoopGeneratorProvider, &options);
+        texts(&compiled.unwrap().ass_bytes)
+    };
+    let shown = picture(session.document());
+    assert_eq!(shown[0], "{\\kf20}{\\kf60}a{\\kf20}ta {\\kf100}no");
+    assert_eq!(shown, compiled(&file));
+    let view = GeneratedView::default();
+    let on_video = with_generated_lines(session.document(), &view, &BTreeSet::new());
+    assert_eq!(on_video.lines().next().unwrap().text, shown[0].as_bytes());
+
+    let [main, ..] = ids(&session);
+    let typed = "{\\kf80\\-paint}ka|か{\\kf20}ta {\\kf100}no";
+    let mut draft = session.document().clone();
+    changed(&mut draft, main, |line| {
+        line.text = typed.as_bytes().to_vec()
+    });
+    let shown = picture(&draft);
+    assert_eq!(shown[0], "{\\kf80}ka{\\kf20}ta {\\kf100}no");
+    assert!(session.edit_draft_text(main, typed.as_bytes().to_vec()));
+    assert!(session.commit_draft());
+    assert_eq!(picture(session.document())[0], shown[0]);
+    assert_eq!(picture(session.document()), compiled(&saved(&session)));
 }
 
 #[test]
