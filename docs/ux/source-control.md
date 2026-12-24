@@ -56,7 +56,7 @@ From top to bottom:
 
 **Opening a file** opens subtitles, video, audio, keyframes and timecodes in HikariSub. Any other file is shown in the file manager and never run, because a repository can bring any file.
 
-**Without a Repository.** In a Project folder that has none, the panel shows a short text and two buttons: **Start a repository** and **Clone repository…** ([Clone, start and publish](#clone-start-and-publish)). With no Project and a Document outside any Repository, it says "Open a folder or a file in a Git repository to see its changes" and offers **Open folder…** and **Clone repository…**.
+**Without a Repository.** In a Project folder that has none, the panel shows a short text and two buttons: **Start a repository** and **Clone repository…** ([Clone, start and publish](#clone-start-and-publish)). Starting one needs trust, so an untrusted folder also gets **Trust folder…** there. With no Project and a Document outside any Repository, it says "Open a folder or a file in a Git repository to see its changes" and offers **Open folder…** and **Clone repository…**.
 
 ## The Pull requests side bar
 
