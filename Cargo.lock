@@ -4793,6 +4793,7 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-grid-core",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-shell",
  "hikari-theme",
