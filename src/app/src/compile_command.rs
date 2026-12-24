@@ -13,13 +13,15 @@ use gpui::{App, SharedString};
 use hikari_document::{SaveTarget, atomic_write};
 use hikari_export::{ExportFormat, ExportOptions};
 use hikari_font_sys::LibassFontService;
-use hikari_hss_compile::{CompileFailure, CompileJob, Problem, Target, compile_file};
+use hikari_fonts::FontAttachment;
+use hikari_hss_compile::{CompileFailure, CompileJob, Problem, Target, compile_file, own_fonts};
 use hikari_hss_generate::{Inputs, LuaPermission, Services};
 use hikari_hss_session::HSS_EXTENSION;
 use hikari_settings::UserFolder;
 use hikari_tools_ui::hss_export::refusal_text;
 use hikari_workspace::nearest_project_root;
 
+use crate::file_fonts::FileFonts;
 use crate::lifecycle::dialog_window::{tr, tr_args};
 use crate::line_generators::{LineGenerators, install_cache};
 use crate::projects::trusted;
@@ -60,7 +62,6 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     let ended = Rc::new(Cell::new(Ended::Failed));
     let ending = Rc::clone(&ended);
     gpui_platform::headless().run(move |cx: &mut App| {
-        // Only the language of the messages comes from the settings.
         let _ = crate::mux::install_for_command(cx);
         install_cache(UserFolder::current().cache(), cx);
         ending.set(compile(&args, cx));
@@ -236,8 +237,18 @@ impl Wanted {
             services: generator_services(),
             ..Inputs::default()
         };
-        let fonts = Arc::new(LibassFontService::new());
-        let generators = LineGenerators::for_command(inputs, fonts, cx);
+        let source = fs::read(&self.input).unwrap_or_default();
+        let (own, font_problems) = own_fonts(&self.input, project.as_deref(), &source);
+        let own = own.into_iter().map(|(name, bytes)| FontAttachment {
+            name,
+            bytes: bytes.into(),
+        });
+        let others = crate::mux::fonts_of(project.as_deref(), may_run_lua, cx);
+        let fonts = FileFonts::new(
+            Arc::new(LibassFontService::new()),
+            own.chain(others).collect(),
+        );
+        let generators = LineGenerators::for_command(inputs, Arc::new(fonts), cx);
         let compiled = generators.run(&self.input, |generators| {
             compile_file(&CompileJob {
                 file: &self.input,
@@ -272,7 +283,10 @@ impl Wanted {
         }
         self.replace(&compiled.bytes)
             .ok_or_else(|| not_written("hss-compile-not-written"))?;
+        let missing = generators.missing_fonts().into_iter();
+        let missing = missing.map(|family| Problem::of_font(&self.input, &source, family));
         let mut warnings = compiled.warnings;
+        warnings.extend(font_problems.into_iter().chain(missing));
         warnings.retain(|warning| is_warning(&warning.kind));
         Ok(warnings)
     }

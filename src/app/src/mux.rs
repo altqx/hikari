@@ -59,7 +59,7 @@ use picks::FilePicks;
 use presets::{AllowedPreset, PresetList};
 use window::{MuxWindow, Start};
 
-pub(crate) use cli::{install as install_for_command, run as run_cli};
+pub(crate) use cli::{fonts_of, install as install_for_command, run as run_cli};
 pub(crate) use queue::install as install_queue;
 pub(crate) use window::language_box;
 #[cfg(test)]

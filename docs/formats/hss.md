@@ -797,6 +797,7 @@ hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-
 - **Exit codes** are those of [`hikarisub mux`](../ux/mkv-mux.md#the-cli): 0 done, 1 done with warnings, 2 failed, with nothing written.
 - **Messages** are `path:line:column: message`, one per line, or `path: message` when they are about the whole file. A problem in an included file names that file.
 - **Templates, graphs, effects and motion** make their Lines as in Export. When one can't, the command fails with a message at each such block, and writes nothing. There is no video, so a block that needs frame times and doesn't hold them fails too.
+- **Text is measured** with the fonts the picture uses, in its order: the file's own (`font-file:`), the Project's font folders and the external font folder, then the installed ones. An included file's `font-file:` is ignored, as its other header fields are. A `font-file:` that is missing or has another hash is a warning. So is a style's font that isn't found anywhere, in a file whose blocks make Lines.
 - **A Lua template is refused** unless the folder is a Trusted folder or `--trust` is given ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)).
 
 ## Generated Lines
