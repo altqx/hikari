@@ -53,6 +53,7 @@ pub use lazy_rows::{
 pub use popover::{Popover, PopoverHandler, note_open_popover};
 pub(crate) use popover::{popover_backdrop, popover_is_open, popover_panel};
 pub use quick_frame::QuickPlace;
+pub(crate) use quick_frame::{give_key_to_quick_input, quick_input_is_open};
 pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 pub(crate) use range::window_drag_listeners;
 pub use range::{

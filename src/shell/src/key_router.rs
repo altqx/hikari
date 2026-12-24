@@ -7,7 +7,7 @@ use gpui_component::input::Redo;
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, CommandVia, KeyDispatchContext, note_command_use};
-use crate::controls::{mark_focused_as_tab, tab_focused};
+use crate::controls::{give_key_to_quick_input, mark_focused_as_tab, tab_focused};
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails, command_id_of};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 use crate::pointer_focus::{note_used_text_field, run_shortcut_of_hovered_panel};
@@ -81,8 +81,10 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
             let details = PressDetails::of(event, window);
             keymap.update(cx, |keymap, _| keymap.set_last_press(details));
         }
-        note_used_text_field(window, cx);
-        let taken = menu_intercept(&event.keystroke, window, cx);
+        let taken = give_key_to_quick_input(&event.keystroke, window, cx) || {
+            note_used_text_field(window, cx);
+            menu_intercept(&event.keystroke, window, cx)
+        };
         cx.global_mut::<MenuKeyInterceptor>().menu_took_press = taken;
         if taken || run_shortcut_of_hovered_panel(&event.keystroke, window, cx) {
             cx.stop_propagation();
