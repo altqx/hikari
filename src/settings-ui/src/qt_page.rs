@@ -15,7 +15,7 @@ use hikari_settings::{
 };
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, field_frame, icon_element, label_height,
-    paint_chevron, rgba, spin_box_height, tab_focused, with_tooltip,
+    rgba, spin_box_height, tab_focused, with_tooltip,
 };
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsTab, active_theme, program_direction,
@@ -518,40 +518,19 @@ impl SettingsPanelView {
                         .items_center()
                         .justify_center()
                         .when(*has_children, |el| {
-                            el.child(if *expanded {
-                                let ink = rgba(c.text);
-                                canvas(
-                                    |_, _, _| {},
-                                    move |bounds, _, window, _| {
-                                        paint_chevron(window, bounds, false, ink)
-                                    },
-                                )
-                                .w(px(8.0))
-                                .h(px(4.0))
-                                .flex_shrink_0()
-                                .into_any_element()
+                            let arrow = if *expanded {
+                                "chevron-down"
                             } else {
-                                div()
-                                    .child(
-                                        icon_element(
-                                            "chevron-right",
-                                            TREE_MARK,
-                                            c.text,
-                                            false,
-                                            window,
-                                            cx,
-                                        )
-                                        .unwrap_or_else(|| div().into_any_element()),
-                                    )
-                                    .into_any_element()
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.toggle_page_expanded(&fold_id, cx);
-                                }),
-                            )
+                                "chevron-right"
+                            };
+                            el.children(icon_element(arrow, TREE_MARK, c.text, false, window, cx))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_page_expanded(&fold_id, cx);
+                                    }),
+                                )
                         });
                     let page_icon = icon
                         .as_deref()
