@@ -1263,7 +1263,8 @@ mod tests {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
         let editor = open_window(cx);
-        let song = open_hss(b"HikariSub Source 1\n\n@b2b3c4d5 0 1\n> La la\n", None);
+        let file = b"HikariSub Source 1\n\n[style Default]\nfont: 60 Arial\n\n@b2b3c4d5 0 1\nstyle: Default\n> La la\n";
+        let song = open_hss(file, None);
         let document = workspace.update(cx, |w, cx| {
             w.create_unsaved_in(WindowId(0), SubtitleDocument::new(song.document), cx)
         });
