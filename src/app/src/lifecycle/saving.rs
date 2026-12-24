@@ -30,7 +30,7 @@ use super::ass_conversion::{
 };
 use super::dialog_window::{
     accept, body_text, check_box, close, default_button, footer, open_hosted, palette,
-    plain_button, tr, tr_args,
+    plain_button, spoken_text, tr, tr_args,
 };
 use super::file_menu::{Unsaved, edited_documents};
 use super::hss::{NewFormat, new_format};
@@ -881,11 +881,14 @@ impl Render for ScriptInfoQuestion {
                 .flex_col()
                 .gap(px(12.0))
                 .w(px(460.0))
-                .child(div().child(tr_args(
-                    cx,
-                    "script-properties-saving-changes-these-script-properties",
-                    &[("arg1", self.title.clone())],
-                )))
+                .child(spoken_text(
+                    "script-info-changes",
+                    tr_args(
+                        cx,
+                        "script-properties-saving-changes-these-script-properties",
+                        &[("arg1", self.title.clone())],
+                    ),
+                ))
                 .child(div().flex().gap(px(12.0)).child(keys).child(from).child(to)),
         )
     }
