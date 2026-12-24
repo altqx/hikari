@@ -25,7 +25,8 @@ use hikari_shell::{
 use super::text;
 use super::window::{MuxWindow, dialogs, language_box};
 use crate::lifecycle::dialog_window::{
-    check_box, icon, icon_text_button, palette, row, scroll_list, section_label, tr, tr_args,
+    check_box, framed_size, icon, icon_text_button, palette, row, scroll_list, section_label, tr,
+    tr_args,
 };
 
 const TREE_WIDTH: f32 = 360.0;
@@ -333,7 +334,7 @@ impl MuxWindow {
 
     pub(super) fn make_room(&self, window: &mut Window, cx: &App) {
         let now = window.bounds().size;
-        let least = size(px(LEAST_WIDTH), px(LEAST_HEIGHT));
+        let least = framed_size(size(px(LEAST_WIDTH), px(LEAST_HEIGHT)), window, cx);
         let screen = window.display(cx);
         let screen = screen.map_or(least, |display| display.visible_bounds().size);
         let wanted = size(

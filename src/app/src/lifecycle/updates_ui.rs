@@ -879,6 +879,7 @@ impl UpdateAvailableDialog {
             width: AVAILABLE_SIZE.0,
             height: AVAILABLE_SIZE.1,
             resizable: true,
+            closable: true,
             activate: !quiet,
         };
         open_dialog(spec, cx, move |window, cx| {
@@ -932,11 +933,7 @@ impl Render for UpdateAvailableDialog {
         .sum::<f32>();
         if extra != self.extra_height {
             self.extra_height = extra;
-            let width = window.bounds().size.width;
-            let height = px(AVAILABLE_SIZE.1 + extra);
-            if window.bounds().size.height < height {
-                window.resize(gpui::size(width, height));
-            }
+            grow_window(AVAILABLE_SIZE.1 + extra, window, cx);
         }
 
         let mut body: Vec<gpui::AnyElement> = Vec::new();
@@ -1314,11 +1311,11 @@ impl UpdateInstallingWindow {
             width: 440.0,
             height: 120.0,
             resizable: false,
+            closable: false,
             activate: true,
         };
         open_dialog(spec, cx, move |window, cx| {
             retitle_with_language(title, window, cx);
-            window.on_window_should_close(cx, |_, _| false);
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
             Self { focus, version }
@@ -1504,6 +1501,7 @@ impl WhatsNewDialog {
             width: 620.0,
             height: whats_new_height(false, cx),
             resizable: true,
+            closable: true,
             activate: true,
         };
         open_dialog(spec, cx, move |window, cx| {
@@ -1542,7 +1540,7 @@ impl Render for WhatsNewDialog {
         let snapshot = self.updates.read(cx).whats_new.clone();
         let mut body: Vec<gpui::AnyElement> = Vec::new();
         let intro = !snapshot.releases.is_empty() && !snapshot.since.is_empty();
-        grow_window(whats_new_height(intro, cx), window);
+        grow_window(whats_new_height(intro, cx), window, cx);
         if intro {
             body.push(
                 div()

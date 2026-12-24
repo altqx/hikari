@@ -57,9 +57,9 @@ use super::{
     tools_row,
 };
 use crate::lifecycle::dialog_window::{
-    DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
-    icon_text_button, open_dialog, palette, plain_button, primary_button, retitle_with_language,
-    row, tr, tr_args, tr_count,
+    DialogChrome, DialogSpec, ask_before_close, check_box, close_window, dialog_chrome, footer,
+    icon, icon_text_button, open_dialog, palette, plain_button, primary_button,
+    retitle_with_language, row, tr, tr_args, tr_count,
 };
 use crate::line_generators::{MuxedVideo, SavedFileGenerators};
 
@@ -322,12 +322,13 @@ impl MuxWindow {
             width: 900.0,
             height: 600.0,
             resizable: true,
+            closable: true,
             activate: true,
         };
         open_dialog(spec, cx, move |window, cx: &mut Context<Self>| {
             retitle_with_language(title, window, cx);
             let weak = cx.entity().downgrade();
-            window.on_window_should_close(cx, move |_, cx| {
+            ask_before_close(window, cx, move |_, cx| {
                 weak.update(cx, |this, cx| this.may_close(cx))
                     .unwrap_or(true)
             });

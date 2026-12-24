@@ -224,6 +224,7 @@ pub struct DialogCard {
     windowed: bool,
     grows: bool,
     flush: bool,
+    whole_body: bool,
 }
 
 impl DialogCard {
@@ -246,6 +247,7 @@ impl DialogCard {
             windowed: false,
             grows: false,
             flush: false,
+            whole_body: false,
         }
     }
 
@@ -260,6 +262,12 @@ impl DialogCard {
     pub fn flush(mut self, flush: bool) -> Self {
         self.flush = flush;
         self
+    }
+
+    /// The body fills the window under the title bar and brings its own margins and footer.
+    pub fn whole_body(mut self) -> Self {
+        self.whole_body = true;
+        self.flush(true)
     }
 
     /// The card is its dialog window's whole content: the bar moves the window, a custom frame
@@ -601,7 +609,7 @@ impl RenderOnce for DialogCard {
                     .child(div().flex_1())
                     .child(footer_group(dir, self.buttons)),
             );
-        } else {
+        } else if !self.whole_body {
             card = card.child(div().h(px(24.0)));
         }
         card
