@@ -581,6 +581,9 @@ fonts-found = found
 
 fonts-attached = attached
 
+# shown after a font's file name, and beside a font in a list
+fonts-from-the-video = from the video
+
 fonts-copied = copied
 
 fonts-copied-that-have-no-file = Copied { $arg1 } that have no file to link to.

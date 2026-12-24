@@ -16,7 +16,7 @@ use hikari_document::{
     SubtitleDocument, parse_subtitle_file,
 };
 use hikari_editor::EDITOR_PANEL_NAME;
-use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
+use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle, OtherVideoRenderer};
 use hikari_hss_session::{HssBinding, ShownScript, with_generated_lines};
 use hikari_panel_grid::grid_action_lines;
 use hikari_panel_video::{
@@ -40,7 +40,7 @@ use hikari_telemetry::FrameCounter;
 use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::session_video_matrix;
-use hikari_video::selection::resolve_provider;
+use hikari_video::selection::{LIBASS_PROVIDER, resolve_provider};
 use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
@@ -578,6 +578,8 @@ fn apply_subtitle_provider_setting(cx: &mut App) {
     let requested = requested_subtitle_provider(cx);
     let available = subtitle_renderers(cx);
     let chosen = resolve_provider(&requested, &available).to_owned();
+    let other = Some(chosen.clone()).filter(|chosen| chosen != LIBASS_PROVIDER);
+    cx.set_global(OtherVideoRenderer(other));
     if requested.is_empty() || chosen == requested {
         cx.global_mut::<SubtitleProviders>()
             .missing_reported

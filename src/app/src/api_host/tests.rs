@@ -171,7 +171,7 @@ fn a_bake_after_an_edit_of_the_same_caller_takes_no_old_lines(cx: &mut TestAppCo
         cx.update(|cx| {
             let doc = session.read(cx);
             let lines = [(HssId::parse("aaaaaaaa").unwrap(), vec![made])].into();
-            let view = GeneratedView::read_back(doc.document(), lines);
+            let view = GeneratedView::read_back(lines);
             let revision = doc.session().revision();
             let store = GeneratedLinesStore::global(cx);
             store.update(cx, |store, cx| store.finish(document, view, revision, cx));
