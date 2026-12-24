@@ -128,6 +128,11 @@ fn ass_res(document: &SubtitleDocument) -> (i32, i32) {
     }
 }
 
+/// Whether a value that the file leaves out stays out. A `.hss` holds only what somebody chose.
+fn keeps_gaps(document: &SubtitleDocument) -> bool {
+    document.parts().native.is_some()
+}
+
 /// The YCbCr matrix choices offered by Script Properties (`None` through `PC.240M`).
 pub fn matrix_names() -> &'static [&'static [u8]] {
     &MATRIX_NAMES
@@ -136,7 +141,12 @@ pub fn matrix_names() -> &'static [&'static [u8]] {
 /// Reads the current `[Script Info]` values shown when Script Properties opens.
 pub fn script_properties(document: &SubtitleDocument) -> ScriptProperties {
     let text = |key: &[u8]| document.script_info(key).map(Vec::from).unwrap_or_default();
-    let (play_res_x, play_res_y) = ass_res(document);
+    let (play_res_x, play_res_y) = if keeps_gaps(document) {
+        let size = |key: &[u8]| to_int(document.script_info(key));
+        (size(b"PlayResX"), size(b"PlayResY"))
+    } else {
+        ass_res(document)
+    };
     let matrix_val = text(b"YCbCr Matrix");
     let matrix = MATRIX_NAMES
         .iter()
@@ -171,6 +181,7 @@ pub fn apply_script_properties(
     link_resolutions: bool,
 ) -> Result<(), CommandRefusal> {
     let doc = session.document();
+    let keeps_gaps = keeps_gaps(doc);
     let mut writes: Vec<ScriptInfoWrite> = Vec::new();
     let mut put = |key: &[u8], value: Vec<u8>| {
         writes.push(ScriptInfoWrite {
@@ -178,7 +189,7 @@ pub fn apply_script_properties(
             value: Some(value),
         });
     };
-    {
+    if !keeps_gaps {
         let x = to_int(doc.script_info(b"PlayResX"));
         let y = to_int(doc.script_info(b"PlayResY"));
         let (fx, fy) = ass_res(doc);
@@ -216,7 +227,7 @@ pub fn apply_script_properties(
         if edits.title {
             put(b"Title", edited.title.clone());
         }
-    } else {
+    } else if !keeps_gaps {
         put(b"Title", b"HikariSub Ass File".to_vec());
     }
     if edits.original_script {
@@ -240,10 +251,11 @@ pub fn apply_script_properties(
     if edits.update_details {
         put(b"Update Details", edited.update_details.clone());
     }
-    if edits.play_res_x {
+    let needs_both = keeps_gaps && (edits.play_res_x || edits.play_res_y);
+    if edits.play_res_x || needs_both {
         put(b"PlayResX", from_int(newx));
     }
-    if edits.play_res_y {
+    if edits.play_res_y || needs_both {
         put(b"PlayResY", from_int(newy));
     }
     let link_and_layout_exists =
@@ -275,7 +287,11 @@ pub fn apply_script_properties(
     } else {
         b"Normal"
     };
-    if doc.script_info(b"Collisions").unwrap_or(&[]) != collisions {
+    let shown = |key: &[u8], default: &'static [u8]| {
+        let missing: &[u8] = if keeps_gaps { default } else { &[] };
+        doc.script_info(key).unwrap_or(missing).to_vec()
+    };
+    if shown(b"Collisions", b"Normal") != collisions {
         put(b"Collisions", collisions.to_vec());
     }
     let border: &[u8] = if edited.scaled_border_and_shadow {
@@ -283,8 +299,14 @@ pub fn apply_script_properties(
     } else {
         b"no"
     };
-    if doc.script_info(b"ScaledBorderAndShadow").unwrap_or(&[]) != border {
+    if shown(b"ScaledBorderAndShadow", b"yes") != border {
         put(b"ScaledBorderAndShadow", border.to_vec());
+    }
+    if keeps_gaps && edits.title && edited.title.is_empty() {
+        writes.push(ScriptInfoWrite {
+            key: b"Title".to_vec(),
+            value: None,
+        });
     }
     if edits.reading_limits {
         writes.extend(reading_limits_info(edited.reading_limits));

@@ -1,7 +1,7 @@
 use crate::{MemoryIncludes, line_of, open};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{HssDiagnosticKind, HssSeverity};
-use hikari_hss_session::{FileProblemCause, FileProblems, NearestLine};
+use hikari_hss_session::{FileProblemCause, FileProblems, NearestLine, include_from};
 use std::collections::HashMap;
 
 const BROKEN: &str = "HikariSub Source 1
@@ -116,4 +116,54 @@ source: k3m5x2qa
     assert_eq!(nearest(&document), Some(NearestLine::At(first)));
     assert!(document.remove_line(first));
     assert_eq!(nearest(&document), Some(NearestLine::After(last)));
+}
+
+#[test]
+fn a_byte_order_mark_is_not_in_the_first_row() {
+    let document = open(
+        &format!("\u{feff}{BROKEN}"),
+        &MemoryIncludes(HashMap::new()),
+    );
+    let problems = FileProblems::of(&document).unwrap();
+    assert_eq!(
+        problems.rows_around(1, 0),
+        [(1, "HikariSub Source 1".to_owned())]
+    );
+}
+
+#[test]
+fn what_is_said_of_an_included_file_goes_with_it() {
+    const FILE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+playres: 1920 1080
+include: op.hss
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+> Hello
+";
+    const OP: &str = "HikariSub Source 1
+playres: 640 480
+
+[style Op]
+font: 40 Arial
+
+@b2b3c4d5 0 1
+style: Op
+> La la
+";
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    let mut document = open(FILE, &includes);
+    let before = FileProblems::of(&document).unwrap();
+    assert!(before.list().iter().any(|problem| matches!(
+        problem.cause,
+        FileProblemCause::Source(HssDiagnosticKind::IncludePlayResMismatch { .. })
+    )));
+
+    include_from(&mut document, &[], "ep.hss", &includes).unwrap();
+    assert!(!before.is_of(&document));
+    assert!(FileProblems::of(&document).unwrap().list().is_empty());
 }

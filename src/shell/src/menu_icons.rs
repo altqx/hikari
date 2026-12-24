@@ -392,6 +392,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("qc_notes.import", "import"),
     ("qc_notes.import_clipboard", "edit-paste"),
     ("qc_notes.mark_all_not_done", "qc-done-reset"),
+    ("qc_notes.turn_into_note", "qc-notes"),
     ("review-re-view", "review-panel"),
     ("text-change-case", "change-case"),
     ("text-line-breaks", "line-break-insert"),
