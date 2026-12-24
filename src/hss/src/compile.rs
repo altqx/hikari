@@ -6,9 +6,9 @@ use crate::graph_scope::GraphScope;
 use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
-    AssBlock, BlockMeta, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader,
-    KaraokeBlock, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
-    TemplateClass, TemplaterKind, TextDirection,
+    AssBlock, BlockMeta, EffectBlock, GraphBlock, HssBlock, HssDocument, HssHeader, KaraokeBlock,
+    LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock, TemplateClass,
+    TemplaterKind, TextDirection,
 };
 use crate::script_paths::{script_path_fits_ass, script_paths_value};
 use crate::time::format_hss_number;
@@ -839,45 +839,25 @@ impl<'a> Plan<'a> {
                     return Ok(());
                 }
                 let first_event = events.len();
-                if let Some(effect) = self.effect_by_source.get(&line.id) {
+                let effect = self.effect_by_source.get(&line.id);
+                if let Some(effect) = effect.filter(|_| !line.comment) {
                     let seed_ref = effect.seed.as_ref().unwrap_or(&self.doc_seed);
                     let derived = derive_line_seed(seed_ref, &effect.id, Some(&line.id));
                     let ctx = self.context(derived);
                     if let Some(gen_lines) = generators.run_effect(effect, block, &ctx)? {
-                        let mapped = map_generated_lines(
+                        events.extend(map_generated_lines(
                             laying.lay(gen_lines, block),
                             EFFECT_FROM_KEY,
                             &line.id,
                             &self.style_dirs,
-                        );
-                        match effect.kind {
-                            EffectKind::Layers => {
-                                events.extend(mapped);
-                                events.push(PlannedEvent {
-                                    line: build_ass_line(
-                                        line,
-                                        &self.style_dirs,
-                                        self.data_by_line
-                                            .get(&line.id)
-                                            .map(Vec::as_slice)
-                                            .unwrap_or(&[]),
-                                        self.options.include_sources_for_aegisub,
-                                    ),
-                                    source: line.id.clone(),
-                                    generated: false,
-                                    is_for_aegisub: false,
-                                });
-                            }
-                            EffectKind::Gradient | EffectKind::Frames | EffectKind::Other(_) => {
-                                events.extend(mapped);
-                            }
-                        }
+                        ));
                         return Ok(());
                     }
                     not_run.insert(effect.id.clone());
                 }
 
-                if let Some(motion) = self.motion_by_source.get(&line.id) {
+                let motion = self.motion_by_source.get(&line.id);
+                if let Some(motion) = motion.filter(|_| !line.comment) {
                     let derived = derive_line_seed(&self.doc_seed, &motion.id, Some(&line.id));
                     let ctx = self.context(derived);
                     if let Some(gen_lines) = generators.run_motion(motion, block, &ctx)? {

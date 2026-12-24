@@ -103,11 +103,7 @@ pub fn set_gradient(
     if sources.iter().any(is_others) {
         return Err(GradientRefusal::AnotherTool);
     }
-    let new_ids: Vec<HssId> = sources
-        .iter()
-        .map(|_| binding.id_for_block())
-        .collect::<Result<_, _>>()
-        .map_err(|_| refused)?;
+    let new_ids = binding.ids_for_blocks(sources.len()).map_err(|_| refused)?;
     let touched: BTreeSet<LineId> = lines.iter().copied().collect();
     let revision = session.revision();
     let edit = |document: &mut SubtitleDocument| {

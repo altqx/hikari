@@ -1009,6 +1009,12 @@ impl FontCatalogsEntity {
         self.catalogs().contains(catalog, family)
     }
 
+    /// Whether the picture has `family` only from the video of the active file.
+    pub(crate) fn is_from_video(&self, family: &str) -> bool {
+        let fonts = self.session_fonts.snapshot();
+        fonts.source_of(family) == Some(MemoryFontSource::MkvAttachment)
+    }
+
     pub fn catalogs_of(&self, family: &str) -> Vec<String> {
         self.catalogs()
             .catalogs()

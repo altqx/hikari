@@ -97,12 +97,12 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 ## Generated Lines (7)
 
 - **A source line** has its tool's icon in the # column and a label at the end of its Text cell, such as "▸ 6 · gradient". There is no extra row; the label unfolds its generated lines ([hss-grid.md](hss-grid.md#the-label-of-a-source-line)).
-- **Its context menu**, on the source line or its generated lines: **Edit gradient…** (or layers, motion, template), **Reroll** (only when it uses chance), **Bake**, **Remove gradient**. Removing leaves the source Line, so it is also what Revert did.
+- **Its context menu**, on the source line or its generated lines: **Edit gradient…** (or layers, motion, template), **Reroll** (only when it uses chance), **Bake**, **Hide in the preview** (ticked while its lines are left out of the picture, as with the eye), **Remove gradient**. Removing leaves the source Line, so it is also what Revert did.
 - **Copy effect and Paste effect**, in the Grid's context menu, in Subtitles › Generated lines and as commands. Copy takes the active Line's effect or motion, or karaoke's style with its templates and graphs. Paste gives it to every selected Line of this or another `.hss` in one undo step, with ids and seeds of their own.
   - It takes the place of a Line's own effect or motion. The toast says "Pasted the effect on 3 lines", how many had another, and **Undo**. Changes to single generated Lines of the replaced effect go with it.
   - Motion goes only on Lines whose every frame the track covers. Effects go on ordinary Lines, templates on karaoke. The toast counts the Lines left out and why.
   - Karaoke takes the copied style. A file without it gets the style, its templates and its graphs. A file whose own style of that name has other templates gets the copy as "OP 2", so its other karaoke stays as it is.
-- **Subtitles › Generated lines ›** Bake all, Reroll all, Update rules…, Run templates. Each is one undo step, so Bake all doesn't ask. Its toast says "Baked 97 lines" with **Undo**.
+- **Subtitles › Generated lines ›** Show generated lines (a tick, Ctrl+Shift+L), Bake all, Reroll all, Update rules…, Run templates. The switch only changes the view; each of the others is one undo step, so Bake all doesn't ask. Its toast says "Baked 97 lines" with **Undo**.
 - **Progress:** they are made in the background. The fold says "Making 79 lines…"; after a second a task toast shows with **Cancel**. The earlier result stays in the picture until the new one is ready.
 - **An error** shows on the fold, "Couldn't make lines · gradient needs two points", and in Problems. Enter or a click on it opens Problems.
 
@@ -119,8 +119,8 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 
 ## Export (8)
 
-- **Versions:** ☑ Everything, ☐ Forced lines only (`ep04.forced.ass`), ☐ Without sound descriptions (`ep04.no-sdh.ass`), each with its number of Lines. Export needs at least one.
-- **Options** for ASS: ☑ Embed the fonts and graphics, as an `.ass` keeps its own, ☐ Include the karaoke, for Aegisub. Templates and graphs that no Line uses go along. A karaoke block that a template styles can't be exported until HikariSub can run the template.
+- **Versions:** ☑ Everything, ☐ Forced lines only (`ep04.forced.ass`), ☐ Without sound descriptions (`ep04.no-sdh.ass`), each with its number of Lines. Generated Lines count, and not the source Line whose place they take. Export needs at least one.
+- **Options** for ASS: ☑ Embed the fonts and graphics, as an `.ass` keeps its own, ☐ Include the karaoke, for Aegisub. Templates and graphs that no Line uses go along.
 - **All or nothing:** if a generated Line can't be made, nothing is written, and the toast says "Not exported" with the reason and **Show problems**.
 
 ## Problems in the file (9)

@@ -333,6 +333,8 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("grid-split", "split-lines"),
     ("grid-typesetting", "layers"),
     ("grid.reset_column_widths", "restore-default"),
+    ("hss.generated.undo_change", "undo"),
+    ("hss.generated.undo_changes", "undo"),
     ("inline-ai-ai-actions", "ai-assistant"),
     ("main-window-a-udio", "open-audio"),
     ("main-window-automation", "automation"),

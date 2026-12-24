@@ -754,7 +754,6 @@ impl SourceControlPanelView {
             .relative()
             .flex()
             .flex_row_for(direction(cx))
-            .gap(px(1.0))
             .child(measured(&self.commit_menu_below))
             .child(column().flex_1().min_w_0().child(commit))
             .child(more);

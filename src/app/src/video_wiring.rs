@@ -16,7 +16,7 @@ use hikari_document::{
     SubtitleDocument, parse_subtitle_file,
 };
 use hikari_editor::EDITOR_PANEL_NAME;
-use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
+use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle, OtherVideoRenderer};
 use hikari_hss_session::{HssBinding, ShownScript, with_generated_lines};
 use hikari_panel_grid::grid_action_lines;
 use hikari_panel_video::{
@@ -35,14 +35,12 @@ use hikari_shell::{
     generated_lines, log_line, maker_is_on_video, picture_shows_generated_lines, post_notice,
     shell_window_of, tried_lines, unseen_generated_sources, window_value,
 };
-use hikari_subtitle::{
-    AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
-};
+use hikari_subtitle::{AttachedFontSections, DocumentParts, LineFields, attached_fonts};
 use hikari_telemetry::FrameCounter;
 use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::session_video_matrix;
-use hikari_video::selection::resolve_provider;
+use hikari_video::selection::{LIBASS_PROVIDER, resolve_provider};
 use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
@@ -93,10 +91,10 @@ struct SyncDedupe {
     fonts: Option<FontsKey>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 struct FontsKey {
     document: Option<DocumentId>,
-    attached: AttachedFontsKey,
+    attached: Option<AttachedFontSections<SharedLine>>,
     folders: Vec<(String, usize)>,
 }
 
@@ -116,9 +114,7 @@ fn sync_fonts(
         .unwrap_or_default();
     let key = FontsKey {
         document: document.map(|(id, _)| id),
-        attached: document
-            .map(|(_, document)| attached_fonts_key(document.parts()))
-            .unwrap_or_default(),
+        attached: document.and_then(|(_, document)| AttachedFontSections::of(document.parts())),
         folders: folders
             .iter()
             .map(|font| (font.name.clone(), font.bytes.as_ptr() as usize))
@@ -189,9 +185,13 @@ pub(crate) fn renderer_options(cx: &App) -> SaveOptions {
     }
 }
 
-fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
+pub(crate) fn shows_typing(cx: &App) -> bool {
+    !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx)
+}
+
+pub(crate) fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
     let mut document = session.document().clone();
-    if !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx)
+    if shows_typing(cx)
         && let Some(draft) = session.draft_record()
     {
         let _ = document.replace_line(SharedLine::from(draft));
@@ -583,6 +583,8 @@ fn apply_subtitle_provider_setting(cx: &mut App) {
     let requested = requested_subtitle_provider(cx);
     let available = subtitle_renderers(cx);
     let chosen = resolve_provider(&requested, &available).to_owned();
+    let other = Some(chosen.clone()).filter(|chosen| chosen != LIBASS_PROVIDER);
+    cx.set_global(OtherVideoRenderer(other));
     if requested.is_empty() || chosen == requested {
         cx.global_mut::<SubtitleProviders>()
             .missing_reported

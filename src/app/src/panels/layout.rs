@@ -27,6 +27,10 @@ pub(super) const AUDIO_ABOVE_EDITOR: f32 = 272.0;
 const TIMING_AUDIO_SHARE: f32 = 0.36;
 const TIMING_EDITOR_MIN: f32 = 170.0;
 const TYPESETTING_EDITOR_SHARE: f32 = 0.44;
+const TYPESETTING_EDITOR_MOST: f32 = 0.5;
+const TYPESETTING_STYLES_SHARE: f32 = 0.24;
+const KARAOKE_AUDIO_HEIGHT: f32 = 200.0;
+const KARAOKE_AUDIO_SHARE: f32 = 0.275;
 const NODE_VIDEO_SHARE: f32 = 0.3;
 const NODE_SOURCES_SHARE: f32 = 0.54;
 const NODE_INSPECTOR_WIDTH: f32 = 340.0;
@@ -39,13 +43,20 @@ pub(crate) struct Area {
     pub(crate) width: f32,
     pub(crate) height: f32,
     pub(crate) editor_natural: f32,
+    pub(crate) typesetting_editor: Option<(f32, f32)>,
+}
+
+/// The Line editor's share of `room`, widened up to half of it for fields that need `wide`.
+pub(crate) fn typesetting_editor_width(room: f32, wide: f32) -> f32 {
+    let share = (room * TYPESETTING_EDITOR_SHARE).round();
+    share.max(wide.min((room * TYPESETTING_EDITOR_MOST).round()))
 }
 
 pub(crate) fn preset_panels(preset: &str) -> &'static [&'static str] {
     match preset {
         PRESET_TIMING => &[ids::AUDIO, ids::EDITOR, ids::GRID],
         PRESET_TRANSLATION => &[ids::VIDEO, ids::EDITOR, ids::GRID],
-        PRESET_TYPESETTING => &[ids::VIDEO, ids::EDITOR, ids::GRID],
+        PRESET_TYPESETTING => &[ids::VIDEO, ids::STYLES, ids::EDITOR, ids::GRID],
         PRESET_KARAOKE => &[
             ids::VIDEO,
             ids::EDITOR,
@@ -156,21 +167,33 @@ pub(crate) fn preset_layout(
             ],
         ),
         PRESET_TYPESETTING => {
-            let lower = area.editor_natural.min(area.height - PANEL_HEADER * 2.0);
+            let (editor_width, natural) = area.typesetting_editor.unwrap_or((
+                typesetting_editor_width(area.width, 0.0),
+                area.editor_natural,
+            ));
+            let lower = natural.min(area.height - PANEL_HEADER * 2.0);
+            let styles_width = (area.width * TYPESETTING_STYLES_SHARE).round();
             split(
                 true,
                 area.height,
                 vec![
-                    (group(&[ids::VIDEO], 0), None),
                     (
                         split(
                             false,
                             area.width,
                             vec![
-                                (
-                                    group(&[ids::EDITOR], 0),
-                                    Some(px((area.width * TYPESETTING_EDITOR_SHARE).round())),
-                                ),
+                                (group(&[ids::VIDEO], 0), None),
+                                (group(&[ids::STYLES], 0), Some(px(styles_width))),
+                            ],
+                        ),
+                        None,
+                    ),
+                    (
+                        split(
+                            false,
+                            area.width,
+                            vec![
+                                (group(&[ids::EDITOR], 0), Some(px(editor_width.round()))),
                                 (group(&[ids::GRID], 0), None),
                             ],
                         ),
@@ -181,6 +204,9 @@ pub(crate) fn preset_layout(
         }
         PRESET_KARAOKE => {
             let grid = PANEL_HEADER + GRID_HEADER + GRID_ROW * 8.0;
+            let audio = ((area.height - grid) * KARAOKE_AUDIO_SHARE)
+                .min(KARAOKE_AUDIO_HEIGHT)
+                .round();
             split(
                 true,
                 area.height,
@@ -196,7 +222,7 @@ pub(crate) fn preset_layout(
                         ),
                         None,
                     ),
-                    (group(&[ids::AUDIO], 0), Some(px(AUDIO_ABOVE_EDITOR))),
+                    (group(&[ids::AUDIO], 0), Some(px(audio))),
                     (group(&[ids::GRID], 0), Some(px(grid.ceil()))),
                 ],
             )

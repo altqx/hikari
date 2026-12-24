@@ -330,7 +330,7 @@ impl<'a> CachedGenerators<'a> {
             hasher = hasher.parts(folders.flat_map(|folder| lua_files(Path::new(folder))));
         }
         if let Some(fonts) = self.setup.fonts {
-            for (family, digest) in fonts.digests(&font_names(file)) {
+            for (family, digest) in fonts.digests(&font_names(file), &written_in(file)) {
                 hasher = hasher.part(&family).part(digest);
             }
         }
@@ -861,6 +861,23 @@ fn font_names(file: &GeneratorFile<'_>) -> BTreeMap<String, bool> {
         }
     }
     names
+}
+
+/// The fonts of the styles that the file's blocks have.
+fn written_in(file: &GeneratorFile<'_>) -> BTreeSet<String> {
+    let texts = file.blocks.iter().map(encode_block);
+    let used: BTreeSet<String> = texts
+        .flat_map(|text| {
+            let text = String::from_utf8_lossy(&text);
+            let styles = text.lines().filter_map(|line| line.strip_prefix("style: "));
+            styles.map(str::to_owned).collect::<Vec<_>>()
+        })
+        .collect();
+    let styles = file.styles.iter();
+    styles
+        .filter(|style| used.contains(&style.name))
+        .map(|style| style.font_name.trim().trim_start_matches('@').to_owned())
+        .collect()
 }
 
 impl GeneratorProvider for CachedGenerators<'_> {

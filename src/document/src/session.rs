@@ -604,7 +604,8 @@ impl DocumentSession {
         if self.draft.is_none() {
             return false;
         }
-        if self.shared.selection().selected.len() < 2 {
+        let mut selected = self.edited_together();
+        if selected.len() < 2 {
             return self.commit_inner(leaving, name, amending);
         }
         let Some(mut record) = self.draft_record() else {
@@ -626,7 +627,6 @@ impl DocumentSession {
             generation: draft_gen,
         });
 
-        let mut selected = self.shared.selection().selected.clone();
         selected.insert(draft.line);
         let mut next = self.history.document_to_edit();
         let mut changed = false;
@@ -919,6 +919,39 @@ impl DocumentSession {
         let native = self.document().parts().native.as_ref()?;
         let lock = native.format().lock_of(line)?;
         (!native.format().takes_edits(line)).then_some(lock)
+    }
+
+    /// The selected Lines that an edit of the active one also changes. A karaoke block counts as one of its Lines, the
+    /// active or else the first: what its other Lines show isn't what is edited.
+    pub fn edited_together(&self) -> BTreeSet<LineId> {
+        let Selection {
+            active, selected, ..
+        } = self.selection();
+        let is_part = |line: LineId| self.line_lock(line) == Some(LockReason::KaraokePart);
+        let mut together = selected.clone();
+        if selected.len() < 2 || !selected.iter().any(|&line| is_part(line)) {
+            return together;
+        }
+        let mut of_block: Option<LineId> = None;
+        for line in self.document().lines().map(|line| line.id) {
+            if !is_part(line) {
+                of_block = None;
+            }
+            if !selected.contains(&line) {
+                continue;
+            }
+            match of_block {
+                Some(first) if Some(line) == *active => {
+                    together.remove(&first);
+                    of_block = Some(line);
+                }
+                Some(_) => {
+                    together.remove(&line);
+                }
+                None => of_block = Some(line),
+            }
+        }
+        together
     }
 
     fn refuse_locked_draft(&mut self, line: LineId) -> bool {

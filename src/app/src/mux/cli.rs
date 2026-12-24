@@ -184,7 +184,7 @@ fn batch_for(cli: &MuxCli, root: PathBuf, cx: &App) -> Result<Batch, Ended> {
     };
     let tools = find_tools(chosen_folder(cx).as_deref());
     let tools = tools.map_err(|why| fail(&project.root, text::error(&why, cx)))?;
-    let fonts = fonts_of(&project, cx);
+    let fonts = fonts_of(Some(&project.root), project.trusted, cx);
     Ok(Batch {
         project,
         preset,
@@ -196,10 +196,12 @@ fn batch_for(cli: &MuxCli, root: PathBuf, cx: &App) -> Result<Batch, Ended> {
 }
 
 /// The fonts in the Project's folders and in the one that Settings names.
-fn fonts_of(project: &OpenProject, cx: &App) -> Vec<FontAttachment> {
-    let root = &project.root;
-    let mut folders = ProjectFile::open(root).font_folders();
-    folders.retain(|folder| project.trusted || stays_inside(folder, root));
+pub(crate) fn fonts_of(project: Option<&Path>, trusted: bool, cx: &App) -> Vec<FontAttachment> {
+    let mut folders = Vec::new();
+    if let Some(root) = project {
+        folders = ProjectFile::open(root).font_folders();
+        folders.retain(|folder| trusted || stays_inside(folder, root));
+    }
     let settings = cx.global::<SettingsHandle>().0.read(cx);
     let own = settings.text(ids::FONTS_EXTERNAL_DIRECTORY, WindowId(0));
     folders.extend(

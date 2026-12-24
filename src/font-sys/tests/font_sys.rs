@@ -29,8 +29,8 @@ mod vcpkg_tests {
     use hikari_fonts::{
         CollectorAction, CollectorDocument, CollectorOutput, FolderCollectorOutput, FontAttachment,
         FontCollection, FontCollector, FontError, FontReport, FontRequest, FontServiceEnvironment,
-        FontServicePort, INCOMPLETE_LABEL, NameMatch, ResolvedFace, SelectionStage,
-        ZipCollectorOutput, sha256_hex,
+        FontServicePort, INCOMPLETE_LABEL, NameMatch, OwnFonts, ResolvedFace, SelectionStage,
+        ZipCollectorOutput, measure_face_extents, sha256_hex,
     };
     use hikari_seams::{FontQuery, FontResolver, TextMeasurePort, TextMeasureStyle};
     use hikari_subtitle::{Document, SharedLine};
@@ -888,6 +888,41 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
     }
 
     #[test]
+    fn text_is_measured_with_the_fonts_that_only_its_file_has() {
+        let _guard = env().fc_lock.lock().expect("lock");
+        let service = LibassFontService::new();
+        let installed: Arc<dyn TextMeasurePort> = Arc::new(service.text_measure_port());
+        let font = |family: &str, width| FontAttachment {
+            name: format!("{family}.ttf"),
+            bytes: build_ttf(&FontSpec::simple(family, family, width)).into(),
+        };
+        let brought = [
+            font("HikariProbeOwn", 500),
+            font("HikariProbeBase", 777),
+            font("HikariProbeBase", 300),
+        ];
+        let own = OwnFonts::new(Arc::new(service), brought.to_vec());
+        let own = own.measure_before(Arc::clone(&installed));
+        let style = |family: &str| TextMeasureStyle {
+            font_family: family.to_owned(),
+            font_size: 40.0,
+            ..TextMeasureStyle::default()
+        };
+        for (family, font) in [
+            ("HikariProbeOwn", &brought[0]),
+            ("HikariProbeBase", &brought[1]),
+        ] {
+            let style = style(family);
+            let wanted = measure_face_extents(&font.bytes, 0, &style, "AB");
+            assert!(wanted.is_some());
+            assert_eq!(own.measure(&style, "AB"), wanted, "{family}");
+            assert_ne!(installed.measure(&style, "AB"), wanted, "{family}");
+        }
+        let other = style("HikariProbeCollision");
+        assert_eq!(own.measure(&other, "AB"), installed.measure(&other, "AB"));
+    }
+
+    #[test]
     fn real_styles_are_selected_and_synthetic_ones_reported() {
         let _guard = env().fc_lock.lock().expect("lock");
         let r = resolve_ok(
@@ -1574,6 +1609,49 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
             bump_dir_mtime(&env().refresh_dir);
             service.refresh();
             assert!(!listed());
+        }
+
+        #[test]
+        fn outlines_use_fallback_fonts_and_named_styles_of_variable_fonts() {
+            use hikari_seams::{GlyphOutlinePort, GlyphStyle};
+
+            let _guard = env().fc_lock.lock().expect("lock");
+            let service = LibassFontService::new();
+            let outlines = service.glyph_outline_port();
+            let width = |family: &str, bold, text: &str| {
+                let style = GlyphStyle {
+                    family: family.to_owned(),
+                    bold,
+                    ..GlyphStyle::default()
+                };
+                outlines.outline(&style, text).expect("outline").width
+            };
+            let together = width("HikariProbeBase", false, "A中");
+            let apart =
+                width("HikariProbeBase", false, "A") + width("HikariProbeFallback", false, "中");
+            assert!((together - apart).abs() < 0.01, "{together} {apart}");
+            assert_ne!(together, width("HikariProbeBase", false, "AA"));
+
+            let bold = TextMeasureStyle {
+                font_family: "HikariProbeVar".to_owned(),
+                font_size: 40.0,
+                bold: true,
+                ..TextMeasureStyle::default()
+            };
+            let query = FontQuery {
+                family: bold.font_family.clone(),
+                weight: 700,
+                italic: false,
+            };
+            let named = FontResolver::resolve(&service, &query).expect("bold style");
+            assert!(named.face_index > 0xFFFF, "{}", named.face_index);
+            let bytes = fs::read(fixture("variable.ttf")).expect("font");
+            let measured = service.text_measure_port().measure(&bold, "AB");
+            assert_eq!(measured, measure_face_extents(&bytes, 0, &bold, "AB"));
+            assert_eq!(
+                width("HikariProbeVar", true, "AB"),
+                width("HikariProbeVar", false, "AB")
+            );
         }
 
         #[test]
