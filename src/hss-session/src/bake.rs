@@ -616,7 +616,9 @@ impl<'a> LineMakers<'a> {
         let Some(id) = self.binding.hss_id(source) else {
             return Vec::new();
         };
-        let line = self.document.line(source).filter(|line| !line.comment);
+        let own = self.by_source.get(&id).copied();
+        let line = self.document.line(source);
+        let line = line.filter(|line| !line.comment && own.is_none());
         let karaoke = self.binding.karaoke_of(source);
         let shared = self
             .shared
@@ -635,8 +637,7 @@ impl<'a> LineMakers<'a> {
                 }),
                 (None, SharedMaker::Template(_)) => false,
             });
-        let own = self.by_source.get(&id).copied().into_iter();
-        own.chain(shared.map(|(at, _)| *at)).collect()
+        own.into_iter().chain(shared.map(|(at, _)| *at)).collect()
     }
 }
 

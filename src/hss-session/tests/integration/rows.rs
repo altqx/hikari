@@ -121,13 +121,13 @@ fn row_kinds_cover_every_hss_and_inferred_ass_row() {
         (RowRef::Line(place.source), RowRef::Line(place.last)),
         (rows[4].row.clone(), rows[6].row.clone())
     );
-    assert_eq!(place.generator, run.generator);
+    assert_eq!(place.generators, run.generators);
     assert_eq!(
-        run.generator,
-        Generator::Template {
+        run.generators,
+        [Generator::Template {
             class: TemplateClass::Syl,
             style: "Default".to_owned()
-        }
+        }]
     );
     assert_eq!(
         (run.count, run.start, run.end),
@@ -184,7 +184,8 @@ Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,{\\k20}la{\\k30}la\n";
 fn the_generators_of_an_included_file_make_lines_of_the_open_one() {
     let (episode, template) = EPISODE.split_at(EPISODE.find("[template").unwrap());
     let motion = "[motion m2k7d4qa]\nsource: b2b3c4d5\ntrack:\n  1 2 100 100 0\n";
-    let op = format!("{OP}\n{motion}\n{template}");
+    let graph = "[graph h3m6k2qa] Classic fill\nstyle: Default\nbody:\n  {}\n";
+    let op = format!("{OP}\n{motion}\n{template}\n{graph}");
     let includes = MemoryIncludes(HashMap::from([("songs/op.hss", &*op.leak())]));
     let doc = open(episode, &includes);
     let binding = HssBinding::of(&doc).unwrap();
@@ -198,13 +199,19 @@ fn the_generators_of_an_included_file_make_lines_of_the_open_one() {
     let rows = binding.rows(&doc, Some(&output));
     let made_by: Vec<_> = rows
         .into_iter()
-        .filter_map(|row| Some(row.run?.generator))
+        .filter_map(|row| Some(row.run?.generators))
         .collect();
     let template = Generator::Template {
         class: TemplateClass::Syl,
         style: "Default".to_owned(),
     };
-    assert_eq!(made_by, [Generator::Motion { frames: 1 }, template]);
+    let graph = Generator::Graph {
+        name: "Classic fill".to_owned(),
+    };
+    assert_eq!(
+        made_by,
+        [vec![Generator::Motion { frames: 1 }], vec![template, graph]]
+    );
 }
 
 #[test]
@@ -226,13 +233,16 @@ fn a_line_added_since_the_file_was_opened_shows_its_generated_lines() {
         .iter()
         .find_map(|row| Some((&row.row, row.run.as_ref()?)));
     let (row, run) = run.expect("the new Line has a run");
-    let glow = Generator::Graph {
+    let glow = [Generator::Graph {
         name: "Glow".to_owned(),
-    };
+    }];
     assert_eq!(*row, RowRef::GeneratedRun { source: added });
-    assert_eq!(run.generator, glow);
+    assert_eq!(run.generators, glow);
     let places = binding.run_places(&doc, output.keys());
-    assert_eq!((places[0].source, &places[0].generator), (added, &glow));
+    assert_eq!(
+        (places[0].source, &places[0].generators[..]),
+        (added, &glow[..])
+    );
 }
 
 #[test]

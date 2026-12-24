@@ -257,6 +257,7 @@ pub struct GridView {
     _i18n_sub: Option<Subscription>,
     header_texts: [SharedString; GridColumn::COUNT],
     header_tooltips: [Option<SharedString>; GridColumn::COUNT],
+    pub(crate) drawing_word: SharedString,
     header_i18n_state: Option<(u64, bool)>,
     header_cache: Vec<Arc<ShapedLine>>,
     header_cache_key: (u64, Option<(u64, bool)>, Vec<GridColumn>),
@@ -333,6 +334,7 @@ impl GridView {
             _i18n_sub: None,
             header_texts,
             header_tooltips,
+            drawing_word: SharedString::default(),
             header_i18n_state: None,
             header_cache: Vec::new(),
             header_cache_key: (0, None, Vec::new()),
@@ -816,6 +818,7 @@ impl GridView {
             self.header_tooltips[idx] =
                 column_tooltip_ftl(col).map(|id| SharedString::from(i18n.get(id).into_owned()));
         }
+        self.drawing_word = i18n.get("grid-drawing").into_owned().into();
         if self
             .header_i18n_state
             .is_some_and(|(shown_gen, _)| shown_gen != i18n_gen)
@@ -1547,6 +1550,17 @@ impl GridView {
                         .and_then(|line| self.made_run_words(line))
                         .unwrap_or_default();
                     next_cell = Some(label);
+                } else if let Some(proxy_row) = self.row_at(local_y)
+                    && let Some(made) = self.made_row_at(proxy_row)
+                {
+                    let column = self.layout.index_of(GridColumn::Text);
+                    if let Some(vis_col) =
+                        column.filter(|c| self.layout.column_at(local_x) == Some(*c))
+                        && let Some(text) = self.made_full_text(made)
+                    {
+                        next_tip = text;
+                        next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
+                    }
                 } else if let Some(proxy_row) = self.row_at(local_y)
                     && let Some(vis_col) = self.layout.column_at(local_x)
                     && self.layout.column(vis_col) == Some(GridColumn::Number)
@@ -2757,7 +2771,7 @@ struct GridPrepaint {
     palette: GridPalette,
     underline_offset: f32,
     marks_gutter: f32,
-    karaoke_gutter: f32,
+    source_glyph_inset: f32,
     qc_gutter: f32,
     block_strip: f32,
     header_block: HiddenBlockKind,
@@ -2931,6 +2945,7 @@ impl Element for SubtitleGridElement {
             let qc_gutter = view.layout.qc_gutter();
             let marks_gutter = view.layout.marks_gutter();
             let karaoke_gutter = view.layout.karaoke_gutter();
+            let source_glyph_inset = view.layout.source_glyph_inset();
             let native = view.model.has_source_rows();
             let block_strip = view.layout.block_strip();
             let tags_mode = view.model.tags_mode();
@@ -3283,7 +3298,7 @@ impl Element for SubtitleGridElement {
                 palette,
                 underline_offset: f32::from(font_size) * UNDERLINE_OFFSET_EM,
                 marks_gutter,
-                karaoke_gutter,
+                source_glyph_inset,
                 qc_gutter,
                 block_strip,
                 header_block: view.model.header_block(),
@@ -3453,7 +3468,7 @@ impl Element for SubtitleGridElement {
                                 ));
                             }
                             if let Some(icon) = row.glyph {
-                                let right = prepaint.marks_gutter + prepaint.karaoke_gutter - 4.0;
+                                let right = prepaint.source_glyph_inset;
                                 paint_source_glyph(
                                     window,
                                     cell_bounds,

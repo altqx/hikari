@@ -50,19 +50,18 @@ impl HssRowKind {
     }
 }
 
-/// What made a generated run, for the run row's "template syl · Romaji".
+/// What makes Lines of a source, for its label.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Generator {
     Template { class: TemplateClass, style: String },
     Graph { name: String },
     Effect(EffectKind),
     Motion { frames: usize },
-    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeneratedRun {
-    pub generator: Generator,
+    pub generators: Vec<Generator>,
     pub count: usize,
     pub start: DocumentTime,
     pub end: DocumentTime,
@@ -147,33 +146,33 @@ impl<'a> Makers<'a> {
         makers
     }
 
-    fn maker(&self, source: &HssId, line: &Line) -> Generator {
+    /// The effect or motion alone, or else the first template and every graph.
+    fn makers_of(&self, source: &HssId, line: &Line) -> Vec<Generator> {
         if let Some(generator) = self.by_source.get(source) {
-            return generator.clone();
+            return vec![generator.clone()];
         }
         let karaoke = match self.sources.get(source) {
             Some(HssBlock::Karaoke(karaoke)) => Some(karaoke),
             _ => None,
         };
-        let mut templates = self.templates.iter();
-        if let Some(style) = karaoke.map(|karaoke| &karaoke.style)
-            && let Some(template) = templates.find(|template| template.selects(style))
-        {
-            return Generator::Template {
+        let template = karaoke.and_then(|karaoke| {
+            let style = &karaoke.style;
+            let mut templates = self.templates.iter();
+            let template = templates.find(|template| template.selects(style))?;
+            Some(Generator::Template {
                 class: template.class,
                 style: style.clone(),
-            };
-        }
+            })
+        });
         let runs = |(_, scope): &&(_, GraphScope)| match karaoke {
             Some(karaoke) => scope.takes_karaoke(source, [karaoke.style.as_str()]),
             None => scope.takes_line(source, &text(&line.style), &text(&line.effect)),
         };
-        match self.graphs.iter().find(runs) {
-            Some((graph, _)) => Generator::Graph {
-                name: graph.name.clone(),
-            },
-            None => Generator::Unknown,
-        }
+        let graphs = self.graphs.iter().filter(runs);
+        let graphs = graphs.map(|(graph, _)| Generator::Graph {
+            name: graph.name.clone(),
+        });
+        template.into_iter().chain(graphs).collect()
     }
 }
 
@@ -184,7 +183,7 @@ pub struct RunPlace<'a> {
     pub source: LineId,
     /// The source itself, or the last part of its karaoke block.
     pub last: LineId,
-    pub generator: Generator,
+    pub generators: Vec<Generator>,
 }
 
 impl HssBinding {
@@ -207,7 +206,7 @@ impl HssBinding {
                     id,
                     source: line.id,
                     last: line.id,
-                    generator: makers.maker(id, line),
+                    generators: makers.makers_of(id, line),
                 });
                 open = true;
             } else if open && let Some(place) = places.last_mut() {
@@ -266,7 +265,7 @@ impl HssBinding {
             include: None,
             depth,
             run: Some(GeneratedRun {
-                generator: makers.maker(id, source),
+                generators: makers.makers_of(id, source),
                 count: output.len(),
                 start: output.iter().map(|g| g.start).min().unwrap_or_default(),
                 end: output.iter().map(|g| g.end).max().unwrap_or_default(),

@@ -5,10 +5,14 @@ use gpui::{
     App, Bounds, Context, Entity, Font, Keystroke, Modifiers, Pixels, SharedString, TextAlign,
     Window, WindowTextSystem, point, px, size,
 };
-use hikari_grid_core::{FoldState, GridColumn, MadeRow, MadeRun, ShownRow, SourceTool, line_state};
+use hikari_document::SubtitleDocument;
+use hikari_grid_core::{
+    FoldState, GridColumn, MadeRow, MadeRun, ShownRow, SourceTool, clipboard_rows, line_state,
+};
 use hikari_hss::{EffectKind, GeneratedAssLine, GeneratorFailure, HssId};
 use hikari_hss_session::{
     BlockFailure, GeneratedLines, GeneratedView, Generator, HssBinding, SlowSource, SourceState,
+    bake,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::{
@@ -24,7 +28,7 @@ use crate::colors::{GridPalette, colour_to_hsla};
 use crate::context_menu::{EDIT_EFFECT, GeneratorKind};
 use crate::folds::paint_arrow;
 use crate::geometry::{FOLD_INDENT, GROUP_INDENT};
-use crate::karaoke_strip::paint_source_glyph;
+use crate::karaoke_strip::{paint_source_glyph, source_glyph_box};
 use crate::view::{
     CELL_PAD_X, GridActiveLineEvent, GridView, PreparedRow, elided, row_background, shape_one_line,
 };
@@ -55,7 +59,7 @@ const SHAPED_CHARS: usize = 1024;
 
 struct MadeInfo {
     id: HssId,
-    generator: Generator,
+    generators: Vec<Generator>,
 }
 
 struct MadeWords {
@@ -232,7 +236,7 @@ pub(crate) struct RowLook<'a> {
     pub theme_gen: u64,
 }
 
-fn made_by(i18n: &I18n, generator: &Generator) -> Option<String> {
+fn made_by(i18n: &I18n, generator: &Generator) -> String {
     let named = |id: &str, key: &'static str, name: &str| {
         let mut args = FluentArgs::new();
         args.set(key, name);
@@ -240,20 +244,24 @@ fn made_by(i18n: &I18n, generator: &Generator) -> Option<String> {
     };
     let effect = match generator {
         Generator::Template { class, .. } => {
-            return Some(named("grid-made-by-template", "class", class.as_str()));
+            return named("grid-made-by-template", "class", class.as_str());
         }
-        Generator::Graph { name } => return Some(named("grid-made-by-graph", "name", name)),
-        Generator::Effect(EffectKind::Other(name)) => return Some(name.clone()),
-        Generator::Unknown => return None,
+        Generator::Graph { name } => return named("grid-made-by-graph", "name", name),
+        Generator::Effect(EffectKind::Other(name)) => return name.clone(),
         Generator::Effect(EffectKind::Gradient) => "grid-made-by-gradient",
         Generator::Effect(EffectKind::Layers) => "grid-made-by-layers",
         Generator::Effect(EffectKind::Frames) => "grid-made-by-frames",
         Generator::Motion { .. } => "grid-made-by-motion",
     };
-    Some(i18n.get(effect).into_owned())
+    i18n.get(effect).into_owned()
 }
 
-fn made_words(i18n: &I18n, generator: &Generator, state: &SourceState, count: usize) -> MadeWords {
+fn made_words(
+    i18n: &I18n,
+    generators: &[Generator],
+    state: &SourceState,
+    count: usize,
+) -> MadeWords {
     let same = |text: String| {
         let text = SharedString::from(text);
         MadeWords {
@@ -266,12 +274,14 @@ fn made_words(i18n: &I18n, generator: &Generator, state: &SourceState, count: us
             let mut args = FluentArgs::new();
             args.set("count", FluentValue::from(count as i64));
             let spoken = i18n.format("grid-generated-lines", &args);
-            let Some(by) = made_by(i18n, generator) else {
+            if generators.is_empty() {
                 return MadeWords {
                     label: count.to_string().into(),
                     spoken: spoken.into(),
                 };
-            };
+            }
+            let by = generators.iter().map(|generator| made_by(i18n, generator));
+            let by = by.collect::<Vec<_>>().join(" + ");
             args.set("by", by.as_str());
             MadeWords {
                 label: i18n.format("grid-made-lines", &args).into(),
@@ -394,7 +404,7 @@ impl GridView {
         for place in places {
             let info = MadeInfo {
                 id: place.id.clone(),
-                generator: place.generator,
+                generators: place.generators,
             };
             self.made.info.insert(place.source, info);
             self.made.runs.push(MadeRun {
@@ -496,8 +506,27 @@ impl GridView {
 
     pub(crate) fn made_cell_text(&self, row: MadeRow, column: GridColumn) -> String {
         let line = self.made.line(row);
-        line.map(|line| self.model.made_line_text(line, column))
+        line.map(|line| self.model.made_line_text(line, column, &self.drawing_word))
             .unwrap_or_default()
+    }
+
+    /// All of a generated Line's text, for its tooltip.
+    pub(crate) fn made_full_text(&self, row: MadeRow) -> Option<String> {
+        let mut text = self.made.line(row)?.text.clone();
+        if let Some((end, _)) = text.char_indices().nth(SHAPED_CHARS) {
+            text.truncate(end);
+            text.push('…');
+        }
+        Some(text)
+    }
+
+    /// The current generated Line as a row of the clipboard, the way Bake writes it.
+    pub(crate) fn copied_made_row(&self, document: &SubtitleDocument) -> Option<Vec<u8>> {
+        let row = self.made.cursor?;
+        let mut baked = document.clone();
+        let lines = bake(&mut baked, &self.made.view, &[row.source]).ok()?;
+        let line = *lines.lines_of(row.source).get(row.index)?;
+        Some(clipboard_rows(&baked, &[line], false, false))
     }
 
     /// Makes a generated Line current. Its source becomes the active Line.
@@ -560,7 +589,12 @@ impl GridView {
             let (command, args) = self
                 .what_fixes(failure.as_ref())
                 .unwrap_or((SHOW_PROBLEMS, json!(null)));
-            run_after_press(command, args, window, cx);
+            window.defer(cx, move |window, cx| {
+                let fixed = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
+                if fixed.is_err() {
+                    run_after_press(SHOW_PROBLEMS, json!(null), window, cx);
+                }
+            });
         } else {
             self.toggle_made_run(source, cx);
         }
@@ -644,7 +678,7 @@ impl GridView {
                 let info = self.made.info.get(source)?;
                 let count = self.made.view.lines.get(&info.id).map_or(0, Vec::len);
                 let state = self.made.state(*source)?;
-                let mut words = made_words(i18n, &info.generator, state, count);
+                let mut words = made_words(i18n, &info.generators, state, count);
                 if count > 0 && !self.made.is_seen(*source) {
                     let unseen = i18n.get("grid-hidden-in-the-preview");
                     words.spoken = format!("{}\n{unseen}", words.spoken).into();
@@ -792,7 +826,7 @@ impl GridView {
                     MADE_NUMBER.to_owned()
                 } else {
                     let line = self.made.line(row);
-                    line.map(|line| self.model.made_line_text(line, column))
+                    line.map(|line| self.model.made_line_text(line, column, &self.drawing_word))
                         .unwrap_or_default()
                 };
                 if let Some((end, _)) = text.char_indices().nth(SHAPED_CHARS) {
@@ -859,10 +893,12 @@ impl GridView {
     pub(crate) fn source_tool_at(&self, x: f32, proxy_row: usize) -> Option<SourceTool> {
         let column = self.layout.index_of(GridColumn::Number)?;
         let cell: Bounds<Pixels> = self.layout.cell_rect(proxy_row, column);
-        let right = f32::from(cell.right()) - self.layout.marks_gutter();
-        let glyph = right - self.layout.karaoke_gutter()..right;
+        let glyph = source_glyph_box(cell, self.layout.source_glyph_inset());
         let source = self.model.source_row(self.filter.source_row(proxy_row)?)?;
-        source.tool.filter(|_| glyph.contains(&x))
+        let x = px(x);
+        source
+            .tool
+            .filter(|_| (glyph.left()..glyph.right()).contains(&x))
     }
 }
 

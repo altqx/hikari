@@ -171,6 +171,11 @@ impl ColumnLayout {
         self.karaoke_gutter_extra
     }
 
+    /// From the right edge of the # cell to a source's glyph. The row's state mark is between them.
+    pub(crate) fn source_glyph_inset(&self) -> f32 {
+        self.marks_gutter_extra + self.karaoke_gutter_extra - 4.0
+    }
+
     pub fn qc_gutter(&self) -> f32 {
         self.qc_gutter_extra
     }
