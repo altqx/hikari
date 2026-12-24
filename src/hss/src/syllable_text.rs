@@ -443,11 +443,9 @@ fn retimed(
         let (length, count) = (lengths.iter().sum::<u64>(), lengths.len() as u64);
         let mut before = 0;
         for (i, typed) in typed[first..end].iter().enumerate() {
-            let share = if length > 0 {
-                (span * before + length / 2) / length
-            } else {
-                span * i as u64 / count
-            };
+            let share = (span * before + length / 2)
+                .checked_div(length)
+                .unwrap_or(span * i as u64 / count);
             before += lengths[i];
             let mut syllable = KaraokeSyllable::new(start + share, typed.base.text.as_str());
             syllable.set_reading(typed.reading.as_ref().map(|reading| reading.text.as_str()));
