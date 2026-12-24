@@ -1662,13 +1662,13 @@ style: One
             fs::read(backups.join("ep.hss")).unwrap(),
             EPISODE.as_bytes()
         );
-        let locked = |log: &&FindLog| log.kind == FindLogKind::LinesLocked;
-        assert_eq!(host.outcome.logs.iter().filter(locked).count(), 1);
 
         fs::write(folder.join("ep.hss"), EPISODE).unwrap();
         engine.replace_in_files(&mut host, &window("Three"));
         engine.answer(&mut host, FindAnswer::Yes);
-        let changed = EPISODE.replace("One by One", "Three by Three");
+        let changed = EPISODE
+            .replace("One by One", "Three by Three")
+            .replace("~ 0 One", "~ 0 Three");
         assert_eq!(read("ep.hss"), changed);
 
         let not_a_folder = root.join("file");

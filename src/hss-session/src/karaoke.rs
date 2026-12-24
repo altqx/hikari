@@ -174,23 +174,30 @@ impl HssBinding {
         if !has_karaoke_marks(&typed) {
             return None;
         }
+        let block = self.typed_karaoke_block(line)?;
+        Some(match is_kanji {
+            true => block.rendered_kanji_text(),
+            false => block.rendered_text(),
+        })
+    }
+
+    /// As [`karaoke_block`](Self::karaoke_block), with the times and the text of `line` as it is typed now.
+    pub fn typed_karaoke_block(&self, line: &Line) -> Option<KaraokeBlock> {
+        let origin = self.origin(line.id)?;
         let mut block = self.karaoke_block(line.id)?.clone();
         (block.start, block.end) = (line.start.value, line.end.value);
-        let is_typed = origin.shown.text != line.text;
-        Some(match is_kanji {
-            true => {
-                if is_typed {
-                    block.set_kanji_source_text(&typed);
+        if origin.shown.text != line.text {
+            match origin.kind {
+                OriginKind::KaraokePart(KaraokePart::Kanji) => {
+                    block.set_kanji_source_text(&text(&line.text));
                 }
-                block.rendered_kanji_text()
-            }
-            false => {
-                if is_typed {
-                    block.set_source_text(&typed);
+                OriginKind::KaraokePart(KaraokePart::Translation) => {
+                    block.translation = Some(text(&line.text));
                 }
-                block.rendered_text()
+                _ => block.set_source_text(&text(&line.text)),
             }
-        })
+        }
+        Some(block)
     }
 
     /// The opened file's karaoke blocks whose Line was removed.

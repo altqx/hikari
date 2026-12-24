@@ -383,6 +383,10 @@ fn sample_curved_drawing() -> Vec<u8> {
     s.into_bytes()
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the shape of a benchmark needn't be bit-exact"
+)]
 fn sample_shape_pair() -> (Vec<Vec<Point>>, Vec<Vec<Point>>) {
     let circle = |cx: f64, cy: f64| -> Vec<Vec<Point>> {
         vec![
