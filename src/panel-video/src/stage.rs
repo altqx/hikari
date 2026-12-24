@@ -47,6 +47,7 @@ pub(crate) struct StageShared {
     pub fit_wanted: bool,
     pub wanted_notches: f64,
     pub suppress_next_snap: bool,
+    pub wheel_size_with_bars: bool,
     pub fitted_stage: Option<FitSize>,
     pub stats: StagePaintStats,
     pub view: VideoView,
