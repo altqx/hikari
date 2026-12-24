@@ -111,11 +111,6 @@ pub trait PanelRegistration: Send + Sync + 'static {
     fn minimum_body_hint(&self) -> Size<Pixels> {
         self.descriptor().minimum_body_hint
     }
-
-    /// The name of the plugin that brings this panel, `None` for the app's own panels.
-    fn plugin(&self) -> Option<SharedString> {
-        None
-    }
 }
 
 /// What [`request_panel`] asks a window's dock to do with a registered panel.
@@ -199,6 +194,8 @@ pub struct PanelStatus {
     /// The Hikari API's `panels.list` reports it.
     pub in_api: bool,
     pub title: SharedString,
+    /// The icon role.
+    pub icon: SharedString,
     pub open: bool,
     pub floating: bool,
     pub focused: bool,

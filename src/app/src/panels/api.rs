@@ -1,10 +1,10 @@
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
 use hikari_dock::{DockEvent, DockWorkspace, DockWorkspaceEvent};
-use hikari_plugins_ui::plugin_panels;
+use hikari_plugins_ui::{PluginPanel, plugin_panels};
 use hikari_shell::{
     LAYOUT_PRESETS, LayoutKind, LayoutStatus, PanelApi, PanelChanged, PanelEvents,
     PanelEventsHandle, PanelRegistrationStore, PanelStatus, active_shell_window,
@@ -12,7 +12,7 @@ use hikari_shell::{
 
 use super::saved::{qt_panel_name, rust_panel_name, same_name};
 use super::{
-    apply_preset, apply_saved_layout, current_preset, current_saved_layout, dock, i18n,
+    apply_preset, apply_saved_layout, current_preset, current_saved_layout, dock, i18n, ids,
     in_shell_window, is_locked, is_plugin_panel, panels,
 };
 
@@ -170,15 +170,18 @@ fn panels_of(workspace: &Entity<DockWorkspace>, cx: &mut App) -> Vec<PanelStatus
     }
     names.sort_by_key(|name| (api_place(name).unwrap_or(usize::MAX), name.clone()));
     let focused = focused_panel(workspace, &names, cx);
-    let offered = plugin_panels(cx).into_iter().filter(|panel| panel.is_shown);
-    let offered: BTreeSet<String> = offered.map(|panel| panel.dock_id).collect();
+    let plugins: HashMap<String, PluginPanel> = plugin_panels(cx)
+        .into_iter()
+        .map(|panel| (panel.dock_id.clone(), panel))
+        .collect();
     let ws = workspace.read(cx);
     let floating = ws.floating_host().read(cx);
     names
         .iter()
         .filter_map(|name| {
             let open = ws.is_panel_shown(name, cx);
-            if is_plugin_panel(name) && !open && !offered.contains(name) {
+            let plugin = plugins.get(name);
+            if is_plugin_panel(name) && !open && plugin.is_none_or(|panel| !panel.is_shown) {
                 return None;
             }
             let title = match ws.catalog().get(name) {
@@ -200,9 +203,8 @@ fn panels_of(workspace: &Entity<DockWorkspace>, cx: &mut App) -> Vec<PanelStatus
                 open,
                 floating: !open || floating.is_floating(name),
                 focused: focused.as_deref() == Some(name.as_str()),
-                plugin: cx
-                    .try_global::<PanelRegistrationStore>()
-                    .and_then(|store| store.get(name)?.plugin()),
+                icon: plugin.map_or(ids::icon(name).into(), |panel| panel.icon.clone().into()),
+                plugin: plugin.map(|panel| panel.plugin_name.clone().into()),
             })
         })
         .collect()

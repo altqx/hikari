@@ -698,7 +698,7 @@ let picked = call("quick_pick.ask", json!({
     "items": [
         { "id": "main", "label": "Main", "description": "Default dialogue" },
         { "kind": "separator", "label": "Signs" },
-        { "id": "sign", "label": "Sign", "detail": "Top, 48 px", "icon": "style" },
+        { "id": "sign", "label": "Sign", "detail": "Top, 48 px", "icon": "styles" },
     ],
 }))?;
 let style = picked["items"][0].as_str();

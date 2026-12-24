@@ -13,7 +13,7 @@ use hikari_shell::controls::{Button, ComboBox, LinkButton, ScrollBar, TextField,
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
 };
-use hikari_theme::{IconBridge, ThemeMetrics};
+use hikari_theme::{IconBridge, IconColours, ThemeMetrics};
 
 use crate::installing::text;
 use crate::manifest_text::say;
@@ -252,9 +252,10 @@ impl MarketView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let picture = self.market.update(cx, |market, cx| {
-            market.media(&listing.icon, MediaKind::Icon, cx)
-        });
+        let kind = MediaKind::Icon(IconColours::from_theme(&active_theme(cx)));
+        let picture = self
+            .market
+            .update(cx, |market, cx| market.media(&listing.icon, kind, cx));
         plugin_picture(picture, side, window, cx)
     }
 
