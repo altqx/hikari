@@ -6,13 +6,13 @@ mod common;
 use std::collections::HashSet;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{App, AppContext as _, Context, Entity, TestAppContext, VisualTestContext, px};
+use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext, px};
 use hikari_document::document_files::ProjectGarbageEdit;
 use hikari_document::{LineId, Selection, StagedOpen};
 use hikari_export::{ExportFormat, srv3_style_options};
@@ -614,6 +614,60 @@ fn only_an_ass_export_goes_on_to_the_mux_window(cx: &mut TestAppContext) {
     assert_eq!(*muxed.lock().unwrap(), [expected]);
 }
 
+fn open_hss(workspace: &Entity<WorkspaceEntity>, path: PathBuf, text: &str, cx: &mut App) {
+    fs::write(&path, text).expect("write the episode");
+    let staged = StagedOpen {
+        loaded: open_hss_file(text.as_bytes(), &path, None),
+        path,
+        file_bytes: text.as_bytes().to_vec(),
+        replaces: None,
+    };
+    workspace.update(cx, |workspace, cx| {
+        workspace
+            .activate_staged(staged, cx)
+            .expect("open the episode")
+    });
+}
+
+#[gpui::test]
+fn a_hss_starts_with_ass_and_keeps_its_last_format_apart_from_other_files(cx: &mut TestAppContext) {
+    const PLAIN: &str = "HikariSub Source 1\n\n@aaaaaaaa 1 2\nstyle: Default\n> First\n";
+    let dir = temp_dir("export-hss-format");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let dialog = cx.update(|cx| {
+        let (workspace, settings) = (env.workspace.clone(), env.settings.clone());
+        let focus = env.editor_focus.clone();
+        cx.new(|cx| ExportDialogView::new(workspace, settings, focus, cx))
+    });
+    let mut starts_with = |name: &str, then: Option<&str>| {
+        let format = cx.update(|cx| {
+            if name.ends_with(".hss") {
+                open_hss(&env.workspace, dir.join(name), PLAIN, cx);
+            } else {
+                open_ass_in_workspace(&env.workspace, &dir, name, K_SUBTITLES, cx);
+            }
+            dialog.update(cx, |dialog, cx| {
+                assert!(dialog.open_for_active_document(cx));
+                let format = dialog.format();
+                if let Some(then) = then {
+                    let file = dir.join(format!("{name}.{then}"));
+                    dialog.choose(then, file.to_string_lossy(), cx);
+                }
+                format
+            })
+        });
+        if then.is_some() {
+            run(&dialog, cx);
+        }
+        format
+    };
+    assert_eq!(starts_with("a.ass", Some("vtt")), ExportFormat::Srt);
+    assert_eq!(starts_with("b.hss", Some("ttml")), ExportFormat::Ass);
+    assert_eq!(starts_with("c.ass", Some("sbv")), ExportFormat::WebVtt);
+    assert_eq!(starts_with("d.hss", None), ExportFormat::Ttml);
+    assert_eq!(starts_with("e.ass", None), ExportFormat::Sbv);
+}
+
 #[gpui::test]
 fn a_hss_export_is_compiled_and_writes_nothing_when_lines_are_missing(cx: &mut TestAppContext) {
     const OPENING: &str = "HikariSub Source 1
@@ -651,18 +705,7 @@ sound
     fs::write(dir.join("op.hss"), OPENING).expect("write the opening");
     let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
     let open = |name: &str, text: &str, cx: &mut TestAppContext| {
-        let path = dir.join(name);
-        fs::write(&path, text).expect("write the episode");
-        let staged = StagedOpen {
-            loaded: open_hss_file(text.as_bytes(), &path, None),
-            path,
-            file_bytes: text.as_bytes().to_vec(),
-            replaces: None,
-        };
-        let open = |ws: &mut WorkspaceEntity, cx: &mut Context<WorkspaceEntity>| {
-            ws.activate_staged(staged, cx).expect("open the episode")
-        };
-        cx.update(|cx| env.workspace.update(cx, open));
+        cx.update(|cx| open_hss(&env.workspace, dir.join(name), text, cx));
     };
     let export = |file: &str, format: &str, lines: &str, cx: &mut TestAppContext| {
         let path = dir.join(file);
