@@ -688,6 +688,7 @@ mod tests {
     use hikari_matroska::mux::MuxTrackPlan;
     use hikari_matroska::mux::chapters::{ChapterAtom, parse_chapters_xml};
     use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
+    use hikari_matroska::mux::presets::NamePatterns;
     use hikari_matroska::mux::recipes::MuxPreset;
     use hikari_shell::{DocumentSessionEntity, OpenProject};
 
@@ -870,6 +871,7 @@ mod tests {
                 video: &video,
                 is_new_video,
                 script: &script,
+                names: &NamePatterns::default(),
                 fonts: &[],
             };
             let mut same = first.plan.clone();

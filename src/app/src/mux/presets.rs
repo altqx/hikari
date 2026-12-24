@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use gpui::App;
-use hikari_matroska::mux::presets::{PresetId, Presets};
+use hikari_matroska::mux::presets::{NamePatterns, PresetId, Presets};
 use hikari_matroska::mux::recipes::MuxPreset;
 use hikari_settings::{WindowId, write_file_atomically};
 use hikari_shell::{OpenProject, window_project};
@@ -36,6 +36,13 @@ pub(super) struct AllowedPreset {
     pub preset: MuxPreset,
     /// The folder of an untrusted Project: its preset gets no options and no output elsewhere.
     pub confined_to: Option<PathBuf>,
+}
+
+impl AllowedPreset {
+    pub(super) fn add_names_to(&self, names: &mut NamePatterns) {
+        let MuxPreset { output, title, .. } = &self.preset;
+        names.add(output.as_deref(), title.as_deref());
+    }
 }
 
 pub(super) enum NotSaved {

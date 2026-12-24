@@ -9,7 +9,7 @@ use hikari_matroska::mux::chapters::{
 use hikari_matroska::mux::cli::{MuxCli, MuxCliTask};
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
 use hikari_matroska::mux::in_place::{InPlaceEdit, TrackChange, VideoChange};
-use hikari_matroska::mux::presets::preset_from_plan;
+use hikari_matroska::mux::presets::{NamePatterns, preset_from_plan};
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::recipes::{
     AddedSubtitle, MuxInputs, MuxPreset, build_mkvmerge_options, build_plan_from_preset,
@@ -534,7 +534,13 @@ fn options_hold_every_choice_and_only_what_the_version_knows() {
     );
 
     let source = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
-    let template = preset_from_plan(&plan, &source, &MuxPreset::default(), "out.mkv", &tokens());
+    let template = preset_from_plan(
+        &plan,
+        &source,
+        &NamePatterns::default(),
+        "out.mkv",
+        &tokens(),
+    );
     let reused = plan_with(&template, Path::new("ep05.mkv"), &[], None, "out.mkv");
     assert_eq!(reused.additional_options, plan.additional_options);
 }
@@ -588,8 +594,8 @@ fn a_saved_template_gives_the_next_episode_the_same_choices() {
     plan.tracks[3].name = Some("Napisy".to_owned());
     plan.tracks[3].language = Some("pl".to_owned());
 
-    let unused = MuxPreset::default();
-    let template = preset_from_plan(&plan, &source, &unused, "mux/ep04.mkv", &tokens());
+    let names = NamePatterns::default();
+    let template = preset_from_plan(&plan, &source, &names, "mux/ep04.mkv", &tokens());
     let saved = toml::to_string(&template).unwrap();
     let template: MuxPreset = toml::from_str(&saved).unwrap();
     assert_eq!(template.output.as_deref(), Some("mux/{video}.mkv"));

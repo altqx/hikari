@@ -7,7 +7,7 @@ use hikari_hss::{HssBlock, HssDocument, IncludeError, IncludeLimits, resolve_inc
 use hikari_hss_mux::{picks_of, picks_with_includes, set_picks};
 use hikari_hss_session::{FsIncludeResolver, HssBinding, edit_hss};
 use hikari_matroska::mux::picks::{MuxPicks, PicksBefore, PicksPlace, changed_picks, named_file};
-use hikari_matroska::mux::presets::stays_inside;
+use hikari_matroska::mux::presets::{NamePatterns, stays_inside};
 use hikari_matroska::mux::{MuxError, MuxPlan};
 use hikari_shell::{DocumentSessionEntity, OpenProject, WorkspaceHandle};
 use hikari_video::sources::is_dummy_video;
@@ -60,6 +60,7 @@ pub(super) struct Choices<'a> {
     pub video: &'a Video,
     pub is_new_video: bool,
     pub script: &'a Script,
+    pub names: &'a NamePatterns,
     pub fonts: &'a [(String, Option<bool>)],
 }
 
@@ -233,6 +234,12 @@ impl FilePicks {
         }
     }
 
+    pub(super) fn add_names_to(&self, names: &mut NamePatterns) {
+        for picks in [&self.imported, &self.own, &self.series] {
+            names.add(picks.output.as_deref(), picks.title.as_deref());
+        }
+    }
+
     pub(super) fn chosen_attachments(&self) -> BTreeMap<String, bool> {
         let all = [&self.series, &self.own, &self.imported].into_iter();
         all.flat_map(|picks| &picks.attachment)
@@ -283,6 +290,7 @@ impl FilePicks {
             without: choices.without_own,
             with: choices.as_kept,
             own: &self.own,
+            names: choices.names,
             fonts: choices.fonts,
         };
         let place = self.place(choices.video, choices.script);
