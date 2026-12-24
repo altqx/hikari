@@ -3,11 +3,11 @@ use crate::motion::covers;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{BlockMeta, HssBlock, HssDocument, HssId, TemplateBlock};
 use hikari_hss_session::{
-    HssBinding, edit_hss, generator_of, give_copy, insert_block, is_effect_line, note_left_out,
-    release_effects,
+    HssBinding, edit_hss, edit_karaoke, generator_of, give_copy, insert_block, is_effect_line,
+    note_left_out, release_effects,
 };
 use hikari_subtitle::{Line, LineId, Record, SharedLine};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What makes the generated Lines of one source, for [`paste_effect`]. It stays usable after its file closes.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,11 +53,9 @@ pub fn copy_effect(document: &SubtitleDocument, line: LineId) -> Option<CopiedEf
     if let Some(&block) = makers.iter().find(is_effect) {
         return Some(CopiedEffect::Block(Box::new(block.clone())));
     }
-    let id = binding.hss_id(line);
-    let block = id.and_then(|id| binding.hss().block_by_id(&id));
-    let (name, mut makers) = match block {
-        Some(HssBlock::Karaoke(karaoke)) => (karaoke.style.clone(), makers),
-        _ => {
+    let (name, mut makers) = match binding.karaoke_block(line) {
+        Some(karaoke) => (karaoke.style.clone(), makers),
+        None => {
             let name = String::from_utf8(document.line(line)?.style.clone()).ok()?;
             let runs = |block: &&HssBlock| is_graph(block) && runs_on(block, &name);
             let graphs = binding.hss().blocks.iter().filter(runs).collect();
@@ -244,20 +242,20 @@ fn paste_style(
     let fits_lines = makers.iter().any(is_graph);
     let own_makers = binding.line_makers(document);
     let mut pasted = PastedEffect::default();
-    let mut karaoke = BTreeSet::new();
+    let mut karaoke = BTreeMap::new();
     let mut restyled: Vec<Line> = Vec::new();
     let mut sources = Vec::new();
     for &line in lines {
         let id = binding.hss_id(line);
-        let block = id.as_ref().and_then(|id| binding.hss().block_by_id(id));
+        let block = binding.karaoke_block(line);
         let style = match block {
-            Some(HssBlock::Karaoke(block)) => {
-                if karaoke.contains(&block.id) {
+            Some(block) => {
+                if karaoke.contains_key(&block.id) {
                     continue;
                 }
                 block.style.clone()
             }
-            _ => {
+            None => {
                 if !fits_lines || !is_effect_line(document, &binding, line) {
                     pasted.unfit += 1;
                     continue;
@@ -271,8 +269,8 @@ fn paste_style(
         }
         pasted.replaced += usize::from(!own_makers.of(line).is_empty());
         pasted.lines += 1;
-        if let Some(HssBlock::Karaoke(block)) = block {
-            karaoke.insert(block.id.clone());
+        if let Some(block) = block {
+            karaoke.insert(block.id.clone(), line);
         } else {
             sources.push(binding.id_for(line).ok()?);
             restyled.push(Line {
@@ -293,7 +291,7 @@ fn paste_style(
         }
     }
     let ids = unused_ids(&binding, makers.len())?;
-    let restyled_sources: Vec<HssId> = karaoke.iter().chain(&sources).cloned().collect();
+    let restyled_sources: Vec<HssId> = karaoke.keys().chain(&sources).cloned().collect();
     let mut left_out = 0;
     let edited = edit_hss(document, |hss| {
         left_out = release_effects(hss, &restyled_sources, |block| {
@@ -304,16 +302,12 @@ fn paste_style(
                 insert_block(hss, for_style(maker, &name, id));
             }
         }
-        for block in &mut hss.blocks {
-            if let HssBlock::Karaoke(block) = block
-                && karaoke.contains(&block.id)
-            {
-                block.style.clone_from(&name);
-            }
-        }
         Ok::<(), ()>(())
     });
     edited.ok()?;
+    for &line in karaoke.values() {
+        edit_karaoke(document, line, |block| block.style.clone_from(&name)).ok()?;
+    }
     note_left_out(document, left_out);
     let mut restyled = restyled.into_iter();
     restyled
@@ -342,7 +336,9 @@ pub fn paste_effect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hikari_hss_session::open_hss;
+    use hikari_ass::load_ass;
+    use hikari_hss::TemplaterKind;
+    use hikari_hss_session::{convert_to_hss, karaoke_to_blocks, open_hss, templates_to_blocks};
     use hikari_motion_data::FrameTimes;
 
     const HEAD: &str = "HikariSub Source 1\nseed: q4m7d2xa\n\n[style Default]\nfont: 72 Arial\n\n";
@@ -486,5 +482,33 @@ mod tests {
             let selecting = saved.blocks.iter().filter(|block| runs_on(block, name));
             assert_eq!(selecting.count(), *templates, "{name}");
         }
+    }
+
+    #[test]
+    fn karaoke_that_was_converted_gives_and_takes_effects_without_reopening() {
+        let ass = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
+            Format: Name, Fontname, Fontsize\nStyle: OP,Arial,50\nStyle: ED,Arial,50\n\n[Events]\n\
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Comment: 0,0:00:00.00,0:00:00.00,OP,,0,0,0,template syl,{\\fscx!math.random(100)!}\n\
+            Dialogue: 0,0:00:01.00,0:00:02.00,OP,,0,0,0,,{\\k50}la{\\k50}la\n\
+            Dialogue: 0,0:00:03.00,0:00:04.00,ED,,0,0,0,,{\\k50}lo{\\k50}lo\n";
+        let mut document = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+        let conversion = convert_to_hss(&document, "song.ass".as_ref()).unwrap();
+        document.set_native(Some(conversion.native));
+        assert_eq!(karaoke_to_blocks(&mut document), 2);
+        assert_eq!(
+            templates_to_blocks(&mut document, TemplaterKind::Aegisub),
+            1
+        );
+
+        let lines = lines_of(&document);
+        let copied = copy_effect(&document, lines[0]).expect("a template runs on it");
+        paste_effect(&mut document, &lines[1..], &copied, &Inputs::default()).unwrap();
+        let saved = saved(&document);
+        let styles = saved.blocks.iter().filter_map(|block| match block {
+            HssBlock::Karaoke(karaoke) => Some(&*karaoke.style),
+            _ => None,
+        });
+        assert_eq!(styles.collect::<Vec<_>>(), ["OP", "OP"]);
     }
 }
