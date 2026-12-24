@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 use super::ass_conversion::has_extension;
 use super::dialog_window::{
     accept, body_text, check_box, close, default_button, footer, handle, open_hosted, palette,
-    plain_button, section_label, tr, tr_args, tr_count,
+    plain_button, section_label, spoken_text, tr, tr_args, tr_count,
 };
 use super::hss::{NotSaved, tell_not_saved};
 use super::message_box::{DefaultButton, Message, Severity, ask_or};
@@ -504,7 +504,7 @@ impl Render for ConvertDialog {
             .flex_col()
             .gap(px(12.0))
             .w(px(460.0))
-            .child(div().child(plan.intro.clone()));
+            .child(spoken_text("hss-convert-intro", plan.intro.clone()));
         if !plan.changes.is_empty() {
             let title = tr(cx, "hss-convert-changes");
             body = body.child(list("hss-convert-changes", title, &plan.changes, cx));

@@ -1,9 +1,11 @@
+use std::iter;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, FontWeight, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
+use hikari_a11y::ControlA11yExt as _;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{DialogContent, DialogWindowSpec, Modality, dialog_text_size};
 
@@ -142,6 +144,8 @@ pub(super) fn message_body(
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let p = palette(cx);
+    let spoken = iter::once(&text).chain(&detail).map(SharedString::as_ref);
+    let spoken = spoken.collect::<Vec<_>>().join("\n");
     let (role, colour, accent) = match severity {
         Severity::Info => ("notice-info", p.raw_text, p.raw_accent),
         Severity::Warning => ("notice-warning", p.raw_warning, p.raw_warning),
@@ -154,6 +158,8 @@ pub(super) fn message_body(
     body_text(
         row.child(
             div()
+                .id("message-text")
+                .a11y_static_text(spoken)
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
