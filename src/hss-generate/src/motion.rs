@@ -1,10 +1,11 @@
 use crate::{Inputs, Made, generated_line, source_document};
+use hikari_document::SubtitleDocument;
 use hikari_hss::{
     BlockMeta, GeneratorContext, GeneratorFailure, HssBlock, HssId, MadePlace, MotionBlock,
     MotionFrame, parse_hss_number,
 };
 use hikari_motion_data::{FrameTimes, MotionFollow, MotionOptions, Track, follow_track};
-use hikari_subtitle::DocumentTime;
+use hikari_subtitle::{DocumentTime, Line};
 
 const VERSION: u32 = 1;
 const NOT_COVERED: &str = "tracking-the-data-doesn-t-cover";
@@ -208,6 +209,20 @@ fn set_name(seed: u64) -> String {
         low >> 52,
         low & 0xffff_ffff_ffff
     )
+}
+
+/// Whether the track has a place for every frame of `line`. `None` when only the video could tell.
+pub(crate) fn covers(
+    motion: &MotionBlock,
+    document: &SubtitleDocument,
+    line: &Line,
+    inputs: &Inputs,
+) -> Option<bool> {
+    let times = frame_times(motion, inputs).ok()?;
+    let (first, _) = motion.frames?;
+    let track = track_of(motion, &motion.track).ok()?;
+    let options = options_of(motion).ok()?;
+    Some(follow_track(document, line, first, &times, &track, &options, "").is_some())
 }
 
 fn moved(time: DocumentTime, by: i64) -> DocumentTime {

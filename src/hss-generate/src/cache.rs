@@ -570,11 +570,10 @@ fn used_styles(lines: &[GeneratedAssLine], mut styles: Vec<StyleRecord>) -> Vec<
 fn read_by_graph(graph: &GraphBlock, blocks: &[HssBlock]) -> Digest32 {
     let only_style = parse_graph(&graph.body.join("\n"))
         .ok()
-        .filter(|body| body.target == GraphTarget::Karaoke && !body.all_styles)
-        .and(graph.style.as_ref());
+        .is_some_and(|body| body.target == GraphTarget::Karaoke && !body.all_styles);
     let read = blocks.iter().filter_map(|block| match block {
         HssBlock::Line(line)
-            if line.effect.is_empty() && only_style.is_some_and(|style| *style != line.style) =>
+            if line.effect.is_empty() && only_style && !graph.selects(&line.style) =>
         {
             Some(Vec::new())
         }
@@ -901,7 +900,14 @@ impl GeneratorProvider for CachedGenerators<'_> {
         source: &HssBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Made {
-        let call = self.call(MadeBy::EffectOrMotion(&effect.id), source, ctx);
+        let mut call = self.call(MadeBy::EffectOrMotion(&effect.id), source, ctx);
+        if let Some(call) = &mut call
+            && effect.sources.len() > 1
+            && (ctx.forced_only || ctx.no_sdh)
+        {
+            let version = [ctx.forced_only, ctx.no_sdh].map(u8::from);
+            call.key = Hasher::default().part(call.key).part(version).finish();
+        }
         self.lines(call, ctx, || {
             self.setup.generators.run_effect(effect, source, ctx)
         })
@@ -1264,13 +1270,20 @@ style: Song
             ("Glow, soft", "Glow", 2),
             ("50 ke", "50 k", 4),
             ("class: syl", "class: line", 4),
-            ("style: Sign\n> three", "style: Song\n> three", 5),
+            ("style: Sign\n> three", "style: Song\n> three", 4),
             ("60 Noto", "61 Noto", 7),
             ("seed: a2b3c4d5", "seed: b2b3c4d5", 7),
         ] {
             compiled(setup, &FILE.replace(from, to));
             assert_eq!(runs.count(), reruns, "{to}");
         }
+        let options = CompileOptions {
+            no_sdh: true,
+            ..CompileOptions::default()
+        };
+        let cached = CachedGenerators::new(setup);
+        compile_to_ass(&document(FILE), None, &cached, &options).unwrap();
+        assert_eq!(runs.count(), 2, "Lines left out move a gradient's strips");
     }
 
     #[test]

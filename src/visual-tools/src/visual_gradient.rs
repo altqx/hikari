@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::f64::consts::PI;
 
 use hikari_seams::TextMeasurePort;
@@ -676,7 +677,7 @@ impl GradientTool {
                     y: -edge.y,
                 };
             }
-            let skew = dot(edge, frame.dir).atan2(dot(edge, frame.edge)) * 180.0 / PI;
+            let skew = dot(edge, frame.dir).exact_atan2(dot(edge, frame.edge)) * 180.0 / PI;
             if skew.abs() >= 90.0 {
                 return;
             }
@@ -759,7 +760,7 @@ impl GradientTool {
                             y: -arm.y,
                         };
                     }
-                    let skew = dot(arm, square.dir).atan2(dot(arm, square.edge)) * 180.0 / PI;
+                    let skew = dot(arm, square.dir).exact_atan2(dot(arm, square.edge)) * 180.0 / PI;
                     self.spec.skew = ((skew * 10.0).round() / 10.0).clamp(-85.0, 85.0);
                 }
             }

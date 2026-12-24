@@ -615,6 +615,11 @@ impl HssBinding {
         }
     }
 
+    /// The file's name of the style that the Document shows as `shown`.
+    pub fn stored_style(&self, shown: &str) -> String {
+        self.style_names().stored(shown.as_bytes())
+    }
+
     pub(crate) fn style_names(&self) -> StyleNames {
         let included = self.included.iter().flat_map(|included| &included.styles);
         let own = self.hss.blocks.iter().filter_map(|block| match block {

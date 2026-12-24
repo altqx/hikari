@@ -181,7 +181,7 @@ impl LeftOut {
 }
 
 /// Notes in `document` that the edit it comes from left `changes` out.
-pub(crate) fn note_left_out(document: &mut SubtitleDocument, changes: usize) {
+pub fn note_left_out(document: &mut SubtitleDocument, changes: usize) {
     if let (Some(left_out), Some(binding)) = (LeftOut::new(changes), HssBinding::of(document)) {
         let mut binding = binding.clone();
         binding.left_out = Some(left_out);

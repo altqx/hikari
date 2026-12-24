@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::collections::BTreeSet;
 
 use hikari_document::{Command, CommandRefusal, DocumentSession};
@@ -461,7 +462,12 @@ fn moved_clip(args: &[u8], dx: f64, dy: f64) -> Vec<u8> {
     {
         let mut out = parts[0].to_vec();
         out.push(b',');
-        out.extend_from_slice(&moved_drawing(parts[1], dx, dy, 2.0_f64.powf(scale - 1.0)));
+        out.extend_from_slice(&moved_drawing(
+            parts[1],
+            dx,
+            dy,
+            2.0_f64.exact_powf(scale - 1.0),
+        ));
         return out;
     }
     moved_drawing(args, dx, dy, 1.0)

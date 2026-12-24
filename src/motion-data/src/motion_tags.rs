@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
@@ -874,7 +875,7 @@ fn clip_to_float(tag: &str) -> String {
     let Some(scale) = parse_strict_number(scale_str) else {
         return tag.to_owned();
     };
-    let divisor = 2.0_f64.powf(scale - 1.0);
+    let divisor = 2.0_f64.exact_powf(scale - 1.0);
     if !divisor.is_finite() || divisor == 0.0 {
         return tag.to_owned();
     }
@@ -963,10 +964,10 @@ impl ResolvedTrack {
         let dx = (px - self.x[r]) * frame.ratio;
         let dy = (py - self.y[r]) * frame.ratio;
         let radius = (dx * dx + dy * dy).sqrt();
-        let angle = dy.atan2(dx) * DEG;
+        let angle = dy.exact_atan2(dx) * DEG;
         [
-            frame.x + radius * ((angle - frame.turn) * RAD).cos(),
-            frame.y + radius * ((angle - frame.turn) * RAD).sin(),
+            frame.x + radius * ((angle - frame.turn) * RAD).exact_cos(),
+            frame.y + radius * ((angle - frame.turn) * RAD).exact_sin(),
         ]
     }
 }
@@ -1365,7 +1366,7 @@ fn bake(pieces: &mut [Piece], line: &PreparedLine, setup: &Setup<'_>, time: &Fra
             } else {
                 f64::NEG_INFINITY
             };
-            let progress = linear.powf(t.accel);
+            let progress = linear.exact_powf(t.accel);
             let mut targets: Vec<(Kind, Vec<Value>)> = Vec::new();
             for sub in split_tags(t.effect) {
                 let e = view_tag(&sub);

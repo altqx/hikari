@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use hikari_document::SubtitleDocument;
 use hikari_seams::TextMeasurePort;
 use hikari_subtitle::{IntField, Line, LineId, LineVisibility};
@@ -1175,7 +1176,7 @@ pub fn draw_dashed_line(out: &mut Overlay, vector: &[PointF], dash_len: i32, col
     for pair in vector.windows(2) {
         let dx = f64::from(pair[0].x) - f64::from(pair[1].x);
         let dy = f64::from(pair[0].y) - f64::from(pair[1].y);
-        let len_f64 = dx.hypot(dy);
+        let len_f64 = dx.exact_hypot(dy);
         if !len_f64.is_finite() || len_f64 <= 0.0 {
             return;
         }

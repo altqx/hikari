@@ -97,6 +97,48 @@ mod runtime {
         }
     }
 
+    /// Lets this process use at most `bytes` of memory from now on. Best effort.
+    pub fn limit_memory(bytes: u64) {
+        #[cfg(target_os = "linux")]
+        {
+            let limit = libc::rlimit {
+                rlim_cur: bytes,
+                rlim_max: libc::RLIM_INFINITY,
+            };
+            // SAFETY: `limit` is a valid `rlimit` that outlives the call.
+            unsafe { libc::setrlimit(libc::RLIMIT_DATA, &raw const limit) };
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject,
+            };
+            use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            limits.ProcessMemoryLimit = usize::try_from(bytes).unwrap_or(usize::MAX);
+            // SAFETY: `limits` is the structure this information class takes and outlives the
+            // calls; the job stays open, so its limit holds until the process ends.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if !job.is_null() {
+                    SetInformationJobObject(
+                        job,
+                        JobObjectExtendedLimitInformation,
+                        (&raw const limits).cast(),
+                        std::mem::size_of_val(&limits) as u32,
+                    );
+                    AssignProcessToJobObject(job, GetCurrentProcess());
+                }
+            }
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let _ = bytes;
+    }
+
     fn begin_ffi_cast(lua: &Lua, opaque_types: &[&str]) -> Result<Function> {
         let require: Function = lua.globals().get("require")?;
         let ffi: Table = require.call("ffi")?;

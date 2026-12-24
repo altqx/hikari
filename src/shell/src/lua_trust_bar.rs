@@ -2,13 +2,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ElementId, IntoElement, Pixels, RenderOnce, SharedString, TextRun, Window,
+    App, Bounds, ElementId, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window,
     accesskit, canvas, div, prelude::*, px,
 };
-use hikari_theme::{Colour, UiFont};
+use hikari_theme::Colour;
 
 use crate::controls::{
-    Button, ControlColours, HkTooltip as _, LinkButton, Popover, PopoverHandler, icon_element, rgba,
+    Button, ControlColours, HkTooltip as _, LinkButton, Popover, PopoverHandler, icon_element,
+    rgba, text_width,
 };
 use crate::{I18nHandle, LocaleDirectionExt as _, program_direction};
 
@@ -51,22 +52,6 @@ fn record(place: &Place) -> impl IntoElement {
         .size_full()
 }
 
-fn text_width(text: &SharedString, window: &Window, cx: &App) -> Pixels {
-    let ui = UiFont::current(cx);
-    let run = TextRun {
-        len: text.len(),
-        font: gpui::font(ui.family),
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_line(text.clone(), ui.size, &[run], None)
-        .width
-}
-
 fn text(id: &str, cx: &App) -> SharedString {
     cx.try_global::<I18nHandle>().map_or_else(
         || id.to_owned().into(),
@@ -106,7 +91,7 @@ impl RenderOnce for LuaTrustBar {
         let trust = Rc::clone(&self.on_trust);
         let cut_off = message_at
             .get()
-            .is_some_and(|at| at.size.width < text_width(&message, window, cx));
+            .is_some_and(|at| at.size.width < text_width(&message, FontWeight::NORMAL, window, cx));
         let toggle = open.clone();
         let mut bar = div()
             .id(self.id.clone())

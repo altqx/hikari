@@ -519,10 +519,22 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
 
     let (top, bottom) = (6.0, 394.0);
     assert_eq!(row_at(vcx, "down", top).as_deref(), Some("ROW_0"));
-    assert_eq!(row_at(vcx, "end", bottom).as_deref(), Some("ROW_40"));
+    let to_the_end = vec!["down"; 41].join(" ");
+    assert_eq!(row_at(vcx, &to_the_end, bottom).as_deref(), Some("ROW_40"));
+    for key in ["home", "end", "pageup", "pagedown"] {
+        let keys = format!("down down {key} enter");
+        assert_eq!(
+            row_at(vcx, &keys, bottom).as_deref(),
+            Some("ROW_1"),
+            "{key} leaves the highlight where it is, as in qt-final"
+        );
+    }
     assert_eq!(row_at(vcx, "up", top).as_deref(), Some("ROW_0"));
-    assert_eq!(row_at(vcx, "end home", top).as_deref(), Some("ROW_0"));
-    assert_eq!(row_at(vcx, "end down", bottom).as_deref(), Some("ROW_40"));
+    let to_the_end_and_back = format!("{to_the_end} {}", vec!["up"; 40].join(" "));
+    assert_eq!(
+        row_at(vcx, &to_the_end_and_back, top).as_deref(),
+        Some("ROW_0")
+    );
     assert_eq!(row_at(vcx, "down up", top).as_deref(), Some("ROW_0"));
     let thirty_downs = vec!["down"; 30].join(" ");
     assert_eq!(

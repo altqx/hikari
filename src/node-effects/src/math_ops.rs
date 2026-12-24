@@ -1,3 +1,5 @@
+use hikari_cmath_sys::ExactMaths;
+
 /// One input port read by a `math.calculate` operation, with its Node panel display label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OperationInput {
@@ -246,7 +248,7 @@ fn degrees(radians: f64) -> f64 {
 fn wave_shape(op: &str, phase: f64) -> f64 {
     let f = phase - phase.floor();
     match op {
-        "wave_sine" => millionths((1.0 - (f * 2.0 * std::f64::consts::PI).cos()) / 2.0),
+        "wave_sine" => millionths((1.0 - (f * 2.0 * std::f64::consts::PI).exact_cos()) / 2.0),
         "wave_triangle" => {
             if f < 0.5 {
                 2.0 * f
@@ -323,15 +325,15 @@ pub fn calculated(op: &str, input: &Operands<'_>) -> MathResult {
         "multiply" => ok(a * b),
         "divide" => ok(a / b),
         "modulo" => ok(a - (a / b).floor() * b),
-        "power" => ok(a.powf(b)),
+        "power" => ok(a.exact_powf(b)),
         "minimum" => ok(a.min(b)),
         "maximum" => ok(a.max(b)),
         "floor" => ok(a.floor()),
         "ceil" => ok(a.ceil()),
         "round" => ok((a + 0.5).floor()),
         "absolute" => ok(a.abs()),
-        "sine" => ok(millionths((a * std::f64::consts::PI / 180.0).sin())),
-        "cosine" => ok(millionths((a * std::f64::consts::PI / 180.0).cos())),
+        "sine" => ok(millionths((a * std::f64::consts::PI / 180.0).exact_sin())),
+        "cosine" => ok(millionths((a * std::f64::consts::PI / 180.0).exact_cos())),
         "clamp" => ok(a.max(b).min(c)),
         "lerp" => ok(a + (b - a) * c),
         "map_range" => ok(input.d + (a - b) * (input.e - input.d) / (c - b)),
@@ -367,19 +369,19 @@ pub fn calculated(op: &str, input: &Operands<'_>) -> MathResult {
                     problem: Some("takes the log of 0 or less, so it gives 0".to_owned()),
                 }
             } else {
-                ok(millionths(a.ln()))
+                ok(millionths(a.exact_ln()))
             }
         }
-        "exp" => ok(millionths(a.exp())),
-        "tangent" => ok(millionths((a * std::f64::consts::PI / 180.0).tan())),
-        "atan2" => ok(millionths(degrees(a.atan2(b)))),
+        "exp" => ok(millionths(a.exact_exp())),
+        "tangent" => ok(millionths((a * std::f64::consts::PI / 180.0).exact_tan())),
+        "atan2" => ok(millionths(degrees(a.exact_atan2(b)))),
         "distance" => {
             let dx = input.q.x - input.p.x;
             let dy = input.q.y - input.p.y;
             ok((dx * dx + dy * dy).sqrt())
         }
         "angle" => ok(millionths(degrees(
-            (input.p.y - input.q.y).atan2(input.q.x - input.p.x),
+            (input.p.y - input.q.y).exact_atan2(input.q.x - input.p.x),
         ))),
         _ if op.starts_with("wave_") => ok(b + (c - b) * wave_shape(op, a)),
         "ease" => ok(eased(a, input.ease)),

@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 hikari-ass = { workspace = true }
+hikari-cmath-sys = { workspace = true }
 hikari-document = { workspace = true }
 hikari-hss = { workspace = true }
 hikari-line-measures = { workspace = true }

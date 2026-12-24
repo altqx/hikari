@@ -43,8 +43,8 @@ mod bring_over;
 use bring_over::BringOver;
 use hikari_shell::controls::{
     BODY_TEXT, Button, CheckBox, ComboBox, ControlColours, FieldLook, FooterRole, LinkButton,
-    Segment, SegmentedButtons, SpinBox, SpinBoxEvent, control_focus, field_frame, focus_outline,
-    footer_order, pressable, tab_focused,
+    ScrollBar, Segment, SegmentedButtons, SpinBox, SpinBoxEvent, control_focus, field_frame,
+    focus_outline, footer_order, pressable, tab_focused,
 };
 
 use crate::home_view::direction;
@@ -70,6 +70,7 @@ pub const SAMPLE_FRAME_WIDTH: f32 = 420.0;
 pub const SAMPLE_FRAME_HEIGHT: f32 = 118.0;
 const LABEL_COLUMN: f32 = 110.0;
 const THEME_CARD_HEIGHT: f32 = 117.0;
+const THEME_CARD_PADDING: f32 = 6.0;
 const VIDEO_BLOCK: gpui::Rgba = gpui::Rgba {
     r: 0x0B as f32 / 255.0,
     g: 0x0E as f32 / 255.0,
@@ -268,6 +269,7 @@ pub struct GettingStartedView {
     steps_focus: FocusHandle,
     languages_focus: FocusHandle,
     languages_scroll: ScrollHandle,
+    page_scrolls: BTreeMap<Page, ScrollHandle>,
     autosave_files: Option<(Entity<SpinBox>, Subscription)>,
     _shortcuts: Subscription,
     pages: Vec<Page>,
@@ -369,6 +371,7 @@ impl GettingStartedView {
             steps_focus: cx.focus_handle().tab_stop(true),
             languages_focus: cx.focus_handle().tab_stop(true),
             languages_scroll: ScrollHandle::new(),
+            page_scrolls: BTreeMap::new(),
             autosave_files: None,
             _shortcuts: cx.observe_keystrokes(Self::on_shortcut),
             pages,
@@ -545,6 +548,7 @@ impl GettingStartedView {
             let theme = self.staged_theme(cx);
             let resolved = self.resolved(&theme);
             set_active_theme(theme.id, resolved, cx);
+            preview_icons(Some(&self.text("appearance.iconTheme")), cx);
         }
         if setting.is_none_or(|s| s == "program.language") {
             let index = self.int("program.language").max(0) as usize;
@@ -565,6 +569,7 @@ impl GettingStartedView {
         if let Some((id, resolved)) = self.start_theme.clone() {
             set_active_theme(id, resolved, cx);
         }
+        preview_icons(None, cx);
         preview_language(&self.start_language, cx);
     }
 
@@ -770,6 +775,7 @@ const FEWEST_AUTOSAVE_FILES: i64 = 2;
 const MOST_AUTOSAVE_FILES: i64 = 1_000_000;
 /// Space around a page's controls, so its scroll area doesn't cut their focus frames.
 const FOCUS_ROOM: f32 = 3.0;
+const SCROLL_BAR_ROOM: f32 = 12.0;
 const AUDIO_OUTPUT_CHOICES: &str = "AUDIO_OUTPUT_CHOICES";
 const AUDIO_OUTPUTS_CHANGED: &str = "AUDIO_OUTPUTS_CHANGED";
 
@@ -814,6 +820,17 @@ fn live_copy(cx: &App) -> Settings<MemoryStorage> {
         }
     }
     copy
+}
+
+fn preview_icons(theme: Option<&str>, cx: &mut App) {
+    let Some(icons) = IconBridge::try_global(cx) else {
+        return;
+    };
+    let before = icons.generation();
+    icons.set_preview_icon_theme(theme);
+    if icons.generation() != before {
+        cx.refresh_windows();
+    }
 }
 
 fn preview_language(tag: &str, cx: &mut App) {
@@ -1246,13 +1263,13 @@ impl GettingStartedView {
             name: name.clone(),
             description: String::new(),
             chosen,
-            padding: 6.0,
+            padding: THEME_CARD_PADDING,
         };
         let pick = move |this: &mut Self, cx: &mut Context<Self>| this.choose_theme(&theme, cx);
         self.card(card, pick, window, cx)
             .min_h(px(THEME_CARD_HEIGHT))
             .child(preview)
-            .child(div().w_full().line_clamp(2).child(name))
+            .child(div().w_full().line_clamp(2).text_ellipsis().child(name))
             .children(plugin.map(|plugin| muted_text(plugin, 11.0, cx).w_full().truncate()))
             .into_any_element()
     }
@@ -1277,7 +1294,10 @@ impl GettingStartedView {
                     .flex_row_for(direction(cx))
                     .gap(px(10.0))
                     .children(cards)
-                    .children((0..empty).map(|_| div().flex_1())),
+                    .children(
+                        (0..empty)
+                            .map(|_| div().flex_1().flex_basis(px(0.0)).p(px(THEME_CARD_PADDING))),
+                    ),
             );
         }
         rows.into_any_element()
@@ -2664,6 +2684,19 @@ impl Render for GettingStartedView {
             None => muted_text(tr(text, cx), 12.0, cx).into_any_element(),
         });
         let ui = UiFont::current(cx);
+        let scroll = self.page_scrolls.entry(self.pages[self.page]).or_default();
+        let scroll_bar = ScrollBar::vertical("getting-started-scroll", &*scroll).always_on();
+        let page = div()
+            .id("getting-started-page")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .p(px(FOCUS_ROOM))
+            .gap(px(14.0))
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .children(body);
         div()
             .id("getting-started")
             .w(px(BODY_WIDTH))
@@ -2706,16 +2739,21 @@ impl Render for GettingStartedView {
                     )
                     .child(
                         div()
-                            .id("getting-started-page")
+                            .relative()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_h_0()
                             .m(px(-FOCUS_ROOM))
-                            .p(px(FOCUS_ROOM))
-                            .gap(px(14.0))
-                            .overflow_y_scroll()
-                            .children(body),
+                            .child(page)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .end_for(direction(cx), px(-SCROLL_BAR_ROOM))
+                                    .child(scroll_bar),
+                            ),
                     )
                     .children(later.map(|l| {
                         div()

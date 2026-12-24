@@ -1,4 +1,5 @@
 use crate::script_resolution::atoi_bytes;
+use hikari_cmath_sys::ExactMaths;
 use hikari_document::SubtitleDocument;
 use hikari_subtitle::{Line, StyleValues, decode_styles, style_raw_fields};
 use std::collections::HashMap;
@@ -235,7 +236,7 @@ impl V3 {
 }
 
 fn turn_z(p: V3, frz: f64) -> V3 {
-    let (s, c) = frz.sin_cos();
+    let (s, c) = frz.exact_sin_cos();
     let ns = -s;
     V3 {
         x: p.x * c - p.y * ns,
@@ -245,7 +246,7 @@ fn turn_z(p: V3, frz: f64) -> V3 {
 }
 
 fn turn_x(p: V3, frx: f64) -> V3 {
-    let (s, c) = frx.sin_cos();
+    let (s, c) = frx.exact_sin_cos();
     let ns = -s;
     V3 {
         x: p.x,
@@ -255,7 +256,7 @@ fn turn_x(p: V3, frx: f64) -> V3 {
 }
 
 fn turn_y(p: V3, fry: f64) -> V3 {
-    let (s, c) = fry.sin_cos();
+    let (s, c) = fry.exact_sin_cos();
     V3 {
         x: p.x * c - p.z * s,
         y: p.y,
@@ -792,17 +793,17 @@ pub fn quad_to_transform(
     }
 
     let mut n = (r[1] - r[0]).cross(r[3] - r[0]);
-    let mut fry = (-n.x / n.z).atan();
+    let mut fry = (-n.x / n.z).exact_atan();
     if n.z < 0.0 {
         fry += PI;
     }
     n = turn_y(n, -fry);
-    let frx = (n.y / n.z).atan();
+    let frx = (n.y / n.z).exact_atan();
     for p in &mut r {
         *p = turn_x(turn_y(*p, -fry), -frx);
     }
     let mut ab = r[1] - r[0];
-    let mut frz = (-ab.y / ab.x).atan();
+    let mut frz = (-ab.y / ab.x).exact_atan();
     if ab.x < 0.0 {
         frz += PI;
     }
