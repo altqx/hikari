@@ -10,14 +10,17 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
-    IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+    IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, prelude::*,
+    px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::FontServicePort;
 use hikari_fonts_ui::FontServiceGlobal;
 use hikari_hss_generate::Stop;
 use hikari_matroska::mux::mtxcfg::NotImported;
-use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, free_name, mime_type_of};
+use hikari_matroska::mux::picks::{
+    AttachedFile, PicksLeftOut, free_name, mime_type_of, named_file,
+};
 use hikari_matroska::mux::presets::{NamePatterns, PresetId, preset_from_plan};
 use hikari_matroska::mux::queue::{MuxJobState, QueuedOutput};
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
@@ -25,13 +28,14 @@ use hikari_matroska::mux::{
     ChapterSourceChoice, MayReplace, MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxPlan,
     MuxSource, MuxTrackPlan, OutputTokens, TrackType, TypedName,
 };
+use hikari_settings::WindowId;
 use hikari_shell::controls::{
     ComboBox, EditableComboBox, FooterRole, ProgressBar, RadioButton, TextField,
 };
 use hikari_shell::{
-    CommandRegistry, FileDialogCallback, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, LogSeverity, OpenFileRequest, SaveFileRequest, active_settings_window,
-    ask_before_close, dialog_text_size, log_notice, video_filters,
+    CommandRegistry, DocumentSessionEntity, FileDialogCallback, FileDialogOutcome, FileDialogRole,
+    FileDialogService, FileFilter, LogSeverity, OpenFileRequest, SaveFileRequest, WorkspaceHandle,
+    active_settings_window, ask_before_close, dialog_text_size, log_notice, video_filters,
 };
 use hikari_tools_ui::is_valid_language_tag;
 use serde_json::Value;
@@ -172,6 +176,7 @@ pub(super) enum Start {
         picks: Result<Option<Box<FilePicks>>, String>,
         video: Option<PathBuf>,
         settings: Option<PathBuf>,
+        session: Option<WeakEntity<DocumentSessionEntity>>,
     },
     /// A job taken back from the queue.
     Job {
@@ -209,6 +214,7 @@ impl Drop for StopOnDrop {
 pub(super) struct MuxWindow {
     focus: FocusHandle,
     pub(super) script: Arc<Script>,
+    session: Option<WeakEntity<DocumentSessionEntity>>,
     pub(super) tools: Option<MkvToolNixTools>,
     pub(super) reading: Option<PathBuf>,
     read_count: u64,
@@ -290,16 +296,17 @@ pub(crate) fn pick_language(
 impl MuxWindow {
     pub(super) fn open(script: Script, presets: PresetList, start: Start, cx: &mut App) {
         let mut job_confined_to = None;
-        let (picks, video, to_import, taken) = match start {
+        let (picks, video, to_import, taken, session) = match start {
             Start::File {
                 picks,
                 video,
                 settings,
-            } => (picks, video, settings, None),
+                session,
+            } => (picks, video, settings, None, session),
             Start::Job { plan, confined_to } => {
                 job_confined_to = confined_to;
                 let video = plan.video_file().map(Path::to_path_buf);
-                (Ok(None), video, None, Some(plan))
+                (Ok(None), video, None, Some(plan), None)
             }
         };
         let (picks, picks_unreadable) = match picks {
@@ -339,6 +346,7 @@ impl MuxWindow {
             let mut this = Self {
                 focus,
                 script: Arc::new(script),
+                session,
                 tools: None,
                 reading: None,
                 read_count: 0,
@@ -588,7 +596,11 @@ impl MuxWindow {
             cx.new(|cx| InputState::new(window, cx).default_value(text))
         };
         self.title = field(plan.title.as_deref().unwrap_or_default());
-        self.shown_output = plan.output_path.to_string_lossy().trim().to_owned();
+        self.shown_output = plan
+            .output_path
+            .to_string_lossy()
+            .trim()
+            .replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR);
         self.output = field(&self.shown_output);
         self.start = tidied(plan.clone());
         if let Stage::AskingToEditInPlace(_) = self.stage {
@@ -1006,7 +1018,7 @@ impl MuxWindow {
         let output = output.unwrap_or_else(|_| text(&self.output));
         plan.output_path = match &self.video {
             Some(video) if !output.is_empty() => {
-                self.script.output_folder(&video.file).join(output)
+                named_file(&self.script.output_folder(&video.file), &output)
             }
             _ => PathBuf::from(output),
         };
@@ -1406,7 +1418,11 @@ impl MuxWindow {
         let prompt = tr(cx, &request.prompt_ftl);
         let done = self.on_picked(window, cx, |this, folder, window, cx| {
             tools_row::choose_folder(&folder, cx);
-            let video = this.video.as_ref().map(|video| video.file.clone());
+            let video = this
+                .video
+                .as_ref()
+                .map(|video| video.file.clone())
+                .or_else(|| this.first_video.clone());
             this.look_for_tools(video, window, cx);
         });
         if let Some(dialogs) = dialogs(cx) {
@@ -1949,7 +1965,45 @@ impl MuxWindow {
                     ),
             );
         }
-        rows
+        let edit_target = self.hss_session(cx);
+        let edit = plain_button(
+            "mux-edit-chapters",
+            tr(cx, "matroska-mux-edit-chapters"),
+            edit_target.is_some(),
+            cx,
+            move |_, _, cx| {
+                if let Some((window, session)) = edit_target.clone() {
+                    crate::chapters_panel::editor::open(window, session, cx);
+                }
+            },
+        );
+        rows.child(div().flex().child(edit))
+    }
+
+    fn hss_session(&self, cx: &App) -> Option<(WindowId, Entity<DocumentSessionEntity>)> {
+        if self.script.hss.is_none() {
+            return None;
+        }
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let session = self
+            .session
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .or_else(|| {
+                let file = self.script.document.as_deref()?;
+                let id = workspace
+                    .open_documents()
+                    .iter()
+                    .copied()
+                    .find(|id| workspace.destination(*id) == Some(file))?;
+                workspace.session_entity(id)
+            })?;
+        if !hikari_mkv_panel::chapters::can_hold_chapters(session.read(cx)) {
+            return None;
+        }
+        let document = workspace.document_of(&session)?;
+        let window = workspace.window_of(document)?;
+        Some((window, session))
     }
 
     fn remember_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2247,12 +2301,20 @@ impl MuxWindow {
                 ),
                 Vec::new(),
             ),
-            (_, Some(problem)) => (
-                "notice-error",
-                p.raw_danger,
-                text::error(problem, cx),
-                Vec::new(),
-            ),
+            (_, Some(problem)) => {
+                let lines = match problem {
+                    MuxError::ToolMissing | MuxError::ToolTooOld { .. } => {
+                        vec![tools_row::install_line(cx)]
+                    }
+                    _ => Vec::new(),
+                };
+                (
+                    "notice-error",
+                    p.raw_danger,
+                    text::error(problem, cx),
+                    lines,
+                )
+            }
             _ if self.not_added.is_some() => (
                 "notice-error",
                 p.raw_danger,

@@ -1,4 +1,4 @@
-mod editor;
+pub(crate) mod editor;
 mod import;
 
 use std::collections::{BTreeSet, HashMap};

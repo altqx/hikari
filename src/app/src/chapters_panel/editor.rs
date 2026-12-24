@@ -147,7 +147,7 @@ impl UnappliedWork for EditedChapters {
     }
 }
 
-pub(super) fn open(window: WindowId, session: Entity<DocumentSessionEntity>, cx: &mut App) {
+pub(crate) fn open(window: WindowId, session: Entity<DocumentSessionEntity>, cx: &mut App) {
     let opened = dialog_window::handle(WINDOW_ID, cx)
         .and_then(|opened| FramedView::<ChapterEditor>::in_window(opened, cx));
     if let Some(opened) = opened {

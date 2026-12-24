@@ -453,13 +453,22 @@ fn verifier_queue_and_cli_work() {
     for refused in [
         "ep.hss other.hss",
         "--all -o a.mkv",
-        "ep.hss --jobs 5",
         "--export-recipe ep.hss --changed",
         "--export-recipe ep.hss --dry-run",
         "-r a.txt",
     ] {
         let why = parse(refused).unwrap_err();
         assert!(matches!(why, MuxError::BadArgument { .. }), "{refused}");
+    }
+    for bad_jobs in ["0", "5", "9", "two"] {
+        let line = format!("ep.hss --jobs {bad_jobs}");
+        assert_eq!(
+            parse(&line).unwrap_err(),
+            MuxError::BadJobs {
+                value: bad_jobs.into(),
+                max: 4,
+            }
+        );
     }
 }
 

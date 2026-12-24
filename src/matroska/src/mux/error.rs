@@ -102,6 +102,10 @@ pub enum MuxError {
     BadArgument {
         argument: String,
     },
+    BadJobs {
+        value: String,
+        max: usize,
+    },
     MissingArgument {
         after: String,
     },

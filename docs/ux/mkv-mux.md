@@ -1,6 +1,6 @@
 # Muxing to MKV
 
-HikariSub muxes a video and its subtitles into a finished MKV, with the fonts collected and the chapters chosen, in 0.1.0-beta.7 ([#1572](https://github.com/altqx/hikari/issues/1572)). The owner decided it in five grilling rounds on 2026-12-01 (Q919–Q955; see [Decisions](#decisions)). The prior art is the [MKV muxing research](../research/mkv-muxing.md), and the engine is [ADR 0037](../adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md). The `.hss` blocks it reads and writes are in [hss.md](../formats/hss.md#chapter-id-start). The gate board is `evidence/w9-ds-1572` (`board-mkv-mux.png`), drawn in Quiet.
+HikariSub muxes a video and its subtitles into a finished MKV, with the fonts collected and the chapters chosen, in 0.1.0-beta.8 ([#1572](https://github.com/altqx/hikari/issues/1572)). The owner decided it in five grilling rounds on 2026-12-01 (Q919–Q955; see [Decisions](#decisions)). The prior art is the [MKV muxing research](../research/mkv-muxing.md), and the engine is [ADR 0037](../adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md). The `.hss` blocks it reads and writes are in [hss.md](../formats/hss.md#chapter-id-start). The gate board is `evidence/w9-ds-1572` (`board-mkv-mux.png`), drawn in Quiet.
 
 **A `.hss` is never muxed.** Only its compiled ASS goes into the MKV, as a subtitle track (owner, 2026-12-01).
 
@@ -54,7 +54,7 @@ MKVToolNix's Multiplexer model, with every option (Q921, Q947):
 - **Tabs** under the tree and panel: **Output**, **Attachments** and **Chapters**.
   - **Output:** destination, title, global tags file, segment info and segment UID, splitting (size, duration, timestamps, parts, frames, chapters), linking (previous and next UID), WebM mode, stop after the video ends, and **Additional mkvmerge options**, which the recipe keeps (Q947). mkvmerge numbers the parts of a split output (`ep04-001.mkv`), the checks before and after the mux look at every part, and a template doesn't keep the split. An empty choice (`split:`, `append:`) turns off what the series file sets. mkvmerge puts a subtitle line that crosses a cut only in the part where it starts; with `parts:`, a line that starts in a gap is in none.
   - **Attachments:** "From the inputs" and "Added", each row with a tick, name, MIME type, description and size. **Add attachment…** takes any file but a `.hss`, which it refuses: "A .hss can't go in the MKV. Add it as subtitles to mux its compiled ASS." Fonts the [font check](#fonts) adds show the `tag-font` glyph and "for subtitles".
-  - **Chapters:** the [chapter editor](#the-chapter-editor).
+  - **Chapters:** the [chapter picker](#chapters) and **Edit chapters…** to open the [chapter editor](#the-chapter-editor).
 - **Edit this file in place…** is in the Output tab ([Edit in place](#edit-in-place)).
 
 ### Existing tracks
@@ -110,7 +110,7 @@ Q924, Q931–Q933:
 
 ### The chapter editor
 
-The Advanced view's Chapters tab, and the Chapters panel's **Edit chapters…**:
+Opened by **Edit chapters…** from the Chapters panel or the Mux window's Chapters step and tab:
 
 - a tree of editions and their chapters, with drag to nest and reorder;
 - for the selected edition: **Default**, **Hidden**, **Ordered**, and its names;
@@ -355,7 +355,7 @@ New roles on the 16-unit grid ([icons.md](icons.md)), checked with the gate's ic
 
 ## Implementing
 
-Eight PR-sized parts, all in beta.7 after beta.6. Parts 1 and 2 start at once. New strings follow [the translations rule](../localisation.md), and RF reviews each part with a UI against this document and the gate board.
+Eight PR-sized parts, all in 0.1.0-beta.8. Parts 1 and 2 start at once. New strings follow [the translations rule](../localisation.md), and RF reviews each part with a UI against this document and the gate board.
 
 | Part | What | Needs | Done when |
 | --- | --- | --- | --- |
