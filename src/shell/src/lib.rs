@@ -191,7 +191,8 @@ pub use hotkey_capture::{
 };
 pub use hss_lua::{
     HssLua, WaitingLua, allow_hss_lua, allow_hss_lua_codes, close_hss_lua_bar, edit_hss_lua,
-    hss_lua_permission, hss_lua_saved, install_hss_lua, is_hss_lua_bar_closed, waiting_hss_lua,
+    hss_lua_codes, hss_lua_permission, hss_lua_saved, install_hss_lua, is_hss_lua_bar_closed,
+    waiting_hss_lua,
 };
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
