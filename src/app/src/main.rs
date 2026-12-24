@@ -211,22 +211,14 @@ fn media_helper_path() -> Option<PathBuf> {
 
 fn helper_path(program: &str) -> PathBuf {
     let name = format!("{program}{}", env::consts::EXE_SUFFIX);
-    if let Ok(exe) = env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let sibling = dir.join(&name);
-        if sibling.is_file() {
-            return sibling;
-        }
-        if let Some(parent) = dir.parent() {
-            let parent_sibling = parent.join(&name);
-            if parent_sibling.is_file() {
-                return parent_sibling;
-            }
-        }
-        return sibling;
-    }
-    PathBuf::from(name)
+    let Ok(exe) = env::current_exe() else {
+        return PathBuf::from(name);
+    };
+    // Cargo puts a test program deeper below the folder with the helpers.
+    let reach = if cfg!(test) { usize::MAX } else { 2 };
+    let folders = exe.ancestors().skip(1).take(reach);
+    let found = folders.map(|dir| dir.join(&name)).find(|it| it.is_file());
+    found.unwrap_or_else(|| exe.with_file_name(name))
 }
 
 fn automation_include_dir() -> PathBuf {
