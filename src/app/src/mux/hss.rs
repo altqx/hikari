@@ -32,7 +32,7 @@ pub(super) struct FromHss {
 #[derive(Debug, PartialEq)]
 pub(super) enum NotCompiled {
     /// The first thing that is wrong in it.
-    Refused(Problem),
+    Refused(Box<Problem>),
     /// The user or the end of the app stopped it.
     Stopped,
     /// It opened read-only without an error, as a file from a newer version does.
@@ -113,12 +113,12 @@ fn read_only(document: &SubtitleDocument, file: &Path) -> Option<NotCompiled> {
     let mut diagnostics = binding.diagnostics().iter();
     let error = diagnostics.find(|diagnostic| diagnostic.severity == HssSeverity::Error);
     Some(error.map_or(NotCompiled::ReadOnly, |error| {
-        NotCompiled::Refused(Problem {
+        NotCompiled::Refused(Box::new(Problem {
             file: file.to_path_buf(),
             line: error.pos.line.max(1),
             column: error.pos.column.max(1),
             kind: ProblemKind::Source(error.kind.clone()),
-        })
+        }))
     }))
 }
 
@@ -127,7 +127,9 @@ fn not_compiled(failure: CompileFailure) -> NotCompiled {
         return NotCompiled::NotSaveable;
     };
     let first = problems.into_iter().next();
-    first.map_or(NotCompiled::NotSaveable, NotCompiled::Refused)
+    first.map_or(NotCompiled::NotSaveable, |problem| {
+        NotCompiled::Refused(Box::new(problem))
+    })
 }
 
 fn sort_by_start(chapters: &mut [ChapterAtom]) {
