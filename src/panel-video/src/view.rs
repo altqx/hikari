@@ -50,7 +50,7 @@ use hikari_video::seek::SeekThrottle;
 use hikari_video::selection::{LIBASS_PROVIDER, ordered_providers, resolve_provider};
 use hikari_video::timing::VideoFollow;
 use hikari_video::view_model::{video_volume_gain, video_volume_key_step, video_volume_wheel_step};
-use hikari_video_panel_fit::{Size as FitSize, SnapAxis, has_no_bars};
+use hikari_video_panel_fit::{Size as FitSize, has_no_bars};
 use hikari_visual_tools::ScrollAction;
 use hikari_workspace::RecentFiles;
 use serde_json::json;
@@ -2320,7 +2320,8 @@ impl VideoPanelView {
         };
         let target_panel = compute_wheel_panel_size(displayed, aspect, notches, ctx);
         let resizes = target_panel != ctx.panel_size_from_stage(stage);
-        self.stage.borrow_mut().suppress_next_snap = resizes && ctx.axis != SnapAxis::Both;
+        let keeps_bars = !has_no_bars(ctx.stage_size_in_panel(target_panel), aspect);
+        self.stage.borrow_mut().suppress_next_snap = resizes && keeps_bars;
         resize_after_update(sink, target_panel, window, cx);
         resizes
     }
