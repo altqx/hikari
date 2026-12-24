@@ -1406,7 +1406,11 @@ impl MuxWindow {
         let prompt = tr(cx, &request.prompt_ftl);
         let done = self.on_picked(window, cx, |this, folder, window, cx| {
             tools_row::choose_folder(&folder, cx);
-            let video = this.video.as_ref().map(|video| video.file.clone());
+            let video = this
+                .video
+                .as_ref()
+                .map(|video| video.file.clone())
+                .or_else(|| this.first_video.clone());
             this.look_for_tools(video, window, cx);
         });
         if let Some(dialogs) = dialogs(cx) {
