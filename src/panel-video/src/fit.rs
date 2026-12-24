@@ -115,6 +115,13 @@ impl ResizeContext {
                 .clamp(self.panel_bounds.min_height, self.panel_bounds.max_height),
         }
     }
+
+    pub fn stage_size_in_panel(self, panel: FitSize) -> FitSize {
+        FitSize {
+            width: panel.width.saturating_sub(self.chrome_width),
+            height: panel.height.saturating_sub(self.chrome_height),
+        }
+    }
 }
 
 /// Hook connecting the L3 Video panel to dock split / floating window resizing (`#1672`).
@@ -567,6 +574,40 @@ mod tests {
         fits(4.0 / 3.0, "window resize", vcx);
     }
 
+    fn turn_wheel(video: &Entity<VideoPanelView>, notches: f64, vcx: &mut VisualTestContext) {
+        video.update_in(vcx, |video, window, cx| {
+            let over = video.viewport().image_rect;
+            let at = Point2D::new(over.x + 20.0, over.y + 20.0);
+            assert!(video.handle_wheel_notches(at, Modifiers::default(), 0.0, notches, window, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn the_wheel_resizes_beside_a_panel_that_leaves_no_room_without_bars(cx: &mut TestAppContext) {
+        let (dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
+        dock.update_in(vcx, |dock, window, cx| {
+            let tall = Some(size(px(700.0), px(600.0)));
+            dock.set_panel_min_size("editor", tall, window, cx);
+        });
+        video.update(vcx, |video, cx| {
+            video.set_dummy_video(1280, 720, cx);
+            let settings = VideoScrollSettings {
+                wheel: ScrollAction::ResizeBox,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        let widest = shown_stage(&video, vcx);
+        assert!(!has_no_bars(widest, WIDE), "{widest:?}");
+        turn_wheel(&video, -1.0, vcx);
+        let smaller = shown_stage(&video, vcx);
+        assert!(smaller.width < widest.width, "{widest:?} {smaller:?}");
+        assert_eq!(shown_stage(&video, vcx), smaller);
+        turn_wheel(&video, 1.0, vcx);
+        let wider = shown_stage(&video, vcx);
+        assert!(wider.width > smaller.width, "{smaller:?} {wider:?}");
+    }
+
     #[gpui::test]
     fn quick_wheel_steps_end_at_one_size_without_bars(cx: &mut TestAppContext) {
         let (_dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
@@ -580,18 +621,7 @@ mod tests {
         });
         let before = shown_stage(&video, vcx);
         for _ in 0..3 {
-            video.update_in(vcx, |video, window, cx| {
-                let over = video.viewport().image_rect;
-                let at = Point2D::new(over.x + 20.0, over.y + 20.0);
-                assert!(video.handle_wheel_notches(
-                    at,
-                    Modifiers::default(),
-                    0.0,
-                    -1.0,
-                    window,
-                    cx
-                ));
-            });
+            turn_wheel(&video, -1.0, vcx);
         }
         let after = shown_stage(&video, vcx);
         assert!(after.width < before.width, "{before:?} {after:?}");
