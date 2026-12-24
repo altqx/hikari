@@ -318,6 +318,9 @@ hss-reroll-try = Try { $number }
 # In the place of a picture that isn’t there yet
 hss-reroll-making = Making…
 
+# Said instead of a small picture of how generated lines will look
+hss-picture-not-drawn = The picture of these lines can’t be drawn.
+
 hss-reroll-six-more = Six more
 
 hss-reroll-also-changes = { $count ->
