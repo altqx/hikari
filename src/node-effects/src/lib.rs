@@ -55,7 +55,7 @@ pub use graph::{
 };
 pub use graph_blocks::{
     BlockSeeds, FileRun, GraphLines, file_run, graph_block_line, graph_source, is_same_source,
-    line_ref_in, runs_its_own_graphs,
+    line_ref_in, lines_with_a_maker, runs_its_own_graphs,
 };
 pub use library::{
     InsertOrigin, NODE_GRAPH_FOLDER, NodeGraphLibrary, plugin_graph_problem,

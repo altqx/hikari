@@ -22,16 +22,16 @@ use hikari_node_effects::{
     edit_graph, export_template_lines_session, field_spec, file_run, flatten_graph,
     folds_unwired_outputs, free_graph_name, free_node_id, graph_at, graph_candidates, graph_source,
     graph_text, grouped_nodes, holds_lua, input_label, is_generated_by, is_graph_name, is_lua_node,
-    is_same_source, is_typesetting_source, laid_out_graph, line_ref_in, node_catalogue, node_field,
-    node_graph_presets, node_ports, node_spec, node_tag_names, node_tag_spec, nodes_in_frame,
-    parse_graph, plugin_nodes, plugin_of_node_type, port_type_name, port_type_named,
-    port_types_connect, project_node_graph_folder, reads_input, rename_graph, run_node_effect,
-    runs_its_own_graphs, set_graph_style, stored_choice, typesetting_graphs, validate_graph,
-    wire_refusal, with_field_on_nodes, with_frame, with_frame_moved, with_frame_renamed,
-    with_frame_reshaped, with_graph_at, with_input_shown, with_node_disconnected,
-    with_node_on_wire, with_node_renamed, with_nodes_bypassed, with_nodes_collapsed,
-    with_nodes_moved, with_pasted, with_reroute, with_reroute_moved, with_snippet, with_wire,
-    without_frame, without_node, without_reroute,
+    is_same_source, is_typesetting_source, laid_out_graph, line_ref_in, lines_with_a_maker,
+    node_catalogue, node_field, node_graph_presets, node_ports, node_spec, node_tag_names,
+    node_tag_spec, nodes_in_frame, parse_graph, plugin_nodes, plugin_of_node_type, port_type_name,
+    port_type_named, port_types_connect, project_node_graph_folder, reads_input, rename_graph,
+    run_node_effect, runs_its_own_graphs, set_graph_style, stored_choice, typesetting_graphs,
+    validate_graph, wire_refusal, with_field_on_nodes, with_frame, with_frame_moved,
+    with_frame_renamed, with_frame_reshaped, with_graph_at, with_input_shown,
+    with_node_disconnected, with_node_on_wire, with_node_renamed, with_nodes_bypassed,
+    with_nodes_collapsed, with_nodes_moved, with_pasted, with_reroute, with_reroute_moved,
+    with_snippet, with_wire, without_frame, without_node, without_reroute,
 };
 use hikari_seams::{
     AudioPeaksPort, GlyphOutlinePort, LuaNodeExecutor, NodeCall, NodePortSpec, NodePortType,
@@ -780,6 +780,8 @@ pub struct NodeEffectsController {
     source_selection: BTreeSet<LineId>,
     targets: BTreeSet<LineId>,
     candidates: Vec<LineId>,
+    /// No candidates of a typesetting graph, as an effect or motion makes their Lines.
+    taken: BTreeSet<LineId>,
     choices: BTreeMap<LineId, StoredChoiceState>,
     grid_selection: BTreeSet<LineId>,
     seen_active: Option<LineId>,
@@ -874,6 +876,7 @@ impl NodeEffectsController {
             source_selection: BTreeSet::new(),
             targets: BTreeSet::new(),
             candidates: Vec::new(),
+            taken: BTreeSet::new(),
             choices: BTreeMap::new(),
             grid_selection: BTreeSet::new(),
             seen_active: None,
@@ -1060,6 +1063,7 @@ impl NodeEffectsController {
         self.newer_format = false;
         self.sources.clear();
         self.candidates.clear();
+        self.taken.clear();
         self.trace = NodeValueTrace::default();
         self.textures.clear();
         self.run_problems.clear();
@@ -1281,6 +1285,7 @@ impl NodeEffectsController {
         if let Some(graph) = &self.graph {
             let stored = stored_choice(doc, &g.name, &g.style, graph);
             state.lines = stored.lines;
+            state.lines.extend(stored.taken);
             state.missing = stored.missing;
             if self.typesetting() {
                 for l in self.candidate_lines(doc) {
@@ -1337,10 +1342,14 @@ impl NodeEffectsController {
     fn update_sources(&mut self, session: &DocumentSession) {
         self.sources.clear();
         self.candidates.clear();
+        self.taken.clear();
         let doc = session.document();
         if self.current_graph().is_some() {
             let choice = self.resolved_choice(doc);
             let ts = self.typesetting();
+            if ts {
+                self.taken = lines_with_a_maker(doc);
+            }
             let cands: Vec<LineId> = self
                 .candidate_lines(doc)
                 .into_iter()
@@ -1403,7 +1412,7 @@ impl NodeEffectsController {
         let ts = self.typesetting();
         let entry = self.choices.entry(cur).or_default();
         entry.missing = 0;
-        entry.lines.clear();
+        entry.lines.retain(|line| self.taken.contains(line));
         for &id in &self.candidates {
             if chosen.contains(&id) == ts {
                 entry.lines.insert(id);
@@ -1430,17 +1439,16 @@ impl NodeEffectsController {
         };
         graph.sources.clear();
         graph.skip.clear();
-        let cands = self.candidate_lines(doc);
+        let candidates = self.candidate_lines(doc).into_iter().map(|line| line.id);
+        let mut named: BTreeSet<LineId> = candidates.chain(self.taken.iter().copied()).collect();
+        named.retain(|line| c.lines.contains(line));
         let target_refs = if graph.target == GraphTarget::Lines {
             &mut graph.sources
         } else {
             &mut graph.skip
         };
-        for l in cands {
-            if c.lines.contains(&l.id) {
-                target_refs.push(line_ref_in(doc, l));
-            }
-        }
+        let lines = doc.lines().filter(|line| named.contains(&line.id));
+        target_refs.extend(lines.map(|line| line_ref_in(doc, line)));
         graph
     }
 
@@ -1452,6 +1460,12 @@ impl NodeEffectsController {
         self.current
             .and_then(|id| self.choices.get(&id))
             .map_or(0, |c| c.missing)
+    }
+
+    /// How many chosen Lines have an effect or motion, so that the graph makes nothing from them.
+    pub fn chosen_taken(&self) -> usize {
+        let choice = self.current.and_then(|id| self.choices.get(&id));
+        choice.map_or(0, |c| c.lines.intersection(&self.taken).count())
     }
 
     pub fn can_use_grid_selection(&self) -> bool {
@@ -1486,6 +1500,7 @@ impl NodeEffectsController {
     }
 
     pub fn clear_chosen(&mut self, session: &DocumentSession) {
+        self.taken.clear();
         self.change_choice(session, BTreeSet::clear);
     }
 
@@ -4995,6 +5010,36 @@ mod tests {
 
         assert!(!c.can_apply() && !c.apply(false, &mut doc) && !c.apply_to_every(&mut doc));
         assert_eq!(doc.document().lines().count(), lines);
+    }
+
+    #[test]
+    fn an_edit_keeps_the_chosen_line_that_an_effect_makes_lines_from() {
+        let graph = r#"{"format":1,"target":"lines","sources":[{"id":"k3m5x2qa"},{"id":"p7d4n2ce"}],"nodes":[],"wires":[]}"#;
+        let file = format!(
+            "HikariSub Source 1\nseed: a2b3c4d5\n\n[style Sign]\nfont: 60 Arial\n\n\
+             [graph h3m6k2qa] Glow\nstyle: Sign\nbody:\n  {graph}\n\n\
+             [effect e2a3b4c5] frames\nsource: k3m5x2qa\n\n\
+             @k3m5x2qa 0:01 0:02\nstyle: Sign\n> Bakery\n\n@p7d4n2ce 0:01 0:02\nstyle: Sign\n> Florist\n"
+        );
+        let opened = hikari_hss_session::open_hss(file.as_bytes(), None);
+        let mut doc = DocumentSession::from_loaded(opened);
+        let mut c = NodeEffectsController::new();
+        c.set_editable(true);
+        c.refresh(&doc);
+        let counts =
+            |c: &NodeEffectsController| (c.chosen_count(), c.chosen_taken(), c.chosen_not_found());
+        assert_eq!(counts(&c), (1, 1, 0));
+
+        let named = |doc: &DocumentSession| {
+            let graph = document_graphs(doc.document()).remove(0).graph;
+            graph.expect("it reads").sources.len()
+        };
+        c.set_seed(5, &doc);
+        c.commit(&mut doc);
+        assert_eq!((named(&doc), counts(&c)), (2, (1, 1, 0)));
+        c.clear_chosen(&doc);
+        c.commit(&mut doc);
+        assert_eq!((named(&doc), counts(&c)), (0, (0, 0, 0)));
     }
 
     #[test]
