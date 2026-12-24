@@ -20,6 +20,8 @@ pub enum VcsProblem {
     /// The remote branch has commits the pushed one lacks.
     PushRejected,
     SignInNeeded,
+    /// Git has no name or e-mail to write into a commit.
+    NoCommitter,
     /// The network or the site is down.
     Unreachable,
     /// The site wants to be asked less often.

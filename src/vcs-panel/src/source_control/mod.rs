@@ -3,6 +3,7 @@ mod app;
 mod changes;
 mod clone;
 mod commands;
+mod committer;
 mod create_pull_request;
 mod drivers;
 mod flow;

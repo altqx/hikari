@@ -119,7 +119,7 @@ impl Repository {
         }
     }
 
-    fn addresses(&self) -> Vec<String> {
+    pub(super) fn addresses(&self) -> Vec<String> {
         let remotes = self.snapshot.iter().flat_map(|it| &it.remotes);
         remotes
             .flat_map(|remote| [remote.fetch_url.clone(), remote.push_url.clone()])
