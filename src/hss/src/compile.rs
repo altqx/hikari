@@ -972,10 +972,7 @@ pub fn line_makers(doc: &HssDocument) -> Vec<(HssId, Vec<HssId>)> {
         let id = source.id()?;
         let effect = plan.effect_by_source.get(id).map(|effect| &effect.id);
         let motion = plan.motion_by_source.get(id).map(|motion| &motion.id);
-        let graphs = plan
-            .graphs
-            .iter()
-            .filter(|graph| graph.scope.runs_on(source));
+        let graphs = plan.graphs_on(source);
         let templates = match source {
             HssBlock::Karaoke(karaoke) if plan.uses_templates(karaoke) => &plan.templates[..],
             _ => &[],
