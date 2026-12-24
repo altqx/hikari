@@ -94,11 +94,16 @@ pub(crate) fn register(cx: &mut App) {
             let picks = shell_window
                 .filter(|_| exported.is_none())
                 .map_or(Ok(None), |shell| picks_of_active_document(shell, cx));
+            let session = shell_window.filter(|_| exported.is_none()).and_then(|shell| {
+                let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+                workspace.active_session_in(shell).map(|s| s.downgrade())
+            });
             let settings = args.get("settings").and_then(Value::as_str);
             let start = Start::File {
                 picks: picks.map(|picks| picks.map(Box::new)),
                 video,
                 settings: settings.map(PathBuf::from),
+                session,
             };
             if let Some(active) = active {
                 return active.open_window(presets, start, cx);
