@@ -736,7 +736,7 @@ impl WindowChrome {
             ))
             .child(record_bounds(&self.switcher_bounds))
             .when(keyboard_current, |d| {
-                d.child(
+                d.aria_overlay_focus().child(
                     div()
                         .absolute()
                         .inset_0()
@@ -774,9 +774,11 @@ impl WindowChrome {
             .get(tip_ftl)
             .into_owned();
         let enabled = state.enabled;
+        let keyboard_current = state.keyboard_current;
         icon_tool_button(id, role, state, window, cx)
             .role(accesskit::Role::Button)
             .aria_label(tip.clone())
+            .when(keyboard_current, |d| d.aria_overlay_focus())
             .tooltip(text_tooltip(tip))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(enabled, |d| {
