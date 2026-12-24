@@ -7,7 +7,7 @@ use hikari_hss_session::{
     GeneratedLines, Generator, GridRowKind, HssBinding, HssRowKind, KaraokePart, LineDetails,
     LockReason, RowFacts, RowRef, infer_ass_rows,
 };
-use hikari_subtitle::DocumentTime;
+use hikari_subtitle::{DocumentTime, SharedLine};
 use std::collections::HashMap;
 
 const EPISODE: &str = "HikariSub Source 1
@@ -205,6 +205,34 @@ fn the_generators_of_an_included_file_make_lines_of_the_open_one() {
         style: "Default".to_owned(),
     };
     assert_eq!(made_by, [Generator::Motion { frames: 1 }, template]);
+}
+
+#[test]
+fn a_line_added_since_the_file_was_opened_shows_its_generated_lines() {
+    let graph = "[graph h3m6k2qa] Glow\nbody:\n  {\"target\": \"lines\", \"sources\": [{\"text\": \"New\"}]}\n";
+    let includes = MemoryIncludes(HashMap::from([("songs/op.hss", OP)]));
+    let mut doc = open(&format!("{EPISODE}\n{graph}"), &includes);
+    let hello = line_of(&doc, "k3m5x2qa", 0);
+    let mut added = hello.clone();
+    added.text = b"New".to_vec();
+    let added = doc.insert_line_after(hello.id, &SharedLine::new(added));
+    let added = added.expect("it goes in");
+    let binding = HssBinding::of(&doc).unwrap();
+    let id = binding.id_for(added).unwrap();
+    let output: GeneratedLines = [(id, vec![generated(1_000_000)])].into();
+
+    let rows = binding.rows(&doc, Some(&output));
+    let run = rows
+        .iter()
+        .find_map(|row| Some((&row.row, row.run.as_ref()?)));
+    let (row, run) = run.expect("the new Line has a run");
+    let glow = Generator::Graph {
+        name: "Glow".to_owned(),
+    };
+    assert_eq!(*row, RowRef::GeneratedRun { source: added });
+    assert_eq!(run.generator, glow);
+    let places = binding.run_places(&doc, output.keys());
+    assert_eq!((places[0].source, &places[0].generator), (added, &glow));
 }
 
 #[test]

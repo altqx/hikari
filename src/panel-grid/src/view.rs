@@ -86,8 +86,8 @@ use crate::group_description::GroupDescriptionEdit;
 use crate::hss_rows::{same_source_rows, source_rows};
 use crate::karaoke_strip::{KARAOKE_ICON, KaraokeStrip, StripCache, paint_source_glyph};
 use crate::made_rows::{
-    BakeFor, MadeLabel, MadeRuns, RowLook, ask_to_bake, asks_to_bake, run_after_press,
-    tool_command, tool_icon,
+    BakeFor, MadeLabel, MadeRuns, RowLook, ask_to_bake, asks_to_bake, changes_made_line,
+    run_after_press, tool_command, tool_icon,
 };
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::run_marks::unplaced_runs_rule;
@@ -1999,17 +1999,28 @@ impl GridView {
                 commands.availability(KEEP_AI_CHANGE, cx) == CommandAvailability::Enabled
             }),
             generated: self.generated_menu(cx),
+            is_hss_karaoke: self.is_on_hss_karaoke(cx),
             can_paste_effect: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
                 commands.availability(PASTE_EFFECT, cx) == CommandAvailability::Enabled
             }),
         };
         let selected = self.selected_count();
         let mut items = self.slow_line_rows(self.model.selection().active, slow_line_menu, cx);
-        items.extend(self.undo_change_row(cx));
+        items.extend(self.made_line_rows(cx));
         items.extend(self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles)));
         items.extend(MenuContributions::rows("grid.context", cx));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
+    }
+
+    fn is_on_hss_karaoke(&self, cx: &App) -> bool {
+        let line = self.model.selection().active;
+        let session = self.own_session(cx);
+        line.zip(session).is_some_and(|(line, session)| {
+            let binding = HssBinding::of(session.read(cx).document());
+            let block = binding.and_then(|binding| binding.karaoke_block(line));
+            block.is_some_and(|block| !block.comment)
+        })
     }
 
     fn generated_menu(&self, cx: &App) -> Option<GeneratedMenu> {
@@ -5021,6 +5032,10 @@ impl GridPanelView {
             && !m.modified()
             && asks_to_bake(&self.grid, BakeFor::Key(ks), window, cx)
         {
+            cx.stop_propagation();
+            return;
+        }
+        if ks.key == "f2" && !m.modified() && changes_made_line(&self.grid, window, cx) {
             cx.stop_propagation();
             return;
         }

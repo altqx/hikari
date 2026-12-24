@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use gpui::{App, Global};
 use hikari_document::DocumentId;
+use hikari_export::ExportOptions;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_fonts_ui::{FontCatalogsHandle, FontServiceGlobal};
@@ -14,7 +15,7 @@ use hikari_hss::{
     CompileError, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorProvider, GraphBlock,
     HssBlock, HssId, KaraokeBlock, MotionBlock, TemplateBlock,
 };
-use hikari_hss_compile::own_fonts;
+use hikari_hss_compile::{CompileJob, Target, own_fonts};
 use hikari_hss_generate::{
     CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, Generators, Inputs, LuaPermission,
     Services, Stop,
@@ -92,6 +93,31 @@ impl LineGenerators {
             make(&match &self.changed_source {
                 Some(source) => generators.with_places_of(source.clone()),
                 None => generators,
+            })
+        })
+    }
+
+    /// As [`Self::run`], as a compile of `file` to ASS.
+    pub(crate) fn run_job<R>(
+        &self,
+        file: &Path,
+        project: Option<&Path>,
+        make: impl FnOnce(&CompileJob<'_>) -> R,
+    ) -> R {
+        self.run(file, |generators| {
+            make(&CompileJob {
+                file,
+                project,
+                output: file,
+                target: Target::Ass {
+                    include_sources: false,
+                    embed_fonts: false,
+                },
+                forced_only: false,
+                no_sdh: false,
+                app_version: "",
+                export: ExportOptions::default(),
+                generators,
             })
         })
     }

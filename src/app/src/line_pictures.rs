@@ -25,6 +25,7 @@ const PROBE_WIDTH: u32 = 320;
 const PROBES: i64 = 6;
 const NARROWEST_VIEW: f64 = 0.35;
 const VIEW_MARGIN: f64 = 0.12;
+const NOT_DRAWN: GeneratorFailure = GeneratorFailure::Tool("hss-picture-not-drawn");
 
 /// A whole script and the time its picture plays.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +92,25 @@ impl LinePicture {
 struct Ordered {
     stop: Stop,
     picture: LinePicture,
+    /// Kept beside a moving picture that goes back to it.
+    still: Option<Arc<RenderImage>>,
     scene: Option<Arc<Scene>>,
+}
+
+/// Which pictures move. Every moving one takes about 10 MB.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Moves {
+    All,
+    Only(Option<usize>),
+}
+
+impl Moves {
+    fn takes(self, key: usize) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(moving) => moving == Some(key),
+        }
+    }
 }
 
 enum Job {
@@ -105,11 +124,21 @@ pub(crate) struct LinePictures {
     desk: Option<Desk>,
     ordered: BTreeMap<usize, Ordered>,
     waiting: VecDeque<(usize, Stop, Job)>,
+    moves: Moves,
 }
 
 impl LinePictures {
     /// `width` is in device pixels.
     pub(crate) fn new(stage: Stage, width: u32, cx: &mut App) -> Entity<Self> {
+        Self::with(stage, width, Moves::All, cx)
+    }
+
+    /// As [`Self::new`], for many pictures: only the one that [`Self::move_only`] names moves.
+    pub(crate) fn stills(stage: Stage, width: u32, cx: &mut App) -> Entity<Self> {
+        Self::with(stage, width, Moves::Only(None), cx)
+    }
+
+    fn with(stage: Stage, width: u32, moves: Moves, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             cx.on_release(|this: &mut Self, cx| this.stop_all(cx))
                 .detach();
@@ -117,6 +146,7 @@ impl LinePictures {
                 desk: Some(Desk::new(stage, width.max(1))),
                 ordered: BTreeMap::new(),
                 waiting: VecDeque::new(),
+                moves,
             }
         })
     }
@@ -144,6 +174,7 @@ impl LinePictures {
             Ordered {
                 stop: stop.clone(),
                 picture: LinePicture::Waiting,
+                still: None,
                 scene: None,
             },
         );
@@ -155,11 +186,44 @@ impl LinePictures {
         self.work(cx);
     }
 
+    /// Lets the picture `key` move and no other, and makes it before those that wait.
+    pub(crate) fn move_only(&mut self, key: usize, cx: &mut Context<Self>) {
+        if self.moves.takes(key) {
+            return;
+        }
+        if let Moves::Only(Some(before)) = self.moves
+            && let Some(ordered) = self.ordered.get_mut(&before)
+            && let Some(still) = &ordered.still
+        {
+            ordered.stop.stop();
+            ordered.stop = Stop::default();
+            let still = LinePicture::Still(Arc::clone(still));
+            let moving = std::mem::replace(&mut ordered.picture, still);
+            if matches!(moving, LinePicture::Moving(_)) {
+                drop_picture(&moving, cx);
+            }
+            self.waiting.retain(|(waiting, _, _)| *waiting != before);
+        }
+        self.moves = Moves::Only(Some(key));
+        if let Some(ordered) = self.ordered.get(&key)
+            && let Some(scene) = &ordered.scene
+        {
+            let job = Job::Moving(Arc::clone(scene));
+            self.waiting.push_front((key, ordered.stop.clone(), job));
+        } else if let Some(at) = self.waiting.iter().position(|(of, _, _)| *of == key)
+            && let Some(still) = self.waiting.remove(at)
+        {
+            self.waiting.push_front(still);
+        }
+        cx.notify();
+        self.work(cx);
+    }
+
     /// Stops the work on `key` and lets its picture go.
     pub(crate) fn forget(&mut self, key: usize, cx: &mut Context<Self>) {
         if let Some(ordered) = self.ordered.remove(&key) {
             ordered.stop.stop();
-            drop_picture(&ordered.picture, cx);
+            drop_ordered(&ordered, cx);
             cx.notify();
         }
         self.waiting.retain(|(waiting, _, _)| *waiting != key);
@@ -169,7 +233,7 @@ impl LinePictures {
         self.waiting.clear();
         for ordered in std::mem::take(&mut self.ordered).into_values() {
             ordered.stop.stop();
-            drop_picture(&ordered.picture, cx);
+            drop_ordered(&ordered, cx);
         }
     }
 
@@ -208,14 +272,35 @@ impl LinePictures {
         let picture = match done {
             Done::Still(scene, image) => {
                 ordered.scene = Some(Arc::clone(&scene));
-                self.waiting.push_back((key, stop, Job::Moving(scene)));
+                let moving = (key, stop, Job::Moving(scene));
+                match self.moves {
+                    Moves::All => self.waiting.push_back(moving),
+                    Moves::Only(_) => {
+                        ordered.still = Some(Arc::clone(&image));
+                        if self.moves.takes(key) {
+                            self.waiting.push_front(moving);
+                        }
+                    }
+                }
                 LinePicture::Still(image)
             }
             Done::Moving(image) => LinePicture::Moving(image),
             Done::Failed(failure) => LinePicture::Failed(failure),
         };
-        drop_picture(&std::mem::replace(&mut ordered.picture, picture), cx);
+        let before = std::mem::replace(&mut ordered.picture, picture);
+        if ordered.still.is_none() {
+            drop_picture(&before, cx);
+        }
         cx.notify();
+    }
+}
+
+fn drop_ordered(ordered: &Ordered, cx: &mut App) {
+    drop_picture(&ordered.picture, cx);
+    if let Some(still) = &ordered.still
+        && matches!(ordered.picture, LinePicture::Moving(_))
+    {
+        cx.drop_image(Arc::clone(still), None);
     }
 }
 
@@ -261,38 +346,34 @@ impl Desk {
         if stop.is_stopped() {
             return Done::Failed(GeneratorFailure::Stopped);
         }
-        match job {
-            Job::Still(make) => match make(stop) {
-                Ok(scene) => {
-                    let image = self.still(&scene);
-                    Done::Still(Arc::new(scene), image)
-                }
-                Err(failure) => Done::Failed(failure),
-            },
-            Job::Moving(scene) => self
-                .moving(&scene, stop)
-                .map_or(Done::Failed(GeneratorFailure::Stopped), Done::Moving),
-        }
+        let done = match job {
+            Job::Still(make) => make(stop).and_then(|scene| {
+                let image = self.still(&scene)?;
+                Ok(Done::Still(Arc::new(scene), image))
+            }),
+            Job::Moving(scene) => self.moving(&scene, stop).map(Done::Moving),
+        };
+        done.unwrap_or_else(Done::Failed)
     }
 
-    fn still(&mut self, scene: &Scene) -> Arc<RenderImage> {
+    fn still(&mut self, scene: &Scene) -> Result<Arc<RenderImage>, GeneratorFailure> {
         let middle = scene.start_ms.midpoint(scene.end_ms);
-        self.load(scene);
+        self.load(scene)?;
         self.find_view(scene);
-        let pixels = self.draw(middle);
-        Arc::new(RenderImage::new(smallvec![Frame::new(self.image(pixels))]))
+        let pixels = self.draw(middle).ok_or(NOT_DRAWN)?;
+        let frame = Frame::new(self.image(pixels));
+        Ok(Arc::new(RenderImage::new(smallvec![frame])))
     }
 
-    /// `None` when it was stopped.
-    fn moving(&mut self, scene: &Scene, stop: &Stop) -> Option<Arc<RenderImage>> {
-        self.load(scene);
+    fn moving(&mut self, scene: &Scene, stop: &Stop) -> Result<Arc<RenderImage>, GeneratorFailure> {
+        self.load(scene)?;
         let step = step_ms(scene);
         let mut shown: Vec<(Vec<u8>, i64)> = Vec::new();
         for time in (scene.start_ms..scene.end_ms.max(scene.start_ms + 1)).step_by(step as usize) {
             if stop.is_stopped() {
-                return None;
+                return Err(GeneratorFailure::Stopped);
             }
-            let pixels = self.draw(time);
+            let pixels = self.draw(time).ok_or(NOT_DRAWN)?;
             match shown.last_mut() {
                 Some((last, lasts)) if pixels == *last => *lasts += step,
                 _ => shown.push((pixels, step)),
@@ -302,7 +383,7 @@ impl Desk {
             let delay = Delay::from_saturating_duration(Duration::from_millis(lasts as u64));
             Frame::from_parts(self.image(pixels), 0, 0, delay)
         });
-        Some(Arc::new(RenderImage::new(
+        Ok(Arc::new(RenderImage::new(
             frames.collect::<SmallVec<[Frame; 1]>>(),
         )))
     }
@@ -317,20 +398,17 @@ impl Desk {
         view.map_or_else(Vec::new, |view| view.backdrop.clone())
     }
 
-    fn load(&mut self, scene: &Scene) {
+    fn load(&mut self, scene: &Scene) -> Result<(), GeneratorFailure> {
+        self.drawn = None;
         if self.renderer.is_none() {
-            self.renderer = self.stage.renderers.create().ok();
+            let mut renderer = self.stage.renderers.create().map_err(|_| NOT_DRAWN)?;
             for font in &self.stage.fonts {
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.add_memory_font(&font.family, &font.bytes);
-                }
+                renderer.add_memory_font(&font.family, &font.bytes);
             }
+            self.renderer = Some(renderer);
         }
-        if let Some(renderer) = &mut self.renderer
-            && renderer.set_script(&scene.script).is_err()
-        {
-            renderer.set_script(b"").ok();
-        }
+        let renderer = self.renderer.as_mut().ok_or(NOT_DRAWN)?;
+        renderer.set_script(&scene.script).map_err(|_| NOT_DRAWN)
     }
 
     /// The first scene decides which part of the frame is worth showing.
@@ -403,23 +481,21 @@ impl Desk {
         }
     }
 
-    fn draw(&mut self, time_ms: i64) -> Vec<u8> {
-        let pixels = self.redraw(time_ms).or_else(|| self.drawn.take());
-        let pixels = pixels.unwrap_or_else(|| self.backdrop());
-        self.drawn = Some(pixels.clone());
-        pixels
-    }
-
-    /// `None` when the view looks as it did the last time.
-    fn redraw(&mut self, time_ms: i64) -> Option<Vec<u8>> {
+    /// `None` when the renderer can't draw it.
+    fn draw(&mut self, time_ms: i64) -> Option<Vec<u8>> {
         let view = self.view.as_ref()?;
         let (frame, window) = (view.frame, view.window);
         let mut drawn = vec![0; window.width as usize * window.height as usize * 4];
-        match self.render(time_ms, frame, window, &mut drawn)? {
-            SubtitleRenderStatus::Unchanged => return None,
-            SubtitleRenderStatus::Empty { .. } => return Some(self.backdrop()),
-            SubtitleRenderStatus::Rendered { .. } => {}
-        }
+        let pixels = match self.render(time_ms, frame, window, &mut drawn)? {
+            SubtitleRenderStatus::Unchanged => self.drawn.take()?,
+            SubtitleRenderStatus::Empty { .. } => self.backdrop(),
+            SubtitleRenderStatus::Rendered { .. } => self.over_backdrop(&drawn),
+        };
+        self.drawn = Some(pixels.clone());
+        Some(pixels)
+    }
+
+    fn over_backdrop(&self, drawn: &[u8]) -> Vec<u8> {
         let mut picture = self.backdrop();
         for (under, over) in picture
             .as_chunks_mut::<4>()
@@ -433,7 +509,7 @@ impl Desk {
                 under[to] = mixed.min(255) as u8;
             }
         }
-        Some(picture)
+        picture
     }
 
     fn render(
@@ -566,7 +642,7 @@ mod tests {
         }
         let picture_of = |text: &str| {
             let script = format!(
-                "[Script Info]\nPlayResX: 640\nPlayResY: 360\n\n[Events]\nFormat: Layer, Start, End, \
+                "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n[Events]\nFormat: Layer, Start, End, \
                  Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
                  Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\n"
             );
@@ -582,9 +658,14 @@ mod tests {
                 canvas: (640, 360),
             };
             let mut desk = Desk::new(stage, 160);
-            let still = desk.still(&scene);
+            let still = desk.still(&scene).unwrap();
             let blank = sky_bgra(160, 90);
             assert_ne!(still.as_bytes(0), Some(blank.as_slice()));
+            let unreadable = Scene {
+                script: b"[Script Info]\n".to_vec(),
+                ..scene.clone()
+            };
+            assert_eq!(desk.still(&unreadable).err(), Some(NOT_DRAWN));
             desk.moving(&scene, &Stop::default()).unwrap()
         };
         let square = "{\\p1}m 0 0 l 60 0 60 60 0 60";

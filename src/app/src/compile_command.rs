@@ -298,9 +298,10 @@ fn messages(problems: &[Problem], cx: &App) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::background_save::tests::Desk;
-    use gpui::TestAppContext;
+    use gpui::{AppContext as _, TestAppContext};
     use hikari_export::export_document;
-    use hikari_shell::CommandRegistry;
+    use hikari_settings::Defaults;
+    use hikari_shell::{CommandRegistry, SettingsEntity, SettingsHandle};
     use hikari_tools_ui::hss_export::{AssContents, HssExport};
     use serde_json::json;
 
@@ -341,6 +342,8 @@ body:
     fn a_compiled_file_has_the_bytes_of_an_export_and_its_sources_stay(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let desk = Desk::new("compile", cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
             let at = |name: &str| desk.folder.join(name).display().to_string();
             for (name, text) in [("ep.hss", EPISODE), ("op.hss", OP), ("a.ttf", "abc")] {
                 fs::write(at(name), text).unwrap();

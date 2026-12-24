@@ -7,10 +7,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, AsyncApp, BorrowAppContext, Entity, Global, Subscription, Task};
 use hikari_document::{DocumentId, SubtitleDocument};
-use hikari_export::ExportOptions;
 use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
 use hikari_hss::HssId;
-use hikari_hss_compile::{CompileJob, LiveLines, Target};
+use hikari_hss_compile::{CompileJob, LiveLines};
 use hikari_hss_generate::{AudioPeaks, Inputs, LuaPermission, Services, Stop};
 use hikari_hss_session::{GeneratedView, HssBinding, SourceState};
 use hikari_motion_data::FrameTimes;
@@ -442,23 +441,8 @@ impl Work {
 
     fn with_job<R>(&self, run: impl FnOnce(&SubtitleDocument, &CompileJob<'_>) -> R) -> R {
         let project = nearest_project_root(&self.file);
-        self.generators.run(&self.file, |generators| {
-            let job = CompileJob {
-                file: &self.file,
-                project: project.as_deref(),
-                output: &self.file,
-                target: Target::Ass {
-                    include_sources: false,
-                    embed_fonts: false,
-                },
-                forced_only: false,
-                no_sdh: false,
-                app_version: "",
-                export: ExportOptions::default(),
-                generators,
-            };
-            run(&self.document, &job)
-        })
+        let run = |job: &CompileJob<'_>| run(&self.document, job);
+        self.generators.run_job(&self.file, project.as_deref(), run)
     }
 }
 
@@ -631,17 +615,25 @@ fn work(
         look_for_finished_lines(id, cx).await;
         let work = cx.update(|cx| {
             let mut work = Work::of(id, stop, cx)?;
-            if is_of_draft(id, number, cx) {
+            let of_draft = is_of_draft(id, number, cx);
+            if of_draft {
                 let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
                 work.document = typed_document(workspace.session(id, cx)?, cx);
             }
-            Some(work)
+            Some((work, of_draft))
         });
-        let Some(work) = work else {
+        let Some((mut work, of_draft)) = work else {
             return;
         };
         let revision = work.revision;
-        let made = cx.background_spawn(async move { work.run(&so_far) }).await;
+        let made = cx
+            .background_spawn(async move {
+                if of_draft {
+                    take_typed_karaoke(&mut work.document);
+                }
+                work.run(&so_far)
+            })
+            .await;
         cx.update(|cx| {
             if !is_running(id, number, cx) {
                 return;
@@ -668,6 +660,12 @@ fn work(
             }
         });
     })
+}
+
+fn take_typed_karaoke(document: &mut SubtitleDocument) {
+    if let Some(native) = document.parts().native.clone() {
+        native.format().take_edits(document);
+    }
 }
 
 /// Once for each open file, before its first run.
@@ -945,6 +943,38 @@ tag: 1c &H000000FF &H00FF0000
         cx.update(|cx| {
             assert!(ends_with("n", cx));
             assert_eq!(ready_generated_lines(id, cx).len(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn the_generated_lines_follow_the_typing_in_karaoke(cx: &mut TestAppContext) {
+        let (desk, id) = cx.update(|cx| {
+            let desk = Desk::new("generated-typed-karaoke", cx);
+            install(cx);
+            let file = desk.folder.join("song.hss");
+            fs::write(&file, SONG).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            allow_hss_lua(id, cx);
+            (desk, id)
+        });
+        let source = HssId::parse("kkkkkkkk").unwrap();
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        let session = cx.update(|cx| desk.workspace.read(cx).session_entity(id).unwrap());
+        let (line, text) = session.read_with(cx, |s, _| {
+            let line = s.document().lines().next().unwrap();
+            (line.id, line.text.to_vec())
+        });
+        session.update(cx, |session, cx| {
+            session.edit_draft_text(line, [&text[..], b"gh"].concat(), cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = generated_lines(id, cx).unwrap();
+            let made = &view.lines[&source];
+            assert!(made.iter().any(|line| line.text.ends_with("high")));
         });
     }
 }

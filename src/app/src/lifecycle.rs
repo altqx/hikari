@@ -20,6 +20,7 @@ pub(crate) mod dialog_window;
 #[cfg(target_os = "linux")]
 mod end_signals;
 mod file_menu;
+mod gallery_cards;
 mod generated_lines;
 mod help_dialogs;
 pub(crate) mod hss;
@@ -42,6 +43,7 @@ pub(crate) mod session;
 mod star_prompt;
 mod still_saving;
 pub(crate) mod telemetry;
+mod template_gallery;
 mod updates_ui;
 mod view_close;
 
@@ -92,7 +94,7 @@ struct Lifecycle {
 impl Global for Lifecycle {}
 
 struct Exit {
-    action: ExitAction,
+    install: Box<dyn FnOnce() -> ExitAction + Send>,
     update_restarts: bool,
 }
 
@@ -269,7 +271,21 @@ fn register_commands(cx: &mut App) {
 }
 
 pub(crate) fn keep_unsaved_first(cx: &App) {
+    cx.on_app_quit(|cx| {
+        stop_watchdog(cx);
+        if cfg!(windows) && !cx.has_global::<AskedToQuit>() {
+            crate::last_writes::write_at_once();
+        }
+        async {}
+    })
+    .detach();
     autosave::keep_unsaved_first(cx);
+}
+
+fn stop_watchdog(cx: &mut App) {
+    if cx.has_global::<Lifecycle>() {
+        drop(cx.global_mut::<Lifecycle>().watchdog.take());
+    }
 }
 
 /// Quits because the user asked for it, so a downloaded update may be installed.
@@ -304,11 +320,10 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
         #[cfg(target_os = "linux")]
         end_signals::install(cx);
         cx.on_app_quit(|cx| {
-            prepare_to_install(cx);
             let asked = cx.has_global::<AskedToQuit>();
             let exit = updates(cx).filter(|_| asked).map(|u| Exit {
                 update_restarts: u.read(cx).installer.restart_requested,
-                action: u.read(cx).install_at_exit(),
+                install: Box::new(u.read(cx).install_at_exit()),
             });
             *EXIT.lock().unwrap_or_else(|e| e.into_inner()) = exit;
             async {}
@@ -395,26 +410,15 @@ pub(crate) fn first_frame(cx: &mut App) {
     automation_reset::show_when_idle(reset, cx);
 }
 
-/// Installing blocks the main thread, and may start HikariSub again before this process ends.
-fn prepare_to_install(cx: &mut App) {
-    drop(cx.global_mut::<Lifecycle>().watchdog.take());
-    crate::launch_handover::give_up_running_instance(cx);
-}
-
-/// Runs the installer's hand-off after the event loop: deb/rpm relaunch or a restarted AppImage.
+/// Installs a downloaded update after the event loop, then runs the installer's hand-off: deb/rpm
+/// relaunch or a restarted AppImage. The installer may start HikariSub again before this process
+/// ends, so the app's files must be written and its place as the running app given up.
 /// Without one, `again` starts the app for launches that came while it closed.
 pub(crate) fn exec_exit_action(again: Option<StartAgain>) {
-    let Exit {
-        mut action,
-        update_restarts,
-    } = EXIT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .unwrap_or(Exit {
-            action: ExitAction::default(),
-            update_restarts: false,
-        });
+    let exit = EXIT.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let (mut action, update_restarts) = exit.map_or_else(Default::default, |exit| {
+        ((exit.install)(), exit.update_restarts)
+    });
     let handed_on = again.is_some();
     let StartAgain {
         files,

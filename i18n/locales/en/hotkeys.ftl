@@ -966,6 +966,8 @@ hotkeys-bake-all-generated-lines = Bake all generated lines
 hotkeys-reroll-all-generated-lines = Reroll all generated lines
 hotkeys-update-generated-line-rules = Update the rules of generated lines…
 hotkeys-show-generated-lines = Show generated lines
+
+hotkeys-template-gallery = Karaoke templates…
 hotkeys-mux-queue = Mux queue
 hotkeys-mux-all-episodes = Mux all episodes
 hotkeys-mux-changed-episodes = Mux changed episodes
