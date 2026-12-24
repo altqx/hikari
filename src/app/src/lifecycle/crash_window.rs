@@ -27,9 +27,9 @@ use hikari_shell::{
 use serde_json::Value;
 
 use super::dialog_window::{
-    DialogChrome, DialogSpec, SectionToggle, check_box, default_button, dialog_chrome, field_box,
-    icon, icon_text_button, open_dialog, palette, plain_button, primary_button,
-    retitle_with_language, row, tr, tr_args, tr_count,
+    DialogChrome, DialogSpec, SectionToggle, ask_before_close, check_box, default_button,
+    dialog_chrome, field_box, framed_size, icon, icon_text_button, open_dialog, palette,
+    plain_button, primary_button, retitle_with_language, row, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
 use super::telemetry::{self, EntitySettings};
@@ -501,6 +501,7 @@ impl CrashReportWindow {
             width: CRASH_SIZE.0,
             height: CRASH_SIZE.1,
             resizable: false,
+            closable: true,
             activate: true,
         };
         let placeholder = if kind == "crash" {
@@ -550,7 +551,7 @@ impl CrashReportWindow {
                 let note_focus = note.read(cx).focus_handle(cx);
                 focus_as_tab(&note_focus, window, cx);
             }
-            window.on_window_should_close(cx, move |_, cx| {
+            ask_before_close(window, cx, move |_, cx| {
                 dismiss_unanswered(source, cx);
                 true
             });
@@ -781,10 +782,13 @@ impl Render for CrashReportWindow {
             tr(cx, "reports-freeze-record-system-settings-last")
         };
         let expanded = self.expanded;
-        if let Some(height) = self.body_height.map(|body| px(body + AROUND_BODY))
-            && window.bounds().size.height != height
-        {
-            window.resize(gpui::size(window.bounds().size.width, height));
+        if let Some(body) = self.body_height {
+            let now = window.bounds().size;
+            let content = gpui::size(now.width, px(body + AROUND_BODY));
+            let height = framed_size(content, window, cx).height;
+            if now.height != height {
+                window.resize(gpui::size(now.width, height));
+            }
         }
         let entity = cx.entity().downgrade();
         let toggle = SectionToggle::new(

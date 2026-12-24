@@ -27,9 +27,9 @@ use hikari_tools_ui::is_valid_language_tag;
 use super::import::{counted, nearest_end, nearest_start, video_timeline_in};
 use super::tr;
 use crate::lifecycle::dialog_window::{
-    self, DialogChrome, DialogSpec, check_box, close_window, danger_button, dialog_chrome,
-    field_box, footer, icon_text_button, open_dialog, palette, plain_button, primary_button, row,
-    scroll_list, section_label, tr_args,
+    self, DialogChrome, DialogSpec, ask_before_close, check_box, close_window, danger_button,
+    dialog_chrome, field_box, footer, icon_text_button, open_dialog, palette, plain_button,
+    primary_button, row, scroll_list, section_label, set_title, tr_args,
 };
 use crate::mux::language_box;
 
@@ -148,10 +148,14 @@ impl UnappliedWork for EditedChapters {
 
 pub(super) fn open(window: WindowId, session: Entity<DocumentSessionEntity>, cx: &mut App) {
     let opened = dialog_window::handle(WINDOW_ID, cx);
-    if let Some(opened) = opened.and_then(|handle| handle.downcast::<ChapterEditor>()) {
-        let _ = opened.update(cx, |editor, gpui_window, cx| {
+    let editor = cx.try_global::<OpenEditor>();
+    let editor = editor.and_then(|editor| editor.0.upgrade());
+    if let (Some(opened), Some(editor)) = (opened, editor) {
+        let _ = opened.update(cx, |_, gpui_window, cx| {
             gpui_window.activate_window();
-            editor.show_for(window, session, gpui_window, cx);
+            editor.update(cx, |editor, cx| {
+                editor.show_for(window, session, gpui_window, cx);
+            });
         });
         return;
     }
@@ -161,6 +165,7 @@ pub(super) fn open(window: WindowId, session: Entity<DocumentSessionEntity>, cx:
         width: 860.0,
         height: 560.0,
         resizable: true,
+        closable: true,
         activate: true,
     };
     open_dialog(spec, cx, move |gpui_window, cx| {
@@ -187,7 +192,7 @@ impl ChapterEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let editor = cx.entity().downgrade();
-        gpui_window.on_window_should_close(cx, move |window, cx| {
+        ask_before_close(gpui_window, cx, move |window, cx| {
             let may_close = editor.update(cx, |this, cx| this.may_close(window, cx));
             may_close.unwrap_or(true)
         });
@@ -1258,7 +1263,7 @@ fn signed_time(text: &str) -> Option<i64> {
 impl Render for ChapterEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(title) = window_title(&self.session, cx).filter(|title| *title != self.titled) {
-            window.set_window_title(&title);
+            set_title(title.clone(), window, cx);
             self.titled = title;
         }
         let columns = row(cx)
@@ -1308,7 +1313,7 @@ impl Render for ChapterEditor {
 mod tests {
     use std::path::Path;
 
-    use gpui::{TestAppContext, WindowHandle};
+    use gpui::{TestAppContext, VisualTestContext, WindowHandle};
     use hikari_document::SubtitleDocument;
     use hikari_hss_session::open_hss_file;
     use hikari_shell::{
@@ -1398,6 +1403,28 @@ mod tests {
             !editor.may_close(window, cx)
         });
         assert_eq!(asks.ok(), Some(true));
+    }
+
+    #[gpui::test]
+    fn closing_the_opened_window_asks_about_edited_chapters(cx: &mut TestAppContext) {
+        let (workspace, shell) = workspace_with_a_window(cx);
+        let (_, session) = open_episode(&workspace, cx);
+        cx.update(|cx| open(shell, session, cx));
+        cx.run_until_parked();
+        let (window, editor) = cx.update(|cx| {
+            let window = dialog_window::handle(WINDOW_ID, cx).unwrap();
+            (window, cx.global::<OpenEditor>().0.upgrade().unwrap())
+        });
+        let mut cx = VisualTestContext::from_window(window, cx);
+        assert!(cx.simulate_close());
+
+        cx.update(|window, cx| {
+            let field = editor.read(cx).fields.names[0].language.clone();
+            pick_language(&field, 1, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(!cx.simulate_close());
+        assert!(editor.read_with(&cx, |editor, _| editor.question.is_some()));
     }
 
     #[gpui::test]
