@@ -8,7 +8,7 @@ use hikari_grid_core::{
 };
 use hikari_hss::{EffectKind, HssBlock, HssId, KaraokeBlock, NoteKind};
 use hikari_hss_session::{HssBinding, HssRowKind, KaraokePart, RowRef};
-use hikari_subtitle::LineId;
+use hikari_subtitle::{Line, LineId};
 
 /// What the `.hss` behind `document` says about its Lines, or `None` for every other format.
 pub(crate) fn source_rows(document: &SubtitleDocument) -> Option<SourceRows> {
@@ -56,6 +56,18 @@ pub(crate) fn source_rows(document: &SubtitleDocument) -> Option<SourceRows> {
         }
     }
     Some(Arc::new(rows))
+}
+
+/// The syllables of the karaoke block that `line` shows or is a part of, as it is typed now.
+pub(crate) fn typed_syllables(
+    document: &SubtitleDocument,
+    line: &Line,
+) -> Option<Vec<StripSyllable>> {
+    let binding = HssBinding::of(document)?;
+    binding
+        .typed_karaoke_block(line)
+        .as_ref()
+        .map(strip_syllables)
 }
 
 /// True when only blocks that say nothing about the Lines differ, such as chapters and mux tracks.
@@ -156,4 +168,56 @@ fn strip_syllables(karaoke: &KaraokeBlock) -> Vec<StripSyllable> {
         }
     }
     boxes
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_grid_core::LineTableModel;
+    use hikari_hss_session::open_hss;
+    use hikari_subtitle::DocumentTime;
+
+    use super::*;
+
+    const SONG: &str = "HikariSub Source 1
+
+[style Song]
+font: 40 Arial
+
+[karaoke kkkkkkkk] 0:01 0:03
+style: Song
+~ 0 ho
+~ 50 shi
+translation: star
+";
+
+    #[test]
+    fn a_karaoke_row_shows_its_syllables_as_they_are_typed() {
+        let document = SubtitleDocument::new(open_hss(SONG.as_bytes(), None).document);
+        let mut model = LineTableModel::new();
+        model.set_source_rows(source_rows(&document));
+        model.set_document(&document, None);
+        let shown = |model: &LineTableModel| match &model.source_row(0).unwrap().kind {
+            Some(SourceKind::Karaoke(syllables)) => {
+                let boxes = syllables.iter().map(|s| (s.text.clone(), s.duration_ms));
+                boxes.collect::<Vec<_>>()
+            }
+            kind => panic!("{kind:?}"),
+        };
+        let boxes = |second: &str, ms| vec![("ho".to_owned(), 500), (second.to_owned(), ms)];
+        assert_eq!(shown(&model), boxes("shi", 1500));
+
+        let mut typed: Vec<Line> = document.lines().map(|line| (**line).clone()).collect();
+        typed[0].text.extend_from_slice(b"ne");
+        typed[0].end.value = DocumentTime::from_microseconds(2_000_000);
+        let syllables = typed_syllables(&document, &typed[0]).unwrap();
+        model.set_karaoke_draft(typed[0].clone(), syllables);
+        assert_eq!(shown(&model), boxes("shine", 500));
+
+        typed[1].text.extend_from_slice(b"s");
+        let syllables = typed_syllables(&document, &typed[1]).unwrap();
+        model.set_karaoke_draft(typed[1].clone(), syllables);
+        assert_eq!(shown(&model), boxes("shi", 1500));
+        let part = &model.source_row(1).unwrap().kind;
+        assert!(matches!(part, Some(SourceKind::KaraokePart { .. })));
+    }
 }

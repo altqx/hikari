@@ -81,7 +81,7 @@ use crate::geometry::{
     filter_field_width, grid_row_height, text_indent,
 };
 use crate::group_description::GroupDescriptionEdit;
-use crate::hss_rows::{same_source_rows, source_rows};
+use crate::hss_rows::{same_source_rows, source_rows, typed_syllables};
 use crate::karaoke_strip::{KARAOKE_ICON, KaraokeStrip, StripCache, paint_source_glyph};
 use crate::line_details::{
     CHIP_MAX_WIDTH, CHIP_PADDING, DetailsTicks, chip_button, chips, filter_of, remember_show_only,
@@ -1319,7 +1319,12 @@ impl GridView {
         if draft.is_some() {
             self.made.keep_cursor_for(None);
         }
-        self.model.set_draft(draft);
+        let shown = self.last_doc.as_ref().zip(draft.as_ref());
+        let syllables = shown.and_then(|(document, line)| typed_syllables(document, line));
+        match (draft, syllables) {
+            (Some(draft), Some(syllables)) => self.model.set_karaoke_draft(draft, syllables),
+            (draft, _) => self.model.set_draft(draft),
+        };
         self.filter.sync(&self.model);
         cx.notify();
     }
