@@ -4,7 +4,7 @@ use hikari_settings::{WindowId, ids};
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, CommandVia, note_command_use};
-use crate::controls::{popover_is_open, tab_focused};
+use crate::controls::{popover_is_open, quick_input_is_open, tab_focused};
 use crate::key_router::{
     FULLSCREEN_BAR_COMMAND, PLAY_PAUSE_COMMAND, install_menu_key_interceptor, key_dispatch_context,
     menu_is_open, records_keys,
@@ -65,6 +65,7 @@ fn keys_are_taken(window: &Window, cx: &App) -> bool {
     records_keys(window)
         || menu_is_open(id, cx)
         || popover_is_open(cx)
+        || quick_input_is_open(id, cx)
         || menu_bar_for(id, cx).is_some_and(|bar| bar.read(cx).is_keyboard_active())
         || dialog_host_for(id, cx).is_some_and(|dialogs| dialogs.read(cx).is_modal_open())
 }

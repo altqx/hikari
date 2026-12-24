@@ -9,8 +9,8 @@ use gpui_component::input::{InputEvent, InputState};
 
 use super::button::{ToolButton, icon_element};
 use super::quick_frame::{
-    FIELD, PADDING, QuickField, QuickPlace, SMALL_TEXT, TitleRow, announce, place_panel,
-    quick_panel, replace_open, text,
+    FIELD, PADDING, QuickField, QuickPlace, SMALL_TEXT, TitleRow, announce, forget_open,
+    keep_focus, place_panel, quick_panel, replace_open, text,
 };
 use super::style::{ControlColours, ICON, rgba};
 use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
@@ -97,7 +97,13 @@ impl InputBox {
         cx: &mut Context<Self>,
     ) {
         if !self.open {
-            replace_open(&cx.entity(), Self::cancel, window, cx);
+            replace_open(
+                &cx.entity(),
+                self.focus_handle(cx),
+                Self::cancel,
+                window,
+                cx,
+            );
             self.return_focus = window.focused(cx);
         }
         self.open = false;
@@ -158,6 +164,7 @@ impl InputBox {
     /// Closes after an answer.
     pub fn finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
+        forget_open(cx.entity_id(), cx);
         self.field
             .update(cx, |field, cx| field.set_value("", window, cx));
         if let Some(focus) = self.return_focus.take() {
@@ -242,6 +249,7 @@ impl Render for InputBox {
         if !self.open {
             return div().into_any_element();
         }
+        keep_focus(window, cx);
         let c = ControlColours::active(cx);
         let place = QuickPlace::Top {
             hang_from: self.options.hang_from.unwrap_or(8.0),

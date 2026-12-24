@@ -47,8 +47,8 @@ pub use floating::{
     clamp_window_to_available, frame_size, resize_frame, server_side_frame,
 };
 pub use focus::{
-    ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, focused_panel_in, order_panel_cycle,
-    set_panel_initial_focus, set_tab_focus_marker, workspace_for_window,
+    ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, focus_is_in_dock, focused_panel_in,
+    order_panel_cycle, set_panel_initial_focus, set_tab_focus_marker, workspace_for_window,
 };
 pub use freed_space::set_space_sharing;
 pub use geometry::{
