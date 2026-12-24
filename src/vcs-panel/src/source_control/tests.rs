@@ -11,13 +11,20 @@ use futures::channel::mpsc;
 use futures::{FutureExt as _, StreamExt as _, select_biased};
 use gpui::{App, AppContext as _, Entity, Task, Window};
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
+use hikari_seams::NoopCredentialStore;
 use hikari_settings::WindowId;
-use hikari_shell::install_shell_globals;
+use hikari_shell::{DialogHost, I18nEntity, install_shell_globals};
 use hikari_test_support::{HeadlessSession, run_headless_no_gpu, viewport};
-use hikari_vcs::{AskedGit, FileStatusKind, GitEngine, GitWork, TrustMode, VcsProblem};
+use hikari_vcs::hosts::accounts::TokenGrant;
+use hikari_vcs::hosts::shared::Hosts;
+use hikari_vcs::hosts::sign_in::{HostSignIn, HostSignIns, Keep};
+use hikari_vcs::hosts::{HttpRequest, HttpResponse, HttpTransport, SignInMethod};
+use hikari_vcs::{AskedGit, FileStatusKind, GitEngine, GitWork, TrustMode, VcsFailure, VcsProblem};
 use serde_json::json;
 
 use super::actions::Actions;
+use super::committer::COMMITTER_DIALOG;
+use super::questions::{CANCEL, GO};
 use super::{
     AiQuestion, FolderChosen, KeptFromAi, Repository, SourceControl, SourceControlApp,
     SourceControlHandle, SourceControlPanelView, Tab, Trash, do_thread_work,
@@ -99,34 +106,38 @@ impl Drop for Folder {
     }
 }
 
-async fn wait_for(
+async fn wait_until<T: 'static>(
     session: &HeadlessSession,
-    source_control: &Entity<SourceControl>,
-    is_there: impl Fn(&Repository) -> bool,
+    watched: &Entity<T>,
+    is_there: impl Fn(&T) -> bool,
 ) {
     let (changed, mut changes) = mpsc::unbounded();
     let _watch = session.update(|cx| {
-        cx.observe(source_control, move |_, _| {
+        cx.observe(watched, move |_, _| {
             let _ = changed.unbounded_send(());
         })
     });
-    let now = || {
-        session.update(|cx| {
-            source_control
-                .read(cx)
-                .current(SHELL)
-                .is_some_and(&is_there)
-        })
-    };
+    let now = || session.update(|cx| is_there(watched.read(cx)));
     let mut too_long = session
         .update(|cx| cx.background_executor().timer(LONGEST_WAIT))
         .fuse();
     while !now() {
         select_biased! {
             _ = changes.next() => {}
-            () = too_long => panic!("the repository never got there"),
+            () = too_long => panic!("it never got there"),
         }
     }
+}
+
+async fn wait_for(
+    session: &HeadlessSession,
+    source_control: &Entity<SourceControl>,
+    is_there: impl Fn(&Repository) -> bool,
+) {
+    wait_until(session, source_control, |it| {
+        it.current(SHELL).is_some_and(&is_there)
+    })
+    .await;
 }
 
 fn new_repository(root: &Path) -> GitEngine {
@@ -318,4 +329,95 @@ fn commit_all_commits_new_subtitles_and_leaves_video_out() {
     })
     .unwrap();
     assert_eq!(git.log(&root, None, 5).unwrap()[0].summary, "Episode 1");
+}
+
+struct SiteOfAna;
+
+impl HttpTransport for SiteOfAna {
+    fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure> {
+        assert_eq!(request.url, "https://api.github.com/user");
+        let user = json!({ "id": 17, "login": "ana", "name": "Ana B", "email": null });
+        Ok(HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: user.to_string().into_bytes(),
+        })
+    }
+}
+
+#[test]
+fn a_first_commit_asks_who_commits_and_goes_on_with_the_answer() {
+    let (folder, home) = (Folder::new(), Folder::new());
+    let root = folder.0.clone();
+    let mut git = GitEngine::new();
+    git.set_trust(TrustMode::Trusted);
+    git.set_home_override(Some(home.0.clone()));
+    git.init(&root, "main").unwrap();
+    git.config_set_local(&root, "user.useConfigOnly", "true")
+        .unwrap();
+    fs::write(root.join("ep01.ass"), "signs").unwrap();
+    let refused = git.commit(&root, "Episode 1", false).unwrap_err();
+    assert_eq!(refused.problem, VcsProblem::NoCommitter);
+
+    let sign_ins = HostSignIns::new(Arc::new(NoopCredentialStore), home.0.join("locks"));
+    let grant = TokenGrant::pasted("token");
+    let ana = HostSignIn::new("ana".to_owned(), SignInMethod::Token, grant);
+    sign_ins
+        .save("github.com", &ana, Keep::UntilClosed)
+        .unwrap();
+    let hosts = Hosts::new(Arc::new(SiteOfAna), Arc::new(sign_ins));
+
+    let (opened, engine) = (root.clone(), git.clone());
+    run_headless_no_gpu(move |session| async move {
+        let source_control = session.update(|cx| {
+            install_shell_globals(cx);
+            cx.new(|cx| {
+                let mut it = SourceControl::new(Rc::new(TestApp), engine.clone(), cx);
+                it.set_hosts(hosts);
+                it.set_project(SHELL, Some(opened), cx);
+                it
+            })
+        });
+        let dialogs = session.update(|cx| {
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.new(|_| DialogHost::new(i18n))
+        });
+        let shown = dialogs.clone();
+        let window = session
+            .open_window(viewport(640, 480), move |_, _| shown)
+            .await?;
+        wait_for(&session, &source_control, |repo| {
+            repo.groups.changes.len() == 1
+        })
+        .await;
+        let root = session.update(|cx| {
+            source_control.update(cx, |it, cx| {
+                let root = it.current(SHELL).unwrap().root.clone();
+                it.set_message(&root, "Episode 1".to_owned(), cx);
+                root
+            })
+        });
+
+        for answer in [CANCEL, GO] {
+            session.update_window(window, |_, window, cx| {
+                Actions::new(&source_control, SHELL).commit(window, cx);
+            })?;
+            wait_until(&session, &dialogs, |it| {
+                it.top_id() == Some(COMMITTER_DIALOG)
+            })
+            .await;
+            session.update(|cx| dialogs.update(cx, |it, cx| it.choose(Some(answer), cx)));
+            wait_for(&session, &source_control, |repo| !repo.is_busy()).await;
+            if answer == CANCEL {
+                let entries = engine.status(&root).unwrap().entries;
+                assert_eq!(entries[0].kind, FileStatusKind::Untracked);
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    let commit = &git.log(&root, None, 5).unwrap()[0];
+    assert_eq!((&*commit.summary, &*commit.author), ("Episode 1", "Ana B"));
+    let settings = fs::read_to_string(home.0.join(".gitconfig")).unwrap();
+    assert!(settings.contains("email = 17+ana@users.noreply.github.com"));
 }

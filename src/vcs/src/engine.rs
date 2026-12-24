@@ -9,6 +9,7 @@ use hikari_file_port::is_temporary_file;
 
 use crate::address::without_credentials;
 use crate::askpass::{ASKPASS_ADDRESS, AskpassBridge};
+use crate::committer::{says_unnamed, unnamed};
 use crate::env::{
     MIN_GIT_VERSION, clean_untrusted_env, filters_off_env, find_git_executable,
     guarded_untrusted_args, parse_git_version, trusted_env,
@@ -34,7 +35,7 @@ pub enum GitPlace {
 
 const MOST_REFS: usize = 500;
 /// `git config --get…` and `git check-ignore` exit with 1 when nothing matches.
-const NO_CONFIG_MATCH: i32 = 1;
+pub(crate) const NO_CONFIG_MATCH: i32 = 1;
 /// The first Git with `stash push --staged`.
 const STASHES_STAGED: GitVersion = GitVersion {
     major: 2,
@@ -1442,6 +1443,9 @@ pub(crate) fn check_output(o: &GitCommandOutput, folder: &Path) -> Result<(), Vc
     }
     if NEEDS_SIGN_IN.iter().any(|text| why.contains(text)) {
         return Err(VcsFailure::new(VcsProblem::SignInNeeded, why));
+    }
+    if says_unnamed(why) {
+        return Err(unnamed());
     }
     if why.contains("Host key verification failed") {
         return Err(VcsFailure::new(VcsProblem::HostNotTrusted, why));
