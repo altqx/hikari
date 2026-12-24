@@ -98,6 +98,9 @@ impl GeneratorProvider for Two {
             return Ok(None);
         };
         self.0.lock().unwrap().push(line.id.to_string());
+        if line.text == "nothing" {
+            return Ok(Some(Vec::new()));
+        }
         if line.id.as_str() == "cccccccc" {
             return Err(CompileError::Generator {
                 block: effect.id.clone(),
@@ -258,6 +261,19 @@ fn an_edit_makes_only_what_it_changed() {
     assert_eq!(ran, ["aaaaaaaa", "dddddddd"], "each Line of one gradient");
     let (_, ran) = next(&made, &between.replace("> layers", "> other"), &[]);
     assert_eq!(ran, ["aaaaaaaa", "bbbbbbbb", "dddddddd"]);
+
+    let two_sources = ordinary.replace("source: cccccccc", "source: cccccccc\nsource: dddddddd");
+    let nothing = two_sources.replace("> fails", "> nothing");
+    let (made, _) = next(&LiveLines::default(), &nothing, &[]);
+    let shows_itself = |made: &LiveLines| !made.view.lines.contains_key(&id("cccccccc"));
+    assert!(!shows_itself(&made));
+    let (failed, _) = next(&made, &two_sources, &[]);
+    assert!(
+        !shows_itself(&failed),
+        "the other Line still has their strips"
+    );
+    let (failed, _) = next(&made, &ordinary, &[]);
+    assert!(shows_itself(&failed), "nothing else shows its text");
 }
 
 const SONG: &str = "HikariSub Source 1
