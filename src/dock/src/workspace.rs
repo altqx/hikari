@@ -126,6 +126,7 @@ pub struct DockWorkspace {
     middle_size: Rc<Cell<Size<Pixels>>>,
     window_least: Option<Size<Pixels>>,
     center_overlay: Option<CenterOverlay>,
+    beside_overlay: Option<String>,
     active_in_side_bars: Vec<String>,
     places: BTreeMap<String, PanelPlace>,
     sidebar_origins: HashMap<String, (SideBarEdge, usize)>,
@@ -303,6 +304,7 @@ impl DockWorkspace {
             middle_size: Rc::new(Cell::new(Size::default())),
             window_least: None,
             center_overlay: None,
+            beside_overlay: None,
             active_in_side_bars: Vec::new(),
             places: BTreeMap::new(),
             sidebar_origins: HashMap::new(),
@@ -425,6 +427,7 @@ impl DockWorkspace {
         cx: &mut Context<Self>,
     ) {
         let removed = std::mem::replace(&mut self.center_overlay, overlay);
+        self.beside_overlay = None;
         self.hovered_panel = None;
         if self.center_overlay.is_none()
             && removed.is_some_and(|old| old.focus.contains_focused(window, cx))
@@ -1573,7 +1576,7 @@ impl DockWorkspace {
         pressed: bool,
         cx: &mut Context<Self>,
     ) {
-        let inside = inside && !self.is_covered(window, panel_name);
+        let inside = inside && !(window == self.main_window_id && self.is_covered(panel_name, cx));
         let was_inside = self
             .hovered_panel
             .as_ref()
@@ -1593,8 +1596,49 @@ impl DockWorkspace {
         self.center_overlay.is_none() || window != self.main_window_id
     }
 
-    fn is_covered(&self, window: WindowId, panel_name: &str) -> bool {
-        !self.shows_docked_panels(window) && self.sidebars.contains_panel(panel_name).is_none()
+    /// Whether `panel_name` is docked behind the overlay.
+    pub fn is_covered(&self, panel_name: &str, cx: &App) -> bool {
+        let Some(overlay) = &self.center_overlay else {
+            return false;
+        };
+        let stays = self.beside_overlay.as_deref() == Some(panel_name)
+            || (overlay.beside == Some(panel_name) && self.overlay_inset(cx).is_some());
+        !stays && self.docked_group(panel_name, cx).is_some()
+    }
+
+    /// Makes the overlay leave room for `panel_name` until the panel closes or the overlay changes.
+    pub fn uncover_panel(&mut self, panel_name: &str, cx: &mut Context<Self>) {
+        if self.is_covered(panel_name, cx) {
+            self.beside_overlay = Some(panel_name.to_owned());
+            cx.notify();
+        }
+    }
+
+    /// Where the group of a docked panel lies in the middle.
+    fn docked_group(&self, panel_name: &str, cx: &App) -> Option<Bounds<Pixels>> {
+        if self.sidebars.contains_panel(panel_name).is_some() {
+            return None;
+        }
+        let panel = self.catalog.get(panel_name)?.panel_id(cx);
+        let tree = self.dock_area.read(cx).layout(DockPlacement::Center)?;
+        let middle = Bounds::new(Point::default(), self.middle_size.get());
+        node_rect(tree.root(), tree.find_panel_node(panel)?, middle)
+    }
+
+    /// The part of the middle that the overlay covers. `None` when it covers all of it.
+    fn covered_part(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        let mut covered = Bounds::new(Point::default(), self.middle_size.get());
+        let inset = self.overlay_inset(cx);
+        if let Some(inset) = inset {
+            covered.origin.x += inset;
+            covered.size.width -= inset;
+        }
+        let beside = self.beside_overlay.as_deref();
+        let group = beside.and_then(|panel| self.docked_group(panel, cx));
+        if let Some(group) = group {
+            covered = largest_part_beside(covered, group);
+        }
+        (inset.is_some() || group.is_some()).then_some(covered)
     }
 
     /// The width a panel at the left edge keeps beside the overlay, as qt-final's `homeInset`.
@@ -2077,7 +2121,7 @@ fn collect_active_panels(state: &PanelState, out: &mut Vec<String>) {
 
 impl Render for DockWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let inset = self.overlay_inset(cx);
+        let covered = self.covered_part(cx);
         self.ensure_sidebar_actives(window, cx);
         self.sync_active_in_side_bars(window, cx);
         cx.defer_in(window, |this, window, cx| {
@@ -2251,13 +2295,16 @@ impl Render for DockWorkspace {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .when(self.center_overlay.is_none() || inset.is_some(), |middle| {
-                        middle.child(self.dock_area.clone()).children(border_layer(
-                            &self.dock_area,
-                            &self.panel_least_sizes(cx),
-                            cx,
-                        ))
-                    })
+                    .when(
+                        self.center_overlay.is_none() || covered.is_some(),
+                        |middle| {
+                            middle.child(self.dock_area.clone()).children(border_layer(
+                                &self.dock_area,
+                                &self.panel_least_sizes(cx),
+                                cx,
+                            ))
+                        },
+                    )
                     .child(self.middle_measurer(cx))
                     .children(edge_highlight(
                         &self.floating_host,
@@ -2265,11 +2312,18 @@ impl Render for DockWorkspace {
                         cx,
                     ))
                     .children(self.center_overlay.clone().map(|overlay| {
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .when_some(inset, |over, inset| over.left(inset).occlude())
-                            .child(overlay.view)
+                        let over = div().absolute();
+                        let over = match covered {
+                            Some(part) => over
+                                .left(part.left())
+                                .top(part.top())
+                                .w(part.size.width)
+                                .h(part.size.height)
+                                .overflow_hidden()
+                                .occlude(),
+                            None => over.inset_0(),
+                        };
+                        over.child(overlay.view)
                     })),
             )
             .child(right_sb)
@@ -2286,6 +2340,26 @@ impl Render for DockWorkspace {
 }
 
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
+
+fn largest_part_beside(room: Bounds<Pixels>, group: Bounds<Pixels>) -> Bounds<Pixels> {
+    let part = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
+        let size = Size {
+            width: (right - left).max(px(0.0)),
+            height: (bottom - top).max(px(0.0)),
+        };
+        Bounds::new(Point::new(left, top), size)
+    };
+    let (left, top, right, bottom) = (room.left(), room.top(), room.right(), room.bottom());
+    let parts = [
+        part(left, top, right, group.top()),
+        part(left, group.bottom(), right, bottom),
+        part(left, top, group.left(), bottom),
+        part(group.right(), top, right, bottom),
+    ];
+    let area = |part: &Bounds<Pixels>| f32::from(part.size.width) * f32::from(part.size.height);
+    let largest = parts.into_iter().max_by(|a, b| area(a).total_cmp(&area(b)));
+    largest.unwrap_or(room)
+}
 
 pub(crate) fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     let open = |edge| {
@@ -2998,6 +3072,85 @@ pub(crate) mod tests {
         cover(vcx, false);
         assert_eq!(focused_panel(vcx).as_deref(), Some("grid"));
         assert!(field_focused(vcx, "grid"));
+    }
+
+    #[gpui::test]
+    fn a_panel_asked_for_behind_an_overlay_stays_beside_it_until_it_closes(
+        cx: &mut TestAppContext,
+    ) {
+        let (ws, vcx) = video_and_editor(
+            |area, panels, window, cx| {
+                let split = [("video", 500.0), ("Grid", 300.0)].into_iter().fold(
+                    crate::DockLayout::v_split(),
+                    |split, (name, height)| {
+                        let view = panels.get(name).unwrap().panel_view();
+                        split.child(
+                            crate::DockLayout::tabs().panel_view(view, cx),
+                            Some(px(height)),
+                        )
+                    },
+                );
+                area.set_center(split, window, cx);
+            },
+            cx,
+        );
+        vcx.simulate_resize(gpui::size(px(1000.0), px(800.0)));
+        vcx.run_until_parked();
+        let cover = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|window, cx| {
+                let view = cx.new(|cx| StubPanel {
+                    name: "home",
+                    focus: cx.focus_handle(),
+                    heard: Rc::default(),
+                });
+                let overlay = CenterOverlay {
+                    focus: view.read(cx).focus.clone(),
+                    view: view.into(),
+                    beside: None,
+                };
+                ws.update(cx, |ws, cx| {
+                    ws.set_center_overlay(Some(overlay), window, cx)
+                });
+            });
+            vcx.run_until_parked();
+        };
+        let state = |vcx: &gpui::VisualTestContext| {
+            ws.read_with(vcx, |ws, cx| {
+                (ws.is_covered("Grid", cx), ws.covered_part(cx))
+            })
+        };
+        let ask = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|window, cx| {
+                ws.update(cx, |ws, cx| {
+                    ws.show_panel("Grid", window, cx).unwrap();
+                    ws.uncover_panel("Grid", cx);
+                });
+            });
+            vcx.run_until_parked();
+        };
+        ask(vcx);
+        cover(vcx);
+        assert_eq!(state(vcx), (true, None));
+
+        ask(vcx);
+        let (covered, part) = state(vcx);
+        let part = part.expect("room for the panel");
+        assert!(!covered);
+        assert_eq!(part.origin, Point::default());
+        assert_eq!(part.size.width, px(1000.0));
+        assert!(
+            (f32::from(part.size.height) - 500.0).abs() < 2.0,
+            "{part:?}"
+        );
+        assert!(ws.read_with(vcx, |ws, cx| ws.is_covered("video", cx)));
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.hide_panel("Grid", window, cx).unwrap());
+        });
+        assert_eq!(state(vcx), (false, None));
+        ask(vcx);
+        cover(vcx);
+        assert_eq!(state(vcx), (true, None));
     }
 
     pub(crate) fn video_and_editor(
