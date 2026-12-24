@@ -2214,6 +2214,16 @@ struct PinnedCard {
     _changes: Subscription,
 }
 
+/// A notice the Log already holds, to be shown as a toast.
+pub struct LoggedToast {
+    pub level: ToastLevel,
+    pub title: SharedString,
+    pub text: SharedString,
+    pub details: Option<i32>,
+    pub window: Option<SettingsWindowId>,
+    pub actions: Vec<ToastButton>,
+}
+
 impl EventEmitter<ToastHostEvent> for ToastHost {}
 
 impl ToastHost {
@@ -2360,17 +2370,7 @@ impl ToastHost {
         )
     }
 
-    /// A notice the Log already holds, to be shown as a toast.
-pub struct LoggedToast {
-    pub level: ToastLevel,
-    pub title: SharedString,
-    pub text: SharedString,
-    pub details: Option<i32>,
-    pub window: Option<SettingsWindowId>,
-    pub actions: Vec<ToastButton>,
-}
-
-/// Pushes a notice the Log holds already. `details` is its entry when it has more to say.
+    /// Pushes a notice the Log holds already. `details` is its entry when it has more to say.
     /// Without an open `window` the active one shows it.
     pub fn push_logged(&mut self, toast: LoggedToast, cx: &mut Context<Self>) -> u64 {
         self.push_item(
