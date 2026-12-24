@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 const NONE_SCORE: i32 = i32::MIN / 2;
@@ -155,6 +156,10 @@ pub fn format_match_markup(text: &str, matched: &[usize]) -> String {
         out.push_str("</b>");
     }
     out
+}
+
+fn is_same_name(label: &str, typed: &str) -> bool {
+    label.trim_end_matches('…').to_lowercase() == typed.trim().to_lowercase()
 }
 
 /// Secondary fields searchable by [`QuickPickModel`] in addition to the item label.
@@ -568,6 +573,7 @@ impl QuickPickModel {
         struct Hit {
             item: usize,
             score: i64,
+            is_exact: bool,
             rank: i32,
             label: Vec<usize>,
             description: Vec<usize>,
@@ -584,6 +590,7 @@ impl QuickPickModel {
             let mut hit = Hit {
                 item: i,
                 score: 0,
+                is_exact: false,
                 rank: item.rank.unwrap_or(i32::MAX),
                 label: Vec::new(),
                 description: Vec::new(),
@@ -592,6 +599,7 @@ impl QuickPickModel {
                 if let Some(by_label) = fuzzy_match(&self.filter, &item.label) {
                     hit.score = NAME_FIRST_BONUS + i64::from(by_label.score);
                     hit.label = by_label.positions;
+                    hit.is_exact = is_same_name(&item.label, &self.filter);
                 } else if let Some(by_desc) = match_desc
                     .then(|| fuzzy_match(&self.filter, &item.description))
                     .flatten()
@@ -611,7 +619,7 @@ impl QuickPickModel {
         }
 
         if typed && !self.keep_order {
-            hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.rank.cmp(&b.rank)));
+            hits.sort_by_key(|hit| (Reverse(hit.score), !hit.is_exact, hit.rank));
         }
 
         let headings = !typed || self.keep_order;
