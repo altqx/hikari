@@ -72,7 +72,7 @@ use crate::commands::{RowNotes, active_grid, active_window};
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{
     self, GeneratedMenu, GeneratorKind, GridMenuToggles, KEEP_AI_CHANGE, LINE_HISTORY,
-    OPEN_REVIEW_THREAD, PASTE_EFFECT, grid_group_menu, grid_row_menu,
+    OPEN_REVIEW_THREAD, PASTE_EFFECT, TURN_INTO_NOTE, grid_group_menu, grid_row_menu,
 };
 use crate::folds::{
     GridToggleRequested, RowLabels, paint_block_mark, paint_fold_arrow, paint_folded_edges,
@@ -1979,6 +1979,11 @@ impl GridView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let can_run = |command| {
+            cx.try_global::<CommandRegistry>().is_some_and(|commands| {
+                commands.availability(command, cx) == CommandAvailability::Enabled
+            })
+        };
         let toggles = GridMenuToggles {
             bake_animations: self.menu_bool(ids::GRID_SPLIT_FRAMES_BAKE_ANIMATIONS, cx),
             keep_layout: self.menu_bool(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, cx),
@@ -1986,23 +1991,20 @@ impl GridView {
             has_aegisub_folds: self
                 .own_session(cx)
                 .is_some_and(|session| has_aegisub_folds(&session, cx)),
-            has_history: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
-                let history = commands.availability(LINE_HISTORY, cx);
-                history == CommandAvailability::Enabled
+            has_history: can_run(LINE_HISTORY),
+            has_all_notes: self.own_session(cx).is_some_and(|session| {
+                HssBinding::of(session.read(cx).session().document()).is_some()
             }),
+            can_turn_into_note: can_run(TURN_INTO_NOTE),
             has_review_thread: self
                 .model
                 .selection()
                 .active
                 .is_some_and(|line| Self::review_thread_on(line, cx).is_some()),
-            has_ai_change: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
-                commands.availability(KEEP_AI_CHANGE, cx) == CommandAvailability::Enabled
-            }),
+            has_ai_change: can_run(KEEP_AI_CHANGE),
             generated: self.generated_menu(cx),
             is_hss_karaoke: self.is_on_hss_karaoke(cx),
-            can_paste_effect: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
-                commands.availability(PASTE_EFFECT, cx) == CommandAvailability::Enabled
-            }),
+            can_paste_effect: can_run(PASTE_EFFECT),
         };
         let selected = self.selected_count();
         let mut items = self.slow_line_rows(self.model.selection().active, slow_line_menu, cx);

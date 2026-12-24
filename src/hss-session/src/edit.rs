@@ -1,4 +1,5 @@
 use crate::binding::HssBinding;
+use crate::notes::is_property;
 use crate::project::OriginKind;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{HssBlock, HssDocument, HssHeader};
@@ -10,25 +11,26 @@ use std::sync::Arc;
 pub enum HssEditError<E> {
     NotHss,
     ReadOnly,
-    /// The edit changed something the Document has its own copy of, such as a Line or a style.
+    /// The edit changed something the Document has its own copy of, such as a Line, a style or a note that is a property.
     OtherBlocks,
     Edit(E),
 }
 
 fn is_editable(block: &HssBlock) -> bool {
-    matches!(
-        block,
+    match block {
         HssBlock::Edition(_)
-            | HssBlock::Chapter(_)
-            | HssBlock::Mux(_)
-            | HssBlock::MuxTrack(_)
-            | HssBlock::MuxAttachment(_)
-            | HssBlock::Template(_)
-            | HssBlock::Graph(_)
-            | HssBlock::Effect(_)
-            | HssBlock::Motion(_)
-            | HssBlock::Change(_)
-    )
+        | HssBlock::Chapter(_)
+        | HssBlock::Mux(_)
+        | HssBlock::MuxTrack(_)
+        | HssBlock::MuxAttachment(_)
+        | HssBlock::Template(_)
+        | HssBlock::Graph(_)
+        | HssBlock::Effect(_)
+        | HssBlock::Motion(_)
+        | HssBlock::Change(_) => true,
+        HssBlock::Note(note) => !is_property(note),
+        _ => false,
+    }
 }
 
 /// The blocks that stay where they are, with their places.
@@ -87,8 +89,9 @@ fn mark_changed(before: &HssDocument, after: &mut HssDocument) {
     }
 }
 
-/// Changes a `.hss` Document's templates, graphs, effects, motion, chapters, editions, mux blocks and karaoke, and
-/// the header's `seed:` and `engine:`. Run it in a Command, so that undo brings them back.
+/// Changes a `.hss` Document's templates, graphs, effects, motion, chapters, editions, mux blocks, karaoke and the
+/// notes that aren't properties, and the header's `seed:` and `engine:`. Run it in a Command, so that undo brings
+/// them back.
 ///
 /// Karaoke blocks can change but not come, go or move to another group; their Lines in the Document follow.
 /// [`HssBinding::hss`] then gives the changed blocks. On an error the Document is unchanged.

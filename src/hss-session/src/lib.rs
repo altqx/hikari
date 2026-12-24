@@ -10,6 +10,7 @@ mod convert;
 mod draft;
 mod edit;
 mod effects;
+mod file_data;
 mod file_problems;
 mod follow;
 mod fs_includes;
@@ -22,6 +23,7 @@ mod line_kinds;
 mod media;
 mod moved;
 mod new_file;
+mod notes;
 mod project;
 mod reconcile;
 mod rows;
@@ -57,6 +59,10 @@ pub use effects::{
     EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block,
     is_effect_line, release_effects, release_sources, set_effect,
 };
+pub use file_data::{
+    EpisodeInfo, IncludeContents, IncludeEntry, include_contents, include_from, set_episode_info,
+    set_included_files,
+};
 pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
 pub use follow::{copied_effects, give_copy, paste_effects};
 pub use fs_includes::FsIncludeResolver;
@@ -71,6 +77,10 @@ pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};
 pub use media::LocalPath;
 pub use new_file::{is_new_hss, new_hss};
+pub use notes::{
+    FileNote, FileNoteText, NoteEditError, NoteFor, add_file_note, can_turn_into_note,
+    edit_file_note, remove_file_note, turn_into_note,
+};
 pub use project::{KaraokePart, shown_style_name};
 pub use rows::{
     GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef, RunPlace,
@@ -79,6 +89,7 @@ pub use rows::{
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
 pub use shown_script::ShownScript;
 pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};
+pub use styles::set_style_direction;
 pub use take_back::BeforeBlocks;
 pub use template_sets::{
     StyleTemplates, TemplateSet, give_only_templates, give_templates, styles_with_templates,
