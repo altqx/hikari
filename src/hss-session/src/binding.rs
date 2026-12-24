@@ -626,6 +626,15 @@ impl HssBinding {
         lines
     }
 
+    /// The Line of each block in `ids` that has one. Goes over the file once, however many there are.
+    pub fn lines_with_ids<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a HssId>,
+    ) -> HashMap<&'a HssId, LineId> {
+        let lines = self.lines_of(ids.into_iter().collect());
+        lines.into_iter().map(|(line, id)| (id, line)).collect()
+    }
+
     /// The Line whose block has `id`.
     pub fn line_with_id(&self, id: &HssId) -> Option<LineId> {
         let held = self.lines_of(HashSet::from([id])).into_keys().next();

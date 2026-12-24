@@ -63,9 +63,15 @@ pub(super) fn entries(
             SourceState::Failed(failures) => Some((source, failures)),
             _ => None,
         });
+    let failed: Vec<_> = failed.collect();
+    if failed.is_empty() {
+        return Vec::new();
+    }
+    let lines = binding.lines_with_ids(failed.iter().map(|(source, _)| *source));
     let mut failed: Vec<(usize, LineId, _)> = failed
+        .into_iter()
         .filter_map(|(source, failures)| {
-            let line = binding.line_with_id(source)?;
+            let line = *lines.get(source)?;
             Some((document.row(line)?, line, failures))
         })
         .collect();
