@@ -24,8 +24,8 @@ use hikari_grid_core::{
     ComparisonKind, CurrentMisspell, FilterPredicate, FoldState as GridFoldState, GridColumn,
     GridSelection, GridTagsMode, HiddenBlockKind, LineComparison, LineFilterModel, LineTableModel,
     MadeRow, MarkColour, MinimapExternalMarks, OriginalColumns, PasteConversion, ReviewMark,
-    ReviewState, RowKind, RowMarkKind as ShownMark, ShownRow, SourceControlMark, SourceKind,
-    column, copy_columns, filter_by, label_slot, line_state, paste_columns,
+    ReviewState, RowKind, RowMarkKind as ShownMark, ShowOnly, ShownRow, SourceControlMark,
+    SourceKind, column, copy_columns, filter_by, label_slot, line_state, paste_columns,
 };
 use hikari_hss::{HssDocument, HssId, line_makers};
 use hikari_hss_generate::uses_chance;
@@ -49,7 +49,7 @@ use hikari_shell::{
     show_context_menu, shown_lines_changed, shows_generated_lines, slow_line_choices,
     slow_line_menu, slow_sources, status_bar_in, unseen_generated_sources, window_spell_checker,
 };
-use hikari_subtitle::{Line, LineId, LineVisibility};
+use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
 use hikari_video::timing::lines_shown_on_video;
@@ -83,6 +83,10 @@ use crate::geometry::{
 use crate::group_description::GroupDescriptionEdit;
 use crate::hss_rows::{same_source_rows, source_rows};
 use crate::karaoke_strip::{KARAOKE_ICON, KaraokeStrip, StripCache, paint_source_glyph};
+use crate::line_details::{
+    CHIP_MAX_WIDTH, CHIP_PADDING, DetailsTicks, chip_button, chips, filter_of, remember_show_only,
+    remembered_show_only,
+};
 use crate::made_rows::{
     BakeFor, MadeLabel, MadeRuns, RowLook, ask_to_bake, asks_to_bake, changes_made_line,
     run_after_press, tool_command, tool_icon,
@@ -266,6 +270,7 @@ pub struct GridView {
     announcements: Option<Entity<AnnouncementHost>>,
     prefs: GridPreferences,
     original_columns: OriginalColumns,
+    show_only: ShowOnly,
     pub(crate) last_doc: Option<SubtitleDocument>,
     settings: Option<Entity<SettingsEntity>>,
     window: WindowId,
@@ -286,10 +291,7 @@ impl GridView {
         let a11y_state = cx.new(|_| VirtualTableA11yState::new());
         let model = LineTableModel::new();
         let mut filter = LineFilterModel::new();
-        filter.set_predicate(
-            &model,
-            Some(Box::new(|line| line.visibility != LineVisibility::Hidden)),
-        );
+        filter.set_predicate(&model, Some(filter_of(ShowOnly::default())));
         let header_texts =
             std::array::from_fn(|idx| SharedString::from(model.header_text(GridColumn::ALL[idx])));
         let header_tooltips = std::array::from_fn(|idx| {
@@ -343,6 +345,7 @@ impl GridView {
             group_description: None,
             announcements: None,
             prefs: GridPreferences::default(),
+            show_only: ShowOnly::default(),
             original_columns: OriginalColumns::new(),
             last_doc: None,
             settings: None,
@@ -1387,6 +1390,17 @@ impl GridView {
         cx.notify();
     }
 
+    pub(crate) fn show_only(&self) -> &ShowOnly {
+        &self.show_only
+    }
+
+    pub(crate) fn set_show_only(&mut self, shown: ShowOnly, cx: &mut Context<Self>) {
+        if self.show_only != shown {
+            self.show_only = shown.clone();
+            self.set_filter_predicate(Some(filter_of(shown)), cx);
+        }
+    }
+
     pub fn set_filter_predicate(
         &mut self,
         predicate: Option<FilterPredicate>,
@@ -1992,6 +2006,11 @@ impl GridView {
             has_history: can_run(LINE_HISTORY),
             has_all_notes: self.own_session(cx).is_some_and(|session| {
                 HssBinding::of(session.read(cx).session().document()).is_some()
+            }),
+            line_details: self.own_session(cx).and_then(|session| {
+                let shown = self.action_lines();
+                let visible = |id: LineId| shown.as_ref().is_none_or(|lines| lines.contains(&id));
+                DetailsTicks::of(session.read(cx).session(), Some(&visible))
             }),
             can_turn_into_note: can_run(TURN_INTO_NOTE),
             has_review_thread: self
@@ -3037,7 +3056,8 @@ impl Element for SubtitleGridElement {
                     } else if muted_cell
                         || col == GridColumn::Status
                         || (col == GridColumn::Speaker
-                            && source.is_none_or(|source| source.speaker.is_none()))
+                            && (view.model.details(src))
+                                .is_none_or(|details| details.speaker.is_none()))
                     {
                         quiet_ink
                     } else if folded {
@@ -4246,6 +4266,10 @@ impl GridPanelView {
         };
 
         subs.push(cx.observe(&grid, |this, grid, cx| {
+            if let Some(doc) = this.shown_document {
+                let show_only = grid.read(cx).show_only().clone();
+                remember_show_only(doc, &show_only, cx);
+            }
             if let Some(doc) = this.shown_document
                 && !this.scroll_restore_pending
             {
@@ -4465,9 +4489,13 @@ impl GridPanelView {
                 let shown = doc.clone();
                 let comparison = self.comparison_table(cx);
                 self.comparison = comparison.clone();
+                let show_only = document
+                    .map(|document| remembered_show_only(document, cx))
+                    .unwrap_or_default();
                 self.grid.update(cx, |g, cx| {
                     g.model.set_saved_versions(&saved);
                     g.start_document();
+                    g.set_show_only(show_only, cx);
                     g.set_document(doc, comparison.as_deref(), cx);
                     g.set_selection(sel, None, cx);
                     g.set_draft(draft, cx);
@@ -5192,10 +5220,31 @@ impl Panel for GridPanelView {
         let switch_room = switch
             .as_ref()
             .map_or(0.0, |_| HEADER_SWITCH_SIDE + HEADER_TOOLS_GAP);
-        let field_width = filter_field_width(header_room, progress_room + switch_room);
-        if field_width.is_none() && switch.is_none() {
+        let chips = {
+            let i18n = self.i18n.read(cx).runtime();
+            chips(i18n, self.grid.read(cx).show_only())
+        };
+        let chip_font = font(program_font.family.clone());
+        let chips_room: f32 = chips
+            .iter()
+            .map(|chip| {
+                let ink = colour_to_hsla(active_theme(cx).roles.text());
+                let text_system = window.text_system();
+                let shaped =
+                    shape_one_line(text_system, &chip.text, &chip_font, ink, program_font.size);
+                let width = f32::from(shaped.width).ceil() + 2.0 * CHIP_PADDING + 2.0;
+                width.min(CHIP_MAX_WIDTH) + HEADER_TOOLS_GAP
+            })
+            .sum();
+        let field_width = filter_field_width(header_room, progress_room + chips_room + switch_room);
+        if field_width.is_none() && chips.is_empty() && switch.is_none() {
             return None;
         }
+        let grid = self.grid.clone();
+        let chips: Vec<_> = chips
+            .into_iter()
+            .map(|chip| chip_button(chip, &grid, cx).into_any_element())
+            .collect();
         Some(
             div()
                 .flex()
@@ -5203,6 +5252,7 @@ impl Panel for GridPanelView {
                 .items_center()
                 .gap(px(HEADER_TOOLS_GAP))
                 .children(switch)
+                .children(chips)
                 .when_some(field_width, |row, width| {
                     row.child(
                         div()

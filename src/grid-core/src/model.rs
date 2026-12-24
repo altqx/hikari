@@ -7,8 +7,8 @@ use hikari_ass::ass_time_text;
 use hikari_document::{Selection, SubtitleDocument, group_depth, group_memberships};
 use hikari_hss::GeneratedAssLine;
 use hikari_subtitle::{
-    DocumentTime, GroupMarker, Line, LineId, LineVisibility, Record, SectionKind, SharedLine,
-    SubtitleFormat,
+    DocumentTime, GroupMarker, Line, LineDetails, LineId, LineVisibility, Record, SectionKind,
+    SharedLine, SubtitleFormat,
 };
 
 use crate::filtering::{HiddenBlockKind, is_filtered};
@@ -87,6 +87,8 @@ const AUTO_HIDE_BITS: u32 = GridColumn::Layer.hide_bit()
     | GridColumn::MarginRight.hide_bit()
     | GridColumn::MarginVertical.hide_bit()
     | GridColumn::Effect.hide_bit();
+
+const HSS_COLUMN_BITS: u32 = GridColumn::Speaker.hide_bit() | GridColumn::Status.hide_bit();
 
 /// Typed row classification shared by `.ass` and `.hss` Grid + minimap (#1667).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -444,6 +446,12 @@ fn empty_columns_of(line: &Line) -> u32 {
     if blank_bytes(&line.effect) {
         bits |= GridColumn::Effect.hide_bit();
     }
+    if line.details.speaker.is_none() {
+        bits |= GridColumn::Speaker.hide_bit();
+    }
+    if line.details.status.is_none() {
+        bits |= GridColumn::Status.hide_bit();
+    }
     bits
 }
 
@@ -563,16 +571,12 @@ fn compared_text(line: &Line, translation_mode: bool) -> &[u8] {
 /// What the shown Lines of a `.hss` have, so the Grid makes room for it.
 #[derive(Debug, Clone, Copy, Default)]
 struct SourceUse {
-    speaker: bool,
-    status: bool,
     notes: bool,
     glyphs: bool,
 }
 
 impl SourceUse {
     fn add(&mut self, source: &SourceRow) {
-        self.speaker |= source.speaker.is_some();
-        self.status |= source.status.is_some();
         self.notes |= !source.open_notes.is_empty();
         self.glyphs |= source.tool.is_some() || matches!(source.kind, Some(SourceKind::Karaoke(_)));
     }
@@ -880,13 +884,21 @@ impl LineTableModel {
     }
 
     pub fn empty_columns(&self) -> u32 {
-        if !self.auto_hide {
-            return 0;
-        }
-        match &self.draft {
+        let always = if self.has_source_rows() {
+            HSS_COLUMN_BITS
+        } else {
+            0
+        };
+        let hidden = if self.auto_hide {
+            AUTO_HIDE_BITS | always
+        } else {
+            always
+        };
+        let empty = match &self.draft {
             Some(d) => self.empty_columns & empty_columns_of(&d.line),
             None => self.empty_columns,
-        }
+        };
+        empty & hidden
     }
 
     pub fn column_shown(&self, col: GridColumn) -> bool {
@@ -909,8 +921,7 @@ impl LineTableModel {
                     return false;
                 }
             }
-            GridColumn::Speaker if !self.source_use.speaker => return false,
-            GridColumn::Status if !self.source_use.status => return false,
+            GridColumn::Speaker | GridColumn::Status if !self.has_source_rows() => return false,
             GridColumn::Translation => return self.show_original,
             _ => {}
         }
@@ -1338,7 +1349,7 @@ impl LineTableModel {
         self.translation_mode = document.script_info(b"TLMode") == Some(b"Yes");
         self.refresh_unplaced_runs(document);
 
-        let mut empty = AUTO_HIDE_BITS;
+        let mut empty = AUTO_HIDE_BITS | HSS_COLUMN_BITS;
         let mut translated = 0usize;
         let mut translatable = 0usize;
         let mut source_use = SourceUse::default();
@@ -1567,6 +1578,12 @@ impl LineTableModel {
     pub fn source_row(&self, row: usize) -> Option<&SourceRow> {
         self.source_rows.as_ref()?;
         self.source_row_of(self.line_at(row)?)
+    }
+
+    /// The Line's details, with those of a pending edit; `None` in a format that doesn't keep any.
+    pub fn details(&self, row: usize) -> Option<&LineDetails> {
+        self.source_rows.as_ref()?;
+        self.shown_row(row).map(|shown| &*shown.line.details)
     }
 
     /// Whether a shown number has a karaoke or tool glyph beside it.
@@ -2219,10 +2236,7 @@ impl LineTableModel {
             GridColumn::End => self.end_text(&r.line),
             GridColumn::Style => String::from_utf8_lossy(&r.line.style).into_owned(),
             GridColumn::Actor => String::from_utf8_lossy(&r.line.actor).into_owned(),
-            GridColumn::Speaker => match self.source_row(row).and_then(|s| s.speaker.as_ref()) {
-                Some(speaker) => speaker.clone(),
-                None => String::from_utf8_lossy(&r.line.actor).into_owned(),
-            },
+            GridColumn::Speaker => r.line.speaker().into_owned(),
             GridColumn::Status => String::new(),
             GridColumn::MarginLeft => r.line.margin_left.value.to_string(),
             GridColumn::MarginRight => r.line.margin_right.value.to_string(),
@@ -2268,10 +2282,8 @@ impl LineTableModel {
         has_without_tags(&line.text)
             || (self.translation_mode && has_without_tags(&line.translation))
             || has(&line.actor)
-            || self
-                .source_row(row)
-                .and_then(|source| source.speaker.as_ref())
-                .is_some_and(|speaker| has(speaker.as_bytes()))
+            || (self.has_source_rows()
+                && (line.details.speaker.as_deref()).is_some_and(|speaker| has(speaker.as_bytes())))
             || has(&line.effect)
             || has(&line.style)
     }

@@ -36,6 +36,8 @@ group: g2k5m7qa
 
 @k3m5x2qb 3 4
 style: Hebrew
+speaker: Sign
+forced
 > The other one
 
 @k3m5x2qc 5 6
@@ -260,6 +262,7 @@ fn baking_keeps_every_line_that_compiles_and_undo_brings_the_blocks_back() {
         assert_eq!(baked.line_count(), 4, "both sources of the block");
         let second = doc.line(baked.lines_of(effect)[1]).unwrap();
         assert!(second.text.ends_with(b"\\N1"));
+        assert!(second.details.forced && *second.speaker() == *"Sign");
         true
     });
     assert_eq!(compiled(session.document()).0, before);

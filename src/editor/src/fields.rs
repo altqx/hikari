@@ -502,6 +502,10 @@ pub enum InspectorSlot {
     Actor,
     Effect,
     Margins,
+    Speaker,
+    Status,
+    Forced,
+    Sound,
 }
 
 impl InspectorSlot {
@@ -516,6 +520,10 @@ impl InspectorSlot {
             Self::Actor => "actor",
             Self::Effect => "effect",
             Self::Margins => "margins",
+            Self::Speaker => "speaker",
+            Self::Status => "status",
+            Self::Forced => "forced",
+            Self::Sound => "sound",
         }
     }
 
@@ -528,6 +536,10 @@ impl InspectorSlot {
             Self::Actor => 118.0,
             Self::Effect => 118.0,
             Self::Margins => 188.0,
+            Self::Speaker => 128.0,
+            Self::Status => 156.0,
+            Self::Forced => 66.0,
+            Self::Sound => 136.0,
         }
     }
 
@@ -536,8 +548,10 @@ impl InspectorSlot {
             Self::Start | Self::End | Self::Duration | Self::Layer | Self::Margins => {
                 heights.text_field
             }
-            Self::Actor | Self::Effect => heights.value_box,
-            Self::Style | Self::Comment => INSPECTOR_CONTROL_HEIGHT,
+            Self::Actor | Self::Effect | Self::Speaker => heights.value_box,
+            Self::Style | Self::Comment | Self::Status | Self::Forced | Self::Sound => {
+                INSPECTOR_CONTROL_HEIGHT
+            }
         }
     }
 }
@@ -639,16 +653,41 @@ const NARROW_ROWS: &[&[InspectorSlot]] = &[
     &[InspectorSlot::Margins],
 ];
 
+const DETAILS_ROW: &[&[InspectorSlot]] = &[&[
+    InspectorSlot::Speaker,
+    InspectorSlot::Status,
+    InspectorSlot::Forced,
+    InspectorSlot::Sound,
+]];
+
+const NARROW_DETAILS_ROWS: &[&[InspectorSlot]] = &[
+    &[InspectorSlot::Speaker, InspectorSlot::Status],
+    &[InspectorSlot::Forced, InspectorSlot::Sound],
+];
+
 impl InspectorLayout {
-    /// Lays out the inspector for `available_width` with each slot's measured minimum width.
+    /// Lays out the inspector for `available_width` with each slot's measured minimum width, and the Line details
+    /// below the other rows when the file keeps them.
     pub fn compute_with(
         available_width: f32,
         heights: InspectorHeights,
+        details: bool,
         smallest: impl Fn(InspectorSlot) -> f32,
     ) -> Self {
         let wide_minimum = rows_minimum(WIDE_ROWS, &smallest);
         let medium_minimum = rows_minimum(MEDIUM_ROWS, &smallest);
-        let narrow_minimum = rows_minimum(NARROW_ROWS, &smallest);
+        let details_rows: &[&[InspectorSlot]] = if !details {
+            &[]
+        } else if available_width >= rows_minimum(DETAILS_ROW, &smallest) {
+            DETAILS_ROW
+        } else {
+            NARROW_DETAILS_ROWS
+        };
+        let narrow_minimum = rows_minimum(NARROW_ROWS, &smallest).max(if details {
+            rows_minimum(NARROW_DETAILS_ROWS, &smallest)
+        } else {
+            0.0
+        });
         let step = if available_width >= wide_minimum {
             InspectorStep::Wide
         } else if available_width >= medium_minimum {
@@ -664,7 +703,7 @@ impl InspectorLayout {
         let row_width = available_width.max(narrow_minimum);
         let mut placements = Vec::with_capacity(9);
         let mut y = 0.0;
-        for (row_idx, row) in rows.iter().enumerate() {
+        for (row_idx, row) in rows.iter().chain(details_rows).enumerate() {
             let row_height = row
                 .iter()
                 .map(|slot| slot.height(heights))
@@ -699,7 +738,10 @@ impl InspectorLayout {
                     };
                     w += extra * weight;
                 }
-                let label_width = if slot == InspectorSlot::Comment {
+                let label_width = if matches!(
+                    slot,
+                    InspectorSlot::Comment | InspectorSlot::Forced | InspectorSlot::Sound
+                ) {
                     0.0
                 } else {
                     38.0
@@ -784,6 +826,10 @@ pub enum EditorFocusField {
     MarginLeft,
     MarginRight,
     MarginVertical,
+    Speaker,
+    Status,
+    Forced,
+    Sound,
 }
 
 impl EditorFocusField {
@@ -806,6 +852,10 @@ impl EditorFocusField {
             Self::MarginLeft => "marginLeftField",
             Self::MarginRight => "marginRightField",
             Self::MarginVertical => "marginVerticalField",
+            Self::Speaker => "speakerBox",
+            Self::Status => "statusChoice",
+            Self::Forced => "forcedBox",
+            Self::Sound => "soundBox",
         }
     }
 
@@ -824,6 +874,7 @@ pub fn editor_tab_order(
     original_shown: bool,
     ass_fields: bool,
     has_end: bool,
+    details: bool,
 ) -> Vec<EditorFocusField> {
     let mut order = Vec::with_capacity(15);
     if !original_shown {
@@ -847,6 +898,14 @@ pub fn editor_tab_order(
         order.push(EditorFocusField::MarginLeft);
         order.push(EditorFocusField::MarginRight);
         order.push(EditorFocusField::MarginVertical);
+    }
+    if details {
+        order.extend([
+            EditorFocusField::Speaker,
+            EditorFocusField::Status,
+            EditorFocusField::Forced,
+            EditorFocusField::Sound,
+        ]);
     }
     order
 }
@@ -883,6 +942,10 @@ pub fn field_base_tooltip(i18n: &I18n, field: EditorFocusField) -> String {
         EditorFocusField::MarginVertical => {
             i18n.get("editor-line-top-and-bottom-margins").into_owned()
         }
+        EditorFocusField::Speaker => i18n.get("editor-line-speaker").into_owned(),
+        EditorFocusField::Status => i18n.get("editor-line-status").into_owned(),
+        EditorFocusField::Forced => i18n.get("editor-line-forced").into_owned(),
+        EditorFocusField::Sound => i18n.get("editor-line-sound-description").into_owned(),
         EditorFocusField::LineText => i18n.get("editor-line-text").into_owned(),
         EditorFocusField::TranslationText => i18n.get("editor-translated-text").into_owned(),
     }
@@ -899,6 +962,10 @@ pub fn field_label_text(i18n: &I18n, slot: InspectorSlot) -> String {
         InspectorSlot::Actor => i18n.get("editor-actor").into_owned(),
         InspectorSlot::Effect => i18n.get("editor-effect").into_owned(),
         InspectorSlot::Margins => i18n.get("editor-margins").into_owned(),
+        InspectorSlot::Speaker => i18n.get("grid-speaker").into_owned(),
+        InspectorSlot::Status => i18n.get("grid-status").into_owned(),
+        InspectorSlot::Forced => i18n.get("grid-forced").into_owned(),
+        InspectorSlot::Sound => i18n.get("grid-sound-description").into_owned(),
     }
 }
 

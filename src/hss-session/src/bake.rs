@@ -308,6 +308,7 @@ fn in_place_of(line: Line, source: &Line) -> SharedLine {
     SharedLine::new(Line {
         group: source.group,
         outer_groups: source.outer_groups.clone(),
+        details: source.details.clone(),
         visibility: if source.is_in_closed_group() {
             LineVisibility::Hidden
         } else {

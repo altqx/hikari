@@ -8,6 +8,7 @@ use hikari_override_tags::{TokenKind, tokenize_bytes};
 use hikari_subtitle::{Extradata, GroupMarker, Line, LineId, LineVisibility, SubtitleFormat};
 
 use crate::doc_ext::{edit_line, insert_shared_before, select_all_ids};
+use crate::line_details::{details_to_extradata, take_details};
 
 pub mod column {
     pub const LAYER: u32 = 1;
@@ -321,8 +322,10 @@ pub fn copy_rows_extradata(session: &DocumentSession) -> Vec<u8> {
     let mut any = false;
     for line in session.document().lines() {
         if session.selection().selected.contains(&line.id) {
-            any = any || !line.extra.is_empty();
-            rows.push(line.extra.clone());
+            let mut extra = line.extra.clone();
+            extra.extend(details_to_extradata(&line.details));
+            any = any || !extra.is_empty();
+            rows.push(extra);
         }
     }
     if any {
@@ -375,8 +378,13 @@ pub fn paste_rows(
     }
     let extras = parse_extradata_clipboard(extradata);
     if extras.len() == pasted.len() {
-        for (line, extra) in pasted.iter_mut().zip(extras) {
+        let keeps_details = session.document().keeps_line_details();
+        for (line, mut extra) in pasted.iter_mut().zip(extras) {
+            let details = take_details(&mut extra);
             line.extra = extra;
+            if keeps_details {
+                line.details = details.into();
+            }
         }
     }
     let after = session

@@ -691,6 +691,11 @@ impl DocumentSession {
             if draft.change.extra.is_some() && !other {
                 updated.extra = record.extra.clone();
             }
+            if other {
+                (draft.change.details.without(&draft.own.details)).apply(&mut updated.details);
+            } else {
+                draft.change.details.apply(&mut updated.details);
+            }
             if other
                 && let Some(ref mut cb) = companion
                 && (draft.change.translation_carried

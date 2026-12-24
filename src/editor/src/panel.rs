@@ -14,8 +14,9 @@ use hikari_dock::{
 use hikari_document::{DocumentId, DocumentSession, SaveOptions};
 use hikari_editor_core::{
     CycleTagKind, CycleValuesConfig, EditorOptions, EditorTextRole, LegacyTimebase,
-    LineEditorState, MarginSlot, PluginSnippet, ReadingLimits, SplitTimeMode, TagButton,
-    TagButtonType, TagListOptions, TagRunInfo, TimeFieldRole, utf16_range_to_utf8,
+    LineEditorState, MarginSlot, PluginSnippet, ReadingLimits, STATUS_CHOICES, SplitTimeMode,
+    TagButton, TagButtonType, TagListOptions, TagRunInfo, TimeFieldRole, status_message,
+    utf16_range_to_utf8,
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
@@ -33,7 +34,7 @@ use hikari_shell::{
     line_suggestions, menu_is_open, menu_took_press, plugin_content, register_typing_history,
     shared_session, shell_window_of, show_context_menu, window_spell_checker,
 };
-use hikari_subtitle::{LineId, SubtitleFormat};
+use hikari_subtitle::{DetailsChange, LineId, SubtitleFormat};
 use serde_json::json;
 
 use crate::ass_input::{AssInputKind, AssTextInput, AssTextInputEvent, MaskedKey};
@@ -112,6 +113,14 @@ fn typed_letter(ks: &Keystroke) -> Option<&str> {
 
 const TYPING_COMMIT_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 
+fn status_names(i18n: &Entity<I18nEntity>, cx: &App) -> Vec<String> {
+    let i18n = i18n.read(cx);
+    STATUS_CHOICES
+        .iter()
+        .map(|status| i18n.get(status_message(*status)).into_owned())
+        .collect()
+}
+
 /// Whether typing in the line text is written shortly after the last key, as the Karaoke layout does.
 pub struct WritesWhileTyping(pub Box<dyn Fn(&App) -> bool>);
 
@@ -156,6 +165,8 @@ pub struct EditorPanel {
     alignment_popover: AlignmentPopoverState,
     focused_field: EditorFocusField,
     actor_edit_text: String,
+    speaker_edit_text: String,
+    status_names: Vec<String>,
     effect_edit_text: String,
     actor_dropdown_open: bool,
     effect_dropdown_open: bool,
@@ -163,6 +174,7 @@ pub struct EditorPanel {
     time_inputs: [Entity<AssTextInput>; 3],
     number_inputs: [Entity<AssTextInput>; 4],
     actor_input: Entity<AssTextInput>,
+    speaker_input: Entity<AssTextInput>,
     effect_input: Entity<AssTextInput>,
     anchors: view::Anchors,
     tag_list_at: Option<Bounds<Pixels>>,
@@ -261,6 +273,10 @@ impl EditorPanel {
             accepts: |c| c != ',',
             max_chars: 32767,
         };
+        let speaker_kind = AssInputKind::Line {
+            accepts: |c| !c.is_control(),
+            max_chars: 32767,
+        };
         let number_inputs = [
             line_input("editor-layer", layer_kind, cx),
             line_input("editor-left-margin", margin_kind, cx),
@@ -269,6 +285,7 @@ impl EditorPanel {
         ];
         let actor_input = line_input("editor-actor", value_kind, cx);
         let effect_input = line_input("editor-effect", value_kind, cx);
+        let speaker_input = line_input("grid-speaker", speaker_kind, cx);
 
         let mut panel = Self {
             focus_handle: cx.focus_handle(),
@@ -317,6 +334,8 @@ impl EditorPanel {
             alignment_popover: AlignmentPopoverState::default(),
             focused_field: EditorFocusField::LineText,
             actor_edit_text: String::new(),
+            speaker_edit_text: String::new(),
+            status_names: status_names(&i18n, cx),
             effect_edit_text: String::new(),
             actor_dropdown_open: false,
             effect_dropdown_open: false,
@@ -324,6 +343,7 @@ impl EditorPanel {
             time_inputs: time_inputs.clone(),
             number_inputs: number_inputs.clone(),
             actor_input: actor_input.clone(),
+            speaker_input: speaker_input.clone(),
             effect_input: effect_input.clone(),
             anchors: view::Anchors::default(),
             tag_list_at: None,
@@ -480,6 +500,7 @@ impl EditorPanel {
                 .update(cx, |input, cx| input.set_aria_label(orig_label, cx));
             this.translation_input
                 .update(cx, |input, cx| input.set_aria_label(trans_label, cx));
+            this.status_names = status_names(&i18n, cx);
             cx.notify();
         });
 
@@ -494,6 +515,7 @@ impl EditorPanel {
             (EditorFocusField::MarginVertical, number_inputs[3].clone()),
             (EditorFocusField::Actor, actor_input.clone()),
             (EditorFocusField::Effect, effect_input.clone()),
+            (EditorFocusField::Speaker, speaker_input.clone()),
         ];
         for (field, input) in field_inputs {
             field_subs.push(cx.subscribe_in(
@@ -2075,23 +2097,33 @@ impl EditorPanel {
                 self.move_tab(!ks.modifiers.shift, window, cx);
                 true
             }
-            (EditorFocusField::Comment, "space") if plain => {
-                self.toggle_comment(cx);
+            (
+                field @ (EditorFocusField::Comment
+                | EditorFocusField::Forced
+                | EditorFocusField::Sound),
+                "space",
+            ) if plain => {
+                self.toggle_box(field, cx);
                 true
             }
-            (EditorFocusField::StyleChoice, "space") if plain => {
-                self.open_list(EditorFocusField::StyleChoice, cx);
+            (field @ (EditorFocusField::StyleChoice | EditorFocusField::Status), "space")
+                if plain =>
+            {
+                self.open_list(field, cx);
                 true
             }
-            (EditorFocusField::StyleChoice, "down")
+            (field @ (EditorFocusField::StyleChoice | EditorFocusField::Status), "down")
                 if ks.modifiers.alt && !ks.modifiers.control && !ks.modifiers.platform =>
             {
-                self.open_list(EditorFocusField::StyleChoice, cx);
+                self.open_list(field, cx);
                 true
             }
-            (EditorFocusField::StyleChoice, "up" | "down" | "home" | "end") if plain => {
-                let count = self.list_items(EditorFocusField::StyleChoice).len();
-                let current = self.list_current(EditorFocusField::StyleChoice);
+            (
+                field @ (EditorFocusField::StyleChoice | EditorFocusField::Status),
+                "up" | "down" | "home" | "end",
+            ) if plain => {
+                let count = self.list_items(field).len();
+                let current = self.list_current(field);
                 let next = match (ks.key.as_str(), current) {
                     ("end", _) | ("up", None) => count.saturating_sub(1),
                     ("up", Some(i)) => i.saturating_sub(1),
@@ -2099,18 +2131,20 @@ impl EditorPanel {
                     _ => 0,
                 };
                 if count > 0 && Some(next) != current {
-                    self.choose_from_list(EditorFocusField::StyleChoice, next, cx);
+                    self.choose_from_list(field, next, cx);
                 }
                 true
             }
-            (EditorFocusField::StyleChoice, _) if plain && typed_letter(ks).is_some() => {
+            (field @ (EditorFocusField::StyleChoice | EditorFocusField::Status), _)
+                if plain && typed_letter(ks).is_some() =>
+            {
                 let next = next_starting_with(
-                    self.list_items(EditorFocusField::StyleChoice),
-                    self.list_current(EditorFocusField::StyleChoice),
+                    self.list_items(field),
+                    self.list_current(field),
                     typed_letter(ks).unwrap_or_default(),
                 );
                 if let Some(next) = next {
-                    self.choose_from_list(EditorFocusField::StyleChoice, next, cx);
+                    self.choose_from_list(field, next, cx);
                 }
                 true
             }
@@ -2203,6 +2237,50 @@ impl EditorPanel {
         });
         cx.notify();
         ok
+    }
+
+    /// Changes the pending edit's details, or writes them to every selected Line with `commit`.
+    pub fn change_details(
+        &mut self,
+        change: DetailsChange,
+        commit: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session_entity) = self.active_session.clone() else {
+            return false;
+        };
+        let state = &mut self.state;
+        let ok = session_entity.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| {
+                if commit {
+                    state.choose_details(session, change)
+                } else {
+                    state.set_details(session, change)
+                }
+            })
+        });
+        self.sync_fields_from_state();
+        cx.notify();
+        ok
+    }
+
+    fn toggle_box(&mut self, field: EditorFocusField, cx: &mut Context<Self>) {
+        let details = self.state.details();
+        let change = match field {
+            EditorFocusField::Forced => DetailsChange {
+                forced: Some(!details.forced),
+                ..DetailsChange::default()
+            },
+            EditorFocusField::Sound => DetailsChange {
+                sound: Some(!details.sound),
+                ..DetailsChange::default()
+            },
+            _ => {
+                self.toggle_comment(cx);
+                return;
+            }
+        };
+        self.change_details(change, true, cx);
     }
 
     pub fn set_effect(&mut self, effect: &str, cx: &mut Context<Self>) -> bool {
@@ -2457,8 +2535,19 @@ impl EditorPanel {
             EditorFocusField::MarginVertical => self.number_inputs[3].clone(),
             EditorFocusField::Actor => self.actor_input.clone(),
             EditorFocusField::Effect => self.effect_input.clone(),
+            EditorFocusField::Speaker => self.speaker_input.clone(),
             _ => return None,
         })
+    }
+
+    fn field_enabled(&self, field: EditorFocusField) -> bool {
+        match field {
+            EditorFocusField::Speaker
+            | EditorFocusField::Status
+            | EditorFocusField::Forced
+            | EditorFocusField::Sound => self.state.details_editable(),
+            _ => self.state.editable() && self.state.ass_fields(),
+        }
     }
 
     fn mirror_field_inputs(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -2493,18 +2582,37 @@ impl EditorPanel {
                 }
             });
         }
-        for (input, text) in [
-            (self.actor_input.clone(), self.actor_edit_text.clone()),
-            (self.effect_input.clone(), self.effect_edit_text.clone()),
+        let details = self.state.details_editable();
+        for (input, text, enabled) in [
+            (&self.actor_input, &self.actor_edit_text, ass),
+            (&self.effect_input, &self.effect_edit_text, ass),
+            (&self.speaker_input, &self.speaker_edit_text, details),
         ] {
             input.update(cx, |input, cx| {
-                input.set_read_only(!ass, cx);
+                input.set_read_only(!enabled, cx);
                 if input.content() != text {
                     let end = text.encode_utf16().count();
-                    input.set_text_and_selection(&text, end, end, Some(window), cx);
+                    input.set_text_and_selection(text, end, end, Some(window), cx);
                 }
             });
         }
+        self.show_actor_as_speaker(cx);
+    }
+
+    /// While no speaker is named, the box shows and reads out the Actor instead.
+    fn show_actor_as_speaker(&self, cx: &mut Context<Self>) {
+        let actor = SharedString::from(self.state.actor().to_owned());
+        let i18n = self.i18n.read(cx);
+        let label = if self.speaker_edit_text.is_empty() && !actor.is_empty() {
+            let args = hikari_i18n::FluentArgs::from_iter([("actor", actor.to_string())]);
+            i18n.format("editor-speaker-is-the-actor", &args)
+        } else {
+            i18n.get("grid-speaker").into_owned()
+        };
+        self.speaker_input.update(cx, |input, cx| {
+            input.set_placeholder(actor, cx);
+            input.set_aria_label(label, cx);
+        });
     }
 
     fn handle_field_event(
@@ -2558,7 +2666,9 @@ impl EditorPanel {
                     EditorFocusField::MarginVertical => {
                         self.number_fields[3].set_text(text.clone())
                     }
-                    EditorFocusField::Actor | EditorFocusField::Effect => {
+                    EditorFocusField::Actor
+                    | EditorFocusField::Effect
+                    | EditorFocusField::Speaker => {
                         self.close_dropdown();
                         let rest = typed
                             .then(|| completion(self.list_items(field), text))
@@ -2570,11 +2680,11 @@ impl EditorPanel {
                             input.update(cx, |input, cx| input.show_completion(name, window, cx));
                         }
                         let text = name.as_ref().unwrap_or(text);
-                        if field == EditorFocusField::Actor {
-                            self.set_actor_edit_text(text, cx);
-                        } else {
-                            self.set_effect_edit_text(text, cx);
-                        }
+                        match field {
+                            EditorFocusField::Actor => self.set_actor_edit_text(text, cx),
+                            EditorFocusField::Effect => self.set_effect_edit_text(text, cx),
+                            _ => self.change_details(DetailsChange::speaker(text), false, cx),
+                        };
                     }
                     _ => {}
                 }
@@ -2593,6 +2703,10 @@ impl EditorPanel {
                         self.state.effects().to_vec(),
                         self.state.effect().to_owned(),
                     ),
+                    EditorFocusField::Speaker => (
+                        self.state.speakers().to_vec(),
+                        self.speaker_edit_text.clone(),
+                    ),
                     _ => return,
                 };
                 if list.is_empty() {
@@ -2603,17 +2717,15 @@ impl EditorPanel {
                     None if *delta > 0 => 0,
                     None => list.len() - 1,
                 };
-                if field == EditorFocusField::Actor {
-                    self.choose_actor(&list[next], cx);
-                } else {
-                    self.choose_effect(&list[next], cx);
-                }
+                self.choose_from_list(field, next, cx);
                 self.mirror_field_inputs(window, cx);
             }
             AssTextInputEvent::ContextMenuRequested { from_keyboard, .. } => {
                 self.focused_field = field;
-                let is_dragged =
-                    !matches!(field, EditorFocusField::Actor | EditorFocusField::Effect);
+                let is_dragged = !matches!(
+                    field,
+                    EditorFocusField::Actor | EditorFocusField::Effect | EditorFocusField::Speaker
+                );
                 let caret = self
                     .field_input(field)
                     .and_then(|input| input.read(cx).caret_bounds());
@@ -2634,7 +2746,7 @@ impl EditorPanel {
     fn open_list(&mut self, field: EditorFocusField, cx: &mut Context<Self>) {
         if self.open_dropdown == Some(field) {
             self.close_dropdown();
-        } else if !self.list_items(field).is_empty() {
+        } else if self.field_enabled(field) && !self.list_items(field).is_empty() {
             self.open_dropdown = Some(field);
         }
         cx.notify();
@@ -2645,6 +2757,8 @@ impl EditorPanel {
             EditorFocusField::StyleChoice => self.state.style_names(),
             EditorFocusField::Actor => self.state.actors(),
             EditorFocusField::Effect => self.state.effects(),
+            EditorFocusField::Speaker => self.state.speakers(),
+            EditorFocusField::Status => &self.status_names,
             _ => &[],
         }
     }
@@ -2659,6 +2773,14 @@ impl EditorPanel {
             EditorFocusField::Effect => {
                 let effect = self.state.effect();
                 self.state.effects().iter().position(|e| e == effect)
+            }
+            EditorFocusField::Speaker => {
+                let speaker = &self.speaker_edit_text;
+                self.state.speakers().iter().position(|s| s == speaker)
+            }
+            EditorFocusField::Status => {
+                let status = self.state.details().status;
+                STATUS_CHOICES.iter().position(|choice| *choice == status)
             }
             _ => None,
         }
@@ -2676,6 +2798,16 @@ impl EditorPanel {
         let _ = match field {
             EditorFocusField::StyleChoice => self.choose_style(&value, cx),
             EditorFocusField::Actor => self.choose_actor(&value, cx),
+            EditorFocusField::Speaker => {
+                self.change_details(DetailsChange::speaker(&value), true, cx)
+            }
+            EditorFocusField::Status => {
+                let change = DetailsChange {
+                    status: STATUS_CHOICES.get(index).copied(),
+                    ..DetailsChange::default()
+                };
+                self.change_details(change, true, cx)
+            }
             _ => self.choose_effect(&value, cx),
         };
         cx.notify();
@@ -3227,6 +3359,7 @@ impl EditorPanel {
             self.original_shown(),
             self.state.ass_fields(),
             self.state.has_end(),
+            self.state.keeps_details(),
         ));
         order
     }
@@ -3281,6 +3414,7 @@ impl EditorPanel {
             &self.translation_input,
             &self.actor_input,
             &self.effect_input,
+            &self.speaker_input,
         ];
         let inputs = texts
             .into_iter()
@@ -3310,7 +3444,8 @@ impl EditorPanel {
 
     fn inspector_layout_at(&self, panel_width: f32) -> InspectorLayout {
         let width = (panel_width - INSPECTOR_CHROME_X).max(0.0);
-        InspectorLayout::compute_with(width, self.inspector_heights, |slot| {
+        let details = self.state.keeps_details();
+        InspectorLayout::compute_with(width, self.inspector_heights, details, |slot| {
             self.slot_minimums
                 .iter()
                 .find(|(measured, _)| *measured == slot)
@@ -3488,6 +3623,8 @@ impl EditorPanel {
         self.number_fields[3].sync_from_value(&mv);
         self.actor_edit_text = self.state.actor().to_owned();
         self.effect_edit_text = self.state.effect().to_owned();
+        let speaker = self.state.details().speaker.clone();
+        self.speaker_edit_text = speaker.unwrap_or_default();
     }
 
     fn sync_other_time_fields_from_state(&mut self, edited: TimeFieldRole) {

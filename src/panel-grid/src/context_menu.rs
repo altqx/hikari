@@ -3,6 +3,8 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem, TOGGLE_GENERATED_IN_PICTURE};
 use hikari_subtitle::LineId;
 
+use crate::line_details::{DetailsTicks, details_menu};
+
 pub const TURN_INTO_NOTE: &str = "qc_notes.turn_into_note";
 pub const LINE_HISTORY: &str = "source_control.line_history";
 pub const KEEP_AI_CHANGE: &str = "GLOBAL_KEEP_AI_CHANGE";
@@ -128,6 +130,7 @@ pub struct GridMenuToggles {
     pub has_aegisub_folds: bool,
     pub has_history: bool,
     pub has_review_thread: bool,
+    pub line_details: Option<DetailsTicks>,
     pub has_ai_change: bool,
     /// The Document is a `.hss`, whose notes are not only QC notes.
     pub has_all_notes: bool,
@@ -462,15 +465,16 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
         ),
         M::command("GRID_SHOW_PREVIEW", "grid-show-subtitles-preview"),
         M::command("GRID_TRANSLATION_DIALOG", "grid-translation-matching"),
-        M::command(
-            "GLOBAL_ADD_QC_NOTE",
-            if toggles.has_all_notes {
-                "qc-notes-add-a-note"
-            } else {
-                "qc-notes-add-qc-note"
-            },
-        ),
     ]);
+    items.extend(toggles.line_details.map(|ticks| details_menu(i18n, ticks)));
+    items.push(M::command(
+        "GLOBAL_ADD_QC_NOTE",
+        if toggles.has_all_notes {
+            "qc-notes-add-a-note"
+        } else {
+            "qc-notes-add-qc-note"
+        },
+    ));
     if toggles.can_turn_into_note {
         items.push(M::command(TURN_INTO_NOTE, "qc-notes-turn-into-a-note"));
     }
