@@ -26,6 +26,8 @@ enum Needs {
     ChangedDocument,
     /// The rule asks more than the repository.
     Allowed(fn(&Actions<'_>, &App) -> bool),
+    /// The rule says what is in the way, as a Fluent id.
+    Unblocked(fn(&Actions<'_>, &App) -> Option<&'static str>),
     /// A repository that nothing else changes now and for which the rule holds.
     Idle(fn(&Repository, &SideBar<'_>) -> bool),
 }
@@ -101,7 +103,7 @@ const COMMANDS: &[Command] = &[
         id: PUBLISH,
         name_ftl: "source-control-publish",
         icon: "publish",
-        needs: Needs::Allowed(|it, cx| it.can_publish(cx)),
+        needs: Needs::Unblocked(|it, cx| it.publish_blocked(cx)),
         run: |it, window, cx| it.publish(window, cx),
     },
     Command {
@@ -303,6 +305,10 @@ impl Command {
             }
             (Needs::ChangedDocument, _) => source_control.changes_of_document(shell).is_some(),
             (Needs::Allowed(rule), Some(_)) => rule(&actions, cx),
+            (Needs::Unblocked(rule), Some(_)) => match rule(&actions, cx) {
+                Some(reason) => return CommandAvailability::Disabled(Some(reason)),
+                None => true,
+            },
             (_, None) => {
                 return CommandAvailability::Disabled(Some("source-control-needs-repository"));
             }
@@ -335,10 +341,13 @@ impl Command {
 
     fn row(self, source_control: &Entity<SourceControl>, shell: WindowId, cx: &App) -> MenuItem {
         let availability = self.availability(source_control, shell, cx);
-        MenuItem::literal(self.id, tr(cx, self.name(shell, cx)))
+        let row = MenuItem::literal(self.id, tr(cx, self.name(shell, cx)))
             .icon(self.icon)
-            .enabled(availability == CommandAvailability::Enabled)
-            .into()
+            .enabled(availability == CommandAvailability::Enabled);
+        match availability {
+            CommandAvailability::Disabled(Some(reason)) => row.tooltip(tr(cx, reason)).into(),
+            _ => row.into(),
+        }
     }
 }
 

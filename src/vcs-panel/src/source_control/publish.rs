@@ -323,16 +323,29 @@ fn address_dialog(fields: &Entity<AddressField>, window: &mut Window, cx: &mut A
 }
 
 impl Actions<'_> {
-    /// A trusted repository with a commit on a branch and no remote can be published.
     pub fn can_publish(&self, cx: &App) -> bool {
-        let Some(repo) = self.current(cx).filter(|repo| !repo.is_busy()) else {
-            return false;
+        self.publish_blocked(cx).is_none()
+    }
+
+    /// Why the repository can't be published now, as a Fluent id.
+    pub(super) fn publish_blocked(&self, cx: &App) -> Option<&'static str> {
+        let Some(repo) = self.current(cx) else {
+            return Some("source-control-needs-repository");
         };
-        let Some(bar) = repo.side_bar().filter(|bar| bar.can_write()) else {
-            return false;
+        let Some(bar) = repo.side_bar().filter(|_| !repo.is_busy()) else {
+            return Some("source-control-publish-git-is-busy");
         };
-        let has_commit = bar.snapshot.status.branch.oid.is_some();
-        has_commit && repo.branch().is_some() && bar.snapshot.remotes.is_empty()
+        if !bar.can_write() {
+            Some("source-control-trust-first")
+        } else if !bar.snapshot.remotes.is_empty() {
+            Some("source-control-publish-has-remote")
+        } else if bar.snapshot.status.branch.oid.is_none() {
+            Some("source-control-publish-needs-commit")
+        } else if repo.branch().is_none() {
+            Some("source-control-publish-needs-branch")
+        } else {
+            None
+        }
     }
 
     /// Makes a repository at a site and pushes the current branch there.
