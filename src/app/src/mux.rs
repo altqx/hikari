@@ -43,6 +43,7 @@ mod fonts;
 mod hashes;
 mod hss;
 mod in_place_view;
+mod languages;
 mod opening;
 mod picks;
 mod presets;
@@ -64,10 +65,10 @@ use presets::{AllowedPreset, PresetList};
 use window::{MuxWindow, Start};
 
 pub(crate) use cli::{fonts_of, install as install_for_command, run as run_cli};
-pub(crate) use queue::install as install_queue;
-pub(crate) use window::language_box;
+pub(crate) use languages::language_box;
 #[cfg(test)]
-pub(crate) use window::pick_language;
+pub(crate) use languages::pick_language;
+pub(crate) use queue::install as install_queue;
 
 const COMMAND: &str = "GLOBAL_MUX_TO_MKV";
 const IMPORT_COMMAND: &str = "GLOBAL_IMPORT_MTXCFG";

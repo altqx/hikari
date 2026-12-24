@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, App, AppContext as _, Bounds, ElementId, Entity, FontWeight, IntoElement, Pixels,
-    RenderOnce, ScrollHandle, SharedString, Subscription, Window, accesskit, anchored, deferred,
-    div, prelude::*, px,
+    Anchor, App, AppContext as _, Bounds, ElementId, Entity, FontWeight, IntoElement, MouseButton,
+    Pixels, RenderOnce, ScrollHandle, SharedString, Subscription, Window, accesskit, anchored,
+    deferred, div, prelude::*, px,
 };
 use gpui_component::input::{Enter, Escape, InputEvent, InputState, MoveDown, MoveUp};
 
@@ -34,7 +34,7 @@ pub struct ChoiceSearch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Row {
+pub(super) enum Row {
     Group(SharedString),
     Choice(usize),
 }
@@ -60,7 +60,39 @@ fn matching_rows(labels: &[SharedString], details: &[ChoiceDetail], query: &str)
     rows
 }
 
-fn choice_after(rows: &[Row], from: Option<usize>, back: bool) -> Option<usize> {
+pub(super) fn matching_editable_rows(
+    labels: &[SharedString],
+    details: &[ChoiceDetail],
+    query: &str,
+) -> Vec<Row> {
+    let query = query.trim().to_lowercase();
+    let mut rows = Vec::new();
+    let mut heading = None;
+    for (index, (label, detail)) in labels.iter().zip(details).enumerate() {
+        let found = query.is_empty()
+            || label.to_lowercase().contains(&query)
+            || detail.id.to_lowercase().contains(&query);
+        if !found {
+            continue;
+        }
+        if detail.group != heading {
+            heading = detail.group.clone();
+            rows.extend(heading.clone().map(Row::Group));
+        }
+        rows.push(Row::Choice(index));
+    }
+    rows
+}
+
+pub(super) fn contains_choice(rows: &[Row], index: usize) -> bool {
+    rows.contains(&Row::Choice(index))
+}
+
+pub(super) fn row_position(rows: &[Row], index: usize) -> Option<usize> {
+    rows.iter().position(|row| *row == Row::Choice(index))
+}
+
+pub(super) fn choice_after(rows: &[Row], from: Option<usize>, back: bool) -> Option<usize> {
     let choices: Vec<usize> = rows
         .iter()
         .filter_map(|row| match row {
@@ -301,6 +333,137 @@ impl RenderOnce for ChoiceList {
     }
 }
 
+/// Non-focus-stealing filtered popup for a searchable [`super::field::EditableComboBox`].
+#[derive(IntoElement)]
+pub(super) struct FilteredChoiceList {
+    pub(super) id: ElementId,
+    pub(super) anchor: Bounds<Pixels>,
+    pub(super) labels: Rc<[SharedString]>,
+    pub(super) details: Rc<[ChoiceDetail]>,
+    pub(super) rows: Vec<Row>,
+    pub(super) no_matches: SharedString,
+    pub(super) current: Option<usize>,
+    pub(super) highlighted: Option<usize>,
+    pub(super) scroll: ScrollHandle,
+    pub(super) on_hover: Rc<dyn Fn(usize, &mut App)>,
+    pub(super) on_select: SelectHandler,
+    pub(super) on_dismiss: DismissHandler,
+}
+
+impl RenderOnce for FilteredChoiceList {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let row_height = ComboBox::ROW_HEIGHT;
+        let room = f32::from(window.viewport_size().height) - 2.0 * WINDOW_MARGIN;
+        let height = (self.rows.len().max(1) as f32).min(ROWS_SHOWN) * row_height;
+        let mut list = div()
+            .id(ElementId::from((self.id.clone(), "rows")))
+            .role(accesskit::Role::ListBox)
+            .track_scroll(&self.scroll)
+            .h(px(height.min(room.max(row_height))))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col();
+        if self.rows.is_empty() {
+            list = list.child(
+                div()
+                    .h(px(row_height))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .text_color(rgba(c.muted))
+                    .child(self.no_matches),
+            );
+        }
+        for row in &self.rows {
+            let line = div()
+                .flex_shrink_0()
+                .h(px(row_height))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .whitespace_nowrap();
+            let index = match row {
+                Row::Group(title) => {
+                    let title = line
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgba(c.muted))
+                        .child(title.clone());
+                    list = list.child(title);
+                    continue;
+                }
+                Row::Choice(index) => *index,
+            };
+            let label = self.labels[index].clone();
+            let detail = &self.details[index];
+            let hover = Rc::clone(&self.on_hover);
+            let pick = Rc::clone(&self.on_select);
+            let mut line = line
+                .id(ElementId::from((self.id.clone(), format!("row-{index}"))))
+                .role(accesskit::Role::ListBoxOption)
+                .aria_label(label.clone())
+                .aria_selected(Some(index) == self.current)
+                .when(detail.group.is_some(), |line| line.pl(px(16.0)))
+                .on_hover(move |hovered: &bool, _, cx| {
+                    if *hovered {
+                        hover(index, cx);
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    pick(index, window, cx);
+                });
+            if Some(index) == self.current {
+                line = line.font_weight(FontWeight::SEMIBOLD);
+            }
+            if Some(index) == self.highlighted {
+                let pressed = over(c.pressed, Some(c.select));
+                line = line.bg(rgba(c.select)).active(move |s| s.bg(rgba(pressed)));
+            }
+            if !detail.id.is_empty() && detail.id != label {
+                let id = detail.id.clone();
+                line = with_tooltip_content(line, move |cx| {
+                    let muted = ControlColours::active(cx).muted;
+                    div()
+                        .text_color(rgba(muted))
+                        .child(id.clone())
+                        .into_any_element()
+                });
+            }
+            list = list.child(line.child(label));
+        }
+
+        let anchor = self.anchor;
+        let outside = self.on_dismiss;
+        let popup = div()
+            .id(self.id)
+            .occlude()
+            .w(self.anchor.size.width.max(px(LEAST_WIDTH)))
+            .bg(rgba(c.panel))
+            .border_1()
+            .border_color(rgba(c.line))
+            .rounded(px(POPUP_RADIUS))
+            .shadow(offset_shadow(c.shadow(), 0.2))
+            .text_color(rgba(c.text))
+            .flex()
+            .flex_col()
+            .on_mouse_down_out(move |event, window, cx| {
+                if !anchor.contains(&event.position) {
+                    outside(window, cx);
+                }
+            })
+            .child(list);
+        deferred(
+            anchored()
+                .attach(self.anchor, Anchor::TopLeft)
+                .anchor(Anchor::TopLeft)
+                .snap_to_window_with_margin(px(WINDOW_MARGIN))
+                .child(popup),
+        )
+        .with_priority(1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,5 +510,10 @@ mod tests {
         }
         let none = matching_rows(&labels, &details, "zz");
         assert_eq!((none.len(), choice_after(&none, None, false)), (0, None));
+
+        let editable_group = matching_editable_rows(&labels, &details, "Border");
+        assert!(editable_group.is_empty());
+        let editable_id = matching_editable_rows(&labels, &details, "bord");
+        assert_eq!(editable_id, [group("Border"), Row::Choice(2)]);
     }
 }
