@@ -14,6 +14,7 @@ layer = "L0"
 hikari-ass = { workspace = true }
 hikari-document = { workspace = true }
 hikari-grid-core = { workspace = true }
+hikari-hss = { workspace = true }
 hikari-line-measures = { workspace = true }
 hikari-seams = { workspace = true }
 hikari-settings = { workspace = true }

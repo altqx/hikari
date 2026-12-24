@@ -521,3 +521,25 @@ fn a_try_shows_what_taking_its_seed_makes_and_leaves_the_file_alone() {
     let taken = lines(&taken);
     assert_eq!(shown[..], taken[..2]);
 }
+
+#[test]
+fn a_line_with_an_effect_does_not_reroll_the_graph_of_its_style() {
+    let body: String = RANDOM_SPACING
+        .lines()
+        .map(|line| format!("  {line}\n"))
+        .collect();
+    let source = format!(
+        "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1920 1080\n\n[style Sign]\nfont: 60 Arial\n\n\
+         [graph h3m6k2qa] Sparkles\nstyle: Sign\nbody:\n{body}\n\
+         @p7d4n2ce 1:00 1:02\nstyle: Sign\n> gradient\n\n\
+         @p7d4n2cf 1:03 1:05\nstyle: Sign\n> graph\n\n\
+         @p7d4n2cg 1:06 1:08\nstyle: Sign\n> graph\n\n\
+         [effect e2b3c4d5] gradient\nsource: p7d4n2ce\n"
+    );
+    let file = Path::new("song.hss");
+    let document = SubtitleDocument::new(open_hss_file(source.as_bytes(), file, None).document);
+    let lines: Vec<LineId> = document.lines().map(|line| line.id).collect();
+    assert_eq!(Reroll::of(&document, lines[0]), None);
+    let of_graph = Reroll::of(&document, lines[1]).expect("the graph draws random numbers");
+    assert_eq!(of_graph.shared_with, 1);
+}

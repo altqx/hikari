@@ -11,7 +11,7 @@ publish.workspace = true
 layer = "L1"
 
 [features]
-vcpkg = ["dep:mlua", "dep:mlua-sys"]
+vcpkg = ["dep:mlua", "dep:mlua-sys", "dep:hikari-cmath-sys", "hikari-cmath-sys/vcpkg"]
 
 [[test]]
 name = "luajit_runtime"
@@ -19,9 +19,21 @@ path = "tests/luajit_runtime.rs"
 required-features = ["vcpkg"]
 
 [dependencies]
+hikari-cmath-sys = { workspace = true, optional = true }
 mlua = { workspace = true, optional = true }
 mlua-sys = { workspace = true, optional = true }
 unicode-segmentation.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [build-dependencies]
 cc.workspace = true

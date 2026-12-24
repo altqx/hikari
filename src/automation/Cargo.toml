@@ -17,6 +17,7 @@ path = "src/test_lsp.rs"
 [dependencies]
 getrandom.workspace = true
 hikari-ass.workspace = true
+hikari-cmath-sys.workspace = true
 hikari-document.workspace = true
 hikari-helper-framing.workspace = true
 hikari-helper-host.workspace = true

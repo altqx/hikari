@@ -15,6 +15,7 @@ use hikari_hss::{GeneratorFailure, HssId};
 use hikari_hss_compile::{CompileFailure, CompileJob, ProblemKind, Reroll, Target};
 use hikari_hss_generate::Stop;
 use hikari_hss_session::GeneratedEditError;
+use hikari_panel_grid::context_menu::REROLL_WITH_PREVIEWS as COMMAND;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{ControlColours, FooterRole, focus_outline, tab_focused};
 use hikari_shell::{
@@ -22,6 +23,7 @@ use hikari_shell::{
     command_window, dialog_text_size,
 };
 use hikari_tools::resample::script_resolution;
+use hikari_tools_ui::generator_text;
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
@@ -29,12 +31,10 @@ use super::dialog_window::{
     accept, body_text, close, footer, open_hosted, palette, plain_button, tr, tr_args, tr_count,
 };
 use super::generated_lines::{Open, change, on_sources, open_in};
-use super::hss_problem_text::generator_text;
 use crate::line_generators::LineGenerators;
 use crate::line_pictures::{LinePicture, LinePictures, MakeScene, Scene, Stage};
 
 const ID: &str = "rerollGeneratedLines";
-const COMMAND: &str = "GRID_REROLL_WITH_PREVIEWS";
 const TRIES: usize = 6;
 const COLUMNS: usize = 3;
 const PICTURE: f32 = 240.0;

@@ -7,9 +7,12 @@ pub const KEEP_AI_CHANGE: &str = "GLOBAL_KEEP_AI_CHANGE";
 pub const OPEN_REVIEW_THREAD: &str = "source_control.open_review_thread";
 pub const BAKE_GENERATED: &str = "GRID_BAKE_GENERATED_LINES";
 pub const REROLL_GENERATED: &str = "GRID_REROLL_GENERATED_LINES";
+pub const REROLL_WITH_PREVIEWS: &str = "GRID_REROLL_WITH_PREVIEWS";
 pub const REMOVE_EFFECT: &str = "GRID_REMOVE_LINE_EFFECT";
 pub const EDIT_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
 pub const TEMPLATE_GALLERY: &str = "GRID_TEMPLATE_GALLERY";
+pub const COPY_EFFECT: &str = "GRID_COPY_LINE_EFFECT";
+pub const PASTE_EFFECT: &str = "GRID_PASTE_LINE_EFFECT";
 pub const UNDO_GENERATED_CHANGES: &str = "hss.generated.undo_changes";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
@@ -79,7 +82,7 @@ pub struct GeneratedMenu {
 }
 
 impl GeneratedMenu {
-    fn rows(self, i18n: &I18n) -> Vec<MenuItem> {
+    fn rows(self, can_paste: bool, i18n: &I18n) -> Vec<MenuItem> {
         let undo = i18n.get("hss-undo-its-changes");
         let undo = LiteralMenuItem::new(UNDO_GENERATED_CHANGES, undo.into_owned());
         let edit = self.kind.and_then(GeneratorKind::edit_label);
@@ -87,12 +90,20 @@ impl GeneratedMenu {
         let rows = [
             edit.map(|label| MenuItem::command(EDIT_EFFECT, label)),
             (self.uses_chance).then(|| MenuItem::command(REROLL_GENERATED, "hss-generated-reroll")),
+            (self.uses_chance)
+                .then(|| MenuItem::command(REROLL_WITH_PREVIEWS, "hss-reroll-previews")),
             Some(MenuItem::command(BAKE_GENERATED, "hss-generated-bake")),
             (self.has_changes).then(|| undo.into()),
             remove.map(|label| MenuItem::command(REMOVE_EFFECT, label)),
+            Some(MenuItem::command(COPY_EFFECT, "hss-copy-effect")),
+            can_paste.then(paste_effect_row),
         ];
         rows.into_iter().flatten().collect()
     }
+}
+
+fn paste_effect_row() -> MenuItem {
+    MenuItem::command(PASTE_EFFECT, "hss-paste-effect")
 }
 
 /// Document state and settings the row menu's conditional, check and radio rows read.
@@ -108,6 +119,7 @@ pub struct GridMenuToggles {
     pub generated: Option<GeneratedMenu>,
     /// The active Line is karaoke of the open `.hss` itself.
     pub is_hss_karaoke: bool,
+    pub can_paste_effect: bool,
 }
 
 fn counted(i18n: &I18n, id: &str, count: usize) -> String {
@@ -159,9 +171,11 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             M::Separator,
         ]);
     }
-    let mut makers = toggles
-        .generated
-        .map_or_else(Vec::new, |generated| generated.rows(i18n));
+    let can_paste = toggles.can_paste_effect;
+    let mut makers = match toggles.generated {
+        Some(generated) => generated.rows(can_paste, i18n),
+        None => can_paste.then(paste_effect_row).into_iter().collect(),
+    };
     if toggles.is_hss_karaoke {
         makers.push(M::command(TEMPLATE_GALLERY, "hss-gallery-open"));
     }

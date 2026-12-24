@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::collections::BTreeMap;
 
 use hikari_document::SubtitleDocument;
@@ -207,7 +208,7 @@ pub fn number_text(v: f64) -> String {
         };
     }
     let abs = v.abs();
-    let exp = abs.log10().floor() as i32;
+    let exp = abs.exact_log10().floor() as i32;
     if (-4..14).contains(&exp) {
         let dec = (13 - exp).max(0) as usize;
         let mut s = format!("{v:.dec$}");

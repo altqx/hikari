@@ -1508,6 +1508,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 4554,
     },
     HotkeyActionDef {
+        symbol: "GRID_COPY_LINE_EFFECT",
+        id: 5420,
+    },
+    HotkeyActionDef {
         symbol: "GRID_CUT",
         id: 4533,
     },
@@ -1672,6 +1676,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 4553,
     },
     HotkeyActionDef {
+        symbol: "GRID_PASTE_LINE_EFFECT",
+        id: 5421,
+    },
+    HotkeyActionDef {
         symbol: "GRID_PASTE_TRANSLATION",
         id: 4548,
     },
@@ -1682,6 +1690,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
     HotkeyActionDef {
         symbol: "GRID_REROLL_GENERATED_LINES",
         id: 5402,
+    },
+    HotkeyActionDef {
+        symbol: "GRID_REROLL_WITH_PREVIEWS",
+        id: 5422,
     },
     HotkeyActionDef {
         symbol: "GRID_SELECT_VISIBLE_LINES",
@@ -2639,6 +2651,9 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (5407, "GLOBAL_UPDATE_GENERATED_LINE_RULES"),
     (5408, "GLOBAL_SHOW_GENERATED_LINES"),
     (5411, "GRID_TEMPLATE_GALLERY"),
+    (5420, "GRID_COPY_LINE_EFFECT"),
+    (5421, "GRID_PASTE_LINE_EFFECT"),
+    (5422, "GRID_REROLL_WITH_PREVIEWS"),
     (6001, "NODE_GRAPH_ADD_NODE"),
     (6002, "NODE_GRAPH_COPY"),
     (6003, "NODE_GRAPH_CUT"),
@@ -3174,6 +3189,9 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5407, "Update the rules of generated lines…"),
     (5408, "Show generated lines"),
     (5411, "Karaoke templates…"),
+    (5420, "Copy the line’s effect"),
+    (5421, "Paste the effect on the selected lines"),
+    (5422, "Reroll with previews…"),
     (6001, "Add node…"),
     (6002, "Copy"),
     (6003, "Cut"),
@@ -4701,6 +4719,9 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (5407, "hotkeys-update-generated-line-rules"),
     (5408, "hotkeys-show-generated-lines"),
     (5411, "hotkeys-template-gallery"),
+    (5420, "hotkeys-copy-line-effect"),
+    (5421, "hotkeys-paste-line-effect"),
+    (5422, "hotkeys-reroll-with-previews"),
     (6001, "hotkeys-add-node"),
     (6002, "hotkeys-copy"),
     (6003, "hotkeys-cut"),

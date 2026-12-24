@@ -1,5 +1,7 @@
 use crate::{Inputs, LuaHelper, generated_line, source_document, templates_code};
-use hikari_automation::karaoke_templates::{MODE_KARAOK, MODE_KEY, is_lua_failure};
+use hikari_automation::karaoke_templates::{
+    MODE_KARAOK, MODE_KEY, is_lua_failure, too_many_lines_template,
+};
 use hikari_automation::{
     BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, RunOutcome, ServiceHandler, ServiceReply,
     TemplaterRun, line_of_macro, macro_line_of, macro_snapshot_of, measure_service_handler,
@@ -82,19 +84,9 @@ fn run_all(
 
     let empty = |k: &&KaraokeBlock| (k.id.clone(), Vec::new());
     let mut out: TemplateLines = karaoke.iter().map(empty).collect();
-    for templater in [
-        TemplaterKind::Aegisub,
-        TemplaterKind::Karaok,
-        TemplaterKind::Hikari,
-    ] {
-        let own: Vec<&TemplateBlock> = templates
-            .iter()
-            .copied()
-            .filter(|t| t.templater == templater)
-            .collect();
-        if own.is_empty() {
-            continue;
-        }
+    let mut left = templates.to_vec();
+    while let Some(templater) = left.first().map(|t| t.templater) {
+        let own: Vec<&TemplateBlock> = left.extract_if(.., |t| t.templater == templater).collect();
         let run = Run::new(&own, karaoke, templater, ctx)?;
         let result = run.result(helper, inputs).map_err(failed)?;
         run.take(&result, ctx, &mut out);
@@ -188,18 +180,30 @@ impl<'a> Run<'a> {
             (RunOutcome::Cancelled | RunOutcome::ForceStopped, _) => {
                 return Err(fail(GeneratorFailure::Stopped));
             }
-            _ => return Err(fail(GeneratorFailure::Script(run.message))),
+            _ => {
+                return Err(match too_many_lines_template(&run.message) {
+                    Some(line) => {
+                        let too_many = GeneratorFailure::Tool("hss-failure-too-many-lines");
+                        (self.template_at(line).id.clone(), too_many)
+                    }
+                    None => fail(GeneratorFailure::Script(run.message)),
+                });
+            }
         };
         let report = read_karaoke_report(&result.report).unwrap_or_default();
         for issue in report.issues {
             if is_lua_failure(&issue.message) {
-                let line = usize::try_from(issue.line - 1).unwrap_or_default();
-                let at = self.template_of_line.get(line).copied().unwrap_or_default();
                 let script = GeneratorFailure::Script(issue.message);
-                return Err((self.templates[at].id.clone(), script));
+                return Err((self.template_at(issue.line).id.clone(), script));
             }
         }
         Ok(result)
+    }
+
+    fn template_at(&self, line: i32) -> &TemplateBlock {
+        let line = usize::try_from(line - 1).unwrap_or_default();
+        let at = self.template_of_line.get(line).copied().unwrap_or_default();
+        self.templates[at]
     }
 
     fn run(&self, helper: &LuaHelper, inputs: &Inputs) -> Result<TemplaterRun, GeneratorFailure> {

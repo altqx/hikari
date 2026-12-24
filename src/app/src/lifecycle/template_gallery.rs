@@ -22,6 +22,7 @@ use hikari_hss_session::{
     GeneratedEditError, GeneratedView, HssBinding, StyleTemplates, TemplateSet,
     give_only_templates, give_templates, templates_of_style,
 };
+use hikari_panel_grid::context_menu::TEMPLATE_GALLERY as COMMAND;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, ControlColours, FooterRole, ScrollBar, TextField, focus_outline, tab_focused,
@@ -33,6 +34,7 @@ use hikari_shell::{
 };
 use hikari_subtitle::LineId;
 use hikari_tools::resample::script_resolution;
+use hikari_tools_ui::generator_text;
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
@@ -44,13 +46,11 @@ use super::gallery_cards::{
     Card, CardSources, Section, code_of, save, saved_folder, trust_remembered,
 };
 use super::generated_lines::{Open, change, editable, enabled_if, open_in};
-use super::hss_problem_text::generator_text;
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::line_generators::LineGenerators;
 use crate::line_pictures::{LinePicture, LinePictures, MakeScene, Scene, Stage};
 
 const ID: &str = "templateGallery";
-const COMMAND: &str = "GRID_TEMPLATE_GALLERY";
 const COLUMNS: usize = 3;
 const PICTURE: f32 = 240.0;
 const WIDEST_PICTURE: f32 = 360.0;

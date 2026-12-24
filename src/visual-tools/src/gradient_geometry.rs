@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
@@ -75,7 +76,7 @@ fn cross(a: Point, b: Point) -> f64 {
 }
 
 fn norm(a: Point) -> f64 {
-    a.x.hypot(a.y)
+    a.x.exact_hypot(a.y)
 }
 
 fn unit(a: Point) -> Point {
@@ -142,8 +143,8 @@ fn offset_contour(c: &[Point], d: f64) -> Contour {
             out.push(add(v, mul(n1, d)));
             continue;
         }
-        let a0 = n0.y.atan2(n0.x);
-        let mut a1 = n1.y.atan2(n1.x);
+        let a0 = n0.y.exact_atan2(n0.x);
+        let mut a1 = n1.y.exact_atan2(n1.x);
         while a1 > a0 {
             a1 -= 2.0 * PI;
         }
@@ -154,8 +155,8 @@ fn offset_contour(c: &[Point], d: f64) -> Contour {
                 v,
                 mul(
                     Point {
-                        x: a.cos(),
-                        y: a.sin(),
+                        x: a.exact_cos(),
+                        y: a.exact_sin(),
                     },
                     d,
                 ),
@@ -539,7 +540,7 @@ pub fn positive_region(raw: &Shape) -> Shape {
                         continue;
                     }
                     let d = sub(kept[idx].b, kept[idx].a);
-                    let turn = cross(dir, d).atan2(dot(dir, d));
+                    let turn = cross(dir, d).exact_atan2(dot(dir, d));
                     if turn > best {
                         best = turn;
                         next = idx;
@@ -620,7 +621,7 @@ pub fn linear_frame(start: Point, end: Point, skew_degrees: f64) -> Option<Linea
     let dir = mul(sub(end, start), 1.0 / length);
     let a = skew_degrees * PI / 180.0;
     let square = left_normal(dir);
-    let edge = unit(add(mul(square, a.cos()), mul(dir, a.sin())));
+    let edge = unit(add(mul(square, a.exact_cos()), mul(dir, a.exact_sin())));
     Some(LinearFrame {
         start,
         dir,
@@ -906,8 +907,8 @@ pub fn star_mask(p1: Point, p2: Point, spikes: i32, centre: f64) -> String {
             c,
             mul(
                 Point {
-                    x: a0.cos(),
-                    y: a0.sin(),
+                    x: a0.exact_cos(),
+                    y: a0.exact_sin(),
                 },
                 inner,
             ),
@@ -916,8 +917,8 @@ pub fn star_mask(p1: Point, p2: Point, spikes: i32, centre: f64) -> String {
             c,
             mul(
                 Point {
-                    x: a1.cos(),
-                    y: a1.sin(),
+                    x: a1.exact_cos(),
+                    y: a1.exact_sin(),
                 },
                 outer,
             ),

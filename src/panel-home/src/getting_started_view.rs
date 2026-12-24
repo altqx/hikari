@@ -29,11 +29,13 @@ use hikari_shell::window_frame::{Desktop, uses_system_title_bar};
 use hikari_shell::{
     CommandRegistry, DialogAction, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
     LayoutDirection, LocaleDirectionExt as _, Modality, SettingsHandle, active_theme,
-    colour_to_rgba, dialog_text_size, open_dialog_window, set_active_theme, text_tooltip,
+    builtin_theme_title, colour_to_rgba, dialog_text_size, open_dialog_window, set_active_theme,
+    text_tooltip, theme_pair_setting,
 };
 use hikari_theme::{
-    BuiltinTheme, HikariTheme, ResolvedTheme, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _,
-    accent_choice_for, builtin_file, builtin_resolved, picks_from_settings,
+    BuiltinTheme, ColourTheme, HikariTheme, IconBridge, ResolvedTheme, ThemeMetrics, ThemeName,
+    TypeRole, UiFont, UiFontStyled as _, accent_choice_for, colour_themes, picks_from_settings,
+    resolve,
 };
 
 mod bring_over;
@@ -41,8 +43,8 @@ mod bring_over;
 use bring_over::BringOver;
 use hikari_shell::controls::{
     BODY_TEXT, Button, CheckBox, ComboBox, ControlColours, FieldLook, FooterRole, LinkButton,
-    Segment, SegmentedButtons, SpinBox, SpinBoxEvent, control_focus, field_frame, focus_outline,
-    footer_order, pressable, tab_focused,
+    ScrollBar, Segment, SegmentedButtons, SpinBox, SpinBoxEvent, control_focus, field_frame,
+    focus_outline, footer_order, pressable, tab_focused,
 };
 
 use crate::home_view::direction;
@@ -68,6 +70,7 @@ pub const SAMPLE_FRAME_WIDTH: f32 = 420.0;
 pub const SAMPLE_FRAME_HEIGHT: f32 = 118.0;
 const LABEL_COLUMN: f32 = 110.0;
 const THEME_CARD_HEIGHT: f32 = 117.0;
+const THEME_CARD_PADDING: f32 = 6.0;
 const VIDEO_BLOCK: gpui::Rgba = gpui::Rgba {
     r: 0x0B as f32 / 255.0,
     g: 0x0E as f32 / 255.0,
@@ -187,12 +190,8 @@ const GRAMMAR_CHOICES: [&str; 5] = [
     "getting-started-english-australia",
 ];
 
-const BUILT_IN_THEMES: [BuiltinTheme; 4] = [
-    BuiltinTheme::Light,
-    BuiltinTheme::Dark,
-    BuiltinTheme::HighContrastWhite,
-    BuiltinTheme::HighContrastBlack,
-];
+const THEMES_PER_ROW: usize = 4;
+const OWN_ICONS: &str = "hikarisub";
 
 /// How the dialog closed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,6 +269,7 @@ pub struct GettingStartedView {
     steps_focus: FocusHandle,
     languages_focus: FocusHandle,
     languages_scroll: ScrollHandle,
+    page_scrolls: BTreeMap<Page, ScrollHandle>,
     autosave_files: Option<(Entity<SpinBox>, Subscription)>,
     _shortcuts: Subscription,
     pages: Vec<Page>,
@@ -306,16 +306,11 @@ fn tr_with(id: &str, args: &FluentArgs<'_>, cx: &App) -> String {
     cx.global::<I18nHandle>().0.read(cx).format(id, args)
 }
 
-fn theme_name(theme: BuiltinTheme, cx: &App) -> String {
-    tr(
-        match theme {
-            BuiltinTheme::Light => "options-light",
-            BuiltinTheme::Dark => "options-dark",
-            BuiltinTheme::HighContrastWhite => "options-high-contrast-white",
-            BuiltinTheme::HighContrastBlack => "options-high-contrast-black",
-        },
-        cx,
-    )
+fn theme_name(theme: &ColourTheme, cx: &App) -> String {
+    match &theme.name {
+        ThemeName::BuiltIn(theme) => tr(builtin_theme_title(*theme), cx),
+        ThemeName::Plugin { title, .. } => title.clone(),
+    }
 }
 
 fn accent_name(title: &str, cx: &App) -> String {
@@ -376,6 +371,7 @@ impl GettingStartedView {
             steps_focus: cx.focus_handle().tab_stop(true),
             languages_focus: cx.focus_handle().tab_stop(true),
             languages_scroll: ScrollHandle::new(),
+            page_scrolls: BTreeMap::new(),
             autosave_files: None,
             _shortcuts: cx.observe_keystrokes(Self::on_shortcut),
             pages,
@@ -492,7 +488,7 @@ impl GettingStartedView {
             && self.opened.get("ai.off") != Some(&SettingValue::Bool(false))
     }
 
-    fn staged_theme(&self) -> BuiltinTheme {
+    fn staged_theme(&self, cx: &App) -> ColourTheme {
         let id = if self.flag("appearance.followSystem") == Some(true) {
             self.start_theme
                 .as_ref()
@@ -501,7 +497,43 @@ impl GettingStartedView {
         } else {
             self.text("appearance.theme")
         };
-        BuiltinTheme::from_id(&id).unwrap_or(BuiltinTheme::Dark)
+        colour_themes(cx)
+            .into_iter()
+            .find(|theme| theme.id == id)
+            .unwrap_or_else(|| BuiltinTheme::Dark.into())
+    }
+
+    fn resolved(&self, theme: &ColourTheme) -> ResolvedTheme {
+        let picks = picks_from_settings(
+            &theme.id,
+            &self.list("appearance.accents"),
+            &self.list("appearance.colours"),
+        );
+        resolve(&theme.file, &picks)
+    }
+
+    fn chosen_accent(&self, theme: &ColourTheme) -> String {
+        accent_choice_for(&self.list("appearance.accents"), &theme.id, &theme.file)
+    }
+
+    fn icon_choices(&self, cx: &App) -> (Vec<(String, String)>, usize) {
+        let own = (
+            OWN_ICONS.to_owned(),
+            tr("getting-started-hikarisub-built-in", cx),
+        );
+        let packs = IconBridge::try_global(cx)
+            .map(|icons| icons.plugin_themes())
+            .unwrap_or_default();
+        let choices: Vec<_> = std::iter::once(own)
+            .chain(
+                packs
+                    .into_iter()
+                    .map(|(id, title, plugin)| (id, format!("{title} — {plugin}"))),
+            )
+            .collect();
+        let staged = self.text("appearance.iconTheme");
+        let chosen = choices.iter().position(|(id, _)| *id == staged);
+        (choices, chosen.unwrap_or(0))
     }
 
     fn put(&mut self, setting: &str, value: SettingValue, cx: &mut Context<Self>) {
@@ -513,13 +545,10 @@ impl GettingStartedView {
 
     fn preview(&self, setting: Option<&str>, cx: &mut App) {
         if setting.is_none_or(|s| s.starts_with("appearance.")) {
-            let theme = self.staged_theme();
-            let picks = picks_from_settings(
-                theme.id(),
-                &self.list("appearance.accents"),
-                &self.list("appearance.colours"),
-            );
-            set_active_theme(theme.id(), builtin_resolved(theme, &picks), cx);
+            let theme = self.staged_theme(cx);
+            let resolved = self.resolved(&theme);
+            set_active_theme(theme.id, resolved, cx);
+            preview_icons(Some(&self.text("appearance.iconTheme")), cx);
         }
         if setting.is_none_or(|s| s == "program.language") {
             let index = self.int("program.language").max(0) as usize;
@@ -540,6 +569,7 @@ impl GettingStartedView {
         if let Some((id, resolved)) = self.start_theme.clone() {
             set_active_theme(id, resolved, cx);
         }
+        preview_icons(None, cx);
         preview_language(&self.start_language, cx);
     }
 
@@ -745,6 +775,7 @@ const FEWEST_AUTOSAVE_FILES: i64 = 2;
 const MOST_AUTOSAVE_FILES: i64 = 1_000_000;
 /// Space around a page's controls, so its scroll area doesn't cut their focus frames.
 const FOCUS_ROOM: f32 = 3.0;
+const SCROLL_BAR_ROOM: f32 = 12.0;
 const AUDIO_OUTPUT_CHOICES: &str = "AUDIO_OUTPUT_CHOICES";
 const AUDIO_OUTPUTS_CHANGED: &str = "AUDIO_OUTPUTS_CHANGED";
 
@@ -789,6 +820,17 @@ fn live_copy(cx: &App) -> Settings<MemoryStorage> {
         }
     }
     copy
+}
+
+fn preview_icons(theme: Option<&str>, cx: &mut App) {
+    let Some(icons) = IconBridge::try_global(cx) else {
+        return;
+    };
+    let before = icons.generation();
+    icons.set_preview_icon_theme(theme);
+    if icons.generation() != before {
+        cx.refresh_windows();
+    }
 }
 
 fn preview_language(tag: &str, cx: &mut App) {
@@ -1143,17 +1185,12 @@ impl GettingStartedView {
 
     fn render_theme_card(
         &self,
-        theme: BuiltinTheme,
+        theme: ColourTheme,
+        chosen: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let picks = picks_from_settings(
-            theme.id(),
-            &self.list("appearance.accents"),
-            &self.list("appearance.colours"),
-        );
-        let r = builtin_resolved(theme, &picks).roles;
-        let chosen = self.staged_theme() == theme;
+        let r = self.resolved(&theme).roles;
         let rgba = colour_to_rgba;
         let preview = div()
             .relative()
@@ -1216,42 +1253,67 @@ impl GettingStartedView {
                     .p(px(3.0))
                     .child(div().w_full().h(px(6.0)).bg(rgba(r.select()))),
             );
-        let name = theme_name(theme, cx);
+        let name = theme_name(&theme, cx);
+        let plugin = match &theme.name {
+            ThemeName::BuiltIn(_) => None,
+            ThemeName::Plugin { plugin, .. } => Some(plugin.clone()),
+        };
         let card = Card {
-            id: ("theme", theme as usize).into(),
+            id: ElementId::Name(format!("theme-{}", theme.id).into()),
             name: name.clone(),
             description: String::new(),
             chosen,
-            padding: 6.0,
+            padding: THEME_CARD_PADDING,
         };
-        let pick = move |this: &mut Self, cx: &mut Context<Self>| this.choose_theme(theme, cx);
+        let pick = move |this: &mut Self, cx: &mut Context<Self>| this.choose_theme(&theme, cx);
         self.card(card, pick, window, cx)
             .min_h(px(THEME_CARD_HEIGHT))
             .child(preview)
-            .child(div().child(name))
+            .child(div().w_full().line_clamp(2).text_ellipsis().child(name))
+            .children(plugin.map(|plugin| muted_text(plugin, 11.0, cx).w_full().truncate()))
             .into_any_element()
     }
 
-    fn choose_theme(&mut self, theme: BuiltinTheme, cx: &mut Context<Self>) {
-        self.put(
-            "appearance.theme",
-            SettingValue::Text(theme.id().to_owned()),
-            cx,
-        );
-        let pair = match theme {
-            BuiltinTheme::Light => "appearance.lightTheme",
-            BuiltinTheme::Dark => "appearance.darkTheme",
-            BuiltinTheme::HighContrastWhite => "appearance.highContrastLightTheme",
-            BuiltinTheme::HighContrastBlack => "appearance.highContrastDarkTheme",
-        };
-        self.put(pair, SettingValue::Text(theme.id().to_owned()), cx);
+    fn render_theme_rows(
+        &self,
+        themes: Vec<ColourTheme>,
+        staged: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut rows = div().flex().flex_col().gap(px(10.0));
+        for row in themes.chunks(THEMES_PER_ROW) {
+            let cards: Vec<_> = row
+                .iter()
+                .map(|t| self.render_theme_card(t.clone(), t.id == staged, window, cx))
+                .collect();
+            let empty = THEMES_PER_ROW - cards.len();
+            rows = rows.child(
+                div()
+                    .flex()
+                    .flex_row_for(direction(cx))
+                    .gap(px(10.0))
+                    .children(cards)
+                    .children(
+                        (0..empty)
+                            .map(|_| div().flex_1().flex_basis(px(0.0)).p(px(THEME_CARD_PADDING))),
+                    ),
+            );
+        }
+        rows.into_any_element()
+    }
+
+    fn choose_theme(&mut self, theme: &ColourTheme, cx: &mut Context<Self>) {
+        self.put("appearance.theme", SettingValue::Text(theme.id.clone()), cx);
+        let pair = theme_pair_setting(theme.file.theme_type);
+        self.put(pair, SettingValue::Text(theme.id.clone()), cx);
         if self.flag("appearance.followSystem") == Some(true) {
             self.put("appearance.followSystem", SettingValue::Bool(false), cx);
         }
     }
 
     fn choose_accent(&mut self, key: &str, cx: &mut Context<Self>) {
-        let theme = self.staged_theme().id();
+        let theme = self.staged_theme(cx).id;
         let prefix = format!("{theme}=");
         let mut list: Vec<String> = self
             .list("appearance.accents")
@@ -1263,13 +1325,13 @@ impl GettingStartedView {
     }
 
     fn render_accents(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let theme = self.staged_theme();
-        let file = builtin_file(theme);
+        let theme = self.staged_theme(cx);
+        let file = &theme.file;
         if file.accents.is_empty() {
             return None;
         }
         let roles = active_theme(cx).roles;
-        let chosen = accent_choice_for(&self.list("appearance.accents"), theme.id(), &file);
+        let chosen = self.chosen_accent(&theme);
         let chosen_title = file
             .accents
             .iter()
@@ -1564,9 +1626,12 @@ impl GettingStartedView {
     }
 
     fn render_look_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let staged = self.staged_theme();
-        let high_contrast = staged.theme_type().is_high_contrast();
-        let dark = matches!(staged, BuiltinTheme::Dark | BuiltinTheme::HighContrastBlack);
+        let staged = self.staged_theme(cx);
+        let high_contrast = staged.file.theme_type.is_high_contrast();
+        let dark = staged.file.theme_type.is_dark();
+        let (built_in, from_plugins): (Vec<_>, Vec<_>) = colour_themes(cx)
+            .into_iter()
+            .partition(|theme| matches!(theme.name, ThemeName::BuiltIn(_)));
         let follow = self.flag("appearance.followSystem") == Some(true);
         let mut out = vec![
             div()
@@ -1605,13 +1670,16 @@ impl GettingStartedView {
             muted_text(tr("getting-started-built-in", cx), 11.5, cx)
                 .font_weight(FontWeight::SEMIBOLD)
                 .into_any_element(),
-            div()
-                .flex()
-                .flex_row_for(direction(cx))
-                .gap(px(10.0))
-                .children(BUILT_IN_THEMES.map(|t| self.render_theme_card(t, window, cx)))
-                .into_any_element(),
+            self.render_theme_rows(built_in, &staged.id, window, cx),
         ];
+        if !from_plugins.is_empty() {
+            out.push(
+                muted_text(tr("getting-started-from-plugins", cx), 11.5, cx)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .into_any_element(),
+            );
+            out.push(self.render_theme_rows(from_plugins, &staged.id, window, cx));
+        }
         out.extend(self.render_accents(window, cx));
         if high_contrast {
             out.push(
@@ -1623,6 +1691,12 @@ impl GettingStartedView {
                 .into_any_element(),
             );
         }
+        let (icon_choices, chosen_icons) = self.icon_choices(cx);
+        let (icon_ids, icon_names): (Vec<_>, Vec<SharedString>) = icon_choices
+            .into_iter()
+            .map(|(id, name)| (id, name.into()))
+            .unzip();
+        let view = cx.weak_entity();
         out.push(
             div()
                 .flex()
@@ -1636,12 +1710,14 @@ impl GettingStartedView {
                 )
                 .child(
                     div().flex_none().w(px(300.0)).child(
-                        ComboBox::new(
-                            "icons",
-                            vec![tr("getting-started-hikarisub-built-in", cx).into()],
-                            Some(0),
-                        )
-                        .aria_label(tr("getting-started-icons-3972097e", cx)),
+                        ComboBox::new("icons", icon_names, Some(chosen_icons))
+                            .aria_label(tr("getting-started-icons-3972097e", cx))
+                            .on_select(move |index, _, cx| {
+                                let icons = SettingValue::Text(icon_ids[index].clone());
+                                let _ = view.update(cx, |this, cx| {
+                                    this.put("appearance.iconTheme", icons, cx);
+                                });
+                            }),
                     ),
                 )
                 .into_any_element(),
@@ -2114,16 +2190,23 @@ impl GettingStartedView {
             .get(self.int("program.language").max(0) as usize)
             .cloned()
             .unwrap_or_default();
-        let theme = self.staged_theme();
-        let file = builtin_file(theme);
-        let accent = accent_choice_for(&self.list("appearance.accents"), theme.id(), &file);
-        let mut look = vec![theme_name(theme, cx)];
-        if let Some(choice) = file.accents.iter().find(|a| a.id == accent) {
+        let theme = self.staged_theme(cx);
+        let accent = self.chosen_accent(&theme);
+        let mut look = vec![theme_name(&theme, cx)];
+        if let Some(choice) = theme.file.accents.iter().find(|a| a.id == accent) {
             let mut args = FluentArgs::new();
             args.set("arg1", accent_name(&choice.title, cx));
             look.push(tr_with("getting-started-accent", &args, cx));
         }
-        look.push(tr("getting-started-hikarisub-icons", cx));
+        let (icon_choices, chosen_icons) = self.icon_choices(cx);
+        look.push(match icon_choices.get(chosen_icons) {
+            Some((id, name)) if id != OWN_ICONS => {
+                let mut args = FluentArgs::new();
+                args.set("arg1", name.clone());
+                tr_with("getting-started-icons-1009279c", &args, cx)
+            }
+            _ => tr("getting-started-hikarisub-icons", cx),
+        });
         let layout = if GETTING_STARTED_LAYOUTS[self.layout] == "fullScreen" {
             tr("getting-started-full-screen-once-a-video", cx)
         } else {
@@ -2601,6 +2684,19 @@ impl Render for GettingStartedView {
             None => muted_text(tr(text, cx), 12.0, cx).into_any_element(),
         });
         let ui = UiFont::current(cx);
+        let scroll = self.page_scrolls.entry(self.pages[self.page]).or_default();
+        let scroll_bar = ScrollBar::vertical("getting-started-scroll", &*scroll).always_on();
+        let page = div()
+            .id("getting-started-page")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .p(px(FOCUS_ROOM))
+            .gap(px(14.0))
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .children(body);
         div()
             .id("getting-started")
             .w(px(BODY_WIDTH))
@@ -2643,16 +2739,21 @@ impl Render for GettingStartedView {
                     )
                     .child(
                         div()
-                            .id("getting-started-page")
+                            .relative()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_h_0()
                             .m(px(-FOCUS_ROOM))
-                            .p(px(FOCUS_ROOM))
-                            .gap(px(14.0))
-                            .overflow_y_scroll()
-                            .children(body),
+                            .child(page)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .end_for(direction(cx), px(-SCROLL_BAR_ROOM))
+                                    .child(scroll_bar),
+                            ),
                     )
                     .children(later.map(|l| {
                         div()

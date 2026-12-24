@@ -228,6 +228,8 @@ pub struct GeneratorContext<'a> {
     pub derived_seed: u64,
     pub lua_seed_53: u64,
     pub include_sources_for_aegisub: bool,
+    pub forced_only: bool,
+    pub no_sdh: bool,
 }
 
 /// A file as its generators see it, includes and all.
@@ -242,6 +244,11 @@ impl GeneratorContext<'_> {
     /// The seed of a block: its own `seed:`, or the file's.
     pub fn block_seed(&self, own: Option<&HssId>) -> HssId {
         own.cloned().unwrap_or_else(|| self.doc.seed())
+    }
+
+    /// Whether a Line is in this version of the file and isn't a comment.
+    pub fn shows(&self, line: &LineBlock) -> bool {
+        !line.comment && is_exported(line, self.forced_only, self.no_sdh)
     }
 }
 
@@ -727,7 +734,10 @@ impl<'a> Plan<'a> {
             }
         }
         let karaoke = || sung_blocks(blocks);
-        let runs = |t: &&&TemplateBlock| karaoke().any(|k| k.shown_styles().any(|s| t.replaces(s)));
+        let runs = |t: &&&TemplateBlock| {
+            karaoke()
+                .any(|k| t.class == TemplateClass::Once || k.shown_styles().any(|s| t.replaces(s)))
+        };
         plan.template_seed = plan.templates.iter().find(runs).map(|first| {
             let seed = first.seed.as_ref().unwrap_or(&plan.doc_seed);
             derive_line_seed(seed, &first.id, None)
@@ -744,6 +754,8 @@ impl<'a> Plan<'a> {
             derived_seed,
             lua_seed_53: lua_seed_53(derived_seed),
             include_sources_for_aegisub: self.options.include_sources_for_aegisub,
+            forced_only: self.options.forced_only,
+            no_sdh: self.options.no_sdh,
         }
     }
 
@@ -758,7 +770,7 @@ impl<'a> Plan<'a> {
     ) -> Result<(), CompileError> {
         append_matching_graphs(
             source,
-            &self.graphs,
+            self.graphs_on(source),
             first_event,
             generators,
             &self.style_dirs,
@@ -772,15 +784,23 @@ impl<'a> Plan<'a> {
         )
     }
 
+    /// The graphs that make Lines of `block`. A Line with an effect or motion has its one maker already.
+    fn graphs_on<'b>(&'b self, block: &'b HssBlock) -> impl Iterator<Item = &'b PlacedGraph<'a>> {
+        let is_taken = matches!(block, HssBlock::Line(line) if self.has_effect_or_motion(&line.id));
+        let graphs = self.graphs.iter().filter(move |_| !is_taken);
+        graphs.filter(|graph| graph.scope.runs_on(block))
+    }
+
+    fn has_effect_or_motion(&self, source: &HssId) -> bool {
+        self.effect_by_source.contains_key(source) || self.motion_by_source.contains_key(source)
+    }
+
     /// Whether a template, graph, effect or motion block makes Lines of `block`.
     fn takes(&self, block: &HssBlock) -> bool {
-        let has_graph = || self.graphs.iter().any(|graph| graph.scope.runs_on(block));
+        let has_graph = || self.graphs_on(block).next().is_some();
         match block {
             HssBlock::Line(line) => {
-                !line.comment
-                    && (self.effect_by_source.contains_key(&line.id)
-                        || self.motion_by_source.contains_key(&line.id)
-                        || has_graph())
+                !line.comment && (self.has_effect_or_motion(&line.id) || has_graph())
             }
             HssBlock::Karaoke(karaoke) => {
                 !karaoke.comment && (self.uses_templates(karaoke) || has_graph())
@@ -789,23 +809,19 @@ impl<'a> Plan<'a> {
         }
     }
 
-    fn replacing<'b>(&'b self, karaoke: &'b KaraokeBlock) -> impl Iterator<Item = &'b HssId> {
-        let templates = self.templates.iter();
-        let replaces = |t: &&&TemplateBlock| karaoke.shown_styles().any(|s| t.replaces(s));
-        templates.filter(replaces).map(|template| &template.id)
+    /// The first karaoke also has the Lines of the templates that run once.
+    fn running_on<'b>(&'b self, karaoke: &'b KaraokeBlock) -> impl Iterator<Item = &'b HssId> {
+        let first = sung_blocks(self.blocks).next();
+        let is_first = first.is_some_and(|k| k.id == karaoke.id);
+        let runs = move |t: &&&TemplateBlock| {
+            (is_first && t.class == TemplateClass::Once)
+                || karaoke.shown_styles().any(|s| t.replaces(s))
+        };
+        self.templates.iter().filter(runs).map(|t| &t.id)
     }
 
-    /// The first karaoke also has the Lines of the templates that run once.
     fn uses_templates(&self, karaoke: &KaraokeBlock) -> bool {
-        let is_once = |t: &&TemplateBlock| t.class == TemplateClass::Once;
-        let is_first = || {
-            sung_blocks(self.blocks)
-                .next()
-                .is_some_and(|k| k.id == karaoke.id)
-        };
-        self.template_seed.is_some()
-            && (self.replacing(karaoke).next().is_some()
-                || (self.templates.iter().any(is_once) && is_first()))
+        self.running_on(karaoke).next().is_some()
     }
 
     fn events_of(
@@ -818,7 +834,7 @@ impl<'a> Plan<'a> {
     ) -> Result<(), CompileError> {
         match block {
             HssBlock::Line(line) => {
-                if !passes_export_filters(line, self.options) {
+                if !is_exported(line, self.options.forced_only, self.options.no_sdh) {
                     laying.leave_out(&line.id);
                     return Ok(());
                 }
@@ -856,7 +872,6 @@ impl<'a> Plan<'a> {
                                 events.extend(mapped);
                             }
                         }
-                        self.run_graphs(block, first_event, generators, events, not_run, laying)?;
                         return Ok(());
                     }
                     not_run.insert(effect.id.clone());
@@ -927,7 +942,7 @@ impl<'a> Plan<'a> {
                         &self.style_dirs,
                     ));
                 } else {
-                    not_run.extend(self.replacing(kara).cloned());
+                    not_run.extend(self.running_on(kara).cloned());
                 }
                 for (style, line) in compile_karaoke_builtin(kara, &self.style_dirs) {
                     if !is_made || !self.templates.iter().any(|t| t.replaces(style)) {
@@ -957,10 +972,7 @@ pub fn line_makers(doc: &HssDocument) -> Vec<(HssId, Vec<HssId>)> {
         let id = source.id()?;
         let effect = plan.effect_by_source.get(id).map(|effect| &effect.id);
         let motion = plan.motion_by_source.get(id).map(|motion| &motion.id);
-        let graphs = plan
-            .graphs
-            .iter()
-            .filter(|graph| graph.scope.runs_on(source));
+        let graphs = plan.graphs_on(source);
         let templates = match source {
             HssBlock::Karaoke(karaoke) if plan.uses_templates(karaoke) => &plan.templates[..],
             _ => &[],
@@ -1084,6 +1096,31 @@ impl LiveBlocks {
         made_from_blocks(&self.bare).eq(made_from_blocks(&other.bare))
     }
 
+    /// The effects with several sources of which one is not the same.
+    pub fn effects_with_changed_sources(&self, other: &Self) -> HashSet<&HssId> {
+        let effects = || {
+            let blocks = self.bare.iter();
+            blocks.filter_map(|block| match block {
+                HssBlock::Effect(effect) if effect.sources.len() > 1 => Some(effect),
+                _ => None,
+            })
+        };
+        let sources: HashSet<&HssId> = effects().flat_map(|effect| &effect.sources).collect();
+        if sources.is_empty() {
+            return HashSet::new();
+        }
+        let [now, before] = [self, other].map(|file| blocks_by_id(&file.bare, &sources));
+        effects()
+            .filter(|effect| {
+                effect
+                    .sources
+                    .iter()
+                    .any(|id| now.get(id) != before.get(id))
+            })
+            .map(|effect| &effect.id)
+            .collect()
+    }
+
     pub fn maker<'a>(
         &'a self,
         run: &'a CompileRun,
@@ -1094,6 +1131,19 @@ impl LiveBlocks {
             bare: Plan::new(&self.doc, &self.bare_styles, &self.bare, run, options),
         }
     }
+}
+
+fn blocks_by_id<'a>(
+    blocks: &'a [HssBlock],
+    wanted: &HashSet<&HssId>,
+) -> HashMap<&'a HssId, &'a HssBlock> {
+    let mut found = HashMap::new();
+    for block in blocks {
+        if let Some(id) = block.id().filter(|id| wanted.contains(id)) {
+            found.entry(id).or_insert(block);
+        }
+    }
+    found
 }
 
 fn shared_blocks(blocks: &[HssBlock]) -> impl Iterator<Item = &HssBlock> {
@@ -1167,8 +1217,7 @@ impl<'a> LineMaker<'a> {
     }
 
     fn has_graph(&self, source: &LiveSource<'_>) -> bool {
-        let mut graphs = self.plan.graphs.iter();
-        graphs.any(|graph| graph.scope.runs_on(source.block))
+        self.plan.graphs_on(source.block).next().is_some()
     }
 
     /// Whether some of the source's Lines come from one run for the whole file, not from its own.
@@ -1617,14 +1666,8 @@ struct PlannedEvent {
     is_for_aegisub: bool,
 }
 
-fn passes_export_filters(line: &LineBlock, options: &CompileOptions<'_>) -> bool {
-    if options.forced_only && !line.forced {
-        return false;
-    }
-    if options.no_sdh && line.sound {
-        return false;
-    }
-    true
+fn is_exported(line: &LineBlock, forced_only: bool, no_sdh: bool) -> bool {
+    (line.forced || !forced_only) && !(line.sound && no_sdh)
 }
 
 fn sanitize_ass_field(bytes: &[u8]) -> Vec<u8> {
@@ -1897,9 +1940,9 @@ struct PlacedGraph<'a> {
 /// Runs the graphs on `source`, whose own events start at `first_event`. What a graph made Lines from no longer
 /// shows, as after Apply in an `.ass`: a Line turns into a comment, and karaoke Lines aren't written.
 #[allow(clippy::too_many_arguments)]
-fn append_matching_graphs<'a>(
+fn append_matching_graphs<'a, 'g>(
     source: &HssBlock,
-    graphs: &[PlacedGraph<'_>],
+    graphs: impl Iterator<Item = &'g PlacedGraph<'g>>,
     first_event: usize,
     generators: &dyn GeneratorProvider,
     style_dirs: &HashMap<&str, TextDirection>,
@@ -1914,9 +1957,6 @@ fn append_matching_graphs<'a>(
     let mut made = Vec::new();
     let mut effective = Vec::new();
     for PlacedGraph { graph, scope } in graphs {
-        if !scope.runs_on(source) {
-            continue;
-        }
         match generators.run_graph(graph, source, &context(graph, source_id))? {
             Some(lines) if lines.is_empty() => {}
             Some(lines) => {
@@ -2418,6 +2458,17 @@ fn build_embedded_section(
     }
 }
 
+/// The offset that an `include:` gives a motion block, for a hash of the block. Empty without one.
+pub fn include_offset_of(block: &HssBlock) -> Vec<u8> {
+    match block {
+        HssBlock::Motion(motion) if motion.include_offset != DocumentTime::default() => {
+            let offset = motion.include_offset.microseconds();
+            offset.to_le_bytes().to_vec()
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn compute_input_hash(
     doc: &HssDocument,
     styles: &[StyleBlock],
@@ -2450,6 +2501,7 @@ fn compute_input_hash(
         text.clear();
         crate::writer::write_block(&mut text, b);
         text.push(0);
+        text.extend(include_offset_of(b));
         hasher.update(&text);
     }
     hex_lower(&hasher.finalize())

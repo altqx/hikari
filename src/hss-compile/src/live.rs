@@ -7,9 +7,10 @@ use hikari_hss::{
     GeneratorFailure, GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, LineMaker,
     LiveBlocks, LiveSource, MadeFrom, MotionBlock, SourceLines, TemplateBlock,
 };
+use hikari_hss_generate::blends_its_sources;
 use hikari_hss_session::{BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState};
 use hikari_subtitle::StyleRecord;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::iter::once_with;
 use std::ops::ControlFlow;
 use std::sync::mpsc::channel;
@@ -298,19 +299,20 @@ impl MadeSource {
 struct Known<'a> {
     made: &'a BTreeMap<HssId, MadeSource>,
     now: &'a Arc<LiveBlocks>,
-    versions: Vec<Version>,
+    versions: Vec<Version<'a>>,
 }
 
-struct Version {
+struct Version<'a> {
     file: Arc<LiveBlocks>,
     same_setup: bool,
     same_karaoke: bool,
     same_blocks: bool,
+    effects_with_changed_sources: HashSet<&'a HssId>,
 }
 
 impl<'a> Known<'a> {
     fn new(made: &'a BTreeMap<HssId, MadeSource>, now: &'a Arc<LiveBlocks>) -> Self {
-        let mut versions: Vec<Version> = Vec::new();
+        let mut versions: Vec<Version<'a>> = Vec::new();
         for made in made.values() {
             if versions
                 .iter()
@@ -324,6 +326,7 @@ impl<'a> Known<'a> {
                 same_setup,
                 same_karaoke: same_setup && now.has_same_karaoke(&made.file),
                 same_blocks: same_setup && now.has_same_blocks(&made.file),
+                effects_with_changed_sources: now.effects_with_changed_sources(&made.file),
             });
         }
         Self {
@@ -342,7 +345,15 @@ impl<'a> Known<'a> {
         let is_same = match maker.made_from(source) {
             MadeFrom::File => version.same_blocks,
             MadeFrom::Karaoke => version.same_karaoke,
-            MadeFrom::Source => version.same_setup && made.is_from(source),
+            MadeFrom::Source => {
+                let has_other_stops = |effect: &EffectBlock| {
+                    version.effects_with_changed_sources.contains(&effect.id)
+                        && blends_its_sources(effect)
+                };
+                version.same_setup
+                    && made.is_from(source)
+                    && !source.bare.1.is_some_and(has_other_stops)
+            }
         };
         is_same.then(|| MadeSource {
             file: Arc::clone(self.now),

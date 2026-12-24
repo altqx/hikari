@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::f64::consts::PI;
 use std::fmt::Write;
 
@@ -216,7 +217,8 @@ fn distance3(x: f64, y: f64, z: f64) -> f64 {
 
 fn degree(x1: f64, y1: f64, z1: f64, x2: f64, y2: f64, z2: f64) -> f64 {
     let d = deg(
-        ((x1 * x2 + y1 * y2 + z1 * z2) / (distance3(x1, y1, z1) * distance3(x2, y2, z2))).acos(),
+        ((x1 * x2 + y1 * y2 + z1 * z2) / (distance3(x1, y1, z1) * distance3(x2, y2, z2)))
+            .exact_acos(),
     );
     if (x1 * y2 - y1 * x2) < 0.0 { -d } else { d }
 }
@@ -236,7 +238,10 @@ fn stretch(x: f64, y: f64, z: f64, length: f64) -> [f64; 2] {
 
 fn rotate2d(x: f64, y: f64, angle: f64) -> [f64; 2] {
     let ra = rad(angle);
-    [ra.cos() * x - ra.sin() * y, ra.sin() * x + ra.cos() * y]
+    [
+        ra.exact_cos() * x - ra.exact_sin() * y,
+        ra.exact_sin() * x + ra.exact_cos() * y,
+    ]
 }
 
 enum Intersection {

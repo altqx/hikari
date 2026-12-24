@@ -336,6 +336,15 @@ The fork's font diagnostics API (`ass_set_font_diagnostics`, `ASS_FontDiagnostic
 
 Rendering is unchanged; the hooks only observe. A fork update must keep the API and pass `font_service_tests`. On Linux those tests set `FONTCONFIG_FILE` to a generated configuration that lists only the build's CC0 font fixtures and the locked Qt install's OFL fonts (Georama, Titillium Web). On Windows they use DirectWrite and the installed fonts.
 
+## Exact maths and table order in LuaJIT (2026-12-24)
+
+Generated Lines in a `.hss` must be the same bytes on every system ([hss.md](formats/hss.md#the-maths-library)), and the C library's `sin` or `pow` isn't.
+
+- **`ports/hikari-cmath`** holds 17 functions of CORE-MATH (MIT) as `hk_sin`, `hk_pow` and so on. Each is built twice, with and without fused multiply-add, and the processor picks one when the program runs; both give the correctly rounded result. A processor without it uses musl's exact `fma` (MIT), which is slower. `portfile.cmake` lists our changes to the sources.
+- **Compilers:** GCC or Clang on Linux. On Windows clang-cl, from Visual Studio's "C++ Clang tools" or `Program Files\LLVM`; without either, vcpkg downloads its pinned LLVM.
+- **`hikari-cmath-sys`** is the Rust crate. With the `vcpkg` feature it links the port, otherwise it compiles the same files. Its test compares a million results per function with fixed fingerprints on every system.
+- **`ports/luajit`** adds `hikari-exact-maths.patch`, which routes `math.*` and `^` there in the interpreter, the compiler and constant folding, and `hikari-table-order.patch`, which places string keys by their text instead of a random number for each process. A LuaJIT update must re-apply both and pass `luajit_runtime`.
+
 ## LuaJIT fusion patch (2026-10-03)
 
 The owned LuaJIT overlay (`ports/luajit`, the vcpkg port at the 2026-09-08 snapshot) adds `hikari-xload-fusion-across-calls.patch`. On x86/x64 the stock backend fuses an FFI memory load (XLOAD) into a later instruction's operand without checking for a C call (CALLXS) in between, so the load can run after that call. `aegisub/re.moon` reads a search result and then calls `ffi.C.free` on it (`first, last = res[0], res[1]`). Once traced, the read of `res[1]` could land after the free and return glibc's tcache link word. `re.split` and `re.find` then lost matches in streaks. This was the intermittent `LuaHelper.NativePreloadsMatchTheLegacyModules` failure (about 4% of runs; 60% with the `RegexTraced` loop). The patch treats a CALLXS as a fusion conflict for XLOAD and changes nothing else; other fusion and the other backends are untouched. A LuaJIT update must re-apply it, or confirm that upstream fixed it, and pass the `RegexTraced` check.
