@@ -106,6 +106,8 @@ pub struct ResolvedDocument {
     pub styles: Vec<StyleBlock>,
     /// The included files' styles, before the root file's own override them.
     pub included_styles: Vec<StyleBlock>,
+    /// The relative path of the included file that provided each included style, by raw style name.
+    pub included_style_files: HashMap<String, String>,
     pub blocks: Vec<HssBlock>,
     pub mux: Option<MuxBlock>,
     pub mux_tracks: Vec<MuxTrackBlock>,
@@ -130,6 +132,7 @@ pub fn resolve_includes(
         seen_ids: HashMap::new(),
         styles: Vec::new(),
         style_positions: HashMap::new(),
+        style_files: HashMap::new(),
         blocks: Vec::new(),
         mux: None,
         mux_tracks: Vec::new(),
@@ -147,11 +150,13 @@ pub fn resolve_includes(
         &mut stack,
     )?;
     let included_styles = state.styles.clone();
+    let included_style_files = state.style_files.clone();
     state.merge_document_blocks(doc, root_path, DocumentTime::from_microseconds(0), false)?;
 
     Ok(ResolvedDocument {
         styles: state.styles,
         included_styles,
+        included_style_files,
         blocks: state.blocks,
         mux: state.mux,
         mux_tracks: state.mux_tracks,
@@ -169,6 +174,7 @@ struct ResolverState {
     seen_ids: HashMap<HssId, String>,
     styles: Vec<StyleBlock>,
     style_positions: HashMap<String, usize>,
+    style_files: HashMap<String, String>,
     blocks: Vec<HssBlock>,
     mux: Option<MuxBlock>,
     mux_tracks: Vec<MuxTrackBlock>,
@@ -288,6 +294,10 @@ impl ResolverState {
                         let pos = self.styles.len();
                         self.style_positions.insert(s.name.clone(), pos);
                         self.styles.push(s.clone());
+                    }
+                    if is_included {
+                        self.style_files
+                            .insert(s.name.clone(), file_path.to_owned());
                     }
                 }
                 HssBlock::Chapter(_) | HssBlock::Edition(_) if is_included => {

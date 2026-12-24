@@ -30,6 +30,7 @@ mod style_choice;
 mod style_direction;
 mod style_edit_request;
 mod style_following;
+mod style_included;
 mod style_list_actions;
 pub mod style_manager_panel;
 pub mod style_manager_window;
