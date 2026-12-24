@@ -14,8 +14,8 @@ use hikari_shell::controls::{
     CheckBox, ComboBox, Segment, SegmentedButtons, TextField, control_scope,
 };
 use hikari_shell::{
-    HeaderTool, HeaderTools, LineLoop, LocaleDirectionExt as _, active_shell_window, header_row,
-    shell_window_of,
+    EmptyStateView, HeaderTool, HeaderTools, LineLoop, LocaleDirectionExt as _,
+    active_shell_window, header_row, panel_padding_px, shell_window_of,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{UiFont, UiFontStyled as _};
@@ -423,7 +423,7 @@ impl NodeSourcesView {
             .w_full()
             .flex_shrink_0()
             .h(px(ROW_HEIGHT))
-            .px(px(10.0))
+            .px(panel_padding_px())
             .flex()
             .flex_row_for(pal.dir)
             .items_center()
@@ -520,19 +520,9 @@ impl NodeSourcesView {
         let e = self.effects.read(cx);
         let c = e.controller();
         if !c.has_graph() {
-            return div()
-                .size_full()
-                .p(px(12.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_center()
-                .text_color(pal.muted)
-                .child(SharedString::from(tr(
-                    cx,
-                    "node-effects-pick-or-add-a-graph",
-                )))
-                .into_any_element();
+            let empty = EmptyStateView::new(tr(cx, "node-effects-pick-or-add-a-graph"))
+                .with_icon("node-editor");
+            return div().size_full().child(empty).into_any_element();
         }
         let source_number = e.document(cx).map_or(0, |d| c.source_number(d));
         let has_source = c.source().is_some();
@@ -636,7 +626,7 @@ impl NodeSourcesView {
         }
         let mut preview = div()
             .w_full()
-            .p(px(10.0))
+            .p(panel_padding_px())
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -707,8 +697,8 @@ impl NodeSourcesView {
         };
         let mut sources_head = div()
             .w_full()
-            .px(px(10.0))
-            .pt(px(10.0))
+            .px(panel_padding_px())
+            .pt(panel_padding_px())
             .pb(px(4.0))
             .flex()
             .flex_col()

@@ -19,8 +19,9 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, I18nEntity, LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged,
-    MediaSessionEntity, MediaSessionHandle, PanelDescriptor, PanelRegistration, WorkspaceHandle,
-    active_settings_window, program_direction,
+    MediaSessionEntity, MediaSessionHandle, PANEL_CONTENT_PADDING, PanelDescriptor,
+    PanelRegistration, WorkspaceHandle, active_settings_window, panel_padding_px,
+    program_direction,
 };
 use hikari_tools::shift_times::{ShiftOutcome, ShiftTimesSettings};
 use hikari_tools::timebase::LegacyTimebase;
@@ -50,7 +51,6 @@ const WIDE: f32 = 640.0;
 const WIDE_FORM: f32 = 420.0;
 const LEAST_FORM: f32 = 160.0;
 const LEAST_PREVIEW: f32 = 200.0;
-const PREVIEW_WITHOUT_ROWS: f32 = 76.0;
 const BESIDE_CHECK_BOX_LABEL: f32 =
     CHECK_BOX_PADDING + INDICATOR + LABEL_SPACING + CHECK_BOX_PADDING;
 const CHECK_BOX_PADDING: f32 = 6.0;
@@ -627,8 +627,8 @@ impl ShiftTimesPanel {
         let dir = program_direction(cx);
         let content = div()
             .flex_1()
-            .min_w(px(least_width + 2.0 * GAP))
-            .p(px(GAP))
+            .min_w(px(least_width + 2.0 * PANEL_CONTENT_PADDING))
+            .p(panel_padding_px())
             .flex()
             .flex_col()
             .gap(px(GAP))
@@ -677,10 +677,12 @@ impl ShiftTimesPanel {
             count_text("time-shift-shift-line-s", changed, cx)
         };
         let step = text("time-shift-shift-times", cx).to_string();
-        let message = self
-            .message
-            .clone()
-            .map(|message| div().mx(px(GAP)).text_color(rgba(c.danger)).child(message));
+        let message = self.message.clone().map(|message| {
+            div()
+                .mx(panel_padding_px())
+                .text_color(rgba(c.danger))
+                .child(message)
+        });
         div()
             .flex_shrink_0()
             .flex()
@@ -688,7 +690,7 @@ impl ShiftTimesPanel {
             .children(message)
             .child(
                 div()
-                    .m(px(GAP))
+                    .m(panel_padding_px())
                     .flex()
                     .flex_row_for(program_direction(cx))
                     .items_center()
@@ -790,20 +792,11 @@ impl Render for ShiftTimesPanel {
             body.flex_row_for(dir)
                 .child(form.w(px(WIDE_FORM)).h_full().flex_shrink_0())
                 .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(rgba(c.line)))
-                .child(
-                    preview
-                        .h_full()
-                        .when(!has_rows, |preview| preview.justify_center()),
-                )
+                .child(preview.h_full())
         } else if !has_rows {
-            let (above, between, below) =
-                free_space_as_qt_grid_shares_it(f32::from(self.form_scroll.bounds().size.height));
             body.flex_col()
-                .child(free_space(above))
                 .child(form.w_full().min_h(px(LEAST_FORM)))
-                .child(free_space(between))
                 .child(preview.flex_none().w_full())
-                .child(free_space(below))
         } else {
             body.flex_col()
                 .child(form.w_full().min_h(px(LEAST_FORM)))
@@ -820,20 +813,6 @@ impl Render for ShiftTimesPanel {
             .child(measure_width(&self.width, cx))
             .child(body)
     }
-}
-
-fn free_space_as_qt_grid_shares_it(form: f32) -> (f32, f32, f32) {
-    let form = form.max(LEAST_FORM);
-    let above = form / (form + PREVIEW_WITHOUT_ROWS) / 2.0;
-    (above, 0.5, 0.5 - above)
-}
-
-fn free_space(share: f32) -> gpui::Div {
-    div()
-        .flex_none()
-        .flex_basis(px(0.0))
-        .flex_grow(share)
-        .min_h(px((LEAST_PREVIEW - PREVIEW_WITHOUT_ROWS) * share))
 }
 
 pub struct ShiftTimesPanelRegistration;

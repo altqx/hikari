@@ -20,7 +20,7 @@ use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, EmptyStateView,
     I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsChanged, SettingsEntity,
     ShowFocusedContextMenu, UiFontStyled as _, WorkspaceEntity, active_theme, colour_to_rgba,
-    program_direction,
+    panel_padding_px, program_direction,
 };
 use hikari_subtitle::StyleValues;
 use hikari_tools::style_manager::{document_styles, set_document_styles};
@@ -685,6 +685,7 @@ impl Render for StylesPanelView {
             .flex()
             .flex_col()
             .size_full()
+            .p(panel_padding_px())
             .gap(px(4.0))
             .ui_font(cx)
             .text_align_for(dir)
@@ -779,7 +780,7 @@ impl Render for StylesPanelView {
             div()
                 .id("stylesStepFoot")
                 .flex_none()
-                .m(px(6.0))
+                .mt(px(4.0))
                 .text_color(colour_to_rgba(roles.muted()))
                 .child(foot)
         }))

@@ -10,7 +10,7 @@ use hikari_ai::agent_controller::ThreadListItem;
 use hikari_ai::thread::iso_day_of_ms;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{ScrollBar, TextField, scroll_area};
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{EmptyStateView, active_theme, colour_to_rgba, panel_padding_px};
 use hikari_theme::{Colour, Roles, ThemeMetrics, TypeRole, UiFontStyled};
 
 use super::AgentPanelView;
@@ -83,7 +83,7 @@ impl AgentPanelView {
             .id("agentThreadsList")
             .flex_1()
             .min_h_0()
-            .m(px(8.0))
+            .m(panel_padding_px())
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -94,12 +94,13 @@ impl AgentPanelView {
             return view
                 .child(
                     div()
-                        .id("agentNoThreadsMatch")
-                        .mt(px(12.0))
-                        .w_full()
-                        .text_center()
-                        .text_color(muted)
-                        .child(tr_fmt_cx(cx, "agent-no-threads-match", &args)),
+                        .flex_1()
+                        .min_h_0()
+                        .child(EmptyStateView::new(tr_fmt_cx(
+                            cx,
+                            "agent-no-threads-match",
+                            &args,
+                        ))),
                 )
                 .into_any_element();
         }

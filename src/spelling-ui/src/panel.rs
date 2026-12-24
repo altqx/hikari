@@ -6,10 +6,9 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div,
     Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, FontWeight, Global, HighlightStyle,
-    InteractiveElement, IntoElement, MouseButton, ParentElement as _, Pixels, Render, RenderOnce,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription,
-    TextRun, WeakEntity, Window, accesskit, canvas, div, prelude::FluentBuilder as _, px, relative,
-    size,
+    InteractiveElement, IntoElement, MouseButton, ParentElement as _, Pixels, Render, SharedString,
+    Size, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, TextRun,
+    WeakEntity, Window, accesskit, canvas, div, prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt as _;
@@ -26,12 +25,11 @@ use hikari_shell::controls::{
     SegmentedButtons, TextField, TierSaveArrow, button_height, field_frame, over, paint_chevron,
     rgba, with_tooltip,
 };
-use hikari_shell::widgets::icon;
 use hikari_shell::{
-    CommandRegistry, CurrentMisspell, I18nEntity, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, Need, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SettingsChanged, SettingsHandle, SharedSessionHandle, ToastButton, ToastHandle, ToastLevel,
-    WorkspaceHandle, active_theme, dictionary_tier, program_direction, register_panel_menu,
+    CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, Need, PANEL_CONTENT_PADDING, PanelDescriptor, PanelRegistration,
+    PanelRegistrationStore, SettingsChanged, SettingsHandle, SharedSessionHandle, ToastButton,
+    ToastHandle, ToastLevel, WorkspaceHandle, active_theme, dictionary_tier, register_panel_menu,
     remember_dictionary_tier, set_current_misspell, shell_window_of, show_line_in_grid,
     type_role_size,
 };
@@ -53,7 +51,7 @@ use crate::windows::window_spelling_service;
 pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
 
 const LANGUAGE_WIDTH: f32 = 140.0;
-const BODY_MARGIN: f32 = 8.0;
+const BODY_MARGIN: f32 = PANEL_CONTENT_PADDING;
 const COLUMN_GAP: f32 = 24.0;
 const WORD_LEAST_WIDTH: f32 = 220.0;
 const SUGGESTIONS_WIDTH: f32 = 220.0;
@@ -896,22 +894,23 @@ impl SpellCheckerPanel {
                     cx.notify();
                 }))
         });
-        let empty = EmptyState {
-            heading: walk.empty_heading.into(),
-            result: checking,
-            warns: no_dictionary,
-            detail: (finished || (no_dictionary && self.details_shown))
-                .then(|| walk.empty_detail.into()),
-            actions: [Some(action), details].into_iter().flatten().collect(),
-        };
-        div()
+        let empty = EmptyStateView::new(walk.empty_heading)
+            .with_icon(if no_dictionary {
+                "notice-warning"
+            } else {
+                "spellchecker"
+            })
+            .with_button(action);
+        let shows_detail = finished || (no_dictionary && self.details_shown);
+        let empty = empty
+            .when(shows_detail && !walk.empty_detail.is_empty(), |empty| {
+                empty.with_detail(walk.empty_detail)
+            })
+            .when_some(details, EmptyStateView::with_button);
+        Self::holds_actions(div(), cx)
             .id("spell-empty")
             .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(8.0))
-            .child(Self::holds_actions(div(), cx).w_full().child(empty))
+            .child(empty)
             .into_any_element()
     }
 
@@ -1376,13 +1375,7 @@ impl SpellCheckerPanel {
             window.defer(cx, move |window, cx| window.focus(&panel, cx));
             self.focus_replacement = self.grammar_walk.walking;
         }
-        let holder = div()
-            .id("grammar-empty")
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(8.0));
+        let holder = div().id("grammar-empty").size_full();
         if self.grammar_walk.walking {
             return holder.into_any_element();
         }
@@ -1424,69 +1417,11 @@ impl SpellCheckerPanel {
                     open_setting(ids::GRAMMAR_LANGUAGE, cx);
                 }
             }));
-        let empty = EmptyState {
-            heading: i18n.get(heading).into_owned().into(),
-            result: self.checking || !on,
-            warns: false,
-            detail: detail.map(SharedString::from),
-            actions: vec![action],
-        };
+        let empty = EmptyStateView::new(i18n.get(heading).into_owned())
+            .with_icon("spellchecker")
+            .when_some(detail, EmptyStateView::with_detail)
+            .with_button(action);
         holder.child(empty).into_any_element()
-    }
-}
-
-#[derive(IntoElement)]
-struct EmptyState {
-    heading: SharedString,
-    result: bool,
-    warns: bool,
-    detail: Option<SharedString>,
-    actions: Vec<Button>,
-}
-
-impl RenderOnce for EmptyState {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = ControlColours::active(cx);
-        let mark = self
-            .warns
-            .then(|| icon("notice-warning", 16.0, c.danger, c.danger, window, cx))
-            .flatten();
-        let heading = div()
-            .min_w_0()
-            .map(|heading| {
-                if self.result {
-                    heading.font_weight(FontWeight::SEMIBOLD)
-                } else {
-                    heading.text_color(rgba(c.muted))
-                }
-            })
-            .child(self.heading);
-        let dir = program_direction(cx);
-        let row = || {
-            div()
-                .flex()
-                .flex_row_for(dir)
-                .max_w_full()
-                .justify_center()
-                .gap(px(8.0))
-        };
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .text_center()
-            .gap(px(8.0))
-            .child(row().items_center().children(mark).child(heading))
-            .children(self.detail.filter(|text| !text.is_empty()).map(|text| {
-                div()
-                    .max_w_full()
-                    .text_size(type_role_size(12.0, cx))
-                    .font_features(tabular_figures())
-                    .text_color(rgba(c.muted))
-                    .child(text)
-            }))
-            .child(row().children(self.actions))
     }
 }
 

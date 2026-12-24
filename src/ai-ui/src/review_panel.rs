@@ -13,8 +13,9 @@ use hikari_shell::controls::{
     Button, ButtonKind, HkTooltip as _, ScrollBar, ToolButton, control_scope,
 };
 use hikari_shell::{
-    I18nEntity, I18nHandle, LocaleChanged, MessageBoxSpec, MessageHost, NoticeSeverity,
-    PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+    EmptyStateView, I18nEntity, I18nHandle, LocaleChanged, MessageBoxSpec, MessageHost,
+    NoticeSeverity, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+    panel_padding_px,
 };
 use hikari_theme::{Colour, ThemeMetrics, UiFontStyled as _};
 
@@ -94,7 +95,6 @@ enum PanelRow {
     Item(usize, usize, usize),
     File(usize, usize),
     UndoAllQuestion,
-    Nothing,
 }
 
 /// What a [`PanelRow`] stands for, whatever rows come and go around it.
@@ -117,7 +117,7 @@ impl RowKey {
                 Self::Item(change.change, change.items[item].item)
             }
             PanelRow::File(turn, file) => Self::File(turns[turn].files[file].file),
-            PanelRow::UndoAllQuestion | PanelRow::Nothing => Self::Other,
+            PanelRow::UndoAllQuestion => Self::Other,
         }
     }
 }
@@ -134,9 +134,6 @@ fn panel_rows(turns: &[ReviewTurnRow], asks_undo_all: bool) -> Vec<PanelRow> {
     }
     if asks_undo_all {
         rows.push(PanelRow::UndoAllQuestion);
-    }
-    if turns.is_empty() {
-        rows.push(PanelRow::Nothing);
     }
     rows
 }
@@ -257,7 +254,7 @@ impl ReviewPanelView {
             .reset_with_uniform_height(self.list_rows.len(), px(ITEM_ROW_HEIGHT));
         let still_there = key_at_top.and_then(|key| self.row_of(key));
         self.list.scroll_to(ListOffset {
-            item_ix: still_there.unwrap_or(top.item_ix.min(self.list_rows.len() - 1)),
+            item_ix: still_there.unwrap_or(top.item_ix.min(self.list_rows.len().saturating_sub(1))),
             offset_in_item: still_there.map_or(px(0.0), |_| top.offset_in_item),
         });
     }
@@ -690,7 +687,7 @@ impl ReviewPanelView {
         let (Some(&row), turns) = (self.list_rows.get(index), self.turns()) else {
             return div().into_any_element();
         };
-        let in_turn = div().w_full().px(px(8.0));
+        let in_turn = div().w_full().px(panel_padding_px());
         match row {
             PanelRow::Turn(turn) => in_turn
                 .pt(px(TURN_TOP + if turn > 0 { TURN_GAP } else { 0.0 }))
@@ -707,14 +704,10 @@ impl ReviewPanelView {
                 window,
                 cx,
             )),
-            PanelRow::UndoAllQuestion => {
-                div().w_full().p(px(8.0)).child(self.undo_all_question(cx))
-            }
-            PanelRow::Nothing => div()
+            PanelRow::UndoAllQuestion => div()
                 .w_full()
-                .p(px(8.0))
-                .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
-                .child(tr_cx(cx, "review-changes-the-ai-makes-to")),
+                .p(panel_padding_px())
+                .child(self.undo_all_question(cx)),
         }
         .into_any_element()
     }
@@ -868,7 +861,7 @@ impl ReviewPanelView {
             .on_click(cx.listener(|this, _, _, cx| this.keep(None, None, cx)));
         div()
             .flex_shrink_0()
-            .m(px(8.0))
+            .m(panel_padding_px())
             .flex()
             .flex_col()
             .child(
@@ -901,9 +894,14 @@ impl ReviewPanelView {
             .flex_1()
             .min_h_0()
             .relative()
-            .child(rows.size_full().pb(px(8.0)))
+            .child(rows.size_full().pb(panel_padding_px()))
             .child(ScrollBar::vertical("reviewScrollBar", &self.list).at_edge())
     }
+}
+
+fn nothing_to_review(text: SharedString) -> Div {
+    let empty = EmptyStateView::new(text).with_icon("review-panel");
+    div().flex_1().min_h_0().child(empty)
 }
 
 fn elsewhere_row(row: &ReviewElsewhereRow, cx: &App) -> Div {
@@ -945,7 +943,7 @@ fn elsewhere_row(row: &ReviewElsewhereRow, cx: &App) -> Div {
 fn elsewhere(rows: &[ReviewElsewhereRow], cx: &App) -> Div {
     div()
         .flex_shrink_0()
-        .m(px(8.0))
+        .m(panel_padding_px())
         .flex()
         .flex_col()
         .gap(px(2.0))
@@ -968,12 +966,17 @@ impl Render for ReviewPanelView {
             .bg(colour_to_rgba(roles.panel()))
             .text_color(colour_to_rgba(roles.text()));
         let Some(shown) = &self.shown else {
-            return root;
+            return root.child(nothing_to_review(tr_cx(cx, "review-nothing-to-review")));
+        };
+        let list = if self.list_rows.is_empty() {
+            nothing_to_review(tr_cx(cx, "review-changes-the-ai-makes-to"))
+        } else {
+            self.render_list(cx)
         };
         let messages = self.messages.as_ref();
         root.child(self.render_header(shown, cx))
             .child(hairline(cx))
-            .child(self.render_list(cx))
+            .child(list)
             .when(!shown.rows.elsewhere.is_empty(), |root| {
                 root.child(hairline(cx))
                     .child(elsewhere(&shown.rows.elsewhere, cx))

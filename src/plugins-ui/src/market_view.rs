@@ -11,7 +11,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{Button, ComboBox, LinkButton, ScrollBar, TextField, with_tooltip};
 use hikari_shell::{
-    LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
+    EmptyStateView, LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba,
+    program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 
@@ -332,46 +333,25 @@ impl MarketView {
             .into_any_element()
     }
 
-    fn empty_list(&self, c: Colours, cx: &mut Context<Self>) -> AnyElement {
+    fn empty_list(&self, cx: &Context<Self>) -> EmptyStateView {
         let market = self.market.read(cx);
-        let (message, colour, failed) = match market.status() {
-            MarketStatus::Failed(why) => (SharedString::from(why.clone()), c.danger, true),
-            MarketStatus::Loading => {
-                let loading = t(cx, "plugins-loading-the-marketplace", &[]);
-                (loading, c.muted, false)
+        let text = match market.status() {
+            MarketStatus::Failed(why) => {
+                let market = self.market.clone();
+                let retry = Button::new("marketRetry", t(cx, "plugins-try-again", &[]))
+                    .icon("restart")
+                    .on_click(move |_, _, cx| {
+                        market.update(cx, |market, cx| market.refresh(cx));
+                    });
+                return EmptyStateView::new(why.clone())
+                    .with_icon("notice-error")
+                    .with_button(retry);
             }
-            _ if market.listings().is_empty() => {
-                let none = t(cx, "plugins-the-marketplace-lists-no-plugins", &[]);
-                (none, c.muted, false)
-            }
-            _ => {
-                let none = t(cx, "plugins-no-plugin-matches-the-search", &[]);
-                (none, c.muted, false)
-            }
+            MarketStatus::Loading => "plugins-loading-the-marketplace",
+            _ if market.listings().is_empty() => "plugins-the-marketplace-lists-no-plugins",
+            _ => "plugins-no-plugin-matches-the-search",
         };
-        let mut status = div()
-            .size_full()
-            .px(px(16.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .text_color(colour)
-                    .child(message),
-            );
-        if failed {
-            let market = self.market.clone();
-            let retry = Button::new("marketRetry", t(cx, "plugins-try-again", &[]));
-            status = status.child(retry.icon("restart").on_click(move |_, _, cx| {
-                market.update(cx, |market, cx| market.refresh(cx));
-            }));
-        }
-        status.into_any_element()
+        EmptyStateView::new(t(cx, text, &[])).with_icon("plugins")
     }
 
     fn list(&self, found: Rc<Vec<ShownListing>>, c: Colours, cx: &mut Context<Self>) -> AnyElement {
@@ -389,7 +369,7 @@ impl MarketView {
             .border_1()
             .border_color(c.line);
         if found.is_empty() {
-            return frame.child(self.empty_list(c, cx)).into_any_element();
+            return frame.child(self.empty_list(cx)).into_any_element();
         }
         let count = found.len();
         let rows = uniform_list(

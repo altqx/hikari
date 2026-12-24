@@ -21,8 +21,9 @@ use hikari_shell::controls::{
     ToolButton, button_height, icon_element, rgba, with_tooltip,
 };
 use hikari_shell::{
-    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, active_theme, panel_padding_px, shell_window_of,
+    EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, panel_padding_px,
+    shell_window_of,
 };
 use hikari_theme::{Colour, ThemeMetrics};
 use hikari_vcs::{
@@ -432,10 +433,10 @@ impl Render for SourceControlPanelView {
         let source_control = self.source_control.read(cx);
         match source_control.git() {
             GitState::Checking => return panel,
-            GitState::Missing => return panel.child(git_card(&self.source_control, None, cx)),
+            GitState::Missing => return panel.child(needs_git(&self.source_control, None, cx)),
             GitState::TooOld(version) => {
                 let version = version.to_string();
-                return panel.child(git_card(&self.source_control, Some(&version), cx));
+                return panel.child(needs_git(&self.source_control, Some(&version), cx));
             }
             GitState::Ready(_) => {}
         }
@@ -445,7 +446,7 @@ impl Render for SourceControlPanelView {
         if repo.snapshot.is_none() {
             let failure = repo.cannot_read.as_ref();
             let reason = failure.map(|it| it.message.lines().next().unwrap_or("").to_owned());
-            return panel.children(reason.map(|reason| self.cannot_read_card(reason, cx)));
+            return panel.children(reason.map(|reason| self.cannot_read(reason, cx)));
         }
         let top = column()
             .flex_shrink_0()
@@ -479,10 +480,10 @@ impl SourceControlPanelView {
         .on_click(cx.listener(|this, _, window, cx| {
             this.actions().clone_repository(window, cx);
         }));
-        let offer = self.offer_card(cx);
+        let offer = self.offer(cx);
         if !self.source_control.read(cx).has_project(self.shell) {
             if let Some(offer) = offer {
-                return offer;
+                return filling(offer.with_icon("source-control"));
             }
             let open = Button::new("open-folder", tr(cx, "source-control-open-folder")).on_click(
                 cx.listener(|this, _, window, cx| {
@@ -490,8 +491,11 @@ impl SourceControlPanelView {
                     app.open_folder(window, cx);
                 }),
             );
-            return card(tr(cx, "source-control-no-repository"), None, cx)
-                .child(buttons(cx).child(open).child(clone));
+            return filling(
+                empty_state(tr(cx, "source-control-no-repository"))
+                    .with_button(open)
+                    .with_button(clone),
+            );
         }
         let can_start = self
             .source_control
@@ -510,11 +514,15 @@ impl SourceControlPanelView {
             this.actions().start_repository(window, cx);
         }));
         let title = tr(cx, "source-control-folder-has-no-repository");
-        let start = card(title, None, cx).child(buttons(cx).child(start).child(clone));
-        column().child(start).children(offer)
+        let start = empty_state(title).with_button(start).with_button(clone);
+        column()
+            .flex_1()
+            .min_h_0()
+            .child(filling(start))
+            .children(offer.map(filling))
     }
 
-    fn offer_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn offer(&self, cx: &mut Context<Self>) -> Option<EmptyStateView> {
         let source_control = self.source_control.read(cx);
         let root = source_control.offered(self.shell)?.to_path_buf();
         let title = tr_name(
@@ -529,14 +537,17 @@ impl SourceControlPanelView {
                     .update(cx, |it, cx| it.open_offered(root.clone(), cx));
             }),
         );
-        let card = card(title, Some(detail), cx);
-        Some(card.child(buttons(cx).child(open)))
+        Some(
+            EmptyStateView::new(title)
+                .with_detail(detail)
+                .with_button(open),
+        )
     }
 
-    fn cannot_read_card(&self, reason: String, cx: &mut Context<Self>) -> Div {
+    fn cannot_read(&self, reason: String, cx: &mut Context<Self>) -> Div {
         let again = self.read_again(cx);
         let title = tr(cx, "source-control-cannot-read");
-        card(title, Some(reason.into()), cx).child(buttons(cx).child(again))
+        filling(empty_state(title).with_detail(reason).with_button(again))
     }
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1125,16 +1136,15 @@ impl SourceControlPanelView {
     }
 }
 
-pub(crate) fn card(title: SharedString, detail: Option<SharedString>, cx: &App) -> Div {
-    let c = ControlColours::active(cx);
-    column()
-        .gap(px(GAP))
-        .p(panel_padding_px())
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .children(detail.map(|detail| div().text_color(rgba(c.muted)).child(detail)))
+pub(crate) fn filling(empty: EmptyStateView) -> Div {
+    div().flex_1().min_h_0().child(empty)
 }
 
-pub(crate) fn git_card(
+fn empty_state(title: SharedString) -> EmptyStateView {
+    EmptyStateView::new(title).with_icon("source-control")
+}
+
+pub(crate) fn needs_git(
     source_control: &Entity<SourceControl>,
     too_old: Option<&str>,
     cx: &App,
@@ -1164,7 +1174,13 @@ pub(crate) fn git_card(
     let it = source_control.clone();
     let again = Button::new("check-git", tr(cx, "source-control-check-again"))
         .on_click(move |_, _, cx| it.update(cx, |it, cx| it.check_git(cx)));
-    card(title, detail, cx).child(buttons(cx).child(install).child(choose).child(again))
+    filling(
+        empty_state(title)
+            .when_some(detail, EmptyStateView::with_detail)
+            .with_button(install)
+            .with_button(choose)
+            .with_button(again),
+    )
 }
 
 fn on_button<F>(

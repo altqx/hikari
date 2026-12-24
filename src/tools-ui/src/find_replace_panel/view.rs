@@ -11,7 +11,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, UiFont, UiFontStyled as _, active_theme,
-    colour_to_rgba, program_direction,
+    colour_to_rgba, panel_padding_px, program_direction,
 };
 use hikari_tools::find_replace::{FindField, FindInText, FindLines, FindMatchAt, FindScope};
 
@@ -20,7 +20,6 @@ use crate::qt_controls::{mono_font_family, text_width};
 
 const EDITOR_PANEL: &str = "Editor";
 const WIDE: f32 = 640.0;
-const MARGIN: f32 = 8.0;
 const GAP: f32 = 4.0;
 const FOLD_WIDTH: f32 = 22.0;
 const FOLD_HEIGHT: f32 = 28.0;
@@ -891,7 +890,7 @@ impl Render for FindReplacePanelView {
             .flex()
             .flex_col()
             .gap(px(GAP))
-            .m(px(MARGIN))
+            .m(panel_padding_px())
             .child(self.rows(window, cx))
             .when(self.options_shown, |d| d.child(self.options(window, cx)))
             .map(|d| match (wide, results) {

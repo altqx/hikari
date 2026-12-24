@@ -26,10 +26,11 @@ use hikari_shell::controls::{
     with_opacity,
 };
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, ContextMenuSpec, GuideSurface, HeaderTool, HeaderTools,
-    I18nEntity, I18nHandle, LineLoop, LocaleDirectionExt as _, LuaTrustBar, MenuItem,
-    PanelDescriptor, PanelRegistration, TextMenu, active_shell_window, active_theme,
-    context_menu_for, guide_url, header_row, program_direction, shell_window_of, show_context_menu,
+    CommandAvailability, CommandRegistry, ContextMenuSpec, EmptyStateView, GuideSurface,
+    HeaderTool, HeaderTools, I18nEntity, I18nHandle, LineLoop, LocaleDirectionExt as _,
+    LuaTrustBar, MenuItem, PanelDescriptor, PanelRegistration, TextMenu, active_shell_window,
+    active_theme, context_menu_for, guide_url, header_row, panel_padding_px, program_direction,
+    shell_window_of, show_context_menu,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
@@ -879,15 +880,10 @@ impl TemplateEditorView {
         }
     }
 
-    fn render_unavailable(&self, c: &ControlColours, cx: &App) -> AnyElement {
-        div()
-            .w_full()
-            .p(px(12.0))
-            .child(paragraph(
-                tr(cx, "template-editor-the-karaoke-templater-runs-on"),
-                c.muted,
-            ))
-            .into_any_element()
+    fn render_unavailable(cx: &App) -> Div {
+        let empty = EmptyStateView::new(tr(cx, "template-editor-the-karaoke-templater-runs-on"))
+            .with_icon("template-editor");
+        div().flex_1().min_h_0().child(empty)
     }
 
     fn render_trust_bar(&self, shown: &Shown, cx: &App) -> AnyElement {
@@ -940,8 +936,7 @@ impl TemplateEditorView {
             .child(
                 div()
                     .h(px(HEADER_HEIGHT))
-                    .ps_for(dir, px(12.0))
-                    .pe_for(dir, px(8.0))
+                    .px(panel_padding_px())
                     .flex()
                     .flex_row_for(dir)
                     .items_center()
@@ -966,8 +961,7 @@ impl TemplateEditorView {
         let mut row = div()
             .w_full()
             .flex_shrink_0()
-            .ps_for(dir, px(12.0))
-            .pe_for(dir, px(8.0))
+            .px(panel_padding_px())
             .py(px(4.0))
             .flex()
             .flex_row_for(dir)
@@ -1051,87 +1045,45 @@ impl TemplateEditorView {
         }
     }
 
-    fn render_empty(
-        &self,
-        shown: &Shown,
-        c: &ControlColours,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let dir = program_direction(cx);
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .p(px(12.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0))
-            .children(icon_element(
-                "template-editor",
-                24.0,
-                c.muted,
-                false,
-                window,
-                cx,
-            ))
-            .child(line_of(
-                tr(cx, "template-editor-no-templates-in-this-file"),
-                c.muted,
-            ))
-            .child(
+    fn render_empty(&self, shown: &Shown, cx: &mut Context<Self>) -> Div {
+        let about = if self.editor.read(cx).makes_lines_live() {
+            "template-editor-templates-make-effect-lines-live"
+        } else {
+            "template-editor-templates-turn-karaoke-lines-into"
+        };
+        let new_template = Button::new(
+            "template-new-template",
+            tr(cx, "template-editor-new-template"),
+        )
+        .disabled(!shown.editable)
+        .checked(self.menu == Some(OpenMenu::NewTemplate))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.open_menu(OpenMenu::NewTemplate, window, cx);
+        }));
+        let from_preset = Button::new(
+            "template-from-preset",
+            tr(cx, "template-editor-from-a-preset-5e9ce4ba"),
+        )
+        .flat()
+        .disabled(!shown.editable)
+        .checked(self.menu == Some(OpenMenu::Presets))
+        .on_click(cx.listener(|this, _, window, cx| this.open_presets(window, cx)));
+        let empty = EmptyStateView::new(tr(cx, "template-editor-no-templates-in-this-file"))
+            .with_detail(tr(cx, about))
+            .with_icon("template-editor")
+            .with_button(
                 div()
-                    .flex()
-                    .flex_row_for(dir)
-                    .gap(px(8.0))
-                    .child(
-                        div().relative().child(record(&self.new_template_at)).child(
-                            Button::new(
-                                "template-new-template",
-                                tr(cx, "template-editor-new-template"),
-                            )
-                            .disabled(!shown.editable)
-                            .checked(self.menu == Some(OpenMenu::NewTemplate))
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.open_menu(OpenMenu::NewTemplate, window, cx);
-                                },
-                            )),
-                        ),
-                    )
-                    .child(
-                        div().relative().child(record(&self.presets_at)).child(
-                            Button::new(
-                                "template-from-preset",
-                                tr(cx, "template-editor-from-a-preset-5e9ce4ba"),
-                            )
-                            .flat()
-                            .disabled(!shown.editable)
-                            .checked(self.menu == Some(OpenMenu::Presets))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.open_presets(window, cx)),
-                            ),
-                        ),
-                    ),
+                    .relative()
+                    .child(record(&self.new_template_at))
+                    .child(new_template),
             )
-            .child(
-                paragraph(
-                    tr(
-                        cx,
-                        if self.editor.read(cx).makes_lines_live() {
-                            "template-editor-templates-make-effect-lines-live"
-                        } else {
-                            "template-editor-templates-turn-karaoke-lines-into"
-                        },
-                    ),
-                    c.muted,
-                )
-                .max_w(px(380.0))
-                .text_center(),
-            )
-            .into_any_element()
+            .with_button(
+                div()
+                    .relative()
+                    .child(record(&self.presets_at))
+                    .child(from_preset),
+            );
+        div().flex_1().min_h_0().child(empty)
     }
 
     fn render_row(
@@ -1319,7 +1271,8 @@ impl TemplateEditorView {
                                     cx.stop_propagation();
                                 }
                             }))
-                            .p(px(6.0))
+                            .px(px(4.0))
+                            .py(px(6.0))
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
@@ -1331,8 +1284,7 @@ impl TemplateEditorView {
             .child(
                 div()
                     .mt(px(6.0))
-                    .ps_for(dir, px(14.0))
-                    .pe_for(dir, px(8.0))
+                    .px(panel_padding_px())
                     .type_role(SMALLER, cx)
                     .text_color(rgba(c.muted))
                     .child(SharedString::from(summary)),
@@ -2632,7 +2584,7 @@ impl Render for TemplateEditorView {
                 .size_full(),
             );
         let Some(shown) = shown.filter(|shown| shown.available) else {
-            return root.child(self.render_unavailable(&c, cx));
+            return root.child(Self::render_unavailable(cx));
         };
         if shown.asks_for_trust() {
             root = root.child(self.render_trust_bar(&shown, cx));
@@ -2647,8 +2599,7 @@ impl Render for TemplateEditorView {
                     div()
                         .w_full()
                         .flex_shrink_0()
-                        .ps_for(dir, px(12.0))
-                        .pe_for(dir, px(8.0))
+                        .px(panel_padding_px())
                         .py(px(4.0))
                         .child(paragraph(text, c.muted).line_clamp(2))
                         .into_any_element()
@@ -2658,7 +2609,7 @@ impl Render for TemplateEditorView {
             root = root.child(status).child(rule(&c));
         }
         if shown.templates + shown.codes == 0 {
-            root.child(self.render_empty(&shown, &c, window, cx))
+            root.child(self.render_empty(&shown, cx))
         } else {
             root.child(self.render_body(&shown, width, &c, window, cx))
         }

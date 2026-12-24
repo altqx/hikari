@@ -22,8 +22,9 @@ use hikari_shell::controls::{
     tab_focused,
 };
 use hikari_shell::{
-    ColourPickerOptions, ColourPopover, ColourPopoverEvent, I18nHandle, LayoutDirection,
-    LocaleDirectionExt as _, SettingsHandle, active_settings_window, program_direction,
+    ColourPickerOptions, ColourPopover, ColourPopoverEvent, EmptyStateView, I18nHandle,
+    LayoutDirection, LocaleDirectionExt as _, SettingsHandle, active_settings_window,
+    program_direction,
 };
 use hikari_theme::Colour;
 use serde_json::{Map, Value, json};
@@ -723,13 +724,8 @@ impl PluginSurface {
             "empty" => div()
                 .w_full()
                 .flex_grow(1.0)
-                .py(px(12.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_center()
-                .text_color(rgba(c.muted))
-                .child(shared(node, "text"))
+                .flex_shrink_0()
+                .child(EmptyStateView::new(shared(node, "text")))
                 .into_any_element(),
             "canvas" => {
                 let widget = text(node, "id").to_owned();
