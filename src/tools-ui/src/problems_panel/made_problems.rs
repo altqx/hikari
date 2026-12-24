@@ -46,6 +46,11 @@ fn line_text(row: usize, cx: &App) -> String {
     crate::with_app_i18n(cx, |i18n| i18n.format("qc-notes-for-line", &args))
 }
 
+/// What the keys of a block's rows start with.
+pub(super) fn keys_of(block: &str) -> String {
+    format!("{FILE_SOURCE}:made:{block}:")
+}
+
 /// One row for each failure of a block, on the first Line it is about.
 pub(super) fn entries(
     id: DocumentId,
@@ -94,7 +99,7 @@ pub(super) fn entries(
                 command: EDIT_LINE_EFFECT,
                 args: Value::Null,
             });
-            let key = format!("{FILE_SOURCE}:made:{}:{}", failure.block, entries.len());
+            let key = format!("{}{}", keys_of(failure.block.as_str()), entries.len());
             entries.push(ProblemListEntry {
                 id: key.clone(),
                 key,

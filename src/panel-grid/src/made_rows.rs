@@ -586,13 +586,15 @@ impl GridView {
         } else if let Some(SourceState::Failed(failures)) = self.made.state(source) {
             let failure = failures.first().cloned();
             self.apply_row_click(proxy_row, Modifiers::default(), cx);
+            let block = failure.as_ref().map(|failure| failure.block.as_str());
+            let problems = json!({ "line": source.0, "block": block });
             let (command, args) = self
                 .what_fixes(failure.as_ref())
-                .unwrap_or((SHOW_PROBLEMS, json!(null)));
+                .unwrap_or_else(|| (SHOW_PROBLEMS, problems.clone()));
             window.defer(cx, move |window, cx| {
                 let fixed = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
                 if fixed.is_err() {
-                    run_after_press(SHOW_PROBLEMS, json!(null), window, cx);
+                    run_after_press(SHOW_PROBLEMS, problems, window, cx);
                 }
             });
         } else {
