@@ -145,7 +145,7 @@ impl TagButtonSettingsView {
             .items_center()
             .gap(px(8.0))
             .when(chosen, |el| {
-                el.bg(rgba(c.select)).child(
+                el.aria_active_descendant().bg(rgba(c.select)).child(
                     div()
                         .absolute()
                         .left_0()

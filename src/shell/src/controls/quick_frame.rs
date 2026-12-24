@@ -371,7 +371,7 @@ pub(super) fn text_with(cx: &App, id: &str, args: &FluentArgs<'_>) -> SharedStri
         .into()
 }
 
-pub(super) fn announce(text: impl Into<SharedString>, assertive: bool, cx: &mut App) {
+pub(crate) fn announce(text: impl Into<SharedString>, assertive: bool, cx: &mut App) {
     let Some(host) = cx
         .try_global::<AnnouncementHostHandle>()
         .map(|handle| handle.0.clone())
