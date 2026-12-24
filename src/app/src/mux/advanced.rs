@@ -342,7 +342,7 @@ impl MuxWindow {
             now.height.max(least.height.min(screen.height)),
         );
         if self.advanced.view == View::Advanced && now != wanted {
-            window.resize(wanted);
+            hikari_dock::resize_on_screen(window, wanted, cx);
         }
     }
 

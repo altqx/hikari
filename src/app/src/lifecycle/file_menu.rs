@@ -849,9 +849,10 @@ fn make_room_for_problem(
     if let Ok(Some(had)) = had
         && had < needed
     {
-        window.defer(cx, move |window, _| {
+        window.defer(cx, move |window, cx| {
             let size = window.bounds().size;
-            window.resize(gpui::size(size.width, size.height + needed - had));
+            let size = gpui::size(size.width, size.height + needed - had);
+            hikari_dock::resize_on_screen(window, size, cx);
         });
     }
 }
