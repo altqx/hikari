@@ -393,6 +393,8 @@ fn retype(session: &mut DocumentSession, editor: &mut LineEditorState, text: &st
 fn the_line_editor_edits_a_block_as_syllable_text() {
     let (mut session, mut editor) = edit(FILE, 0);
     assert_eq!(editor.text(), "a[あ]|ta_|no");
+    let drawn = "atano".len();
+    assert_eq!(editor.measures().chars, drawn);
 
     for typing in [
         "a[あ]|ta_|n|o",
@@ -402,6 +404,7 @@ fn the_line_editor_edits_a_block_as_syllable_text() {
     ] {
         retype(&mut session, &mut editor, typing);
     }
+    assert_eq!(editor.measures().chars, drawn);
     assert!(editor.set_time(&mut session, TimeFieldRole::End, "0:00:07.40"));
     assert!(editor.commit(&mut session));
     let split = FILE

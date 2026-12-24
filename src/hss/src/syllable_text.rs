@@ -24,6 +24,7 @@ pub struct TimedKaraoke<'a> {
 pub struct SyllableText {
     text: String,
     karaoke: String,
+    drawn: String,
     /// UTF-16 offsets that are the same place in `text` and in `karaoke`.
     places: Vec<(usize, usize)>,
     cuts: Vec<(usize, SyllableCut)>,
@@ -110,6 +111,11 @@ impl SyllableText {
         &self.karaoke
     }
 
+    /// The Line's text as the picture shows it, with `\k` tags and without readings.
+    pub fn drawn(&self) -> &str {
+        &self.drawn
+    }
+
     /// Where the UTF-16 offset `at` of the syllable text is in [`Self::karaoke`].
     pub fn to_karaoke(&self, at: usize) -> usize {
         let next = self.places.partition_point(|place| place.0 < at);
@@ -139,6 +145,7 @@ impl SyllableText {
         Self {
             text,
             karaoke,
+            drawn: block.rendered_text(),
             places,
             cuts,
         }
