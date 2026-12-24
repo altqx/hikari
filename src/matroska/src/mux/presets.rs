@@ -204,12 +204,71 @@ fn without_verbatim_prefix(path: &Path) -> &Path {
 
 pub(super) type Expand = fn(&str, &OutputTokens) -> Result<String, MuxError>;
 
+/// The patterns that a plan's output and title may come from, the ones nearest to the user first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamePatterns {
+    outputs: Vec<String>,
+    titles: Vec<String>,
+}
+
+impl NamePatterns {
+    pub fn add(&mut self, output: Option<&str>, title: Option<&str>) {
+        self.outputs.extend(output.map(str::to_owned));
+        self.titles.extend(title.map(str::to_owned));
+    }
+
+    /// The pattern that gives `output`, also when it named the file from another folder.
+    pub(super) fn of_output(&self, output: &str, tokens: &OutputTokens) -> Option<String> {
+        let whole = output_giving(output, self.outputs.iter().map(String::as_str), tokens);
+        let in_another_folder = || {
+            let (folder, name) = output.split_at(output.rfind('/').map_or(0, |at| at + 1));
+            let names = self.outputs.iter();
+            let names = names.filter_map(|pattern| pattern.rsplit('/').next());
+            let name = output_giving(name, names, tokens)?;
+            let folder = match folder {
+                "" => String::new(),
+                folder => pattern_for(folder, tokens, expand_output_pattern)?,
+            };
+            Some(folder + &name)
+        };
+        whole
+            .or_else(in_another_folder)
+            .or_else(|| pattern_for(output, tokens, expand_output_pattern))
+    }
+
+    pub(super) fn of_title(&self, title: &str, tokens: &OutputTokens) -> Option<String> {
+        self.known_title(title, tokens)
+            .or_else(|| pattern_for(title, tokens, expand_title))
+    }
+
+    fn known_title(&self, title: &str, tokens: &OutputTokens) -> Option<String> {
+        let mut titles = self.titles.iter();
+        titles
+            .find(|pattern| gives(expand_title, pattern, tokens, title))
+            .cloned()
+    }
+}
+
+fn output_giving<'a>(
+    output: &str,
+    patterns: impl Iterator<Item = &'a str>,
+    tokens: &OutputTokens,
+) -> Option<String> {
+    patterns
+        .flat_map(|pattern| [pattern.to_owned(), format!("{pattern}.mkv")])
+        .find(|pattern| gives(expand_output_pattern, pattern, tokens, output))
+}
+
+fn gives(expand: Expand, pattern: &str, tokens: &OutputTokens, text: &str) -> bool {
+    expand(pattern, tokens).is_ok_and(|given| given == text)
+}
+
 /// Turns the choices made for one video into rules for other videos ("Save as template…").
-/// `used` is the preset the plan started from, and `output` the output as the user sees it.
+/// `output` is the output as the user sees it.
 pub fn preset_from_plan(
     plan: &MuxPlan,
     source: &MuxSource,
-    used: &MuxPreset,
+    names: &NamePatterns,
     output: &str,
     tokens: &OutputTokens,
 ) -> MuxPreset {
@@ -220,15 +279,13 @@ pub fn preset_from_plan(
         .collect();
     rules.sort_by_key(|rule| Reverse(rule.language.as_ref().map_or(0, String::len)));
     let title = plan.title.as_deref().unwrap_or_default();
-    let unchanged = |pattern: &Option<String>, now: &str, expand: Expand| {
-        let is_same = |pattern: &String| expand(pattern, tokens).is_ok_and(|text| text == now);
-        pattern.clone().filter(is_same)
+    let title = match plan.title == source.title {
+        true => names.known_title(title, tokens),
+        false => names.of_title(title, tokens),
     };
     MuxPreset {
-        output: unchanged(&used.output, output, expand_output_pattern)
-            .or_else(|| pattern_for(output, tokens)),
-        title: unchanged(&used.title, title, expand_title)
-            .or_else(|| pattern_for(title, tokens).filter(|_| plan.title != source.title)),
+        output: names.of_output(output, tokens),
+        title,
         chapters: Some(plan.chapters_choice),
         legacy_font_types: plan.legacy_font_types,
         subset_fonts: plan.subset_fonts,
@@ -265,23 +322,26 @@ fn rule_for(track: &MuxTrackPlan, source: &MuxSource) -> Option<MuxRule> {
     })
 }
 
-/// `text` with the video's and the script's names as name parts; `None` when braces in it would be
-/// read as one.
-pub(super) fn pattern_for(text: &str, tokens: &OutputTokens) -> Option<String> {
+/// `text` with the names in it as name parts; `None` when braces in it would be read as one.
+fn pattern_for(text: &str, tokens: &OutputTokens, expand: Expand) -> Option<String> {
     if text.is_empty() || text.replace("{crc32}", "").contains(['{', '}']) {
         return None;
     }
-    [("{video}", &tokens.video), ("{hss}", &tokens.hss)]
-        .into_iter()
-        .find_map(|(part, value)| {
-            let at = last_whole_word(text, value)?;
-            Some(format!(
-                "{}{part}{}",
-                &text[..at],
-                &text[at + value.len()..]
-            ))
-        })
-        .or_else(|| Some(text.to_owned()))
+    let with = |text: &str, part: &str| {
+        let value = expand(part, tokens).ok()?;
+        let at = last_whole_word(text, &value)?;
+        let (before, after) = (&text[..at], &text[at + value.len()..]);
+        Some(format!("{before}{part}{after}"))
+    };
+    let mut files = ["{video}", "{hss}"].into_iter();
+    let pattern = files.find_map(|part| with(text, part));
+    let mut pattern = pattern.unwrap_or_else(|| text.to_owned());
+    for part in ["{title}", "{episode}"] {
+        if let Some(more) = with(&pattern, part) {
+            pattern = more;
+        }
+    }
+    Some(pattern)
 }
 
 fn last_whole_word(text: &str, word: &str) -> Option<usize> {
@@ -291,10 +351,8 @@ fn last_whole_word(text: &str, word: &str) -> Option<usize> {
     text.rmatch_indices(word).map(|(at, _)| at).find(|&at| {
         let before = text[..at].chars().next_back();
         let after = text[at + word.len()..].chars().next();
-        ![before, after]
-            .into_iter()
-            .flatten()
-            .any(char::is_alphanumeric)
+        !before.is_some_and(|c| c == '{' || c.is_alphanumeric())
+            && !after.is_some_and(|c| c == '}' || c.is_alphanumeric())
     })
 }
 
@@ -352,6 +410,52 @@ mod tests {
             assert!(!inside("round/ep04.mkv"));
         }
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_name_keeps_the_parts_that_gave_it_and_gets_the_ones_it_shows() {
+        let tokens = OutputTokens {
+            video: "raw".into(),
+            hss: "show-ep04".into(),
+            episode: "04".into(),
+            title: "Card Show".into(),
+            lang: "pl".into(),
+            ..OutputTokens::default()
+        };
+        let mut names = NamePatterns::default();
+        names.add(
+            Some("out/{title} {episode} [{lang}]"),
+            Some("{title} ep {episode}"),
+        );
+        let outputs = [
+            (
+                "out/Card Show 04 [pl].mkv",
+                "out/{title} {episode} [{lang}].mkv",
+            ),
+            (
+                "../raw/Card Show 04 [pl].mkv",
+                "../{video}/{title} {episode} [{lang}].mkv",
+            ),
+            ("Card Show 04 [pl].mkv", "{title} {episode} [{lang}].mkv"),
+            (
+                "out/Card Show – 04 {crc32}.mkv",
+                "out/{title} – {episode} {crc32}.mkv",
+            ),
+            ("out/show-ep04 v2.mkv", "out/{hss} v2.mkv"),
+        ];
+        for (output, pattern) in outputs {
+            let kept = names.of_output(output, &tokens);
+            assert_eq!(kept.as_deref(), Some(pattern));
+        }
+        assert_eq!(names.of_output("{04}/raw.mkv", &tokens), None);
+        for (title, pattern) in [
+            ("Card Show ep 04", "{title} ep {episode}"),
+            ("Card Show – 04", "{title} – {episode}"),
+            ("title 04", "title {episode}"),
+        ] {
+            let kept = names.of_title(title, &tokens);
+            assert_eq!(kept.as_deref(), Some(pattern));
+        }
     }
 
     #[test]

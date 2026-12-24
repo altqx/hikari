@@ -182,6 +182,7 @@ impl MuxWindow {
             plan: &plan,
             video,
             script: &self.script,
+            names: &self.names_in_use(),
             fonts: &self.fonts_against_the_check(),
         };
         let export = Export::new(&file, parts.clone(), chosen, &self.script, tools);
