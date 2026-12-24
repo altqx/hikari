@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Render,
-    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
+    InteractiveElement as _, IntoElement, Keystroke, Modifiers, MouseButton, ParentElement as _,
+    Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use gpui_component::dock::{BasePanel, Panel, PanelEvent};
 use hikari_dock::{
@@ -13,8 +13,9 @@ use hikari_dock::{
 use hikari_settings::{SettingValue, ids};
 use hikari_shell::{
     CommandRegistry, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, HotkeyWindow, SettingsEntity,
-    SettingsHandle, TEXT_INPUT_KEY_CONTEXT, controls::focus_as_tab, install_pointer_focus,
-    install_shell_globals, note_used_text_field, watch_pointer,
+    SettingsHandle, TEXT_INPUT_KEY_CONTEXT,
+    controls::{QuickPick, QuickPickOptions, focus_as_tab},
+    install_pointer_focus, install_shell_globals, note_used_text_field, watch_pointer,
 };
 
 fn scope_of(panel: &str) -> Option<HotkeyWindow> {
@@ -80,8 +81,31 @@ fn entry(name: &'static str, has_field: bool, cx: &mut App) -> DockPanelEntry {
     DockPanelEntry::new(DockPanelMeta::new(name, name), panel)
 }
 
+struct TestWindow {
+    dock: Entity<DockWorkspace>,
+    pick: Entity<QuickPick>,
+}
+
+impl Render for TestWindow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let panels = div().size_full().child(self.dock.clone());
+        div().size_full().child(panels).child(self.pick.clone())
+    }
+}
+
 fn dock_of_two(cx: &mut TestAppContext) -> (Entity<DockWorkspace>, &mut VisualTestContext) {
-    let (dock, vcx) = cx.add_window_view(|window, cx| {
+    let (dock, _, vcx) = dock_and_quick_pick(cx);
+    (dock, vcx)
+}
+
+fn dock_and_quick_pick(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<DockWorkspace>,
+    Entity<QuickPick>,
+    &mut VisualTestContext,
+) {
+    let (window, vcx) = cx.add_window_view(|window, cx| {
         gpui_component::init(cx);
         install_shell_globals(cx);
         let settings = cx.new(|_| SettingsEntity::in_memory(Default::default()));
@@ -90,24 +114,32 @@ fn dock_of_two(cx: &mut TestAppContext) -> (Entity<DockWorkspace>, &mut VisualTe
         catalog.insert(entry("grid", false, cx));
         catalog.insert(entry("Editor", true, cx));
         let panels = catalog.clone();
-        DockWorkspace::new(
-            "pointer-dock",
-            catalog,
-            move |area, window, cx| {
-                let group = |name: &str, cx: &App| {
-                    DockLayout::tabs().panel_view(panels.get(name).unwrap().panel_view(), cx)
-                };
-                let layout = DockLayout::h_split()
-                    .child(group("grid", cx), Some(px(600.0)))
-                    .child(group("Editor", cx), Some(px(600.0)));
-                area.update(cx, |area, cx| area.set_center(layout, window, cx));
-                WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
-            },
-            SideBarFrameState::with_defaults(&[], &[], 1200.0),
-            FloatingWindowConfig::default(),
-            window,
-            cx,
-        )
+        let dock = cx.new(|cx| {
+            DockWorkspace::new(
+                "pointer-dock",
+                catalog,
+                move |area, window, cx| {
+                    let group = |name: &str, cx: &App| {
+                        DockLayout::tabs().panel_view(panels.get(name).unwrap().panel_view(), cx)
+                    };
+                    let layout = DockLayout::h_split()
+                        .child(group("grid", cx), Some(px(600.0)))
+                        .child(group("Editor", cx), Some(px(600.0)));
+                    area.update(cx, |area, cx| area.set_center(layout, window, cx));
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                SideBarFrameState::with_defaults(&[], &[], 1200.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        let pick = cx.new(|cx| QuickPick::new(window, cx));
+        TestWindow { dock, pick }
+    });
+    let (dock, pick) = vcx.read(|cx| {
+        let window = window.read(cx);
+        (window.dock.clone(), window.pick.clone())
     });
     vcx.simulate_resize(size(px(1200.0), px(800.0)));
     vcx.update(|window, cx| {
@@ -116,7 +148,57 @@ fn dock_of_two(cx: &mut TestAppContext) -> (Entity<DockWorkspace>, &mut VisualTe
         watch_pointer(&dock, cx);
     });
     vcx.run_until_parked();
-    (dock, vcx)
+    (dock, pick, vcx)
+}
+
+#[gpui::test]
+fn keys_typed_while_a_quick_pick_is_open_never_reach_the_panels(cx: &mut TestAppContext) {
+    let (dock, pick, vcx) = dock_and_quick_pick(cx);
+    let (grid, editor) = (point(px(300.0), px(600.0)), point(px(900.0), px(600.0)));
+    let move_to = |at, vcx: &mut VisualTestContext| {
+        vcx.simulate_mouse_move(at, None, Modifiers::default());
+        vcx.run_until_parked();
+    };
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            let text = pick.read(cx).text().to_owned();
+            (text, dock.read(cx).focused_panel(window, cx))
+        })
+    };
+    let typed = |text: &str| (text.to_owned(), None);
+
+    move_to(grid, vcx);
+    assert_eq!(state(vcx).1.as_deref(), Some("grid"));
+    pick.update_in(vcx, |pick, window, cx| {
+        pick.show(QuickPickOptions::default(), "", window, cx);
+    });
+    vcx.run_until_parked();
+    move_to(editor, vcx);
+    vcx.simulate_keystrokes("a");
+    assert_eq!(state(vcx), typed("a"), "the pointer went to another panel");
+
+    let take_focus = |window: &mut Window, cx: &mut App| {
+        dock.update(cx, |dock, cx| dock.focus_panel("Editor", window, cx));
+    };
+    vcx.update(|window, cx| {
+        take_focus(window, cx);
+        window.dispatch_keystroke(Keystroke::parse("b").unwrap(), cx);
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        state(vcx),
+        typed("ab"),
+        "a panel took the focus just before"
+    );
+    vcx.update(take_focus);
+    vcx.run_until_parked();
+    assert_eq!(state(vcx), typed("ab"), "the field has the focus again");
+
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(state(vcx).1.as_deref(), Some("grid"));
+    move_to(grid, vcx);
+    move_to(editor, vcx);
+    assert_eq!(state(vcx).1.as_deref(), Some("Editor"), "closed");
 }
 
 #[gpui::test]
