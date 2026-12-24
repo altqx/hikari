@@ -1,17 +1,18 @@
 use std::path::{Path, PathBuf};
 
-use futures::channel::mpsc;
-use gpui::App;
+use gpui::{App, AsyncWindowContext};
 use hikari_document::DocumentId;
-use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice};
+use hikari_shell::{
+    LogNoticeRequest, LogSeverity, active_shell_window, post_notice, shell_window_handle,
+};
 use hikari_vcs::{VcsFailure, VcsProblem};
 
-use super::flow::show_failure;
+use super::actions::COMMIT;
+use super::committer::name_committer;
+use super::flow::{Flow, Where};
 use super::places::real_path;
 use super::service::{Repository, SourceControlHandle};
 use super::text::tr;
-
-const FAILED: &str = "source-control-commit-failed";
 
 fn can_commit(repo: &Repository) -> bool {
     !repo.is_busy() && repo.side_bar().is_some_and(|bar| bar.can_commit_files())
@@ -25,6 +26,7 @@ pub fn repository_to_commit(document: DocumentId, cx: &App) -> Option<PathBuf> {
 }
 
 /// Commits that the file `to` replaced the deleted `from`, and says so only when it fails.
+/// The active main window asks who is committing when Git doesn't know.
 pub fn commit_replacement(
     root: PathBuf,
     from: PathBuf,
@@ -37,36 +39,25 @@ pub fn commit_replacement(
         let repo = it.read(cx).repository(&root);
         repo.is_some_and(can_commit)
     });
-    let Some(source_control) = source_control else {
+    let shell = shell_window_handle(active_shell_window(cx), cx);
+    let (Some(source_control), Some(shell)) = (source_control, shell) else {
         let text = tr(cx, "source-control-git-was-busy");
-        let notice = LogNoticeRequest::new(LogSeverity::Error, tr(cx, FAILED), text);
-        post_notice(cx, notice);
+        let title = tr(cx, COMMIT.failed);
+        post_notice(cx, LogNoticeRequest::new(LogSeverity::Error, title, text));
         return;
     };
-    let (prompts, _) = mpsc::unbounded();
-    let committed = source_control.update(cx, |it, cx| {
-        it.set_busy(&root, true, cx);
-        let doing = "source-control-committing";
-        it.run(
-            &root,
-            doing,
-            false,
-            prompts,
-            move |git, root| {
-                let (from, to) = (path_in(root, &from)?, path_in(root, &to)?);
-                git.commit_replacement(root, &from, &to, &message)
-            },
-            cx,
-        )
+    let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+        name_committer(flow, cx).await?;
+        flow.job(cx, move |git, root| {
+            let (from, to) = (path_in(root, &from)?, path_in(root, &to)?);
+            git.commit_replacement(root, &from, &to, &message)
+        })
+        .await
+    };
+    let _ = shell.update(cx, |_, window, cx| {
+        let within = (&source_control, Where::Root(&root));
+        Flow::start(within, COMMIT, window, cx, work);
     });
-    cx.spawn(async move |cx| {
-        let committed = committed.await;
-        source_control.update(cx, |it, cx| it.set_busy(&root, false, cx));
-        if let Err(failure) = committed {
-            cx.update(|cx| show_failure(FAILED, &failure, cx));
-        }
-    })
-    .detach();
 }
 
 /// The way Git names `file`, which may be deleted, in the repository at `root`.

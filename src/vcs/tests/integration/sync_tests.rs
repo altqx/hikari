@@ -52,6 +52,27 @@ fn clone_of(hub: &Path, dest: PathBuf, engine: &GitEngine) -> PathBuf {
     dest
 }
 
+#[cfg(unix)]
+#[test]
+fn a_new_clone_shows_no_filtered_file_as_changed_before_it_is_trusted() {
+    let tmp = TempDir::new("filtered");
+    let mut engine = trusted_engine();
+    let (hub, mine) = hub_and_mine(&tmp, &engine);
+    fs::write(mine.join(".gitattributes"), "*.ass filter=upper\n").unwrap();
+    git(&mine, &["add", ".gitattributes"]);
+    git(&mine, &["commit", "-qm", "Filter"]);
+    git(&mine, &["push", "-q", "origin", "main"]);
+    let filter = "[filter \"upper\"]\n\tsmudge = tr a-z A-Z\n\tclean = tr A-Z a-z\n";
+    fs::write(tmp.path.join(".gitconfig"), filter).unwrap();
+    engine.set_home_override(Some(tmp.path.clone()));
+
+    let dest = tmp.path.join("clone");
+    engine.clone_repo(&hub.to_string_lossy(), &dest).unwrap();
+    assert_eq!(fs::read(dest.join("ep01.ass")).unwrap(), b"BASE\n");
+    engine.set_trust(TrustMode::Untrusted);
+    assert!(engine.status(&dest).unwrap().entries.is_empty());
+}
+
 #[test]
 fn push_clone_and_pull_report_progress_and_conflicts_can_be_aborted() {
     let tmp = TempDir::new("remote");

@@ -6,6 +6,7 @@ use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice};
 use hikari_vcs::{GitEngine, PushTarget, SideBar, VcsProblem};
 
 use super::actions::{Actions, change_files};
+use super::committer::{name_committer, name_committer_to_pull};
 use super::flow::{Action, Flow, Stop, ask, say};
 use super::questions;
 use super::service::Repository;
@@ -54,6 +55,7 @@ impl Actions<'_> {
     pub fn pull(&self, rebase: bool, window: &Window, cx: &mut App) {
         if self.allows(|bar| bar.can_pull(), cx) {
             Flow::start(self.within(), PULL, window, cx, async move |flow, cx| {
+                name_committer_to_pull(flow, cx).await?;
                 change_files(flow, cx, move |git, root| git.pull(root, rebase)).await
             });
         }
@@ -177,6 +179,7 @@ async fn push_to(
     let answer = ask(cx, |_, cx| questions::rejected_push(&on, can_force, cx)).await?;
     if answer != questions::FORCE {
         flow.turn_to(PULL);
+        name_committer(flow, cx).await?;
         let from = target.clone();
         change_files(flow, cx, move |git, root| git.pull_from(root, &from)).await?;
         flow.turn_to(PUSH);

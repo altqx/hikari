@@ -1,5 +1,6 @@
-use std::fs;
 use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{fs, thread};
 
 use crate::address::without_credentials;
 use crate::engine::{GitEngine, TimeLimit, check_output, split_lines, svec, validate_ref_syntax};
@@ -12,6 +13,8 @@ use crate::types::PushTarget;
 const FIRST_REMOTE: &str = "origin";
 /// What Git names as the remote of a branch that follows a local one.
 const THIS_REPOSITORY: &str = ".";
+/// File times can lag this far behind the system clock.
+const FILE_CLOCK_STEP: Duration = Duration::from_millis(20);
 
 impl GitEngine {
     /// Fetches from the current branch's remote, or the default one.
@@ -47,6 +50,9 @@ impl GitEngine {
     }
 
     fn pull_with(&self, repo: &Path, rebase: bool, from: &[&str]) -> Result<(), VcsFailure> {
+        if !from.is_empty() || self.pull_may_commit(repo)? {
+            self.check_committer(repo)?;
+        }
         let mut args = svec(&["pull", "--progress", "--no-edit"]);
         if rebase {
             args.push("--rebase".to_owned());
@@ -205,8 +211,21 @@ impl GitEngine {
             .and_then(|out| check_output(&out, dest));
         if result.is_err() {
             let _ = fs::remove_dir_all(dest);
+        } else {
+            self.settle_index(dest);
         }
         result
+    }
+
+    /// Git reads a file from the index's own second again to see whether it changed. Only a trusted
+    /// folder runs the filters for that, so an LFS file would show as changed in any other.
+    fn settle_index(&self, clone: &Path) {
+        let since_1970 = SystemTime::now().duration_since(UNIX_EPOCH);
+        let in_second = since_1970.map_or(0, |time| time.subsec_nanos());
+        let next_second = Duration::from_secs(1) - Duration::from_nanos(in_second.into());
+        thread::sleep(next_second + FILE_CLOCK_STEP);
+        let args = svec(&["update-index", "-q", "--refresh"]);
+        let _ = self.run_trusted(clone, &args, b"", TimeLimit::Write);
     }
 }
 

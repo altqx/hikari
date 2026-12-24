@@ -9,6 +9,7 @@ use hikari_vcs::{
 };
 
 use super::actions::{Actions, unsaved_documents};
+use super::committer::name_committer;
 use super::flow::{Action, Flow, Stop, ask, say};
 use super::questions;
 use super::text::{name_list, tr, tr_args, tr_name};
@@ -26,6 +27,9 @@ impl Actions<'_> {
             let program = driver_program(flow, cx)?;
             let lines = flow.job(cx, GitEngine::attribute_lines_to_add).await?;
             ask(cx, |_, cx| questions::set_up_drivers(&lines, cx)).await?;
+            if !lines.is_empty() {
+                name_committer(flow, cx).await?;
+            }
             let unsaved = unsaved_documents(flow, cx)?.into_iter();
             let unsaved: HashSet<PathBuf> = unsaved.map(|it| flow.root.join(it.title)).collect();
             let done = flow
