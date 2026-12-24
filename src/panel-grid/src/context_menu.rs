@@ -7,6 +7,7 @@ pub const KEEP_AI_CHANGE: &str = "GLOBAL_KEEP_AI_CHANGE";
 pub const OPEN_REVIEW_THREAD: &str = "source_control.open_review_thread";
 pub const BAKE_GENERATED: &str = "GRID_BAKE_GENERATED_LINES";
 pub const REROLL_GENERATED: &str = "GRID_REROLL_GENERATED_LINES";
+pub const REROLL_WITH_PREVIEWS: &str = "GRID_REROLL_WITH_PREVIEWS";
 pub const REMOVE_EFFECT: &str = "GRID_REMOVE_LINE_EFFECT";
 pub const EDIT_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
 pub const COPY_EFFECT: &str = "GRID_COPY_LINE_EFFECT";
@@ -88,6 +89,8 @@ impl GeneratedMenu {
         let rows = [
             edit.map(|label| MenuItem::command(EDIT_EFFECT, label)),
             (self.uses_chance).then(|| MenuItem::command(REROLL_GENERATED, "hss-generated-reroll")),
+            (self.uses_chance)
+                .then(|| MenuItem::command(REROLL_WITH_PREVIEWS, "hss-reroll-previews")),
             Some(MenuItem::command(BAKE_GENERATED, "hss-generated-bake")),
             (self.has_changes).then(|| undo.into()),
             remove.map(|label| MenuItem::command(REMOVE_EFFECT, label)),

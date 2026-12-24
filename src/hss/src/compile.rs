@@ -963,6 +963,30 @@ impl<'a> Plan<'a> {
     }
 }
 
+/// Each block of `doc` itself that others make Lines of, with those others. Templates run together, so a karaoke
+/// block has all of them.
+pub fn line_makers(doc: &HssDocument) -> Vec<(HssId, Vec<HssId>)> {
+    let (run, options) = (CompileRun::default(), CompileOptions::default());
+    let plan = Plan::new(doc, &[], &doc.blocks, &run, &options);
+    let makers_of = |source: &HssBlock| {
+        let id = source.id()?;
+        let effect = plan.effect_by_source.get(id).map(|effect| &effect.id);
+        let motion = plan.motion_by_source.get(id).map(|motion| &motion.id);
+        let graphs = plan.graphs_on(source);
+        let templates = match source {
+            HssBlock::Karaoke(karaoke) if plan.uses_templates(karaoke) => &plan.templates[..],
+            _ => &[],
+        };
+        let is_line = matches!(source, HssBlock::Line(_));
+        let own = effect.or(motion).filter(|_| is_line).into_iter();
+        let shared = templates.iter().map(|template| &template.id);
+        let shared = shared.chain(graphs.map(|graph| &graph.graph.id));
+        Some((id.clone(), own.chain(shared).cloned().collect()))
+    };
+    let sources = doc.blocks.iter().filter(|block| plan.takes(block));
+    sources.filter_map(makers_of).collect()
+}
+
 fn sung_blocks(blocks: &[HssBlock]) -> impl Iterator<Item = &KaraokeBlock> {
     blocks.iter().filter_map(|block| match block {
         HssBlock::Karaoke(karaoke) if !karaoke.comment => Some(karaoke),
