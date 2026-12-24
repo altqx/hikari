@@ -864,12 +864,13 @@ fn run_panel_action(name: &str, action: PanelAction, window: &mut Window, cx: &m
         return;
     };
     match action {
-        PanelAction::Show => show_panel(&dock, name, window, cx),
+        PanelAction::Show => show_uncovered(&dock, name, window, cx),
         PanelAction::Toggle => {
-            if dock.read(cx).is_panel_shown(name, cx) {
+            let shown = dock.read(cx);
+            if shown.is_panel_shown(name, cx) && !shown.is_covered(name, cx) {
                 hide_panel(&dock, name, window, cx);
             } else {
-                show_panel(&dock, name, window, cx);
+                show_uncovered(&dock, name, window, cx);
             }
         }
         PanelAction::Float => {
@@ -885,6 +886,11 @@ fn run_panel_action(name: &str, action: PanelAction, window: &mut Window, cx: &m
             close_panel(&dock, name, window, cx);
         }
     }
+}
+
+fn show_uncovered(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx: &mut App) {
+    show_panel(dock, name, window, cx);
+    dock.update(cx, |dock, cx| dock.uncover_panel(name, cx));
 }
 
 pub(crate) fn show_panel_without_focus(
