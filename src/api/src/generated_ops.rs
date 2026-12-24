@@ -1,6 +1,8 @@
 use hikari_document::{Command, CommandRefusal, SubtitleDocument};
+use hikari_hss::GeneratorFailure;
 use hikari_hss_session::{
-    GeneratedEditError, bake, bake_all, remove_effects, reroll, reroll_all, update_rules,
+    BlockFailure, GeneratedEditError, GeneratedView, bake, bake_all, remove_effects, reroll,
+    reroll_all, update_rules,
 };
 use hikari_subtitle::LineId;
 use serde_json::{Map, Value, json};
@@ -59,6 +61,38 @@ fn refused(why: &GeneratedEditError) -> ApiResult {
         ),
     };
     fail_with(code, message, data)
+}
+
+fn failure_behind<'a>(
+    why: &GeneratedEditError,
+    view: &'a GeneratedView,
+) -> Option<&'a BlockFailure> {
+    let about = match why {
+        GeneratedEditError::NotMade(source) => Some(source),
+        GeneratedEditError::NothingToBake => None,
+        _ => return None,
+    };
+    let failures = view.failures();
+    let mut failures = failures.filter(|(source, _)| about.is_none_or(|about| about == *source));
+    let first = failures.next()?.1;
+    let is_waiting = |failure: &&BlockFailure| failure.failure == GeneratorFailure::LuaNotAllowed;
+    let waiting = failures.map(|(_, failure)| failure).find(is_waiting);
+    Some(waiting.unwrap_or(first))
+}
+
+fn block_failed(failed: &BlockFailure) -> ApiResult {
+    let (reason, message) = match failed.failure {
+        GeneratorFailure::LuaNotAllowed => (
+            "lua_not_trusted",
+            "The block that makes these Lines runs Lua that the user hasn't allowed. The user can allow it in the bar above the Document.",
+        ),
+        _ => (
+            "block_failed",
+            "The block that makes these Lines failed, so there are none to bake. The Line's row in the Grid says why.",
+        ),
+    };
+    let data = json!({ "reason": reason, "block": failed.block.as_str() });
+    fail_with(errors::REFUSED, message, data)
 }
 
 /// Runs `edit` as one undo step. What it gives becomes the answer, with the revision; `None` leaves the Document as it is.
@@ -138,11 +172,13 @@ pub(crate) fn op_generated_bake(
     let id = check_writable(host, caller, params)?;
     let docs = host.documents.as_deref();
     let view = docs.and_then(|docs| docs.generated(id)).unwrap_or_default();
-    change(api, host, caller, params, "Bake", |document| {
+    let mut failed = None;
+    let answered = change(api, host, caller, params, "Bake", |document| {
         let baked = match sources(params) {
-            Some(lines) => bake(document, &view, &lines)?,
-            None => bake_all(document, &view)?,
+            Some(lines) => bake(document, &view, &lines),
+            None => bake_all(document, &view),
         };
+        let baked = baked.inspect_err(|why| failed = failure_behind(why, &view))?;
         let sources = baked.sources.iter().map(|(source, lines)| {
             let lines: Vec<u64> = lines.iter().map(|line| line.0).collect();
             json!({ "source": source.0, "lines": lines })
@@ -151,7 +187,8 @@ pub(crate) fn op_generated_bake(
             ("baked", sources.collect()),
             ("left", json!(baked.left)),
         ])))
-    })
+    });
+    failed.map_or(answered, block_failed)
 }
 
 pub(crate) fn op_generated_remove(
@@ -192,4 +229,40 @@ pub(crate) fn op_generated_update_rules(
         let is_changed = update_rules(document)?;
         Ok(is_changed.then(|| answer([("changed", json!(true))])))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_hss::HssId;
+    use hikari_hss_session::SourceState;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_bake_names_the_block_that_waits_for_the_users_yes() {
+        let id = |text| HssId::parse(text).unwrap();
+        let failure = |block, failure| BlockFailure {
+            block: id(block),
+            failure,
+        };
+        let failures = vec![
+            failure("cccccccc", GeneratorFailure::Stopped),
+            failure("dddddddd", GeneratorFailure::LuaNotAllowed),
+        ];
+        let view = GeneratedView {
+            sources: Arc::new(BTreeMap::from([
+                (id("aaaaaaaa"), SourceState::Failed(failures)),
+                (id("bbbbbbbb"), SourceState::Making { expected: None }),
+            ])),
+            ..GeneratedView::default()
+        };
+        let not_made = |source| GeneratedEditError::NotMade(id(source));
+        for why in [not_made("aaaaaaaa"), GeneratedEditError::NothingToBake] {
+            let answer = block_failed(failure_behind(&why, &view).unwrap()).unwrap_err();
+            let expected = json!({ "reason": "lua_not_trusted", "block": "dddddddd" });
+            assert_eq!(answer.data, expected);
+        }
+        assert_eq!(failure_behind(&not_made("bbbbbbbb"), &view), None);
+    }
 }

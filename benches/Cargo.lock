@@ -610,6 +610,7 @@ dependencies = [
  "hikari-base64",
  "hikari-document",
  "hikari-hotkeys",
+ "hikari-hss",
  "hikari-hss-session",
  "hikari-lua-protocol",
  "hikari-media-helper",

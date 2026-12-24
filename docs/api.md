@@ -667,7 +667,8 @@ The Lines that templates, graphs, effects and motion make aren't in `lines.list`
 
 - **`generated.bake`** without `lines` bakes every source it can, and `left` counts the others. With `lines` it bakes all of them or none.
 - **Whole blocks.** A gradient over several Lines is one block, so baking one of its Lines bakes them all. `baked` lists each. Motion works on each Line by itself, so its other Lines keep moving.
-- **Not made yet.** HikariSub makes the Lines in the background after each edit. Until they are made for the Document as it is, the answer is `refused` with reason `not_made`. Lua that the user hasn't allowed never runs for this.
+- **Not made yet.** HikariSub makes the Lines in the background after each edit. Until they are made for the Document as it is, the answer is `refused` with reason `not_made`.
+- **Failed blocks.** Lua that the user hasn't allowed never runs for this: the answer is `refused` with reason `lua_not_trusted`, and `block` names the block that waits. A block that failed otherwise gives `block_failed`.
 - In a document that isn't a `.hss`, each answers `unavailable` with reason `not_hss`.
 - Each operation is one undo step.
 
