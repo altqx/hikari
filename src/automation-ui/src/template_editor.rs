@@ -294,7 +294,7 @@ pub struct TemplateEditorController {
     trust: SharedLuaTrust,
     trusted_by_host: Option<bool>,
     keeps_host_trust: bool,
-    keeps_text_lines: bool,
+    makes_lines_live: bool,
     media: MediaAnswers,
     scan: RefCell<Option<Rc<DocumentScan>>>,
     templater: Option<SharedTemplater>,
@@ -360,7 +360,7 @@ impl TemplateEditorController {
             trust,
             trusted_by_host: None,
             keeps_host_trust: false,
-            keeps_text_lines: false,
+            makes_lines_live: false,
             media: MediaAnswers::default(),
             scan: RefCell::new(None),
             templater: None,
@@ -632,9 +632,10 @@ impl TemplateEditorController {
                 (**line).clone()
             };
             let stats = self.stats.get(&line.id);
-            let changed = baseline
-                .and_then(|b| b.get(&line.id))
-                .is_none_or(|base_key| *base_key != template_key_of(&record));
+            let changed = !self.makes_lines_live
+                && baseline
+                    .and_then(|b| b.get(&line.id))
+                    .is_none_or(|base_key| *base_key != template_key_of(&record));
             let problem = self.issues.iter().any(|i| i.line == line.id)
                 || self
                     .outcome
@@ -1008,9 +1009,9 @@ impl TemplateEditorController {
         std::mem::take(&mut self.keeps_host_trust)
     }
 
-    /// Whether a newline in a template's text stays one.
-    pub fn set_keeps_text_lines(&mut self, keeps: bool) {
-        self.keeps_text_lines = keeps;
+    /// Whether the templates run on every change instead of on Apply, and keep the newlines in their text.
+    pub fn set_makes_lines_live(&mut self, live: bool) {
+        self.makes_lines_live = live;
     }
 
     pub fn trust_document(&mut self, session: &DocumentSession) {
@@ -1191,7 +1192,7 @@ impl TemplateEditorController {
 
     pub fn set_text(&mut self, text: impl Into<String>, session: &mut DocumentSession) {
         let mut text = text.into();
-        if !self.keeps_text_lines {
+        if !self.makes_lines_live {
             text = on_one_line(&text);
         }
         if text != self.text(session) {

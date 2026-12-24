@@ -1087,7 +1087,14 @@ impl TemplateEditorView {
             )
             .child(
                 paragraph(
-                    tr(cx, "template-editor-templates-turn-karaoke-lines-into"),
+                    tr(
+                        cx,
+                        if self.editor.read(cx).makes_lines_live() {
+                            "template-editor-templates-make-effect-lines-live"
+                        } else {
+                            "template-editor-templates-turn-karaoke-lines-into"
+                        },
+                    ),
                     c.muted,
                 )
                 .max_w(px(380.0))

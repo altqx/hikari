@@ -417,13 +417,13 @@ impl TemplateEditor {
         let Some(real) = real.filter(|real| HssBinding::of(real.document()).is_some()) else {
             if self.hss.take().is_some() {
                 self.controller.set_trusted_by_host(None);
-                self.controller.set_keeps_text_lines(false);
+                self.controller.set_makes_lines_live(false);
                 self.preview.borrow_mut().hss = None;
             }
             return;
         };
         let hss = self.hss.get_or_insert_with(HssTemplates::new);
-        self.controller.set_keeps_text_lines(true);
+        self.controller.set_makes_lines_live(true);
         if self.controller.shown() && hss.follow(real, self.controller.current()) {
             self.preview.borrow_mut().hss = Some(hss.preview(real));
         }

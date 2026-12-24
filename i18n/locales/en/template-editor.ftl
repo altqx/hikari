@@ -42,6 +42,8 @@ template-editor-from-a-preset-5e9ce4ba = From a preset…
 
 template-editor-templates-turn-karaoke-lines-into = Templates turn karaoke lines into effect lines when you apply them.
 
+template-editor-templates-make-effect-lines-live = Templates turn karaoke lines into effect lines. The effect lines follow every change.
+
 template-editor-problem = Problem
 
 template-editor-line-bd5a424b = Line { $arg1 }
