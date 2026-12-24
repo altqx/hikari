@@ -9,6 +9,7 @@ pub mod filtering;
 pub mod folds;
 pub mod groups;
 pub mod jump;
+pub mod line_details;
 pub mod made_rows;
 pub mod minimap;
 pub mod model;
@@ -50,6 +51,9 @@ pub use groups::{
 };
 pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 pub use jump::{JumpTarget, JumpTargetKind, jump_frame, parse_jump_target};
+pub use line_details::{
+    STATUS_CHOICES, ShowOnly, set_line_details, shared_detail, speakers, status_message,
+};
 pub use made_rows::{MadeRow, MadeRun, ShownRow};
 pub use minimap::{
     MinimapBucket, MinimapExternalMarks, MinimapProjection, SourceControlMark, overlapping_rows,

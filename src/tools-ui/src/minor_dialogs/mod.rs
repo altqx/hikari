@@ -2,6 +2,7 @@ mod columns;
 mod kanji_timer;
 mod karaoke_check;
 mod kit;
+mod line_speaker;
 mod lyrics_import;
 mod mkv_import;
 mod remove_tags;
@@ -24,6 +25,7 @@ pub use lyrics_import::lyrics_problem_text;
 pub use mkv_import::{MediaHelperPath, begin_mkv_import};
 
 pub const SPLIT_EVERY_COMMAND_ID: &str = "GRID_SPLIT_EVERY_N";
+pub const LINE_SPEAKER_COMMAND_ID: &str = "grid.line_speaker";
 pub const REMOVE_TAGS_COMMAND_ID: &str = "GLOBAL_REMOVE_TAGS";
 pub const CHECK_KARAOKE_COMMAND_ID: &str = "GLOBAL_CHECK_KARAOKE";
 pub const KANJI_TIMER_COMMAND_ID: &str = "GLOBAL_KANJI_TIMER";
@@ -111,6 +113,15 @@ fn require_open_document(cx: &App) -> CommandAvailability {
     }
 }
 
+fn require_line_details(cx: &App) -> CommandAvailability {
+    let keeps = |shell| with_active_session(shell, cx, |s| s.document().keeps_line_details());
+    if active_shell(cx).and_then(keeps).unwrap_or(false) {
+        require_selection(cx)
+    } else {
+        CommandAvailability::Hidden
+    }
+}
+
 fn opening_window(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
     command_window(window, cx)
         .ok_or_else(|| CommandError::Execution("the command came from no shell window".into()))
@@ -127,7 +138,7 @@ pub fn register_minor_dialogs(cx: &mut App) {
         fn(WindowId, &mut App),
         fn(&App) -> CommandAvailability,
     );
-    let openers: [Opener; 7] = [
+    let openers: [Opener; 8] = [
         (
             COPY_COLUMNS_COMMAND_ID,
             columns::open_copy,
@@ -147,6 +158,11 @@ pub fn register_minor_dialogs(cx: &mut App) {
             SPLIT_EVERY_COMMAND_ID,
             split_every::open,
             require_open_document,
+        ),
+        (
+            LINE_SPEAKER_COMMAND_ID,
+            line_speaker::open,
+            require_line_details,
         ),
         (
             REMOVE_TAGS_COMMAND_ID,

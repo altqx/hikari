@@ -253,29 +253,46 @@ impl EditorPanel {
         with_tip(el, tip)
     }
 
-    fn style_combo(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn choice_combo(
+        &self,
+        field: EditorFocusField,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
-        let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
-        let tabbed = self.is_tabbed_to(EditorFocusField::StyleChoice, window, cx);
+        let enabled = self.field_enabled(field);
+        let tabbed = self.is_tabbed_to(field, window, cx);
         let look = FieldLook {
             enabled,
             focused: false,
             tabbed,
-            open: self.open_dropdown == Some(EditorFocusField::StyleChoice),
+            open: self.open_dropdown == Some(field),
             pending: false,
             hover_fill: true,
         };
-        let label = self.tr("editor-style", cx);
-        let tip = self.tr("editor-line-style", cx);
-        let value = SharedString::from(self.state.style().to_owned());
-        let anchor = self.anchors.style.clone();
+        let (label, tip, value, anchor, minimum) = match field {
+            EditorFocusField::Status => (
+                self.tr("grid-status", cx),
+                self.tr("editor-line-status", cx),
+                self.status_text(cx),
+                self.anchors.status.clone(),
+                self.status_minimum(window, cx),
+            ),
+            _ => (
+                self.tr("editor-style", cx),
+                self.tr("editor-line-style", cx),
+                SharedString::from(self.state.style().to_owned()),
+                self.anchors.style.clone(),
+                STYLE_MINIMUM,
+            ),
+        };
         let el = self
             .holding_focus(
-                EditorFocusField::StyleChoice,
-                field_background("styleChoice", look, roles.raised(), cx),
+                field,
+                field_background(field.name(), look, roles.raised(), cx),
             )
             .flex_grow(1.0)
-            .min_w(px(STYLE_MINIMUM))
+            .min_w(px(minimum))
             .map(|el| {
                 if self.layout_dir.is_rtl() {
                     el.pl(px(COMBO_RIGHT_PADDING)).pr(px(STYLE_INSET))
@@ -315,12 +332,12 @@ impl EditorPanel {
             )
             .child(record_field_bounds(&anchor))
             .when(enabled, |el| {
-                el.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.focused_field = EditorFocusField::StyleChoice;
-                    this.open_list(EditorFocusField::StyleChoice, cx);
+                el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.focused_field = field;
+                    this.open_list(field, cx);
                 }))
             });
-        if self.open_dropdown == Some(EditorFocusField::StyleChoice) {
+        if self.open_dropdown == Some(field) {
             return el;
         }
         with_tip(el, tip)
@@ -333,12 +350,17 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
-        let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
+        let enabled = self.field_enabled(field);
         let (input, anchor, tip_key) = match field {
             EditorFocusField::Actor => (
                 self.actor_input.clone(),
                 self.anchors.actor.clone(),
                 "editor-line-actor-label-does-not",
+            ),
+            EditorFocusField::Speaker => (
+                self.speaker_input.clone(),
+                self.anchors.speaker.clone(),
+                "editor-line-speaker",
             ),
             _ => (
                 self.effect_input.clone(),
@@ -410,11 +432,21 @@ impl EditorPanel {
         with_tip(el, self.tr(tip_key, cx))
     }
 
-    fn comment_box(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn check_box(
+        &self,
+        field: EditorFocusField,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
-        let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
-        let on = self.state.comment();
-        let focused = self.is_tabbed_to(EditorFocusField::Comment, window, cx);
+        let enabled = self.field_enabled(field);
+        let (on, label) = match field {
+            EditorFocusField::Forced => (self.state.details().forced, "grid-forced"),
+            EditorFocusField::Sound => (self.state.details().sound, "grid-sound-description"),
+            _ => (self.state.comment(), "editor-comment"),
+        };
+        let label = self.tr(label, cx);
+        let focused = self.is_tabbed_to(field, window, cx);
         let fill = if on && enabled {
             roles.accent()
         } else {
@@ -432,8 +464,7 @@ impl EditorPanel {
         } else {
             roles.disabled()
         };
-        let label = self.tr("editor-comment", cx);
-        let tip = self.tr("editor-sets-the-line-as-a", cx);
+        let tip = SharedString::from(self.field_tooltip(field, cx));
         let hover = roles.hover();
         let indicator = div()
             .relative()
@@ -452,7 +483,7 @@ impl EditorPanel {
                 ))
             });
         let el = self
-            .holding_focus(EditorFocusField::Comment, div().id("commentBox"))
+            .holding_focus(field, div().id(field.name()))
             .flex()
             .flex_row_for(self.layout_dir)
             .flex_none()
@@ -469,11 +500,11 @@ impl EditorPanel {
             .child(indicator)
             .child(label)
             .when(enabled, |el| {
-                el.group("commentBox")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.focused_field = EditorFocusField::Comment;
+                el.group(field.name())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.focused_field = field;
                         window.focus(&this.controls_focus, cx);
-                        this.toggle_comment(cx);
+                        this.toggle_box(field, cx);
                     }))
                     .hover(move |s| s.text_color(colour_to_rgba(roles.text())))
                     .active(move |s| s.text_color(colour_to_rgba(hover)))
@@ -521,7 +552,7 @@ impl EditorPanel {
                 .flex_grow(1.0)
                 .items_center()
                 .gap(px(BOX_SPACING))
-                .child(self.style_combo(window, cx))
+                .child(self.choice_combo(EditorFocusField::StyleChoice, window, cx))
                 .child(
                     self.holding_focus(
                         EditorFocusField::StyleEdit,
@@ -581,9 +612,11 @@ impl EditorPanel {
         let margins = self
             .slot(Some("editor-margins"), "marginsSlot", cx)
             .child(margins);
-        let comment = self
-            .slot(None, "commentSlot", cx)
-            .child(self.comment_box(window, cx));
+        let comment = self.slot(None, "commentSlot", cx).child(self.check_box(
+            EditorFocusField::Comment,
+            window,
+            cx,
+        ));
         let _ = editable;
 
         let mut slots: Vec<(InspectorSlot, Stateful<Div>)> = vec![
@@ -597,6 +630,30 @@ impl EditorPanel {
             (InspectorSlot::Margins, margins),
             (InspectorSlot::Comment, comment),
         ];
+        if self.state.keeps_details() {
+            let speaker = self
+                .slot(Some("grid-speaker"), "speakerSlot", cx)
+                .child(self.value_box(EditorFocusField::Speaker, window, cx));
+            let status = self
+                .slot(Some("grid-status"), "statusSlot", cx)
+                .child(self.choice_combo(EditorFocusField::Status, window, cx));
+            let forced = self.slot(None, "forcedSlot", cx).child(self.check_box(
+                EditorFocusField::Forced,
+                window,
+                cx,
+            ));
+            let sound = self.slot(None, "soundSlot", cx).child(self.check_box(
+                EditorFocusField::Sound,
+                window,
+                cx,
+            ));
+            slots.extend([
+                (InspectorSlot::Speaker, speaker),
+                (InspectorSlot::Status, status),
+                (InspectorSlot::Forced, forced),
+                (InspectorSlot::Sound, sound),
+            ]);
+        }
         let max_row = layout.placements.iter().map(|p| p.row).max().unwrap_or(0);
         let row_width = (self.panel_width - 2.0 * COLUMN_MARGIN_X).max(0.0);
         let mut column = div()
@@ -758,7 +815,11 @@ impl EditorPanel {
             InspectorSlot::Effect => (value_growth(self.state.effect()), true, Some(3.0)),
             InspectorSlot::Layer => (LAYER_WIDTH - LAYER_MINIMUM, false, None),
             InspectorSlot::Margins => (3.0 * (MARGIN_WIDTH - MARGIN_MINIMUM), !wide, None),
-            InspectorSlot::Comment => (0.0, false, None),
+            InspectorSlot::Comment | InspectorSlot::Forced | InspectorSlot::Sound => {
+                (0.0, false, None)
+            }
+            InspectorSlot::Speaker => (value_growth(&self.speaker_edit_text), true, Some(3.0)),
+            InspectorSlot::Status => (0.0, true, Some(3.0)),
         };
         SlotSize {
             minimum,
@@ -818,7 +879,8 @@ mod tests {
             text_field: 30.0,
             value_box: 26.0,
         };
-        let layout = InspectorLayout::compute_with(560.0, heights, InspectorSlot::smallest_width);
+        let layout =
+            InspectorLayout::compute_with(560.0, heights, false, InspectorSlot::smallest_width);
         let top = |slot| layout.placement(slot).expect("a place").y;
         assert_eq!(layout.step, InspectorStep::Medium);
         assert_eq!(

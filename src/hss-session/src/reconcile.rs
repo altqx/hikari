@@ -1,4 +1,5 @@
 use crate::draft::{Draft, DraftBlock};
+use crate::line_details::apply_details;
 use crate::project::{LineData, projected_line, shown_style_name};
 use hikari_hss::{
     AssBlock, AssExtraDataEntry, BlockMeta, HssBlock, HssId, LineBlock, StyleBlock, format_hss_time,
@@ -50,6 +51,7 @@ fn same_fields(a: &Line, b: &Line) -> bool {
         && a.effect == b.effect
         && a.text == b.text
         && a.translation == b.translation
+        && a.details == b.details
         && same_extradata(&a.extra, &b.extra)
 }
 
@@ -202,6 +204,7 @@ pub(crate) fn apply_line(
     if line.effect != shown.effect {
         block.effect = text(&line.effect);
     }
+    apply_details(block, &shown.details, &line.details);
     if !same_extradata(&line.extra, &shown.extra) {
         let extras = line_extras(line);
         block.run_order = extras.run_order;

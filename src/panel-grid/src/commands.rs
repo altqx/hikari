@@ -32,6 +32,7 @@ use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
 use serde_json::{Value, json};
 
+use crate::line_details::show_only_menu;
 use crate::made_rows::{BakeFor, asks_to_bake};
 use crate::selection_facts::SelectionFact;
 use crate::video_commands::{select_line_from_video, select_visible_lines, snap_to_keyframe};
@@ -97,7 +98,9 @@ fn grid_panel_menu_items(cx: &mut App) -> Vec<MenuItem> {
                 .into()
         })
         .collect();
-    grid_panel_menu(styles, active_is_ass(cx))
+    let mut items = grid_panel_menu(styles, active_is_ass(cx));
+    items.splice(1..1, show_only_menu(cx));
+    items
 }
 
 /// The Grid's panel menu with these rows in "Hide lines with styles".
@@ -348,7 +351,7 @@ enum Need {
     Video,
 }
 
-fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+pub(crate) fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
     cx.try_global::<WorkspaceHandle>()?
         .0
         .read(cx)
@@ -502,7 +505,7 @@ fn measure(cx: &App) -> SeamMeasure {
     SeamMeasure(port)
 }
 
-fn edit(
+pub(crate) fn edit(
     cx: &mut App,
     f: impl FnOnce(&mut DocumentSession, Option<&dyn Fn(LineId) -> bool>) -> Result<(), CommandRefusal>,
 ) -> Result<Value, CommandError> {
@@ -754,6 +757,7 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
     register_panel_menu(cx, PANEL_GRID, grid_panel_menu_items);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         use Need::{Selection, Session, Video};
+        crate::line_details::register(reg);
         for id in CHANGES_CHOSEN_LINES {
             reg.set_ask_first(id, move |window, cx| {
                 active_grid(cx)

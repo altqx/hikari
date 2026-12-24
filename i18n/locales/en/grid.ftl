@@ -223,6 +223,34 @@ grid-status-checked = Checked
 
 grid-status-final = Final
 
+# The menu with a line's speaker, status, forced and sound description marks, in .hss files
+grid-line-details = Line details
+
+grid-speaker-ask = Speaker…
+
+grid-set-speaker = Set speaker
+
+grid-line-speaker = Who speaks the selected lines. Leave it empty to use the actor.
+
+# A subtitle that is shown even with subtitles turned off
+grid-forced = Forced
+
+# A line that describes a sound, for viewers who can't hear it
+grid-sound-description = Sound description
+
+grid-show-only = Show only
+
+grid-show-all-lines = Show all lines
+
+# $values: the statuses that are shown, such as "Draft, Edited"
+grid-shown-statuses = Status: { $values }
+
+# $values: the speakers whose lines are shown
+grid-shown-speakers = Speaker: { $values }
+
+# $filter: one of the two texts above
+grid-stop-showing-only = Turn off “{ $filter }”
+
 # The kanji line of a karaoke block, before its style's name
 grid-karaoke-kanji = Kanji
 
