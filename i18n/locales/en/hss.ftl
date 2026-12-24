@@ -561,3 +561,35 @@ hss-problem-file-unreadable = { $file } can’t be read.
 hss-problem-id-missing = The id is missing.
 
 hss-problem-time-missing = The time is missing.
+
+hss-copy-effect = Copy effect
+
+hss-paste-effect = Paste effect
+
+hss-effect-copied = Copied the effect of line { $line }
+
+hss-no-effect-copied = Copy a line’s effect first
+
+hss-effect-pasted = { $count ->
+    [one] Pasted the effect on { $count } line
+   *[other] Pasted the effect on { $count } lines
+}
+
+hss-effect-not-pasted = Effect not pasted
+
+hss-effect-replaced = { $count ->
+    [one] { $count } line had another effect, which was replaced.
+   *[other] { $count } lines had another effect, which was replaced.
+}
+
+hss-effect-outside-track = { $count ->
+    [one] The motion data doesn’t cover { $count } line.
+   *[other] The motion data doesn’t cover { $count } lines.
+}
+
+hss-effect-unfit = { $count ->
+    [one] { $count } line can’t have it: effects are for ordinary lines, templates for karaoke.
+   *[other] { $count } lines can’t have it: effects are for ordinary lines, templates for karaoke.
+}
+
+hss-effect-is-there = These lines have it already.
