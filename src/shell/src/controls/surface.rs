@@ -657,7 +657,9 @@ impl RenderOnce for DialogCard {
             .when(self.windowed, |card| card.size_full())
             .when_some(tallest, |card, tallest| card.max_h(tallest))
             .text_color(rgba(c.text))
-            .when(self.custom_frame, |card| card.child(bar))
+            .when(self.custom_frame, |card| {
+                card.child(div().flex_none().h(px(Self::TITLE_BAR_HEIGHT)))
+            })
             .child(body);
         if has_footer {
             if self.footer_rule {
@@ -682,15 +684,19 @@ impl RenderOnce for DialogCard {
         } else if !self.whole_body {
             card = card.child(div().h(px(24.0)));
         }
-        card.when(boundary && self.windowed, |card| {
-            card.relative().child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .border_1()
-                    .border_color(rgba(c.line)),
-            )
-        })
+        // Narrator reads a dialog's first element when it opens: the contents, not the Close button.
+        let bar = bar.absolute().top_0().left_0().right_0();
+        card.relative()
+            .when(self.custom_frame, |card| card.child(bar))
+            .when(boundary && self.windowed, |card| {
+                card.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_1()
+                        .border_color(rgba(c.line)),
+                )
+            })
     }
 }
 

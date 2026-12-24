@@ -18,7 +18,8 @@ use image::{DynamicImage, Frame, RgbImage, RgbaImage, imageops};
 use smallvec::smallvec;
 
 use super::dialog_window::{
-    accept, body_text, check_box, default_button, footer, icon, open_hosted, palette, tr, tr_args,
+    accept, body_text, check_box, default_button, footer, icon, open_hosted, palette, spoken_text,
+    tr, tr_args,
 };
 
 const ID: &str = "resolutionQuestion";
@@ -537,19 +538,26 @@ impl Render for ResolutionQuestion {
                     .flex_col()
                     .gap(px(4.0))
                     .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(case_text(sizes, cx)),
+                        spoken_text("resolution-case", case_text(sizes, cx))
+                            .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(div().text_color(p.muted).child(numbers(
-                        cx,
-                        "conversion-video-the-subtitles-were-laid",
-                        &[sizes.video, sizes.subtitles],
-                    )))
                     .child(
-                        div()
-                            .mt(px(8.0))
-                            .child(tr(cx, "conversion-choose-how-the-subtitles-fit")),
+                        spoken_text(
+                            "resolution-sizes",
+                            numbers(
+                                cx,
+                                "conversion-video-the-subtitles-were-laid",
+                                &[sizes.video, sizes.subtitles],
+                            ),
+                        )
+                        .text_color(p.muted),
+                    )
+                    .child(
+                        spoken_text(
+                            "resolution-choose",
+                            tr(cx, "conversion-choose-how-the-subtitles-fit"),
+                        )
+                        .mt(px(8.0)),
                     ),
             )
             .child(self.render_as_made(cx));

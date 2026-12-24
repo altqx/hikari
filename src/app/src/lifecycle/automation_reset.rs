@@ -22,8 +22,8 @@ use hikari_shell::{
 use hikari_theme::UiFont;
 
 use super::dialog_window::{
-    accept, body_text, default_button, footer, icon, icon_text_button, open_hosted, palette, tr,
-    tr_args, tr_count,
+    accept, body_text, default_button, footer, icon, icon_text_button, open_hosted, palette,
+    spoken_text, tr, tr_args, tr_count,
 };
 use super::star_prompt::something_open;
 
@@ -293,7 +293,7 @@ impl Render for ResetNotice {
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(div().child(why))
+                .child(spoken_text("automation-reset-why", why))
                 .children(moved),
         )
     }

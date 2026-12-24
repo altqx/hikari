@@ -881,6 +881,11 @@ pub(crate) fn message_body(
         NoticeSeverity::Info | NoticeSeverity::Question => c.text,
     };
     let detail = detail.filter(|detail| !detail.is_empty());
+    let spoken = [Some(&text), detail.as_ref()].into_iter().flatten();
+    let spoken = spoken
+        .map(SharedString::as_ref)
+        .collect::<Vec<_>>()
+        .join("\n");
     let row = div()
         .w_0()
         .min_w_full()
@@ -904,16 +909,24 @@ pub(crate) fn message_body(
                 .gap(px(6.0))
                 .child(
                     div()
-                        .type_role(TypeRole::DIALOG_TITLE, cx)
-                        .text_align_by(&text)
-                        .child(text),
+                        .id("message-text")
+                        .a11y_static_text(spoken)
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .type_role(TypeRole::DIALOG_TITLE, cx)
+                                .text_align_by(&text)
+                                .child(text),
+                        )
+                        .children(detail.map(|detail| {
+                            div()
+                                .text_align_by(&detail)
+                                .text_color(rgba(c.muted))
+                                .child(detail)
+                        })),
                 )
-                .children(detail.map(|detail| {
-                    div()
-                        .text_align_by(&detail)
-                        .text_color(rgba(c.muted))
-                        .child(detail)
-                }))
                 .children(below),
         );
     div()

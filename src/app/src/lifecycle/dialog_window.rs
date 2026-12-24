@@ -5,9 +5,10 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity,
     FocusHandle, FontWeight, Global, Hsla, IntoElement, KeyDownEvent, ParentElement, Pixels,
-    Render, ScrollHandle, SharedString, Styled, WeakEntity, Window, WindowBounds, WindowKind,
-    WindowOptions, accesskit, div, prelude::*, px, size,
+    Render, ScrollHandle, SharedString, Stateful, Styled, WeakEntity, Window, WindowBounds,
+    WindowKind, WindowOptions, accesskit, div, prelude::*, px, size,
 };
+use hikari_a11y::ControlA11yExt as _;
 use hikari_shell::controls::{
     self, Button, CheckBox, ControlColours, FooterRole, LinkButton, ScrollBar, focus_outline,
     footer_order, pressable, push_button_focused,
@@ -53,6 +54,10 @@ pub(crate) fn note_opener(window: Option<&mut Window>, cx: &mut App) {
 
 pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     crate::windows::last_used(cx).or_else(|| cx.try_global::<OpenDialogs>().and_then(|d| d.main))
+}
+
+pub(super) fn spoken_text(id: &'static str, text: SharedString) -> Stateful<Div> {
+    div().id(id).a11y_static_text(text.clone()).child(text)
 }
 
 pub(crate) fn tr(cx: &App, id: &str) -> SharedString {
