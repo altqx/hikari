@@ -1,7 +1,5 @@
 //! `hikarisub compile`, which makes a subtitle file of a `.hss` without a window or a display.
 
-mod problem_text;
-
 use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
@@ -20,7 +18,7 @@ use hikari_workspace::nearest_project_root;
 
 use crate::lifecycle::dialog_window::{tr, tr_args};
 use crate::line_generators::{SavedFileGenerators, install_cache};
-use problem_text::{is_warning, problem_text, read_only_text};
+use crate::problem_text::{is_warning, problem_text, read_only_text};
 
 const USAGE: &str = "\
 hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts]

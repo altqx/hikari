@@ -1,8 +1,8 @@
 //! Makes the Lines of a `.hss`, or finds them in the cache or in its finished `.ass`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::path::{Path, absolute};
+use std::path::{Path, PathBuf, absolute};
 use std::sync::Arc;
 
 use gpui::{App, Global};
@@ -20,8 +20,9 @@ use hikari_hss_generate::{
     CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, Generators, Inputs, LuaPermission,
     Services, Stop,
 };
+use hikari_matroska::mux::resolved;
 use hikari_settings::WindowId;
-use hikari_shell::RememberedLua;
+use hikari_shell::{RememberedLua, WorkspaceHandle};
 use hikari_tools_ui::hss_export::WithGenerators;
 use hikari_workspace::nearest_project_root;
 
@@ -150,6 +151,8 @@ pub(crate) struct SavedFileGenerators {
     trusts_all: bool,
     trusted: TrustedFolders,
     remembered: RememberedLua,
+    /// What the open videos give the files that are open too.
+    open: HashMap<PathBuf, Inputs>,
 }
 
 impl SavedFileGenerators {
@@ -174,6 +177,7 @@ impl SavedFileGenerators {
             trusts_all: false,
             trusted: TrustedFolders::of(cx),
             remembered: RememberedLua::of(cx),
+            open: inputs_of_open_files(cx),
         }
     }
 
@@ -202,6 +206,7 @@ impl SavedFileGenerators {
             trusts_all,
             trusted: TrustedFolders::of(cx),
             remembered: RememberedLua::default(),
+            open: HashMap::new(),
         }
     }
 
@@ -242,6 +247,11 @@ impl SavedFileGenerators {
         let mut generators = self.of_any_file.clone();
         generators.fonts = service.map(|service| Arc::new(FileFonts::new(service, fonts)));
         generators.inputs.video_size = video_size;
+        if let Some(open) = self.open.get(&resolved(file)) {
+            generators.inputs.frame_times = open.frame_times.clone();
+            generators.inputs.video_size = video_size.or(open.video_size);
+            generators.inputs.services.audio = open.services.audio.clone();
+        }
         generators.inputs.lua = match self.trusts(file) {
             true => LuaPermission::Allowed,
             false => LuaPermission::Only(Arc::new(self.remembered.in_file(file))),
@@ -254,6 +264,18 @@ impl SavedFileGenerators {
         let folder = full.as_deref().and_then(Path::parent);
         self.trusts_all || folder.is_some_and(|folder| self.trusted.hold(&real_folder(folder)))
     }
+}
+
+fn inputs_of_open_files(cx: &App) -> HashMap<PathBuf, Inputs> {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>() else {
+        return HashMap::new();
+    };
+    let workspace = workspace.0.read(cx);
+    let open = workspace.documents().into_iter().filter_map(|id| {
+        let file = resolved(workspace.destination(id)?);
+        Some((file, crate::generated_lines::inputs(id, cx)))
+    });
+    open.collect()
 }
 
 /// Makes nothing of every block.

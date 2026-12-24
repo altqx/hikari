@@ -455,6 +455,10 @@ fn made_before(output: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
+    use hikari_hss::GeneratorFailure;
+    #[cfg(unix)]
+    use hikari_hss_compile::ProblemKind;
+    #[cfg(unix)]
     use hikari_matroska::mux::MkvToolNixVersion;
 
     use super::*;
@@ -573,11 +577,11 @@ body:
         let template = "[template tttttttt]\ntemplater: aegisub\nclass: syl\nstyle: Song\n\
             body:\n  {\\frz!syl.i!}\n";
         let refused = look_at(template).err();
-        let is_told = matches!(
-            refused,
-            Some(NotQueued::NotCompiled(NotCompiled::LuaNotAllowed { .. }))
-        );
-        assert!(is_told);
+        let Some(NotQueued::NotCompiled(NotCompiled::Refused(problem))) = refused else {
+            panic!("it isn't refused");
+        };
+        let lua = ProblemKind::Generator(GeneratorFailure::LuaNotAllowed);
+        assert_eq!(problem.kind, lua);
         stop.store(true, Ordering::SeqCst);
         assert!(
             look_at(gradient)
@@ -641,10 +645,10 @@ body:
 
         let effect = "[effect e2a3b4c5] gradient\nsource: aaaaaaaa\nmode: rect\n\n";
         let effect = script("ep04.hss", &format!("{effect}{}", to("mux/ep04.mkv")));
-        let Err(NotQueued::NotCompiled(NotCompiled::Error { file, .. })) = look_at(&effect) else {
+        let Err(NotQueued::NotCompiled(NotCompiled::Refused(problem))) = look_at(&effect) else {
             panic!("the effect is not named");
         };
-        assert_eq!(file.file_name().unwrap_or_default(), "ep04.hss");
+        assert_eq!(problem.file.file_name().unwrap_or_default(), "ep04.hss");
 
         let plain = look_at(&script("ep04.hss", &to("mux/ep04.mkv")));
         assert!(matches!(plain, Ok(Looked::ToMux(_))));

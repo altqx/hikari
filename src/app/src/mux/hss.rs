@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use hikari_document::SubtitleDocument;
 use hikari_export::ExportOptions;
-use hikari_hss::{GeneratorFailure, HssDiagnosticKind, HssSeverity, parse_hss};
+use hikari_hss::{HssDiagnosticKind, HssSeverity, parse_hss};
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_document,
 };
@@ -31,20 +31,8 @@ pub(super) struct FromHss {
 /// Why a `.hss` can't be muxed as it is.
 #[derive(Debug, PartialEq)]
 pub(super) enum NotCompiled {
-    Error {
-        file: PathBuf,
-        line: usize,
-    },
-    /// This place names an include, a font or a graphic that can't be used.
-    NamedFile {
-        file: PathBuf,
-        line: usize,
-    },
-    /// The block in this place runs Lua that isn't allowed.
-    LuaNotAllowed {
-        file: PathBuf,
-        line: usize,
-    },
+    /// The first thing that is wrong in it.
+    Refused(Problem),
     /// The user or the end of the app stopped it.
     Stopped,
     /// It opened read-only without an error, as a file from a newer version does.
@@ -124,34 +112,22 @@ fn read_only(document: &SubtitleDocument, file: &Path) -> Option<NotCompiled> {
     let binding = HssBinding::of(document).filter(|binding| !binding.read_only().is_empty())?;
     let mut diagnostics = binding.diagnostics().iter();
     let error = diagnostics.find(|diagnostic| diagnostic.severity == HssSeverity::Error);
-    Some(
-        error.map_or(NotCompiled::ReadOnly, |error| NotCompiled::Error {
+    Some(error.map_or(NotCompiled::ReadOnly, |error| {
+        NotCompiled::Refused(Problem {
             file: file.to_path_buf(),
             line: error.pos.line.max(1),
-        }),
-    )
+            column: error.pos.column.max(1),
+            kind: ProblemKind::Source(error.kind.clone()),
+        })
+    }))
 }
 
 fn not_compiled(failure: CompileFailure) -> NotCompiled {
     let CompileFailure::Refused { problems, .. } = failure else {
         return NotCompiled::NotSaveable;
     };
-    match problems.into_iter().next() {
-        Some(Problem {
-            file,
-            line,
-            kind: ProblemKind::File(_) | ProblemKind::FileChanged(_),
-            ..
-        }) => NotCompiled::NamedFile { file, line },
-        Some(Problem {
-            file,
-            line,
-            kind: ProblemKind::Generator(GeneratorFailure::LuaNotAllowed),
-            ..
-        }) => NotCompiled::LuaNotAllowed { file, line },
-        Some(Problem { file, line, .. }) => NotCompiled::Error { file, line },
-        None => NotCompiled::NotSaveable,
-    }
+    let first = problems.into_iter().next();
+    first.map_or(NotCompiled::NotSaveable, NotCompiled::Refused)
 }
 
 fn sort_by_start(chapters: &mut [ChapterAtom]) {

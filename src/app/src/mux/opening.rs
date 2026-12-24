@@ -182,10 +182,18 @@ mod tests {
     use std::rc::Rc;
 
     use gpui::TestAppContext;
+    use hikari_export::{ExportFormat, ExportOptions};
+    use hikari_motion_data::FrameTimes;
+    use hikari_settings::WindowId;
     use hikari_shell::CommandRegistry;
+    use hikari_subtitle::DocumentTime;
+    use hikari_tools_ui::hss_export::{GeneratorsOf, HssExport};
 
+    use super::super::{load_ass, open_saved_hss};
     use super::*;
     use crate::background_save::tests::Desk;
+    use crate::generated_lines::see_video;
+    use crate::line_generators::SavedFileGenerators;
 
     #[gpui::test]
     fn the_lines_are_made_after_the_command_returns_and_not_when_it_is_cancelled(
@@ -226,5 +234,93 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(made.get(), 1);
         drop(desk);
+    }
+
+    const MOVED: &str = "HikariSub Source 1
+playres: 1920 1080
+
+[style Default]
+font: 40 Arial
+
+@aaaaaaaa 0 1
+style: Default
+> {\\pos(10,20)}Moved
+
+@bbbbbbbb 0 1
+style: Default
+> {\\fad(200,0)}Split
+
+[motion mmmmmmmm]
+source: aaaaaaaa
+fps: 10
+size: 1920 1080
+frames: 0 3
+reference: 1
+track:
+  100 200 100 100 0
+  110 200 100 100 0
+  120 200 100 100 0
+  130 200 100 100 0
+
+[effect eeeeeeee] frames
+source: bbbbbbbb
+";
+
+    #[gpui::test]
+    fn an_open_file_that_follows_the_video_is_muxed_with_the_lines_of_an_export(
+        cx: &mut TestAppContext,
+    ) {
+        let starts = vec![0, 250, 500, 750, 1000];
+        let times = FrameTimes::from_frame_starts(starts).unwrap();
+        cx.update(|cx| {
+            let desk = Desk::new("mux-frames", cx);
+            let file = desk.folder.join("ep.hss");
+            fs::write(&file, MOVED).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            let lines_in = |ass: &SubtitleDocument| -> Vec<(DocumentTime, DocumentTime, String)> {
+                let texts = ass.lines().filter(|line| !line.comment);
+                let shown = texts.map(|line| {
+                    let text = String::from_utf8_lossy(&line.text).into_owned();
+                    (line.start, line.end, text)
+                });
+                shown.collect()
+            };
+            let muxed = |script: &Script| {
+                let ass = load_ass(&fs::read(&script.ass).unwrap()).document;
+                lines_in(&Document::new(ass))
+            };
+
+            let Err(NotCopied::Hss(why)) = ActiveDocument::of(None, cx).unwrap().into_script()
+            else {
+                panic!("no video is open");
+            };
+            let told = text::not_compiled(&why, "ep.hss", cx);
+            assert!(told.contains("Open the file and its video"), "{told}");
+
+            see_video(id, times, cx);
+            cx.set_global(GeneratorsOf(LineGenerators::for_export));
+            let open = ActiveDocument::of(None, cx).unwrap();
+            let export = HssExport::of(id, cx).unwrap();
+            let options = ExportOptions::default();
+            let output = desk.folder.join("ep.ass");
+            let exported = export.compile(&open.open, &output, ExportFormat::Ass, &options);
+            let exported = lines_in(&exported.unwrap().0);
+            assert!(exported.len() > 4, "{exported:?}");
+            let Ok(script) = open.into_script() else {
+                panic!("the open file isn't muxed");
+            };
+            assert_eq!(muxed(&script), exported);
+
+            let saved = SavedFileGenerators::for_app(WindowId(0), Stop::default(), cx);
+            let document = open_saved_hss(&fs::read(&file).unwrap(), &file);
+            let generators = saved.of(&file, None);
+            let Ok(script) = Script::of_hss(&document, String::new(), Some(file), &generators)
+            else {
+                panic!("the saved file isn't muxed");
+            };
+            assert_eq!(muxed(&script), exported);
+        });
     }
 }

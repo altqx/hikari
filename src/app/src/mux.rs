@@ -678,6 +678,7 @@ fn plan_with(
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_document::DocumentSession;
+    use hikari_hss_compile::ProblemKind;
     use hikari_matroska::mux::MuxTrackPlan;
     use hikari_matroska::mux::chapters::{ChapterAtom, parse_chapters_xml};
     use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
@@ -779,10 +780,11 @@ mod tests {
             Some(file.clone()),
             &LineGenerators::default(),
         );
-        assert!(matches!(
-            refused,
-            Err(NotCopied::Hss(hss::NotCompiled::Error { line: 5, .. }))
-        ));
+        let problem_of = |refused: Result<Script, NotCopied>| match refused {
+            Err(NotCopied::Hss(hss::NotCompiled::Refused(problem))) => (problem.line, problem.kind),
+            _ => panic!("it isn't refused for a problem"),
+        };
+        assert!(matches!(problem_of(refused), (5, ProblemKind::Source(_))));
 
         fs::remove_file(folder.join("signs.hss")).unwrap();
         let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
@@ -792,10 +794,7 @@ mod tests {
             Some(file.clone()),
             &LineGenerators::default(),
         );
-        assert!(matches!(
-            refused,
-            Err(NotCopied::Hss(hss::NotCompiled::NamedFile { line: 6, .. }))
-        ));
+        assert!(matches!(problem_of(refused), (6, ProblemKind::File(_))));
         fs::remove_dir_all(folder).unwrap();
     }
 

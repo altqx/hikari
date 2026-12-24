@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, SharedString};
 use hikari_fonts::FontError;
-use hikari_hss::IncludeError;
+use hikari_hss::{GeneratorFailure, IncludeError};
+use hikari_hss_compile::{Problem, ProblemKind};
 use hikari_matroska::mux::mtxcfg::NotImported;
 use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::queue::MuxJobState;
@@ -16,6 +17,7 @@ use super::presets::PresetUnread;
 use super::template::preset_name;
 use super::{LeftOut, NotAdded};
 use crate::lifecycle::dialog_window::{tr, tr_args, tr_count};
+use crate::problem_text::problem_text;
 
 pub(super) fn name(file: &Path) -> String {
     file.file_name()
@@ -29,20 +31,29 @@ fn gigabytes(bytes: u64) -> String {
 }
 
 pub(super) fn not_compiled(why: &NotCompiled, title: &str, cx: &App) -> SharedString {
-    let at = |id: &str, file: &Path, line: &usize| {
-        tr_args(cx, id, &[("file", name(file)), ("line", line.to_string())])
-    };
     let about = |id: &str| tr_args(cx, id, &[("file", title.to_owned())]);
     match why {
-        NotCompiled::Error { file, line } => at("matroska-mux-hss-error", file, line),
-        NotCompiled::NamedFile { file, line } => at("matroska-mux-hss-named-file", file, line),
-        NotCompiled::LuaNotAllowed { file, line } => {
-            at("matroska-mux-hss-lua-not-allowed", file, line)
-        }
+        NotCompiled::Refused(problem) => refused(problem, cx),
         NotCompiled::Stopped => error(&MuxError::Cancelled, cx),
         NotCompiled::ReadOnly => about("matroska-mux-hss-read-only"),
         NotCompiled::NotSaveable => about("matroska-mux-hss-not-saveable"),
     }
+}
+
+fn refused(problem: &Problem, cx: &App) -> SharedString {
+    let id = match &problem.kind {
+        ProblemKind::Generator(GeneratorFailure::LuaNotAllowed) => {
+            "matroska-mux-hss-lua-not-allowed"
+        }
+        ProblemKind::Generator(GeneratorFailure::NoFrameTimes) => "matroska-mux-hss-no-frame-times",
+        _ => "matroska-mux-hss-problem",
+    };
+    let args = [
+        ("file", name(&problem.file)),
+        ("line", problem.line.to_string()),
+        ("why", problem_text(&problem.kind, cx).to_string()),
+    ];
+    tr_args(cx, id, &args)
 }
 
 pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {

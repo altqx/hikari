@@ -775,6 +775,16 @@ fn cancel(id: DocumentId, cx: &mut App) {
 }
 
 #[cfg(test)]
+pub(crate) fn see_video(document: DocumentId, frame_times: FrameTimes, cx: &mut App) {
+    let seen = SeenMedia {
+        size: Some((1920, 1080)),
+        frame_times: Some(frame_times),
+        ..SeenMedia::default()
+    };
+    cx.default_global::<Runs>().media.insert(document, seen);
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::background_save::tests::Desk;

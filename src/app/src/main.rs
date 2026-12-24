@@ -60,6 +60,7 @@ mod panels;
 mod picture_click;
 mod picture_memory;
 mod presence;
+mod problem_text;
 mod project_garbage;
 mod project_key_providers;
 mod projects;
