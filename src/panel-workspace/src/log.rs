@@ -18,8 +18,9 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, LogNoticeRequest, LogPost, PanelDescriptor, PanelRegistration,
-    ToastButton, ToastHandle, ToastLevel, active_theme, colour_to_rgba, panel_padding_px,
+    LocaleDirectionExt as _, LogNoticeRequest, LogPost, LoggedToast, PanelDescriptor,
+    PanelRegistration, ToastButton, ToastHandle, ToastLevel, active_theme, colour_to_rgba,
+    panel_padding_px,
 };
 use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled};
 
@@ -542,7 +543,17 @@ fn pop_notice(request: &LogNoticeRequest, entry: Option<i32>, cx: &mut App) {
         .into_iter()
         .collect();
     toasts.update(cx, |host, cx| {
-        host.push_logged(level, title, text, details, request.window, actions, cx);
+        host.push_logged(
+            LoggedToast {
+                level,
+                title: title.into(),
+                text: text.into(),
+                details,
+                window: request.window,
+                actions,
+            },
+            cx,
+        );
     });
 }
 
