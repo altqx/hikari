@@ -633,7 +633,15 @@ fn each_window_keeps_its_own_notices_and_a_closed_one_leaves_only_running_work(
 
     workspace.update(cx, |w, cx| w.activate_window(second, cx));
     host.update(cx, |h, cx| {
-        h.push_logged(ToastLevel::Error, "of first", "", None, Some(first), cx);
+        h.push_logged(
+            ToastLevel::Error,
+            "of first",
+            "",
+            None,
+            Some(first),
+            Vec::new(),
+            cx,
+        );
         h.push_progress(ToastLevel::Info, "loading", None, None, None, cx);
         for name in ["a", "b", "c"] {
             h.push(ToastLevel::Error, name, None, cx);
@@ -654,7 +662,15 @@ fn each_window_keeps_its_own_notices_and_a_closed_one_leaves_only_running_work(
     assert_eq!(shown(first, cx), left);
 
     host.update(cx, |h, cx| {
-        h.push_logged(ToastLevel::Error, "late", "", None, Some(second), cx);
+        h.push_logged(
+            ToastLevel::Error,
+            "late",
+            "",
+            None,
+            Some(second),
+            Vec::new(),
+            cx,
+        );
     });
     assert_eq!(shown(first, cx).0.len(), 3, "a closed window's notice too");
 }

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui::{App, SharedString};
 use hikari_document::{SaveTarget, atomic_write};
 use hikari_export::{ExportFormat, ExportOptions};
-use hikari_hss::GeneratorFailure;
+use hikari_hss::{GeneratorFailure, HssDiagnosticKind};
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_file, own_fonts,
 };
@@ -17,13 +17,20 @@ use hikari_hss_generate::Stop;
 use hikari_hss_session::HSS_EXTENSION;
 use hikari_settings::UserFolder;
 use hikari_tools_ui::hss_export::refusal_text;
+use hikari_tools_ui::{problem_text, read_only_text};
 use hikari_workspace::nearest_project_root;
 
 use crate::lifecycle::dialog_window::{tr, tr_args};
 use crate::line_generators::{SavedFileGenerators, install_for_command};
 use crate::mux::open_saved_hss;
 use crate::named_video::NamedVideo;
-use crate::problem_text::{is_warning, problem_text, read_only_text};
+
+fn is_warning(kind: &ProblemKind) -> bool {
+    !matches!(
+        kind,
+        ProblemKind::Source(HssDiagnosticKind::IncludeChaptersDropped { .. })
+    )
+}
 
 const USAGE: &str = "\
 hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts]

@@ -181,7 +181,7 @@ impl HssNotExported {
         let key = match self {
             Self::StyleOptions => "export-the-style-options-can-t",
             Self::NotCompiled(CompileFailure::Refused { problems, .. }) if !problems.is_empty() => {
-                return problem_text(&problems[0], cx);
+                return export_problem_text(&problems[0], cx);
             }
             Self::NotCompiled(CompileFailure::NotSaveable(HssSaveRefusal::ReadOnly(_))) => {
                 "export-hss-is-read-only"
@@ -192,15 +192,20 @@ impl HssNotExported {
     }
 }
 
-fn problem_text(problem: &Problem, cx: &App) -> String {
-    let name = problem.file.file_name().unwrap_or_default();
+fn export_problem_text(problem: &Problem, cx: &App) -> String {
     let mut args = FluentArgs::new();
     if let ProblemKind::File(IncludeError::NotFound(missing)) = &problem.kind {
         args.set("file", FluentValue::from(missing.as_str()));
         return crate::with_app_i18n(cx, |i18n| i18n.format("export-hss-misses-a-file", &args));
     }
-    args.set("file", FluentValue::from(name.to_string_lossy()));
-    args.set("line", FluentValue::from(problem.line.to_string()));
+    let name = problem.file.file_name().unwrap_or_default();
+    let why = crate::file_problems::problem_text(&problem.kind, cx);
+    args.set("row", FluentValue::from(problem.line.to_string()));
+    args.set(
+        "file",
+        FluentValue::from(name.to_string_lossy().into_owned()),
+    );
+    args.set("why", FluentValue::from(why.to_string()));
     crate::with_app_i18n(cx, |i18n| i18n.format("export-hss-has-a-problem", &args))
 }
 

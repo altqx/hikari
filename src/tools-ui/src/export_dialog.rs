@@ -49,7 +49,7 @@ use hikari_shell::{
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
 use crate::hss_export::{
-    AskAboutLua, HssExport, HssVersion, remember_finished_ass, srv3_options_to_save,
+    AskAboutLua, HssExport, HssNotExported, HssVersion, remember_finished_ass, srv3_options_to_save,
 };
 use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_subtitle::SubtitleFormat;
@@ -844,6 +844,7 @@ pub struct ExportDialogView {
     question: Option<ExportQuestion>,
     messages: Entity<MessageHost>,
     problem: String,
+    show_problems: bool,
     write_failed: bool,
     write_failed_text: String,
     problem_details: String,
@@ -917,6 +918,7 @@ impl ExportDialogView {
             question: None,
             messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             problem: String::new(),
+            show_problems: false,
             write_failed: false,
             write_failed_text: String::new(),
             problem_details: String::new(),
@@ -1070,6 +1072,10 @@ impl ExportDialogView {
         &self.problem
     }
 
+    pub fn show_problems_visible(&self) -> bool {
+        self.show_problems && !self.problem.is_empty() && !self.write_failed
+    }
+
     pub fn write_failed(&self) -> bool {
         self.write_failed
     }
@@ -1158,6 +1164,7 @@ impl ExportDialogView {
         self.stopped = false;
         self.question = None;
         self.problem.clear();
+        self.show_problems = false;
         self.write_failed = false;
         self.write_failed_text.clear();
         self.problem_details.clear();
@@ -1406,6 +1413,7 @@ impl ExportDialogView {
         self.destination = destination.into();
         self.question = None;
         self.problem.clear();
+        self.show_problems = false;
         self.write_failed = false;
         cx.notify();
     }
@@ -1427,6 +1435,7 @@ impl ExportDialogView {
         self.destination = destination;
         self.question = None;
         self.problem.clear();
+        self.show_problems = false;
         self.write_failed = false;
         cx.notify();
     }
@@ -1443,6 +1452,7 @@ impl ExportDialogView {
         self.language_text = lang.into();
         self.options.language = self.language_text.as_bytes().to_vec();
         self.problem.clear();
+        self.show_problems = false;
         cx.notify();
     }
 
@@ -1723,6 +1733,7 @@ impl ExportDialogView {
         self.stopped = false;
         self.question = None;
         self.problem.clear();
+        self.show_problems = false;
         self.write_failed = false;
         self.write_failed_text.clear();
         self.problem_details.clear();
@@ -1873,10 +1884,16 @@ impl ExportDialogView {
     fn finish(&mut self, job: ExportJob, outcome: ExportOutcome, cx: &mut Context<Self>) {
         self.end_run(cx);
         match outcome {
-            ExportOutcome::NotCompiled(why) => self.problem = why.text(cx),
+            ExportOutcome::NotCompiled(why) => {
+                self.problem = why.text(cx);
+                self.show_problems = matches!(why, HssNotExported::NotCompiled(_));
+            }
             ExportOutcome::StepsFailed(steps) => self.before_export.outcome = steps,
             ExportOutcome::Stopped => self.stopped = true,
-            ExportOutcome::Refused(reason) => self.problem = refusal_text(&reason, cx),
+            ExportOutcome::Refused(reason) => {
+                self.problem = refusal_text(&reason, cx);
+                self.show_problems = false;
+            }
             ExportOutcome::Unencodable(characters) => {
                 self.ask_about_characters(job.encoding, &characters, job.consent, cx);
             }
@@ -1950,9 +1967,22 @@ impl ExportDialogView {
             self.problem = crate::with_app_i18n(cx, |i| {
                 i.get("export-couldn-t-open-mux-to-mkv").into_owned()
             });
+            self.show_problems = false;
         } else {
             self.close(cx);
         }
+    }
+
+    fn open_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let args = self
+            .document_id
+            .map_or(Value::Null, |id| json!({ "document": id.0 }));
+        self.close(cx);
+        window.remove_window();
+        cx.defer(move |cx| {
+            let _ =
+                CommandRegistry::dispatch_global(crate::SHOW_PROBLEMS_COMMAND_ID, &args, None, cx);
+        });
     }
 
     fn record_export_filters(&self, recipe: &ExportRecipe, cx: &mut Context<Self>) {
@@ -3046,7 +3076,30 @@ impl Render for ExportDialogView {
             layout = layout.child(export_hint(t("export-stopped-nothing-was-written", cx), cx));
         }
         if !self.problem.is_empty() && !self.write_failed {
-            layout = layout.child(FieldError::new("exportProblem", self.problem.clone()));
+            if self.show_problems {
+                layout = layout.child(
+                    div()
+                        .flex()
+                        .flex_row_for(dir)
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(FieldError::new("exportProblem", self.problem.clone())),
+                        )
+                        .child(
+                            Button::new("exportShowProblems", t("hss-bar-show-problems", cx))
+                                .flat()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_problems(window, cx);
+                                })),
+                        ),
+                );
+            } else {
+                layout = layout.child(FieldError::new("exportProblem", self.problem.clone()));
+            }
         }
         if self.write_failed {
             layout = layout.child(

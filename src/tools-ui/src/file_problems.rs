@@ -8,7 +8,8 @@ use gpui::{
     SharedString, Styled as _, StyledText, div, px,
 };
 use hikari_document::SubtitleDocument;
-use hikari_hss::{GeneratorFailure, HssDiagnosticKind, HssSeverity, IncludeError};
+use hikari_hss::{GeneratorFailure, HssDiagnosticKind, HssSeverity, IncludeError, ReadOnlyReason};
+use hikari_hss_compile::ProblemKind;
 use hikari_hss_session::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::controls::{ControlColours, RADIUS, rgba};
@@ -191,6 +192,51 @@ pub fn generator_text(why: &GeneratorFailure, cx: &App) -> SharedString {
         GeneratorFailure::Script(text) => ("hss-problem-script", one("text", text)),
     };
     with_app_i18n(cx, |i18n| said(i18n, id, args)).into()
+}
+
+/// Why `kind` stopped or warned an export or compile, as one sentence.
+pub fn problem_text(kind: &ProblemKind, cx: &App) -> SharedString {
+    let text = |id| with_app_i18n(cx, |i18n| i18n.get(id).into_owned()).into();
+    let with = |id, name, value: &str| {
+        with_app_i18n(cx, |i18n| {
+            said(i18n, id, vec![(name, FluentValue::from(value.to_owned()))])
+        })
+        .into()
+    };
+    match kind {
+        ProblemKind::Source(kind) => diagnostic_text(kind, cx),
+        ProblemKind::File(error) => file_text(error, cx),
+        ProblemKind::FileChanged(file) => with("hss-problem-file-changed", "file", file),
+        ProblemKind::Generator(why) => generator_text(why, cx),
+        ProblemKind::FontNotFound(name) => with("hss-problem-font-not-found", "name", name),
+        ProblemKind::VideoNotRead(name) => with("hss-problem-video-not-read", "video", name),
+        ProblemKind::IncludesNotLoaded => text("hss-problem-unreadable"),
+        ProblemKind::CannotCompile(reasons) => read_only_text(reasons, cx),
+    }
+}
+
+/// Why a `.hss` is open read-only and can't compile, as one sentence.
+pub fn read_only_text(reasons: &[ReadOnlyReason], cx: &App) -> SharedString {
+    let text = |id| with_app_i18n(cx, |i18n| i18n.get(id).into_owned()).into();
+    let with = |id, name, value: &str| {
+        with_app_i18n(cx, |i18n| {
+            said(i18n, id, vec![(name, FluentValue::from(value.to_owned()))])
+        })
+        .into()
+    };
+    match reasons.first() {
+        Some(ReadOnlyReason::HigherVersion(_) | ReadOnlyReason::HigherEngine(_)) => {
+            text("hss-problem-newer-version")
+        }
+        Some(ReadOnlyReason::UnknownRequiredFeature(name)) => {
+            with("hss-problem-unknown-feature", "name", name)
+        }
+        Some(ReadOnlyReason::UnsupportedTextFormat(name)) => {
+            with("hss-problem-text-format", "name", name)
+        }
+        Some(ReadOnlyReason::GitConflictMarkers) => text("hss-problem-git-conflict"),
+        Some(ReadOnlyReason::ParseErrors) | None => text("hss-problem-unreadable"),
+    }
 }
 
 /// "Row 214, column 11 · before line 7".

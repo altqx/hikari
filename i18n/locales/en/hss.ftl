@@ -70,7 +70,7 @@ hss-making-lines = { $count ->
 
 hss-stop-making-lines = Cancel
 
-hss-ass-not-made = The file has a problem in line { $line } of { $file }.
+hss-ass-not-made = Row { $row } of { $file }: { $why }
 
 hss-convert-title = Convert to .hss
 

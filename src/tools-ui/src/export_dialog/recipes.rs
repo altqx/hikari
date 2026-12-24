@@ -235,9 +235,11 @@ impl ExportDialogView {
         let shown = std::mem::take(&mut self.recipes.failure);
         if !shown.is_empty() && self.problem == shown {
             self.problem.clear();
+            self.show_problems = false;
         }
         if result == EditResult::Failed {
             self.problem = text_1("documents-could-not-be-saved-d32f0e79", file, cx).to_string();
+            self.show_problems = false;
             self.recipes.failure = self.problem.clone();
         }
     }

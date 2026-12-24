@@ -1,11 +1,11 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gpui::AppContext as _;
 use hikari_panel_workspace::{LogSeverity, app_log};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    I18nEntity, LogNoticeRequest, ToastHandle, ToastHost, ToastLevel, log_line, log_notice,
-    post_notice,
+    CommandRegistry, I18nEntity, LogNoticeRequest, ToastHandle, ToastHost, ToastLevel, log_line,
+    log_notice, post_notice,
 };
 
 #[test]
@@ -135,6 +135,41 @@ fn every_notice_and_toast_is_in_the_one_app_log_once_and_only_notices_pop_toasts
                     (LogSeverity::Error, String::new(), "Not saved".into()),
                     (LogSeverity::Info, "Settings".into(), "unseen".into()),
                 ]
+            );
+            drop(log);
+
+            toasts.update(cx, |toasts, cx| toasts.set_enabled(true, cx));
+            let seen = Arc::new(Mutex::new(None));
+            let captured = Arc::clone(&seen);
+            cx.default_global::<CommandRegistry>().register_handler(
+                "test.notice_action",
+                move |args, _, _| {
+                    *captured.lock().unwrap() = Some(args.clone());
+                    Ok(serde_json::Value::Null)
+                },
+            );
+            post_notice(
+                cx,
+                LogNoticeRequest::new(LogSeverity::Warning, "Export", "problem").action(
+                    "hss-bar-show-problems",
+                    "test.notice_action",
+                    serde_json::json!({ "document": 7 }),
+                ),
+            );
+            let button = toasts
+                .read(cx)
+                .toasts_in(WindowId(0))
+                .last()
+                .expect("action toast")
+                .actions
+                .first()
+                .cloned()
+                .expect("toast action button");
+            assert_eq!(button.label_ftl, "hss-bar-show-problems");
+            (button.action.expect("action callback"))(cx);
+            assert_eq!(
+                *seen.lock().unwrap(),
+                Some(serde_json::json!({ "document": 7 }))
             );
         });
         Ok(())

@@ -17,9 +17,9 @@ use hikari_shell::controls::{
     expect_row_height, reveal_row, tinted_icon,
 };
 use hikari_shell::{
-    EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    LogNoticeRequest, LogPost, PanelDescriptor, PanelRegistration, ToastHandle, ToastLevel,
-    active_theme, colour_to_rgba, panel_padding_px,
+    CommandRegistry, EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, LogNoticeRequest, LogPost, PanelDescriptor, PanelRegistration,
+    ToastButton, ToastHandle, ToastLevel, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled};
 
@@ -526,8 +526,23 @@ fn pop_notice(request: &LogNoticeRequest, entry: Option<i32>, cx: &mut App) {
         (request.title.clone(), request.text.clone())
     };
     let details = entry.filter(|_| !request.details.is_empty());
+    let actions = request
+        .action
+        .as_ref()
+        .map(|action| {
+            let command = action.command;
+            let args = action.args.clone();
+            ToastButton::new(
+                action.label_ftl,
+                Some(Arc::new(move |cx: &mut App| {
+                    let _ = CommandRegistry::dispatch_global(command, &args, None, cx);
+                })),
+            )
+        })
+        .into_iter()
+        .collect();
     toasts.update(cx, |host, cx| {
-        host.push_logged(level, title, text, details, request.window, cx);
+        host.push_logged(level, title, text, details, request.window, actions, cx);
     });
 }
 

@@ -104,7 +104,7 @@ pub use external_problems::{
     ExternalProblems, ExternalProblemsChanged, ExternalSet, ExternalSetKey, external_problems,
     external_sources,
 };
-pub use file_problems::{diagnostic_text, file_text, generator_text};
+pub use file_problems::{diagnostic_text, file_text, generator_text, problem_text, read_only_text};
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
     FindReplacePanelRegistration, FindReplacePanelView, OpenFoundFile, OpenedFound,
@@ -757,6 +757,15 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 HotkeyWindow::Global,
             ));
             reg.register_handler(SHOW_PROBLEMS_COMMAND_ID, |args, _window, cx| {
+                if let Some(id) = args.get("document").and_then(Value::as_u64).map(DocumentId)
+                    && let Some(workspace) = cx
+                        .try_global::<WorkspaceHandle>()
+                        .map(|handle| handle.0.clone())
+                {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.set_active(id, cx);
+                    });
+                }
                 let line = args.get("line").and_then(Value::as_u64).map(LineId);
                 let block = args.get("block").and_then(Value::as_str).map(str::to_owned);
                 problems_panel::in_shown_qc_notes_panel(cx, move |panel, window, cx| {
