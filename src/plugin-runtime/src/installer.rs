@@ -390,18 +390,27 @@ impl Installer {
         self.folders.plugins.join(".previous").join(id)
     }
 
+    /// The HikariSub version `manifest` asks for when this one is older.
+    pub fn needs_newer_hikari(&self, manifest: &Manifest) -> Option<MinHikariVersion> {
+        manifest
+            .min_hikari
+            .filter(|min| !self.app_version.is_empty() && !min.satisfied_by(&self.app_version))
+    }
+
+    fn refuse_unfit(&self, manifest: &Manifest) -> Result<(), InstallRefusal> {
+        if let Some(needed) = self.needs_newer_hikari(manifest) {
+            return Err(InstallRefusal::needs_newer_hikari(needed));
+        }
+        if manifest.has_only_old_code() {
+            return Err(InstallRefusal::old_code());
+        }
+        Ok(())
+    }
+
     fn open_review(&self, files: Vec<PackageFile>) -> Result<InstallReview, InstallRefusal> {
         let package = open_package(files, self.api_version, &self.content_checks)
             .map_err(InstallRefusal::from_package)?;
-        if !self.app_version.is_empty()
-            && let Some(min_ver) = package.manifest.min_hikari
-            && !min_ver.satisfied_by(&self.app_version)
-        {
-            return Err(InstallRefusal::needs_newer_hikari(min_ver));
-        }
-        if package.manifest.has_only_old_code() {
-            return Err(InstallRefusal::old_code());
-        }
+        self.refuse_unfit(&package.manifest)?;
         let registry = load_registry(&self.folders.registry).map_err(InstallRefusal::registry)?;
         let installed = registry.get(&package.manifest.id);
         let installed_version = installed.map(|i| i.version.clone()).unwrap_or_default();
@@ -486,9 +495,7 @@ impl Installer {
         let files = read_plugin_folder(folder).map_err(InstallRefusal::from_package)?;
         let package = open_package(files, self.api_version, &self.content_checks)
             .map_err(InstallRefusal::from_package)?;
-        if package.manifest.has_only_old_code() {
-            return Err(InstallRefusal::old_code());
-        }
+        self.refuse_unfit(&package.manifest)?;
         let stored = load_registry(&self.folders.registry).map_err(InstallRefusal::registry)?;
         let mut change = Change::Install;
         let mut installed_version = String::new();
@@ -694,10 +701,8 @@ impl Installer {
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
         if enabled && !self.app_version.is_empty() {
             let manifest = self.installed_manifest(id)?;
-            if let Some(min_ver) = manifest.min_hikari
-                && !min_ver.satisfied_by(&self.app_version)
-            {
-                return Err(format!("Needs HikariSub {min_ver}"));
+            if let Some(needed) = self.needs_newer_hikari(&manifest) {
+                return Err(format!("Needs HikariSub {needed}"));
             }
         }
         self.edit(id, |plugin| plugin.enabled = enabled)

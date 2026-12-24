@@ -214,6 +214,7 @@ async fn reload(plugin: &str, folder: &Path, cx: &mut AsyncApp) {
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
+    use hikari_plugin_runtime::installer::InstallRefusalKind;
 
     use super::*;
     use crate::runtime::PluginRuntimeGlobal;
@@ -299,6 +300,16 @@ mod tests {
             installer.install_dev(&review, &folder).unwrap();
             load_installed_plugins(&rt, cx);
             assert!(rt.with_state(|st| st.runs(&st.plugins[ID])));
+
+            let file = folder.join("hikari-plugin.json");
+            let manifest = std::fs::read_to_string(&file).unwrap();
+            let for_later = r#""api": 1, "hikari": ">=99.0.0""#;
+            std::fs::write(&file, manifest.replace(r#""api": 1"#, for_later)).unwrap();
+            load_installed_plugins(&rt, cx);
+            assert!(!rt.with_state(|st| st.runs(&st.plugins[ID])));
+            assert!(set_plugin_enabled(ID, true, cx).is_err());
+            let refused = installer.review_dev(&folder).unwrap_err();
+            assert_eq!(refused.kind, InstallRefusalKind::NeedsNewerHikari);
         });
         std::fs::remove_dir_all(&root).unwrap();
     }

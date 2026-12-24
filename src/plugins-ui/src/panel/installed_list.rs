@@ -67,14 +67,14 @@ pub(super) enum Failure {
     Stopped,
 }
 
-/// Why a plugin that should run doesn't. One made for an older HikariSub never runs, on or off.
+/// Why a plugin that should run doesn't. One made for an older or a newer HikariSub never runs, on or off.
 pub(super) fn failure(
     plugin: &ManagedPluginSnapshot,
     runs: bool,
     process: Option<ProcessState>,
 ) -> Option<Failure> {
     let has_error = plugin.last_error.is_some();
-    if plugin.manifest.has_only_old_code() {
+    if plugin.manifest.has_only_old_code() || plugin.needed_hikari.is_some() {
         return has_error.then_some(Failure::DidNotStart);
     }
     match process {
