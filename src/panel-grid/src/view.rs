@@ -27,7 +27,6 @@ use hikari_grid_core::{
     ReviewState, RowKind, RowMarkKind as ShownMark, ShowOnly, ShownRow, SourceControlMark,
     SourceKind, column, copy_columns, filter_by, label_slot, line_state, paste_columns,
 };
-use hikari_hss::{HssDocument, HssId, line_makers};
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{HssBinding, is_split_group, move_together};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
@@ -2089,12 +2088,13 @@ impl GridView {
         let session = workspace.session_entity(document)?.read(cx);
         let binding = HssBinding::of(session.document())?;
         let id = binding.hss_id(source)?;
-        let blocks = binding.line_makers(session.document()).of(source);
+        let makers = binding.line_makers(session.document());
+        let blocks = makers.of(source);
         let is_source = !blocks.is_empty()
             || generated_lines(document, cx).is_some_and(|view| view.sources.contains_key(&id));
         is_source.then(|| GeneratedMenu {
             kind: blocks.iter().find_map(|block| GeneratorKind::of(block)),
-            uses_chance: made_by_chance(binding.hss(), &id),
+            uses_chance: makers.run_for(source).into_iter().any(uses_chance),
             has_changes: binding.changes().any(|change| change.source == id),
             source,
             is_hidden: self
@@ -2595,21 +2595,6 @@ impl Render for GridView {
             .child(self.render_rows(window, cx))
             .children(popover)
     }
-}
-
-/// Whether a new seed changes the Lines made from `source`.
-fn made_by_chance(hss: &HssDocument, source: &HssId) -> bool {
-    let mut by_chance = hss
-        .blocks
-        .iter()
-        .filter(|block| uses_chance(block))
-        .peekable();
-    if by_chance.peek().is_none() {
-        return false;
-    }
-    let makers = line_makers(hss);
-    let own = makers.iter().find(|(id, _)| id == source);
-    own.is_some_and(|(_, own)| by_chance.any(|block| block.id().is_some_and(|id| own.contains(id))))
 }
 
 /// A shortcut the Grid shares with the Audio or Video panel does nothing without audio or video.
