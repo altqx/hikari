@@ -47,6 +47,12 @@ struct ClosedIncludeBars(HashMap<DocumentId, HashSet<String>>);
 
 impl Global for ClosedIncludeBars {}
 
+/// Open documents whose included files are being read in the background; `true` asks for one more read after.
+#[derive(Default)]
+struct IncludeChecks(HashMap<DocumentId, bool>);
+
+impl Global for IncludeChecks {}
+
 fn name_of(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -298,6 +304,125 @@ fn change_include(id: DocumentId, include: String, file: Option<PathBuf>, cx: &m
         });
     })
     .detach();
+}
+
+/// Reads the included files of `id` in the background and updates the open tab when their contents or problems differ.
+pub(crate) fn check_changed_includes(id: DocumentId, cx: &mut App) {
+    let Some((hss, document, expected)) = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
+        let ws = ws.0.read(cx);
+        let file = ws.destination(id)?.to_path_buf();
+        let document = ws.session(id, cx)?.document().clone();
+        let binding = HssBinding::of(&document)?;
+        if binding.hss().is_read_only() || binding.hss().header.includes.is_empty() {
+            return None;
+        }
+        let includes = binding.hss().header.includes.clone();
+        Some((file, document, includes))
+    }) else {
+        return;
+    };
+    let checks = cx.default_global::<IncludeChecks>();
+    if let Some(again) = checks.0.get_mut(&id) {
+        *again = true;
+        return;
+    }
+    checks.0.insert(id, false);
+    let hss_path = hss.clone();
+    let read = cx.background_executor().spawn(async move {
+        let folder = hss_path.parent().unwrap_or(Path::new(""));
+        let resolver =
+            FsIncludeResolver::new(&hss_path, nearest_project_root(&hss_path).as_deref());
+        let source = IncludeSource {
+            root_path: &name_of(&hss_path),
+            resolver: &resolver,
+            unsaved: false,
+            folder: Some(folder),
+        };
+        ChangedIncludes::read(&document, |_| {}, &source)
+            .filter(|changed| changed.differs(&document))
+    });
+    cx.spawn(async move |cx| {
+        let changed = read.await;
+        cx.update(|cx| {
+            let again = cx
+                .default_global::<IncludeChecks>()
+                .0
+                .remove(&id)
+                .unwrap_or(false);
+            if let Some(changed) = changed {
+                apply_refreshed_includes(id, &hss, &expected, changed, cx);
+            }
+            if again {
+                check_changed_includes(id, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Refreshes any other open `.hss` tab whose included files may have been written by saving `saved`.
+pub(crate) fn refresh_includes_after_save(saved: DocumentId, cx: &mut App) {
+    let Some(open) = cx
+        .try_global::<WorkspaceHandle>()
+        .map(|ws| ws.0.read(cx).open_documents().to_vec())
+    else {
+        return;
+    };
+    for id in open {
+        if id != saved {
+            check_changed_includes(id, cx);
+        }
+    }
+}
+
+fn apply_refreshed_includes(
+    id: DocumentId,
+    file: &Path,
+    expected: &[IncludeSpec],
+    changed: ChangedIncludes,
+    cx: &mut App,
+) {
+    let Some(session) = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
+        let ws = ws.0.read(cx);
+        (ws.destination(id) == Some(file))
+            .then(|| ws.session_entity(id))
+            .flatten()
+    }) else {
+        return;
+    };
+    let applied = session.update(cx, |session, cx| {
+        let matches = HssBinding::of(session.document()).is_some_and(|binding| {
+            binding.hss().header.includes == expected && changed.differs(session.document())
+        });
+        if !matches {
+            return false;
+        }
+        session.update_session(cx, |session| {
+            session.amend_documents(|doc| {
+                let same = HssBinding::of(doc).is_some_and(|binding| {
+                    binding.hss().header.includes == expected && changed.differs(doc)
+                });
+                same && changed.clone().apply(doc)
+            })
+        })
+    });
+    if !applied {
+        return;
+    }
+    if cx.has_global::<ClosedIncludeBars>() {
+        let problems: HashSet<String> = binding(id, cx)
+            .map(|hss| {
+                hss.include_problems()
+                    .iter()
+                    .map(|problem| problem.path.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(closed) = cx.global_mut::<ClosedIncludeBars>().0.get_mut(&id) {
+            closed.retain(|path| problems.contains(path));
+        }
+    }
+    crate::banners::changed(cx);
 }
 
 enum NotChanged {
@@ -668,6 +793,106 @@ mod tests {
             assert_eq!(ws.open_documents().len(), 2);
             let active = ws.active_document().unwrap();
             assert_eq!(ws.destination(active), Some(target.as_path()));
+        });
+    }
+
+    #[gpui::test]
+    fn an_open_hss_refreshes_when_an_included_file_changes_in_another_tab_or_outside(
+        cx: &mut TestAppContext,
+    ) {
+        use hikari_subtitle::{Line, Record, SectionKind, SharedLine};
+
+        let op_v1 = "HikariSub Source 1\n\n[style Song]\nfont: 40 Arial\n\n@bbbbbbbb 0:01.000 0:02.000\nstyle: Song\n> La\n";
+        let (desk, op_id, inc_id) = cx.update(|cx| {
+            let desk = Desk::new("changed-include", cx);
+            let _ = desk.start.send(());
+            let op = desk.folder.join("op.hss");
+            let inc = desk.folder.join("inc.hss");
+            fs::write(&op, op_v1).unwrap();
+            fs::write(&inc, GOOD.replace("\n\n@", "\ninclude: op.hss\n\n@")).unwrap();
+            let open = |file: &Path, cx: &mut App| {
+                let args = json!({ "file": file });
+                CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+                desk.workspace.read(cx).active_document().unwrap()
+            };
+            let op_id = open(&op, cx);
+            let inc_id = open(&inc, cx);
+            desk.type_text(op_id, "From tab", cx);
+            desk.save(op_id, "save-op", None, cx);
+            crate::background_save::drain(cx);
+            (desk, op_id, inc_id)
+        });
+        let texts = |cx: &App| -> Vec<String> {
+            let ws = desk.workspace.read(cx);
+            ws.session(inc_id, cx)
+                .unwrap()
+                .document()
+                .lines()
+                .map(|line| String::from_utf8_lossy(&line.text).into_owned())
+                .collect()
+        };
+        let song_size = |cx: &App| -> String {
+            let ws = desk.workspace.read(cx);
+            let doc = ws.session(inc_id, cx).unwrap().document();
+            doc.parts()
+                .sections
+                .iter()
+                .filter(|s| matches!(s.kind, SectionKind::Styles | SectionKind::SsaStyles))
+                .flat_map(|s| s.records.iter())
+                .find_map(|r| match r {
+                    Record::Style(s) if s.name == b"Song" => {
+                        Some(String::from_utf8_lossy(&s.fields[2]).into_owned())
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(texts(cx), ["From tab", "Mine"]);
+            assert!(!desk.is_dirty(inc_id, cx));
+            assert!(!desk.is_dirty(op_id, cx));
+
+            let session = desk.workspace.read(cx).session_entity(inc_id).unwrap();
+            session.update(cx, |session, cx| {
+                let revision = session.session().revision();
+                let edit = |doc: &mut SubtitleDocument| {
+                    let mut line = Line::clone(doc.lines().last().unwrap());
+                    line.text = b"Mine edited".to_vec();
+                    doc.replace_line(SharedLine::new(line))
+                };
+                let cmd = Command::new("Edit", revision, BTreeSet::new(), true, edit);
+                session.run(cmd, cx).unwrap();
+            });
+            fs::write(
+                desk.folder.join("op.hss"),
+                op_v1
+                    .replace("font: 40", "font: 60")
+                    .replace("> La", "> Outside"),
+            )
+            .unwrap();
+            crate::file_bars::check_external_change(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(texts(cx), ["Outside", "Mine edited"]);
+            assert_eq!(song_size(cx), "60");
+            assert!(desk.is_dirty(inc_id, cx));
+
+            let session = desk.workspace.read(cx).session_entity(inc_id).unwrap();
+            session.update(cx, |session, cx| {
+                session.update_session(cx, |session| session.undo());
+            });
+            assert_eq!(texts(cx), ["Outside", "Mine"]);
+            assert!(!desk.is_dirty(inc_id, cx));
+
+            fs::remove_file(desk.folder.join("op.hss")).unwrap();
+            crate::file_bars::check_external_change(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(texts(cx), ["Mine"]);
+            assert!(include_bar(inc_id, cx).unwrap().text.contains("op.hss"));
         });
     }
 }
