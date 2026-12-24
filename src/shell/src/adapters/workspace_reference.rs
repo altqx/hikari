@@ -47,6 +47,7 @@ impl WorkspaceEntity {
                 destination,
                 imported_from,
                 suggested_path: None,
+                track_of: None,
                 known_bytes: Some(staged.file_bytes),
                 generation: 1,
                 last_save: None,
