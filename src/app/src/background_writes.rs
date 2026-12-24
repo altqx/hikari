@@ -9,15 +9,20 @@ static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
 static WRITERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 static AT_ONCE: AtomicBool = AtomicBool::new(false);
 
-/// Writes a file of the closing app off the UI thread. [`finish`] waits for it.
+/// Writes a file off the UI thread. The app doesn't end before the write is over, see [`finish`].
 pub(crate) fn write(job: impl FnOnce() + Send + 'static) {
     lock(&JOBS).push_back(Box::new(job));
     if AT_ONCE.load(Ordering::Relaxed) {
         finish();
         return;
     }
-    if let Ok(writer) = Builder::new().name("last-writes".into()).spawn(run_jobs) {
-        lock(&WRITERS).push(writer);
+    if let Ok(writer) = Builder::new()
+        .name("background-write".into())
+        .spawn(run_jobs)
+    {
+        let mut writers = lock(&WRITERS);
+        writers.retain(|writer| !writer.is_finished());
+        writers.push(writer);
     }
 }
 

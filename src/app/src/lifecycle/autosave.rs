@@ -67,7 +67,7 @@ struct Autosave {
     due: HashMap<DocumentId, Instant>,
     written: HashMap<DocumentId, Latest>,
     changing: HashMap<DocumentId, Change>,
-    pool: TaskPool,
+    pool: Arc<TaskPool>,
     kept_at_quit: KeptAtQuit,
 }
 
@@ -246,7 +246,7 @@ pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
         due: HashMap::new(),
         written: HashMap::new(),
         changing: HashMap::new(),
-        pool: TaskPool::new(1),
+        pool: Arc::new(TaskPool::new(1)),
         kept_at_quit: KeptAtQuit::AllUnsaved,
     });
     register(cx);
@@ -549,6 +549,10 @@ fn keep_unsaved(cx: &mut App) {
         let is_saving = !are_over(&Awaited::Of(vec![id]), cx);
         is_unsaved(id, cx) && (!was_asked || is_saving)
     });
+    if unsaved.is_empty() {
+        cx.global_mut::<Autosave>().kept_at_quit = KeptAtQuit::Only(HashSet::new());
+        return;
+    }
     cx.global_mut::<Autosave>().finish_changes();
     for &id in &unsaved {
         write_autosave(id, cx);
@@ -574,12 +578,16 @@ fn quit(cx: &mut App) {
             discard(id, cx);
         }
     }
-    cx.global_mut::<Autosave>().finish_changes();
-    if let Some((file, path)) = cx.global_mut::<Autosave>().lock.take() {
-        let _ = file.unlock();
-        drop(file);
-        let _ = std::fs::remove_file(path);
-    }
+    let state = cx.global_mut::<Autosave>();
+    let (pool, lock) = (Arc::clone(&state.pool), state.lock.take());
+    crate::background_writes::write(move || {
+        pool.wait_idle();
+        if let Some((file, path)) = lock {
+            let _ = file.unlock();
+            drop(file);
+            let _ = std::fs::remove_file(path);
+        }
+    });
 }
 
 /// Qt's `recoveryBundles`: autosaves left by sessions that have ended.
@@ -1602,6 +1610,36 @@ mod tests {
         let typed = [Some(b"Typed".to_vec())];
         assert_eq!(seen.take(), typed);
         assert_eq!(typed_texts(), typed);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn earlier_copies_that_still_wait_when_the_app_quits_are_written(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hk-autosave-quit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let (release, released) = channel::<()>();
+        cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            install(Some(&folder), cx);
+            cx.global::<Autosave>().pool.submit(move || {
+                let _ = released.recv();
+            });
+            for name in ["one.ass", "two.ass"] {
+                let id = workspace.update(cx, |ws, cx| ws.create_new(cx));
+                document_saved(id, &folder.join(name), Some(name.into()), cx);
+            }
+            quit(cx);
+            cx.remove_global::<Autosave>();
+        });
+        drop(release);
+        crate::background_writes::finish();
+
+        let kept = earlier_saves(&folder.join("recovery"), 1).bundles();
+        let mut kept: Vec<_> = kept.into_iter().map(|kept| kept.latest.bytes).collect();
+        kept.sort();
+        assert_eq!(kept, [b"one.ass", b"two.ass"]);
         let _ = std::fs::remove_dir_all(&folder);
     }
 

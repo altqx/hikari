@@ -2665,7 +2665,7 @@ fn run_save(
     cx: &mut App,
 ) {
     if when == When::BeforeExit {
-        crate::last_writes::write(move || {
+        crate::background_writes::write(move || {
             save.run();
         });
         return;
@@ -3260,7 +3260,7 @@ mod tests {
             assert_eq!(asked(), [None, None], "another file is shown");
 
             session.update(save_for_quit);
-            crate::last_writes::finish();
+            crate::background_writes::finish();
             let written = fs::read_to_string(user_folder.join(LAYOUT_FILE)).unwrap();
             let written: Value = serde_json::from_str(&written).unwrap();
             assert_eq!(written["preset"], "Timing", "the window used last is saved");
