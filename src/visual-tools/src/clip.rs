@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use hikari_subtitle::{Line, LineId};
 
 use crate::tools::{
@@ -422,7 +423,7 @@ pub fn read_vector(text: &str) -> VectorRead {
         out.vector_scale = Some(dscale);
     }
     if dscale > 1 {
-        dscale = legacy::to_int(2.0_f32.powf((dscale as f32) - 1.0));
+        dscale = legacy::to_int(2.0_f32.exact_powf((dscale as f32) - 1.0));
     } else {
         dscale = 1;
     }

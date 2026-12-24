@@ -286,7 +286,12 @@ impl ScriptDialogView {
                     "checkbox" => Widget::Check(cx.focus_handle().tab_stop(true)),
                     "dropdown" => {
                         let name = controller.name_for(index);
-                        let list = cx.new(|cx| ScriptDropdown::new(&spec.items, name, dir, cx));
+                        let control = &controller.controls()[index];
+                        let list = cx.new(|cx| {
+                            let mut list = ScriptDropdown::new(&spec.items, name, dir, cx);
+                            list.show(control.selected, &control.text, cx);
+                            list
+                        });
                         cx.subscribe(&list, move |this, _, Picked(item), cx| {
                             if let Some(control) = this.controller.control_mut(index) {
                                 control.select(*item);
@@ -1804,5 +1809,121 @@ impl Render for ScriptDialogView {
             .children(layers)
             .children(drag)
             .children(save.map(|save| div().absolute().size_0().child(save)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+    use hikari_lua_protocol::{DialogControl, DialogRequest, DialogValue};
+
+    use super::*;
+    use crate::script_dialog::DialogShownOptions;
+
+    fn two_row_dialog(items: &[String]) -> ScriptDialogController {
+        let label = DialogControl {
+            kind: "label".to_owned(),
+            label: "Style".to_owned(),
+            width: 1,
+            height: 1,
+            ..DialogControl::default()
+        };
+        let list = DialogControl {
+            kind: "dropdown".to_owned(),
+            name: "style".to_owned(),
+            y: 1,
+            width: 1,
+            height: 1,
+            text: items[0].clone(),
+            items: items.to_vec(),
+            ..DialogControl::default()
+        };
+        let request = DialogRequest {
+            controls: vec![label, list],
+            ..DialogRequest::default()
+        };
+        let mut controller = ScriptDialogController::new();
+        let shown = DialogShownOptions::default();
+        controller.present("Macro", request, Box::new(|_| {}), "", shown);
+        controller
+    }
+
+    #[gpui::test]
+    fn a_long_list_opens_larger_than_its_small_dialog_and_every_item_can_be_picked(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            hikari_shell::install_shell_globals(cx);
+        });
+        let items: Vec<String> = (1..=60)
+            .map(|n| format!("Karaoke style with a rather long name, number {n:02}"))
+            .collect();
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let host_i18n = i18n.clone();
+        let (_, main) = cx.add_window_view(|_, _| DialogHost::new(host_i18n));
+        let dialog = main
+            .cx
+            .update(|cx| open_script_dialog(two_row_dialog(&items), i18n, cx))
+            .expect("the window has a dialog host");
+        main.run_until_parked();
+        let own = main.update(|_, cx| dialog.window.window(cx)).expect("open");
+        let mut in_dialog = VisualTestContext::from_window(own, main);
+        in_dialog.update(|window, cx| {
+            window.activate_window();
+            dialog
+                .view
+                .update(cx, |view, cx| view.focus_control(1, window, cx));
+        });
+        let before = in_dialog.windows();
+        let list_of = |cx: &mut VisualTestContext| {
+            let list = cx.windows().into_iter().find(|w| !before.contains(w));
+            VisualTestContext::from_window(list.expect("the list has its own window"), cx)
+        };
+        let open_list = |cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes("space");
+            list_of(cx)
+        };
+        let picked = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            assert_eq!(cx.windows().len(), before.len(), "the list closed");
+            let values = cx.read(|cx| dialog.view.read(cx).controller.current_result(0).values);
+            match &values[1] {
+                DialogValue::Text(text) => text.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+
+        let mut list = open_list(&mut in_dialog);
+        let screen = list.update(|window, cx| window.display(cx).unwrap().visible_bounds());
+        let (small, large) = (
+            in_dialog.update(|window, _| window.bounds()),
+            list.update(|window, _| window.bounds()),
+        );
+        assert!(large.size.height > small.size.height, "{small:?} {large:?}");
+        assert_eq!(large.intersect(&screen), large);
+        list.simulate_keystrokes(&["pagedown"; 8].join(" "));
+        list.simulate_keystrokes("enter");
+        assert_eq!(picked(&mut in_dialog), items[59]);
+
+        let mut list = open_list(&mut in_dialog);
+        list.simulate_input("ber 37");
+        list.simulate_keystrokes("enter");
+        assert_eq!(picked(&mut in_dialog), items[36]);
+
+        in_dialog.simulate_keystrokes("b e r space 5");
+        let mut list = list_of(&mut in_dialog);
+        let fitted = list.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.bounds().size.height
+        });
+        assert!(fitted < large.size.height, "{fitted:?} for ten items");
+        list.simulate_keystrokes("enter");
+        assert_eq!(picked(&mut in_dialog), items[49]);
+
+        let mut list = open_list(&mut in_dialog);
+        list.simulate_keystrokes("down escape");
+        assert_eq!(picked(&mut in_dialog), items[49]);
+        assert!(in_dialog.update(|_, cx| dialog.window.is_open(cx)));
     }
 }

@@ -1112,6 +1112,7 @@ fn parse_template_comment(
 }
 
 /// Which Lines of an `.ass` are karaoke: Dialogue with `\k` tags, and the Comments that a template or graph selects.
+/// A block has one kind of them, so a Dialogue that mixes `\k`, `\kf` and `\ko` is one only when its own look isn't shown.
 #[derive(Debug, Clone, Default)]
 pub struct KaraokeSources {
     all_styles: bool,
@@ -1154,33 +1155,37 @@ impl KaraokeSources {
     pub fn has(&self, line: &LineView<'_>) -> bool {
         let effect = line.effect.trim_ascii();
         let is_named = effect.eq_ignore_ascii_case(b"karaoke");
+        let is_selected = self.all_styles || self.styles.contains(line.style);
         if line.comment {
-            is_named && (self.all_styles || self.styles.contains(line.style))
-        } else {
-            (is_named || effect.is_empty()) && has_karaoke_tags(&String::from_utf8_lossy(line.text))
+            return is_named && is_selected;
         }
+        if !is_named && !effect.is_empty() {
+            return false;
+        }
+        let text = String::from_utf8_lossy(line.text);
+        let mut tags = karaoke_tags(&text);
+        tags.next()
+            .is_some_and(|first| is_selected || tags.all(|tag| tag == first))
     }
 }
 
 /// Whether `text` holds a `\k`, `\kf`, `\ko` or `\K` tag inside an override block.
 pub fn has_karaoke_tags(text: &str) -> bool {
-    let bytes = text.as_bytes();
+    karaoke_tags(text).next().is_some()
+}
+
+/// The `\k`, `\kf`, `\ko` and `\K` tags inside the override blocks of `text`.
+fn karaoke_tags(text: &str) -> impl Iterator<Item = KaraokeTag> {
     let mut in_brace = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'{' => in_brace = true,
-            b'}' => in_brace = false,
-            b'\\' if in_brace => {
-                if let Some((_, _dur, _consumed)) = parse_k_tag_at(text, i) {
-                    return true;
-                }
-            }
+    text.char_indices().filter_map(move |(at, c)| {
+        match c {
+            '{' => in_brace = true,
+            '}' => in_brace = false,
+            '\\' if in_brace => return parse_k_tag_at(text, at).map(|(tag, ..)| tag),
             _ => {}
         }
-        i += 1;
-    }
-    false
+        None
+    })
 }
 
 pub(crate) fn parse_k_tag_at(text: &str, backslash_idx: usize) -> Option<(KaraokeTag, u64, usize)> {

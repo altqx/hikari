@@ -1,5 +1,6 @@
 use crate::diagnostics::{HssDiagnostic, ReadOnlyReason};
 use crate::generated_change::ChangeBlock;
+use crate::graph_scope::is_same_style;
 use crate::id::HssId;
 use crate::time::format_hss_number;
 use hikari_ass::{extradata_line, parse_extradata_line};
@@ -754,6 +755,15 @@ impl TemplateBlock {
     /// Whether it runs on the karaoke of `style`.
     pub fn selects(&self, style: &str) -> bool {
         self.all || self.styles.is_empty() || self.styles.iter().any(|name| name == style)
+    }
+}
+
+impl GraphBlock {
+    /// Whether it runs on the karaoke of `style`.
+    pub fn selects(&self, style: &str) -> bool {
+        self.style
+            .as_ref()
+            .is_none_or(|name| is_same_style(name, style))
     }
 }
 

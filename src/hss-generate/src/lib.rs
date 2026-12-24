@@ -2,6 +2,7 @@
 
 mod cache;
 mod chance;
+mod copy_effect;
 #[cfg(test)]
 mod effect_tests;
 mod fields;
@@ -30,8 +31,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use cache::{CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, read_back};
 pub use chance::uses_chance;
+pub use copy_effect::{CopiedEffect, PastedEffect, copy_effect, paste_effect};
 pub use frames::{frames_animations, frames_items};
-pub use gradient::{gradient_spec, settled_gradient, write_gradient};
+pub use gradient::{blends_its_sources, gradient_spec, settled_gradient, write_gradient};
 pub use gradient_edit::{kept_gradients, set_gradient};
 pub use installed_fonts::InstalledFonts;
 pub use layers::{layer_items, layer_options};

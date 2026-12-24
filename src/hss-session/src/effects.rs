@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 pub enum EffectRefusal {
     /// It is karaoke, from an included file, or the name of a group.
     NotALine(LineId),
-    /// Another effect or motion makes Lines from it, see [`generator_of`].
+    /// Another effect or motion, see [`generator_of`], or a graph makes Lines from it.
     OtherGenerator(LineId),
     Id(IdError),
 }
@@ -72,6 +72,28 @@ pub fn release_sources(hss: &mut HssDocument, sources: &[HssId], of: impl Fn(&Hs
     });
 }
 
+/// Takes `sources` out of every effect and motion block, with the changes of their generated Lines, but for those of
+/// a block that `still_makes` picks. Gives how many changes went, for [`note_left_out`](crate::note_left_out).
+pub fn release_effects(
+    hss: &mut HssDocument,
+    sources: &[HssId],
+    still_makes: impl Fn(&HssBlock) -> bool,
+) -> usize {
+    let still: BTreeSet<HssId> = hss
+        .blocks
+        .iter()
+        .filter(|block| still_makes(block))
+        .filter_map(|block| block.id().cloned())
+        .collect();
+    release_sources(hss, sources, |_| true);
+    let before = hss.blocks.len();
+    hss.blocks.retain(|block| match block {
+        HssBlock::Change(change) => !sources.contains(&change.source) || still.contains(&change.by),
+        _ => true,
+    });
+    before - hss.blocks.len()
+}
+
 fn with_comments_of(items: &[ExtraItem], before: &[ExtraItem]) -> Vec<ExtraItem> {
     let mut before: Vec<&ExtraItem> = before.iter().collect();
     let mut comments_of = |key: &str| {
@@ -104,6 +126,7 @@ pub fn check_effect(
     let Some(binding) = HssBinding::of(document) else {
         return Ok(());
     };
+    let chosen = binding.hss.lines_chosen_by_graphs();
     for &line in lines {
         let names_group = document
             .line(line)
@@ -112,10 +135,15 @@ pub fn check_effect(
         if names_group || !matches!(origin, None | Some(OriginKind::Own { .. })) {
             return Err(EffectRefusal::NotALine(line));
         }
-        let made_by = binding.hss_id(line);
-        let made_by = made_by.and_then(|id| generator_of(&binding.hss, &id));
+        let id = binding.hss_id(line);
+        let made_by = id.as_ref();
+        let made_by = made_by.and_then(|id| generator_of(&binding.hss, id));
         let same = |made_by: &HssBlock| matches!(made_by, HssBlock::Effect(e) if e.kind == *kind);
-        if made_by.is_some_and(|made_by| !same(made_by)) {
+        let by_other = match made_by {
+            Some(made_by) => !same(made_by),
+            None => id.is_some_and(|id| chosen.contains(&id)),
+        };
+        if by_other {
             return Err(EffectRefusal::OtherGenerator(line));
         }
     }

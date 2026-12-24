@@ -15,7 +15,7 @@ use crate::graph::{
     graph_text, is_generated_by, is_graph_name, is_node_id, node_field, node_ports,
 };
 use crate::graph_blocks::{
-    add_block, delete_block, edit_block, graph_block, graph_body, runs_its_own_graphs,
+    add_block, delete_block, edit_block, graph_block, graph_body, runs_its_own_graphs, stored_style,
 };
 use crate::math_ops::{self, Operation};
 use crate::tags::{TagValueKind, node_tag_spec};
@@ -1029,15 +1029,18 @@ pub fn edit_graph(
 ) -> Result<(), CommandRefusal> {
     if let Some(block) = graph_block(session.document(), graph_line_id) {
         let body = graph_body(graph);
-        let all_styles = graph.all_styles;
         if block.body == body {
             return Ok(());
         }
-        let style = first_karaoke_style(session.document());
+        let needs_style = !graph.all_styles && block.style.is_none();
+        let style = needs_style.then(|| {
+            let shown = first_karaoke_style(session.document());
+            stored_style(session.document(), &shown)
+        });
         return edit_block(session, graph_line_id, "Edit graph", |block| {
             block.body = body;
-            if !all_styles {
-                block.style.get_or_insert(style);
+            if style.is_some() {
+                block.style = style;
             }
         });
     }
@@ -1070,8 +1073,9 @@ pub fn set_graph_style(
     style: &str,
 ) -> Result<(), CommandRefusal> {
     if graph_block(session.document(), graph_line_id).is_some() {
+        let style = stored_style(session.document(), style);
         return edit_block(session, graph_line_id, "Edit graph", |block| {
-            block.style = Some(style.to_owned());
+            block.style = Some(style);
         });
     }
     let style_bytes = style.as_bytes().to_vec();

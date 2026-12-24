@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use gpui::{
@@ -7,18 +7,21 @@ use gpui::{
 };
 use hikari_grid_core::{FoldState, GridColumn, MadeRow, MadeRun, ShownRow, SourceTool, line_state};
 use hikari_hss::{EffectKind, GeneratedAssLine, GeneratorFailure, HssId};
-use hikari_hss_session::{GeneratedView, Generator, HssBinding, SlowSource, SourceState};
+use hikari_hss_session::{
+    BlockFailure, GeneratedLines, GeneratedView, Generator, HssBinding, SlowSource, SourceState,
+};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::{
     CommandRegistry, LiteralMenuItem, MenuItem, SlowSources, TOGGLE_GENERATED_IN_PICTURE,
     generator_failure_text, slow_line_label,
 };
-use hikari_subtitle::LineId;
+use hikari_subtitle::{LineId, NativeSource};
 use hikari_theme::Colour;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::cache::{ElidedKey, ShapeKey};
 use crate::colors::{GridPalette, colour_to_hsla};
+use crate::context_menu::{EDIT_EFFECT, GeneratorKind};
 use crate::folds::paint_arrow;
 use crate::geometry::{FOLD_INDENT, GROUP_INDENT};
 use crate::karaoke_strip::paint_source_glyph;
@@ -31,6 +34,8 @@ use crate::view::{
 pub const ASK_BAKE: &str = "hss.generated.ask_bake";
 const UNDO_CHANGE: &str = "hss.generated.undo_change";
 const SHOW_PROBLEMS: &str = "app.hss.show_problems";
+const ASK_ABOUT_LUA: &str = "app.hss.ask_about_lua";
+const EDIT_TEMPLATE: &str = "app.hss.edit_template";
 const MADE_LINE_ALPHA: u8 = 153;
 const MADE_NUMBER: &str = "↳";
 const LABEL_PAD: f32 = 7.0;
@@ -130,11 +135,22 @@ fn label_bounds(cell: Bounds<Pixels>, width: f32) -> Bounds<Pixels> {
     )
 }
 
+/// What the places of the made Lines were found from.
+struct PlacedFor {
+    native: Option<NativeSource>,
+    structure: u64,
+    hidden: bool,
+    sources: Arc<BTreeMap<HssId, SourceState>>,
+    lines: Arc<GeneratedLines>,
+}
+
 /// The made Lines of the shown Document, which one is current, and their words.
 #[derive(Default)]
 pub(crate) struct MadeRuns {
     view: GeneratedView,
     hidden: bool,
+    runs: Vec<MadeRun>,
+    placed_for: Option<PlacedFor>,
     info: HashMap<LineId, MadeInfo>,
     words: HashMap<LineId, MadeWords>,
     label_widths: HashMap<LineId, f32>,
@@ -142,6 +158,21 @@ pub(crate) struct MadeRuns {
     slow: Arc<SlowSources>,
     generation: u64,
     cursor: Option<MadeRow>,
+}
+
+impl PlacedFor {
+    fn has_places_of(&self, other: &Self) -> bool {
+        let same_file = match (&self.native, &other.native) {
+            (Some(native), Some(other)) => native.is_same(other),
+            (None, None) => true,
+            _ => false,
+        };
+        same_file
+            && self.structure == other.structure
+            && self.hidden == other.hidden
+            && (Arc::ptr_eq(&self.sources, &other.sources)
+                || self.sources.keys().eq(other.sources.keys()))
+    }
 }
 
 impl MadeRuns {
@@ -274,6 +305,8 @@ impl GridView {
         }
         self.made.view = view;
         self.made.hidden = !shown;
+        self.made.generation += 1;
+        self.made.words.clear();
         let top = self.top_visible_row();
         let shown = self.filter.shown_row(top);
         self.place_made_runs();
@@ -310,41 +343,94 @@ impl GridView {
         }
     }
 
-    /// Finds the sources of the made Lines again, after the Document or the Lines changed.
+    /// Puts the made Lines below their sources again, after the Document or the Lines changed.
     pub(crate) fn place_made_runs(&mut self) {
-        let sources = Arc::clone(&self.made.view.sources);
-        let generated = Arc::clone(&self.made.view.lines);
+        let now = PlacedFor {
+            native: self
+                .last_doc
+                .as_ref()
+                .and_then(|doc| doc.parts().native.clone()),
+            structure: self.model.structure_generation(),
+            hidden: self.made.hidden,
+            sources: Arc::clone(&self.made.view.sources),
+            lines: Arc::clone(&self.made.view.lines),
+        };
+        let placed = self.made.placed_for.as_ref();
+        let same_places = placed.is_some_and(|placed| placed.has_places_of(&now));
+        let same_lines = placed.is_some_and(|placed| Arc::ptr_eq(&placed.lines, &now.lines));
+        self.made.placed_for = Some(now);
+        if same_places && same_lines {
+            self.keep_cursor_on_a_row();
+            return;
+        }
+        let had_runs = !self.made.runs.is_empty();
+        if !same_places {
+            self.find_made_runs();
+        }
+        if !had_runs && self.made.runs.is_empty() {
+            return;
+        }
+        self.made.generation += 1;
+        self.made.words.clear();
+        if self.count_made_lines() || !same_places {
+            self.filter
+                .set_made_runs(&self.model, self.made.runs.clone());
+            self.keep_cursor_on_a_row();
+        }
+    }
+
+    fn find_made_runs(&mut self) {
+        let sources = &self.made.view.sources;
         let document = self.last_doc.as_ref();
         let places = document
             .filter(|_| !self.made.hidden && !sources.is_empty())
             .and_then(|doc| Some(HssBinding::of(doc)?.run_places(doc, sources.keys())))
             .unwrap_or_default();
-        if places.is_empty() && self.made.info.is_empty() {
-            return;
-        }
-        self.made.generation += 1;
-        self.made.words.clear();
         self.made.info.clear();
-        let mut runs = Vec::with_capacity(places.len());
+        self.made.runs.clear();
         for place in places {
             let info = MadeInfo {
                 id: place.id.clone(),
                 generator: place.generator,
             };
             self.made.info.insert(place.source, info);
-            runs.push(MadeRun {
+            self.made.runs.push(MadeRun {
                 source: place.source,
                 last: place.last,
-                count: generated.get(place.id).map_or(0, Vec::len),
+                count: 0,
             });
         }
-        self.filter.set_made_runs(&self.model, runs);
-        self.keep_cursor_on_a_row();
     }
 
+    /// True when a source has more or fewer made Lines than before.
+    fn count_made_lines(&mut self) -> bool {
+        let MadeRuns {
+            view, info, runs, ..
+        } = &mut self.made;
+        let mut changed = false;
+        for run in runs {
+            let lines = info.get(&run.source).and_then(|it| view.lines.get(&it.id));
+            let count = lines.map_or(0, Vec::len);
+            changed |= std::mem::replace(&mut run.count, count) != count;
+        }
+        changed
+    }
+
+    /// A cursor whose generated Line is gone goes to the last one of the same source.
     fn keep_cursor_on_a_row(&mut self) {
-        let shown = |row: &MadeRow| self.filter.proxy_row_of_made(*row).is_some();
-        self.made.cursor = self.made.cursor.filter(shown);
+        let Some(row) = self.made.cursor else {
+            return;
+        };
+        let count = self.made.info.get(&row.source).map_or(0, |info| {
+            self.made.view.lines.get(&info.id).map_or(0, Vec::len)
+        });
+        self.made.cursor = count
+            .checked_sub(1)
+            .map(|last| MadeRow {
+                index: row.index.min(last),
+                ..row
+            })
+            .filter(|row| self.filter.proxy_row_of_made(*row).is_some());
     }
 
     pub(crate) fn forget_made_runs(&mut self) {
@@ -459,18 +545,19 @@ impl GridView {
         source: LineId,
         x: f32,
         only: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.has_eye(source) && self.label_icon_at(source, x) == Some(0) {
             let args = json!({ "line": source.0, "only": only });
-            cx.defer(move |cx| {
-                let _ =
-                    CommandRegistry::dispatch_global(TOGGLE_GENERATED_IN_PICTURE, &args, None, cx);
-            });
+            run_after_press(TOGGLE_GENERATED_IN_PICTURE, args, window, cx);
         } else if let Some(SourceState::Failed(failures)) = self.made.state(source) {
-            let failure = failures.first().map(|it| it.failure.clone());
+            let failure = failures.first().cloned();
             self.apply_row_click(proxy_row, Modifiers::default(), cx);
-            self.open_what_fixes(source, failure.as_ref(), cx);
+            let (command, args) = self
+                .what_fixes(failure.as_ref())
+                .unwrap_or((SHOW_PROBLEMS, json!(null)));
+            run_after_press(command, args, window, cx);
         } else {
             self.toggle_made_run(source, cx);
         }
@@ -496,23 +583,26 @@ impl GridView {
         (self.label_icon_at(source, x) == Some(place)).then_some(source)
     }
 
-    fn open_what_fixes(
-        &self,
-        source: LineId,
-        failure: Option<&GeneratorFailure>,
-        cx: &mut Context<Self>,
-    ) {
-        let asks_for_lua = failure == Some(&GeneratorFailure::LuaNotAllowed);
-        let row = self.model.row_of(source);
-        let tool = row
-            .and_then(|row| self.model.source_row(row)?.tool)
-            .filter(|_| !asks_for_lua);
-        match tool {
-            Some(tool) => self.open_source_tool(tool, cx),
-            None => cx.defer(|cx| {
-                let _ = CommandRegistry::dispatch_global(SHOW_PROBLEMS, &json!(null), None, cx);
-            }),
+    fn what_fixes(&self, failed: Option<&BlockFailure>) -> Option<(&'static str, Value)> {
+        let failed = failed?;
+        if failed.failure == GeneratorFailure::LuaNotAllowed {
+            return Some((ASK_ABOUT_LUA, json!(null)));
         }
+        let binding = HssBinding::of(self.last_doc.as_ref()?)?;
+        let mut blocks = binding.blocks();
+        let block = blocks.find(|block| block.id() == Some(&failed.block))?;
+        let tool = match GeneratorKind::of(block)? {
+            GeneratorKind::Template => {
+                let args = json!({ "block": failed.block.as_str() });
+                return Some((EDIT_TEMPLATE, args));
+            }
+            GeneratorKind::Graph => return Some((EDIT_EFFECT, json!(null))),
+            GeneratorKind::Gradient => SourceTool::Gradient,
+            GeneratorKind::Layers => SourceTool::Layers,
+            GeneratorKind::Motion => SourceTool::Motion,
+            GeneratorKind::Frames => SourceTool::Frames,
+        };
+        Some((tool_command(tool)?, json!({ "edit": true })))
     }
 
     pub(crate) fn toggle_made_run(&mut self, source: LineId, cx: &mut Context<Self>) {
@@ -743,14 +833,6 @@ impl GridView {
         })
     }
 
-    pub(crate) fn open_source_tool(&self, tool: SourceTool, cx: &mut Context<Self>) {
-        let command = tool_command(tool);
-        cx.defer(move |cx| {
-            let args = json!({ "edit": true });
-            let _ = CommandRegistry::dispatch_global(command, &args, None, cx);
-        });
-    }
-
     /// The tool whose glyph is at this point, beside the number of its source.
     pub(crate) fn source_tool_at(&self, x: f32, proxy_row: usize) -> Option<SourceTool> {
         let column = self.layout.index_of(GridColumn::Number)?;
@@ -760,6 +842,18 @@ impl GridView {
         let source = self.model.source_row(self.filter.source_row(proxy_row)?)?;
         source.tool.filter(|_| glyph.contains(&x))
     }
+}
+
+/// Runs `command` once the click has chosen its Line.
+pub(crate) fn run_after_press(
+    command: &'static str,
+    args: Value,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.defer(cx, move |window, cx| {
+        let _ = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
+    });
 }
 
 /// What to do once a generated Line is an ordinary one.
@@ -807,11 +901,12 @@ pub(crate) const fn tool_icon(tool: SourceTool) -> &'static str {
     }
 }
 
-const fn tool_command(tool: SourceTool) -> &'static str {
-    match tool {
+/// Opens the settings of the tool's block. A `frames` block has none.
+pub(crate) const fn tool_command(tool: SourceTool) -> Option<&'static str> {
+    Some(match tool {
         SourceTool::Gradient => "VIDEO_TOOL_GRADIENT",
         SourceTool::Layers => "GLOBAL_BLUR_AND_GLOW_LAYERS",
-        SourceTool::Frames => "GRID_SPLIT_BY_FRAME",
         SourceTool::Motion => "GLOBAL_APPLY_MOTION_DATA",
-    }
+        SourceTool::Frames => return None,
+    })
 }

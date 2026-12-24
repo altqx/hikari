@@ -21,7 +21,7 @@ How the Grid shows the [HikariSub Source File](../formats/hss.md)'s kinds of dat
 | Generated Line | Unfolded: at 60 % opacity, indented 12 units under its source line, with no row number (the # column shows `↳`). One that the user changed has a dot | Enter and typing go to the source line first ([below](#typing-in-a-generated-line)) |
 | Included Line | `muted`, with the file name ("op.hss") in the # column's tooltip and a 3-unit `line` stripe at the leading edge | Read-only. **Open include** opens the file |
 
-- **Marks** on a row's # column: a note is the `qc-notes` glyph (a review note in `accent`, a QC note as today), a bookmark as today, and a source with an effect or motion block has the tool's glyph (`tool-gradient`, `motion-apply`). A click on that glyph opens the tool on its block. Source control's row marks sit beside them ([source-control.md](source-control.md#row-marks)).
+- **Marks** on a row's # column: a note is the `qc-notes` glyph (a review note in `accent`, a QC note as today), a bookmark as today, and a source with an effect or motion block has the tool's glyph (`tool-gradient`, `motion-apply`). A click on that glyph opens the tool on its block; `split-frames` has no settings, so a click there only selects the row. Source control's row marks sit beside them ([source-control.md](source-control.md#row-marks)).
 - **Columns.** Karaoke rows leave CPS and Wraps empty.
 
 ## The label of a source line
@@ -37,7 +37,7 @@ A switch for each tab, **Show generated lines**, on at first. It is for everythi
 
 - **On:** the picture shows the generated lines, and the Grid has their labels. A source line whose generated lines aren't there (not allowed, or never made yet) shows as itself.
 - **Off:** the picture shows the source lines without a generator: karaoke as its plain `\k` Lines, a Line without its gradient or motion. The Grid leaves the generated lines out. The picture says "Source lines" in its corner, so nobody takes an effect for lost. Screenshots and exports don't have that text.
-- **The source lines can be edited in both**, and the picture follows the typing.
+- **The source lines can be edited in both**, and the picture follows the typing. With the switch on, the generated Lines of the source are made from what is typed so far, one run after the other, without waiting for a pause. Bake waits until the edit is committed.
 - **Switching is immediate.** The made lines are kept, and nothing is made again. The selection, the active Line, the Grid's scroll place and the video frame stay.
 - **Hold to compare:** while its button beside the switch, or the Video panel's **Compare with the source** key (`\`), is held, the picture shows the other view. The Grid stays as it is.
 - **It only changes what is shown**, never the file, undo, the unsaved mark, Export, `hikarisub compile`, muxing or the `.ass` beside the file.
@@ -77,10 +77,10 @@ Typing in, pasting into or deleting a generated Line doesn't change it. The shar
 Q901:
 
 - **The syllable bar** (the audio view's karaoke row, [karaoke-layout.md](karaoke-layout.md#the-syllable-bar)) edits the block directly. Moving a boundary changes the `~` offsets, and split and join add or remove syllables. A second 16-unit row under it holds the readings; double-clicking it edits the syllable's reading. Highlights are drawn as thinner boxes after their syllable, split at their start. Shift+click selects from the current syllable to the clicked one. A block has one tag kind, so the command that switches long syllables between `\k` and `\kf` switches the whole block.
-- **The Line editor** shows a karaoke block as syllable text: syllables separated by `|`, a word break as `_`, and a reading in brackets after its syllable, for example `明日[あした]|ま|た_`. Typing changes syllable text and keeps each syllable's time. Typing a `|` splits a syllable, sharing its time by text length as Aegisub's split does, and deleting one joins two. The block's start and end are the editor's time fields as for any Line.
+- **The Line editor** shows a karaoke block as syllable text: syllables separated by `|`, a word break as `_`, and a reading in brackets after its syllable, for example `明日[あした]|ま|た_`. Typing changes syllable text and keeps each syllable's time. Typing a `|` splits a syllable, sharing its time by text length as Aegisub's split does, and deleting one joins two. The block's start and end are the editor's time fields as for any Line. Until the edit is applied, times come from the block as it was, so a `|` that is deleted and typed again has its time back. A backslash makes `_`, `[` or `]` text. A `|` (or `｜`) always separates, also after a backslash, because in a `[karaoke]` block it would start the reading; only inside a reading does `\|` stand for one. Override blocks stay as they are. Highlights aren't in the text; they stay at their times. **Split here** works beside a `|` and cuts the Line where the next syllable starts. The kanji line and the translation stay with the first part. The kanji and translation Lines show their own text.
 - **The kanji timer** pairs the block's syllables with its kanji text and writes `kanji:`, so the pairing is kept. A kanji Line of its own moves into the block when the two have the same times, layer, margins, actor and effect; otherwise it becomes a karaoke block in its own style. Skip writes `kanji-skip`.
 - **Inline-fx** is set on the selected syllables from the syllable bar's context menu (**Edit reading…**, **Set inline-fx…**, **Clear inline-fx**), which the **Syllable commands** menu has too.
-- **A Line that gets `\k` tags** becomes a karaoke block, whether they are typed, pasted or set in the audio panel, unless it has something that a block can't hold, such as a bookmark.
+- **A Line that gets `\k` tags** becomes a karaoke block, whether they are typed, pasted or set in the audio panel, unless it has something that a block can't hold, such as a bookmark, an effect or more than one tag kind.
 
 ## Done when
 

@@ -1,5 +1,9 @@
+use crate::lua_code::lines_to_run;
+use crate::scratch::on_one_line;
 use crate::{Inputs, LuaHelper, generated_line, source_document, templates_code};
-use hikari_automation::karaoke_templates::{MODE_KARAOK, MODE_KEY, is_lua_failure};
+use hikari_automation::karaoke_templates::{
+    MODE_KARAOK, MODE_KEY, is_lua_failure, too_many_lines_template,
+};
 use hikari_automation::{
     BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, RunOutcome, ServiceHandler, ServiceReply,
     TemplaterRun, line_of_macro, macro_line_of, macro_snapshot_of, measure_service_handler,
@@ -8,7 +12,7 @@ use hikari_automation::{
 use hikari_document::Selection;
 use hikari_hss::{
     CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, HssBlock, HssId,
-    KaraokeBlock, MadePlace, TemplateBlock, TemplateKind, TemplaterKind,
+    KaraokeBlock, MadePlace, TemplateBlock, TemplaterKind,
 };
 use hikari_lua_protocol::{
     HostService, HostServiceReply, HostServiceRequest, MacroInfoLine, MacroResult, MacroSnapshot,
@@ -82,19 +86,9 @@ fn run_all(
 
     let empty = |k: &&KaraokeBlock| (k.id.clone(), Vec::new());
     let mut out: TemplateLines = karaoke.iter().map(empty).collect();
-    for templater in [
-        TemplaterKind::Aegisub,
-        TemplaterKind::Karaok,
-        TemplaterKind::Hikari,
-    ] {
-        let own: Vec<&TemplateBlock> = templates
-            .iter()
-            .copied()
-            .filter(|t| t.templater == templater)
-            .collect();
-        if own.is_empty() {
-            continue;
-        }
+    let mut left = templates.to_vec();
+    while let Some(templater) = left.first().map(|t| t.templater) {
+        let own: Vec<&TemplateBlock> = left.extract_if(.., |t| t.templater == templater).collect();
         let run = Run::new(&own, karaoke, templater, ctx)?;
         let result = run.result(helper, inputs).map_err(failed)?;
         run.take(&result, ctx, &mut out);
@@ -145,10 +139,7 @@ impl<'a> Run<'a> {
         let mut template_of_line = Vec::new();
         for (at, template) in templates.iter().enumerate() {
             let seed = ctx.block_seed(template.seed.as_ref());
-            for mut line in template.aegisub_lines() {
-                if template.kind == TemplateKind::Code {
-                    line.text = template.body.join("\n").into_bytes();
-                }
+            for line in lines_to_run(template) {
                 lines.push(line);
                 template_of_line.push(at);
                 snapshot
@@ -188,18 +179,30 @@ impl<'a> Run<'a> {
             (RunOutcome::Cancelled | RunOutcome::ForceStopped, _) => {
                 return Err(fail(GeneratorFailure::Stopped));
             }
-            _ => return Err(fail(GeneratorFailure::Script(run.message))),
+            _ => {
+                return Err(match too_many_lines_template(&run.message) {
+                    Some(line) => {
+                        let too_many = GeneratorFailure::Tool("hss-failure-too-many-lines");
+                        (self.template_at(line).id.clone(), too_many)
+                    }
+                    None => fail(GeneratorFailure::Script(run.message)),
+                });
+            }
         };
         let report = read_karaoke_report(&result.report).unwrap_or_default();
         for issue in report.issues {
             if is_lua_failure(&issue.message) {
-                let line = usize::try_from(issue.line - 1).unwrap_or_default();
-                let at = self.template_of_line.get(line).copied().unwrap_or_default();
                 let script = GeneratorFailure::Script(issue.message);
-                return Err((self.templates[at].id.clone(), script));
+                return Err((self.template_at(issue.line).id.clone(), script));
             }
         }
         Ok(result)
+    }
+
+    fn template_at(&self, line: i32) -> &TemplateBlock {
+        let line = usize::try_from(line - 1).unwrap_or_default();
+        let at = self.template_of_line.get(line).copied().unwrap_or_default();
+        self.templates[at]
     }
 
     fn run(&self, helper: &LuaHelper, inputs: &Inputs) -> Result<TemplaterRun, GeneratorFailure> {
@@ -265,13 +268,18 @@ impl<'a> Run<'a> {
             let Some(name) = style.fields.first() else {
                 continue;
             };
+            let name = on_one_line(name, " ");
             let used = made
                 .iter()
-                .any(|line| line.style == *name || line.text.contains(&format!("\\r{name}")));
+                .any(|line| line.style == name || line.text.contains(&format!("\\r{name}")));
             if used {
                 ctx.run.add_style(StyleRecord {
-                    name: name.as_bytes().to_vec(),
-                    fields: style.fields.iter().map(|f| f.as_bytes().to_vec()).collect(),
+                    name: name.into_bytes(),
+                    fields: style
+                        .fields
+                        .iter()
+                        .map(|field| on_one_line(field, " ").into_bytes())
+                        .collect(),
                     edited: true,
                     inserted: true,
                     ..StyleRecord::default()
@@ -308,7 +316,7 @@ fn services(inputs: &Inputs) -> ServiceHandler {
 mod tests {
     use super::*;
     use crate::{Generators, LuaPermission, Services, lua_codes};
-    use hikari_hss::{CompileOptions, HssDocument, compile_to_ass, parse_hss};
+    use hikari_hss::{CompileOptions, HssDocument, TemplateKind, compile_to_ass, parse_hss};
 
     fn file(actor: &str, templater: &str, body: &str) -> HssDocument {
         let text = format!(
@@ -357,6 +365,29 @@ mod tests {
         assert_eq!(refused(&filled_in, LuaPermission::Denied), not_allowed);
         let plain = file("", "aegisub", "{\\an5}");
         assert!(started(refused(&plain, LuaPermission::Denied)));
+        let named = |actor| file(actor, "aegisub", "{\\frz!fx(\"$Actor\")!}");
+        let with_name = named("actor: Mai\n");
+        assert!(started(refused(&with_name, only(&with_name))));
+        let other_name = named("actor: Yui\n");
+        assert_eq!(refused(&other_name, only(&with_name)), not_allowed);
+        let code = |body| {
+            let mut file = file("", "aegisub", "{\\an5}");
+            let template = file.blocks.iter().find_map(|block| match block {
+                HssBlock::Template(template) => Some(template.clone()),
+                _ => None,
+            });
+            file.blocks.push(HssBlock::Template(TemplateBlock {
+                id: HssId::parse("t5k2m7qb").unwrap(),
+                kind: TemplateKind::Code,
+                body,
+                ..template.unwrap()
+            }));
+            file
+        };
+        let one_line = code(vec!["-- a = 1".to_owned()]);
+        assert!(started(refused(&one_line, only(&one_line))));
+        let two_lines = code(vec!["--".to_owned(), "a = 1".to_owned()]);
+        assert_eq!(refused(&two_lines, only(&one_line)), not_allowed);
         let native = file("", "hikari", "{\\frz!syl.i!}");
         assert_eq!(
             refused(&native, LuaPermission::Allowed),

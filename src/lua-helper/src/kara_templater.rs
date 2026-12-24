@@ -8,9 +8,11 @@ use hikari_automation::karaoke_layout::{CharSplit, KaraOkUnits, KaraUnit, Layout
 use hikari_automation::karaoke_templates::{
     At, Evaluated, EvaluatedKind, MODE_KEY, Mode, Part, SubsEntry, Template, TemplateRef,
     Templates, Unit, Value as KtValue, Variables, Where, headtail, lower, mode_of, number_text,
-    parse_templates, run_text_template, template_random_seed,
+    parse_templates, run_text_template, template_random_seed, too_many_lines_error,
 };
+use hikari_helper_framing::MAX_PAYLOAD;
 use hikari_lua_protocol::{MacroDialogueLine, MadeAt};
+use hikari_luajit::limit_memory;
 use hikari_luajit::mlua::{
     Error, Function, IntoLuaMulti, Lua, MultiValue, ObjectLike as _, RegistryKey, Result, Table,
     Value,
@@ -20,6 +22,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::time::Instant;
+
+/// How often all templates of a `.hss` together may run, loops counted.
+const MAX_PASSES: usize = 500_000;
+const MAX_MEMORY: u64 = 4 << 30;
 
 const K_RETIME_UNDO: &str = "hikari.kara_templater.k_retime";
 
@@ -790,6 +796,9 @@ struct Run<'a> {
     collected: BTreeMap<i32, Vec<RegistryKey>>,
     chunks: HashMap<String, CompiledChunk>,
     random: Option<SeededRandom>,
+    template: i32,
+    passes: usize,
+    made_bytes: usize,
     unit: MadeAt,
 }
 
@@ -869,11 +878,15 @@ impl<'a> Run<'a> {
             collected: BTreeMap::new(),
             chunks: HashMap::new(),
             random: None,
+            template: 0,
+            passes: 0,
+            made_bytes: 0,
             unit: MadeAt::default(),
         }
     }
 
     fn seed_random(&mut self, t: &TemplateRef) -> Result<()> {
+        self.template = t.where_at.as_ref().map_or(0, |w| w.number);
         self.random
             .as_mut()
             .map_or(Ok(()), |random| random.start_template(t))
@@ -1136,8 +1149,18 @@ impl<'a> Run<'a> {
                 break;
             }
             tenv.set("j", j + 1.0)?;
+            self.passes += 1;
+            self.stay_within_limits()?;
             body(self)?;
             self.undo_k_retime()?;
+        }
+        Ok(())
+    }
+
+    fn stay_within_limits(&self) -> Result<()> {
+        let too_many = self.passes > MAX_PASSES || self.made_bytes > MAX_PAYLOAD;
+        if self.random.is_some() && too_many {
+            return Err(Error::runtime(too_many_lines_error(self.template)));
         }
         Ok(())
     }
@@ -1325,7 +1348,7 @@ impl<'a> Run<'a> {
         let subs = &self.shared.subs;
         let _ = subs.hikari_set_source(added, i64::from(self.current_source));
         if self.random.is_some() {
-            subs.set_made_at(added, self.made_at()?);
+            self.made_bytes += subs.set_made_at(added, self.made_at()?);
         }
         Ok(())
     }
@@ -2108,6 +2131,9 @@ impl<'a> Run<'a> {
     ) -> Result<()> {
         self.make_tenv()?;
         self.random = SeededRandom::new(self.lua, self.shared)?;
+        if self.random.is_some() {
+            limit_memory(MAX_MEMORY);
+        }
         self.layout = Some(staged_layout(self.shared, self.head.video));
         let once = self.templates.once.clone();
         for t in &once {
@@ -2683,7 +2709,11 @@ impl<'a> Run<'a> {
 
 fn can_template(shared: &SharedState) -> bool {
     let staged = shared.subs.staged.borrow();
-    (0..staged.dialogue_len()).any(|i| lower(headtail(&staged.dialogue(i).effect).0) == "template")
+    let runs_code_alone = !staged.lists.random_seeds.is_empty();
+    (0..staged.dialogue_len()).any(|i| {
+        let kind = lower(headtail(&staged.dialogue(i).effect).0);
+        kind == "template" || (runs_code_alone && kind == "code")
+    })
 }
 
 pub(crate) fn load(lua: &Lua, shared: &SharedState) -> Result<()> {

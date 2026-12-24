@@ -1,12 +1,10 @@
-use crate::gradient::{gradient_spec, write_gradient};
+use crate::gradient::{blends_its_sources, gradient_spec, write_gradient};
 use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{BlockMeta, EffectBlock, EffectKind, HssBlock, HssDocument, HssId};
 use hikari_hss_session::{HssBinding, edit_hss, generator_of, insert_block, release_sources};
 use hikari_subtitle::LineId;
-use hikari_visual_tools::{
-    GradientRefusal, GradientSpec, KeptGradient, gradient_is_between_lines, gradient_shares_a_block,
-};
-use std::collections::{BTreeSet, HashMap};
+use hikari_visual_tools::{GradientRefusal, GradientSpec, KeptGradient, gradient_shares_a_block};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 fn as_gradient(block: &HssBlock) -> Option<&EffectBlock> {
     match block {
@@ -34,10 +32,21 @@ pub fn kept_gradients(document: &SubtitleDocument, lines: &[LineId]) -> Vec<Opti
     if gradients.peek().is_none() {
         return none();
     }
-    let shown: HashMap<HssId, LineId> = document
-        .lines()
-        .filter_map(|line| Some((binding.hss_id(line.id)?, line.id)))
+    let of = |&line: &LineId| Some((binding.hss_id(line)?, line));
+    let mut shown: HashMap<HssId, LineId> = lines.iter().filter_map(of).collect();
+    let gradients: Vec<&EffectBlock> = gradients
+        .filter(|effect| effect.sources.iter().any(|id| shown.contains_key(id)))
         .collect();
+    let others: HashSet<&HssId> = gradients
+        .iter()
+        .flat_map(|effect| &effect.sources)
+        .filter(|id| !shown.contains_key(*id))
+        .collect();
+    if !others.is_empty() {
+        let all = document.lines().filter_map(|line| of(&line.id));
+        let others: Vec<_> = all.filter(|(id, _)| others.contains(id)).collect();
+        shown.extend(others);
+    }
     let mut kept = none();
     for effect in gradients {
         let from: Vec<LineId> = effect
@@ -89,11 +98,9 @@ pub fn set_gradient(
         return Err(GradientRefusal::NotOwnLine);
     }
     let made_by = |id: &HssId| generator_of(binding.hss(), id);
-    if sources
-        .iter()
-        .filter_map(made_by)
-        .any(|block| !is_gradient(block))
-    {
+    let chosen = binding.hss().lines_chosen_by_graphs();
+    let is_others = |id: &HssId| made_by(id).map_or(chosen.contains(id), |by| !is_gradient(by));
+    if sources.iter().any(is_others) {
         return Err(GradientRefusal::AnotherTool);
     }
     let new_ids = binding.ids_for_blocks(sources.len()).map_err(|_| refused)?;
@@ -124,14 +131,11 @@ fn write_blocks(
         .filter(|effect| effect.sources.iter().all(|id| sources.contains(id)))
         .cloned()
         .collect();
-    let blends = |effect: &EffectBlock| {
-        gradient_spec(effect).is_ok_and(|spec| gradient_is_between_lines(&spec))
-    };
     let blending: Vec<HssId> = hss
         .blocks
         .iter()
         .filter_map(as_gradient)
-        .filter(|effect| blends(effect))
+        .filter(|effect| blends_its_sources(effect))
         .map(|effect| effect.id.clone())
         .collect();
     let size = if gradient_shares_a_block(spec) {

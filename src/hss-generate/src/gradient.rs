@@ -1,16 +1,20 @@
+use crate::fields::{field, flag};
 use crate::{Inputs, Made, generated_line, source_document};
 use hikari_hss::{
-    EffectBlock, ExtraItem, GeneratorContext, GeneratorFailure, HssBlock, MadePlace,
-    format_hss_number,
+    EffectBlock, ExtraItem, GeneratorContext, GeneratorFailure, HssBlock, HssId, LineBlock,
+    MadePlace, format_hss_number,
 };
+use hikari_subtitle::SharedLine;
 use hikari_visual_tools::gradient_geometry::{MaskFrame, Point};
 use hikari_visual_tools::tag_lerp::{self, Blend, Kind, Value};
 use hikari_visual_tools::transform::Context;
 use hikari_visual_tools::{
-    GradientChange, GradientMaskShape as Shape, GradientMode as Mode, GradientSource, GradientSpec,
-    GradientTagStops, gradient_change, gradient_changes, gradient_is_between_lines,
-    gradient_problem_id, gradient_shares_a_block, gradient_tags, start_ms,
+    GradientChange, GradientMaskShape as Shape, GradientMode as Mode, GradientProblem,
+    GradientSource, GradientSpec, GradientTagStops, gradient_change, gradient_changes,
+    gradient_is_between_lines, gradient_problem_id, gradient_shares_a_block, gradient_tags,
+    start_ms,
 };
+use std::collections::HashSet;
 use std::ops::RangeInclusive;
 
 const MODES: [(&str, Mode); 7] = [
@@ -148,6 +152,11 @@ pub fn gradient_spec(effect: &EffectBlock) -> Result<GradientSpec, GeneratorFail
     read_items(&effect.items, effect.sources.len())
 }
 
+/// Whether the block makes one row of strips from all of its Lines.
+pub fn blends_its_sources(effect: &EffectBlock) -> bool {
+    gradient_spec(effect).is_ok_and(|spec| gradient_is_between_lines(&spec))
+}
+
 fn read_items(items: &[ExtraItem], sources: usize) -> Result<GradientSpec, GeneratorFailure> {
     let mut spec = GradientSpec {
         merge: false,
@@ -275,7 +284,7 @@ fn fields(spec: &GradientSpec) -> Vec<(&'static str, Option<String>)> {
     fields
 }
 
-/// Gives the block these settings. Its comments stay on the settings they were written for.
+/// Gives the block these settings. Their comments stay, and so do the fields this version doesn't know, after them.
 pub fn write_gradient(effect: &mut EffectBlock, spec: &GradientSpec) {
     write_items(&mut effect.items, spec);
 }
@@ -283,22 +292,39 @@ pub fn write_gradient(effect: &mut EffectBlock, spec: &GradientSpec) {
 fn write_items(items: &mut Vec<ExtraItem>, spec: &GradientSpec) {
     let mut before = std::mem::take(items);
     for (key, value) in fields(spec) {
-        let known = before.iter().position(|item| item.key() == key);
-        let comments = match known.map(|at| before.remove(at)) {
-            Some(ExtraItem::Field { comments, .. } | ExtraItem::Flag { comments, .. }) => comments,
-            None => Vec::new(),
+        let mut item = match value {
+            Some(value) => field(key, value),
+            None => flag(key),
         };
-        let key = key.to_owned();
-        items.push(match value {
-            Some(value) => ExtraItem::Field {
-                key,
-                value: Some(value),
-                body: Vec::new(),
-                comments,
-            },
-            None => ExtraItem::Flag { key, comments },
-        });
+        let known = before.iter().position(|old| setting(old) == setting(&item));
+        if let Some(at) = known {
+            std::mem::swap(comments_of(&mut item), comments_of(&mut before.remove(at)));
+        }
+        items.push(item);
     }
+    items.extend(before.into_iter().filter(|item| !is_setting(item.key())));
+}
+
+fn comments_of(item: &mut ExtraItem) -> &mut Vec<String> {
+    match item {
+        ExtraItem::Field { comments, .. } | ExtraItem::Flag { comments, .. } => comments,
+    }
+}
+
+/// What tells one setting from another: its key, and for the stops of a tag the tag too.
+fn setting(item: &ExtraItem) -> (&str, Option<&str>) {
+    let tag = match item {
+        ExtraItem::Field { key, value, .. } if key == "tag" => value.as_deref(),
+        _ => None,
+    };
+    (item.key(), tag.and_then(|value| value.split(' ').next()))
+}
+
+fn is_setting(key: &str) -> bool {
+    const OTHERS: [&str; 10] = [
+        "mode", "tag", "from", "to", "blend", "merge", "shape", "mask", "spikes", "measured",
+    ];
+    OTHERS.contains(&key) || NUMBERS.iter().any(|(name, ..)| *name == key)
 }
 
 /// `spec` as the block or blocks of that many Lines hold it: only what its mode reads, numbers with
@@ -314,6 +340,29 @@ pub fn settled_gradient(spec: &GradientSpec, lines: usize) -> GradientSpec {
     read_items(&items, sources).unwrap_or_else(|_| spec.clone())
 }
 
+fn failure(problem: GradientProblem, spec: &GradientSpec) -> GeneratorFailure {
+    match problem {
+        GradientProblem::NoLength if reads(spec, "from") => {
+            GeneratorFailure::Tool("hss-failure-gradient-points")
+        }
+        GradientProblem::NoLength if reads(spec, "mask") => bad("mask"),
+        problem => GeneratorFailure::Tool(gradient_problem_id(problem)),
+    }
+}
+
+/// The Lines a gradient blends between. `None` when one is missing or there twice.
+fn stops<'a>(effect: &EffectBlock, ctx: &GeneratorContext<'a>) -> Option<Vec<&'a LineBlock>> {
+    let mut seen = HashSet::new();
+    let stop = |id: &HssId| {
+        let block = ctx.blocks.iter().find(|block| block.id() == Some(id))?;
+        match block {
+            HssBlock::Line(line) => seen.insert(&line.id).then_some(line),
+            _ => None,
+        }
+    };
+    effect.sources.iter().map(stop).collect()
+}
+
 pub(crate) fn lines(
     effect: &EffectBlock,
     source: &HssBlock,
@@ -324,40 +373,43 @@ pub(crate) fn lines(
         return Err(bad("source"));
     };
     let spec = gradient_spec(effect)?;
-    let count = effect.sources.len();
-    let index = effect.sources.iter().position(|id| *id == line.id);
-    let index = index.ok_or_else(|| bad("source"))?;
-    let is_between = gradient_is_between_lines(&spec);
-    if is_between && index + 1 < count {
-        return Ok(Some(Vec::new()));
-    }
-    let blocks = if is_between {
-        let stop = |id| ctx.blocks.iter().find(|block| block.id() == Some(id));
-        let stops: Option<Vec<_>> = effect.sources.iter().map(|id| stop(id).cloned()).collect();
-        stops.ok_or_else(|| bad("source"))?
-    } else {
-        vec![source.clone()]
-    };
-    let document = source_document(blocks, ctx).map_err(|_| bad("source"))?;
     let measure = inputs.services.text.as_deref();
-    let sources: Vec<GradientSource> = document
-        .lines()
-        .map(|line| {
+    let read = |blocks: Vec<HssBlock>| -> Result<Vec<GradientSource>, GeneratorFailure> {
+        let document = source_document(blocks, ctx).map_err(|_| bad("source"))?;
+        let read = |line: &SharedLine| {
             let at = Context::of_document(&document, start_ms(line), measure);
             GradientSource::read(&at, (**line).clone())
-        })
-        .collect();
-    let last = sources.last().ok_or_else(|| bad("source"))?;
+        };
+        Ok(document.lines().map(read).collect())
+    };
+    let is_between = gradient_is_between_lines(&spec);
+    let (sources, at) = if is_between {
+        let stops = stops(effect, ctx).ok_or_else(|| bad("source"))?;
+        let at = stops.iter().position(|stop| stop.id == line.id);
+        let last_shown = stops.iter().rposition(|stop| ctx.shows(stop));
+        if last_shown.is_some() && at != last_shown {
+            return Ok(Some(Vec::new()));
+        }
+        let stops = stops.into_iter().cloned().map(HssBlock::Line);
+        (read(stops.collect())?, at)
+    } else {
+        (read(vec![source.clone()])?, Some(0))
+    };
+    let own = at.and_then(|at| sources.get(at));
+    let own = own.ok_or_else(|| bad("source"))?;
     let change = if is_between {
         gradient_changes(&spec, &sources, measure).map(|mut changes| changes.pop())
     } else {
-        gradient_change(&spec, last, (index, count), measure).map(Some)
+        let mut all = effect.sources.iter();
+        let index = all.position(|id| *id == line.id);
+        let place = (index.ok_or_else(|| bad("source"))?, effect.sources.len());
+        gradient_change(&spec, own, place, measure).map(Some)
     };
-    let change = change.map_err(|problem| GeneratorFailure::Tool(gradient_problem_id(problem)))?;
+    let change = change.map_err(|problem| failure(problem, &spec))?;
     let place = MadePlace::new(effect.id.clone());
     let millionths = |part: f64| (part * 1_000_000.0).round() as i64;
     let made = change.map(|change| {
-        let lines = change.lines(&last.record);
+        let lines = change.lines(&own.record);
         let places = match change {
             GradientChange::Strips(strips) => strips
                 .iter()
@@ -666,6 +718,60 @@ mod tests {
     }
 
     #[test]
+    fn strips_between_lines_come_at_the_last_that_shows_and_need_all_of_them() {
+        let file = file(&[CLIPPED, RECOLOURED]);
+        let (tool, on_ass) = applied_on_ass(&file, &[("mode0", 1), ("stops", 1)], &[]);
+        let in_hss = encode_hss(&with_gradient(&file, tool.spec(), 2));
+        let in_hss = String::from_utf8(in_hss).unwrap();
+        let compiled = |from: &str, to: &str| {
+            let options = CompileOptions {
+                no_sdh: true,
+                ..CompileOptions::default()
+            };
+            let changed = in_hss.replacen(from, to, 1);
+            assert_ne!(changed, in_hss);
+            let file = parse_hss(changed.as_bytes()).document;
+            let ass = compile_to_ass(&file, None, &generators(), &options)?;
+            let document = SubtitleDocument::new(load_ass(&ass.ass_bytes).document);
+            let shown = document.lines().filter(|line| !line.comment);
+            Ok::<_, CompileError>(shown.map(|line| line.text.clone()).collect::<Vec<_>>())
+        };
+        let strips: Vec<_> = on_ass.iter().map(|line| line.text.clone()).collect();
+        let last = "@bbbbbbbb 1 5\nstyle: Default\nactor: Hana\n";
+        for flag in ["comment", "sound"] {
+            let left_out = format!("{last}{flag}\n");
+            assert_eq!(compiled(last, &left_out).unwrap(), strips, "{flag}");
+        }
+        for other in ["gonegone", "aaaaaaaa"] {
+            let failed = compiled("source: bbbbbbbb", &format!("source: {other}"));
+            assert!(
+                matches!(&failed, Err(CompileError::Generator { failure, .. }) if *failure == bad("source")),
+                "{other}: {failed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn new_settings_leave_what_a_later_version_wrote() {
+        let head = encode_hss(&file(&[CLIPPED]));
+        let block = "\n[effect e2a3b4c5] gradient\nsource: aaaaaaaa\nmode: rect\n# red\ntag: 1c &H000000FF &H00FF0000\n# edge\ntag: 3c &H00000000 &H00FFFFFF\nfrom: 1 2\nto: 3 4\nsoftness: 3\n# new\nsoft\n";
+        let mut file = parse_hss(&[head, block.into()].concat()).document;
+        for block in &mut file.blocks {
+            if let HssBlock::Effect(effect) = block {
+                let mut spec = gradient_spec(effect).unwrap();
+                spec.mode = Mode::ByChar;
+                spec.tags.remove(0);
+                write_gradient(effect, &spec);
+                effect.meta.edited = true;
+            }
+        }
+        let written = String::from_utf8(encode_hss(&file)).unwrap();
+        let expected =
+            "mode: by-char\n# edge\ntag: 3c &H00000000 &H00FFFFFF\nsoftness: 3\n# new\nsoft\n";
+        assert!(written.ends_with(expected), "{written}");
+    }
+
+    #[test]
     fn a_block_it_cant_use_says_which_setting() {
         let failure = |fields: &str| {
             let head = encode_hss(&file(&[CLIPPED]));
@@ -688,7 +794,7 @@ mod tests {
         }
         assert_eq!(
             failure("mode: rect\ntag: 1c &H000000FF &H00FF0000"),
-            GeneratorFailure::Tool("visual-tools-drag-from-where-the-gradient")
+            GeneratorFailure::Tool("hss-failure-gradient-points")
         );
     }
 }

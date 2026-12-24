@@ -1,6 +1,8 @@
 use crate::id::HssId;
-use crate::model::{GraphBlock, HssBlock};
+use crate::import::has_karaoke_tags;
+use crate::model::{GraphBlock, HssBlock, HssDocument, LineBlock};
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// Which sources a graph runs on, as its style and its settings say.
 #[derive(Debug, Clone)]
@@ -30,31 +32,79 @@ impl GraphBlock {
     }
 }
 
+/// An ASS, and a Document that shows a `.hss`, have `;` for a comma in a style's name.
+pub(crate) fn is_same_style(a: &str, b: &str) -> bool {
+    let shown = |name: &str| name.replace(',', ";");
+    a == b || shown(a) == shown(b)
+}
+
+impl HssDocument {
+    /// The Lines that the file's graphs with `target: lines` name by their ids.
+    pub fn lines_chosen_by_graphs(&self) -> HashSet<HssId> {
+        let scopes = self.blocks.iter().filter_map(|block| match block {
+            HssBlock::Graph(graph) => Some(graph.scope()),
+            _ => None,
+        });
+        scopes.flat_map(GraphScope::into_chosen).collect()
+    }
+}
+
 impl GraphScope {
+    pub(crate) fn into_chosen(self) -> impl Iterator<Item = HssId> {
+        let is_chosen = self.targets_lines;
+        self.named.into_iter().flatten().filter(move |_| is_chosen)
+    }
+
     /// Whether the graph's Lines stand in place of the source's Lines in `style`, once it made some.
     pub fn takes_style(&self, style: &str) -> bool {
-        self.targets_lines || self.style.as_deref().is_none_or(|own| own == style)
+        let own = self.style.as_deref();
+        self.targets_lines || own.is_none_or(|own| is_same_style(own, style))
     }
 
     /// Whether the graph may make Lines from `source`. A comment makes none.
     pub fn runs_on(&self, source: &HssBlock) -> bool {
         match source {
-            HssBlock::Line(line) => !line.comment && self.takes(&line.id, [line.style.as_str()]),
-            HssBlock::Karaoke(kara) => !kara.comment && self.takes(&kara.id, kara.shown_styles()),
+            HssBlock::Line(line) => {
+                !line.comment && self.takes_line(&line.id, &line.style, &line.effect)
+            }
+            HssBlock::Karaoke(kara) => {
+                !kara.comment && self.takes_karaoke(&kara.id, kara.shown_styles())
+            }
             _ => false,
         }
     }
 
-    /// As [`Self::runs_on`], for a source that isn't a comment and shows Lines in `styles`.
-    pub fn takes<'a>(&self, source: &HssId, styles: impl IntoIterator<Item = &'a str>) -> bool {
+    /// As [`Self::runs_on`], for an ordinary Line that isn't a comment.
+    pub fn takes_line(&self, id: &HssId, style: &str, effect: &str) -> bool {
+        let is_sung = effect.is_empty() || effect.contains("araoke");
+        (self.targets_lines || is_sung) && self.takes_karaoke(id, [style])
+    }
+
+    /// As [`Self::runs_on`], for karaoke that isn't a comment and shows Lines in `styles`.
+    pub fn takes_karaoke<'a>(&self, id: &HssId, styles: impl IntoIterator<Item = &'a str>) -> bool {
         if !styles.into_iter().any(|style| self.takes_style(style)) {
             return false;
         }
-        let is_named = self.named.iter().flatten().any(|id| id == source);
         if self.targets_lines {
-            is_named || self.named.contains(&None)
+            self.names(id) || self.named.contains(&None)
         } else {
-            !is_named
+            !self.names(id)
         }
+    }
+
+    /// Whether the graph is meant for this Line: it names it, or takes the karaoke of its style.
+    pub(crate) fn is_meant_for(&self, line: &LineBlock) -> bool {
+        let source = HssBlock::Line(line.clone());
+        let is_meant = if self.targets_lines {
+            self.names(&line.id)
+        } else {
+            has_karaoke_tags(&line.text)
+        };
+        is_meant && self.runs_on(&source)
+    }
+
+    fn names(&self, source: &HssId) -> bool {
+        let mut named = self.named.iter().flatten();
+        named.any(|id| id == source)
     }
 }

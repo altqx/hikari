@@ -160,6 +160,7 @@ pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<Syst
         c"file",
         c"index",
         c"weight",
+        c"width",
         c"slant",
         c"postscriptname",
     ] {
@@ -206,6 +207,10 @@ pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<Syst
                 // SAFETY: pure numeric conversion in fontconfig.
                 face.weight = unsafe { FcWeightToOpenTypeDouble(weight) } as i32;
             }
+            let mut width: c_double = 100.0;
+            // SAFETY: `p` is valid and `width` is a valid out-pointer.
+            unsafe { FcPatternGetDouble(p, c"width".as_ptr(), 0, &mut width) };
+            face.width = width as i32;
             // SAFETY: `p` is valid and `val` is a valid out-pointer.
             if unsafe { FcPatternGetInteger(p, c"slant".as_ptr(), 0, &mut val) } == FC_RESULT_MATCH
             {

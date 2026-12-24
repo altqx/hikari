@@ -215,7 +215,7 @@ impl Form {
     }
 
     /// The settings of the layers the active Line of a `.hss` has, or of the first selected one.
-    fn of_selected_block(shell: WindowId, cx: &App) -> Option<(LineId, Self)> {
+    fn of_selected_block(shell: WindowId, cx: &App) -> Option<Self> {
         let entity = editable_session_entity(shell, cx)?;
         let session = entity.read(cx).session();
         let selection = session.selection();
@@ -224,8 +224,7 @@ impl Form {
             .filter(|id| selection.selected.contains(id));
         let line = active.or_else(|| selection.selected.first().copied())?;
         let block = effect_of(session.document(), line, &EffectKind::Layers)?;
-        let form = Self::of_options(&layer_options(&block.items).ok()?);
-        Some((line, form))
+        Some(Self::of_options(&layer_options(&block.items).ok()?))
     }
 
     fn to_json(&self) -> Value {
@@ -621,7 +620,6 @@ pub struct BlurGlowWindow {
     focus: FocusHandle,
     build_focus: FocusHandle,
     handle: DialogHandle,
-    block_line: Option<LineId>,
     form: Form,
     document: Option<EntityId>,
     failure: String,
@@ -666,13 +664,12 @@ impl BlurGlowWindow {
                 hide_from_video(PreviewSource::Layers(this.shell), cx);
             }
         }));
-        let (block_line, form) = Form::of_selected_block(shell, cx).unzip();
+        let form = Form::of_selected_block(shell, cx);
         let mut this = Self {
             shell,
             focus: cx.focus_handle(),
             build_focus: cx.focus_handle().tab_stop(true),
             handle,
-            block_line,
             form: form.unwrap_or_else(|| Form::remembered(cx)),
             document: active_document(shell, cx),
             failure: String::new(),
@@ -698,10 +695,7 @@ impl BlurGlowWindow {
     }
 
     fn show_selected_block(&mut self, cx: &mut Context<Self>) {
-        if let Some((line, form)) = Form::of_selected_block(self.shell, cx)
-            && self.block_line != Some(line)
-        {
-            self.block_line = Some(line);
+        if let Some(form) = Form::of_selected_block(self.shell, cx) {
             self.drop_colour_edit(cx);
             self.form = form;
             self.edited(cx);

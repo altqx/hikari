@@ -125,9 +125,9 @@ impl MarkedLines {
         &self,
         version: HssVersion,
         chosen: usize,
-        is_chosen: impl Fn(LineId) -> bool,
+        written_by: impl Fn(LineId) -> usize,
     ) -> usize {
-        let count = |lines: &HashSet<LineId>| lines.iter().filter(|id| is_chosen(**id)).count();
+        let count = |lines: &HashSet<LineId>| lines.iter().map(|id| written_by(*id)).sum();
         match version {
             HssVersion::Everything => chosen,
             HssVersion::ForcedOnly => count(&self.forced),
@@ -175,16 +175,20 @@ impl ExportDialogView {
         };
         let session = session.read(cx);
         let marked = self.line_counts.marked();
+        let written_by = |id, is_chosen: bool| match is_chosen {
+            true => self.line_counts.written_by(id),
+            false => 0,
+        };
         HssVersion::ALL.map(|version| match self.line_scope {
-            ExportLineScope::All => marked.count(version, all, |_| true),
+            ExportLineScope::All => marked.count(version, all, |id| written_by(id, true)),
             ExportLineScope::Selected => {
                 let chosen = &session.selection().selected;
-                marked.count(version, selected, |id| chosen.contains(&id))
+                marked.count(version, selected, |id| written_by(id, chosen.contains(&id)))
             }
             ExportLineScope::Shown => {
                 let chosen = self.shown_lines.as_ref();
                 let is_shown = |id| chosen.is_none_or(|lines| lines.contains(&id));
-                marked.count(version, shown, is_shown)
+                marked.count(version, shown, |id| written_by(id, is_shown(id)))
             }
         })
     }

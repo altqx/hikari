@@ -14,7 +14,6 @@ use hikari_hss::{
     HssBlock, HssDocument, HssId, IdError, KaraokeBlock, TemplateBlock, TextDirection,
 };
 use hikari_subtitle::{Arranged, Extradata, Line, LineId, LineVisibility, SharedLine};
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -439,18 +438,10 @@ fn place(
 }
 
 impl GeneratedView {
-    /// The Lines read back from a compiled ASS, as a finished run on `document` gives them.
-    pub fn read_back(document: &SubtitleDocument, lines: GeneratedLines) -> Self {
-        let blocks = HssBinding::of(document).map_or(&[][..], |binding| &binding.hss.blocks);
-        let layers = blocks.iter().filter_map(|block| match block {
-            HssBlock::Effect(effect) if effect.kind == EffectKind::Layers => Some(&effect.sources),
-            _ => None,
-        });
-        let before = |id: &HssId| Some((id.clone(), lines.get(id)?.len()));
-        let before_own = layers.flatten().filter_map(before).collect();
+    /// The Lines read back from a compiled ASS, as a finished run gives them.
+    pub fn read_back(lines: GeneratedLines) -> Self {
         let sources = lines.keys().map(|id| (id.clone(), SourceState::Ready));
         Self {
-            before_own: Arc::new(before_own),
             sources: Arc::new(sources.collect()),
             lines: Arc::new(lines),
             ..Self::default()
@@ -624,18 +615,23 @@ impl<'a> LineMakers<'a> {
         };
         let line = self.document.line(source).filter(|line| !line.comment);
         let karaoke = self.binding.karaoke_of(source);
-        let styles: Vec<Cow<'_, str>> = match (karaoke, line) {
-            (Some(karaoke), _) if karaoke.comment => Vec::new(),
-            (Some(karaoke), _) => karaoke.shown_styles().map(Cow::Borrowed).collect(),
-            (None, Some(line)) => vec![String::from_utf8_lossy(&line.style)],
-            (None, None) => Vec::new(),
-        };
-        let shared = self.shared.iter().filter(|(_, maker)| match maker {
-            SharedMaker::Template(template) => {
-                karaoke.is_some() && styles.iter().any(|style| template.selects(style))
-            }
-            SharedMaker::Graph(graph) => graph.takes(&id, styles.iter().map(Cow::as_ref)),
-        });
+        let shared = self
+            .shared
+            .iter()
+            .filter(|(_, maker)| match (karaoke, maker) {
+                (Some(karaoke), _) if karaoke.comment => false,
+                (Some(karaoke), SharedMaker::Template(template)) => {
+                    karaoke.shown_styles().any(|style| template.selects(style))
+                }
+                (Some(karaoke), SharedMaker::Graph(graph)) => {
+                    graph.takes_karaoke(&id, karaoke.shown_styles())
+                }
+                (None, SharedMaker::Graph(graph)) => line.is_some_and(|line| {
+                    let style = String::from_utf8_lossy(&line.style);
+                    graph.takes_line(&id, &style, &String::from_utf8_lossy(&line.effect))
+                }),
+                (None, SharedMaker::Template(_)) => false,
+            });
         let own = self.by_source.get(&id).copied().into_iter();
         own.chain(shared.map(|(at, _)| *at)).collect()
     }

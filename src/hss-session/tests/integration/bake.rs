@@ -231,7 +231,7 @@ fn compiled(doc: &SubtitleDocument) -> (Vec<String>, GeneratedView) {
     let CompiledAssReadBack::Valid { generated, .. } = read else {
         panic!("{read:?}");
     };
-    (shown, GeneratedView::read_back(doc, generated.lines))
+    (shown, GeneratedView::read_back(generated.lines))
 }
 
 fn saved(doc: &SubtitleDocument) -> String {
@@ -351,7 +351,11 @@ fn reroll_and_remove_change_only_their_blocks() {
     let (before, _) = compiled(&doc);
     let gradient = id_of(&doc, "k3m5x2qa");
     reroll(&mut doc, &[gradient]).unwrap();
-    assert_eq!(changed(&doc, &before).len(), 8, "a graph runs on its style too");
+    assert_eq!(
+        changed(&doc, &before).len(),
+        8,
+        "a graph runs on its style too"
+    );
 
     let (before, _) = compiled(&doc);
     reroll_all(&mut doc).unwrap();

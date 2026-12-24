@@ -434,11 +434,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
                         ids::STYLES_PREVIEW_TEXT,
                         SettingValue::Text("Initial".into()),
                     ),
-                    (
-                        ids::STYLES_EDIT_FILTER_TEXT,
-                        SettingValue::Text("ĄĆĘ".into()),
-                    ),
-                    (ids::STYLES_EDIT_FILTER_TEXT_ON, SettingValue::Bool(true)),
                     (ids::FIND_STYLES, SettingValue::Text("Default".into())),
                     (
                         ids::FIND_RECENT_FINDS,
@@ -507,8 +502,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
     cx.update(|cx| {
         assert!(problems_panel.read(cx).problems().of(doc_id.0).is_empty());
         assert_eq!(style_manager.read(cx).preview_text(), "Initial");
-        assert_eq!(style_manager.read(cx).font_sample_filter_text(), "ĄĆĘ");
-        assert!(style_manager.read(cx).font_sample_filter_on());
         assert_eq!(find_panel.read(cx).settings().styles, b"Default".to_vec());
         let recent = find_panel.read(cx).recent();
         assert_eq!(recent.finds, vec![b"alpha".to_vec()]);
@@ -545,11 +538,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
                         ids::STYLES_PREVIEW_TEXT,
                         SettingValue::Text("Updated preview".into()),
                     ),
-                    (
-                        ids::STYLES_EDIT_FILTER_TEXT,
-                        SettingValue::Text("日本語".into()),
-                    ),
-                    (ids::STYLES_EDIT_FILTER_TEXT_ON, SettingValue::Bool(false)),
                     (ids::FIND_OPTIONS, SettingValue::Int(encoded_opts)),
                     (
                         ids::FIND_RECENT_FINDS,
@@ -575,8 +563,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
         assert!(codes.iter().any(|c| c == "line-length"));
 
         assert_eq!(style_manager.read(cx).preview_text(), "Updated preview");
-        assert_eq!(style_manager.read(cx).font_sample_filter_text(), "日本語");
-        assert!(!style_manager.read(cx).font_sample_filter_on());
 
         let fp = find_panel.read(cx);
         assert!(fp.settings().match_case);
@@ -601,10 +587,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
 
     cx.update(|cx| {
         assert_eq!(find_panel.read(cx).settings().styles, b"Dialogue".to_vec());
-        style_manager.update(cx, |sm, cx| {
-            sm.set_font_sample_filter_text("SavedSample", cx);
-            sm.set_font_sample_filter(true, std::collections::BTreeSet::new(), cx);
-        });
         settings.update(cx, |s, cx| {
             s.set(ids::PROBLEMS_READING, false, cx)
                 .expect("disable reading problems");
@@ -614,17 +596,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
 
     cx.update(|cx| {
         assert!(problems_panel.read(cx).problems().of(doc_id.0).is_empty());
-        assert_eq!(
-            settings
-                .read(cx)
-                .text(ids::STYLES_EDIT_FILTER_TEXT, WindowId(0)),
-            "SavedSample"
-        );
-        assert!(
-            settings
-                .read(cx)
-                .boolean(ids::STYLES_EDIT_FILTER_TEXT_ON, WindowId(0))
-        );
         find_panel.update(cx, |p, cx| {
             p.set_scope(FindScope::Document, cx);
             p.set_styles_filter("Default", cx);

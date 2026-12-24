@@ -10,6 +10,7 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
+hikari-cmath-sys.workspace = true
 hikari-document.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true

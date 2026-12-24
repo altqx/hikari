@@ -14,6 +14,7 @@ mod ass_conversion;
 pub(crate) mod automation_reset;
 mod autosave;
 pub(crate) mod change_generated;
+mod copy_effect;
 mod crash_window;
 pub(crate) mod dialog_window;
 #[cfg(target_os = "linux")]
@@ -34,6 +35,7 @@ mod open_video_question;
 pub(crate) mod recent;
 mod report_issue;
 mod report_log;
+mod reroll_window;
 mod resolution_question;
 mod saving;
 pub(crate) mod session;

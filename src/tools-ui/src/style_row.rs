@@ -1,6 +1,9 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, accesskit, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Entity, FontWeight, IntoElement, ParentElement as _, Pixels,
+    SharedString, Styled as _, Window, accesskit, canvas, div, prelude::*, px,
 };
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::controls::with_tooltip;
@@ -11,12 +14,11 @@ use hikari_shell::{
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 
-use crate::qt_controls::{
-    RADIUS, icon, resolve_font_family, role_px, text_width_at, ui_font_family,
-};
+use crate::qt_controls::{RADIUS, icon, role_px, text_width_at, ui_font_family};
 
 const SAMPLE_WIDTH: f32 = 64.0;
 const SAMPLE_HEIGHT: f32 = 34.0;
+pub(crate) const ROW_MIN_HEIGHT: f32 = SAMPLE_HEIGHT + 12.0;
 
 #[derive(Clone, Copy)]
 pub(crate) struct RowMarks {
@@ -81,7 +83,11 @@ pub(crate) fn sample_thumbnail(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let family = resolve_font_family(&text(&row.style.fontname), cx);
+    let family = match &row.missing {
+        Some(shown_in) if !shown_in.is_empty() => shown_in.clone(),
+        _ => text(&row.style.fontname),
+    };
+    let family = SharedString::from(family);
     let weight = if row.style.bold {
         FontWeight::BOLD
     } else {
@@ -246,6 +252,14 @@ pub(crate) fn style_row(
                 .child(details),
         );
     if let Some(missing) = missing {
+        let room_key: SharedString = format!("{}-missing-room", opts.id).into();
+        let room = window
+            .use_keyed_state(room_key, cx, |_, _| Rc::new(Cell::new(None)))
+            .read(cx)
+            .clone();
+        let small = role_px(TypeRole::SMALL, cx);
+        let needed = text_width_at(&missing, FontWeight::NORMAL, small, window, cx);
+        let is_cut = room.get().is_some_and(|room: Pixels| needed > room);
         column = column.child(
             div()
                 .flex()
@@ -256,14 +270,27 @@ pub(crate) fn style_row(
                 .line_height(small_line)
                 .text_color(warning)
                 .child(icon("notice-warning", 12.0, roles.warning()))
-                .child(
+                .child(with_tooltip(
                     div()
+                        .id("missingFont")
+                        .relative()
+                        .flex_1()
+                        .min_w(px(0.0))
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .text_ellipsis()
                         .text_align_for(dir)
-                        .child(missing),
-                ),
+                        .child(missing.clone())
+                        .child(
+                            canvas(
+                                move |bounds, _, _| room.set(Some(bounds.size.width)),
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        ),
+                    is_cut.then_some(missing),
+                )),
         );
     }
     let unapplied_dot = unapplied.then(|| {
@@ -296,7 +323,7 @@ pub(crate) fn style_row(
         .aria_selected(chosen)
         .relative()
         .w_full()
-        .min_h(px(SAMPLE_HEIGHT + 12.0))
+        .min_h(px(ROW_MIN_HEIGHT))
         .py(px(6.0))
         .ps_for(dir, px(8.0))
         .pe_for(dir, px(12.0))

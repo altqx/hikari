@@ -110,8 +110,6 @@ struct Makers<'a> {
 
 impl<'a> Makers<'a> {
     fn of(binding: &'a HssBinding) -> Self {
-        let included = binding.included.iter();
-        let included = included.flat_map(|file| file.blocks.iter().map(|(block, _)| block));
         let mut makers = Self {
             binding,
             sources: HashMap::new(),
@@ -119,12 +117,12 @@ impl<'a> Makers<'a> {
             templates: Vec::new(),
             graphs: Vec::new(),
         };
-        for block in included.chain(&binding.hss.blocks) {
+        for block in binding.blocks() {
             if let Some(id) = block.id() {
                 makers.sources.insert(id, block);
             }
         }
-        for block in &binding.hss.blocks {
+        for block in binding.blocks() {
             let (sources, generator) = match block {
                 HssBlock::Effect(e) => (&e.sources, Generator::Effect(e.kind.clone())),
                 HssBlock::Motion(m) => {
@@ -169,7 +167,10 @@ impl<'a> Makers<'a> {
                 style: style.clone(),
             };
         }
-        let runs = |(_, scope): &&(_, GraphScope)| scope.takes(source, [style.as_str()]);
+        let runs = |(_, scope): &&(_, GraphScope)| match self.sources.get(source) {
+            Some(HssBlock::Line(line)) => scope.takes_line(source, style, &line.effect),
+            _ => scope.takes_karaoke(source, [style.as_str()]),
+        };
         match self.graphs.iter().find(runs) {
             Some((graph, _)) => Generator::Graph {
                 name: graph.name.clone(),

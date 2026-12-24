@@ -115,16 +115,15 @@ impl HssBinding {
 
     /// Whether the file has a block that makes Lines.
     pub fn makes_lines(&self) -> bool {
-        self.blocks().any(|block| {
-            matches!(
-                block,
-                HssBlock::Template(_)
-                    | HssBlock::Graph(_)
-                    | HssBlock::Effect(_)
-                    | HssBlock::Motion(_)
-            )
-        })
+        self.blocks().any(is_generator)
     }
+}
+
+pub(crate) fn is_generator(block: &HssBlock) -> bool {
+    matches!(
+        block,
+        HssBlock::Template(_) | HssBlock::Graph(_) | HssBlock::Effect(_) | HssBlock::Motion(_)
+    )
 }
 
 /// Adds each of `styles` that `lines` use and `document` doesn't have.
@@ -207,6 +206,43 @@ pub fn with_generated_lines(
     }
     parts.next_line_id = next;
     SubtitleDocument::new(parts)
+}
+
+/// How many Lines a compile gives for each Line of `document`. Generated Lines count at a Line of
+/// their source. `comments` counts Comment Lines too.
+pub fn compiled_line_counts(
+    document: &SubtitleDocument,
+    view: &GeneratedView,
+    comments: bool,
+) -> HashMap<LineId, usize> {
+    let mut counts = HashMap::new();
+    let Some(binding) = HssBinding::of(document) else {
+        return counts;
+    };
+    let composer = Composer {
+        binding,
+        view,
+        unseen: &BTreeSet::new(),
+    };
+    for section in document.parts().sections.iter() {
+        let lines = section.records.iter();
+        let lines: Vec<_> = lines.filter(|r| matches!(r, Record::Line(_))).collect();
+        for piece in composer.pieces(&lines, None, None) {
+            let (line, count) = match piece {
+                Piece::Own(record) => {
+                    let Record::Line(line) = record else { continue };
+                    let is_written = comments || !(line.comment || line.unparsed);
+                    (line.id, usize::from(is_written))
+                }
+                Piece::Made(_, _, made, of) => {
+                    let written = made.iter().filter(|line| comments || !line.comment);
+                    (line_id(of), written.count())
+                }
+            };
+            *counts.entry(line).or_default() += count;
+        }
+    }
+    counts
 }
 
 fn style_names(parts: &Records) -> impl Iterator<Item = Vec<u8>> {

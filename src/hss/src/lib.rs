@@ -13,6 +13,7 @@ mod merge;
 mod model;
 mod parser;
 mod script_paths;
+mod syllable_text;
 mod text_merge;
 mod time;
 mod tool_info;
@@ -24,7 +25,7 @@ pub use compile::{
     GeneratorFile, GeneratorProvider, LineMaker, LineSource, LiveBlocks, LiveSource, MadeFrom,
     NoopGeneratorProvider, SOURCE_STAMP_KEY, SourceLines, ass_uu_decode, ass_uu_encode,
     compile_to_ass, decode_generated, encode_generated, has_changed_generated_lines,
-    include_offset_of, verify_compiled_ass, without_source_stamp,
+    include_offset_of, line_makers, verify_compiled_ass, without_source_stamp,
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
 pub use fields::BlockField;
@@ -60,6 +61,7 @@ pub use parser::{ParseLimits, parse_hss, parse_hss_with_limits};
 pub use script_paths::{
     script_path_fits_ass, script_paths_of, script_paths_value, unmarked_script_paths,
 };
+pub use syllable_text::{SyllableCut, SyllableText, TimedKaraoke};
 pub use time::{
     TimeParseError, canonical_ass_colour, extract_episode_from_filename, format_hss_number,
     format_hss_time, is_valid_ass_colour, parse_hss_number, parse_hss_time,
