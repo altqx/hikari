@@ -609,7 +609,12 @@ impl HssBinding {
                 }
             }
         }
-        first.into_iter().map(|(id, line)| (line, id)).collect()
+        let mut lines: HashMap<_, _> = first.into_iter().map(|(id, line)| (line, id)).collect();
+        let new = self.new_ids();
+        let is_new = |line: &LineId| self.origin(*line).is_none();
+        let new = new.lines.iter().filter(|(line, _)| is_new(line));
+        lines.extend(new.filter_map(|(line, id)| Some((*line, *ids.get(id)?))));
+        lines
     }
 
     pub(crate) fn lock_of_origin(origin: &Origin) -> Option<LockReason> {
