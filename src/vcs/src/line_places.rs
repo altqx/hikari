@@ -109,6 +109,7 @@ impl LinePlaces {
                 HssBlock::Note(note) => {
                     about.extend(note.line.clone().map(|line| (first..end, line)));
                 }
+                HssBlock::Change(change) => about.push((first..end, change.source.clone())),
                 HssBlock::Group(group) => about.push((first..end, group.id.clone())),
                 _ => {}
             }
@@ -201,12 +202,13 @@ mod tests {
                    @k3m5x2qa 1:02.35 1:04.8\nstyle: Default\n> One\n\n\
                    # About the next one\n@p7d4n2ce 1:05.1 1:07.92\nstyle: Default\n\
                    group: g4h2k7ma\n> Two\n\n\
-                   [note n7c4k2pd]\nline: k3m5x2qa\nkind: review\n> Check this\n";
+                   [note n7c4k2pd]\nline: k3m5x2qa\nkind: review\n> Check this\n\n\
+                   [change c3p6m2qa]\nsource: p7d4n2ce\nby: t5k2m7qa\nremoved\n";
         let places = LinePlaces::read(hss.as_bytes(), "01.HSS");
         assert_eq!((places.head(0), places.head(1)), (Some(8), Some(13)));
-        let rows = [1, 4, 6, 10, 12, 16, 21].map(|line| places.row_at(line));
+        let rows = [1, 4, 6, 10, 12, 16, 21, 26].map(|line| places.row_at(line));
         let (one, two) = (Some(0), Some(1));
-        assert_eq!(rows, [None, None, two, one, two, two, one]);
+        assert_eq!(rows, [None, None, two, one, two, two, one, two]);
         let later = hss.replace("k3m5x2qa", "x2b6t7mq");
         let later = later.replace("[group g4h2k7ma] Cold open\n\n", "");
         let later = LinePlaces::read(later.as_bytes(), "01.hss");

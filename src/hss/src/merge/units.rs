@@ -6,6 +6,11 @@ use std::collections::{HashMap, HashSet};
 pub const HEAD: &str = "head";
 const LEADING_COMMENT: &str = "#";
 const TRAILING_COMMENT: &str = "# end";
+const TEXT: &str = ">";
+const WAS: &str = "was-";
+const WAS_TEXT: &str = "was-text";
+const AT: &str = "at";
+const SOURCE_TIMES: &str = "source-times";
 const SYLLABLES: &str = "syllables";
 
 /// One separately mergeable stretch of a block's canonical text; the units in order give the text.
@@ -49,6 +54,7 @@ pub enum BlockShape {
     Template,
     Effect,
     Motion,
+    Change,
     Ass,
     Plain,
     Whole,
@@ -64,11 +70,11 @@ impl BlockShape {
             HssBlock::Effect(_) => Self::Effect,
             HssBlock::Template(_) => Self::Template,
             HssBlock::Motion(_) => Self::Motion,
+            HssBlock::Change(_) => Self::Change,
             HssBlock::Ass(_) => Self::Ass,
             HssBlock::Unknown(_) | HssBlock::Comment(_) => Self::Whole,
             HssBlock::Style(_)
             | HssBlock::Edition(_)
-            | HssBlock::Change(_)
             | HssBlock::Mux(_)
             | HssBlock::MuxTrack(_)
             | HssBlock::MuxAttachment(_)
@@ -148,7 +154,7 @@ impl Reader {
         } else if line.starts_with(' ') || line == "\n" {
             self.continue_last(line);
         } else if line.starts_with('>') {
-            self.push(">".to_owned(), line);
+            self.push(TEXT.to_owned(), line);
         } else if line.starts_with('~') || line == "/\n" {
             self.push(SYLLABLES.to_owned(), line);
         } else {
@@ -205,6 +211,39 @@ impl MergedUnit {
     }
 }
 
+enum Taken {
+    Ours,
+    Theirs,
+}
+
+/// The field that says nothing without `key`, where a block has it.
+fn read_together_with(key: &str) -> String {
+    match key {
+        TEXT => WAS_TEXT.to_owned(),
+        WAS_TEXT => TEXT.to_owned(),
+        AT => SOURCE_TIMES.to_owned(),
+        SOURCE_TIMES => AT.to_owned(),
+        _ => key
+            .strip_prefix(WAS)
+            .map_or_else(|| format!("{WAS}{key}"), str::to_owned),
+    }
+}
+
+/// The side that both halves come from. `None` when the sides give the Line different values. A moment counts from
+/// the times beside it, so either side's is right.
+fn side_of_both(key: &str, [base, ours, theirs]: [[Option<&str>; 2]; 3]) -> Option<Taken> {
+    let value = usize::from(key.starts_with(WAS));
+    if theirs == base {
+        Some(Taken::Ours)
+    } else if ours == base {
+        Some(Taken::Theirs)
+    } else if ours[value] == theirs[value] || [AT, SOURCE_TIMES].contains(&key) {
+        Some(Taken::Ours)
+    } else {
+        None
+    }
+}
+
 pub fn merge_units(base: &[Unit], ours: &[Unit], theirs: &[Unit]) -> Vec<MergedUnit> {
     let [in_base, in_ours, in_theirs] = [base, ours, theirs].map(by_key);
     let [base_keys, our_keys, their_keys] = [base, ours, theirs].map(keys);
@@ -221,14 +260,26 @@ pub fn merge_units(base: &[Unit], ours: &[Unit], theirs: &[Unit]) -> Vec<MergedU
     }
     .keys(
         |key| !in_base.contains_key(key.as_str()) && !in_theirs.contains_key(key.as_str()),
-        |_, _| true,
+        |mine, _| mine != TEXT,
     );
     order
         .into_iter()
         .filter_map(|key| {
             let [b, o, t] =
                 [&in_base, &in_ours, &in_theirs].map(|side| side.get(key.as_str()).copied());
-            let (mine, other) = if o == t || t == b {
+            let other_key = read_together_with(&key);
+            let other = |side: &HashMap<&str, &str>| side.contains_key(other_key.as_str());
+            let is_half = other(&in_base) || other(&in_ours) || other(&in_theirs);
+            let (mine, other) = if is_half {
+                let halves = [&in_base, &in_ours, &in_theirs]
+                    .map(|side| [key.as_str(), &other_key].map(|key| side.get(key).copied()));
+                let owned = |half: Option<&str>| half.map(str::to_owned);
+                match side_of_both(&key, halves) {
+                    Some(Taken::Ours) => (owned(o), owned(o)),
+                    Some(Taken::Theirs) => (owned(t), owned(t)),
+                    None => (owned(o), owned(t)),
+                }
+            } else if o == t || t == b {
                 (o.map(str::to_owned), o.map(str::to_owned))
             } else if o == b {
                 (t.map(str::to_owned), t.map(str::to_owned))

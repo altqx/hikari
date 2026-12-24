@@ -2,9 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, FontWeight, Global, IntoElement, KeyDownEvent,
-    ParentElement, Pixels, RenderOnce, SharedString, Window, accesskit, anchored, canvas, deferred,
-    div, point, prelude::*, px,
+    AnyElement, App, Bounds, Div, ElementId, FocusHandle, FontWeight, Global, IntoElement,
+    KeyDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Size, Stateful, Window,
+    accesskit, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
 use super::focus::control_scope;
@@ -27,25 +27,101 @@ pub(crate) fn popover_is_open(cx: &App) -> bool {
         .is_some_and(|open| !open.stack.borrow().is_empty())
 }
 
-struct PopoverState {
-    focus: FocusHandle,
-    focused: bool,
-    return_focus: Option<FocusHandle>,
+/// Counts as an open popover until it is dropped.
+struct PopoverLevel {
     level: u64,
     open: Rc<RefCell<Vec<u64>>>,
-    height: Option<Pixels>,
 }
 
-impl PopoverState {
+impl PopoverLevel {
+    fn push(cx: &mut App) -> Self {
+        let open = cx.default_global::<OpenPopovers>().clone();
+        let level = open.next.get();
+        open.next.set(level + 1);
+        open.stack.borrow_mut().push(level);
+        Self {
+            level,
+            open: open.stack,
+        }
+    }
+
     fn is_topmost(&self) -> bool {
         self.open.borrow().last() == Some(&self.level)
     }
 }
 
-impl Drop for PopoverState {
+impl Drop for PopoverLevel {
     fn drop(&mut self) {
         self.open.borrow_mut().retain(|level| *level != self.level);
     }
+}
+
+struct PopoverState {
+    focus: FocusHandle,
+    focused: bool,
+    return_focus: Option<FocusHandle>,
+    level: PopoverLevel,
+    height: Option<Pixels>,
+}
+
+fn backdrop(id: ElementId, viewport: Size<Pixels>) -> Stateful<Div> {
+    div()
+        .id((id, "backdrop"))
+        .w(viewport.width)
+        .h(viewport.height)
+        .occlude()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+/// Covers a window whose popover is in a window of its own; a press on it runs `on_press`.
+pub(crate) fn popover_backdrop(
+    id: impl Into<ElementId>,
+    on_press: impl Fn(&mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let id = id.into();
+    window.use_keyed_state(id.clone(), cx, |_, cx| PopoverLevel::push(cx));
+    let cover = backdrop(id, window.viewport_size()).on_any_mouse_down(move |_, _, cx| {
+        cx.stop_propagation();
+        on_press(cx);
+    });
+    deferred(anchored().position(point(px(0.0), px(0.0))).child(cover))
+        .with_priority(2)
+        .into_any_element()
+}
+
+/// A popover's panel: Enter keeps, Esc reverts.
+pub(crate) fn popover_panel(
+    surface: Div,
+    id: impl Into<ElementId>,
+    title: SharedString,
+    focus: &FocusHandle,
+    padding: f32,
+    keep: PopoverHandler,
+    revert: PopoverHandler,
+) -> Stateful<Div> {
+    control_scope(
+        surface
+            .id(id)
+            .role(accesskit::Role::Dialog)
+            .aria_label(title)
+            .key_context(crate::TAKES_ESCAPE_KEY_CONTEXT)
+            .track_focus(focus)
+            .p(px(padding - 1.0))
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let ks = &event.keystroke;
+                if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.shift {
+                    return;
+                }
+                match ks.key.as_str() {
+                    "escape" => revert(window, cx),
+                    "enter" => keep(window, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }),
+    )
 }
 
 /// qt-final's `Popover`: a panel 4 px below its anchor (above it when there is no room),
@@ -130,19 +206,12 @@ impl ParentElement for Popover {
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
-        let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
-            let open = cx.default_global::<OpenPopovers>().clone();
-            let level = open.next.get();
-            open.next.set(level + 1);
-            open.stack.borrow_mut().push(level);
-            PopoverState {
-                focus: cx.focus_handle(),
-                focused: false,
-                return_focus: window.focused(cx),
-                level,
-                open: open.stack,
-                height: None,
-            }
+        let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| PopoverState {
+            focus: cx.focus_handle(),
+            focused: false,
+            return_focus: window.focused(cx),
+            level: PopoverLevel::push(cx),
+            height: None,
         });
         let (focus, focused, return_focus, height) = {
             let s = state.read(cx);
@@ -182,48 +251,31 @@ impl RenderOnce for Popover {
                     .child(self.title.clone()),
             );
         }
-        let panel = control_scope(
-            popover_surface(&c)
-                .id(self.id.clone())
-                .role(accesskit::Role::Dialog)
-                .aria_label(self.title.clone())
-                .key_context(crate::TAKES_ESCAPE_KEY_CONTEXT)
-                .track_focus(&focus)
-                .when(!measuring, |panel| panel.occlude())
-                .p(px(self.padding - 1.0))
-                .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    let ks = &event.keystroke;
-                    if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.shift {
-                        return;
-                    }
-                    match ks.key.as_str() {
-                        "escape" => revert(window, cx),
-                        "enter" => keep(window, cx),
-                        _ => return,
-                    }
-                    cx.stop_propagation();
-                })
-                .when(!measuring && !self.stays_open, |panel| {
-                    panel.on_mouse_down_out(move |_, window, cx| {
-                        if outside_state
-                            .upgrade()
-                            .is_some_and(|state| state.read(cx).is_topmost())
-                        {
-                            outside(window, cx);
-                        }
-                    })
-                })
-                .child(column.children(self.children)),
-        );
+        let panel = popover_panel(
+            popover_surface(&c),
+            self.id.clone(),
+            self.title.clone(),
+            &focus,
+            self.padding,
+            keep,
+            revert,
+        )
+        .when(!measuring, |panel| panel.occlude())
+        .when(!measuring && !self.stays_open, |panel| {
+            panel.on_mouse_down_out(move |_, window, cx| {
+                if outside_state
+                    .upgrade()
+                    .is_some_and(|state| state.read(cx).level.is_topmost())
+                {
+                    outside(window, cx);
+                }
+            })
+        })
+        .child(column.children(self.children));
         let viewport = window.viewport_size();
-        let backdrop = anchored().position(point(px(0.0), px(0.0))).child(
-            div()
-                .id((self.id.clone(), "backdrop"))
-                .w(viewport.width)
-                .h(viewport.height)
-                .occlude()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-        );
+        let backdrop = anchored()
+            .position(point(px(0.0), px(0.0)))
+            .child(backdrop(self.id.clone(), viewport));
         let margin = px(Self::MARGIN);
         let placed = match self.anchor {
             Some(anchor) => {

@@ -39,6 +39,51 @@ unsafe extern "C" {
     pub safe fn hypot(x: f64, y: f64) -> f64;
 }
 
+/// The maths methods of `f64` and `f32`, calculated by this library.
+/// An `f32` is calculated as `f64` and rounded once.
+pub trait ExactMaths: Copy {
+    fn exact_sin(self) -> Self;
+    fn exact_cos(self) -> Self;
+    fn exact_tan(self) -> Self;
+    fn exact_asin(self) -> Self;
+    fn exact_acos(self) -> Self;
+    fn exact_atan(self) -> Self;
+    fn exact_exp(self) -> Self;
+    fn exact_ln(self) -> Self;
+    fn exact_log10(self) -> Self;
+    fn exact_cbrt(self) -> Self;
+    fn exact_sin_cos(self) -> (Self, Self);
+    fn exact_atan2(self, x: Self) -> Self;
+    fn exact_powf(self, exponent: Self) -> Self;
+    fn exact_hypot(self, other: Self) -> Self;
+}
+
+macro_rules! exact_maths {
+    ($float:ty: $($method:ident = $function:ident),+; $($pair:ident = $two:ident),+) => {
+        impl ExactMaths for $float {
+            $(fn $method(self) -> Self {
+                $function(self.into()) as $float
+            })+
+            $(fn $pair(self, other: Self) -> Self {
+                $two(self.into(), other.into()) as $float
+            })+
+            fn exact_sin_cos(self) -> (Self, Self) {
+                (self.exact_sin(), self.exact_cos())
+            }
+        }
+    };
+    ($($float:ty),+) => {$(
+        exact_maths!($float:
+            exact_sin = sin, exact_cos = cos, exact_tan = tan,
+            exact_asin = asin, exact_acos = acos, exact_atan = atan,
+            exact_exp = exp, exact_ln = log, exact_log10 = log10, exact_cbrt = cbrt;
+            exact_atan2 = atan2, exact_powf = pow, exact_hypot = hypot
+        );
+    )+};
+}
+
+exact_maths!(f64, f32);
+
 #[cfg(test)]
 mod tests {
     use super::*;

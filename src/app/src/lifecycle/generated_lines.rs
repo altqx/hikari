@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, Entity, FocusHandle, Global, Keystroke, Window};
+use gpui::{
+    App, BorrowAppContext as _, Entity, FocusHandle, Global, Keystroke, SharedString, Window,
+};
 use hikari_document::{Command, CommandRefusal, DocumentId, Selection, SubtitleDocument};
 use hikari_editor::{EDITOR_PANEL_NAME, EditorFocusField};
 use hikari_hss::{CURRENT_ENGINE, HssBlock};
@@ -139,7 +141,7 @@ fn editor_of(open: &Open, cx: &App) -> Option<(&'static str, Value)> {
 }
 
 /// Runs `edit` as one undo step called `name`.
-fn change<T>(
+pub(super) fn change<T>(
     open: &Open,
     name: &str,
     cx: &mut App,
@@ -207,7 +209,7 @@ pub(super) fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) 
     post_notice(cx, notice);
 }
 
-pub(super) fn view_of(open: &Open, cx: &App) -> GeneratedView {
+fn view_of(open: &Open, cx: &App) -> GeneratedView {
     let mut view = generated_lines(open.id, cx).unwrap_or_default();
     if let Some(typed) = typed_source(open.id, cx) {
         let making = SourceState::Making { expected: None };
@@ -236,17 +238,20 @@ fn bake_every_line(open: &Open, cx: &mut App) -> usize {
 }
 
 fn tell_baked(open: &Open, baked: &Baked, cx: &mut App) {
-    let Some(toasts) = cx
-        .try_global::<ToastHandle>()
-        .map(|toasts| toasts.0.clone())
-    else {
-        return;
-    };
     let counted = |count: usize| i64::try_from(count).unwrap_or(i64::MAX);
     let title = tr_count(cx, "hss-baked-lines", counted(baked.line_count()), &[]);
     let text = match baked.left {
-        0 => gpui::SharedString::default(),
+        0 => SharedString::default(),
         left => tr_count(cx, "hss-baked-left", counted(left), &[]),
+    };
+    tell_with_undo(open, title, text, cx);
+}
+
+/// Says that the last undo step was done, with a button that takes it back.
+pub(super) fn tell_with_undo(open: &Open, title: SharedString, text: SharedString, cx: &mut App) {
+    let toasts = cx.try_global::<ToastHandle>();
+    let Some(toasts) = toasts.map(|toasts| toasts.0.clone()) else {
+        return;
     };
     let step = open.session.read(cx).session().history_cursor();
     let session = open.session.downgrade();
@@ -485,13 +490,13 @@ fn close_bar_on_escape(cx: &mut App) {
     .detach();
 }
 
-fn active_open(cx: &App) -> Option<Open> {
+pub(super) fn active_open(cx: &App) -> Option<Open> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     Open::of(workspace.active_document()?, cx)
 }
 
 /// The open `.hss`, unless it can't be edited.
-fn editable(cx: &App) -> Result<Open, CommandAvailability> {
+pub(super) fn editable(cx: &App) -> Result<Open, CommandAvailability> {
     let Some(open) = active_open(cx) else {
         return Err(CommandAvailability::Disabled(None));
     };
@@ -504,7 +509,7 @@ fn editable(cx: &App) -> Result<Open, CommandAvailability> {
     }
 }
 
-fn enabled_if(is_enabled: bool, otherwise: &'static str) -> CommandAvailability {
+pub(super) fn enabled_if(is_enabled: bool, otherwise: &'static str) -> CommandAvailability {
     if is_enabled {
         CommandAvailability::Enabled
     } else {

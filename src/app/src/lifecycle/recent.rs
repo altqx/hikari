@@ -92,24 +92,29 @@ fn submenu_rows(cx: &App) -> Vec<MenuItem> {
 }
 
 /// Notes files that gained a destination (opened or saved as) since the last workspace change.
-/// Files that load together are noted together, in the order of their tabs.
+/// A newly opened file waits for the tabs before it that still load, so the list keeps the order of the tabs.
 fn note_destinations(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
-    let current: Vec<(DocumentId, PathBuf)> = {
+    let current: Vec<(DocumentId, PathBuf, bool)> = {
         let ws = workspace.read(cx);
-        if ws.open_documents().iter().any(|&id| ws.is_loading(id)) {
-            return;
-        }
+        let mut after_loading_tab = false;
         ws.open_documents()
             .iter()
-            .filter_map(|&id| ws.source_file(id).map(|p| (id, p.to_path_buf())))
+            .filter_map(|&id| {
+                after_loading_tab |= ws.is_loading(id);
+                let path = ws.source_file(id)?.to_path_buf();
+                Some((id, path, after_loading_tab))
+            })
             .collect()
     };
     let gained: Vec<(PathBuf, bool)> =
         cx.update_global::<SeenDestinations, _>(|SeenDestinations(seen), _| {
-            seen.retain(|id, _| current.iter().any(|(c, _)| c == id));
+            seen.retain(|id, _| current.iter().any(|(c, ..)| c == id));
             current
                 .into_iter()
-                .filter_map(|(id, path)| {
+                .filter_map(|(id, path, after_loading_tab)| {
+                    if after_loading_tab && !seen.contains_key(&id) {
+                        return None;
+                    }
                     let before = seen.insert(id, path.clone());
                     (before.as_ref() != Some(&path)).then_some((path, before.is_none()))
                 })

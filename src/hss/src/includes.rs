@@ -357,6 +357,11 @@ impl ResolverState {
                     }
                     self.blocks.push(HssBlock::Karaoke(shifted));
                 }
+                HssBlock::Motion(motion) => {
+                    let mut moved = motion.clone();
+                    moved.include_offset = offset;
+                    self.blocks.push(HssBlock::Motion(moved));
+                }
                 HssBlock::Change(change) => {
                     let mut shifted = change.clone();
                     if let Some(times) = &mut shifted.place.source_times {

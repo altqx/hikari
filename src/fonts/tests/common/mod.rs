@@ -221,6 +221,7 @@ impl FontServicePort for FakeFonts {
                 external_file: String::new(),
                 index: 0,
                 weight: f.weight,
+                width: 100,
                 italic: f.italic,
             });
         }

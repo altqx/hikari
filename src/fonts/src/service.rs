@@ -156,6 +156,8 @@ pub struct SystemFace {
     pub external_file: String,
     pub index: i32,
     pub weight: i32,
+    /// Percent of the family's normal width.
+    pub width: i32,
     pub italic: bool,
 }
 

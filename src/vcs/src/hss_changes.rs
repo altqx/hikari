@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use hikari_hss::{HssChangeKind, HssDiffRow, HssFieldChange, HssId, diff_hss, parse_hss};
+use hikari_hss::{
+    BlockKey, HssBlock, HssChangeKind, HssDiffRow, HssFieldChange, HssId, diff_hss, parse_hss,
+};
 
 use crate::ass_diff::{
     AssDiff, AssLineSnapshot, ChangeKind, LineDiffKind, LineDiffRow, PropertyDiff, diff_ass_text,
@@ -8,6 +10,9 @@ use crate::ass_diff::{
 use crate::history::line_of_block;
 
 const MOST_BLOCK_LINES: usize = 12;
+const WAS: &str = "was-";
+/// The fields of a `[change]` block that only say which generated Line it is about.
+const WHOSE_LINE: [&str; 5] = ["source", "by", "node", "unit", "source-times"];
 /// The fields that an [`AssLineSnapshot`] has too.
 const LINE_FIELDS: [&str; 9] = [
     "start", "end", "style", "layer", "actor", "effect", "margins", "comment", ">",
@@ -27,23 +32,52 @@ struct Version<'a> {
     ids: Vec<HssId>,
     rows: HashMap<HssId, usize>,
     lines: Vec<AssLineSnapshot>,
+    /// The source of each `[change]` block, by its id.
+    sources: HashMap<HssId, HssId>,
 }
 
 impl<'a> Version<'a> {
     fn read(text: &'a str) -> Self {
         let blocks = parse_hss(text.as_bytes()).document.blocks;
         let (ids, lines): (Vec<HssId>, _) = blocks.iter().filter_map(line_of_block).unzip();
+        let sources = blocks.iter().filter_map(|block| match block {
+            HssBlock::Change(change) => Some((change.id.clone(), change.source.clone())),
+            _ => None,
+        });
+        let sources = sources.collect();
         let numbered = ids.iter().cloned().enumerate().rev();
         Self {
             text: text.lines().collect(),
             rows: numbered.map(|(row, id)| (id, row)).collect(),
             ids,
             lines,
+            sources,
         }
     }
 
     fn row_of(&self, id: &HssId) -> Option<usize> {
         self.rows.get(id).copied()
+    }
+
+    fn source_line_of(&self, key: &BlockKey) -> Option<usize> {
+        let BlockKey::Id(id) = key else {
+            return None;
+        };
+        self.row_of(self.sources.get(id)?)
+    }
+
+    fn change_at(&self, line: usize) -> Fields<'a> {
+        let under = self.text.iter().skip(line).copied();
+        let under = under.take_while(|line| !line.is_empty() && !line.starts_with('['));
+        let fields = under.filter(|line| !line.starts_with('#'));
+        let fields = fields.map(|line| match line.strip_prefix('>') {
+            Some(text) => ("text", text.strip_prefix(' ').unwrap_or(text)),
+            None => {
+                let (key, value) = line.split_once(':').unwrap_or((line, ""));
+                (key, value.trim_start())
+            }
+        });
+        Fields(fields.collect())
     }
 
     fn block_at(&self, line: usize) -> (&'a str, String) {
@@ -55,6 +89,42 @@ impl<'a> Version<'a> {
             .collect();
         (head, under.join("\n"))
     }
+}
+
+/// The fields of a `[change]` block, in its order.
+struct Fields<'a>(Vec<(&'a str, &'a str)>);
+
+impl<'a> Fields<'a> {
+    fn value(&self, key: &str) -> Option<&'a str> {
+        let (_, value) = self.0.iter().find(|(known, _)| *known == key)?;
+        Some(value)
+    }
+
+    fn made(&self, key: &str) -> Option<&'a str> {
+        self.value(&format!("{WAS}{key}"))
+    }
+}
+
+/// What a `[change]` block did to its generated Line before and after. Without the block, the Line is as it was made.
+fn values_changed(old: Option<&Fields<'_>>, new: Option<&Fields<'_>>) -> Vec<HssFieldChange> {
+    let is_whole = old.is_none() || new.is_none();
+    let fields = [new, old].into_iter().flatten().flat_map(|side| &side.0);
+    let mut seen = HashSet::new();
+    let keys = fields.map(|(key, _)| *key).filter(|key| {
+        let is_shown = !key.starts_with(WAS) && !(is_whole && WHOSE_LINE.contains(key));
+        is_shown && seen.insert(*key)
+    });
+    let value = |side: Option<&Fields<'_>>, other: Option<&Fields<'_>>, key: &str| {
+        let value = side.and_then(|side| side.value(key));
+        let value = value.or_else(|| other?.made(key));
+        value.map(str::to_owned)
+    };
+    let values = keys.map(|key| HssFieldChange {
+        name: key.to_owned(),
+        old: value(old, new, key),
+        new: value(new, old, key),
+    });
+    values.filter(|field| field.old != field.new).collect()
 }
 
 impl HssChanges {
@@ -171,14 +241,31 @@ impl HssChanges {
             HssChangeKind::Removed => ChangeKind::Removed,
             HssChangeKind::Changed | HssChangeKind::Moved => ChangeKind::Changed,
         };
+        let source_line = new.source_line_of(&row.key);
+        let source_line = source_line.or_else(|| old.source_line_of(&row.key));
         let property = |key: &str, old_value, new_value| PropertyDiff {
             section: head.to_owned(),
+            source_line,
             key: key.to_owned(),
             kind,
             old_value,
             new_value,
         };
-        if row.fields.is_empty() {
+        let is_change = matches!(&row.key, BlockKey::Id(id)
+            if new.sources.contains_key(id) || old.sources.contains_key(id));
+        let values = if is_change {
+            let before = row.old_text_line.map(|line| old.change_at(line));
+            let after = row.new_text_line.map(|line| new.change_at(line));
+            values_changed(before.as_ref(), after.as_ref())
+        } else {
+            Vec::new()
+        };
+        let fields = if values.is_empty() {
+            &row.fields
+        } else {
+            &values
+        };
+        if fields.is_empty() {
             let is_same = kind == ChangeKind::Changed;
             let text = |block: Option<(&str, String)>| block.map(|(_, text)| text);
             let (before, after) = (text(before.clone()), text(after.clone()));
@@ -187,7 +274,7 @@ impl HssChanges {
             self.properties.push(row);
             return;
         }
-        for field in &row.fields {
+        for field in fields {
             let property = property(&field.name, field.old.clone(), field.new.clone());
             self.shown.properties.push(property);
             self.properties.push(row.clone());
@@ -239,5 +326,49 @@ mod tests {
         let removed = changes.of_line(1).unwrap();
         let staged = stage_row(old.as_bytes(), new.as_bytes(), removed).unwrap();
         assert!(!staged.contains("Two") && staged.contains("50 Arial"));
+    }
+
+    #[test]
+    fn a_change_of_a_generated_line_says_its_line_and_what_became_of_each_value() {
+        let file = |fields: &str| {
+            let lines = line("aaaaaaaa", 1, "One") + &line("bbbbbbbb", 3, "Two");
+            let place = "source: bbbbbbbb\nby: tttttttt\nat: syl 2\nunit: wo\n";
+            let change = format!("[change cccccccc]\n{place}{fields}");
+            HEAD.to_owned() + &lines + if fields.is_empty() { "" } else { &change }
+        };
+        let shown = |old: &str, new: &str| {
+            let changes = HssChanges::new(old.as_bytes(), new.as_bytes()).unwrap();
+            let rows = changes.shown.properties.into_iter().map(|row| {
+                assert_eq!(row.section, "[change cccccccc]");
+                assert_eq!(row.source_line, Some(1));
+                let value = |value: Option<String>| value.unwrap_or("-".to_owned());
+                format!(
+                    "{}: {} > {}",
+                    row.key,
+                    value(row.old_value),
+                    value(row.new_value)
+                )
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let first = file("start: -0.12\nwas-layer: 2\nlayer: 4\nwas-text: wo\n> WO\n");
+        let second = file("start: -0.12\nwas-layer: 2\nlayer: 5\nwas-actor:\nactor: Ana\n");
+        let added = [
+            "at: - > syl 2",
+            "start: - > -0.12",
+            "layer: 2 > 4",
+            "text: wo > WO",
+        ];
+        assert_eq!(shown(&file(""), &first), added);
+        assert_eq!(
+            shown(&first, &second),
+            ["layer: 4 > 5", "actor:  > Ana", "text: WO > wo"]
+        );
+        assert_eq!(
+            shown(&first, &file(""))[2..],
+            ["layer: 4 > 2", "text: WO > wo"]
+        );
+        let made_anew = first.replace("was-layer: 2", "was-layer: 3");
+        assert_eq!(shown(&first, &made_anew), ["was-layer: 2 > 3"]);
     }
 }

@@ -829,14 +829,17 @@ impl SubsHandle {
         Ok(())
     }
 
-    /// Says where the Line that was added last was made.
-    pub(crate) fn set_made_at(&self, line_arg: i64, made_at: MadeAt) {
+    /// Says where the Line that was added last was made, and answers the bytes of its text.
+    pub(crate) fn set_made_at(&self, line_arg: i64, made_at: MadeAt) -> usize {
         let mut staged = self.staged.borrow_mut();
         let styles = (staged.lists.info.len() + staged.lists.styles.len()) as i64;
         if (styles + 1..=staged.size() as i64).contains(&line_arg) {
             let slot = (line_arg - 1 - styles) as usize;
-            staged.dialogue_mut(slot).made_at = Some(made_at);
+            let line = staged.dialogue_mut(slot);
+            line.made_at = Some(made_at);
+            return line.text.len();
         }
+        0
     }
 
     pub(crate) fn hikari_report(&self, text: String) -> Result<()> {

@@ -12,6 +12,7 @@ layer = "L0"
 
 [dependencies]
 hikari-ass.workspace = true
+hikari-cmath-sys.workspace = true
 hikari-document.workspace = true
 hikari-hss.workspace = true
 hikari-hss-session = { path = "../hss-session" }

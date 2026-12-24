@@ -77,7 +77,7 @@ fn fills_in_names(line: &Line) -> bool {
 
 /// The texts that `$style` and `$actor` stand for. They are filled in before a template's `!code!`
 /// is looked for, so they can be a part of it.
-fn names_of(karaoke: &KaraokeBlock) -> [&str; 4] {
+pub(crate) fn names_of(karaoke: &KaraokeBlock) -> [&str; 4] {
     [
         &karaoke.style,
         &karaoke.actor,

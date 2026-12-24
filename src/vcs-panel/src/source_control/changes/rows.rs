@@ -16,7 +16,10 @@ pub(in super::super) struct TextRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in super::super) enum Row {
-    Heading(String),
+    Heading {
+        section: String,
+        source_line: Option<usize>,
+    },
     Property(usize),
     Style(usize),
     Line(usize),
@@ -35,7 +38,7 @@ impl Row {
                 diff.is_some_and(|diff| diff.lines[*index].kind != LineDiffKind::Unchanged)
             }
             Self::Text(row) => row.hunk.is_some(),
-            Self::Heading(_) | Self::Fold(_) | Self::Remark(_) => false,
+            Self::Heading { .. } | Self::Fold(_) | Self::Remark(_) => false,
         }
     }
 }
@@ -89,18 +92,21 @@ pub(in super::super) fn line_rows(
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut section = None;
-    let mut under = |rows: &mut Vec<Row>, name: &str| {
+    let mut under = |rows: &mut Vec<Row>, name: &str, source_line: Option<usize>| {
         if section.as_deref() != Some(name) {
-            rows.push(Row::Heading(name.to_owned()));
+            rows.push(Row::Heading {
+                section: name.to_owned(),
+                source_line,
+            });
             section = Some(name.to_owned());
         }
     };
     for (index, property) in diff.properties.iter().enumerate() {
-        under(&mut rows, &property.section);
+        under(&mut rows, &property.section, property.source_line);
         rows.push(Row::Property(index));
     }
     for (index, style) in diff.styles.iter().enumerate() {
-        under(&mut rows, &style.section);
+        under(&mut rows, &style.section, None);
         rows.push(Row::Style(index));
     }
     let lines = diff.lines.iter().enumerate();
