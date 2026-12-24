@@ -321,6 +321,14 @@ impl ColumnScroll {
         self.followed = Pixels::MAX;
     }
 
+    pub(crate) fn show_from_top(&mut self) {
+        self.target = None;
+        self.moved_to = None;
+        self.handle
+            .set_offset(point(self.handle.offset().x, px(0.0)));
+        self.follow_new_parts();
+    }
+
     /// The page and section at the top of the view, when it was scrolled since the last call.
     fn scrolled_to(&mut self) -> Option<(String, Option<String>)> {
         let only_measured = self.handle.bounds().size.height == px(0.0);
@@ -935,16 +943,23 @@ pub(crate) mod tests {
             assert_eq!(panel.active_section(), Some("general.language"));
         });
 
-        for (query, page) in [("playback", "audio"), ("", "general")] {
-            panel.update(cx, |panel, cx| {
-                if !query.is_empty() {
-                    panel.select_section("audio.playback", cx);
-                }
-                panel.set_search_query(query, cx);
-            });
-            draw_all_frames(cx);
-            panel.read_with(cx, |panel, _| assert_eq!(panel.active_page(), page));
-        }
+        panel.update(cx, |panel, cx| panel.select_section("video.view", cx));
+        draw_all_frames(cx);
+        panel.update(cx, |panel, cx| panel.set_search_query("playback", cx));
+        draw_all_frames(cx);
+        let found = panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.column.handle.offset().y, px(0.0));
+            panel.active_section().expect("a match").to_owned()
+        });
+        assert_ne!(found, "video.view");
+
+        panel.update(cx, |panel, cx| panel.set_search_query("", cx));
+        draw_all_frames(cx);
+        panel.read_with(cx, |panel, _| {
+            let top = panel.column.top_of(&Anchor::Section(found.clone()));
+            assert_eq!(panel.column.handle.offset().y, -top.expect("drawn"));
+            assert_eq!(panel.active_section(), Some(found.as_str()));
+        });
     }
 
     struct TallPage(Entity<SettingsPageState>);
