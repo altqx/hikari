@@ -117,6 +117,15 @@ fn with_comments_of(items: &[ExtraItem], before: &[ExtraItem]) -> Vec<ExtraItem>
     items
 }
 
+/// Whether an effect or motion can be on `line`: not on karaoke, an included Line or the name of a group.
+pub fn is_effect_line(document: &SubtitleDocument, binding: &HssBinding, line: LineId) -> bool {
+    let names_group = document
+        .line(line)
+        .is_some_and(|line| line.group == GroupMarker::Description);
+    let origin = binding.origin(line).map(|origin| &origin.kind);
+    !names_group && matches!(origin, None | Some(OriginKind::Own { .. }))
+}
+
 /// Whether [`set_effect`] can give each of `lines` an effect of this kind.
 pub fn check_effect(
     document: &SubtitleDocument,
@@ -128,11 +137,7 @@ pub fn check_effect(
     };
     let chosen = binding.hss.lines_chosen_by_graphs();
     for &line in lines {
-        let names_group = document
-            .line(line)
-            .is_some_and(|line| line.group == GroupMarker::Description);
-        let origin = binding.origin(line).map(|origin| &origin.kind);
-        if names_group || !matches!(origin, None | Some(OriginKind::Own { .. })) {
+        if !is_effect_line(document, binding, line) {
             return Err(EffectRefusal::NotALine(line));
         }
         let id = binding.hss_id(line);
