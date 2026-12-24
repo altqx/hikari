@@ -853,6 +853,7 @@ impl VideoSession {
             return false;
         }
         self.renderer = self.renderer.take().and_then(RendererSeat::on_a_thread);
+        self.tell_whether_it_plays();
         self.draw_thread().is_some()
     }
 
@@ -1423,7 +1424,7 @@ impl VideoSession {
     }
 
     pub fn close(&mut self, now: Instant) {
-        self.clock.pause(now);
+        self.stop_clock(now);
         self.clock.seek_us(0, now);
         self.play_epoch = self.play_epoch.wrapping_add(1);
         self.seek_generation = self.seek_generation.wrapping_add(1);
@@ -1446,19 +1447,35 @@ impl VideoSession {
         self.state = SessionState::Closed;
     }
 
+    fn run_clock(&mut self, now: Instant) {
+        self.clock.resume(now);
+        self.tell_whether_it_plays();
+    }
+
+    fn stop_clock(&mut self, now: Instant) {
+        self.clock.pause(now);
+        self.tell_whether_it_plays();
+    }
+
+    fn tell_whether_it_plays(&self) {
+        if let Some(thread) = self.draw_thread() {
+            thread.set_playing(self.is_playing());
+        }
+    }
+
     pub fn play(&mut self, now: Instant) -> bool {
         if self.state != SessionState::Ready {
             return false;
         }
         self.failed_frame = None;
         self.ended = false;
-        self.clock.resume(now);
+        self.run_clock(now);
         self.start_reading_ahead();
         true
     }
 
     pub fn pause(&mut self, now: Instant) {
-        self.clock.pause(now);
+        self.stop_clock(now);
         self.play_epoch = self.play_epoch.wrapping_add(1);
     }
 
@@ -1569,7 +1586,7 @@ impl VideoSession {
         let target = self.current_frame().saturating_add(delta);
         self.seek_frame(target, now)?;
         if was_playing {
-            self.clock.resume(now);
+            self.run_clock(now);
         }
         Ok(())
     }
@@ -1844,7 +1861,7 @@ impl VideoSession {
     }
 
     pub fn step_frames(&mut self, delta: i64, now: Instant) -> Result<(), VideoDecodeError> {
-        self.clock.pause(now);
+        self.stop_clock(now);
         let target = self.current_frame().saturating_add(delta);
         let patience = if delta == 1 {
             NEXT_FRAME_PATIENCE
@@ -1869,7 +1886,7 @@ impl VideoSession {
         } else {
             kfs.iter().rev().copied().find(|&k| k < cur).unwrap_or(0)
         };
-        self.clock.pause(now);
+        self.stop_clock(now);
         self.seek_frame(target, now)
     }
 
@@ -1937,7 +1954,7 @@ impl VideoSession {
             }
         }
         if decision.at_end && self.clock.is_playing() && self.clock.loop_range_us().is_none() {
-            self.clock.pause(now);
+            self.stop_clock(now);
             self.ended = true;
         }
         Ok(Some(decision))
@@ -1977,7 +1994,7 @@ impl VideoSession {
             && self.clock.is_playing()
             && self.clock.loop_range_us().is_none()
         {
-            self.clock.pause(now);
+            self.stop_clock(now);
             self.ended = true;
         }
         Ok(Some(decision))
