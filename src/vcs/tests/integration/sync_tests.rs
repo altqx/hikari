@@ -188,7 +188,6 @@ fn the_bridge_answers_only_with_its_token_and_passes_a_refusal_on() {
 mod over_http {
     use std::io::{BufRead, BufReader, Write};
     use std::net::{TcpListener, TcpStream};
-    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
 
@@ -248,8 +247,7 @@ mod over_http {
             let helper = tmp.path.join(format!("answer-{password}"));
             let script =
                 format!("#!/bin/sh\ncase $1 in Username*) echo ana;; *) echo {password};; esac\n");
-            fs::write(&helper, script).unwrap();
-            fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::write_script(&helper, &script);
             engine.set_askpass(&helper, &bridge);
             engine.clone()
         };

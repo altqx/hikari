@@ -106,18 +106,6 @@ impl TempWorkspace {
         (ws, reader)
     }
 
-    #[cfg(unix)]
-    fn make_executable(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(path).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(path, perms).unwrap();
-    }
-
-    /// Git for Windows runs any file that starts with `#!`.
-    #[cfg(windows)]
-    fn make_executable(_: &Path) {}
-
     fn program(&self) -> String {
         let script = self.root.join("program.sh");
         if !script.exists() {
@@ -125,8 +113,11 @@ impl TempWorkspace {
                 "#!/bin/sh\necho \"$0 $*\" >> '{}'\n",
                 in_config(&self.marker())
             );
+            #[cfg(unix)]
+            crate::write_script(&script, &body);
+            // Git for Windows runs any file that starts with `#!`.
+            #[cfg(windows)]
             self.write(&script, body.as_bytes());
-            Self::make_executable(&script);
         }
         in_config(&script)
     }
