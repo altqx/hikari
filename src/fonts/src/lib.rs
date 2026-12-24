@@ -7,6 +7,7 @@ pub mod filter;
 pub mod fixture;
 pub mod matroska;
 pub mod output;
+mod own_fonts;
 pub mod picker;
 pub mod place;
 pub mod service;
@@ -39,6 +40,7 @@ pub use matroska::{
 pub use output::{
     FolderCollectorOutput, INCOMPLETE_LABEL, ZipCollectorOutput, existing_files, is_taken,
 };
+pub use own_fonts::OwnFonts;
 pub use picker::{
     ExternalFontsLoad, FamilyCheck, FontFamilies, FontListPlatform, PickerResolution,
     PickerResolutionKind, catalog_choices, catalog_list_partial_index, catalog_view, family_check,

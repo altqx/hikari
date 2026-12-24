@@ -384,10 +384,28 @@ impl CachedTextMeasurePort {
     pub fn shared_with_faces(
         lookup: impl Fn(&TextMeasureStyle) -> Option<(Arc<[u8]>, u32)> + Send + Sync + 'static,
     ) -> Self {
+        Self::with_faces(Arc::clone(global_measure_cache()), lookup)
+    }
+
+    /// As [`Self::shared_with_faces`], with a cache of its own, for faces that only this port has.
+    pub fn isolated_with_faces(
+        lookup: impl Fn(&TextMeasureStyle) -> Option<(Arc<[u8]>, u32)> + Send + Sync + 'static,
+    ) -> Self {
+        let generation = subtitle_fonts_generation();
+        Self::with_faces(
+            Arc::new(Mutex::new(MeasureCacheState::new(generation))),
+            lookup,
+        )
+    }
+
+    fn with_faces(
+        cache: Arc<Mutex<MeasureCacheState>>,
+        lookup: impl Fn(&TextMeasureStyle) -> Option<(Arc<[u8]>, u32)> + Send + Sync + 'static,
+    ) -> Self {
         let lookup = Arc::new(lookup);
         let covered = Arc::clone(&lookup);
         let mut port = Self::with_cache(
-            Arc::clone(global_measure_cache()),
+            cache,
             Arc::new(move |style, text| {
                 let (bytes, index) = lookup(style)?;
                 measure_face_extents(&bytes, index, style, text)

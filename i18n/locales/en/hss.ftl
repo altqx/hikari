@@ -505,6 +505,8 @@ hss-problem-script = This block’s script failed: { $text }
 
 hss-problem-file-changed = { $file } isn’t the file that this .hss was saved with.
 
+hss-problem-font-not-found = The font “{ $name }” isn’t in this file or on this computer, so its text was measured with another font.
+
 hss-effect-not-split = Not split into frames
 
 hss-effect-other-generator = Another effect or a graph already makes lines from one of these. Bake or remove it first.
