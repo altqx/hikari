@@ -242,7 +242,7 @@ impl Batch {
             let ass = Document::new(load_ass(&bytes).document);
             (Subtitles::Ass(ass), picks)
         };
-        let video = match (video, picks.video()) {
+        let video = match (video, picks.video().or_else(|| picks.header_video())) {
             (Some(video), _) | (None, Some(PickedVideo::Here(video))) => video,
             (None, Some(PickedVideo::Outside)) => return Err(NotQueued::VideoOutside),
             (None, Some(PickedVideo::Missing(video))) => {
@@ -710,6 +710,29 @@ body:
         );
         assert_eq!(made("ep06 [{crc32}].mkv"), None);
         assert!(made("ep04 [draft].mkv").is_some() && made("ep04.mkv").is_none());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recipe_without_a_source_muxes_the_video_of_the_header() {
+        let (folder, batch) = batch_in("header-video", SavedFileGenerators::default());
+        let file = folder.join("ep04.hss");
+        let prepare = |mux: &str, needs_recipe| {
+            let source = format!(
+                "HikariSub Source 1\nvideo: raw.mkv\n\n{mux}[style Default]\n\
+                 font: 72 Arial\n\n@aaaaaaaa 0 1\nstyle: Default\n> Abc\n"
+            );
+            fs::write(&file, source).unwrap();
+            let prepared = batch.prepare(&file, None, needs_recipe);
+            prepared.map(|prepared| prepared.map(|prepared| prepared.video.file))
+        };
+        let raw = Some(folder.join("raw.mkv"));
+        assert!(matches!(prepare("[mux]\ntitle: Show\n\n", true), Ok(video) if video == raw));
+        assert!(matches!(prepare("", false), Ok(video) if video == raw));
+        assert!(matches!(prepare("", true), Ok(None)));
+        let other = prepare("[mux]\nsource: gone.mkv\n\n", true);
+        assert!(matches!(other, Err(NotQueued::VideoMissing(name)) if name == "gone.mkv"));
         fs::remove_dir_all(folder).unwrap();
     }
 }

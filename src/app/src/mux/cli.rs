@@ -509,8 +509,11 @@ fn mux_folder(cli: &MuxCli, folder: Option<&Path>, episodes: Episodes, cx: &App)
             return fail(&folder, text::error(&MuxError::Cancelled, cx));
         }
         ended.unwrap_or_else(|| {
-            let none = tr(cx, "matroska-mux-cli-no-episodes");
-            println!("{}: {none}", folder.display());
+            let none = match episodes {
+                Episodes::All => "matroska-mux-cli-no-recipes",
+                Episodes::Changed => "matroska-mux-cli-none-muxed-before",
+            };
+            eprintln!("{}: {}", folder.display(), tr(cx, none));
             Ended::Done
         })
     })

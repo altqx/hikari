@@ -307,7 +307,11 @@ impl MuxWindow {
         let picked_video = picks.as_ref().and_then(|picks| picks.video());
         let video = match &picked_video {
             Some(PickedVideo::Here(video)) => Some(video.clone()),
-            _ => video,
+            Some(_) => video,
+            None => video.or_else(|| match picks.as_ref()?.header_video()? {
+                PickedVideo::Here(video) => Some(video),
+                PickedVideo::Outside | PickedVideo::Missing(_) => None,
+            }),
         };
         let preset = presets.first().filter(|_| taken.is_none());
         let named = [("arg1", script.title.clone())];
