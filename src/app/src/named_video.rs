@@ -47,14 +47,15 @@ impl NamedVideo {
         let place = |media: &MediaReference| {
             let is_relative = !media.authored.starts_with(['/', '\\'])
                 && !Path::new(&media.authored).has_root()
-                && !media.authored.contains(':');
+                && media.authored.get(1..2) != Some(":");
             let is_followed = is_relative || is_dummy_video(&media.authored);
-            media.resolved.as_ref().filter(|_| is_followed)
+            let resolved = media.resolved.as_ref().filter(|_| is_followed);
+            resolved.map(PathBuf::from)
         };
         let video = media.video?;
         Some(Self {
-            place: place(&video).map(PathBuf::from),
-            timecodes: media.timecodes.as_ref().and_then(place).map(PathBuf::from),
+            place: place(&video),
+            timecodes: media.timecodes.as_ref().and_then(place),
             name: video.authored,
         })
     }
