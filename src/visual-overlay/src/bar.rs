@@ -8,7 +8,7 @@ use gpui::{
     Point, Render, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_shell::controls::body_text;
+use hikari_shell::controls::{body_text, note_open_popover};
 use hikari_shell::{
     ContextMenuSpec, LiteralMenuItem, LocaleDirectionExt as _, MenuItem, VideoFullscreenControl,
     VideoFullscreenRequest, WorkspaceHandle, context_menu_for, media_session_in, type_role_size,
@@ -990,7 +990,13 @@ impl VisualSubBar {
     }
 }
 
-fn tag_popup(at: Point<Pixels>, picker: Entity<TagPicker>) -> AnyElement {
+fn tag_popup(
+    at: Point<Pixels>,
+    picker: Entity<TagPicker>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    note_open_popover("visual-tag-popover", window, cx);
     gpui::deferred(
         gpui::anchored()
             .position(at)
@@ -1367,13 +1373,15 @@ impl Render for VisualSubBar {
             for (i, seg) in segments.iter().enumerate().skip(fit) {
                 body = body.child(self.render_segment(seg, i, true, true, enabled, window, cx));
             }
-            bar = bar.child(popover(at, "visual-tool-more-popover", body, cx));
+            bar = bar.child(popover(at, "visual-tool-more-popover", body, window, cx));
         }
         match self.popup.clone() {
-            Some(Popup::Tags { at, picker, .. }) => bar = bar.child(tag_popup(at, picker)),
+            Some(Popup::Tags { at, picker, .. }) => {
+                bar = bar.child(tag_popup(at, picker, window, cx))
+            }
             Some(Popup::Guide { at }) => {
                 let body = render_guide(family, cx);
-                bar = bar.child(popover(at, "visual-tool-guide-popover", body, cx));
+                bar = bar.child(popover(at, "visual-tool-guide-popover", body, window, cx));
             }
             None => {}
         }
@@ -1385,8 +1393,10 @@ fn popover(
     at: Point<Pixels>,
     id: &'static str,
     body: gpui::Div,
+    window: &mut Window,
     cx: &mut Context<VisualSubBar>,
 ) -> AnyElement {
+    note_open_popover(id, window, cx);
     let p = Palette::of(cx);
     let this = cx.entity().downgrade();
     gpui::deferred(
@@ -1407,7 +1417,6 @@ fn popover(
                     .text_align_for(p.dir)
                     .text_color(p.text)
                     .text_size(body_text(cx))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down_out(move |event, _, cx| {
                         let _ = this.update(cx, |bar, cx| {
                             bar.press_outside_popover(event.position);
