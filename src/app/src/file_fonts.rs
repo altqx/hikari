@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
 use gpui::App;
-use hikari_document::{DocumentId, SubtitleDocument};
+use hikari_document::DocumentId;
 use hikari_fonts::{FontAttachment, FontServicePort, OwnFonts, subtitle_fonts_generation};
 use hikari_fonts_ui::{FontCatalogsHandle, FontServiceGlobal};
 use hikari_hss_generate::{InstalledFonts, Services};
 use hikari_seams::{GlyphOutlinePort, TextMeasurePort};
 use hikari_shell::WorkspaceHandle;
-use hikari_subtitle::{AttachedFontSections, SharedLine, attached_fonts};
+use hikari_subtitle::{AttachedFontSections, DocumentParts, SharedLine, attached_fonts};
 
 use crate::document_commands::window_of;
 use crate::window_media::media_window;
@@ -18,7 +18,7 @@ use crate::window_media::media_window;
 pub(crate) struct FileFonts {
     service: Arc<dyn FontServicePort>,
     attached: Option<AttachedFontSections<SharedLine>>,
-    document: Option<SubtitleDocument>,
+    document: Option<DocumentParts<SharedLine>>,
     others: Vec<FontAttachment>,
     installed_generation: u64,
     ready: OnceLock<Ready>,
@@ -59,7 +59,7 @@ impl FileFonts {
         });
         let attached = AttachedFontSections::of(open.parts());
         let now = Self {
-            document: attached.is_some().then(|| open.clone()),
+            document: attached.is_some().then(|| open.parts().clone()),
             attached,
             ..Self::new(Arc::clone(service), others.unwrap_or_default())
         };
@@ -94,7 +94,7 @@ impl FileFonts {
     fn ready(&self, services: &Services) -> &Ready {
         self.ready.get_or_init(|| {
             let attached = self.document.iter();
-            let attached = attached.flat_map(|document| attached_fonts(document.parts()));
+            let attached = attached.flat_map(attached_fonts);
             let attached = attached.map(|font| FontAttachment {
                 name: String::from_utf8_lossy(&font.name).into_owned(),
                 bytes: font.bytes.into(),
