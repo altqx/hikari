@@ -589,6 +589,8 @@ export type DocumentApplyResult = {
     inserted: LineId[];
     /** False when the edits changed nothing: no undo step was added. */
     changed: boolean;
+    /** Edited Lines of a .hss that hold an ASS template, its code or a graph. There they are plain comments and make no Lines: a .hss runs only its own template and graph blocks. Given only when there are any. */
+    idleTemplates?: LineId[];
 };
 
 /** Selects Lines and makes one active, as a click in the Grid would; never an undo step. */
@@ -1919,6 +1921,8 @@ export type ProblemsFixResult = {
     inserted: LineId[];
     /** False when the edits changed nothing: no undo step was added. */
     changed: boolean;
+    /** Edited Lines of a .hss that hold an ASS template, its code or a graph. There they are plain comments and make no Lines: a .hss runs only its own template and graph blocks. Given only when there are any. */
+    idleTemplates?: LineId[];
 };
 
 /** Runs one of the plugin's declared programs with its declared arguments, then args, and answers once it ends. Output is capped at 16 MiB per stream. Plugins with the programs permission only. */
