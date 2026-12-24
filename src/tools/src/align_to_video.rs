@@ -27,6 +27,7 @@
 
 use crate::retime::US_PER_MS;
 use crate::timebase::LegacyTimebase;
+use hikari_cmath_sys::ExactMaths;
 use hikari_document::{Command, CommandRefusal, DocumentSession};
 use hikari_subtitle::{DocumentTime, SharedLine};
 use std::collections::BTreeSet;
@@ -87,7 +88,7 @@ struct Lab {
 
 fn lab_curve(t: f64) -> f64 {
     if t > 0.008856 {
-        t.cbrt()
+        t.exact_cbrt()
     } else {
         7.787 * t + 16.0 / 116.0
     }

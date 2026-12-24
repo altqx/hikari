@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -501,7 +502,7 @@ pub fn shadow_move_tags(
     let mut total_length = 0.0_f64;
     for i in 0..steps {
         let d = (piece_move.points[i + 1].x - piece_move.points[i].x)
-            .hypot(piece_move.points[i + 1].y - piece_move.points[i].y);
+            .exact_hypot(piece_move.points[i + 1].y - piece_move.points[i].y);
         lengths.push(d);
         total_length += d;
     }

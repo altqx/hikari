@@ -1,4 +1,5 @@
 use crate::template_preview::template_kind_of;
+use hikari_cmath_sys::ExactMaths;
 use hikari_document::{DocumentSession, SubtitleDocument};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -896,7 +897,7 @@ pub fn number_text(v: f64) -> String {
         };
     }
     let abs = v.abs();
-    let exp = abs.log10().floor() as i32;
+    let exp = abs.exact_log10().floor() as i32;
     if (-4..14).contains(&exp) {
         let frac_digits = (13 - exp).max(0) as usize;
         let mut s = format!("{v:.frac_digits$}");
@@ -1024,6 +1025,20 @@ pub fn is_lua_failure(message: &str) -> bool {
     ]
     .iter()
     .any(|start| message.starts_with(start))
+}
+
+const TOO_MANY_LINES: &str = "The templates make too many lines; stopped at template ";
+
+/// The error of a run that made more Lines than a file may have.
+pub fn too_many_lines_error(template: i32) -> String {
+    format!("{TOO_MANY_LINES}{template}")
+}
+
+/// The number of the template that [`too_many_lines_error`] in a run's message names.
+pub fn too_many_lines_template(message: &str) -> Option<i32> {
+    let (_, rest) = message.split_once(TOO_MANY_LINES)?;
+    let end = rest.find(|c: char| !c.is_ascii_digit());
+    rest[..end.unwrap_or(rest.len())].parse().ok()
 }
 
 pub fn run_text_template<E, R>(

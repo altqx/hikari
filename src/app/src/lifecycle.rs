@@ -14,6 +14,7 @@ mod ass_conversion;
 pub(crate) mod automation_reset;
 mod autosave;
 pub(crate) mod change_generated;
+mod copy_effect;
 mod crash_window;
 pub(crate) mod dialog_window;
 #[cfg(target_os = "linux")]
@@ -26,7 +27,6 @@ mod hss_bars;
 mod hss_convert;
 pub(crate) mod hss_finished;
 pub(crate) mod hss_lua_bar;
-pub(crate) mod hss_problem_text;
 pub(crate) mod hss_saved;
 mod line_groups;
 mod local_time;

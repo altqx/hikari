@@ -29,6 +29,7 @@ use crate::question::{
 };
 use crate::runtime::PluginRuntimeGlobal;
 use crate::settings_page::plugin_secrets;
+use crate::theme_copy::save_theme_copy;
 use crate::wiring::{
     PLUGIN_API_VERSION, PluginsPanelRequest, ask, load_plugin, plugin_name, plugins_changed, tr,
 };
@@ -140,25 +141,40 @@ pub fn pick_plugin_package(updating: Option<String>, cx: &mut App) -> Result<(),
     Ok(())
 }
 
-pub(crate) fn pick_dev_folder(cx: &mut App) -> Result<(), CommandError> {
-    let prompt = SharedString::from(tr(cx, "plugins-choose-a-plugin-folder", &[]));
+fn pick_folder(
+    role: &'static str,
+    prompt: &'static str,
+    chosen: fn(PathBuf, &mut App),
+    cx: &mut App,
+) -> Result<(), CommandError> {
+    let title = SharedString::from(tr(cx, prompt, &[]));
     file_dialogs(cx)?.open_folders(
         OpenFolderRequest {
-            role: FileDialogRole::Custom("pluginDev"),
-            prompt_ftl: Cow::Borrowed("plugins-choose-a-plugin-folder"),
+            role: FileDialogRole::Custom(role),
+            prompt_ftl: Cow::Borrowed(prompt),
             multiple: false,
             initial_dir: None,
         },
         PathBuf::new(),
-        prompt,
+        title,
         cx,
-        Box::new(|outcome, cx| {
+        Box::new(move |outcome, cx| {
             if let Some(folder) = picked(outcome) {
-                install_dev_folder(folder, cx);
+                chosen(folder, cx);
             }
         }),
     );
     Ok(())
+}
+
+pub(crate) fn pick_dev_folder(cx: &mut App) -> Result<(), CommandError> {
+    let prompt = "plugins-choose-a-plugin-folder";
+    pick_folder("pluginDev", prompt, install_dev_folder, cx)
+}
+
+pub(crate) fn pick_theme_copy_folder(cx: &mut App) -> Result<(), CommandError> {
+    let prompt = "plugins-choose-where-to-save-the";
+    pick_folder("pluginThemeCopy", prompt, save_theme_copy, cx)
 }
 
 type Reviewed = Result<InstallReview, InstallRefusal>;

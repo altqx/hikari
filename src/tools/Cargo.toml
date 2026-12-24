@@ -12,6 +12,7 @@ layer = "L0"
 
 [dependencies]
 hikari-ass = { workspace = true }
+hikari-cmath-sys = { workspace = true }
 hikari-document = { workspace = true }
 hikari-editor-core = { path = "../editor-core" }
 hikari-override-tags = { workspace = true }

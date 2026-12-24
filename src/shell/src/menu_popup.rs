@@ -362,7 +362,7 @@ impl MenuNav {
         }
     }
 
-    /// Applies menu navigation keys (arrows, Enter, Space, Escape, Home, End, mnemonics).
+    /// Applies menu navigation keys (arrows, Enter, Space, Escape, mnemonics).
     pub fn handle_key(
         &mut self,
         root: &[MenuItem],
@@ -392,14 +392,7 @@ impl MenuNav {
                     MenuKeyOutcome::PastFirstRow
                 }
             }
-            "home" | "pageup" => {
-                self.set_deepest(root, |items| step_selectable(items, None, 1, cx));
-                MenuKeyOutcome::Handled
-            }
-            "end" | "pagedown" => {
-                self.set_deepest(root, |items| step_selectable(items, None, -1, cx));
-                MenuKeyOutcome::Handled
-            }
+            "home" | "end" | "pageup" | "pagedown" => MenuKeyOutcome::Handled,
             key if key == forward => {
                 if self.open_highlighted_submenu(root, cx) {
                     MenuKeyOutcome::Handled

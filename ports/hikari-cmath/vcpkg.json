@@ -1,0 +1,14 @@
+{
+  "name": "hikari-cmath",
+  "version-date": "2026-12-22",
+  "description": "Correctly rounded maths functions from CORE-MATH, the same bits on every system",
+  "homepage": "https://core-math.gitlabpages.inria.fr/",
+  "license": "MIT",
+  "supports": "(x64 | arm64) & !uwp",
+  "dependencies": [
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    }
+  ]
+}

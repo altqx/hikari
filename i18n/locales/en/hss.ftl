@@ -192,8 +192,6 @@ hss-run-lua-title = Run this file’s Lua code?
 
 hss-run-lua-text = Run it only if you trust where the file comes from.
 
-hss-problem-row = Row { $row }, column { $column }: { $text }
-
 hss-copy-saved = Saved a copy as { $file }
 
 hss-copy-stays-open = This tab still shows { $file }.
@@ -246,7 +244,7 @@ hss-problem-same-plugin = The plugin { $name } has two blocks.
 
 hss-problem-default-editions = Only one edition can be the default.
 
-hss-problem-two-effects = The line { $id } has two effects of the same kind.
+hss-problem-two-effects = Another block already makes lines from the line { $id }, so this one doesn’t. Bake that one first to use both.
 
 hss-problem-chapter-parent = This chapter can’t be in the chapter that it names.
 
@@ -280,6 +278,8 @@ hss-failure-stopped = Stopped
 hss-failure-not-supported = This version of HikariSub can’t make its lines
 
 hss-failure-frame-times = Needs the frame times of a video
+
+hss-failure-too-many-lines = Makes too many lines. Lower its loop, or use it on fewer syllables.
 
 hss-failure-field = “{ $key }” is missing or can’t be used
 
@@ -353,6 +353,8 @@ hss-undo-this-change = Undo this change
 hss-undo-its-changes = Undo changes in its generated lines
 
 hss-change-not-ready = Not changed: the lines aren’t made yet. Try again when they are.
+
+hss-change-moved = Not changed: the lines were made again since, and this is a different one now. Try again on the line you mean.
 
 hss-change-stale = Not changed: the line is a different one now. Close this window and open it again.
 
@@ -491,7 +493,7 @@ hss-problem-file-changed = { $file } isn’t the file that this .hss was saved w
 
 hss-effect-not-split = Not split into frames
 
-hss-effect-other-generator = Another effect already makes lines from one of these. Bake or remove it first.
+hss-effect-other-generator = Another effect or a graph already makes lines from one of these. Bake or remove it first.
 
 hss-effect-not-a-line = Karaoke, included lines and group names can’t have an effect.
 
@@ -560,3 +562,51 @@ hss-quicker-use = Use it
 hss-quicker-step = Make lines quicker to play
 
 hss-quicker-stale = The document changed meanwhile. Try again.
+
+hss-problem-row-and-column = Row { $row }, column { $column }
+
+hss-problem-in-line = in line { $line }
+
+hss-problem-before-line = before line { $line }
+
+hss-problem-after-line = after line { $line }
+
+hss-problem-include-has-error = { $file } has an error in row { $row }, column { $column }.
+
+hss-problem-file-unreadable = { $file } can’t be read.
+
+hss-problem-id-missing = The id is missing.
+
+hss-problem-time-missing = The time is missing.
+
+hss-copy-effect = Copy effect
+
+hss-paste-effect = Paste effect
+
+hss-effect-copied = Copied the effect of line { $line }
+
+hss-no-effect-copied = Copy a line’s effect first
+
+hss-effect-pasted = { $count ->
+    [one] Pasted the effect on { $count } line
+   *[other] Pasted the effect on { $count } lines
+}
+
+hss-effect-not-pasted = Effect not pasted
+
+hss-effect-replaced = { $count ->
+    [one] { $count } line had another effect, which was replaced.
+   *[other] { $count } lines had another effect, which was replaced.
+}
+
+hss-effect-outside-track = { $count ->
+    [one] The motion data doesn’t cover { $count } line.
+   *[other] The motion data doesn’t cover { $count } lines.
+}
+
+hss-effect-unfit = { $count ->
+    [one] { $count } line can’t have it: effects are for ordinary lines, templates for karaoke.
+   *[other] { $count } lines can’t have it: effects are for ordinary lines, templates for karaoke.
+}
+
+hss-effect-is-there = These lines have it already.

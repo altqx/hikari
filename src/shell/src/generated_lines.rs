@@ -204,24 +204,27 @@ pub fn generated_lines(document: DocumentId, cx: &App) -> Option<GeneratedView> 
     store.0.read(cx).views.get(&document).cloned()
 }
 
+/// As [`generated_lines`], but `None` until they are made from the document as it is now. An edit that keeps generated
+/// Lines, or that is about one of them, takes these: the older ones would bring back what the user changed since.
+pub fn current_generated_lines(document: DocumentId, cx: &App) -> Option<GeneratedView> {
+    let store = cx.try_global::<GeneratedLinesGlobal>()?.0.read(cx);
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let revision = workspace.session(document, cx)?.revision();
+    let is_current = store.made_from.get(&document) == Some(&revision);
+    store.views.get(&document).filter(|_| is_current).cloned()
+}
+
 /// The Lines of every source that are ready for the document as it is now, also of a source that
 /// made none. A source that is being made or that failed isn't in it. Empty until
 /// [`GeneratedLinesReady`] comes for the document's revision.
 pub fn ready_generated_lines(document: DocumentId, cx: &App) -> GeneratedLines {
-    let ready = || {
-        let store = cx.try_global::<GeneratedLinesGlobal>()?.0.read(cx);
-        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-        let revision = workspace.session(document, cx)?.revision();
-        if store.made_from.get(&document) != Some(&revision) {
-            return None;
-        }
-        let view = store.views.get(&document)?;
-        let ready = view.sources.iter();
-        let ready = ready.filter(|(_, state)| **state == SourceState::Ready);
-        let lines = ready.filter_map(|(id, _)| Some((id.clone(), view.lines.get(id)?.clone())));
-        Some(lines.collect())
+    let Some(view) = current_generated_lines(document, cx) else {
+        return GeneratedLines::default();
     };
-    ready().unwrap_or_default()
+    let ready = view.sources.iter();
+    let ready = ready.filter(|(_, state)| **state == SourceState::Ready);
+    let lines = ready.filter_map(|(id, _)| Some((id.clone(), view.lines.get(id)?.clone())));
+    lines.collect()
 }
 
 /// Whether the document's tab shows generated Lines, in the picture and the Grid. On until the user

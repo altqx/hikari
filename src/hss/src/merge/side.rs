@@ -7,6 +7,7 @@ use crate::writer::{encode_block, push_block, push_header, write_canonical_heade
 use hikari_subtitle::DocumentTime;
 use std::collections::HashMap;
 
+#[derive(Clone)]
 pub struct Entry {
     pub shape: BlockShape,
     pub source: String,

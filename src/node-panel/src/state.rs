@@ -9,18 +9,20 @@ use gpui::{
     Subscription, Task, WeakEntity, Window,
 };
 use hikari_document::{DocumentId, DocumentSession, SessionSerial, SubtitleDocument};
+use hikari_hss_generate::LuaPermission;
 use hikari_i18n::I18n;
-use hikari_node_effects::sync_plugin_nodes_from_provider;
+use hikari_node_effects::{runs_its_own_graphs, sync_plugin_nodes_from_provider};
 use hikari_seams::{BlockedNodePlugin, NodePluginProvider, Point2D};
-use hikari_settings::WindowId;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
-    DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal, MediaSessionChanged,
+    DraftFlushHook, HssLua, I18nHandle, LocaleChanged, LuaTrustGlobal, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, PluginContent, PointPickCallback, PreviewSource,
-    ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
-    VideoChange, VideoOverlayRegistry, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
-    command_window, document_project, hide_from_video, lua_trust, lua_trust_given,
-    media_session_in, plugin_content, register_panel_commands, shell_window_of, show_on_video,
+    ProjectsHandle, ServiceRegistryGlobal, SettingsChanged, SettingsHandle, ToastAction,
+    ToastButton, ToastHandle, ToastLevel, VideoChange, VideoOverlayRegistry, WindowDocumentChanged,
+    WorkspaceHandle, active_shell_window, allow_hss_lua_codes, command_window, document_project,
+    hide_from_video, hss_lua_permission, lua_trust, lua_trust_given, media_session_in,
+    plugin_content, register_panel_commands, shell_window_of, show_on_video,
 };
 use hikari_subtitle::LineId;
 
@@ -178,7 +180,7 @@ impl NodeEffects {
         if let Some(open_url) = shared.open_url.clone() {
             controller.set_url_opener(Box::new(move |url| open_url(url)));
         }
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe_global::<WorkspaceHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<I18nHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<MediaSessionHandle>(Self::follow_media),
@@ -187,6 +189,7 @@ impl NodeEffects {
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.with_document(cx, NodeEffectsController::trust_changed);
             }),
+            cx.observe_global::<HssLua>(Self::follow_hss_lua),
             cx.observe_global::<PluginContent>(Self::follow_plugin_graphs),
             cx.observe_self(|this, cx| {
                 this.drop_stale_pick(cx);
@@ -197,6 +200,15 @@ impl NodeEffects {
                 this.end_pick(cx);
             }),
         ];
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(
+                cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
+                    if event.full_reload || event.changed_ids.contains(&ids::TRUST_FOLDERS) {
+                        this.follow_hss_lua(cx);
+                    }
+                }),
+            );
+        }
         let mut this = Self {
             window,
             controller,
@@ -223,6 +235,38 @@ impl NodeEffects {
         this.attach_globals(cx);
         this.follow_plugin_graphs(cx);
         this
+    }
+
+    /// The Lua of a `.hss` may run here when it may for the Lines the file makes.
+    fn follow_hss_lua(&mut self, cx: &mut Context<Self>) {
+        if self.read_hss_lua(cx) {
+            self.with_document(cx, NodeEffectsController::trust_changed);
+        }
+    }
+
+    fn read_hss_lua(&mut self, cx: &App) -> bool {
+        let session = self.session.as_ref();
+        let is_hss = session.is_some_and(|s| runs_its_own_graphs(s.read(cx).document()));
+        if is_hss {
+            let permission = self.session_document(cx);
+            let permission = permission.map(|document| hss_lua_permission(document, cx));
+            self.controller
+                .set_hss_lua(permission.unwrap_or(LuaPermission::Denied));
+        }
+        is_hss
+    }
+
+    fn session_document(&self, cx: &App) -> Option<DocumentId> {
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        workspace.document_of(self.session.as_ref()?)
+    }
+
+    /// Lets the Lua that was written here make the file's Lines too.
+    fn keep_written_lua(&mut self, cx: &mut Context<Self>) {
+        let codes = self.controller.take_written_lua();
+        if let Some(document) = self.session_document(cx).filter(|_| !codes.is_empty()) {
+            cx.defer(move |cx| allow_hss_lua_codes(document, codes, cx));
+        }
     }
 
     fn follow_plugin_graphs(&mut self, cx: &mut Context<Self>) {
@@ -466,7 +510,10 @@ impl NodeEffects {
         self.flush_hook = session.as_ref().map(|session| {
             let this = cx.weak_entity();
             let commit: DraftFlushHook = Arc::new(move |session, cx| {
-                let _ = this.update(cx, |this, _| this.controller.commit(session));
+                let _ = this.update(cx, |this, cx| {
+                    this.controller.commit(session);
+                    this.keep_written_lua(cx);
+                });
             });
             session.update(cx, |s, _| s.add_before_history_move_hook(commit))
         });
@@ -481,6 +528,7 @@ impl NodeEffects {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.read_hss_lua(cx);
         match &self.session {
             Some(session) => self.controller.refresh(session.read(cx).session()),
             None => self.controller.document_closed(),
@@ -655,6 +703,7 @@ impl NodeEffects {
     }
 
     fn after_change(&mut self, cx: &mut Context<Self>) {
+        self.keep_written_lua(cx);
         if self.controller.has_pending_edit() {
             let edits = self.controller.edits();
             if self.commit_task.is_none() || edits != self.timed_edits {

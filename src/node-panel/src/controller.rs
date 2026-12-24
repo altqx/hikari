@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -7,6 +8,8 @@ use std::thread;
 use crate::{with_bundled_i18n, words};
 use hikari_automation::SharedLuaTrust;
 use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
+use hikari_hss_generate::{LuaCodeId, LuaPermission, lua_codes};
+use hikari_hss_session::HssBinding;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
@@ -633,6 +636,9 @@ struct BackgroundApplyJob {
     handle: Option<thread::JoinHandle<()>>,
 }
 
+/// The Lua of one state of a session.
+type HssCodes = ((SessionSerial, u64), Arc<BTreeSet<LuaCodeId>>);
+
 /// One preview run on a copy of the document, for a background thread.
 pub struct PreviewJob {
     document: SubtitleDocument,
@@ -640,8 +646,8 @@ pub struct PreviewJob {
     name: String,
     style: String,
     graph: NodeGraph,
+    line: LineId,
     source: LineId,
-    file_run: Option<FileRun>,
     measure: Option<Arc<dyn TextMeasurePort>>,
     glyphs: Option<Arc<dyn GlyphOutlinePort>>,
     lua: Option<Arc<dyn LuaNodeExecutor>>,
@@ -662,11 +668,16 @@ pub struct PreviewResult {
 
 impl PreviewJob {
     /// Blocks until the run ends or the controller stops it.
-    pub fn run(self) -> PreviewResult {
-        let run = self.run_graph(true, None);
+    pub fn run(mut self) -> PreviewResult {
+        let file_run = file_run(&self.document, self.line, self.graph.seed, [self.source]);
+        if let Some(run) = &file_run {
+            self.graph.seed = run.seed;
+        }
+        let file_run = file_run.as_ref();
+        let run = self.run_graph(file_run, true, None);
         let mut trace = NodeValueTrace::default();
         if !self.stopped() && run.ran && !run_has_errors(&run) {
-            self.run_graph(false, Some(&mut trace));
+            self.run_graph(file_run, false, Some(&mut trace));
         }
         PreviewResult {
             generation: self.generation,
@@ -680,8 +691,12 @@ impl PreviewJob {
         self.progress.stop.load(Ordering::Relaxed)
     }
 
-    fn run_graph(&self, cached: bool, trace: Option<&mut NodeValueTrace>) -> NodeEffectRun {
-        let file_run = self.file_run.as_ref();
+    fn run_graph(
+        &self,
+        file_run: Option<&FileRun>,
+        cached: bool,
+        trace: Option<&mut NodeValueTrace>,
+    ) -> NodeEffectRun {
         let options = NodeEffectOptions {
             measure: self.measure.as_deref(),
             lua: self.lua.as_deref(),
@@ -722,6 +737,9 @@ pub struct NodeEffectsController {
     shown: bool,
     preview_on_video: bool,
     trust: SharedLuaTrust,
+    hss_lua: LuaPermission,
+    hss_codes: RefCell<Option<HssCodes>>,
+    written_lua: BTreeSet<LuaCodeId>,
     lua_trusted: bool,
     pending_asks: bool,
     trusted_copy: Option<String>,
@@ -815,6 +833,9 @@ impl NodeEffectsController {
             shown: false,
             preview_on_video: true,
             trust: SharedLuaTrust::default(),
+            hss_lua: LuaPermission::Denied,
+            hss_codes: RefCell::default(),
+            written_lua: BTreeSet::new(),
             lua_trusted: false,
             pending_asks: false,
             trusted_copy: None,
@@ -1613,15 +1634,66 @@ impl NodeEffectsController {
         self.trust = trust;
     }
 
+    /// Which Lua of an open `.hss` may run, here as for the Lines the file makes. It has no part in
+    /// [`Self::set_trust`].
+    pub fn set_hss_lua(&mut self, permission: LuaPermission) {
+        self.hss_lua = permission;
+    }
+
+    /// The Lua of a `.hss` that the user wrote or allowed here since the last call.
+    pub fn take_written_lua(&mut self) -> BTreeSet<LuaCodeId> {
+        std::mem::take(&mut self.written_lua)
+    }
+
+    fn hss_codes(&self, session: &DocumentSession) -> Option<Arc<BTreeSet<LuaCodeId>>> {
+        let binding = HssBinding::of(session.document())?;
+        let of = (session.serial(), session.version());
+        let mut held = self.hss_codes.borrow_mut();
+        let held = match held.take() {
+            Some(codes) if codes.0 == of => held.insert(codes),
+            _ => held.insert((of, Arc::new(lua_codes(binding.blocks())))),
+        };
+        Some(Arc::clone(&held.1))
+    }
+
+    fn trusts(&self, session: &DocumentSession) -> bool {
+        match self.hss_codes(session) {
+            Some(codes) => codes.iter().all(|code| self.hss_lua.allows(code)),
+            None => self.trust.borrow().trusts(session),
+        }
+    }
+
+    fn trust_now(&mut self, session: &DocumentSession) {
+        let Some(codes) = self.hss_codes(session) else {
+            self.trust.borrow_mut().trust(session);
+            return;
+        };
+        let mut allowed = match &self.hss_lua {
+            LuaPermission::Allowed => return,
+            LuaPermission::Only(allowed) => BTreeSet::clone(allowed),
+            LuaPermission::Denied => BTreeSet::new(),
+        };
+        allowed.extend(codes.iter().cloned());
+        self.hss_lua = LuaPermission::Only(Arc::new(allowed));
+        self.written_lua.extend(codes.iter().cloned());
+    }
+
+    fn trusts_with_graph(&self, session: &DocumentSession, graph: &NodeGraph) -> bool {
+        if HssBinding::of(session.document()).is_some() {
+            return self.hss_lua == LuaPermission::Allowed;
+        }
+        self.trust.borrow().trusts_with_graph(session, graph)
+    }
+
     fn check_trust(&mut self, session: &DocumentSession) {
-        self.lua_trusted = self.trust.borrow().trusts(session);
+        self.lua_trusted = self.trusts(session);
     }
 
     /// Lets the Lua that the document holds now run, with a pending edit. Lua that gets in by
     /// anything but an edit made here asks again.
     pub fn trust_document(&mut self, session: &mut DocumentSession) {
         self.commit(session);
-        self.trust.borrow_mut().trust(session);
+        self.trust_now(session);
         self.trust_changed(session);
     }
 
@@ -1949,11 +2021,6 @@ impl NodeEffectsController {
             self.preview_pending = true;
             return None;
         }
-        let mut graph = graph;
-        let file_run = file_run(session.document(), g.line, graph.seed, [source]);
-        if let Some(run) = &file_run {
-            graph.seed = run.seed;
-        }
         self.preview_generation += 1;
         self.preview_pending = false;
         let progress = Arc::new(NodeEffectProgress::default());
@@ -1964,8 +2031,8 @@ impl NodeEffectsController {
             name: g.name,
             style: g.style,
             graph,
+            line: g.line,
             source,
-            file_run,
             measure: self.measure.clone(),
             glyphs: self.draws_text().then(|| self.glyphs.clone()).flatten(),
             lua: self.ensure_lua_port(),
@@ -2059,7 +2126,7 @@ impl NodeEffectsController {
     ) {
         self.pending_asks |= !origin.keeps_lua_trust()
             && holds_lua(inserted)
-            && !self.trust.borrow().trusts_with_graph(session, inserted);
+            && !self.trusts_with_graph(session, inserted);
         self.edit_view(v, session);
         self.pending_asks &= self.pending;
     }
@@ -2086,10 +2153,10 @@ impl NodeEffectsController {
             return;
         };
         let with_ch = self.with_choice(graph, session.document());
-        let trusted = !asks && self.trust.borrow().trusts(session);
+        let trusted = !asks && self.trusts(session);
         if edit_graph(session, cur, &with_ch).is_ok() {
             if trusted {
-                self.trust.borrow_mut().trust(session);
+                self.trust_now(session);
             }
             let text = self.graph_line_text(session.document());
             self.choices.entry(cur).or_default().graph_text = text;
@@ -2118,12 +2185,12 @@ impl NodeEffectsController {
         if !self.editable {
             return false;
         }
-        let trusted = origin.keeps_lua_trust() && self.trust.borrow().trusts(session);
+        let trusted = origin.keeps_lua_trust() && self.trusts(session);
         if !cmd(session) {
             return false;
         }
         if trusted {
-            self.trust.borrow_mut().trust(session);
+            self.trust_now(session);
         }
         self.seen_revision = None;
         self.refresh(session);
@@ -4525,10 +4592,10 @@ impl NodeEffectsController {
                     ..LastApplySummary::default()
                 });
             } else {
-                let trusted = self.trust.borrow().trusts(session);
+                let trusted = self.trusts(session);
                 edited = apply_node_effect_session(session, &run, owners.as_ref()).is_ok();
                 if edited && trusted {
-                    self.trust.borrow_mut().trust(session);
+                    self.trust_now(session);
                 }
             }
             if edited {
@@ -4855,6 +4922,36 @@ mod tests {
         c.finish_apply_blocking(&mut doc);
         assert!(doc.document().lines().any(|l| l.effect == b"karaoke"));
         assert!(c.trust.borrow().trusts(&doc));
+    }
+
+    #[test]
+    fn lua_written_here_may_make_the_lines_of_its_hss_and_lua_from_outside_asks() {
+        let file = b"HikariSub Source 1\nseed: a2b3c4d5\n\n\
+            [style Romaji]\nfont: 60 Arial\n\n\
+            [karaoke p7d4n2ce] 0:01 0:02\nstyle: Romaji\n~ 0 ki\n";
+        let mut doc = DocumentSession::from_loaded(hikari_hss_session::open_hss(file, None));
+        let mut c = NodeEffectsController::new();
+        c.set_editable(true);
+        c.set_lua_factory(Some(Box::new(|| Arc::new(NoopLuaNodeExecutor))));
+        c.refresh(&doc);
+        assert!(c.insert_graph(lua_graph("a = 1"), "mine", InsertOrigin::Plugin, &mut doc));
+        assert!(!runs_lua(&mut c) && c.take_written_lua().is_empty());
+
+        let codes = |doc: &DocumentSession| {
+            lua_codes(HssBinding::of(doc.document()).expect("a .hss").blocks())
+        };
+        c.set_hss_lua(LuaPermission::Only(Arc::new(codes(&doc))));
+        c.trust_changed(&doc);
+        assert!(runs_lua(&mut c), "the user said yes to it in the bar");
+        c.set_field("lua", "code", &Value::from("a = 2"), &doc);
+        c.commit(&mut doc);
+        assert!(runs_lua(&mut c));
+        assert_eq!(c.take_written_lua(), codes(&doc));
+
+        let entry = document_graphs(doc.document()).remove(0);
+        edit_graph(&mut doc, entry.line, &lua_graph("os.exit()")).expect("edits");
+        c.refresh(&doc);
+        assert!(!runs_lua(&mut c) && c.take_written_lua().is_empty());
     }
 
     #[test]

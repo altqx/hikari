@@ -14,6 +14,7 @@
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+use hikari_cmath_sys::ExactMaths;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
@@ -216,20 +217,20 @@ impl V3 {
 
 // libass's turns (calc_transform_matrix): \frz and \frx with -sin, \fry with sin, about the origin.
 fn turn_z(p: V3, frz: f64) -> V3 {
-    let c = frz.cos();
-    let s = -frz.sin();
+    let c = frz.exact_cos();
+    let s = -frz.exact_sin();
     V3::new(p.x * c - p.y * s, p.x * s + p.y * c, p.z)
 }
 
 fn turn_x(p: V3, frx: f64) -> V3 {
-    let c = frx.cos();
-    let s = -frx.sin();
+    let c = frx.exact_cos();
+    let s = -frx.exact_sin();
     V3::new(p.x, p.y * c - p.z * s, p.y * s + p.z * c)
 }
 
 fn turn_y(p: V3, fry: f64) -> V3 {
-    let c = fry.cos();
-    let s = fry.sin();
+    let c = fry.exact_cos();
+    let s = fry.exact_sin();
     V3::new(p.x * c - p.z * s, p.y, p.x * s + p.z * c)
 }
 
@@ -828,17 +829,17 @@ pub fn quad_to_transform(
     }
 
     let mut n = r[1].sub(r[0]).cross(r[3].sub(r[0]));
-    let mut fry = (-n.x / n.z).atan();
+    let mut fry = (-n.x / n.z).exact_atan();
     if n.z < 0.0 {
         fry += PI;
     }
     n = turn_y(n, -fry);
-    let frx = (n.y / n.z).atan();
+    let frx = (n.y / n.z).exact_atan();
     for p in &mut r {
         *p = turn_x(turn_y(*p, -fry), -frx);
     }
     let mut ab = r[1].sub(r[0]);
-    let mut frz = (-ab.y / ab.x).atan();
+    let mut frz = (-ab.y / ab.x).exact_atan();
     if ab.x < 0.0 {
         frz += PI;
     }
@@ -2836,7 +2837,7 @@ impl PerspectiveTool {
                     break;
                 };
                 if (f64::from(k.pos.x) - f64::from(guess.x))
-                    .hypot(f64::from(k.pos.y) - f64::from(guess.y))
+                    .exact_hypot(f64::from(k.pos.y) - f64::from(guess.y))
                     < 1e-3
                 {
                     let mut found = k;
@@ -3041,7 +3042,7 @@ impl PerspectiveTool {
             sub_pf(q[2], q[1])
         };
         let project = |a: PointF| -> PointF {
-            let len = f64::from(a.x).hypot(f64::from(a.y));
+            let len = f64::from(a.x).exact_hypot(f64::from(a.y));
             if len == 0.0 {
                 return d;
             }
@@ -3051,8 +3052,8 @@ impl PerspectiveTool {
         };
         let pu = project(u);
         let pv = project(v);
-        let eu = (f64::from(pu.x) - f64::from(d.x)).hypot(f64::from(pu.y) - f64::from(d.y));
-        let ev = (f64::from(pv.x) - f64::from(d.x)).hypot(f64::from(pv.y) - f64::from(d.y));
+        let eu = (f64::from(pu.x) - f64::from(d.x)).exact_hypot(f64::from(pu.y) - f64::from(d.y));
+        let ev = (f64::from(pv.x) - f64::from(d.x)).exact_hypot(f64::from(pv.y) - f64::from(d.y));
         if eu <= ev { pu } else { pv }
     }
 
@@ -3210,7 +3211,8 @@ impl VisualTool for PerspectiveTool {
             let mut bestd = -1.0_f64;
             for i in 0..4i32 {
                 let c = q[i as usize];
-                let d = (f64::from(c.x) - f64::from(at.x)).hypot(f64::from(c.y) - f64::from(at.y));
+                let d = (f64::from(c.x) - f64::from(at.x))
+                    .exact_hypot(f64::from(c.y) - f64::from(at.y));
                 if bestd < 0.0 || d < bestd {
                     bestd = d;
                     best = i;

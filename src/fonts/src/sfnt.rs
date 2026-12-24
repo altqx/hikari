@@ -278,6 +278,7 @@ pub fn external_faces(font: &FontAttachment) -> Vec<SystemFace> {
             external_file: font.name.clone(),
             index: index as i32,
             weight: attrs.weight.value().round() as i32,
+            width: attrs.stretch.percentage().round() as i32,
             italic: matches!(attrs.style, Style::Italic | Style::Oblique(_)),
         });
     }

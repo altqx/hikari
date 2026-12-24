@@ -427,19 +427,19 @@ fn has_visible_text(text: &str) -> bool {
 
 /// The text under one `\k` tag, or before the first one.
 #[derive(Debug, Default)]
-struct Piece {
-    duration: Option<u64>,
+pub(crate) struct Piece {
+    pub duration: Option<u64>,
     fx: Option<String>,
-    text: String,
+    pub text: String,
 }
 
 #[derive(Debug, Default)]
-struct KaraokeText {
-    tags: Vec<KaraokeTag>,
-    pieces: Vec<Piece>,
+pub(crate) struct KaraokeText {
+    pub tags: Vec<KaraokeTag>,
+    pub pieces: Vec<Piece>,
 }
 
-fn read_karaoke_text(text: &str) -> KaraokeText {
+pub(crate) fn read_karaoke_text(text: &str) -> KaraokeText {
     let mut out = KaraokeText::default();
     let mut piece = Piece::default();
     let mut rest = text;

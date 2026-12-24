@@ -22,6 +22,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+use hikari_cmath_sys::ExactMaths;
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_document::{Command, CommandRefusal, DocumentSession, Selection, SubtitleDocument};
@@ -415,7 +416,7 @@ fn format_g6(v: f64) -> String {
         return "0".to_owned();
     }
     let abs = v.abs();
-    let exp = abs.log10().floor() as i32;
+    let exp = abs.exact_log10().floor() as i32;
     if !(-4..6).contains(&exp) {
         let mantissa = v / 10_f64.powi(exp);
         let mut m = format!("{mantissa:.5}");
