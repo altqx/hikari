@@ -143,7 +143,11 @@ pub(crate) fn show_only_menu(cx: &App) -> Vec<MenuItem> {
         .submenu_icon("filter"),
     ];
     if !shown.is_empty() {
-        rows.push(MenuItem::command(SHOW_ALL, "grid-show-all-lines"));
+        rows.push(
+            MenuItem::literal(SHOW_ALL, named("grid-show-all-lines"))
+                .icon("filter-off")
+                .into(),
+        );
     }
     rows
 }
