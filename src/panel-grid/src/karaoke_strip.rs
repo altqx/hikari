@@ -2,12 +2,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, ContentMask, Pixels, ShapedLine, TextAlign, TransformationMatrix, Window, point,
-    px, size,
+    App, Bounds, ContentMask, Corners, Pixels, ShapedLine, TextAlign, Window, point, px, size,
 };
 use hikari_grid_core::StripSyllable;
 use hikari_subtitle::LineId;
-use hikari_theme::Colour;
+use hikari_theme::{Colour, IconBridge};
 
 use crate::colors::{GridPalette, colour_to_hsla};
 
@@ -185,14 +184,11 @@ pub(crate) fn paint_karaoke_glyph(
         ),
         size(side, side),
     );
-    let _ = window.paint_svg(
-        bounds,
-        "hikari/icons/karaoke.svg".into(),
-        None,
-        TransformationMatrix::unit(),
-        colour_to_hsla(ink),
-        cx,
-    );
+    let icon = IconBridge::try_global(cx)
+        .and_then(|icons| icons.render_image_for_window("karaoke", side, ink, ink, false, window));
+    if let Some(icon) = icon {
+        let _ = window.paint_image(bounds, bounds, Corners::default(), icon, 0, false);
+    }
 }
 
 #[cfg(test)]
