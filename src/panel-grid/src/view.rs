@@ -1999,6 +1999,7 @@ impl GridView {
                 commands.availability(KEEP_AI_CHANGE, cx) == CommandAvailability::Enabled
             }),
             generated: self.generated_menu(cx),
+            is_hss_karaoke: self.is_on_hss_karaoke(cx),
             can_paste_effect: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
                 commands.availability(PASTE_EFFECT, cx) == CommandAvailability::Enabled
             }),
@@ -2010,6 +2011,16 @@ impl GridView {
         items.extend(MenuContributions::rows("grid.context", cx));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
+    }
+
+    fn is_on_hss_karaoke(&self, cx: &App) -> bool {
+        let line = self.model.selection().active;
+        let session = self.own_session(cx);
+        line.zip(session).is_some_and(|(line, session)| {
+            let binding = HssBinding::of(session.read(cx).document());
+            let block = binding.and_then(|binding| binding.karaoke_block(line));
+            block.is_some_and(|block| !block.comment)
+        })
     }
 
     fn generated_menu(&self, cx: &App) -> Option<GeneratedMenu> {

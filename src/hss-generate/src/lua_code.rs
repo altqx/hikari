@@ -91,23 +91,9 @@ pub fn templates_code(
     templates: &[&TemplateBlock],
     karaoke: &[&KaraokeBlock],
 ) -> Option<LuaCodeId> {
-    let lines: Vec<(&str, Line)> = templates
-        .iter()
-        .flat_map(|t| {
-            let templater = t.templater.as_str();
-            lines_to_run(t)
-                .into_iter()
-                .map(move |line| (templater, line))
-        })
-        .collect();
-    let holds_lua = lines.iter().any(|(_, line)| template_holds_lua(line));
-    let is_filled_in = holds_lua && lines.iter().any(|(_, line)| fills_in_names(line));
-    let names: BTreeSet<[&str; 4]> = karaoke
-        .iter()
-        .map(|karaoke| names_of(karaoke))
-        .filter(|names| is_filled_in || names.iter().any(|name| name.contains('!')))
-        .collect();
-    if lines.is_empty() || (names.is_empty() && !holds_lua) {
+    let lines = template_lines(templates);
+    let names = names_in_code(&lines, karaoke);
+    if names.is_empty() && !lines.iter().any(|(_, line)| template_holds_lua(line)) {
         return None;
     }
     let code = lines.iter().flat_map(|(templater, line)| {
@@ -116,6 +102,31 @@ pub fn templates_code(
     Some(LuaCodeId::of(
         code.chain(names.iter().flatten().map(|name| name.as_bytes())),
     ))
+}
+
+fn template_lines<'a>(templates: &[&'a TemplateBlock]) -> Vec<(&'a str, Line)> {
+    let lines = templates.iter().flat_map(|t| {
+        let templater = t.templater.as_str();
+        let lines = lines_to_run(t).into_iter();
+        lines.map(move |line| (templater, line))
+    });
+    lines.collect()
+}
+
+/// The names of karaoke that the templates' `lines` can run as a part of their code.
+fn names_in_code<'a>(
+    lines: &[(&str, Line)],
+    karaoke: &[&'a KaraokeBlock],
+) -> BTreeSet<[&'a str; 4]> {
+    if lines.is_empty() {
+        return BTreeSet::new();
+    }
+    let holds_lua = lines.iter().any(|(_, line)| template_holds_lua(line));
+    let is_filled_in = holds_lua && lines.iter().any(|(_, line)| fills_in_names(line));
+    let names = karaoke.iter().map(|karaoke| names_of(karaoke));
+    names
+        .filter(|names| is_filled_in || names.iter().any(|name| name.contains('!')))
+        .collect()
 }
 
 /// The Lua that a graph's nodes run, `None` when it has none.
@@ -132,17 +143,105 @@ pub fn graph_code(block: &GraphBlock) -> Option<LuaCodeId> {
 
 /// All the Lua that compiling `blocks` runs: a file's included blocks, then its own.
 pub fn lua_codes<'a>(blocks: impl IntoIterator<Item = &'a HssBlock>) -> BTreeSet<LuaCodeId> {
+    let blocks: Vec<_> = blocks.into_iter().collect();
+    let (templates, karaoke) = templates_and_karaoke(&blocks);
+    let graphs = blocks.iter().filter_map(|block| match block {
+        HssBlock::Graph(graph) => graph_code(graph),
+        _ => None,
+    });
+    let templates = templates_code(&templates, &karaoke);
+    graphs.chain(templates).collect()
+}
+
+fn templates_and_karaoke<'a>(
+    blocks: &[&'a HssBlock],
+) -> (Vec<&'a TemplateBlock>, Vec<&'a KaraokeBlock>) {
     let mut templates = Vec::new();
     let mut karaoke = Vec::new();
-    let mut codes = BTreeSet::new();
-    for block in blocks {
+    for &block in blocks {
         match block {
             HssBlock::Template(template) => templates.push(template),
             HssBlock::Karaoke(block) if !block.comment => karaoke.push(block),
-            HssBlock::Graph(graph) => codes.extend(graph_code(graph)),
             _ => {}
         }
     }
-    codes.extend(templates_code(&templates, &karaoke));
-    codes
+    (templates, karaoke)
+}
+
+/// Which Lua may run to show `after`: the file `before` as the user changes it, with templates they trust. `None`
+/// when some of the file's own Lua still waits for their yes, or a name in it would become a part of the code.
+pub fn permission_to_try<'a>(
+    permission: &LuaPermission,
+    before: impl IntoIterator<Item = &'a HssBlock>,
+    after: impl IntoIterator<Item = &'a HssBlock>,
+) -> Option<LuaPermission> {
+    let LuaPermission::Only(allowed) = permission else {
+        return (*permission == LuaPermission::Allowed).then_some(LuaPermission::Allowed);
+    };
+    let before: Vec<_> = before.into_iter().collect();
+    let after: Vec<_> = after.into_iter().collect();
+    let names = |blocks: &[&'a HssBlock]| {
+        let (templates, karaoke) = templates_and_karaoke(blocks);
+        names_in_code(&template_lines(&templates), &karaoke)
+    };
+    let names_are_known = names(&after).is_subset(&names(&before));
+    let all_allowed = lua_codes(before).iter().all(|code| allowed.contains(code));
+    (all_allowed && names_are_known)
+        .then(|| LuaPermission::Only(Arc::new(&**allowed | &lua_codes(after))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_hss::{HssDocument, parse_hss};
+
+    fn file(actor: &str, templates: &[&str]) -> HssDocument {
+        let templates = templates.iter().zip('a'..).map(|(body, id)| {
+            let id = String::from(id).repeat(8);
+            format!("\n[template {id}]\nstyle: Romaji\nbody:\n  {body}\n")
+        });
+        let text = format!(
+            "HikariSub Source 1\nseed: a2b3c4d5\n\n[style Romaji]\nfont: 40 Arial\n\n\
+             [karaoke k7d4n2ce] 0:01 0:03\nstyle: Romaji\n{actor}~ 0 hi\n{}",
+            templates.collect::<String>()
+        );
+        parse_hss(text.as_bytes()).document
+    }
+
+    #[test]
+    fn a_try_runs_no_lua_that_waits_for_the_users_yes() {
+        let new = "{\\frz!syl.i!}";
+        let others = "{\\frz!os.time()!}";
+        let none = LuaPermission::Only(Arc::default());
+        let permission = |allowed: &LuaPermission, before: &HssDocument, after: &HssDocument| {
+            permission_to_try(allowed, &before.blocks, &after.blocks)
+        };
+        let codes = |file: &HssDocument| LuaPermission::Only(Arc::new(lua_codes(&file.blocks)));
+
+        let shown = file("", &[new]);
+        assert_eq!(
+            permission(&none, &file("", &[]), &shown),
+            Some(codes(&shown))
+        );
+        assert_eq!(
+            permission(&LuaPermission::Denied, &file("", &[]), &shown),
+            None
+        );
+
+        let (waiting, both) = (file("", &[others]), file("", &[others, new]));
+        assert_eq!(permission(&none, &waiting, &both), None);
+        assert!(permission(&codes(&waiting), &waiting, &both).is_some());
+
+        for (actor, template) in [("!os.time()!", new), ("os.time()", "{\\frz!$actor!}")] {
+            let actor = format!("actor: {actor}\n");
+            let (bare, filled_in) = (file(&actor, &[]), file(&actor, &[template]));
+            assert!(lua_codes(&bare.blocks).is_empty());
+            assert_eq!(permission(&none, &bare, &filled_in), None);
+            let plain = file(&actor, &["{\\an5}"]);
+            assert_eq!(
+                permission(&codes(&plain), &plain, &filled_in).is_some(),
+                actor.contains('!')
+            );
+        }
+    }
 }

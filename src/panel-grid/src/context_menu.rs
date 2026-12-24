@@ -11,6 +11,7 @@ pub const REROLL_GENERATED: &str = "GRID_REROLL_GENERATED_LINES";
 pub const REROLL_WITH_PREVIEWS: &str = "GRID_REROLL_WITH_PREVIEWS";
 pub const REMOVE_EFFECT: &str = "GRID_REMOVE_LINE_EFFECT";
 pub const EDIT_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
+pub const TEMPLATE_GALLERY: &str = "GRID_TEMPLATE_GALLERY";
 pub const COPY_EFFECT: &str = "GRID_COPY_LINE_EFFECT";
 pub const PASTE_EFFECT: &str = "GRID_PASTE_LINE_EFFECT";
 pub const UNDO_GENERATED_CHANGES: &str = "hss.generated.undo_changes";
@@ -108,7 +109,6 @@ impl GeneratedMenu {
             remove.map(|label| MenuItem::command(REMOVE_EFFECT, label)),
             Some(MenuItem::command(COPY_EFFECT, "hss-copy-effect")),
             can_paste.then(paste_effect_row),
-            Some(MenuItem::Separator),
         ];
         rows.into_iter().flatten().collect()
     }
@@ -129,6 +129,8 @@ pub struct GridMenuToggles {
     pub has_review_thread: bool,
     pub has_ai_change: bool,
     pub generated: Option<GeneratedMenu>,
+    /// The active Line is karaoke of the open `.hss` itself.
+    pub is_hss_karaoke: bool,
     pub can_paste_effect: bool,
 }
 
@@ -181,10 +183,17 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             M::Separator,
         ]);
     }
-    match toggles.generated {
-        Some(generated) => items.extend(generated.rows(toggles.can_paste_effect, i18n)),
-        None if toggles.can_paste_effect => items.extend([paste_effect_row(), M::Separator]),
-        None => {}
+    let can_paste = toggles.can_paste_effect;
+    let mut makers = match toggles.generated {
+        Some(generated) => generated.rows(can_paste, i18n),
+        None => can_paste.then(paste_effect_row).into_iter().collect(),
+    };
+    if toggles.is_hss_karaoke {
+        makers.push(M::command(TEMPLATE_GALLERY, "hss-gallery-open"));
+    }
+    if !makers.is_empty() {
+        items.extend(makers);
+        items.push(M::Separator);
     }
     items.extend([
         M::submenu(
