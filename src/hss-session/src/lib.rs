@@ -30,6 +30,7 @@ mod shown_script;
 mod slow;
 mod styles;
 mod take_back;
+mod template_sets;
 mod templates;
 mod tool_info;
 mod under_pointer;
@@ -53,7 +54,7 @@ pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
 pub use effects::{
     EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block,
-    release_effects, release_sources, set_effect,
+    is_effect_line, release_effects, release_sources, set_effect,
 };
 pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
 pub use follow::{copied_effects, give_copy, paste_effects};
@@ -78,5 +79,9 @@ pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, s
 pub use shown_script::ShownScript;
 pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};
 pub use take_back::BeforeBlocks;
+pub use template_sets::{
+    StyleTemplates, TemplateSet, give_only_templates, give_templates, styles_with_templates,
+    templates_of_style,
+};
 pub use templates::templates_to_blocks;
 pub use under_pointer::{GeneratedLineAt, ShownGeneratedLines};

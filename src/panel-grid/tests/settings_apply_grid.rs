@@ -18,9 +18,9 @@ use hikari_hss::{GeneratedAssLine, HssId, IncludeError, IncludeResolver};
 use hikari_hss_session::{GeneratedView, IncludeSource, SourceState, open_hss};
 use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
-    ASK_BAKE, GridPanelView, GridView, PANEL_GRID, SplitEveryPreference, filter_opened_file,
-    format_column_widths, format_split_every, grid_row_height, grid_scroll_position,
-    parse_column_tag_names, parse_column_widths, parse_split_every,
+    ASK_BAKE, CHANGE_MADE_LINE, GridPanelView, GridView, PANEL_GRID, SplitEveryPreference,
+    filter_opened_file, format_column_widths, format_split_every, grid_row_height,
+    grid_scroll_position, parse_column_tag_names, parse_column_widths, parse_split_every,
 };
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
@@ -1131,6 +1131,13 @@ body:
                 log.lock().unwrap().push(args.clone());
                 Ok(serde_json::Value::Null)
             });
+            let log = Arc::clone(&asked);
+            commands.register_handler(CHANGE_MADE_LINE, move |args, _, _| {
+                log.lock()
+                    .unwrap()
+                    .push(serde_json::json!({ "change": args }));
+                Ok(serde_json::Value::Null)
+            });
             for id in [
                 "GRID_PASTE_COLUMNS",
                 "GLOBAL_PREVIOUS_FRAME",
@@ -1176,7 +1183,7 @@ body:
         cx.read(|cx| session.read(cx).selection().selected.clone()),
         [karaoke].into()
     );
-    cx.simulate_keystrokes("ctrl-x backspace down enter b");
+    cx.simulate_keystrokes("ctrl-x backspace f2 down enter b");
     cx.update(|window, cx| {
         let paste = "GRID_PASTE_COLUMNS";
         CommandRegistry::dispatch_global(paste, &serde_json::Value::Null, Some(window), cx).unwrap()
@@ -1188,6 +1195,7 @@ body:
         [
             serde_json::json!({ "line": karaoke.0, "index": 0, "then": "GRID_CUT" }),
             typed(0, "backspace", None),
+            serde_json::json!({ "change": { "line": karaoke.0, "index": 0 } }),
             typed(1, "enter", Some("\n")),
             typed(1, "b", Some("b")),
             serde_json::json!({ "line": karaoke.0, "index": 1, "then": "GRID_PASTE_COLUMNS" }),

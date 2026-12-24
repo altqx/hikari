@@ -297,6 +297,9 @@ hss-bake-bar-edit = Edit line { $line }
 # Keeps the line generated and stores the change beside its source
 hss-bake-bar-change = Change only this line
 
+# In the place of “Change only this line” after Delete: it does so at once
+hss-bake-bar-leave-out = Leave only this line out
+
 hss-bake-bar-bake = Bake into ordinary lines
 
 hss-generated-bake = Bake
@@ -327,11 +330,86 @@ hss-reroll-also-changes = { $count ->
 
 hss-reroll-all-alike = Every try looks the same: random numbers don’t change this line.
 
+hss-gallery-open = Karaoke templates…
+
+hss-gallery-title = Karaoke templates
+
+hss-gallery-this-file = In this file
+
+hss-gallery-yours = Your templates
+
+hss-gallery-shipped = From HikariSub
+
+hss-gallery-plugins = From plugins
+
+hss-gallery-of-style = The templates of the style { $style }
+
+hss-gallery-in-use = In use
+
+hss-gallery-keeps = { $style } has these templates now.
+
+hss-gallery-changes = { $count ->
+    [one] Apply gives them to the style { $style }: { $count } karaoke line changes.
+   *[other] Apply gives them to the style { $style }: { $count } karaoke lines change.
+}
+
+hss-gallery-replaces = { $count ->
+    [one] { $count } template it has now is replaced.
+   *[other] { $count } templates it has now are replaced.
+}
+
+hss-gallery-stays = { $count ->
+    [one] { $count } template for other styles too, or from an included file, stays.
+   *[other] { $count } templates for other styles too, or from an included file, stay.
+}
+
+hss-gallery-apply = Apply
+
+hss-gallery-loop = Loop the line
+
+hss-gallery-save-ask = Save to your templates…
+
+hss-gallery-save = Save
+
+hss-gallery-name = Name
+
+hss-gallery-name-empty = Give it a name.
+
+hss-gallery-name-taken = One of your templates has this name already.
+
+hss-gallery-not-saved = It couldn’t be saved in your settings folder.
+
+hss-gallery-delete-ask = Delete…
+
+hss-gallery-delete = Delete
+
+hss-gallery-delete-title = Delete this template?
+
+hss-gallery-delete-text = “{ $title }” is taken out of your templates. Files that use it keep theirs.
+
+hss-gallery-not-deleted = It couldn’t be deleted.
+
+hss-gallery-holds-lua = This one holds Lua code from someone else, so it hasn’t run yet.
+
+hss-gallery-run = Run and show…
+
+hss-gallery-run-title = Run this template’s Lua code?
+
+hss-gallery-run-text = Run “{ $title }” only if you trust where it comes from.
+
+hss-gallery-no-karaoke = This file has no karaoke line
+
+# The undo step of applying a template from the gallery
+hss-gallery-step = Apply karaoke templates
+
 hss-generated-remove = Remove effect
 
 hss-generated-undo = Undo
 
 hss-change-line = Change only this line
+
+# In the menu of a generated line: opens a window
+hss-change-line-menu = Change only this line…
 
 # { $line } is the number of the source line
 hss-change-stays = Line { $line } makes this line. Your change stays when its lines are made again.
