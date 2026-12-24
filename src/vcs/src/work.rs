@@ -951,6 +951,10 @@ fn diff(
                 .map(|it| (it.path, None))
                 .collect()
         }
+        Compared::Unmerged => {
+            let conflicts = ChangeGroups::new(&git.status(repo)?).conflicts.into_iter();
+            conflicts.map(|it| (it.path, None)).collect()
+        }
         Compared::Staged => {
             let status = git.status(repo)?;
             let staged = ChangeGroups::new(&status).staged.into_iter();

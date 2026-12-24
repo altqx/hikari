@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use hikari_ass::load_ass;
+use hikari_hss::is_view_state_key;
 use hikari_subtitle::{LineFields as _, Record, Section, SectionKind, SharedLine, SourceSpan};
 
 use crate::ass_diff::{AssLineSnapshot, line_snapshot_from_doc};
@@ -150,6 +151,13 @@ pub(crate) struct AssSection {
 impl AssSection {
     pub(crate) fn is_events(&self) -> bool {
         self.kind == SectionKind::Events
+    }
+
+    pub(crate) fn is_view_state(&self, row: &AssRow) -> bool {
+        let is_key =
+            || row.name.kind == KEY && is_view_state_key(&String::from_utf8_lossy(&row.name.text));
+        self.name.text.eq_ignore_ascii_case(VIEW_STATE)
+            || (self.kind == SectionKind::ScriptInfo && is_key())
     }
 
     pub(crate) fn is_exactly(&self, other: &Self) -> bool {
