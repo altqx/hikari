@@ -9,6 +9,7 @@ pub const TURN_INTO_NOTE: &str = "qc_notes.turn_into_note";
 pub const LINE_HISTORY: &str = "source_control.line_history";
 pub const KEEP_AI_CHANGE: &str = "GLOBAL_KEEP_AI_CHANGE";
 pub const OPEN_REVIEW_THREAD: &str = "source_control.open_review_thread";
+pub const OPEN_INCLUDE: &str = "app.hss.open_include";
 pub const BAKE_GENERATED: &str = "GRID_BAKE_GENERATED_LINES";
 pub const REROLL_GENERATED: &str = "GRID_REROLL_GENERATED_LINES";
 pub const REROLL_WITH_PREVIEWS: &str = "GRID_REROLL_WITH_PREVIEWS";
@@ -120,6 +121,20 @@ impl GeneratedMenu {
 
 fn paste_effect_row() -> MenuItem {
     MenuItem::command(PASTE_EFFECT, "hss-paste-effect")
+}
+
+pub fn open_include_row(i18n: &I18n, file: &str, line: LineId) -> MenuItem {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    let mut args = FluentArgs::new();
+    args.set("file", name);
+    LiteralMenuItem::new(
+        OPEN_INCLUDE,
+        i18n.format("script-properties-open-file", &args),
+    )
+    .icon("open-subtitles")
+    .args(serde_json::json!({ "line": line.0 }))
+    .enabled(true)
+    .into()
 }
 
 /// Document state and settings the row menu's conditional, check and radio rows read.

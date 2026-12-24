@@ -184,7 +184,7 @@ The first text line is `HikariSub Source 1`. The script properties follow as fie
 - **Header fields** of an included file are ignored, except its own `include:` lines. A `playres:` that differs from this file's is listed in Problems.
 - **Nesting** is allowed. A cycle is an error that names the files.
 - **Ids** stay scoped to their own file. If two files in one compile share an id, the compile fails and names both.
-- **Editing.** Included Lines show in the Grid as read-only rows with the file's name. **Open include** opens that file in its own tab. Editing an included style asks: **Change shared file** or **Override here** (Q872).
+- **Editing.** Included Lines show in the Grid as read-only rows with the file's name. **Open *file*** (for example **Open op.hss**) in the context menu opens that file in its own tab. Editing an included style asks: **Change shared file** or **Override here** (Q872).
 - **A styles-only file** is a `.hss` with styles and no Lines. It is the way to share styles across episodes.
 - **Chapters** in an included file are dropped, with a note in Problems (Q931).
 - **Mux blocks** in an included file are the series recipe, the usual one being `series.hss`. This file's `[mux]` and `[mux-track]` blocks override them field by field, by track key (Q926), and a `[mux-attachment]` block takes the place of theirs with the same name. The include's offset doesn't apply to them.
