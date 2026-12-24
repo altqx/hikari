@@ -78,6 +78,7 @@ impl ExportDialogView {
             Ok(destination) => destination,
             Err(problem) => {
                 self.problem = problem;
+                self.show_problems = false;
                 return;
             }
         };
@@ -86,6 +87,7 @@ impl ExportDialogView {
             folder_text(&destination, cx).or_else(|| kept_file_text(&destination, own, cx));
         if let Some(problem) = refused {
             self.problem = problem;
+            self.show_problems = false;
             return;
         }
         self.destination = destination.to_string_lossy().into_owned();
@@ -96,6 +98,7 @@ impl ExportDialogView {
         let session = self.target_session(cx);
         let (Some(document), Some(session)) = (self.document_id, session) else {
             self.problem = nothing(cx);
+            self.show_problems = false;
             return;
         };
         let Some(export) = cx
@@ -103,6 +106,7 @@ impl ExportDialogView {
             .map(|plugins| plugins.export)
         else {
             self.problem = nothing(cx);
+            self.show_problems = false;
             return;
         };
         commit_pending_edits(cx);
@@ -145,6 +149,7 @@ impl ExportDialogView {
             Ok(exported) => exported,
             Err(problem) => {
                 self.problem = problem;
+                self.show_problems = false;
                 return;
             }
         };

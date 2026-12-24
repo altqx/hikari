@@ -112,8 +112,8 @@ pub use adapters::{
     ask_view_to_close, open_view_tab,
 };
 pub use app_log::{
-    LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
-    set_app_log_sink,
+    LogNoticeAction, LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice,
+    post_notice, set_app_log_sink,
 };
 pub use choose_styles::{ChooseStylesEvent, ChooseStylesPopover};
 pub use clash_review::{

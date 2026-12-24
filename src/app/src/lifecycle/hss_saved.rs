@@ -18,9 +18,9 @@ use hikari_shell::{
     CommandRegistry, LogNoticeRequest, LogSeverity, SettingsHandle, ToastButton, ToastHandle,
     ToastLevel, document_settings_window, hss_lua_saved, post_notice,
 };
-use hikari_tools_ui::file_text;
+use hikari_tools_ui::{SHOW_PROBLEMS_COMMAND_ID, file_text, problem_text};
 use hikari_workspace::nearest_project_root;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
@@ -270,6 +270,13 @@ pub(crate) fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, 
     );
     let mut notice =
         LogNoticeRequest::new(LogSeverity::Warning, title.to_string(), text).details(details);
+    if matches!(why, NoAss::NotCompiled(_)) {
+        notice = notice.action(
+            "hss-bar-show-problems",
+            SHOW_PROBLEMS_COMMAND_ID,
+            json!({ "document": id.0 }),
+        );
+    }
     notice.window = window_of(id, cx);
     post_notice(cx, notice);
 }
@@ -282,8 +289,9 @@ fn compile_problem(failure: &CompileFailure, ass: &str, cx: &App) -> SharedStrin
             return file_text(error, cx);
         }
         let place = [
-            ("line", problem.line.to_string()),
+            ("row", problem.line.to_string()),
             ("file", name_of(&problem.file)),
+            ("why", problem_text(&problem.kind, cx).to_string()),
         ];
         return tr_args(cx, "hss-ass-not-made", &place);
     }
