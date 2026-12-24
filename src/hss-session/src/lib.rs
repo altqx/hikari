@@ -58,7 +58,8 @@ pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, 
 pub use follow::{copied_effects, give_copy, paste_effects};
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{
-    BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, with_generated_lines,
+    BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, compiled_line_counts,
+    with_generated_lines,
 };
 pub use hikari_subtitle::LockReason;
 pub use includes::ChangedIncludes;

@@ -189,9 +189,13 @@ pub(crate) fn renderer_options(cx: &App) -> SaveOptions {
     }
 }
 
-fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
+pub(crate) fn shows_typing(cx: &App) -> bool {
+    !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx)
+}
+
+pub(crate) fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
     let mut document = session.document().clone();
-    if !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx)
+    if shows_typing(cx)
         && let Some(draft) = session.draft_record()
     {
         let _ = document.replace_line(SharedLine::from(draft));
