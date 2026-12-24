@@ -1,6 +1,6 @@
 //! What a `.hss` that isn't open takes from the video that its header names.
 
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, absolute};
 use std::sync::Arc;
 
 use gpui::App;
@@ -42,6 +42,7 @@ impl NamedVideo {
     /// `file` is the place of `document`. A full path isn't followed: a `.hss` holds relative ones.
     pub(crate) fn of(document: &SubtitleDocument, file: &Path) -> Option<Self> {
         let is_file = |path: &str| Path::new(path).is_file();
+        let file = absolute(file).unwrap_or_else(|_| file.to_path_buf());
         let file = file.to_string_lossy();
         let media = resolve_media_associations(document, &file, is_file, cfg!(windows));
         let place = |media: &MediaReference| {
@@ -95,5 +96,19 @@ impl VideoReader {
         }
         self.0
             .open_with_progress(video, &mut |_, _| !stop.is_stopped())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mux::open_saved_hss;
+
+    #[test]
+    fn a_file_named_without_its_folder_finds_the_video_beside_it() {
+        let file = Path::new("ep.hss");
+        let source = b"HikariSub Source 1\nvideo: Cargo.toml\n";
+        let named = NamedVideo::of(&open_saved_hss(source, file), file).unwrap();
+        assert_eq!(named.place, Some(absolute("Cargo.toml").unwrap()));
     }
 }
