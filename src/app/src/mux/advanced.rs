@@ -673,7 +673,11 @@ impl MuxWindow {
             .aria_label(label.clone())
             .aria_level(2)
             .aria_selected(is_selected)
-            .when(is_selected, |line| line.aria_active_descendant().bg(chosen))
+            .when(
+                is_selected && self.advanced.tree_focus.is_focused(window),
+                |line| line.aria_active_descendant(),
+            )
+            .when(is_selected, |line| line.bg(chosen))
             .when(!is_selected, |line| {
                 line.hover(move |line| line.bg(p.hover))
             })
