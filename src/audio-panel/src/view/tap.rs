@@ -516,6 +516,9 @@ impl AudioPanelView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_typing_in_a_field() {
+            return;
+        }
         if self.tap_key_event(
             &event.keystroke.key,
             false,

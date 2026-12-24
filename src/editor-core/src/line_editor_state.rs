@@ -196,6 +196,11 @@ pub enum EditorProblem {
     NothingToSplit,
 }
 
+/// Whether `line` shows the kanji or the translation of the karaoke block of a Line before it.
+fn is_karaoke_part(session: &DocumentSession, line: LineId) -> bool {
+    session.line_lock(line) == Some(LockReason::KaraokePart)
+}
+
 fn timed_karaoke<'a>(line: &Line, text: &'a str) -> TimedKaraoke<'a> {
     TimedKaraoke {
         text,
@@ -1608,12 +1613,12 @@ impl LineEditorState {
     }
 
     fn compute_alignment_mixed(&self, session: &DocumentSession, shown: i32) -> bool {
-        let selected = &session.selection().selected;
+        let selected = session.edited_together();
         if selected.len() <= 1 {
             return false;
         }
         let doc = session.document();
-        for &id in selected {
+        for id in selected {
             let Some(line) = doc.line(id) else {
                 continue;
             };
@@ -1945,7 +1950,8 @@ impl LineEditorState {
     }
 
     /// Writes the pending edit and goes to the nearest shown line after the active one, or before it
-    /// when `forward` is false. Adds a line at the end when no shown line follows.
+    /// when `forward` is false. Adds a line at the end when no shown line follows. The kanji and
+    /// translation of a karaoke block are passed over, unless one of them is active.
     pub fn next_line(&mut self, session: &mut DocumentSession, forward: bool) -> bool {
         let Some(active) = session.selection().active else {
             return false;
@@ -1959,7 +1965,11 @@ impl LineEditorState {
             self.reload_from_session(session);
             return false;
         }
-        let shown = |line: &&SharedLine| line.visibility != LineVisibility::Hidden;
+        let from_part = is_karaoke_part(session, active);
+        let shown = |line: &&SharedLine| {
+            line.visibility != LineVisibility::Hidden
+                && (from_part || !is_karaoke_part(session, line.id))
+        };
         let next = {
             let document = session.document();
             if forward {
@@ -1995,6 +2005,7 @@ impl LineEditorState {
         let shown = document
             .lines()
             .filter(|line| line.visibility != LineVisibility::Hidden)
+            .filter(|line| !is_karaoke_part(session, line.id))
             .last();
         let copied = shown.unwrap_or(last);
         let end = copied.end.value.microseconds().saturating_add(5_000_000);
@@ -2853,11 +2864,11 @@ impl LineEditorState {
     ) -> bool {
         let style = self.style_for_active().cloned();
         let tag_u16 = to_utf16(tag);
-        if session.selection().selected.len() > 1 {
+        if session.edited_together().len() > 1 {
             if session.draft_line().is_some() && !session.commit_draft() {
                 return false;
             }
-            let selected = session.selection().selected.clone();
+            let selected = session.edited_together();
             let carries: std::collections::BTreeMap<LineId, (Vec<u8>, Vec<u8>)> = selected
                 .iter()
                 .filter_map(|&id| {
@@ -3113,11 +3124,11 @@ impl LineEditorState {
         };
         let tag = to_utf16(&format!("\\an{alignment}"));
         let pat = to_utf16("an([0-9]+)");
-        if session.selection().selected.len() > 1 {
+        if session.edited_together().len() > 1 {
             if session.draft_line().is_some() && !self.commit(session) {
                 return false;
             }
-            let selected = session.selection().selected.clone();
+            let selected = session.edited_together();
             let translation_mode = self.translation_mode;
             let move_tags = self.move_tags;
             let rev = session.revision();
@@ -3230,7 +3241,7 @@ impl LineEditorState {
         if session.draft_line().is_some() && !self.commit(session) {
             return false;
         }
-        let selected = session.selection().selected.clone();
+        let selected = session.edited_together();
         if selected.is_empty() {
             return false;
         }
@@ -3667,7 +3678,7 @@ impl LineEditorState {
         };
         self.dialog = Some(DialogSession {
             role,
-            several: session.selection().selected.len() > 1,
+            several: session.edited_together().len() > 1,
             ass,
             format: self.non_ass_format(),
             opened: state.clone(),
@@ -3772,7 +3783,7 @@ impl LineEditorState {
         };
         self.dialog = Some(DialogSession {
             role,
-            several: session.selection().selected.len() > 1,
+            several: session.edited_together().len() > 1,
             ass,
             format: self.non_ass_format(),
             opened: state.clone(),
@@ -3838,7 +3849,7 @@ impl LineEditorState {
             if session.draft_line().is_some() && !session.commit_draft() {
                 return false;
             }
-            let selected = session.selection().selected.clone();
+            let selected = session.edited_together();
             let rev = session.revision();
             let fmt = d.format;
             let res = session.run_on_unlocked(Command::new(

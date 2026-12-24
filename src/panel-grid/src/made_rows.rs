@@ -121,9 +121,9 @@ impl MadeLabel {
     }
 }
 
-const SEEN_ICON: &str = "hikari/icons/show.svg";
-const UNSEEN_ICON: &str = "hikari/icons/hide.svg";
-const SLOW_ICON: &str = "hikari/icons/render-cost.svg";
+const SEEN_ICON: &str = "show";
+const UNSEEN_ICON: &str = "hide";
+const SLOW_ICON: &str = "render-cost";
 
 fn label_bounds(cell: Bounds<Pixels>, width: f32) -> Bounds<Pixels> {
     Bounds::new(
@@ -563,7 +563,7 @@ impl GridView {
         }
     }
 
-    fn has_eye(&self, source: LineId) -> bool {
+    pub(crate) fn has_eye(&self, source: LineId) -> bool {
         self.filter.made_fold_state(source) != FoldState::NotRunFirst
     }
 
@@ -894,10 +894,10 @@ pub(crate) fn ask_to_bake(row: MadeRow, after: BakeFor<'_>, window: &mut Window,
 
 pub(crate) const fn tool_icon(tool: SourceTool) -> &'static str {
     match tool {
-        SourceTool::Gradient => "hikari/icons/tool-gradient.svg",
-        SourceTool::Layers => "hikari/icons/layers.svg",
-        SourceTool::Frames => "hikari/icons/split-frames.svg",
-        SourceTool::Motion => "hikari/icons/motion-apply.svg",
+        SourceTool::Gradient => "tool-gradient",
+        SourceTool::Layers => "layers",
+        SourceTool::Frames => "split-frames",
+        SourceTool::Motion => "motion-apply",
     }
 }
 

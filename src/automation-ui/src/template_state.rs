@@ -466,10 +466,12 @@ impl TemplateEditor {
             return;
         }
         if let Some((document, codes)) = document.zip(codes(real)) {
-            let permission = hss_lua_permission(document, cx);
-            if before.iter().all(|code| permission.allows(code)) {
-                cx.defer(move |cx| allow_hss_lua_codes(document, codes, cx));
-            }
+            cx.defer(move |cx| {
+                let permission = hss_lua_permission(document, cx);
+                if before.iter().all(|code| permission.allows(code)) {
+                    allow_hss_lua_codes(document, codes, cx);
+                }
+            });
         }
     }
 
@@ -1015,7 +1017,7 @@ mod tests {
     use hikari_settings::{Defaults, SettingValue};
     use hikari_shell::{
         MediaSessionEntity, SettingsEntity, WorkspaceEntity, commit_pending_edits,
-        document_on_video, install_hss_lua, register_shell_window,
+        document_on_video, hss_lua_codes, install_hss_lua, register_shell_window,
     };
 
     use super::*;
@@ -1285,13 +1287,9 @@ mod tests {
         });
         let editor = open_window(cx);
         workspace.update(cx, |w, cx| {
-            let document = w.create_new_in(WindowId(0), cx);
+            let song = SubtitleDocument::new(open_hss(FILE.as_bytes(), None).document);
+            let document = w.create_unsaved_in(WindowId(0), song, cx);
             w.set_destination(document, Some("folder/song.hss".into()), cx);
-            let session = w.session_entity(document).expect("open");
-            session.update(cx, |s, cx| {
-                let loaded = open_hss(FILE.as_bytes(), None);
-                s.replace_session(DocumentSession::from_loaded(loaded), cx);
-            });
         });
         cx.run_until_parked();
         editor.update(cx, |e, cx| {
@@ -1315,6 +1313,38 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_save_right_after_a_template_edit_in_an_hss_has_it_and_lets_its_lua_run(
+        cx: &mut TestAppContext,
+    ) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
+        let editor = open_window(cx);
+        let song = open_hss(b"HikariSub Source 1\n\n@b2b3c4d5 0 1\n> La la\n", None);
+        let document = workspace.update(cx, |w, cx| {
+            w.create_unsaved_in(WindowId(0), SubtitleDocument::new(song.document), cx)
+        });
+        cx.run_until_parked();
+        editor.update(cx, |e, cx| {
+            e.edit(cx, |c, s| {
+                c.set_shown(true, s);
+                assert!(c.insert_template("template syl", s));
+            });
+            e.edit(cx, |c, s| c.set_text("{\\frz!syl.i!}", s));
+        });
+        cx.update(|cx| assert!(hss_lua_codes(document, cx).is_empty()));
+
+        workspace
+            .update(cx, |w, cx| {
+                w.prepare_save(document, Some("song.hss".into()), None, cx)
+            })
+            .expect("saves");
+        cx.update(|cx| {
+            assert_eq!(hss_lua_codes(document, cx).len(), 1);
+            assert_eq!(waiting_hss_lua(document, cx), None);
+        });
+    }
+
+    #[gpui::test]
     fn a_save_or_close_right_after_an_edit_includes_it_in_that_windows_document(
         cx: &mut TestAppContext,
     ) {
@@ -1335,13 +1365,13 @@ mod tests {
             e.edit(cx, |c, s| c.set_text("{\\blur2}", s));
         });
         let [one, two] = documents.map(|document| {
-            let session = workspace
-                .read_with(cx, |w, _| w.session_entity(document))
-                .expect("open");
-            let saved = session
-                .update(cx, |s, cx| s.prepare_save_with_flush(cx))
+            let saved = workspace
+                .update(cx, |w, cx| {
+                    w.prepare_save(document, Some("copy.ass".into()), None, cx)
+                })
                 .expect("saves");
-            String::from_utf8_lossy(&encode_ass(&saved.parts, SaveOptions::default())).into_owned()
+            let file = encode_ass(&saved.snapshot.parts, SaveOptions::default());
+            String::from_utf8_lossy(&file).into_owned()
         });
         assert!(two.contains("template syl,{\\blur2}"));
         assert!(!one.contains("template syl"));

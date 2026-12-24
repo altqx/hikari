@@ -55,29 +55,45 @@ impl GraphScope {
         self.named.into_iter().flatten().filter(move |_| is_chosen)
     }
 
-    pub(crate) fn takes_style(&self, style: &str) -> bool {
+    /// Whether the graph runs on the Lines it names, not on the karaoke of a style.
+    pub fn targets_lines(&self) -> bool {
+        self.targets_lines
+    }
+
+    /// Whether the graph's Lines stand in place of the source's Lines in `style`, once it made some.
+    pub fn takes_style(&self, style: &str) -> bool {
         let own = self.style.as_deref();
         self.targets_lines || own.is_none_or(|own| is_same_style(own, style))
     }
 
     /// Whether the graph may make Lines from `source`. A comment makes none.
     pub fn runs_on(&self, source: &HssBlock) -> bool {
-        let (may_run, styles) = match source {
+        match source {
             HssBlock::Line(line) => {
-                let is_sung = line.effect.is_empty() || line.effect.contains("araoke");
-                let may_run = !line.comment && (self.targets_lines || is_sung);
-                (may_run, vec![line.style.as_str()])
+                !line.comment && self.takes_line(&line.id, &line.style, &line.effect)
             }
-            HssBlock::Karaoke(kara) => (!kara.comment, kara.shown_styles().collect()),
-            _ => return false,
-        };
-        if !may_run || !styles.iter().any(|style| self.takes_style(style)) {
+            HssBlock::Karaoke(kara) => {
+                !kara.comment && self.takes_karaoke(&kara.id, kara.shown_styles())
+            }
+            _ => false,
+        }
+    }
+
+    /// As [`Self::runs_on`], for an ordinary Line that isn't a comment.
+    pub fn takes_line(&self, id: &HssId, style: &str, effect: &str) -> bool {
+        let is_sung = effect.is_empty() || effect.contains("araoke");
+        (self.targets_lines || is_sung) && self.takes_karaoke(id, [style])
+    }
+
+    /// As [`Self::runs_on`], for karaoke that isn't a comment and shows Lines in `styles`.
+    pub fn takes_karaoke<'a>(&self, id: &HssId, styles: impl IntoIterator<Item = &'a str>) -> bool {
+        if !styles.into_iter().any(|style| self.takes_style(style)) {
             return false;
         }
         if self.targets_lines {
-            self.names(source) || self.named.contains(&None)
+            self.names(id) || self.named.contains(&None)
         } else {
-            !self.names(source)
+            !self.names(id)
         }
     }
 
@@ -85,15 +101,15 @@ impl GraphScope {
     pub(crate) fn is_meant_for(&self, line: &LineBlock) -> bool {
         let source = HssBlock::Line(line.clone());
         let is_meant = if self.targets_lines {
-            self.names(&source)
+            self.names(&line.id)
         } else {
             has_karaoke_tags(&line.text)
         };
         is_meant && self.runs_on(&source)
     }
 
-    fn names(&self, source: &HssBlock) -> bool {
+    fn names(&self, source: &HssId) -> bool {
         let mut named = self.named.iter().flatten();
-        named.any(|id| Some(id) == source.id())
+        named.any(|id| id == source)
     }
 }

@@ -17,17 +17,13 @@ pub fn templates_to_blocks(document: &mut SubtitleDocument, templater: Templater
         .lines()
         .filter(|line| TemplateBlock::is_aegisub_line(&line.view()))
         .collect();
-    let blocks = lines.iter().map(|line| {
-        let id = binding.id_for_block()?;
-        Ok(TemplateBlock::from_aegisub_line(
-            id,
-            &line.view(),
-            templater,
-        ))
-    });
-    let Ok(blocks) = blocks.collect::<Result<Vec<_>, IdError>>() else {
+    let Ok(ids) = binding.ids_for_blocks(lines.len()) else {
         return 0;
     };
+    let blocks = ids.into_iter().zip(&lines);
+    let blocks =
+        blocks.map(|(id, line)| TemplateBlock::from_aegisub_line(id, &line.view(), templater));
+    let blocks: Vec<_> = blocks.collect();
     let taken: HashSet<LineId> = lines.iter().map(|line| line.id).collect();
     let added = edit_hss(document, |hss| {
         for block in blocks {

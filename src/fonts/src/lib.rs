@@ -7,12 +7,14 @@ pub mod filter;
 pub mod fixture;
 pub mod matroska;
 pub mod output;
+mod own_fonts;
 pub mod picker;
 pub mod place;
 pub mod service;
 pub mod session;
 pub mod sfnt;
 pub mod subset;
+mod text_outline;
 
 pub use catalogs::{
     Catalog, CatalogOrder, FontCatalogs, LoadAction, LoadChoice, RenameClash, compare_no_case,
@@ -39,6 +41,7 @@ pub use matroska::{
 pub use output::{
     FolderCollectorOutput, INCOMPLETE_LABEL, ZipCollectorOutput, existing_files, is_taken,
 };
+pub use own_fonts::OwnFonts;
 pub use picker::{
     ExternalFontsLoad, FamilyCheck, FontFamilies, FontListPlatform, PickerResolution,
     PickerResolutionKind, catalog_choices, catalog_list_partial_index, catalog_view, family_check,
@@ -48,11 +51,13 @@ pub use picker::{
 pub use place::{CollectorPlace, PlaceProblem, archive_path};
 pub use service::{
     CollectedFont, FaceListProgress, FontAttachment, FontCollection, FontError, FontReport,
-    FontRequest, FontServiceEnvironment, FontServicePort, NameMatch, ReimportCheck, RequestReport,
-    ResolvedFace, SelectionStage, SystemFace,
+    FontRequest, FontServiceEnvironment, FontServicePort, MAX_FONT_FILE_BYTES, NameMatch,
+    ReimportCheck, RequestReport, ResolvedFace, SelectionStage, SystemFace, fallback_faces,
+    read_font_file,
 };
 pub use session::{SessionFonts, memory_fonts, sha256_bytes, sha256_hex};
 pub use sfnt::{
     external_faces, face_covers_all, font_names, has_glyph, has_symbol_cmap, measure_face_extents,
-    outline_face_text, read_face_names,
+    read_face_names,
 };
+pub use text_outline::{FaceBytes, outline_face_text};

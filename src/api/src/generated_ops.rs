@@ -37,6 +37,11 @@ fn refused(why: &GeneratedEditError) -> ApiResult {
             "No block of the file makes Lines from this Line that this operation can change.",
             json!({ "reason": "nothing_generated", "line": line.0 }),
         ),
+        GeneratedEditError::NothingToBake => (
+            errors::REFUSED,
+            "The file has no generated Lines.",
+            json!({ "reason": "nothing_generated" }),
+        ),
         GeneratedEditError::NotMade(block) => (
             errors::REFUSED,
             "The Lines of this source aren't made for the Document as it is now. Try again in a moment.",

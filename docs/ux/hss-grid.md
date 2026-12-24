@@ -50,7 +50,7 @@ When the generated lines of one source line alone make playback miss frames, its
 
 - **How it is measured:** a second renderer, with the picture's size and fonts, draws the busiest frames of that one source line twice. The faster time of each frame counts, and the source line is slow when two or more frames come too late for the video's frame rate. A result is kept until those generated lines change.
 - **When:** only while the video is stopped, a second after the generated lines are ready. An edit or Play stops it. There is no pop-up and nothing moves.
-- **Quicker settings:** the row's context menu lists up to three changes to the source line's own settings (wider strips, mask lines further apart, fewer glows or shadow steps, fewer loops or copies), each with the time it saves for a frame. Every change was really made and drawn on a copy first; one that saves less than 1 ms and 10 % isn't offered.
+- **Quicker settings:** the row's context menu lists up to three changes to the source line's own settings (wider strips, mask lines further apart, fewer glows or shadow steps, fewer loops or copies), each with the time it saves for a frame. Every change was really made and drawn on a copy first; one that saves less than 1 ms and 10 % isn't offered. After any edit they are tried again, and the menu says "Looking for quicker settings…" until then.
 - **Preview first:** a change shows in the picture with a bar that has **Use it** and ×, which goes back. The document stays as it is until **Use it**, which is one undo step. When the change also reaches other source lines, for example through a shared template, the bar says how many.
 - **Don't warn about this line** keeps that source line quiet for good, also after a restart. It is stored in the user's settings, not in the file.
 
@@ -64,11 +64,12 @@ Typing in, pasting into or deleting a generated Line doesn't change it. The shar
 
 > This line is made from line 12. **Edit line 12** · **Change only this line** · **Bake into ordinary lines** · ×
 
+- A letter that is a shortcut in the Grid runs the shortcut. The ones shared with the Audio and Video panels ask too while no audio or video is open.
 - **Edit line 12** is the primary button. It goes to the source line, for karaoke to the right syllable. Enter on a generated Line does the same.
 - **Change only this line** keeps the line generated, and lays the change over it each time it is made (["Changes to generated Lines"](../formats/hss.md#changes-to-generated-lines)). A window opens with the Line's text, start, end, layer and style. It also has **Leave this line out**, and **Undo this change** once there is one. Delete on a generated Line and then **Change only this line** leaves it out at once.
 - A changed generated Line has a dot. The context menu has **Undo this change** on it, and **Undo changes in its generated lines** on its source, which also brings back the lines left out.
 - When an edit takes changes away because their Lines are gone (**Remove effect**, a join), a notice says how many. One undo brings them back.
-- **Bake into ordinary lines** bakes that source line's whole output in one undo step (["Bake"](../formats/hss.md#generated-lines)) and then applies the keystroke.
+- **Bake into ordinary lines** bakes that source line's whole output in one undo step (["Bake"](../formats/hss.md#generated-lines)) and then applies the keystroke. When the lines of the last edit are still being made, it waits for them, so nothing old is baked.
 - The context menu on a source line or its generated lines has **Bake** too, and the Template editor's ⋯ has **Bake all**.
 - **Generated lines update live.** In a `.hss` there's no Apply templates: output follows its source lines, and the Template editor's header shows "Up to date" or the generator's progress.
 

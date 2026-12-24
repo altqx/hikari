@@ -19,6 +19,7 @@ pub(super) fn problem_text(kind: &ProblemKind, cx: &App) -> SharedString {
         ProblemKind::File(error) => file_text(error, cx),
         ProblemKind::FileChanged(file) => with(cx, "hss-problem-file-changed", "file", file),
         ProblemKind::Generator(why) => generator_text(why, cx),
+        ProblemKind::FontNotFound(name) => with(cx, "hss-problem-font-not-found", "name", name),
         ProblemKind::IncludesNotLoaded => tr(cx, "hss-problem-unreadable"),
         ProblemKind::CannotCompile(reasons) => read_only_text(reasons, cx),
     }

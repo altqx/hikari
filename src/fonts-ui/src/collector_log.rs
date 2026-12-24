@@ -152,7 +152,13 @@ pub(crate) fn retrieved(text: &I18n, review: &CollectorReview) -> String {
 }
 
 /// What the subtitle renderer found when it drew the subtitles with these fonts.
-pub(crate) fn renderer_check(text: &I18n, review: &CollectorReview) -> String {
+///
+/// `shown_by` is the renderer of the video, when that is another one.
+pub(crate) fn renderer_check(
+    text: &I18n,
+    review: &CollectorReview,
+    shown_by: Option<&str>,
+) -> String {
     let mut out = String::new();
     if !review.provider.is_empty() {
         let provider = [review.provider.as_str()];
@@ -160,6 +166,13 @@ pub(crate) fn renderer_check(text: &I18n, review: &CollectorReview) -> String {
             text,
             "fonts-checked-by-the-subtitle-renderer",
             &provider,
+        ));
+    }
+    if let Some(shown_by) = shown_by {
+        out.push_str(&line(
+            text,
+            "fonts-the-video-shows-the-subtitles",
+            &[shown_by],
         ));
     }
     for tab in &review.unrendered {

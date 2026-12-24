@@ -117,6 +117,15 @@ fn with_comments_of(items: &[ExtraItem], before: &[ExtraItem]) -> Vec<ExtraItem>
     items
 }
 
+/// Whether an effect or motion can be on `line`: not on karaoke, an included Line or the name of a group.
+pub fn is_effect_line(document: &SubtitleDocument, binding: &HssBinding, line: LineId) -> bool {
+    let names_group = document
+        .line(line)
+        .is_some_and(|line| line.group == GroupMarker::Description);
+    let origin = binding.origin(line).map(|origin| &origin.kind);
+    !names_group && matches!(origin, None | Some(OriginKind::Own { .. }))
+}
+
 /// Whether [`set_effect`] can give each of `lines` an effect of this kind.
 pub fn check_effect(
     document: &SubtitleDocument,
@@ -128,11 +137,7 @@ pub fn check_effect(
     };
     let chosen = binding.hss.lines_chosen_by_graphs();
     for &line in lines {
-        let names_group = document
-            .line(line)
-            .is_some_and(|line| line.group == GroupMarker::Description);
-        let origin = binding.origin(line).map(|origin| &origin.kind);
-        if names_group || !matches!(origin, None | Some(OriginKind::Own { .. })) {
+        if !is_effect_line(document, binding, line) {
             return Err(EffectRefusal::NotALine(line));
         }
         let id = binding.hss_id(line);
@@ -161,10 +166,12 @@ pub fn set_effect(
     let binding = HssBinding::of(document).ok_or(HssEditError::NotHss)?;
     let binding = binding.clone();
     check_effect(document, lines, kind).map_err(HssEditError::Edit)?;
+    let ids = binding.ids_for(lines, lines.len());
+    let (sources, new_ids) = ids.map_err(|error| HssEditError::Edit(EffectRefusal::Id(error)))?;
+    let mut new_ids = new_ids.into_iter();
     let mut changed = false;
     edit_hss(document, |hss| {
-        for &line in lines {
-            let source = binding.id_for(line).map_err(EffectRefusal::Id)?;
+        for (&line, source) in lines.iter().zip(sources) {
             let made_by = hss.blocks.iter().position(|b| makes_lines_of(b, &source));
             match made_by.map(|at| &mut hss.blocks[at]) {
                 Some(HssBlock::Effect(effect)) if effect.kind == *kind => {
@@ -176,11 +183,8 @@ pub fn set_effect(
                 Some(_) => return Err(EffectRefusal::OtherGenerator(line)),
                 None => {}
             }
-            let id = loop {
-                let id = binding.id_for_block().map_err(EffectRefusal::Id)?;
-                if hss.block_by_id(&id).is_none() {
-                    break id;
-                }
+            let Some(id) = new_ids.next() else {
+                break;
             };
             insert_block(
                 hss,

@@ -1,10 +1,10 @@
 use crate::Inputs;
 use crate::motion::covers;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{BlockMeta, EffectKind, HssBlock, HssDocument, HssId, TemplateBlock};
+use hikari_hss::{BlockMeta, HssBlock, HssDocument, HssId, TemplateBlock};
 use hikari_hss_session::{
-    EffectRefusal, HssBinding, check_effect, edit_hss, generator_of, give_copy, insert_block,
-    note_left_out, release_effects,
+    HssBinding, edit_hss, generator_of, give_copy, insert_block, is_effect_line, note_left_out,
+    release_effects,
 };
 use hikari_subtitle::{Line, LineId, Record, SharedLine};
 use std::collections::BTreeSet;
@@ -30,6 +30,8 @@ pub struct PastedEffect {
     pub replaced: usize,
     /// The motion track doesn't reach these.
     pub outside_track: usize,
+    /// A graph names these, so it makes their Lines.
+    pub chosen_by_graph: usize,
     /// These can't have it: effects are for ordinary Lines, templates for karaoke.
     pub unfit: usize,
 }
@@ -46,14 +48,14 @@ fn style_fields(document: &SubtitleDocument, name: &str) -> Option<Vec<Vec<u8>>>
 /// The effect or motion of `line`, else its style with the templates and graphs of the file that run on it.
 pub fn copy_effect(document: &SubtitleDocument, line: LineId) -> Option<CopiedEffect> {
     let binding = HssBinding::of(document)?;
-    let makers = binding.generator_blocks(line);
+    let makers = binding.line_makers(document).of(line);
     let is_effect = |block: &&&HssBlock| matches!(block, HssBlock::Effect(_) | HssBlock::Motion(_));
     if let Some(&block) = makers.iter().find(is_effect) {
         return Some(CopiedEffect::Block(Box::new(block.clone())));
     }
     let id = binding.hss_id(line);
     let block = id.and_then(|id| binding.hss().block_by_id(&id));
-    let (name, makers) = match block {
+    let (name, mut makers) = match block {
         Some(HssBlock::Karaoke(karaoke)) => (karaoke.style.clone(), makers),
         _ => {
             let name = String::from_utf8(document.line(line)?.style.clone()).ok()?;
@@ -62,6 +64,7 @@ pub fn copy_effect(document: &SubtitleDocument, line: LineId) -> Option<CopiedEf
             (name, graphs)
         }
     };
+    makers.retain(|block| !names_its_lines(block));
     if makers.is_empty() {
         return None;
     }
@@ -70,6 +73,11 @@ pub fn copy_effect(document: &SubtitleDocument, line: LineId) -> Option<CopiedEf
         makers: makers.into_iter().cloned().collect(),
         name,
     })
+}
+
+/// Whether it is a graph for Lines that it names, whatever their style.
+fn names_its_lines(block: &HssBlock) -> bool {
+    matches!(block, HssBlock::Graph(graph) if graph.scope().targets_lines())
 }
 
 fn is_graph(block: &HssBlock) -> bool {
@@ -96,7 +104,7 @@ fn is_same_maker(a: &HssBlock, b: &HssBlock) -> bool {
 fn runs_on(block: &HssBlock, style: &str) -> bool {
     match block {
         HssBlock::Template(template) => template.selects(style),
-        HssBlock::Graph(graph) => graph.selects(style),
+        HssBlock::Graph(graph) => graph.selects(style) && !names_its_lines(block),
         _ => false,
     }
 }
@@ -141,16 +149,23 @@ fn paste_block(
     inputs: &Inputs,
 ) -> Option<PastedEffect> {
     let binding = HssBinding::of(document)?.clone();
-    let (kind, joins) = match block {
-        HssBlock::Effect(effect) => (effect.kind.clone(), effect.sources.len() > 1),
-        _ => (EffectKind::Other("motion".to_owned()), true),
+    let joins = match block {
+        HssBlock::Effect(effect) => effect.sources.len() > 1,
+        _ => true,
     };
+    let chosen = binding.hss().lines_chosen_by_graphs();
     let mut pasted = PastedEffect::default();
     let mut sources = Vec::new();
     for &line in lines {
         let shown = document.line(line)?;
-        if let Err(EffectRefusal::NotALine(_)) = check_effect(document, &[line], &kind) {
+        if !is_effect_line(document, &binding, line) {
             pasted.unfit += 1;
+            continue;
+        }
+        let source = binding.id_for(line).ok()?;
+        let held = generator_of(binding.hss(), &source);
+        if held.is_none() && chosen.contains(&source) {
+            pasted.chosen_by_graph += 1;
             continue;
         }
         if let HssBlock::Motion(motion) = block
@@ -159,8 +174,7 @@ fn paste_block(
             pasted.outside_track += 1;
             continue;
         }
-        let source = binding.id_for(line).ok()?;
-        match generator_of(binding.hss(), &source) {
+        match held {
             Some(held) if held == block => continue,
             Some(_) => pasted.replaced += 1,
             None => {}
@@ -228,6 +242,7 @@ fn paste_style(
     let binding = HssBinding::of(document)?.clone();
     let (name, is_known) = style_here(document, name, makers);
     let fits_lines = makers.iter().any(is_graph);
+    let own_makers = binding.line_makers(document);
     let mut pasted = PastedEffect::default();
     let mut karaoke = BTreeSet::new();
     let mut restyled: Vec<Line> = Vec::new();
@@ -243,12 +258,7 @@ fn paste_style(
                 block.style.clone()
             }
             _ => {
-                let any = EffectKind::Other(String::new());
-                let is_line = !matches!(
-                    check_effect(document, &[line], &any),
-                    Err(EffectRefusal::NotALine(_))
-                );
-                if !is_line || !fits_lines {
+                if !fits_lines || !is_effect_line(document, &binding, line) {
                     pasted.unfit += 1;
                     continue;
                 }
@@ -259,7 +269,7 @@ fn paste_style(
         if is_known && style == name && !has_effect {
             continue;
         }
-        pasted.replaced += usize::from(!binding.generator_blocks(line).is_empty());
+        pasted.replaced += usize::from(!own_makers.of(line).is_empty());
         pasted.lines += 1;
         if let Some(HssBlock::Karaoke(block)) = block {
             karaoke.insert(block.id.clone());
@@ -286,7 +296,9 @@ fn paste_style(
     let restyled_sources: Vec<HssId> = karaoke.iter().chain(&sources).cloned().collect();
     let mut left_out = 0;
     let edited = edit_hss(document, |hss| {
-        left_out = release_effects(hss, &restyled_sources, |block| runs_on(block, &name));
+        left_out = release_effects(hss, &restyled_sources, |block| {
+            runs_on(block, &name) || names_its_lines(block)
+        });
         if !is_known {
             for (maker, id) in makers.iter().zip(ids) {
                 insert_block(hss, for_style(maker, &name, id));
@@ -375,7 +387,10 @@ mod tests {
             line("aaaaaaaa", 1),
             line("bbbbbbbb", 2),
             line("cccccccc", 3),
+            line("dddddddd", 4),
             KARAOKE.replace("OP", "Default"),
+            "[graph gggggggg] Dots\nbody:\n  {\"target\": \"lines\", \"sources\": [{\"id\": \"dddddddd\"}]}\n\n"
+                .into(),
             "[effect eeeeeeee] frames\nsource: aaaaaaaa\nseed: ssssssss\nanimations: bake\n\n"
                 .into(),
             "[effect ffffffff] gradient\nsource: bbbbbbbb\nsource: cccccccc\nmode: by-line\n\n"
@@ -385,11 +400,13 @@ mod tests {
         ];
         let mut document = open(&blocks.concat());
         let lines = lines_of(&document);
+        assert_eq!(copy_effect(&document, lines[3]), None);
         let copied = copy_effect(&document, lines[0]).unwrap();
         let pasted = paste_effect(&mut document, &lines, &copied, &Inputs::default());
         let expected = PastedEffect {
             lines: 2,
             replaced: 2,
+            chosen_by_graph: 1,
             unfit: 1,
             ..PastedEffect::default()
         };

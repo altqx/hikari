@@ -43,6 +43,8 @@ pub enum QuickerChange {
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuickerWay {
     pub change: QuickerChange,
+    /// The revision of the Document that `block` and `view` were made from. They fit no other.
+    pub made_from: u64,
     pub block: HssBlock,
     /// How long a picture of the source takes with the change.
     pub frame_ms: f64,

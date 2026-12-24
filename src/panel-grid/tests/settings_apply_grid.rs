@@ -1176,7 +1176,7 @@ body:
         cx.read(|cx| session.read(cx).selection().selected.clone()),
         [karaoke].into()
     );
-    cx.simulate_keystrokes("ctrl-x backspace down enter");
+    cx.simulate_keystrokes("ctrl-x backspace down enter b");
     cx.update(|window, cx| {
         let paste = "GRID_PASTE_COLUMNS";
         CommandRegistry::dispatch_global(paste, &serde_json::Value::Null, Some(window), cx).unwrap()
@@ -1189,6 +1189,7 @@ body:
             serde_json::json!({ "line": karaoke.0, "index": 0, "then": "GRID_CUT" }),
             typed(0, "backspace", None),
             typed(1, "enter", Some("\n")),
+            typed(1, "b", Some("b")),
             serde_json::json!({ "line": karaoke.0, "index": 1, "then": "GRID_PASTE_COLUMNS" }),
         ]
     );

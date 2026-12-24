@@ -1,11 +1,13 @@
 use crate::bake::generators;
 use crate::binding::HssBinding;
 use crate::change_follow::{Counted, follow_source};
+use crate::line_kinds::LineKind;
 use crate::project::{KANJI_SKIP_KEY, KaraokePart, Origin, OriginKind, karaoke_lines};
 use crate::reconcile::{StyleNames, same_locked_line, text};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     BlockMeta, HssBlock, HssDocument, HssId, KaraokeBlock, KaraokeSources, LineBlock,
+    has_karaoke_marks, has_karaoke_tags,
 };
 use hikari_subtitle::{Arranged, GroupMarker, Line, LineFields, LineId, NativeSource, SharedLine};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -132,6 +134,61 @@ impl HssBinding {
             HssBlock::Karaoke(block) => Some(block),
             _ => None,
         }
+    }
+
+    pub(crate) fn shows_karaoke(&self) -> bool {
+        self.origins().any(|(_, origin)| {
+            matches!(
+                origin.kind,
+                OriginKind::Karaoke { .. }
+                    | OriginKind::Included {
+                        shows: LineKind::Karaoke,
+                        ..
+                    }
+            )
+        })
+    }
+
+    /// The text a compile writes for `line`, a karaoke Line as it is typed now. `None` when it is the same.
+    pub(crate) fn rendered_karaoke(&self, line: &Line) -> Option<String> {
+        let origin = self.origin(line.id)?;
+        let is_kanji = match &origin.kind {
+            OriginKind::Karaoke { .. } => false,
+            OriginKind::KaraokePart(KaraokePart::Kanji) => true,
+            OriginKind::Included {
+                shows: LineKind::Karaoke | LineKind::KaraokePart,
+                ..
+            } => {
+                let text = text(&line.text);
+                let (start, end) = (line.start.value, line.end.value);
+                return (has_karaoke_marks(&text) && has_karaoke_tags(&text)).then(|| {
+                    KaraokeBlock::from_source_text(origin.id.clone(), start, end, &text)
+                        .rendered_text()
+                });
+            }
+            _ => return None,
+        };
+        let typed = text(&line.text);
+        if !has_karaoke_marks(&typed) {
+            return None;
+        }
+        let mut block = self.karaoke_block(line.id)?.clone();
+        (block.start, block.end) = (line.start.value, line.end.value);
+        let is_typed = origin.shown.text != line.text;
+        Some(match is_kanji {
+            true => {
+                if is_typed {
+                    block.set_kanji_source_text(&typed);
+                }
+                block.rendered_kanji_text()
+            }
+            false => {
+                if is_typed {
+                    block.set_source_text(&typed);
+                }
+                block.rendered_text()
+            }
+        })
     }
 
     /// The opened file with its karaoke blocks as they are now.

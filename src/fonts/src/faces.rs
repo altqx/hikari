@@ -7,9 +7,8 @@ use hikari_seams::{
     GlyphOutlinePort, GlyphStyle, TextExtents, TextMeasurePort, TextMeasureStyle, TextOutline,
 };
 
-use crate::sfnt::{
-    face_covers_all, has_glyph, has_symbol_cmap, measure_face_extents, outline_face_text,
-};
+use crate::sfnt::{face_covers_all, has_glyph, has_symbol_cmap, measure_face_extents};
+use crate::text_outline::{FaceBytes, missing_characters, outline_face_text};
 
 /// Preview descriptor for displaying a family in the font list in its own face.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -198,19 +197,34 @@ fn scale_extents(base: UnscaledExtents, sx: f32, sy: f32) -> TextExtents {
 }
 
 /// Face lookup callback resolving a [`GlyphStyle`] to SFNT bytes and face index.
-pub type GlyphFaceLookup = Arc<dyn Fn(&GlyphStyle) -> Option<(Arc<[u8]>, u32)> + Send + Sync>;
+pub type GlyphFaceLookup = Arc<dyn Fn(&GlyphStyle) -> Option<FaceBytes> + Send + Sync>;
+
+/// Finds the faces that the renderer draws characters with that the style's own face lacks.
+pub type FallbackFaceLookup =
+    Arc<dyn Fn(&GlyphStyle, &str) -> Vec<(char, FaceBytes)> + Send + Sync>;
 
 const MAX_OPEN_OUTLINE_FACES: usize = 32;
 
-struct CachedOutlineFace {
-    key: (String, bool, bool),
-    bytes: Arc<[u8]>,
-    index: u32,
+type OutlineKey = (String, bool, bool);
+
+#[derive(Clone)]
+struct OutlineFaces {
+    base: FaceBytes,
+    fallback: Arc<HashMap<char, Option<FaceBytes>>>,
 }
 
 struct OutlineFaceCache {
     generation: u64,
-    lru: Vec<CachedOutlineFace>,
+    lru: Vec<(OutlineKey, OutlineFaces)>,
+}
+
+impl OutlineFaceCache {
+    fn advance_to(&mut self, generation: u64) {
+        if self.generation < generation {
+            self.lru.clear();
+            self.generation = generation;
+        }
+    }
 }
 
 /// Pure-Rust SFNT text outliner implementing [`hikari_seams::GlyphOutlinePort`].
@@ -219,20 +233,28 @@ struct OutlineFaceCache {
 /// [`reload_subtitle_fonts`] advances or [`Self::fonts_changed`] is called.
 pub struct SfntGlyphOutlinePort {
     lookup: GlyphFaceLookup,
+    fallback: Option<FallbackFaceLookup>,
     cache: Mutex<OutlineFaceCache>,
 }
 
 impl SfntGlyphOutlinePort {
-    pub fn new(
-        lookup: impl Fn(&GlyphStyle) -> Option<(Arc<[u8]>, u32)> + Send + Sync + 'static,
-    ) -> Self {
+    pub fn new(lookup: impl Fn(&GlyphStyle) -> Option<FaceBytes> + Send + Sync + 'static) -> Self {
         Self {
             lookup: Arc::new(lookup),
+            fallback: None,
             cache: Mutex::new(OutlineFaceCache {
                 generation: subtitle_fonts_generation(),
                 lru: Vec::new(),
             }),
         }
+    }
+
+    pub fn with_fallback(
+        mut self,
+        fallback: impl Fn(&GlyphStyle, &str) -> Vec<(char, FaceBytes)> + Send + Sync + 'static,
+    ) -> Self {
+        self.fallback = Some(Arc::new(fallback));
+        self
     }
 
     pub fn open_faces(&self) -> usize {
@@ -245,54 +267,59 @@ impl SfntGlyphOutlinePort {
             guard.generation = subtitle_fonts_generation();
         }
     }
+
+    fn known(&self, key: &OutlineKey, generation: u64) -> Option<OutlineFaces> {
+        let mut cache = self.cache.lock().ok()?;
+        cache.advance_to(generation);
+        let known = cache.lru.iter().find(|(known, _)| known == key);
+        known.map(|(_, faces)| faces.clone())
+    }
+
+    fn remember(&self, key: OutlineKey, generation: u64, faces: OutlineFaces) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        cache.advance_to(subtitle_fonts_generation());
+        if cache.generation != generation {
+            return;
+        }
+        cache.lru.retain(|(known, _)| *known != key);
+        if cache.lru.len() >= MAX_OPEN_OUTLINE_FACES {
+            cache.lru.remove(0);
+        }
+        cache.lru.push((key, faces));
+    }
+
+    fn add_fallbacks(&self, faces: &mut OutlineFaces, style: &GlyphStyle, text: &str) {
+        let Some(lookup) = &self.fallback else {
+            return;
+        };
+        let mut missing = missing_characters(&faces.base, text);
+        missing.retain(|ch| !faces.fallback.contains_key(&ch));
+        if missing.is_empty() {
+            return;
+        }
+        let known = Arc::make_mut(&mut faces.fallback);
+        known.extend(missing.chars().map(|ch| (ch, None)));
+        let found = lookup(style, &missing);
+        known.extend(found.into_iter().map(|(ch, face)| (ch, Some(face))));
+    }
 }
 
 impl GlyphOutlinePort for SfntGlyphOutlinePort {
     fn outline(&self, style: &GlyphStyle, utf8: &str) -> Option<TextOutline> {
         let key = (style.family.to_lowercase(), style.bold, style.italic);
         let generation = subtitle_fonts_generation();
-        if let Ok(mut guard) = self.cache.lock() {
-            if guard.generation < generation {
-                guard.lru.clear();
-                guard.generation = generation;
-            }
-            if guard.generation == generation
-                && let Some(pos) = guard.lru.iter().position(|e| e.key == key)
-            {
-                let entry = guard.lru.remove(pos);
-                let bytes = Arc::clone(&entry.bytes);
-                let index = entry.index;
-                guard.lru.push(entry);
-                drop(guard);
-                return outline_face_text(&bytes, index, style, utf8);
-            }
-        }
-        let (bytes, index) = (self.lookup)(style)?;
-        if let Ok(mut guard) = self.cache.lock() {
-            let current_gen = subtitle_fonts_generation();
-            if current_gen != generation {
-                if guard.generation < current_gen {
-                    guard.lru.clear();
-                    guard.generation = current_gen;
-                }
-            } else if guard.generation <= generation {
-                if guard.generation < generation {
-                    guard.lru.clear();
-                    guard.generation = generation;
-                }
-                if let Some(pos) = guard.lru.iter().position(|e| e.key == key) {
-                    guard.lru.remove(pos);
-                } else if guard.lru.len() >= MAX_OPEN_OUTLINE_FACES {
-                    guard.lru.remove(0);
-                }
-                guard.lru.push(CachedOutlineFace {
-                    key,
-                    bytes: Arc::clone(&bytes),
-                    index,
-                });
-            }
-        }
-        outline_face_text(&bytes, index, style, utf8)
+        let mut faces = match self.known(&key, generation) {
+            Some(faces) => faces,
+            None => OutlineFaces {
+                base: (self.lookup)(style)?,
+                fallback: Arc::default(),
+            },
+        };
+        self.add_fallbacks(&mut faces, style, utf8);
+        self.remember(key, generation, faces.clone());
+        outline_face_text(&faces.base, &faces.fallback, style, utf8)
     }
 }
 
@@ -384,10 +411,28 @@ impl CachedTextMeasurePort {
     pub fn shared_with_faces(
         lookup: impl Fn(&TextMeasureStyle) -> Option<(Arc<[u8]>, u32)> + Send + Sync + 'static,
     ) -> Self {
+        Self::with_faces(Arc::clone(global_measure_cache()), lookup)
+    }
+
+    /// As [`Self::shared_with_faces`], with a cache of its own, for faces that only this port has.
+    pub fn isolated_with_faces(
+        lookup: impl Fn(&TextMeasureStyle) -> Option<(Arc<[u8]>, u32)> + Send + Sync + 'static,
+    ) -> Self {
+        let generation = subtitle_fonts_generation();
+        Self::with_faces(
+            Arc::new(Mutex::new(MeasureCacheState::new(generation))),
+            lookup,
+        )
+    }
+
+    fn with_faces(
+        cache: Arc<Mutex<MeasureCacheState>>,
+        lookup: impl Fn(&TextMeasureStyle) -> Option<(Arc<[u8]>, u32)> + Send + Sync + 'static,
+    ) -> Self {
         let lookup = Arc::new(lookup);
         let covered = Arc::clone(&lookup);
         let mut port = Self::with_cache(
-            Arc::clone(global_measure_cache()),
+            cache,
             Arc::new(move |style, text| {
                 let (bytes, index) = lookup(style)?;
                 measure_face_extents(&bytes, index, style, text)

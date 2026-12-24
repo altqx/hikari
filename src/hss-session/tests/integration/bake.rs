@@ -325,6 +325,11 @@ fn a_bake_that_would_lose_lines_is_refused() {
     ] {
         assert_eq!(bake(&mut doc, &made, &[line]), Err(refusal));
     }
+    let old = made.outdated();
+    let refused = bake(&mut doc, &old, &[source]);
+    assert!(matches!(refused, Err(GeneratedEditError::NotMade(_))));
+    let refused = bake_all(&mut doc, &old);
+    assert!(matches!(refused, Err(GeneratedEditError::NotMade(_))));
     assert_eq!(saved(&doc), opened);
 }
 
@@ -340,9 +345,17 @@ fn reroll_and_remove_change_only_their_blocks() {
             .map(|(line, _)| line.split(' ').nth(4).unwrap_or_default().to_owned())
             .collect()
     };
+    let made_by_one = id_of(&doc, "k3m5x2qb");
+    reroll(&mut doc, &[made_by_one]).unwrap();
+    assert_eq!(changed(&doc, &before).len(), 4);
+    let (before, _) = compiled(&doc);
     let gradient = id_of(&doc, "k3m5x2qa");
     reroll(&mut doc, &[gradient]).unwrap();
-    assert_eq!(changed(&doc, &before).len(), 4);
+    assert_eq!(
+        changed(&doc, &before).len(),
+        8,
+        "a graph runs on its style too"
+    );
 
     let (before, _) = compiled(&doc);
     reroll_all(&mut doc).unwrap();

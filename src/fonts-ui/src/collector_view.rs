@@ -303,8 +303,13 @@ impl FontCollectorView {
     }
 
     fn file_text(row: &CollectorRowView, cx: &App) -> String {
+        let file = if row.from_video {
+            format!("{} · {}", row.file, tr(cx, "fonts-from-the-video"))
+        } else {
+            row.file.clone()
+        };
         match &row.state {
-            CollectorRowState::Found => row.file.clone(),
+            CollectorRowState::Found => file,
             CollectorRowState::Missing => tr(cx, "fonts-not-on-this-computer"),
             CollectorRowState::NotWritten(reason) => reason.clone(),
             CollectorRowState::Simulated => {
@@ -315,7 +320,7 @@ impl FontCollectorView {
                 } else {
                     tr(cx, "fonts-simulated-italic")
                 };
-                format!("{} · {what}", row.file)
+                format!("{file} · {what}")
             }
         }
     }

@@ -24,6 +24,8 @@ pub enum ProblemKind {
     FileChanged(String),
     /// A block's Lines can't be made. The place is the block's.
     Generator(GeneratorFailure),
+    /// No font has this family, so text in it is measured with another one. The place is the style's.
+    FontNotFound(String),
     IncludesNotLoaded,
     CannotCompile(Vec<ReadOnlyReason>),
 }
@@ -109,6 +111,22 @@ impl Problem {
 }
 
 impl Problem {
+    /// At the first style of `source` with the font.
+    pub fn of_font(root: &Path, source: &[u8], family: String) -> Self {
+        let text = String::from_utf8_lossy(source);
+        let is_font_field = |line: &str| {
+            let value = line.strip_prefix("font: ");
+            let value = value.and_then(|value| value.trim().split_once(' '));
+            value.is_some_and(|(_, name)| name.trim().trim_start_matches('@') == family)
+        };
+        Self {
+            file: root.to_path_buf(),
+            line: text.lines().position(is_font_field).map_or(1, |at| at + 1),
+            column: 1,
+            kind: ProblemKind::FontNotFound(family),
+        }
+    }
+
     /// At the block, in `root` or in what it includes.
     pub(crate) fn of_block(
         root: &Path,

@@ -16,7 +16,7 @@ use hikari_document::{
     SubtitleDocument, parse_subtitle_file,
 };
 use hikari_editor::EDITOR_PANEL_NAME;
-use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
+use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle, OtherVideoRenderer};
 use hikari_hss_session::{HssBinding, ShownScript, with_generated_lines};
 use hikari_panel_grid::grid_action_lines;
 use hikari_panel_video::{
@@ -31,16 +31,16 @@ use hikari_shell::{
     CommandError, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest, LogSeverity, MediaSessionChanged,
     SettingsChanged, SettingsHandle, SlowLinesStore, TriedLinesChanged, WindowDocumentChanged,
-    WorkspaceHandle, active_shell_window, document_on_video, generated_lines, log_line,
-    maker_is_on_video, picture_shows_generated_lines, post_notice, shell_window_of, tried_lines,
-    unseen_generated_sources, window_value,
+    WorkspaceHandle, active_shell_window, document_on_video, document_on_video_without_makers,
+    generated_lines, log_line, maker_is_on_video, picture_shows_generated_lines, post_notice,
+    shell_window_of, tried_lines, unseen_generated_sources, window_value,
 };
 use hikari_subtitle::{AttachedFontSections, DocumentParts, LineFields, attached_fonts};
 use hikari_telemetry::FrameCounter;
 use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::session_video_matrix;
-use hikari_video::selection::resolve_provider;
+use hikari_video::selection::{LIBASS_PROVIDER, resolve_provider};
 use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
@@ -202,15 +202,20 @@ pub(crate) fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDoc
 /// As [`renderer_script`], with the line being typed as it is now and what the open tools and
 /// windows preview for this document.
 pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) -> Vec<u8> {
-    let view = tried_lines(id, cx).or_else(|| generated_lines(id, cx));
-    let view = view.filter(|_| picture_shows_generated_lines(id, cx));
+    let shows_generated = picture_shows_generated_lines(id, cx);
+    let tried = tried_lines(id, cx).filter(|_| shows_generated);
+    let is_trying = tried.is_some();
+    let view = tried.or_else(|| generated_lines(id, cx).filter(|_| shows_generated));
     let unseen = unseen_generated_sources(id, cx);
     let mut typed = typed_document(session, cx);
-    let has_generated = maker_is_on_video(id, cx);
+    let has_generated = !is_trying && maker_is_on_video(id, cx);
     if let Some(view) = view.as_ref().filter(|_| has_generated) {
         typed = with_generated_lines(&typed, view, &unseen);
     }
-    let mut document = document_on_video(id, typed, cx);
+    let mut document = match is_trying {
+        true => document_on_video_without_makers(id, typed, cx),
+        false => document_on_video(id, typed, cx),
+    };
     leave_out_what_a_save_writes(&mut document);
     if has_generated || HssBinding::of(&document).is_none() {
         return renderer_script(document.parts(), cx);
@@ -578,6 +583,8 @@ fn apply_subtitle_provider_setting(cx: &mut App) {
     let requested = requested_subtitle_provider(cx);
     let available = subtitle_renderers(cx);
     let chosen = resolve_provider(&requested, &available).to_owned();
+    let other = Some(chosen.clone()).filter(|chosen| chosen != LIBASS_PROVIDER);
+    cx.set_global(OtherVideoRenderer(other));
     if requested.is_empty() || chosen == requested {
         cx.global_mut::<SubtitleProviders>()
             .missing_reported

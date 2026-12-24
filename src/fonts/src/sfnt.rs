@@ -1,15 +1,13 @@
 use std::collections::HashSet;
-use std::fmt::Write as _;
 
-use hikari_seams::{GlyphStyle, TextExtents, TextMeasureStyle, TextOutline};
+use hikari_seams::{TextExtents, TextMeasureStyle};
 use skrifa::attribute::{Attributes, Style};
-use skrifa::instance::{LocationRef, Size};
-use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::instance::Size;
 use skrifa::raw::tables::cmap::PlatformId as CmapPlatformId;
 use skrifa::raw::tables::name::{Name, NameRecord};
 use skrifa::raw::{CollectionRef, TableProvider};
 use skrifa::string::StringId;
-use skrifa::{FontRef, GlyphId, MetadataProvider};
+use skrifa::{FontRef, GlyphId, MetadataProvider, NamedInstance};
 
 use crate::service::{FontAttachment, NameMatch, SystemFace};
 
@@ -285,12 +283,23 @@ pub fn external_faces(font: &FontAttachment) -> Vec<SystemFace> {
     out
 }
 
+/// The face at `index`, whose low 16 bits count the faces of a collection. The high ones are
+/// Fontconfig's number for a named style of a variable font, see [`instance_of`].
+pub(crate) fn face_at(bytes: &[u8], index: u32) -> Option<FontRef<'_>> {
+    FontRef::from_index(bytes, index & 0xFFFF).ok()
+}
+
+pub(crate) fn instance_of<'a>(face: &FontRef<'a>, index: u32) -> Option<NamedInstance<'a>> {
+    let instance = (index >> 16).checked_sub(1)?;
+    face.named_instances().get(instance as usize)
+}
+
 /// Returns `true` if the face has a non-`.notdef` glyph for `ch` (including Windows symbol cmap `0xF000 + ch`).
 pub fn has_glyph(bytes: &[u8], index: u32, ch: char) -> bool {
     if ch == '\0' {
         return false;
     }
-    let Ok(face) = FontRef::from_index(bytes, index) else {
+    let Some(face) = face_at(bytes, index) else {
         return false;
     };
     if face.charmap().map(ch).is_some_and(|gid| gid.to_u32() != 0) {
@@ -325,7 +334,7 @@ pub fn has_glyph(bytes: &[u8], index: u32, ch: char) -> bool {
 
 /// Returns `true` when every character in `characters` is covered by the face (never `'\0'`).
 pub fn face_covers_all(bytes: &[u8], index: u32, characters: &[char]) -> bool {
-    let Ok(face) = FontRef::from_index(bytes, index) else {
+    let Some(face) = face_at(bytes, index) else {
         return false;
     };
     let charmap = face.charmap();
@@ -342,7 +351,7 @@ pub fn face_covers_all(bytes: &[u8], index: u32, characters: &[char]) -> bool {
 
 /// Detects a Windows symbol cmap subtable (platform 3, encoding 0) in the `cmap` table.
 pub fn has_symbol_cmap(bytes: &[u8], index: u32) -> bool {
-    let Ok(face) = FontRef::from_index(bytes, index) else {
+    let Some(face) = face_at(bytes, index) else {
         return false;
     };
     face.cmap().is_ok_and(|cmap| {
@@ -359,10 +368,13 @@ pub fn measure_face_extents(
     style: &TextMeasureStyle,
     text: &str,
 ) -> Option<TextExtents> {
-    let face = FontRef::from_index(bytes, index).ok()?;
+    let face = face_at(bytes, index)?;
     let head = face.head().ok()?;
     let hhea = face.hhea().ok()?;
-    let hmtx = face.hmtx().ok()?;
+    let location = instance_of(&face, index)
+        .map(|instance| instance.location())
+        .unwrap_or_default();
+    let metrics = face.glyph_metrics(Size::unscaled(), &location);
     let upem = head.units_per_em() as f64;
     if upem <= 0.0 {
         return None;
@@ -391,15 +403,10 @@ pub fn measure_face_extents(
 
     let charmap = face.charmap();
     let mut base_width = 0.0f64;
-    let mut chars_count = 0usize;
     for ch in text.chars() {
         let gid = charmap.map(ch).unwrap_or(GlyphId::NOTDEF);
-        let adv = hmtx.advance(gid).unwrap_or(0) as f64 * px_per_unit;
-        base_width += adv;
-        chars_count += 1;
-    }
-    if chars_count > 1 && style.spacing != 0.0 {
-        base_width += style.spacing * (chars_count - 1) as f64;
+        let adv = f64::from(metrics.advance_width(gid).unwrap_or(0.0)) * px_per_unit;
+        base_width += adv + style.spacing;
     }
 
     let sx = (style.scale_x / 100.0) as f32;
@@ -409,174 +416,5 @@ pub fn measure_face_extents(
         height: (sy * (base_height as f32)) as f64,
         descent: (sy * (descender as f32)) as f64,
         ext_lead: (sy * (ext_lead as f32)) as f64,
-    })
-}
-
-fn push_ass_coord(out: &mut String, value: f64) {
-    let rounded = (value * 100.0).round() / 100.0;
-    let clean = if rounded == 0.0 { 0.0 } else { rounded };
-    if (clean - clean.round()).abs() < 1e-6 {
-        let _ = write!(out, "{}", clean.round() as i64);
-    } else {
-        let formatted = format!("{clean:.2}");
-        let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
-        out.push_str(trimmed);
-    }
-}
-
-struct AssOutlineBuilder<'a> {
-    out: &'a mut String,
-    pen_x: f64,
-    baseline_y: f64,
-    scale_x: f64,
-    scale_y: f64,
-    cur_x: f64,
-    cur_y: f64,
-    start_x: f64,
-    start_y: f64,
-    last_cmd: Option<char>,
-}
-
-impl AssOutlineBuilder<'_> {
-    fn map_point(&self, x: f32, y: f32) -> (f64, f64) {
-        (
-            self.pen_x + (x as f64) * self.scale_x,
-            self.baseline_y - (y as f64) * self.scale_y,
-        )
-    }
-
-    fn push_cmd(&mut self, cmd: char) {
-        if !self.out.is_empty() {
-            self.out.push(' ');
-        }
-        if self.last_cmd != Some(cmd) || cmd == 'm' {
-            self.out.push(cmd);
-            self.out.push(' ');
-            self.last_cmd = Some(cmd);
-        }
-    }
-
-    fn push_xy(&mut self, x: f64, y: f64) {
-        push_ass_coord(self.out, x);
-        self.out.push(' ');
-        push_ass_coord(self.out, y);
-    }
-}
-
-impl OutlinePen for AssOutlineBuilder<'_> {
-    fn move_to(&mut self, x: f32, y: f32) {
-        let (px, py) = self.map_point(x, y);
-        self.push_cmd('m');
-        self.push_xy(px, py);
-        self.cur_x = px;
-        self.cur_y = py;
-        self.start_x = px;
-        self.start_y = py;
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        let (px, py) = self.map_point(x, y);
-        self.push_cmd('l');
-        self.push_xy(px, py);
-        self.cur_x = px;
-        self.cur_y = py;
-    }
-
-    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        let (qx, qy) = self.map_point(x1, y1);
-        let (ex, ey) = self.map_point(x, y);
-        let c1x = self.cur_x + (2.0 / 3.0) * (qx - self.cur_x);
-        let c1y = self.cur_y + (2.0 / 3.0) * (qy - self.cur_y);
-        let c2x = ex + (2.0 / 3.0) * (qx - ex);
-        let c2y = ey + (2.0 / 3.0) * (qy - ey);
-        self.push_cmd('b');
-        self.push_xy(c1x, c1y);
-        self.out.push(' ');
-        self.push_xy(c2x, c2y);
-        self.out.push(' ');
-        self.push_xy(ex, ey);
-        self.cur_x = ex;
-        self.cur_y = ey;
-    }
-
-    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        let (c1x, c1y) = self.map_point(x1, y1);
-        let (c2x, c2y) = self.map_point(x2, y2);
-        let (ex, ey) = self.map_point(x, y);
-        self.push_cmd('b');
-        self.push_xy(c1x, c1y);
-        self.out.push(' ');
-        self.push_xy(c2x, c2y);
-        self.out.push(' ');
-        self.push_xy(ex, ey);
-        self.cur_x = ex;
-        self.cur_y = ey;
-    }
-
-    fn close(&mut self) {
-        self.cur_x = self.start_x;
-        self.cur_y = self.start_y;
-    }
-}
-
-/// Outlines `utf8` into an ASS drawing string directly from an SFNT face for [`hikari_seams::GlyphOutlinePort`].
-pub fn outline_face_text(
-    bytes: &[u8],
-    index: u32,
-    style: &GlyphStyle,
-    utf8: &str,
-) -> Option<TextOutline> {
-    let face = FontRef::from_index(bytes, index).ok()?;
-    let head = face.head().ok()?;
-    let hhea = face.hhea().ok()?;
-    let hmtx = face.hmtx().ok()?;
-    let upem = head.units_per_em() as f64;
-    if upem <= 0.0 || style.size <= 0.0 {
-        return None;
-    }
-    let sx = style.scale_x / 100.0;
-    let sy = style.scale_y / 100.0;
-    let px_per_unit = style.size / upem;
-    let scale_x = px_per_unit * sx;
-    let scale_y = px_per_unit * sy;
-    let ascent = hhea.ascender().to_i16() as f64 * scale_y;
-    let descent = (-hhea.descender().to_i16()) as f64 * scale_y;
-    let height = (ascent + descent).max(style.size * sy);
-
-    let charmap = face.charmap();
-    let outlines = face.outline_glyphs();
-
-    let mut drawing = String::new();
-    let mut pen_x = 0.0_f64;
-    for (chars_count, ch) in utf8.chars().enumerate() {
-        if chars_count > 0 && style.spacing != 0.0 {
-            pen_x += style.spacing * sx;
-        }
-        let gid = charmap.map(ch).unwrap_or(GlyphId::NOTDEF);
-        if let Some(glyph) = outlines.get(gid) {
-            let mut builder = AssOutlineBuilder {
-                out: &mut drawing,
-                pen_x,
-                baseline_y: ascent,
-                scale_x,
-                scale_y,
-                cur_x: 0.0,
-                cur_y: 0.0,
-                start_x: 0.0,
-                start_y: 0.0,
-                last_cmd: None,
-            };
-            let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
-            let _ = glyph.draw(settings, &mut builder);
-        }
-        pen_x += hmtx.advance(gid).unwrap_or(0) as f64 * scale_x;
-    }
-
-    Some(TextOutline {
-        drawing,
-        width: pen_x,
-        height,
-        ascent,
-        descent,
     })
 }

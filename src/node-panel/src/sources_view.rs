@@ -547,7 +547,10 @@ impl NodeSourcesView {
         let awaited = c.preview_awaited();
         let editable = c.editable();
         let chosen_count = c.chosen_count();
-        let not_found = c.chosen_not_found();
+        let left_out = [
+            ("node-effects-chosen-line-s-weren-t", c.chosen_not_found()),
+            ("node-effects-chosen-lines-with-an-effect", c.chosen_taken()),
+        ];
         let can_grid = c.can_use_grid_selection();
         let all_styles = c.all_styles();
         let style = c.style();
@@ -732,7 +735,7 @@ impl NodeSourcesView {
                             .child(SharedString::from(summary)),
                     ),
             );
-        if not_found > 0 {
+        for (text, count) in left_out.into_iter().filter(|(_, count)| *count > 0) {
             sources_head = sources_head.child(
                 div()
                     .w_full()
@@ -752,12 +755,7 @@ impl NodeSourcesView {
                         div()
                             .flex_1()
                             .text_color(pal.warning)
-                            .child(SharedString::from(tr_count(
-                                cx,
-                                "node-effects-chosen-line-s-weren-t",
-                                not_found,
-                                &[],
-                            ))),
+                            .child(SharedString::from(tr_count(cx, text, count, &[]))),
                     ),
             );
         }

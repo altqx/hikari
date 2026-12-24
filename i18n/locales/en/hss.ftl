@@ -315,6 +315,9 @@ hss-reroll-choose = Choose the look you like best. Escape keeps the one you have
 
 hss-reroll-try = Try { $number }
 
+# In the place of a picture that isn’t there yet
+hss-reroll-making = Making…
+
 hss-reroll-six-more = Six more
 
 hss-reroll-also-changes = { $count ->
@@ -323,6 +326,78 @@ hss-reroll-also-changes = { $count ->
 }
 
 hss-reroll-all-alike = Every try looks the same: random numbers don’t change this line.
+
+hss-gallery-open = Karaoke templates…
+
+hss-gallery-title = Karaoke templates
+
+hss-gallery-this-file = In this file
+
+hss-gallery-yours = Your templates
+
+hss-gallery-shipped = From HikariSub
+
+hss-gallery-plugins = From plugins
+
+hss-gallery-of-style = The templates of the style { $style }
+
+hss-gallery-in-use = In use
+
+hss-gallery-keeps = { $style } has these templates now.
+
+hss-gallery-changes = { $count ->
+    [one] Apply gives them to the style { $style }: { $count } karaoke line changes.
+   *[other] Apply gives them to the style { $style }: { $count } karaoke lines change.
+}
+
+hss-gallery-replaces = { $count ->
+    [one] { $count } template it has now is replaced.
+   *[other] { $count } templates it has now are replaced.
+}
+
+hss-gallery-stays = { $count ->
+    [one] { $count } template for other styles too, or from an included file, stays.
+   *[other] { $count } templates for other styles too, or from an included file, stay.
+}
+
+hss-gallery-apply = Apply
+
+hss-gallery-loop = Loop the line
+
+hss-gallery-save-ask = Save to your templates…
+
+hss-gallery-save = Save
+
+hss-gallery-name = Name
+
+hss-gallery-name-empty = Give it a name.
+
+hss-gallery-name-taken = One of your templates has this name already.
+
+hss-gallery-not-saved = It couldn’t be saved in your settings folder.
+
+hss-gallery-delete-ask = Delete…
+
+hss-gallery-delete = Delete
+
+hss-gallery-delete-title = Delete this template?
+
+hss-gallery-delete-text = “{ $title }” is taken out of your templates. Files that use it keep theirs.
+
+hss-gallery-not-deleted = It couldn’t be deleted.
+
+hss-gallery-holds-lua = This one holds Lua code from someone else, so it hasn’t run yet.
+
+hss-gallery-run = Run and show…
+
+hss-gallery-run-title = Run this template’s Lua code?
+
+hss-gallery-run-text = Run “{ $title }” only if you trust where it comes from.
+
+hss-gallery-no-karaoke = This file has no karaoke line
+
+# The undo step of applying a template from the gallery
+hss-gallery-step = Apply karaoke templates
 
 hss-generated-remove = Remove effect
 
@@ -412,6 +487,14 @@ hss-baked-left = { $count ->
    *[other] The lines of { $count } sources stay generated: they aren’t made yet, or an included file has the source.
 }
 
+# Shown under “Baked 97 lines” after “Bake the edits”. { $ass } is the .ass file that was edited
+hss-edits-left-in-includes = { $count ->
+    [one] The lines of { $count } source weren’t baked, because an included file has it. If you changed them in { $ass }, those changes are lost when { $ass } is written again.
+   *[other] The lines of { $count } sources weren’t baked, because included files have them. If you changed them in { $ass }, those changes are lost when { $ass } is written again.
+}
+
+hss-hide-in-the-preview = Hide in the preview
+
 hss-update-rules = Update rules
 
 hss-update-rules-title = Update the rules?
@@ -421,6 +504,8 @@ hss-update-rules-text = Generated lines may look a little different. You can und
 hss-generated-included = Not baked: line { $line } comes from an included file. Bake it in that file.
 
 hss-generated-nothing = Nothing changed: line { $line } has no generated lines.
+
+hss-generated-nothing-to-bake = Nothing changed: this file has no generated lines.
 
 hss-generated-not-ready = Not baked: some of the generated lines aren’t made yet. Nothing was changed.
 
@@ -494,6 +579,8 @@ hss-problem-bad-field = The “{ $field }” of this block is missing or can’t
 hss-problem-script = This block’s script failed: { $text }
 
 hss-problem-file-changed = { $file } isn’t the file that this .hss was saved with.
+
+hss-problem-font-not-found = The font “{ $name }” isn’t in this file or on this computer, so its text was measured with another font.
 
 hss-effect-not-split = Not split into frames
 

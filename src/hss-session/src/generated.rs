@@ -11,6 +11,7 @@ use hikari_subtitle::{
     Chunked, DocumentParts, IntField, Line, LineId, Record, SectionKind, SharedLine, StyleRecord,
     TimeField,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -81,6 +82,16 @@ impl GeneratedView {
     /// Whether the picture has the source's generated Lines and not its own.
     pub fn is_replaced(&self, source: &HssId) -> bool {
         self.lines.contains_key(source) && !self.before_own.contains_key(source)
+    }
+
+    /// The view after an edit: its Lines stay to be shown, but none are made for the Document as it is now.
+    pub fn outdated(mut self) -> Self {
+        for state in Arc::make_mut(&mut self.sources).values_mut() {
+            if *state == SourceState::Ready {
+                *state = SourceState::Making { expected: None };
+            }
+        }
+        self
     }
 
     /// Every failure with the source it is about.
@@ -174,7 +185,8 @@ pub fn with_generated_lines(
     view: &GeneratedView,
     unseen: &BTreeSet<HssId>,
 ) -> SubtitleDocument {
-    let Some(binding) = HssBinding::of(document).filter(|_| !view.lines.is_empty()) else {
+    let binding = HssBinding::of(document);
+    let Some(binding) = binding.filter(|b| !view.lines.is_empty() || b.shows_karaoke()) else {
         return document.clone();
     };
     let composer = Composer {
@@ -220,7 +232,9 @@ pub fn compiled_line_counts(
         for piece in composer.pieces(&lines, None, None) {
             let (line, count) = match piece {
                 Piece::Own(record) => {
-                    let Record::Line(line) = record else { continue };
+                    let Record::Line(line) = &*record else {
+                        continue;
+                    };
                     let is_written = comments || !(line.comment || line.unparsed);
                     (line.id, usize::from(is_written))
                 }
@@ -282,6 +296,21 @@ impl Composer<'_> {
         }
     }
 
+    /// A karaoke Line shows readings, highlights and inline-fx in the app only.
+    fn rendered<'r>(&self, record: &'r LineRecord) -> Cow<'r, LineRecord> {
+        let text = match record {
+            Record::Line(line) => self.binding.rendered_karaoke(line),
+            _ => None,
+        };
+        match (record, text) {
+            (Record::Line(line), Some(text)) => Cow::Owned(Record::Line(SharedLine::new(Line {
+                text: text.into_bytes(),
+                ..Line::clone(line)
+            }))),
+            _ => Cow::Borrowed(record),
+        }
+    }
+
     /// `records` with their generated Lines. `before` and `after` are the sources of the records
     /// around them: a karaoke block shows in several.
     pub fn pieces<'r>(
@@ -298,7 +327,7 @@ impl Composer<'_> {
                 .filter(|source| !self.unseen.contains(*source))
                 .and_then(|source| self.view.lines.get_key_value(source));
             let Some((source, made)) = made else {
-                pieces.push(Piece::Own(record));
+                pieces.push(Piece::Own(self.rendered(record)));
                 continue;
             };
             let own = self.view.before_own.get(source).copied();
@@ -312,7 +341,7 @@ impl Composer<'_> {
                 pieces.push(Piece::Made(source, Side::Before, first, record));
             }
             if own.is_some() {
-                pieces.push(Piece::Own(record));
+                pieces.push(Piece::Own(self.rendered(record)));
             }
             if following != Some(source) && !rest.is_empty() {
                 pieces.push(Piece::Made(source, Side::After, rest, record));
@@ -340,7 +369,7 @@ impl Composer<'_> {
         let mut shown = Vec::with_capacity(records.len());
         for piece in self.pieces(records, None, None) {
             match piece {
-                Piece::Own(record) => shown.push(record.clone()),
+                Piece::Own(record) => shown.push(record.into_owned()),
                 Piece::Made(source, _, lines, of) => {
                     let source_line = |made: &GeneratedAssLine| {
                         let of_part = part_lines.get(&(source.clone(), part_of(made)));
@@ -378,7 +407,7 @@ pub(crate) enum Side {
 }
 
 pub(crate) enum Piece<'a> {
-    Own(&'a LineRecord),
+    Own(Cow<'a, LineRecord>),
     /// With one of the source's own records beside them.
     Made(&'a HssId, Side, &'a [GeneratedAssLine], &'a LineRecord),
 }
