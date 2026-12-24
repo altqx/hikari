@@ -55,7 +55,7 @@ use crate::assistant_wiring::{arrangement_swapped, preset_chosen};
 use crate::layout_modes::{choose_mode_of, forget_mode_of};
 use layout::{
     AUDIO_ABOVE_EDITOR, Area, EDITOR_SHARE, NODE_EFFECTS, PANEL_HEADER, preset_layout,
-    preset_panels,
+    preset_panels, typesetting_editor_width,
 };
 pub(crate) use layout::{
     PRESET_EDITING, PRESET_KARAOKE, PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING,
@@ -68,6 +68,8 @@ const LAYOUT_BACKUP_FILE: &str = "layout-previous.json";
 const NODE_EFFECTS_FILE: &str = "layout-node-effects.json";
 const SETTLED_SAVE_DELAY: Duration = Duration::from_millis(2000);
 const EDITOR_NATURAL_HEIGHT: f32 = 231.0;
+const AUDIO_ABOVE_LOW_EDITOR: f32 = 200.0;
+const PLUGIN_PANEL_WIDTH: f32 = 300.0;
 const REFERENCE_HEIGHT: f32 = 160.0;
 const SPELLCHECKER_HEIGHT: f32 = 200.0;
 const BOTTOM_DOCK_HEIGHT: f32 = 180.0;
@@ -289,6 +291,7 @@ fn middle_area(window: &Window, sidebars: &SideBarFrameState, middle_min: f32, c
             - hikari_shell::status_bar::status_bar_height(cx))
         .max(240.0),
         editor_natural: EDITOR_NATURAL_HEIGHT,
+        typesetting_editor: None,
     }
 }
 
@@ -716,6 +719,11 @@ fn move_out_of_side_bar(
         dock.sidebars_mut().remove_panel(name);
         cx.emit(DockWorkspaceEvent::SideBarsChanged);
     });
+    if let Some(entry) = dock.read(cx).catalog().get(name)
+        && !timing_tools::has_place(dock, name, cx)
+    {
+        DockWorkspace::dock_in_place(dock, &entry, window, cx);
+    }
     show_panel(dock, name, window, cx);
 }
 
@@ -914,7 +922,15 @@ fn place_panel(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx
             schedule_save_of(window, cx);
             return;
         }
-        DockWorkspace::dock_in_place(dock, &entry, window, cx);
+        let first_side_bar = plugin_side_bar(&entry, dock.read(cx).sidebars())
+            .filter(|_| !dock.read(cx).remembers_place(name));
+        if let Some(edge) = first_side_bar {
+            dock.update(cx, |dock, cx| {
+                let _ = dock.move_panel_to_sidebar(name, edge, window, cx);
+            });
+        } else {
+            DockWorkspace::dock_in_place(dock, &entry, window, cx);
+        }
     }
     dock.update(cx, |dock, cx| {
         let _ = dock.show_panel(name, window, cx);
@@ -947,17 +963,12 @@ fn open_at_first_place(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if let Some(edge) = plugin_side_bar(entry, dock.read(cx).sidebars()) {
-        dock.update(cx, |dock, cx| {
-            let _ = dock.move_panel_to_sidebar(entry.name(), edge, window, cx);
-        });
-        return;
-    }
     let catalog = dock.read(cx).catalog().clone();
     let area = dock.read(cx).dock_area().clone();
     let least = panel_least_map(dock.read(cx), cx);
     let anchor_of = |name: &str, cx: &App| catalog.get(name).map(|e| e.panel_id(cx));
     let name = entry.name().to_owned();
+    let plugin_area = is_plugin_panel(&name).then(|| entry.meta().preferred_placement);
     let editor = anchor_of(ids::EDITOR, cx);
     let grid = anchor_of(ids::GRID, cx);
     let audio = anchor_of(ids::AUDIO, cx);
@@ -970,6 +981,11 @@ fn open_at_first_place(
     area.update(cx, |area, cx| {
         let container = placement_container_size(area, DockPlacement::Center);
         let panel_id = entry.panel_id(cx);
+        if name == ids::AUDIO
+            && let Some(editor) = editor
+        {
+            make_room_above_low_editor(area, editor, original, &least, window, cx);
+        }
         let Some(place) = area.layout(DockPlacement::Center).map(|tree| {
             let node_of = |id| tree.find_panel_node(id);
             let grid_node = grid.and_then(node_of);
@@ -998,7 +1014,9 @@ fn open_at_first_place(
                 column.reverse();
                 column.push(node);
                 FirstPlace::LeftOfColumn(column)
-            } else if ids::BOTTOM_DOCKS.contains(&name.as_str()) || is_plugin_panel(&name) {
+            } else if ids::BOTTOM_DOCKS.contains(&name.as_str())
+                || plugin_area == Some(DockPlacement::Bottom)
+            {
                 let row = bottom_row.iter().find_map(|id| node_of(*id));
                 match (row, grid_node) {
                     (Some(node), _) => FirstPlace::TabOf(node),
@@ -1019,6 +1037,13 @@ fn open_at_first_place(
                         giver: None,
                     }),
                 }
+            } else if plugin_area == Some(DockPlacement::Left) {
+                FirstPlace::Beside(Slot {
+                    node: tree.root().id(),
+                    side: Placement::Left,
+                    wanted: PLUGIN_PANEL_WIDTH,
+                    giver: None,
+                })
             } else if name != ids::EXPLORER
                 && let Some(column) = grid_node.and_then(|node| column_right_of(tree, node))
             {
@@ -1030,6 +1055,7 @@ fn open_at_first_place(
                 let own = least
                     .get(&panel_id)
                     .map_or(TAB_GROUP_LEAST, |size| f32::from(size.width));
+                let own = plugin_area.map_or(own, |_| own.max(PLUGIN_PANEL_WIDTH));
                 let room = f32::from(room);
                 let (side, wanted) = if name == ids::EXPLORER {
                     (Placement::Left, own.max((room / 5.0).round()))
@@ -1085,6 +1111,28 @@ enum FirstPlace {
     TabOf(NodeId),
     Beside(Slot),
     LeftOfColumn(Vec<NodeId>),
+}
+
+fn make_room_above_low_editor(
+    area: &mut DockArea,
+    editor: PanelId,
+    original: Option<PanelId>,
+    least: &HashMap<PanelId, Size<Pixels>>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let container = placement_container_size(area, DockPlacement::Center);
+    let grown = area.layout(DockPlacement::Center).and_then(|tree| {
+        let node = tree.find_panel_node(editor)?;
+        let height = f32::from(node_size_in_tree(tree.root(), node, container)?.height);
+        let alone = groups_above(tree, node, &[original]).is_empty();
+        (alone && height < EDITOR_NATURAL_HEIGHT).then_some(())?;
+        let wanted = EDITOR_NATURAL_HEIGHT + AUDIO_ABOVE_LOW_EDITOR;
+        resize_in_tree(tree, node, Axis::Vertical, wanted, container, least)
+    });
+    if let Some((split, sizes)) = grown {
+        area.set_split_sizes(split, sizes, window, cx);
+    }
 }
 
 /// The groups directly above `node` that hold one of `panels`, nearest first.
@@ -1459,13 +1507,25 @@ fn clear_edge_docks(area: &mut DockArea, window: &mut Window, cx: &mut gpui::Con
 fn install_tree(dock: &Entity<DockWorkspace>, tree_for: &str, window: &mut Window, cx: &mut App) {
     let catalog = dock.read(cx).catalog().clone();
     let i18n = cx.global::<ShellPanels>().i18n.clone();
-    for name in preset_panels(tree_for) {
+    let sidebars = dock.read(cx).sidebars().clone();
+    let in_the_middle = |name: &&&str| sidebars.contains_panel(name).is_none();
+    for name in preset_panels(tree_for).iter().filter(in_the_middle) {
         build_entry(name, &catalog, &i18n, window, cx);
     }
-    let sidebars = dock.read(cx).sidebars().clone();
     let middle_min = dock.read(cx).middle_least_width(cx);
-    let area_size = middle_area(window, &sidebars, middle_min, cx);
-    let panel = |name: &str| catalog.get(name).map(|e| e.panel_view());
+    let mut area_size = middle_area(window, &sidebars, middle_min, cx);
+    if let Some(editor) = crate::assistant_wiring::line_editor(dock, cx) {
+        let editor = editor.read(cx);
+        let width = typesetting_editor_width(area_size.width, editor.wide_width());
+        let height = PANEL_HEADER + editor.least_height_at(width, window);
+        area_size.typesetting_editor = Some((width, height));
+    }
+    let panel = |name: &str| {
+        catalog
+            .get(name)
+            .filter(|_| in_the_middle(&&name))
+            .map(|e| e.panel_view())
+    };
     let Some(tree) = preset_layout(tree_for, area_size, &panel, cx) else {
         return;
     };
@@ -2647,7 +2707,10 @@ fn write_layout(shell: WindowId, when: When, cx: &mut App) {
 mod tests {
     use hikari_ass::load_ass;
     use hikari_document::{Document, SubtitleDocument};
-    use hikari_plugins_ui::PluginRuntimeGlobal;
+    use hikari_plugin_protocol::PanelArea;
+    use hikari_plugins_ui::{
+        DeclarativePanelState, PluginRuntimeGlobal, PluginWidgetPanelRegistration,
+    };
     use hikari_shell::{
         CommandRegistry, WorkspaceEntity, WorkspaceHandle, dialog_host_for, status_bar_in,
     };
@@ -2892,6 +2955,7 @@ mod tests {
                         ids::GRID,
                         ids::VIDEO,
                         ids::EXPLORER,
+                        ids::STYLES,
                     ]
                     .into_iter()
                     .filter_map(|name| {
@@ -2917,7 +2981,19 @@ mod tests {
 
             let (tree, before, after) = opened(PRESET_TYPESETTING, ids::AUDIO)?;
             assert_eq!(tree, format!("({video}/(({audio}/{editor})|{grid}))"));
-            assert_eq!(before[2], after[2], "the Grid keeps its room");
+            let [height, audio_height] = [after[1], after[0]].map(|size| size.unwrap().height);
+            assert!(height >= before[1].unwrap().height, "{height}");
+            assert!((audio_height - px(200.0)).abs() < px(1.0), "{audio_height}");
+
+            session.update_window(main, |_, _, cx| {
+                let dock = dock(WindowId(0), cx).expect("the window has a dock");
+                dock.update(cx, |dock, _| {
+                    dock.sidebars_mut().remove_panel(ids::STYLES);
+                });
+            })?;
+            let (tree, ..) = opened(PRESET_TYPESETTING, ids::VIDEO)?;
+            let styles = ids::STYLES;
+            assert_eq!(tree, format!("(({video}|{styles})/({editor}|{grid}))"));
 
             let explorer = ids::EXPLORER;
             session.update_window(main, |_, window, cx| {
@@ -2929,6 +3005,72 @@ mod tests {
             Ok(())
         })
         .expect("the panels open in a headless window");
+    }
+
+    #[test]
+    fn a_plugin_panel_leaves_its_side_bar_for_the_middle_and_for_a_window() {
+        run_headless_no_gpu(|session| async move {
+            let main = open_shell(&session).await?;
+            let name = "plugin:org.example.kit/notes";
+            session.update(|cx| {
+                let spec = DeclarativePanelState {
+                    plugin_id: "org.example.kit".into(),
+                    panel_id: "notes".into(),
+                    dock_id: name.into(),
+                    title: "Notes".into(),
+                    icon_role: "plugins".into(),
+                    area: PanelArea::Right,
+                    minimum_size: (200, 100),
+                    tree: None,
+                    values: serde_json::Map::new(),
+                };
+                cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
+                    panels.register(PluginWidgetPanelRegistration::new(spec));
+                });
+            });
+            let after = |change: fn(&Entity<DockWorkspace>, &str, &mut Window, &mut App)| {
+                session.update_window(main, |_, window, cx| {
+                    let dock = dock(WindowId(0), cx).expect("the window has a dock");
+                    change(&dock, name, window, cx);
+                    let dock = dock.read(cx);
+                    let panel = dock.catalog().get(name).expect("the panel is built");
+                    let docked =
+                        find_panel_placement(dock.dock_area().read(cx), panel.panel_id(cx));
+                    (
+                        dock.sidebars().contains_panel(name).is_some(),
+                        docked.is_some(),
+                    )
+                })
+            };
+            assert_eq!(
+                after(show_panel)?,
+                (true, false),
+                "it first opens in a side bar"
+            );
+            assert_eq!(after(move_out_of_side_bar)?, (false, true));
+
+            let to_side_bar =
+                |dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx: &mut App| {
+                    dock.update(cx, |dock, cx| {
+                        let edge = visual_edge(dock.sidebars(), false);
+                        dock.move_panel_to_sidebar(name, edge, window, cx)
+                            .expect("a side bar takes the panel");
+                    });
+                };
+            assert_eq!(after(to_side_bar)?, (true, false));
+            let floats = session.update_window(main, |_, window, cx| {
+                let dock = dock(WindowId(0), cx).expect("the window has a dock");
+                DockWorkspace::tear_out_panel(&dock, name, window, cx)
+            })?;
+            floats.await.expect("the panel floats");
+            assert_eq!(
+                after(|_, _, _, _| {})?,
+                (false, false),
+                "only its window shows it"
+            );
+            Ok(())
+        })
+        .expect("a plugin's panel moves in a headless window");
     }
 
     #[test]
