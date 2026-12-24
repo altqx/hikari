@@ -375,7 +375,9 @@ pub(crate) fn open_dialog<V: Render + 'static>(
 
     let dialog_size = size(px(spec.width), px(spec.height)) + frame_room(frame);
     let bounds = match dialogs.main_bounds {
-        Some(owner) => Bounds::centered_at(owner.center(), dialog_size),
+        Some(owner) => {
+            hikari_dock::opened_on_screen(Bounds::centered_at(owner.center(), dialog_size), cx)
+        }
         None => Bounds::centered(None, dialog_size, cx),
     };
     super::telemetry::dialog_opened(spec.id, cx);
@@ -392,7 +394,7 @@ pub(crate) fn open_dialog<V: Render + 'static>(
         is_movable: true,
         is_resizable: spec.resizable,
         is_minimizable: false,
-        window_min_size: Some(dialog_size),
+        window_min_size: Some(bounds.size),
         window_decorations: Some(frame.decorations()),
         ..Default::default()
     };
