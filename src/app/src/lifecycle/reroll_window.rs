@@ -23,6 +23,7 @@ use hikari_shell::{
     command_window, dialog_text_size,
 };
 use hikari_tools::resample::script_resolution;
+use hikari_tools_ui::generator_text;
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
@@ -30,7 +31,6 @@ use super::dialog_window::{
     accept, body_text, close, footer, open_hosted, palette, plain_button, tr, tr_args, tr_count,
 };
 use super::generated_lines::{Open, change, on_sources, open_in};
-use super::hss_problem_text::generator_text;
 use crate::line_generators::LineGenerators;
 use crate::line_pictures::{LinePicture, LinePictures, MakeScene, Scene, Stage};
 
