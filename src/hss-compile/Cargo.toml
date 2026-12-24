@@ -20,5 +20,8 @@ hikari-hss-session = { path = "../hss-session" }
 hikari-subtitle.workspace = true
 sha2.workspace = true
 
+[dev-dependencies]
+hikari-seams.workspace = true
+
 [lints]
 workspace = true
