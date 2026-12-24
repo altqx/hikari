@@ -5,6 +5,8 @@ pub enum PluginsTab {
     #[default]
     Installed,
     Marketplace,
+    Updates,
+    Disabled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +35,9 @@ impl PluginsPanelController {
     }
 
     pub fn set_tab(&mut self, tab: PluginsTab) {
+        if self.tab != tab && matches!(tab, PluginsTab::Updates | PluginsTab::Disabled) {
+            self.selected = None;
+        }
         self.tab = tab;
     }
 
@@ -40,8 +45,12 @@ impl PluginsPanelController {
         self.selected = target;
     }
 
-    /// Selects the first installed plugin when the selected one is gone.
-    pub fn choose_a_plugin(&mut self, state: &PluginRuntimeState) {
+    /// Selects the view's first plugin when the selected one is gone.
+    pub fn choose_a_plugin(
+        &mut self,
+        state: &PluginRuntimeState,
+        in_view: impl Fn(&ManagedPluginSnapshot) -> bool,
+    ) {
         let gone = match &self.selected {
             None => true,
             Some(SelectedPluginTarget::Installed(id)) => {
@@ -49,12 +58,12 @@ impl PluginsPanelController {
             }
             Some(_) => false,
         };
-        if gone && self.tab == PluginsTab::Installed {
+        if gone && self.tab != PluginsTab::Marketplace {
             self.selected = state
                 .listed_plugins()
-                .keys()
-                .next()
-                .map(|id| SelectedPluginTarget::Installed((*id).to_owned()));
+                .into_values()
+                .find(|plugin| in_view(plugin))
+                .map(|plugin| SelectedPluginTarget::Installed(plugin.id.clone()));
         }
     }
 

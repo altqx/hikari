@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_i18n::I18n;
 use hikari_plugin_protocol::manifest::{
@@ -310,8 +310,8 @@ impl MarketplaceController {
         self.check_updates && self.auto_update && installed.auto_update
     }
 
-    /// Counts the updates that wait for the user: held ones, and new ones that don't install themselves.
-    pub fn available_update_count(&self, installed: &Registry) -> usize {
+    /// The plugins whose update waits for the user: a held one, or a new one that doesn't install itself.
+    pub fn waiting_updates(&self, installed: &Registry) -> BTreeSet<String> {
         installed
             .iter()
             .filter(|(id, entry)| {
@@ -320,7 +320,8 @@ impl MarketplaceController {
                         newest.version != entry.skip && !self.updates_itself(entry)
                     })
             })
-            .count()
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// The updates to download now, as plugin id and version.
@@ -507,7 +508,8 @@ mod tests {
 
         fn waiting(&self) -> usize {
             self.market
-                .available_update_count(&self.installer.registry().unwrap())
+                .waiting_updates(&self.installer.registry().unwrap())
+                .len()
         }
     }
 

@@ -559,7 +559,7 @@ impl InspectorSlot {
 const SLOT_SPACING: f32 = 6.0;
 const ROW_SPACING: f32 = 6.0;
 pub const INSPECTOR_CONTROL_HEIGHT: f32 = 24.0;
-pub const INSPECTOR_CHROME_X: f32 = 16.0;
+pub const INSPECTOR_CHROME_X: f32 = 2.0 * hikari_shell::PANEL_CONTENT_PADDING;
 
 /// Heights that follow the program font.
 #[derive(Clone, Copy, Debug, PartialEq)]

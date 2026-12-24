@@ -1,14 +1,11 @@
 use gpui::{AnyView, App, AppContext as _, Context, Render, Window, div, prelude::*, px};
 use hikari_settings::WindowId;
-use hikari_shell::controls::{BODY_TEXT, Button, ControlColours, LinkButton, icon_element, rgba};
-use hikari_shell::{LocaleDirectionExt as _, program_direction};
+use hikari_shell::EmptyStateView;
+use hikari_shell::controls::{BODY_TEXT, Button, ControlColours, LinkButton, rgba};
 
 use crate::panels::{PanelStatus, panel_status};
 use crate::processes::start_plugin;
 use crate::wiring::{open_plugins_panel, plugin_name, report_error, set_plugin_enabled, tr};
-
-const STAND_IN_WIDTH: f32 = 360.0;
-const STAND_IN_ICON: f32 = 32.0;
 
 struct PanelStandIn {
     status: PanelStatus,
@@ -17,7 +14,7 @@ struct PanelStandIn {
 }
 
 impl Render for PanelStandIn {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let name = match self.status {
             PanelStatus::Missing => String::new(),
@@ -28,14 +25,7 @@ impl Render for PanelStandIn {
             .bg(rgba(c.panel))
             .text_color(rgba(c.text))
             .text_size(px(BODY_TEXT))
-            .child(stand_in(
-                &self.status,
-                &self.plugin,
-                &name,
-                &self.title,
-                window,
-                cx,
-            ))
+            .child(stand_in(&self.status, &self.plugin, &name, &self.title, cx))
     }
 }
 
@@ -66,10 +56,8 @@ pub(crate) fn stand_in(
     plugin: &str,
     plugin_name: &str,
     title: &str,
-    window: &Window,
-    cx: &mut App,
-) -> impl IntoElement + use<> {
-    let c = ControlColours::active(cx);
+    cx: &App,
+) -> EmptyStateView {
     let plugin = plugin.to_owned();
     let named = |id: &str| {
         let name = if plugin_name.is_empty() {
@@ -121,11 +109,6 @@ pub(crate) fn stand_in(
         ),
         PanelStatus::Running => Default::default(),
     };
-    let (icon, tint) = if troubled {
-        ("notice-warning", c.warning)
-    } else {
-        ("plugins", c.muted)
-    };
     let status = status.clone();
     let (act_on, details_of) = (plugin.clone(), plugin);
     let action = Button::new("pluginPanelAction", tr(cx, action, &[]))
@@ -145,34 +128,13 @@ pub(crate) fn stand_in(
         let link = LinkButton::new("pluginPanelDetails", tr(cx, "plugins-details", &[]));
         link.on_click(move |_, _, cx| open_plugins_panel(Some(&details_of), cx))
     });
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(12.0))
-        .child(
-            div()
-                .w_full()
-                .max_w(px(STAND_IN_WIDTH))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(8.0))
-                .text_center()
-                .children(icon_element(icon, STAND_IN_ICON, tint, false, window, cx))
-                .child(div().w_full().child(says))
-                .when(!detail.is_empty(), |column| {
-                    column.child(div().w_full().text_color(rgba(c.muted)).child(detail))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_row_for(program_direction(cx))
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(action)
-                        .children(details),
-                ),
-        )
+    EmptyStateView::new(says)
+        .with_icon(if troubled {
+            "notice-warning"
+        } else {
+            "plugins"
+        })
+        .when(!detail.is_empty(), |empty| empty.with_detail(detail))
+        .with_button(action)
+        .when_some(details, EmptyStateView::with_button)
 }

@@ -12,7 +12,8 @@ use hikari_shell::controls::{
     Button, ButtonKind, ScrollBar, ToolButton, scroll_area, theme_icon, tinted_icon,
 };
 use hikari_shell::{
-    CommandRegistry, LayoutDirection, active_theme, colour_to_rgba, program_direction,
+    CommandRegistry, EmptyStateView, LayoutDirection, active_theme, colour_to_rgba,
+    panel_padding_px, program_direction,
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled};
 use jiff::Timestamp;
@@ -132,32 +133,19 @@ pub(super) fn card(id: impl Into<ElementId>, edge: Colour, cx: &App) -> Stateful
 }
 
 impl AgentPanelView {
-    pub(super) fn render_no_provider(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let muted = colour_to_rgba(active_theme(cx).roles.muted());
-        let line = |id| div().w_full().text_center().child(tr_cx(cx, id));
-        div()
-            .id("agentNoProvider")
-            .flex_1()
-            .min_h_0()
-            .p(px(24.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(12.0))
-            .child(theme_icon("ai-assistant", 32.0, true, window, cx))
-            .child(line("agent-add-a-provider-to-use").font_weight(FontWeight::SEMIBOLD))
-            .child(line("agent-hikarisub-has-no-ai-server").text_color(muted))
-            .child(
-                Button::new("agentOpenSettings", tr_cx(cx, "agent-open-settings-ai"))
-                    .icon("settings")
-                    .primary()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_settings(hikari_settings::ids::AI_OFF, window, cx);
-                    })),
-            )
-            .child(line("agent-nothing-is-sent-until-you").text_color(muted))
-            .into_any_element()
+    pub(super) fn render_no_provider(&self, cx: &mut Context<Self>) -> AnyElement {
+        let open_settings = Button::new("agentOpenSettings", tr_cx(cx, "agent-open-settings-ai"))
+            .icon("settings")
+            .primary()
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.open_settings(hikari_settings::ids::AI_OFF, window, cx);
+            }));
+        let empty = EmptyStateView::new(tr_cx(cx, "agent-add-a-provider-to-use"))
+            .with_detail(tr_cx(cx, "agent-hikarisub-has-no-ai-server"))
+            .with_detail(tr_cx(cx, "agent-nothing-is-sent-until-you"))
+            .with_icon("ai-assistant")
+            .with_button(open_settings);
+        div().flex_1().min_h_0().child(empty).into_any_element()
     }
 
     pub(super) fn render_project_instructions(
@@ -170,7 +158,7 @@ impl AgentPanelView {
             .id("agentProjectInstructions")
             .flex_none()
             .mt(px(4.0))
-            .mx(px(8.0))
+            .mx(panel_padding_px())
             .items_center()
             .gap(px(8.0))
             .child(theme_icon("notice-info", 14.0, true, window, cx))
@@ -224,7 +212,7 @@ impl AgentPanelView {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .p(px(8.0));
+            .p(panel_padding_px());
         for (index, item) in items.iter().enumerate() {
             let row = match str_of(item, "kind") {
                 "user" => self.render_user_item(index, item, window, cx),
@@ -632,7 +620,7 @@ impl AgentPanelView {
             );
         Some(
             div()
-                .px(px(8.0))
+                .px(panel_padding_px())
                 .pb(px(4.0))
                 .child(offer)
                 .into_any_element(),
@@ -657,7 +645,7 @@ impl AgentPanelView {
         let edit_text = thread.queued.clone();
         Some(
             padded(flow_row(cx), 8.0, 4.0, cx)
-                .mx(px(8.0))
+                .mx(panel_padding_px())
                 .h(px(ThemeMetrics::CONTROL_HEIGHT + 8.0))
                 .items_center()
                 .gap(px(4.0))
@@ -763,7 +751,7 @@ impl AgentPanelView {
         flow_row(cx)
             .id("agentMeter")
             .flex_none()
-            .mx(px(8.0))
+            .mx(panel_padding_px())
             .mt(px(4.0))
             .items_center()
             .gap(px(8.0))

@@ -289,8 +289,7 @@ pub use panel::{
     request_panel, request_panel_in, show_panel,
 };
 pub use panel_chrome::{
-    EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
-    panel_padding_px,
+    EMPTY_STATE_ICON_SIZE, EmptyStateView, PANEL_CONTENT_PADDING, panel_padding_px,
 };
 pub use panel_commands::{PanelCommands, offer_panel_commands, register_panel_commands};
 pub use pending_edits::commit_pending_edits;

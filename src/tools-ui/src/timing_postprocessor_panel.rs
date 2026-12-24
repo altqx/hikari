@@ -18,8 +18,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged,
-    MediaSessionHandle, PanelDescriptor, PanelRegistration, UiFont, WorkspaceHandle,
-    active_settings_window, program_direction, shell_window_of,
+    MediaSessionHandle, PANEL_CONTENT_PADDING, PanelDescriptor, PanelRegistration, UiFont,
+    WorkspaceHandle, active_settings_window, program_direction, shell_window_of,
 };
 use hikari_tools::shift_times::{ShiftOutcome, ShiftTimesSettings, shift_rule};
 use hikari_tools::{ShiftPreview, ShiftPreviewRow, ShiftTool};
@@ -43,7 +43,7 @@ const FIRST_CHANGES: usize = 3;
 const MAX_MS: i64 = 100_000;
 const MS_STEP: i64 = 10;
 const MS_WIDTH: f32 = 110.0;
-const MARGIN: f32 = 12.0;
+const MARGIN: f32 = PANEL_CONTENT_PADDING;
 const RULE_INDENT: f32 = 24.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

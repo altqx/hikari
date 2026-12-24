@@ -20,9 +20,9 @@ use hikari_shell::controls::{
 use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewSpec, ClashRow,
     ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, I18nEntity, LiteralMenuItem,
-    LocaleChanged, LocaleDirectionExt as _, MenuItem, NoticeSeverity, SettingsHandle,
-    WorkspaceHandle, open_clash_review, program_direction, show_context_menu, show_dialog,
-    update_context_menu,
+    LocaleChanged, LocaleDirectionExt as _, MenuItem, NoticeSeverity, PANEL_CONTENT_PADDING,
+    SettingsHandle, WorkspaceHandle, open_clash_review, panel_padding_px, program_direction,
+    show_context_menu, show_dialog, update_context_menu,
 };
 use hikari_subtitle::decode_styles;
 use hikari_theme::UiFontStyled as _;
@@ -1008,15 +1008,14 @@ pub fn shift_preview(
     let rows: Vec<_> = preview
         .into_iter()
         .flat_map(|p| &p.rows)
-        .map(|row| preview_row(tool, row, width - 2.0 * GAP, window, cx))
+        .map(|row| preview_row(tool, row, width - 2.0 * PANEL_CONTENT_PADDING, window, cx))
         .collect();
     let fills_pane = tool == ShiftTool::Postprocessor || !rows.is_empty();
     let more = preview.filter(|p| p.more > 0).map(|p| {
-        div().m(px(GAP)).text_color(rgba(c.muted)).child(count_text(
-            "time-shift-more-line-s-change",
-            p.more,
-            cx,
-        ))
+        div()
+            .m(panel_padding_px())
+            .text_color(rgba(c.muted))
+            .child(count_text("time-shift-more-line-s-change", p.more, cx))
     });
     div()
         .when(fills_pane, |pane| pane.flex_1().min_h_0())
@@ -1025,7 +1024,7 @@ pub fn shift_preview(
         .child(rule_line(cx))
         .child(
             div()
-                .m(px(GAP))
+                .m(panel_padding_px())
                 .flex()
                 .flex_row_for(dir)
                 .items_center()
@@ -1045,7 +1044,7 @@ pub fn shift_preview(
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .mx(px(GAP))
+                .mx(panel_padding_px())
                 .flex()
                 .child(
                     div()

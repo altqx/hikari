@@ -91,7 +91,7 @@ With offline mode on, or plugin updates turned off, the link opens a short dialo
 
 ## In HikariSub
 
-The plugin manager ([PL4 #416](https://github.com/altqx/hikari/issues/416), [PL6 #418](https://github.com/altqx/hikari/issues/418)) follows the approved mockups.
+The plugin manager ([PL4 #416](https://github.com/altqx/hikari/issues/416), [PL6 #418](https://github.com/altqx/hikari/issues/418)) follows the approved mockups. Since [#1657](https://github.com/altqx/hikari/issues/1657) it is a panel with four views, and a ⋯ menu replaces its tool strip; [docs/plugins.md](../plugins.md#the-plugin-manager) describes it.
 
 - **Two views, Installed and Marketplace,** chosen with segmented buttons. Each view has a list and a details pane.
   - Installed shows a count while an update waits for the user.

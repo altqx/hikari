@@ -19,9 +19,9 @@ use hikari_shell::controls::{
     with_tooltip_content,
 };
 use hikari_shell::{
-    ColourPickerOptions, ColourPopover, ColourPopoverEvent, FontFamilyBoxEvent, FontFamilyBoxView,
-    I18nHandle, LocaleDirectionExt as _, SettingsHandle, TagColour, key_dispatch_context,
-    program_direction, shell_window_of,
+    ColourPickerOptions, ColourPopover, ColourPopoverEvent, EmptyStateView, FontFamilyBoxEvent,
+    FontFamilyBoxView, I18nHandle, LocaleDirectionExt as _, SettingsHandle, TagColour,
+    key_dispatch_context, panel_padding_px, program_direction, shell_window_of,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
@@ -3293,9 +3293,16 @@ impl Render for NodeInspectorView {
             .on_key_down(cx.listener(Self::key_down));
         let mut root = control_scope(root);
         if count == 0 {
-            let mut col = div().size_full().p(px(12.0)).flex().flex_col().gap(px(4.0));
-            if has_graph {
-                col = col
+            let empty = EmptyStateView::new(tr(cx, "node-effects-select-a-node-to-see"))
+                .with_icon("node-editor");
+            let about_graph = has_graph.then(|| {
+                div()
+                    .flex_none()
+                    .px(panel_padding_px())
+                    .pt(panel_padding_px())
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -3314,17 +3321,14 @@ impl Render for NodeInspectorView {
                                 node_count,
                                 &[],
                             ))),
-                    );
-            }
-            col = col.child(
-                div()
-                    .mt(px(8.0))
-                    .text_color(pal.muted)
-                    .child(SharedString::from(tr(
-                        cx,
-                        "node-effects-select-a-node-to-see",
-                    ))),
-            );
+                    )
+            });
+            let col = div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(about_graph)
+                .child(div().flex_1().min_h_0().child(empty));
             self.drop_undrawn(window, cx);
             return root.child(col).into_any_element();
         }

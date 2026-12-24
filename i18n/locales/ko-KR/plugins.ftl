@@ -146,15 +146,11 @@ plugins-it-has-saved-data-in = 사용자 폴더에 저장된 데이터가 있습
 
 plugins-plugin-not-uninstalled = 플러그인 설치를 제거하지 못함
 
-plugins-installed-e9d64b25 = 설치됨 { $arg1 }
-
 plugins-installed-4005b21d = 설치됨
 
 plugins-marketplace = 마켓플레이스
 
 plugins-check-for-updates = 업데이트 확인
-
-plugins-plugin-updates = 플러그인 업데이트
 
 plugins-filter = 필터
 

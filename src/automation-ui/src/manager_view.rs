@@ -23,9 +23,9 @@ use hikari_shell::controls::{
     Segment, SegmentedButtons, TextField, ToolButton, focus_outline, paint_fold_arrow, pressable,
 };
 use hikari_shell::{
-    CommandRegistry, I18nEntity, KeymapChanged, KeymapHandle, LocaleChanged,
+    CommandRegistry, EmptyStateView, I18nEntity, KeymapChanged, KeymapHandle, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
-    program_direction,
+    panel_padding_px, program_direction,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -485,8 +485,8 @@ impl AutomationPanelView {
             .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
-            .pt(px(8.0))
-            .px(px(8.0))
+            .pt(panel_padding_px())
+            .px(panel_padding_px())
             .child(
                 div()
                     .flex_1()
@@ -540,7 +540,7 @@ impl AutomationPanelView {
             .items_center()
             .gap(px(4.0))
             .ps_for(dir, px(if in_document { 28.0 } else { 20.0 }))
-            .pe_for(dir, px(8.0))
+            .pe_for(dir, panel_padding_px())
             .pt(px(4.0));
         if !in_document && !script.built_in {
             let path = script.path.clone();
@@ -687,7 +687,7 @@ impl AutomationPanelView {
             column = column.child(
                 div()
                     .ps_for(dir, px(28.0))
-                    .pe_for(dir, px(12.0))
+                    .pe_for(dir, panel_padding_px())
                     .text_size(small_px(window, 2.0))
                     .text_color(colour_to_rgba(roles.danger()))
                     .text_align_by(&shown)
@@ -758,7 +758,7 @@ impl AutomationPanelView {
             .flex()
             .flex_col()
             .ps_for(dir, px(40.0))
-            .pe_for(dir, px(8.0))
+            .pe_for(dir, panel_padding_px())
             .child(menu_anchor(&self.anchors, index));
         if current {
             row = row.bg(select).child(
@@ -857,10 +857,14 @@ impl AutomationPanelView {
                 cx.stop_propagation();
             }
         });
-        div().p(px(8.0)).capture_key_down(to_list).child(
-            TextField::new("automationFilter", &self.filter)
-                .aria_label(self.tr("automation-filter-macros", cx)),
-        )
+        div()
+            .px(panel_padding_px())
+            .py(px(8.0))
+            .capture_key_down(to_list)
+            .child(
+                TextField::new("automationFilter", &self.filter)
+                    .aria_label(self.tr("automation-filter-macros", cx)),
+            )
     }
 
     fn clear_filter(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -869,8 +873,6 @@ impl AutomationPanelView {
     }
 
     fn render_scripts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let muted = colour_to_rgba(roles.muted());
         let (rows, script_count) = self.rows(cx);
         let mut body = div().flex().flex_col().flex_1().min_h_0();
         body = body.child(self.render_filter(cx));
@@ -878,48 +880,30 @@ impl AutomationPanelView {
         if script_count == 0 && rows.is_empty() {
             let load_label = self.tr("automation-load-script", cx);
             let recommended = self.tr("automation-browse-recommended-scripts", cx);
-            return body
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .text_color(muted)
-                                .child(self.tr("automation-no-scripts-loaded", cx)),
-                        )
-                        .child(
-                            Button::new("scriptsEmptyLoad", load_label)
-                                .icon("automation")
-                                .tooltip(self.tr("automation-load-an-automation-script", cx))
-                                .on_click(|_, window, cx| {
-                                    Self::dispatch(COMMAND_LOAD_SCRIPT, window, cx)
-                                }),
-                        )
-                        .child(
-                            LinkButton::new("scriptsEmptyRecommended", recommended)
-                                .icon("plugin-install")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.show_view(ManagerView::Recommended, cx);
-                                })),
-                        ),
+            let empty = EmptyStateView::new(self.tr("automation-no-scripts-loaded", cx))
+                .with_icon("automation")
+                .with_button(
+                    Button::new("scriptsEmptyLoad", load_label)
+                        .icon("automation")
+                        .tooltip(self.tr("automation-load-an-automation-script", cx))
+                        .on_click(|_, window, cx| Self::dispatch(COMMAND_LOAD_SCRIPT, window, cx)),
                 )
+                .with_button(
+                    LinkButton::new("scriptsEmptyRecommended", recommended)
+                        .icon("plugin-install")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.show_view(ManagerView::Recommended, cx);
+                        })),
+                );
+            return body
+                .child(div().flex_1().min_h_0().child(empty))
                 .into_any_element();
         }
         if rows.is_empty() {
+            let empty = EmptyStateView::new(self.tr("automation-no-macros-match", cx))
+                .with_icon("automation");
             return body
-                .child(
-                    div()
-                        .m(px(12.0))
-                        .flex()
-                        .justify_center()
-                        .text_color(muted)
-                        .child(self.tr("automation-no-macros-match", cx)),
-                )
+                .child(div().flex_1().min_h_0().child(empty))
                 .into_any_element();
         }
         let mut list = div()
@@ -932,7 +916,7 @@ impl AutomationPanelView {
             .track_scroll(&self.scroll)
             .flex()
             .flex_col()
-            .pb(px(8.0));
+            .pb(panel_padding_px());
         for (index, row) in rows.iter().enumerate() {
             let element = match row {
                 Row::Section { key, title, count } => {
@@ -1077,7 +1061,7 @@ fn section_row(
         .relative()
         .flex_none()
         .h(px(28.0))
-        .px(px(12.0))
+        .px(panel_padding_px())
         .pt(px(6.0))
         .flex()
         .flex_row_for(dir)

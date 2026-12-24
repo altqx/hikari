@@ -15,8 +15,9 @@ use hikari_dock::{BasePanel, Panel, PanelEvent};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{TextField, tooltip_body, with_tooltip};
 use hikari_shell::{
-    HeaderTool, HeaderTools, HeldKey, HotkeyWindow, KeymapHandle, LocaleDirectionExt as _,
-    LuaTrustBar, PanelCommands, TextMenu, after_blur, offer_panel_commands, program_direction,
+    EmptyStateView, HeaderTool, HeaderTools, HeldKey, HotkeyWindow, KeymapHandle,
+    LocaleDirectionExt as _, LuaTrustBar, PanelCommands, TextMenu, after_blur,
+    offer_panel_commands, program_direction,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont};
@@ -2651,112 +2652,71 @@ impl NodeGraphView {
         let editable = self.editable(cx);
         let library_empty =
             c.library().iter().all(|t| t.graphs.is_empty()) && c.plugin_library().is_empty();
-        let mut col = div()
-            .w(px(420.0))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(10.0))
-            .child(icon("node-editor", 32.0, pal.text, pal.accent, window, cx))
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(pal.text)
-                    .text_center()
-                    .child(SharedString::from(tr(
-                        cx,
-                        if unreadable.is_empty() {
-                            "node-effects-this-file-has-no-node"
-                        } else {
-                            "node-effects-this-graph-can-t-be"
-                        },
-                    ))),
-            )
-            .child(
-                div()
-                    .text_color(pal.muted)
-                    .text_center()
-                    .child(SharedString::from(if unreadable.is_empty() {
-                        tr(cx, about_graphs)
-                    } else {
-                        unreadable.clone()
-                    })),
-            );
+        let mut empty = if unreadable.is_empty() {
+            EmptyStateView::new(tr(cx, "node-effects-this-file-has-no-node"))
+                .with_detail(tr(cx, about_graphs))
+        } else {
+            EmptyStateView::new(tr(cx, "node-effects-this-graph-can-t-be"))
+                .with_detail(unreadable.clone())
+        }
+        .with_icon("node-editor");
         if unreadable.is_empty() {
             let preset_open = self.empty_menu.as_ref().is_some_and(|m| m.key == "preset");
             let library_open = self.empty_menu.as_ref().is_some_and(|m| m.key == "library");
-            col = col.child(
-                div()
-                    .flex()
-                    .max_w_full()
-                    .flex_row_for(pal.dir)
-                    .flex_wrap()
-                    .justify_center()
-                    .gap(px(8.0))
-                    .child(
-                        primary_button(
-                            "node-graph-new",
-                            tr(cx, "node-effects-new-graph"),
-                            editable,
-                            false,
-                            pal,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                this.edit(cx, |c, s| c.new_graph(s));
-                            },
-                        )),
+            empty = empty
+                .with_button(
+                    primary_button(
+                        "node-graph-new",
+                        tr(cx, "node-effects-new-graph"),
+                        editable,
+                        false,
+                        pal,
                     )
-                    .child(
-                        button(
-                            "node-graph-from-preset",
-                            tr(cx, "node-effects-from-a-preset"),
-                            false,
-                            false,
-                            editable,
-                            pal,
-                        )
-                        .relative()
-                        .child(bounds_probe(Rc::clone(&self.preset_button)))
-                        .when(preset_open, |b| b.bg(pal.pressed))
-                        .when(editable, |b| {
-                            on_press(
-                                b,
-                                cx.listener(|this, _: &(), _, cx| this.open_empty_menu(false, cx)),
-                            )
-                        }),
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.edit(cx, |c, s| c.new_graph(s));
+                    })),
+                )
+                .with_button(
+                    button(
+                        "node-graph-from-preset",
+                        tr(cx, "node-effects-from-a-preset"),
+                        false,
+                        false,
+                        editable,
+                        pal,
                     )
-                    .child(
-                        icon_menu_button(
-                            "node-graph-from-library",
-                            "node-library",
-                            tr(cx, "node-effects-from-the-library"),
-                            editable && !library_empty,
-                            library_open,
-                            pal,
-                            window,
-                            cx,
+                    .relative()
+                    .child(bounds_probe(Rc::clone(&self.preset_button)))
+                    .when(preset_open, |b| b.bg(pal.pressed))
+                    .when(editable, |b| {
+                        on_press(
+                            b,
+                            cx.listener(|this, _: &(), _, cx| this.open_empty_menu(false, cx)),
                         )
-                        .relative()
-                        .child(bounds_probe(Rc::clone(&self.library_button)))
-                        .when(editable && !library_empty, |b| {
-                            on_press(
-                                b,
-                                cx.listener(|this, _: &(), _, cx| this.open_empty_menu(true, cx)),
-                            )
-                        }),
-                    ),
-            );
+                    }),
+                )
+                .with_button(
+                    icon_menu_button(
+                        "node-graph-from-library",
+                        "node-library",
+                        tr(cx, "node-effects-from-the-library"),
+                        editable && !library_empty,
+                        library_open,
+                        pal,
+                        window,
+                        cx,
+                    )
+                    .relative()
+                    .child(bounds_probe(Rc::clone(&self.library_button)))
+                    .when(editable && !library_empty, |b| {
+                        on_press(
+                            b,
+                            cx.listener(|this, _: &(), _, cx| this.open_empty_menu(true, cx)),
+                        )
+                    }),
+                );
         }
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(24.0))
-            .child(col)
-            .into_any_element()
+        div().size_full().child(empty).into_any_element()
     }
 
     fn render_trust_bar(&self, cx: &App) -> Option<AnyElement> {

@@ -864,6 +864,7 @@ mod tests {
             let mut picks = cx.update(|cx| read(cx));
             let chosen_before = picks.own.clone();
             let first = planned(&picks);
+            let names = NamePatterns::default();
             let choices = |plan, is_new_video| Choices {
                 plan,
                 without_own: &first.without_own,
@@ -871,7 +872,7 @@ mod tests {
                 video: &video,
                 is_new_video,
                 script: &script,
-                names: &NamePatterns::default(),
+                names: &names,
                 fonts: &[],
             };
             let mut same = first.plan.clone();
