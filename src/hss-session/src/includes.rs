@@ -48,7 +48,7 @@ impl ChangedIncludes {
         };
         binding.hss.header.includes != self.includes
             || binding.included.as_deref() != self.included.as_ref()
-            || binding.include_problems != self.problems
+            || binding.include_problems() != self.problems
     }
 
     /// Gives `document` these entries with their Lines and styles, and keeps every other edit. Run it in a Command, so
