@@ -85,7 +85,7 @@ style: Default
 group: g7x3m5ka
 > There
 
-@h4n8p3wc 5 6
+@h4n6p3wc 5 6
 style: Default
 > Bye
 
@@ -111,7 +111,7 @@ source: k3m5x2qa
 
     let two = find(|kind| matches!(kind, HssDiagnosticKind::DuplicateGeneratorForLine { .. }));
     let first = line_of(&document, "k3m5x2qa", 0).id;
-    let last = line_of(&document, "h4n8p3wc", 0).id;
+    let last = line_of(&document, "h4n6p3wc", 0).id;
     let nearest = |document: &SubtitleDocument| problems.nearest_line(two, document);
     assert_eq!(nearest(&document), Some(NearestLine::At(first)));
     assert!(document.remove_line(first));
