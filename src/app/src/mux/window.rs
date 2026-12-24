@@ -1005,7 +1005,10 @@ impl MuxWindow {
             )),
             Step::Video => bad_language(&|kind| kind != TrackType::Subtitles),
             Step::Subtitles => bad_language(&|kind| kind == TrackType::Subtitles),
-            Step::Chapters => None,
+            Step::Chapters => {
+                let refused = self.script.refuse_chapter_without_end(plan);
+                refused.err().map(|why| text::error(&why, cx))
+            }
             Step::Output if plan.output_path.as_os_str().is_empty() => {
                 Some(tr(cx, "matroska-mux-error-choose-output"))
             }
@@ -1113,7 +1116,7 @@ impl MuxWindow {
         let Some(tools) = self.tools.clone().filter(|_| self.can_mux(&plan, cx)) else {
             return;
         };
-        let own = self.script.refuse_own_files(&plan, self.video.as_ref());
+        let own = self.script.refuse_wrong_plan(&plan, self.video.as_ref());
         let problem = if let Err(why) = own {
             Some(why)
         } else {
@@ -1196,7 +1199,7 @@ impl MuxWindow {
             return;
         }
         self.problem = None;
-        let own = self.script.refuse_own_files(&plan, self.video.as_ref());
+        let own = self.script.refuse_wrong_plan(&plan, self.video.as_ref());
         if let Err(why) = own {
             self.stage = Stage::Editing;
             self.problem = Some(why);

@@ -16,9 +16,9 @@ use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, PicksPlace, apply_
 use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
 use hikari_matroska::mux::{
-    AddedFile, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan, MuxSource, OutputTokens,
-    VideoHashCache, deterministic_seed, expand_output_pattern, find_mkvtoolnix, output_place,
-    read_source, refuse_subtitles_as_output,
+    AddedFile, ChapterSourceChoice, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan,
+    MuxSource, OutputTokens, VideoHashCache, deterministic_seed, expand_output_pattern,
+    find_mkvtoolnix, output_place, read_source, refuse_subtitles_as_output,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -287,6 +287,22 @@ impl Script {
 
     fn stem(&self) -> String {
         stem_of(Path::new(&self.title))
+    }
+
+    fn refuse_wrong_plan(&self, plan: &MuxPlan, video: Option<&Video>) -> Result<(), MuxError> {
+        self.refuse_chapter_without_end(plan)?;
+        self.refuse_own_files(plan, video)
+    }
+
+    fn refuse_chapter_without_end(&self, plan: &MuxPlan) -> Result<(), MuxError> {
+        let takes_own = plan.chapters_choice == ChapterSourceChoice::Hss;
+        let hss = self.hss.as_ref().filter(|_| takes_own);
+        let chapter = hss.and_then(|hss| hss.chapters.without_needed_end());
+        chapter.map_or(Ok(()), |chapter| {
+            Err(MuxError::ChapterWithoutEnd {
+                start_ns: chapter.start_ns,
+            })
+        })
     }
 
     /// Refuses an output that is one of the files the user made this from. mkvmerge only sees
@@ -776,6 +792,29 @@ mod tests {
             (names(part_a), part_a.start_ns),
             (vec!["pl Part A".into()], 180_000_000_000)
         );
+
+        let mut plan = MuxPlan {
+            output_path: folder.join("out.mkv"),
+            chapters_choice: ChapterSourceChoice::Hss,
+            ..MuxPlan::default()
+        };
+        assert_eq!(script.refuse_wrong_plan(&plan, None), Ok(()));
+        let ordered = source.replace("name: Main", "ordered");
+        let open = open_hss_file(ordered.as_bytes(), &file, Some(&folder)).document;
+        let endless = Script::of_hss(
+            &Document::new(open),
+            "ep04.hss".into(),
+            Some(file.clone()),
+            &LineGenerators::default(),
+        );
+        let endless = endless.ok().unwrap();
+        let start_ns = 180_000_000_000;
+        assert_eq!(
+            endless.refuse_wrong_plan(&plan, None),
+            Err(MuxError::ChapterWithoutEnd { start_ns })
+        );
+        plan.chapters_choice = ChapterSourceChoice::None;
+        assert_eq!(endless.refuse_wrong_plan(&plan, None), Ok(()));
 
         let mistaken = source.replace("language: pl", "playres: 640x360");
         assert_ne!(mistaken, source);

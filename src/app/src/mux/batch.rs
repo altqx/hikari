@@ -172,7 +172,7 @@ impl Batch {
             return Err(NotQueued::SameOutput);
         }
         let (script, video) = (&prepared.script, Some(&prepared.video));
-        script.refuse_own_files(&prepared.plan, video)?;
+        script.refuse_wrong_plan(&prepared.plan, video)?;
         let made = self.made_before(&prepared.plan, cancel)?;
         if made.is_empty() && episodes == Episodes::Changed {
             return Ok(Looked::NeverMade);
@@ -305,7 +305,7 @@ impl Batch {
             attachments,
             ..
         } = prepared;
-        script.refuse_own_files(&plan, Some(&video))?;
+        script.refuse_wrong_plan(&plan, Some(&video))?;
         let all_fonts = video.fonts_with(&script);
         let mut proof = None;
         let mut fonts = None;

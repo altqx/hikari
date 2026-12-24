@@ -531,6 +531,7 @@ matroska-mux-error-unreadable = { $file } could not be read: { $reason }
 matroska-mux-error-not-writable = { $file } could not be written: { $reason }
 matroska-mux-error-unknown-name-part = Unknown name part { $part }
 matroska-mux-error-bad-split = MKVToolNix can’t split the output at “{ $split }”.
+matroska-mux-error-chapter-without-end = Chapter { $time } has no end. Each chapter in an ordered edition needs one.
 matroska-mux-error-messages-redirected = Additional options can’t redirect MKVToolNix’s messages to a file.
 matroska-mux-error-unknown-track-property = Unknown track property { $name }
 matroska-mux-error-bad-chapters = Could not read the chapters: { $reason }

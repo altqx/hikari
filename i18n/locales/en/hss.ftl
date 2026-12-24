@@ -272,6 +272,8 @@ hss-problem-two-effects-on-line = Another block already makes lines from line { 
 
 hss-problem-chapter-parent = This chapter can’t be in the chapter that it names.
 
+hss-problem-chapter-end = This chapter needs an end, because its edition is ordered.
+
 hss-problem-syllable-order = This syllable starts before the one above it.
 
 hss-problem-syllable-end = This syllable starts after the end of its karaoke.

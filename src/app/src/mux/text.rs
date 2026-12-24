@@ -9,6 +9,8 @@ use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::MuxRunOutcome;
 use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, TrackType};
+use hikari_mkv_panel::chapter_time;
+use hikari_mkv_panel::chapters::nearest_ms;
 
 use super::batch::NotQueued;
 use super::fonts::{FontCheck, FontCheckError, FontTicks};
@@ -167,6 +169,10 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
             "matroska-mux-error-bad-chapters",
             &[("reason", reason.clone())],
         ),
+        MuxError::ChapterWithoutEnd { start_ns } => {
+            let time = chapter_time(nearest_ms(*start_ns)).to_string();
+            with("matroska-mux-error-chapter-without-end", &[("time", time)])
+        }
         MuxError::BadRecipe { reason } => with(
             "matroska-mux-error-bad-recipe",
             &[("reason", reason.clone())],

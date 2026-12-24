@@ -614,6 +614,28 @@ fn duplicate_keys_keep_first_value_and_warn() {
 }
 
 #[test]
+fn each_chapter_of_an_ordered_edition_needs_an_end() {
+    let src =
+        b"HikariSub Source 1\n\n[edition e2a3b4c5]\n\n[edition e3a3b4c5]\ndefault\nordered\n\n\
+        [chapter c2a3b4c5] 0\nend: 1:00\n\n\
+        [chapter c3a3b4c5] 1:00\n\n\
+        [chapter c4a3b4c5] 0:10\nparent: c2a3b4c5\n\n\
+        [chapter c5a3b4c5] 0:10\nparent: e2a3b4c5\n";
+    let parsed = parse_hss(src);
+    let kinds = parsed.diagnostics.iter().map(|found| &found.kind);
+    let without_end: Vec<&str> = kinds
+        .filter_map(|kind| match kind {
+            HssDiagnosticKind::ChapterWithoutEndInOrderedEdition { chapter_id } => {
+                Some(chapter_id.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(without_end, ["c3a3b4c5", "c4a3b4c5"]);
+    assert!(parsed.read_only.is_empty());
+}
+
+#[test]
 fn validation_checks_chapter_cycles_invalid_parents_duplicate_styles_plugins_editions_and_karaoke()
 {
     let src = b"HikariSub Source 1\nseed: a2b3c4d5\n\n[style Default]\nfont: 48 Sans\n\n[style Default]\nfont: 50 Other\n\n[edition e2a3b4c5]\ndefault\n\n[edition e3a3b4c5]\ndefault\n\n[chapter c2a3b4c5] 0\nparent: c3a3b4c5\nname: A\n\n[chapter c3a3b4c5] 10\nparent: c2a3b4c5\nname: B\n\n[chapter c4a3b4c5] 20\nparent: zzzzzzzz\nname: Orphan\n\n[plugin org.example.a]\nver: 1\n\n[plugin org.example.a]\nver: 2\n\n[karaoke k2a3b4c5] 10 12\nstyle: Default\n# before syl 1\n~ 50 a\n# before break\n/\n~ 30 b\n~ 250 c\n";
