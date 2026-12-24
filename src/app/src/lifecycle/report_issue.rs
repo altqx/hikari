@@ -28,9 +28,10 @@ use image::{Frame, RgbaImage};
 
 use super::crash_window::{attachments_folder, has_reports, peek, set_current_file, with_reports};
 use super::dialog_window::{
-    DialogChrome, DialogSpec, SectionToggle, check_box, close_window, default_button,
-    dialog_chrome, field_box, footer_button_height, grow_window, icon, icon_text_button,
-    main_window, open_dialog, palette, plain_button, row, section_toggle_height, tr, tr_args,
+    DialogChrome, DialogSpec, SectionToggle, ask_before_close, check_box, close_window,
+    default_button, dialog_chrome, field_box, footer_button_height, grow_window, icon,
+    icon_text_button, main_window, open_dialog, palette, plain_button, row, section_toggle_height,
+    set_title, tr, tr_args,
 };
 
 const SCREENSHOT_NAME: &str = "hikarisub-window.png";
@@ -264,6 +265,7 @@ impl ReportIssueWindow {
             width: ISSUE_WIDTH,
             height: form_height(cx),
             resizable: true,
+            closable: true,
             activate: true,
         };
         open_dialog(spec, cx, move |window, cx| {
@@ -293,13 +295,13 @@ impl ReportIssueWindow {
                     &i18n,
                     window,
                     |this, _, _: &LocaleChanged, window, cx| {
-                        window.set_window_title(&tr(cx, "reports-report-an-issue"));
+                        set_title(tr(cx, "reports-report-an-issue"), window, cx);
                         this.apply_placeholders(window, cx);
                         cx.notify();
                     },
                 ));
             }
-            window.on_window_should_close(cx, |_, cx| {
+            ask_before_close(window, cx, |_, cx| {
                 with_reports(cx, |reports, _| reports.discard_attachments());
                 true
             });
@@ -946,6 +948,7 @@ impl Render for ReportIssueWindow {
                     + screenshot_row
                     + subtitle_row,
                 window,
+                cx,
             );
         }
         let weak = cx.entity().downgrade();
