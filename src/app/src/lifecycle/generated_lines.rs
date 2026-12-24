@@ -9,6 +9,7 @@ use gpui::{
 };
 use hikari_document::{Command, CommandRefusal, DocumentId, Selection, SubtitleDocument};
 use hikari_editor::{EDITOR_PANEL_NAME, EditorFocusField};
+use hikari_editor_core::{EditorTextRole, LineEditorState};
 use hikari_hss::{CURRENT_ENGINE, HssBlock};
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{
@@ -478,6 +479,12 @@ fn syllable_in(open: &Open, source: LineId, index: usize, cx: &App) -> Option<(S
     Some((text, *starts.get(syllable)?))
 }
 
+/// Where the Line editor shows a place in `text`, in UTF-16, while it still has that text.
+fn shown_caret(editor: &LineEditorState, (text, at): &(String, usize)) -> Option<usize> {
+    let role = EditorTextRole::Original;
+    (editor.stored_text(role) == text).then(|| editor.shown_place(role, &text[..*at]))
+}
+
 /// Makes the source of a generated Line the active Line, ready to type in. For karaoke the caret goes to the syllable
 /// that the Line is made for.
 fn edit_source(
@@ -502,12 +509,12 @@ fn edit_source(
         window.defer(cx, move |window, cx| {
             editor.update(cx, |editor, cx| {
                 editor.focus_field(EditorFocusField::LineText, Some(window), cx);
-                let syllable = syllable.as_ref();
-                editor.original_input().clone().update(cx, |input, cx| {
-                    if let Some((_, start)) = syllable.filter(|(text, _)| text == input.content()) {
-                        input.select_utf8(*start..*start, Some(window), cx);
-                    }
-                });
+                let place = syllable.and_then(|place| shown_caret(editor.state(), &place));
+                if let Some(caret) = place {
+                    editor.original_input().clone().update(cx, |input, cx| {
+                        input.select_utf16(caret, caret, Some(window), cx);
+                    });
+                }
             });
         });
     }
@@ -878,6 +885,34 @@ mod tests {
                     sources > 0,
                     "{name}"
                 );
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn the_caret_goes_to_the_syllable_as_the_line_editor_shows_it(cx: &mut TestAppContext) {
+        const SONG: &str = "HikariSub Source 1\n\n[karaoke kkkkkkkk] 0:07 0:10\nstyle: Default\n\
+            ~ 0 hi\n~ 80 ka\n~ 160 ri\n\n[graph gggggggg] Turn\nstyle: Default\nbody:\n  {}\n";
+        cx.update(|cx| {
+            let desk = Desk::new("syllable-caret", cx);
+            let open = open_file(&desk, "ep.hss", SONG, cx);
+            choose_all(&open, cx);
+            let session = open.session.read(cx).session();
+            let song = session.document().lines().next().unwrap().id;
+            let binding = HssBinding::of(session.document()).unwrap();
+            let (text, starts) = binding
+                .karaoke_block(song)
+                .unwrap()
+                .source_text_and_starts();
+            for show_tags in [true, false] {
+                let mut editor = LineEditorState::new();
+                editor.reload_from_session(session);
+                editor.set_show_tags(show_tags, session);
+                assert_eq!(editor.text(), "hi|ka|ri");
+                let carets = starts
+                    .iter()
+                    .map(|at| shown_caret(&editor, &(text.clone(), *at)));
+                assert_eq!(carets.collect::<Vec<_>>(), [Some(0), Some(3), Some(6)]);
             }
         });
     }
