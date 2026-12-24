@@ -275,7 +275,7 @@ pub(crate) fn keep_unsaved_first(cx: &App) {
     cx.on_app_quit(|cx| {
         stop_watchdog(cx);
         if cfg!(windows) && !cx.has_global::<AskedToQuit>() {
-            crate::last_writes::write_at_once();
+            crate::background_writes::write_at_once();
         }
         async {}
     })
