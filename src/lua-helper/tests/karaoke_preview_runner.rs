@@ -145,7 +145,10 @@ fn an_apply_logs_the_problem_its_report_counts() {
 
 #[test]
 fn a_stopped_apply_ends_without_a_result() {
-    let snapshot = karaoke_script("code once,while true do end");
+    let snapshot = karaoke_script(
+        "code once,while true do end\n\
+        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\bord1}",
+    );
     let h = PreviewHarness::new();
     let run = h.apply(snapshot, || h.runner.stop());
     assert!(
