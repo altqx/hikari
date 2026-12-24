@@ -6,15 +6,15 @@ use std::path::Path;
 use gpui::{App, BorrowAppContext as _};
 use hikari_automation_ui::template_state::open_template_block;
 use hikari_document::DocumentId;
-use hikari_hss::{HssBlock, HssId};
+use hikari_hss::{GeneratorFailure, HssBlock, HssId};
 use hikari_hss_generate::LuaCodeId;
 use hikari_hss_session::HssBinding;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
     PushButtonKind, SettingsHandle, WaitingLua, WorkspaceHandle, allow_hss_lua,
-    allow_hss_lua_codes, close_hss_lua_bar, hss_lua_codes, install_hss_lua, is_hss_lua_bar_closed,
-    waiting_hss_lua,
+    allow_hss_lua_codes, close_hss_lua_bar, generated_lines, hss_lua_codes, install_hss_lua,
+    is_hss_lua_bar_closed, waiting_hss_lua,
 };
 use hikari_tools_ui::hss_export::Answered;
 use serde_json::Value;
@@ -33,10 +33,22 @@ const CLOSE_BAR: &str = "app.hss.close_templates_bar";
 /// Opens the Template editor on `block`, or on the first template of the active karaoke Line.
 pub(crate) const EDIT_TEMPLATE: &str = "app.hss.edit_template";
 
-fn text(waiting: WaitingLua, cx: &App) -> String {
-    let (key, count) = match waiting.templates {
-        0 => ("hss-bar-graphs", waiting.graphs),
-        templates => ("hss-bar-templates", templates),
+/// Lines can be there without the Lua: from an earlier run, or from the compiled `.ass`.
+fn misses_lines(id: DocumentId, cx: &App) -> bool {
+    generated_lines(id, cx).is_some_and(|view| {
+        view.failures().any(|(source, failed)| {
+            failed.failure == GeneratorFailure::LuaNotAllowed
+                && view.lines.get(source).is_none_or(Vec::is_empty)
+        })
+    })
+}
+
+fn text(id: DocumentId, waiting: WaitingLua, cx: &App) -> String {
+    let (key, count) = match (waiting.templates, misses_lines(id, cx)) {
+        (0, true) => ("hss-bar-graphs", waiting.graphs),
+        (0, false) => ("hss-bar-graphs-waiting", waiting.graphs),
+        (templates, true) => ("hss-bar-templates", templates),
+        (templates, false) => ("hss-bar-templates-waiting", templates),
     };
     let count = i64::try_from(count).unwrap_or(i64::MAX);
     tr_count(cx, key, count, &[]).to_string()
@@ -71,7 +83,7 @@ pub(super) fn lua_bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
         key: "hss-file-bar".into(),
         severity: InlineBarSeverity::Warning,
         icon_role: None,
-        text: text(waiting, cx),
+        text: text(id, waiting, cx),
         progress: None,
         actions,
         close: Some(BarCommand::new(CLOSE_BAR)),
@@ -132,7 +144,7 @@ pub(crate) fn ask_before_compile(id: DocumentId, then: Answered, cx: &mut App) {
         id: "hssRunLua",
         severity: Severity::Warning,
         title: tr(cx, "hss-run-lua-title"),
-        text: format!("{} {}", text(waiting, cx), tr(cx, "hss-run-lua-text")).into(),
+        text: format!("{} {}", text(id, waiting, cx), tr(cx, "hss-run-lua-text")).into(),
         detail: Vec::new(),
         accept: tr(cx, run_label(waiting)),
         reject: Some(tr(cx, "documents-cancel")),

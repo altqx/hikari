@@ -69,7 +69,7 @@ From the top: the node's title in semibold with its id in a monospace field at t
 
 | State | Shown |
 | --- | --- |
-| No graph | In the Graph: the `node-editor` glyph, "This file has no node effects yet" in semibold, "A graph turns karaoke lines into new lines. It is saved in the file as a Comment line, and the lines it writes are marked fx with its name." in `muted`, then **New graph** (primary), **From a preset…** and **From the library** (quiet). Source lines: "Pick or add a graph to see the karaoke lines it applies to." |
+| No graph | In the Graph: the `node-editor` glyph, "This file has no node effects yet" in semibold, "A graph turns karaoke lines into new lines. It is saved in the file as a Comment line, and the lines it writes are marked fx with its name." in `muted` (in a `.hss`: "A graph turns karaoke lines into new lines. It is saved in the file as a block of its own. The karaoke lines stay as they are, and the new lines follow when you change them."), then **New graph** (primary), **From a preset…** and **From the library** (quiet). Source lines: "Pick or add a graph to see the karaoke lines it applies to." |
 | Applying | Under the Graph's header: "Applying node effect · 212 of 412 karaoke lines" with **Stop** (quiet) over a 2-unit `accent` progress line |
 | Problems | See [Problems](#problems) |
 | Lua not trusted | See [Lua trust](#lua-trust) |
