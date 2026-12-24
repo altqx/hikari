@@ -15,7 +15,7 @@ use hikari_settings::{
 };
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, field_frame, icon_element, label_height,
-    rgba, spin_box_height, tab_focused, with_tooltip,
+    paint_chevron, rgba, spin_box_height, tab_focused, with_tooltip,
 };
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsTab, active_theme, program_direction,
