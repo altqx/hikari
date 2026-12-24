@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Global, Keystroke, SharedString, Window};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::adapters::{ViewTabId, run_view_command};
 use crate::app_log::{LogNoticeRequest, post_notice};
@@ -25,6 +25,8 @@ pub type CommandHandler =
 pub type AvailabilityProbe = Arc<dyn Fn(&App) -> CommandAvailability + Send + Sync>;
 pub type CheckedProbe = Arc<dyn Fn(&App) -> bool + Send + Sync>;
 pub type MenuRowProbe = Arc<dyn Fn(&App) -> MenuRowExtras + Send + Sync>;
+/// Asks something before a command runs. `true` keeps the command from running now.
+pub type AskFirst = Arc<dyn Fn(&mut Window, &mut App) -> bool + Send + Sync>;
 type ApiGuard = Arc<dyn Fn(&App) -> Result<(), String> + Send + Sync>;
 pub type CommandObserver = Arc<dyn Fn(&str, &Value, &Result<Value, CommandError>) + Send + Sync>;
 
@@ -166,6 +168,7 @@ struct RegisteredCommand {
     checked: Option<CheckedProbe>,
     row: Option<MenuRowProbe>,
     api_guard: Option<ApiGuard>,
+    ask_first: Option<AskFirst>,
 }
 
 /// What a command's menu row shows besides its label and shortcut, read while its menu is open.
@@ -184,12 +187,26 @@ impl RegisteredCommand {
     /// The current view tab's own handler, else the registered one.
     fn handler_now(&self, id: &str, cx: &App) -> Option<CommandHandler> {
         let Some((tab, _)) = view_command(id, cx) else {
-            return self.handler.clone();
+            return self.asking_handler();
         };
         let id = id.to_owned();
         Some(Arc::new(move |args, window, cx| match window {
             Some(window) => run_view_command(tab, &id, args, window, cx),
             None => Err(CommandError::WindowRequired(id.clone())),
+        }))
+    }
+
+    fn asking_handler(&self) -> Option<CommandHandler> {
+        let handler = self.handler.clone()?;
+        let Some(ask) = self.ask_first.clone() else {
+            return Some(handler);
+        };
+        Some(Arc::new(move |args, mut window, cx| {
+            let taken = window.as_deref_mut().is_some_and(|window| ask(window, cx));
+            if taken {
+                return Ok(json!({ "applied": false }));
+            }
+            handler(args, window, cx)
         }))
     }
 }
@@ -261,6 +278,7 @@ impl CommandRegistry {
                     checked: None,
                     row: None,
                     api_guard: None,
+                    ask_first: None,
                 },
             );
         }
@@ -289,6 +307,7 @@ impl CommandRegistry {
                     checked: None,
                     row: None,
                     api_guard: None,
+                    ask_first: None,
                 },
             );
         }
@@ -324,6 +343,16 @@ impl CommandRegistry {
     ) {
         if let Some(entry) = self.commands.get_mut(id) {
             entry.row = Some(Arc::new(probe));
+        }
+    }
+
+    pub fn set_ask_first(
+        &mut self,
+        id: &str,
+        ask: impl Fn(&mut Window, &mut App) -> bool + Send + Sync + 'static,
+    ) {
+        if let Some(entry) = self.commands.get_mut(id) {
+            entry.ask_first = Some(Arc::new(ask));
         }
     }
 

@@ -177,15 +177,34 @@ fn way_text(slow: &SlowSource, way: &QuickerWay, cx: &App) -> String {
 }
 
 /// The rows for a slow source, or none: each change with the time it saves, and a way to be rid
-/// of the warning. For the Grid's menu and for a click on the warning.
+/// of the warning. For the Grid's menu.
 pub fn slow_line_menu(document: DocumentId, line: LineId, cx: &App) -> Vec<MenuItem> {
     let Some(slow) = slow_line(document, line, cx) else {
         return Vec::new();
     };
+    let menu = MenuItem::submenu("hss-slow-lines", "hss-slow-menu", choices(&slow, line, cx));
+    vec![
+        menu.submenu_detail(slow_line_detail(&slow, cx)),
+        MenuItem::Separator,
+    ]
+}
+
+/// The rows of that submenu as a menu of their own, below the measured time.
+pub fn slow_line_choices(document: DocumentId, line: LineId, cx: &App) -> Vec<MenuItem> {
+    let Some(slow) = slow_line(document, line, cx) else {
+        return Vec::new();
+    };
+    let time = LiteralMenuItem::new(TRY_QUICKER_LINES, slow_line_detail(&slow, cx));
+    let mut rows = vec![time.enabled(false).into(), MenuItem::Separator];
+    rows.extend(choices(&slow, line, cx));
+    rows
+}
+
+fn choices(slow: &SlowSource, line: LineId, cx: &App) -> Vec<MenuItem> {
     let text = |id: &str| with_i18n(cx, |i18n| i18n.get(id).into_owned());
     let mut rows: Vec<MenuItem> = Vec::new();
     for (at, way) in slow.ways.iter().enumerate() {
-        let row = LiteralMenuItem::new(TRY_QUICKER_LINES, way_text(&slow, way, cx));
+        let row = LiteralMenuItem::new(TRY_QUICKER_LINES, way_text(slow, way, cx));
         let args = json!({ "line": line.0, "way": at });
         rows.push(row.args(args).enabled(true).into());
     }
@@ -201,11 +220,7 @@ pub fn slow_line_menu(document: DocumentId, line: LineId, cx: &App) -> Vec<MenuI
     let ignore = LiteralMenuItem::new(IGNORE_SLOW_LINES, text("hss-slow-ignore"));
     rows.push(MenuItem::Separator);
     rows.push(ignore.args(json!({ "line": line.0 })).enabled(true).into());
-    let menu = MenuItem::submenu("hss-slow-lines", "hss-slow-menu", rows);
-    vec![
-        menu.submenu_detail(slow_line_detail(&slow, cx)),
-        MenuItem::Separator,
-    ]
+    rows
 }
 
 fn slow_line_detail(slow: &SlowSource, cx: &App) -> String {
