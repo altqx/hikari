@@ -1515,7 +1515,7 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
         let mut desc = PanelDescriptor::new(SPELLCHECKER_PANEL_NAME, "spelling-spellchecker");
         desc.icon = Some(Cow::Borrowed("spellcheck"));
         desc.preferred_placement = DockPlacement::Right;
-        desc.minimum_body_hint = size(px(420.0), px(106.0));
+        desc.minimum_body_hint = size(px(428.0), px(114.0));
         desc.toggle_command = Some(Cow::Borrowed(SPELL_CHECK_COMMAND_ID));
         desc
     }
@@ -1620,13 +1620,13 @@ mod tests {
     #[test]
     fn a_narrow_panel_puts_the_actions_under_the_word() {
         let layout = |width| BodyLayout::new(Some(width), 77.0, 24.0, 107.0);
-        let (wide, narrow) = (layout(764.0), layout(763.0));
+        let (wide, narrow) = (layout(772.0), layout(771.0));
         assert!(!wide.stacked);
         assert!(narrow.stacked);
-        assert_eq!(wide.least, size(px(420.0), px(106.0)));
-        assert_eq!(narrow.least, size(px(420.0), px(170.0)));
+        assert_eq!(wide.least, size(px(428.0), px(114.0)));
+        assert_eq!(narrow.least, size(px(428.0), px(178.0)));
 
         let long_labels = BodyLayout::new(Some(500.0), 122.0, 32.0, 160.0);
-        assert_eq!(long_labels.least, size(px(512.0), px(218.0)));
+        assert_eq!(long_labels.least, size(px(520.0), px(226.0)));
     }
 }
