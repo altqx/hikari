@@ -1,4 +1,4 @@
-use gpui::{AnyElement, App, ListAlignment, ListState, Window, prelude::*, px};
+use gpui::{AnyElement, App, ListAlignment, ListState, Window, px};
 use hikari_shell::controls::{LazyRows, follow_rows, reveal_row};
 
 use crate::style_row::ROW_MIN_HEIGHT;
