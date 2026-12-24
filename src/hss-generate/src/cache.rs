@@ -1091,6 +1091,9 @@ style: Song
             _: &FontServiceEnvironment,
             requests: &[FontRequest],
         ) -> Result<FontReport, FontError> {
+            if requests.iter().any(|request| request.family.contains(',')) {
+                return Err(FontError::InvalidInput);
+            }
             let faces = [self.0, "fallback"].map(|sha256| ResolvedFace {
                 sha256: sha256.to_owned(),
                 ..ResolvedFace::default()
@@ -1112,7 +1115,10 @@ style: Song
         }
 
         fn system_faces(&self) -> Vec<SystemFace> {
-            Vec::new()
+            vec![SystemFace {
+                families: vec!["Fancy".to_owned()],
+                ..SystemFace::default()
+            }]
         }
 
         fn collect(
