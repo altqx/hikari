@@ -124,7 +124,6 @@ tracking-frame-s-moves-the-clips =
 
 tracking-the-data-doesn-t-cover = The data doesn’t cover the selected lines’ frames.
 
-tracking-a-selected-line-has-an-effect = A selected line already has an effect, such as a gradient. Bake or remove it first.
 
 tracking-no-selected-line-has-motion = No selected line has motion data to revert.
 

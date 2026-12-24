@@ -109,8 +109,6 @@ struct Makers<'a> {
 
 impl<'a> Makers<'a> {
     fn of(binding: &'a HssBinding) -> Self {
-        let included = binding.included.iter();
-        let included = included.flat_map(|file| file.blocks.iter().map(|(block, _)| block));
         let mut makers = Self {
             binding,
             sources: HashMap::new(),
@@ -118,12 +116,12 @@ impl<'a> Makers<'a> {
             templates: Vec::new(),
             graphs: Vec::new(),
         };
-        for block in included.chain(&binding.hss.blocks) {
+        for block in binding.blocks() {
             if let Some(id) = block.id() {
                 makers.sources.insert(id, block);
             }
         }
-        for block in &binding.hss.blocks {
+        for block in binding.blocks() {
             let (sources, generator) = match block {
                 HssBlock::Effect(e) => (&e.sources, Generator::Effect(e.kind.clone())),
                 HssBlock::Motion(m) => {
