@@ -227,6 +227,22 @@ audio-looking-for-devices = Looking for devices…
 # The output device chosen on the audio panel or in Settings > Audio was unplugged and no other is connected; %1 is its name
 audio-is-not-connected-no-output = { $arg1 } is not connected. No output device is available.
 
+# Playing couldn't start. One of the sentences from audio-no-output-device to audio-output-stopped follows
+audio-cannot-open-output = Failed creating audio playback device.
+
+# The sound broke off and didn't come back. One of the sentences from audio-no-output-device to audio-output-stopped follows
+audio-player-failed = Audio player failed.
+
+audio-no-output-device = No output device is available.
+
+audio-output-refuses-format = The output device doesn’t accept the format of this audio.
+
+audio-output-may-be-in-use = Another program may be using the output device.
+
+audio-output-stopped = The output device stopped.
+
+audio-try-again = Try again
+
 # The output device chosen on the audio panel or in Settings > Audio was unplugged; %1 is its name, %2 the system default that plays instead
 audio-is-not-connected-audio-plays = { $arg1 } is not connected. Audio plays through { $arg2 }.
 
