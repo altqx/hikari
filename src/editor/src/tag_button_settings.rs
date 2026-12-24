@@ -144,8 +144,11 @@ impl TagButtonSettingsView {
             .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
+            .when(chosen && self.focus.is_focused(window), |el| {
+                el.aria_active_descendant()
+            })
             .when(chosen, |el| {
-                el.aria_active_descendant().bg(rgba(c.select)).child(
+                el.bg(rgba(c.select)).child(
                     div()
                         .absolute()
                         .left_0()

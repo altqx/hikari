@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, TestAppContext, VisualTestContext, Window, div, px, size,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Modifiers,
+    ParentElement as _, Render, Styled as _, Subscription, TestAppContext, VisualTestContext,
+    Window, div, point, px, size,
 };
 use gpui_component::Root;
 use hikari_i18n::Pseudo;
@@ -350,6 +351,8 @@ fn settings_open_again_at_the_page_shown_last(cx: &mut TestAppContext) {
             .update(|_, cx| dialog_window_handle("settings", cx)?.window(cx))
             .expect("Settings is open");
         let mut dialog = VisualTestContext::from_window(dialog, opener);
+        dialog.simulate_accessibility_activation();
+        dialog.simulate_click(point(px(600.0), px(620.0)), Modifiers::none());
         for _ in 0..5 {
             dialog.update(|window, cx| window.simulate_next_frame(cx));
             dialog.run_until_parked();

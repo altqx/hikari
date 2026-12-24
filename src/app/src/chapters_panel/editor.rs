@@ -753,7 +753,13 @@ impl ChapterEditor {
         i18n.format(id, &args).into()
     }
 
-    fn tree_row(&self, index: usize, item: &DraftRow, cx: &mut Context<Self>) -> AnyElement {
+    fn tree_row(
+        &self,
+        index: usize,
+        item: &DraftRow,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = palette(cx);
         let place = item.place;
         let selected = place == self.selected;
@@ -773,7 +779,10 @@ impl ChapterEditor {
             .aria_label(spoken)
             .aria_level(item.depth + 1)
             .aria_selected(selected)
-            .when(selected, |line| line.aria_active_descendant().bg(chosen))
+            .when(selected && self.tree_focus.is_focused(window), |line| {
+                line.aria_active_descendant()
+            })
+            .when(selected, |line| line.bg(chosen))
             .when(!selected, |line| line.hover(move |line| line.bg(p.hover)))
             .items_center()
             .gap(px(8.0))
@@ -823,13 +832,13 @@ impl ChapterEditor {
         }
     }
 
-    fn tree(&self, cx: &mut Context<Self>) -> Div {
+    fn tree(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let rows: Vec<_> = self
             .draft
             .rows()
             .iter()
             .enumerate()
-            .map(|(index, item)| self.tree_row(index, item, cx))
+            .map(|(index, item)| self.tree_row(index, item, window, cx))
             .collect();
         let list = scroll_list(
             field_box(cx).relative().size_full(),
@@ -1268,7 +1277,7 @@ impl Render for ChapterEditor {
             .flex_1()
             .min_h_0()
             .gap(px(24.0))
-            .child(self.tree(cx))
+            .child(self.tree(window, cx))
             .child(
                 div()
                     .id("chapter-details")
