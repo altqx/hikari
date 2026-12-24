@@ -1653,7 +1653,9 @@ style: One
         assert_eq!(found[4..], [(true, 0), (false, 0)]);
 
         engine.replace_checked(&mut host, b"Two");
-        let changed = EPISODE.replace("One by One", "Two by Two");
+        let changed = EPISODE
+            .replace("One by One", "Two by Two")
+            .replace("~ 0 One", "~ 0 Two");
         assert_eq!(read("ep.hss"), changed);
         assert_eq!(read("op.hss"), OPENING.replace("> One", "> Two"));
         assert_eq!(
