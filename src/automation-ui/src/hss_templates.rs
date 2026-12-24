@@ -34,6 +34,8 @@ struct Row {
 #[derive(PartialEq)]
 struct Seen {
     version: u64,
+    revision: u64,
+    karaoke_draft: bool,
     read_only: bool,
     templater: TemplaterKind,
 }
@@ -108,10 +110,11 @@ impl HssTemplates {
         self.rows.get(&line).is_some_and(|row| row.included)
     }
 
-    /// Takes over what changed in `real`. The language of `current` is the one the editor shows.
-    pub(crate) fn follow(&mut self, real: &DocumentSession, current: Option<LineId>) {
+    /// Takes over what changed in `real`, and answers whether anything did. The language of
+    /// `current` is the one the editor shows.
+    pub(crate) fn follow(&mut self, real: &DocumentSession, current: Option<LineId>) -> bool {
         let Some(binding) = HssBinding::of(real.document()) else {
-            return;
+            return false;
         };
         let first = || {
             let mut blocks = binding.blocks();
@@ -122,13 +125,26 @@ impl HssTemplates {
         };
         let current = current.and_then(|line| self.rows.get(&line));
         let current = current.map(|row| row.block.templater).or_else(first);
+        let draft = real.draft_change();
+        let karaoke_draft = draft.map(|(line, _)| binding.karaoke_id(line).is_some());
         let now = Seen {
             version: real.version(),
+            revision: real.revision(),
+            karaoke_draft: karaoke_draft == Some(true),
             read_only: real.is_read_only() || real.is_protected() || binding.hss().is_read_only(),
             templater: current.unwrap_or(TemplaterKind::Karaok),
         };
-        if self.seen.as_ref() == Some(&now) {
-            return;
+        let types_elsewhere = karaoke_draft == Some(false);
+        let is_seen = self.seen.as_ref().is_some_and(|seen| {
+            let version = if types_elsewhere {
+                now.version
+            } else {
+                seen.version
+            };
+            Seen { version, ..*seen } == now
+        });
+        if is_seen {
+            return false;
         }
         let document = self.document(real, binding, now.templater);
         self.session.set_read_only(false);
@@ -143,6 +159,7 @@ impl HssTemplates {
             ..Selection::default()
         });
         self.seen = Some(now);
+        true
     }
 
     fn document(
@@ -202,7 +219,7 @@ impl HssTemplates {
             .collect();
         let draft = real.draft_record();
         for line in real.document().lines() {
-            if binding.karaoke_block(line.id).is_none() {
+            if binding.karaoke_id(line.id).is_none() {
                 continue;
             }
             let drafted = draft.as_ref().filter(|draft| draft.id == line.id);
@@ -249,8 +266,8 @@ impl HssTemplates {
             }
         }
         for line in self.session.document().lines() {
-            if let Some(karaoke) = binding.karaoke_block(line.id) {
-                preview.seeds.insert(line.id.0, karaoke.id.to_string());
+            if let Some(karaoke) = binding.karaoke_id(line.id) {
+                preview.seeds.insert(line.id.0, karaoke.to_string());
             }
         }
         preview
@@ -286,15 +303,16 @@ impl HssTemplates {
         let document = self.session.document();
         let mode = document.script_info(MODE_KEY.as_bytes());
         let kara_ok = mode == Some(MODE_KARAOK.as_bytes());
-        let was_kara_ok =
-            (self.seen.as_ref()).is_some_and(|seen| mode_of(seen.templater) == MODE_KARAOK);
-        let templater = if kara_ok {
+        let shown = (self.seen.as_ref()).map_or(TemplaterKind::Aegisub, |seen| seen.templater);
+        let templater = if kara_ok == (mode_of(shown) == MODE_KARAOK) {
+            shown
+        } else if kara_ok {
             TemplaterKind::Karaok
         } else {
             TemplaterKind::Aegisub
         };
-        if kara_ok != was_kara_ok {
-            changed.templater = Some(templater);
+        if templater != shown {
+            changed.switch = Switch(Some((shown, templater)));
         }
         for line in document.lines() {
             if template_kind_of(line).is_none() {
@@ -309,9 +327,7 @@ impl HssTemplates {
                     .entry(row.block.id.clone())
                     .or_insert_with(|| row.block.clone());
                 edited.set_aegisub_line(row.index, line);
-                if let Some(templater) = changed.templater {
-                    edited.templater = templater;
-                }
+                changed.switch.apply(edited);
                 row.block = edited.clone();
                 row.line = Line::clone(line);
             } else {
@@ -369,9 +385,7 @@ impl HssTemplates {
                         if let Some(edited) = changed.edited.get(&template.id) {
                             *template = edited.clone();
                         }
-                        if let Some(templater) = changed.templater {
-                            template.templater = templater;
-                        }
+                        changed.switch.apply(template);
                     }
                 }
                 for block in changed.new {
@@ -390,7 +404,19 @@ struct Changed {
     edited: HashMap<HssId, TemplateBlock>,
     new: Vec<TemplateBlock>,
     deleted: BTreeSet<HssId>,
-    templater: Option<TemplaterKind>,
+    switch: Switch,
+}
+
+/// The templates of one language go to another one.
+#[derive(Default, Clone, Copy)]
+struct Switch(Option<(TemplaterKind, TemplaterKind)>);
+
+impl Switch {
+    fn apply(self, template: &mut TemplateBlock) {
+        if let Some((_, to)) = self.0.filter(|(from, _)| *from == template.templater) {
+            template.templater = to;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -504,5 +530,45 @@ mod tests {
         let back = templates.session.document().line(first).unwrap();
         assert_eq!(back.text, b"{\\an5}");
         assert!(!templates.write(&mut real));
+    }
+
+    #[test]
+    fn a_switched_language_stays_with_the_templates_that_had_the_shown_one() {
+        let file = FILE.replacen("templater: karaok\n", "templater: 0x539\n", 1);
+        let mut real = DocumentSession::from_loaded(open_hss(file.as_bytes(), None));
+        let mut templates = HssTemplates::new();
+        let row = |templates: &HssTemplates, id: &str| {
+            templates.line_of(&HssId::parse(id).unwrap()).unwrap()
+        };
+        templates.follow(&real, None);
+        let code = row(&templates, "t6k2m7qa");
+        templates.follow(&real, Some(code));
+        assert!(
+            (templates.session)
+                .amend_script_info(MODE_KEY.as_bytes(), MODE_STOCK.as_bytes().to_vec())
+        );
+        change(&mut templates, code, |line| line.text = b"y = 1".to_vec());
+        assert!(templates.write(&mut real));
+        let now = written(&real);
+        assert_eq!(now.matches("templater: 0x539\n").count(), 1, "{now}");
+        assert_eq!(now.matches("templater:").count(), 1, "{now}");
+    }
+
+    #[test]
+    fn typing_in_a_line_without_karaoke_leaves_the_templates_alone() {
+        let mut real = DocumentSession::from_loaded(open_hss(FILE.as_bytes(), None));
+        let line = |real: &DocumentSession, text: &[u8]| {
+            let mut lines = real.document().lines();
+            lines.find(|line| line.text == text).unwrap().id
+        };
+        let (plain, sung) = (line(&real, b"Plain"), line(&real, b"{\\k200}hi"));
+        let mut templates = HssTemplates::new();
+        assert!(templates.follow(&real, None));
+        assert!(real.edit_draft_text(plain, b"Plain t".to_vec()));
+        assert!(!templates.follow(&real, None));
+        real.discard_draft();
+        assert!(templates.follow(&real, None));
+        assert!(real.edit_draft_text(sung, b"{\\k200}hit".to_vec()));
+        assert!(templates.follow(&real, None));
     }
 }
