@@ -1,14 +1,19 @@
 use crate::faces::{CachedTextMeasurePort, SfntGlyphOutlinePort};
-use crate::service::{FontAttachment, FontRequest, FontServiceEnvironment, FontServicePort};
+use crate::service::{
+    FontAttachment, FontRequest, FontServiceEnvironment, FontServicePort, ResolvedFace,
+    fallback_faces, read_font_file,
+};
 use crate::session::sha256_hex;
 use crate::sfnt::font_names;
+use crate::text_outline::FaceBytes;
 use hikari_seams::{
     GlyphOutlinePort, GlyphStyle, TextExtents, TextMeasurePort, TextMeasureStyle, TextOutline,
 };
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-type Face = Option<(Arc<[u8]>, u32)>;
+type Face = Option<FaceBytes>;
 
 /// The fonts that a file is drawn with before the installed ones.
 pub struct OwnFonts {
@@ -16,6 +21,7 @@ pub struct OwnFonts {
     environment: FontServiceEnvironment,
     names: HashSet<String>,
     faces: Mutex<HashMap<(String, bool, bool), Face>>,
+    installed: Mutex<HashMap<String, Arc<[u8]>>>,
 }
 
 impl OwnFonts {
@@ -30,6 +36,7 @@ impl OwnFonts {
                 ..FontServiceEnvironment::default()
             },
             faces: Mutex::default(),
+            installed: Mutex::default(),
         })
     }
 
@@ -64,10 +71,20 @@ impl OwnFonts {
             return installed;
         }
         let own = Arc::clone(self);
+        let others = Arc::clone(self);
         Arc::new(OwnOutlines {
             fonts: Arc::clone(self),
             own: SfntGlyphOutlinePort::new(move |style| {
                 own.face(&style.family, style.bold, style.italic)
+            })
+            .with_fallback(move |style, characters| {
+                fallback_faces(
+                    others.service.as_ref(),
+                    &others.environment,
+                    (&style.family, style.bold, style.italic),
+                    characters,
+                    |face| others.attached(face).or_else(|| others.installed(face)),
+                )
             }),
             installed,
         })
@@ -100,12 +117,36 @@ impl OwnFonts {
         let report = self.service.resolve(&self.environment, &[request]).ok()?;
         let drawn = report.requests.first()?.faces.iter();
         let mut drawn = drawn.filter_map(|&at| report.faces.get(at));
-        let face = drawn.find(|face| face.code == 0)?;
+        self.attached(drawn.find(|face| face.code == 0)?)
+    }
+
+    fn attached(&self, face: &ResolvedFace) -> Face {
         let mut fonts = self.environment.attachments.iter();
         let font = fonts
             .find(|font| font.name == face.attachment && sha256_hex(&font.bytes) == face.sha256)?;
+        Some((
+            Arc::clone(&font.bytes),
+            u32::try_from(face.face_index).ok()?,
+        ))
+    }
+
+    fn installed(&self, face: &ResolvedFace) -> Face {
         let index = u32::try_from(face.face_index).ok()?;
-        Some((Arc::clone(&font.bytes), index & 0xFFFF))
+        let files = || {
+            self.installed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        let known = files().get(&face.path).cloned();
+        let bytes = match known {
+            Some(bytes) => bytes,
+            None => {
+                let bytes: Arc<[u8]> = read_font_file(Path::new(&face.path))?.into();
+                files().insert(face.path.clone(), Arc::clone(&bytes));
+                bytes
+            }
+        };
+        Some((bytes, index))
     }
 }
 
