@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use crate::sfnt::has_glyph;
 use crate::subset::SubsetNames;
 use crate::text_outline::FaceBytes;
 
@@ -166,22 +167,18 @@ pub fn fallback_faces(
     let Ok(report) = service.resolve(environment, &[request]) else {
         return Vec::new();
     };
-    let mut found: Vec<(char, FaceBytes)> = Vec::new();
     let drawn = report.requests.first().map(|request| &request.faces);
-    for face in drawn
-        .into_iter()
-        .flatten()
+    let drawn = drawn.into_iter().flatten();
+    let faces: Vec<FaceBytes> = drawn
         .filter_map(|&at| report.faces.get(at))
-    {
-        let character = char::from_u32(face.code).filter(|&ch| ch != '\0');
-        if let Some(character) = character
-            && found.iter().all(|(known, _)| *known != character)
-            && let Some(bytes) = read(face)
-        {
-            found.push((character, bytes));
-        }
-    }
-    found
+        .filter(|face| face.code != 0)
+        .filter_map(read)
+        .collect();
+    let first_with = |ch: char| faces.iter().find(|face| has_glyph(&face.0, face.1, ch));
+    let characters = characters.chars();
+    characters
+        .filter_map(|ch| Some((ch, first_with(ch)?.clone())))
+        .collect()
 }
 
 pub const MAX_FONT_FILE_BYTES: usize = 64 * 1024 * 1024;

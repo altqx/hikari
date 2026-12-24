@@ -1626,11 +1626,11 @@ Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
                 };
                 outlines.outline(&style, text).expect("outline").width
             };
-            let together = width("HikariProbeBase", false, "A中");
+            let together = width("HikariProbeBase", false, "A中ع");
             let apart =
-                width("HikariProbeBase", false, "A") + width("HikariProbeFallback", false, "中");
+                width("HikariProbeBase", false, "A") + width("HikariProbeFallback", false, "中ع");
             assert!((together - apart).abs() < 0.01, "{together} {apart}");
-            assert_ne!(together, width("HikariProbeBase", false, "AA"));
+            assert_ne!(together, width("HikariProbeBase", false, "AAA"));
 
             let bold = TextMeasureStyle {
                 font_family: "HikariProbeVar".to_owned(),
