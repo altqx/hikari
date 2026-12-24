@@ -277,6 +277,8 @@ pub struct NodeEffectRun {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GraphChoice {
     pub lines: BTreeSet<LineId>,
+    /// The ones the graph names but makes nothing from, as they have an effect or motion.
+    pub taken: BTreeSet<LineId>,
     pub missing: usize,
 }
 
@@ -4056,12 +4058,20 @@ pub fn graph_candidates<'a>(
     style: &str,
     graph: &NodeGraph,
 ) -> Vec<&'a Line> {
+    let mut candidates = every_candidate(document, style, graph);
+    if graph.target == GraphTarget::Lines {
+        let taken = lines_with_a_maker(document);
+        candidates.retain(|line| !taken.contains(&line.id));
+    }
+    candidates
+}
+
+fn every_candidate<'a>(
+    document: &'a SubtitleDocument,
+    style: &str,
+    graph: &NodeGraph,
+) -> Vec<&'a Line> {
     let comments_make_nothing = runs_its_own_graphs(document);
-    let taken = if graph.target == GraphTarget::Lines {
-        lines_with_a_maker(document)
-    } else {
-        BTreeSet::new()
-    };
     document
         .lines()
         .filter(|l| {
@@ -4069,7 +4079,7 @@ pub fn graph_candidates<'a>(
                 return false;
             }
             if graph.target == GraphTarget::Lines {
-                is_typesetting_source(l) && !taken.contains(&l.id)
+                is_typesetting_source(l)
             } else {
                 is_karaoke_line(l) && (graph.all_styles || l.style == style.as_bytes())
             }
@@ -4102,10 +4112,18 @@ fn stored_choice_with(
     } else {
         &graph.skip
     };
-    let cands = graph_candidates(document, style, graph);
+    let cands = every_candidate(document, style, graph);
     let found = resolve_line_refs_with(&cands, refs, id_of);
+    let with_a_maker = if typesetting && !refs.is_empty() {
+        lines_with_a_maker(document)
+    } else {
+        BTreeSet::new()
+    };
+    let is_taken = |line: &LineId| with_a_maker.contains(line);
+    let (taken, lines) = found.lines.into_iter().partition(is_taken);
     let mut choice = GraphChoice {
-        lines: found.lines.into_iter().collect(),
+        lines,
+        taken,
         missing: found.missing,
     };
     if !typesetting || !refs.is_empty() {

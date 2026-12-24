@@ -307,7 +307,6 @@ pub struct ReviewMark {
 pub type UnplacedRunsFn = Box<dyn Fn(&Line) -> bool + Send + Sync>;
 /// Builds the check for one document, or `None` when its lines get no marks.
 pub type UnplacedRunsRule = fn(&SubtitleDocument) -> Option<UnplacedRunsFn>;
-pub type ChangeStateFn = Box<dyn Fn(&Line) -> u32 + Send + Sync>;
 pub type SpellMarksFn =
     Box<dyn Fn(&str, SubtitleFormat, Option<usize>) -> Vec<(usize, usize)> + Send + Sync>;
 
@@ -525,6 +524,21 @@ fn swap_tags_str(text: &str, format: SubtitleFormat, swap: &str) -> String {
     formatted
 }
 
+fn line_state_of(line: &Line, saved: &HashSet<u64>) -> u32 {
+    let mut state = match line.change_version {
+        0 => 0,
+        version if saved.contains(&version) => line_state::SAVED,
+        _ => line_state::CHANGED,
+    };
+    if line.unconfirmed {
+        state |= line_state::UNCONFIRMED;
+    }
+    if line.bookmark {
+        state |= line_state::BOOKMARKED;
+    }
+    state
+}
+
 fn minimap_marks(line: &Line) -> (DocumentTime, DocumentTime, bool, bool) {
     (
         line.start.value,
@@ -608,7 +622,7 @@ pub struct LineTableModel {
     frames: Option<LegacyTimebase>,
     tags_mode: GridTagsMode,
     tag_swap: String,
-    change_state: Option<ChangeStateFn>,
+    saved_versions: Arc<HashSet<u64>>,
     spelling: Option<SpellMarksFn>,
     has_comparison: bool,
     measures_gen: u64,
@@ -671,7 +685,7 @@ impl LineTableModel {
             frames: None,
             tags_mode: GridTagsMode::Show,
             tag_swap: String::new(),
-            change_state: None,
+            saved_versions: Arc::default(),
             spelling: None,
             has_comparison: false,
             measures_gen: 1,
@@ -737,8 +751,16 @@ impl LineTableModel {
         self.run_marks_gen
     }
 
-    pub fn set_change_state(&mut self, f: ChangeStateFn) {
-        self.change_state = Some(f);
+    /// Takes [`DocumentSession::saved_versions`](hikari_document::DocumentSession::saved_versions). Goes over the rows
+    /// only when it is another set.
+    pub fn set_saved_versions(&mut self, saved: &Arc<HashSet<u64>>) {
+        if Arc::ptr_eq(&self.saved_versions, saved) {
+            return;
+        }
+        self.saved_versions = saved.clone();
+        for row in &mut self.rows {
+            row.state = line_state_of(&row.line, saved);
+        }
     }
 
     /// Drops the document and its marks but keeps the spelling source and the theme's colours.
@@ -1188,19 +1210,6 @@ impl LineTableModel {
         !partly_selected.is_empty()
     }
 
-    fn compute_state(&self, line: &Line) -> u32 {
-        let base = self.change_state.as_ref().map_or(0, |f| f(line));
-        base | if line.unconfirmed {
-            line_state::UNCONFIRMED
-        } else {
-            0
-        } | if line.bookmark {
-            line_state::BOOKMARKED
-        } else {
-            0
-        }
-    }
-
     fn try_incremental_update(&mut self, document: &SubtitleDocument) -> bool {
         let Some(prev) = &self.prev_doc else {
             return false;
@@ -1291,7 +1300,7 @@ impl LineTableModel {
             for (row_idx, new_line) in updated_rows {
                 marks_changed |=
                     minimap_marks(&self.rows[row_idx].line) != minimap_marks(&new_line);
-                let state = self.compute_state(&new_line);
+                let state = line_state_of(&new_line, &self.saved_versions);
                 self.empty_columns &= empty_columns_of(&new_line);
                 let row = &mut self.rows[row_idx];
                 if !row.line.comment {
@@ -1356,7 +1365,7 @@ impl LineTableModel {
             }
             empty &= empty_columns_of(line);
             let idx = self.rows.len();
-            let state = self.compute_state(line);
+            let state = line_state_of(line, &self.saved_versions);
             self.row_by_id.insert(line.id, idx);
             self.rows.push(Row::new(line.clone(), state));
         }

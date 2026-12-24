@@ -14,6 +14,7 @@ use hikari_subtitle::{
     LockedLine, NativeSource, STEP_CAPACITY, SharedLine, same_line,
 };
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A subtitle `Document` sharing every line payload through [`SharedLine`].
@@ -139,7 +140,7 @@ pub struct DocumentSession {
     transaction: Option<Transaction>,
     next_change_version: u64,
     prepared_versions: HashMap<u64, Vec<u64>>,
-    saved_versions: HashSet<u64>,
+    saved_versions: Arc<HashSet<u64>>,
     last_group_break: Vec<LineId>,
     group_break_count: usize,
     last_locked_lines: Vec<LockedLine>,
@@ -169,7 +170,7 @@ impl DocumentSession {
             transaction: None,
             next_change_version: 1,
             prepared_versions: HashMap::new(),
-            saved_versions: HashSet::new(),
+            saved_versions: Arc::default(),
             last_group_break: Vec::new(),
             group_break_count: 0,
             last_locked_lines: Vec::new(),
@@ -604,7 +605,8 @@ impl DocumentSession {
         if self.draft.is_none() {
             return false;
         }
-        if self.shared.selection().selected.len() < 2 {
+        let mut selected = self.edited_together();
+        if selected.len() < 2 {
             return self.commit_inner(leaving, name, amending);
         }
         let Some(mut record) = self.draft_record() else {
@@ -626,7 +628,6 @@ impl DocumentSession {
             generation: draft_gen,
         });
 
-        let mut selected = self.shared.selection().selected.clone();
         selected.insert(draft.line);
         let mut next = self.history.document_to_edit();
         let mut changed = false;
@@ -926,6 +927,39 @@ impl DocumentSession {
         (!native.format().takes_edits(line)).then_some(lock)
     }
 
+    /// The selected Lines that an edit of the active one also changes. A karaoke block counts as one of its Lines, the
+    /// active or else the first: what its other Lines show isn't what is edited.
+    pub fn edited_together(&self) -> BTreeSet<LineId> {
+        let Selection {
+            active, selected, ..
+        } = self.selection();
+        let is_part = |line: LineId| self.line_lock(line) == Some(LockReason::KaraokePart);
+        let mut together = selected.clone();
+        if selected.len() < 2 || !selected.iter().any(|&line| is_part(line)) {
+            return together;
+        }
+        let mut of_block: Option<LineId> = None;
+        for line in self.document().lines().map(|line| line.id) {
+            if !is_part(line) {
+                of_block = None;
+            }
+            if !selected.contains(&line) {
+                continue;
+            }
+            match of_block {
+                Some(first) if Some(line) == *active => {
+                    together.remove(&first);
+                    of_block = Some(line);
+                }
+                Some(_) => {
+                    together.remove(&line);
+                }
+                None => of_block = Some(line),
+            }
+        }
+        together
+    }
+
     fn refuse_locked_draft(&mut self, line: LineId) -> bool {
         let Some(lock) = self.edit_lock(line) else {
             return false;
@@ -1173,17 +1207,31 @@ impl DocumentSession {
     pub fn mark_saved(&mut self, content: ContentId) {
         self.saved = Some(content);
         if let Some(versions) = self.prepared_versions.remove(&content.0) {
-            self.saved_versions.extend(versions);
+            self.add_saved_versions(versions);
         } else if let Some(step) = self.history.index_of(content.0)
             && let Some(step) = self.history.step(step)
         {
-            for line in step.document.lines() {
-                if line.change_version != 0 {
-                    self.saved_versions.insert(line.change_version);
-                }
-            }
+            let versions = step
+                .document
+                .lines()
+                .map(|line| line.change_version)
+                .filter(|&version| version != 0)
+                .collect();
+            self.add_saved_versions(versions);
         }
         self.notify_save_state(None);
+    }
+
+    fn add_saved_versions(&mut self, mut versions: Vec<u64>) {
+        versions.retain(|version| !self.saved_versions.contains(version));
+        if !versions.is_empty() {
+            Arc::make_mut(&mut self.saved_versions).extend(versions);
+        }
+    }
+
+    /// The change versions of Lines that a save has written. It is another `Arc` only after a save that adds to them.
+    pub fn saved_versions(&self) -> &Arc<HashSet<u64>> {
+        &self.saved_versions
     }
 
     pub fn mark_unsaved(&mut self) {
@@ -1218,6 +1266,36 @@ impl DocumentSession {
             content_id: self.content_id(),
             generation: doc_gen,
         });
+    }
+
+    /// Changes what the file format keeps beside the Document, in every undo step too. `change` gives `None` to keep it.
+    pub fn amend_native(&mut self, change: impl Fn(&NativeSource) -> Option<NativeSource>) -> bool {
+        let mut last: Option<(NativeSource, Option<NativeSource>)> = None;
+        let mut is_changed = false;
+        for document in self.history.documents_mut() {
+            let Some(native) = document.parts().native.clone() else {
+                continue;
+            };
+            let amended = match last.take() {
+                Some((before, after)) if before.is_same(&native) => after,
+                _ => change(&native),
+            };
+            if let Some(after) = &amended {
+                document.set_native(Some(after.clone()));
+                is_changed = true;
+            }
+            last = Some((native, amended));
+        }
+        if is_changed {
+            self.version += 1;
+            let doc_gen = self.shared.bump_document();
+            self.push_event(SessionEvent::DocumentChanged {
+                revision: self.revision,
+                content_id: self.content_id(),
+                generation: doc_gen,
+            });
+        }
+        is_changed
     }
 
     /// Takes the file format away from the Document in every undo step, after `amend` changed the Document of each.

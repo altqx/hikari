@@ -26,10 +26,10 @@ use hikari_shell::controls::{
     with_opacity,
 };
 use hikari_shell::{
-    ContextMenuSpec, GuideSurface, HeaderTool, HeaderTools, I18nEntity, I18nHandle, LineLoop,
-    LocaleDirectionExt as _, LuaTrustBar, MenuItem, PanelDescriptor, PanelRegistration, TextMenu,
-    active_shell_window, active_theme, context_menu_for, guide_url, header_row, program_direction,
-    shell_window_of, show_context_menu,
+    CommandAvailability, CommandRegistry, ContextMenuSpec, GuideSurface, HeaderTool, HeaderTools,
+    I18nEntity, I18nHandle, LineLoop, LocaleDirectionExt as _, LuaTrustBar, MenuItem,
+    PanelDescriptor, PanelRegistration, TextMenu, active_shell_window, active_theme,
+    context_menu_for, guide_url, header_row, program_direction, shell_window_of, show_context_menu,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
@@ -59,6 +59,7 @@ const TRUST_GUIDE_PANEL: &str = "NodeGraph";
 
 const NEW_TEMPLATE: &str = "template-editor.new";
 const NEW_FROM_PRESET: &str = "template-editor.preset";
+const GALLERY: &str = "GRID_TEMPLATE_GALLERY";
 const DELETE_TEMPLATE: &str = "template-editor.delete";
 
 const NEW_ROWS: [(&str, &str); 9] = [
@@ -789,9 +790,21 @@ impl TemplateEditorView {
                     .into()
             })
             .collect();
-        let note = cx.new(|_| MenuNote("template-editor-the-new-line-goes-above"));
+        let where_it_goes = if self.editor.read(cx).makes_lines_live() {
+            "template-editor-the-new-template-goes-last"
+        } else {
+            "template-editor-the-new-line-goes-above"
+        };
+        let note = cx.new(|_| MenuNote(where_it_goes));
+        rows.push(MenuItem::Separator);
+        rows.extend(self.gallery_args(cx).map(|args| {
+            MenuItem::literal(GALLERY, tr(cx, "hss-gallery-open"))
+                .args(args)
+                .icon("template-editor")
+                .enabled(true)
+                .into()
+        }));
         rows.extend([
-            MenuItem::Separator,
             MenuItem::Submenu {
                 id: "template-editor-presets".into(),
                 label_ftl: "template-editor-from-a-preset-078db356".into(),
@@ -806,6 +819,26 @@ impl TemplateEditorView {
             MenuItem::view(note),
         ]);
         rows
+    }
+
+    /// What the template gallery opens with, when it can show this file's karaoke.
+    fn gallery_args(&self, cx: &App) -> Option<Value> {
+        let commands = cx.try_global::<CommandRegistry>()?;
+        let is_live = self.editor.read(cx).makes_lines_live();
+        if !is_live || commands.availability(GALLERY, cx) != CommandAvailability::Enabled {
+            return None;
+        }
+        let source = self.read(cx, |c, _| c.source()).flatten();
+        Some(json!({ "line": source.map(|line| line.0) }))
+    }
+
+    fn open_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.gallery_args(cx) {
+            Some(args) => {
+                let _ = CommandRegistry::dispatch_global(GALLERY, &args, Some(window), cx);
+            }
+            None => self.open_menu(OpenMenu::Presets, window, cx),
+        }
     }
 
     fn open_menu(&mut self, menu: OpenMenu, window: &mut Window, cx: &mut Context<Self>) {
@@ -1077,17 +1110,22 @@ impl TemplateEditorView {
                             .flat()
                             .disabled(!shown.editable)
                             .checked(self.menu == Some(OpenMenu::Presets))
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.open_menu(OpenMenu::Presets, window, cx);
-                                },
-                            )),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_presets(window, cx)),
+                            ),
                         ),
                     ),
             )
             .child(
                 paragraph(
-                    tr(cx, "template-editor-templates-turn-karaoke-lines-into"),
+                    tr(
+                        cx,
+                        if self.editor.read(cx).makes_lines_live() {
+                            "template-editor-templates-make-effect-lines-live"
+                        } else {
+                            "template-editor-templates-turn-karaoke-lines-into"
+                        },
+                    ),
                     c.muted,
                 )
                 .max_w(px(380.0))

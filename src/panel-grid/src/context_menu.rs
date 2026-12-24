@@ -5,6 +5,7 @@ use hikari_subtitle::LineId;
 
 use crate::line_details::{DetailsTicks, details_menu};
 
+pub const TURN_INTO_NOTE: &str = "qc_notes.turn_into_note";
 pub const LINE_HISTORY: &str = "source_control.line_history";
 pub const KEEP_AI_CHANGE: &str = "GLOBAL_KEEP_AI_CHANGE";
 pub const OPEN_REVIEW_THREAD: &str = "source_control.open_review_thread";
@@ -13,6 +14,7 @@ pub const REROLL_GENERATED: &str = "GRID_REROLL_GENERATED_LINES";
 pub const REROLL_WITH_PREVIEWS: &str = "GRID_REROLL_WITH_PREVIEWS";
 pub const REMOVE_EFFECT: &str = "GRID_REMOVE_LINE_EFFECT";
 pub const EDIT_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
+pub const TEMPLATE_GALLERY: &str = "GRID_TEMPLATE_GALLERY";
 pub const COPY_EFFECT: &str = "GRID_COPY_LINE_EFFECT";
 pub const PASTE_EFFECT: &str = "GRID_PASTE_LINE_EFFECT";
 pub const UNDO_GENERATED_CHANGES: &str = "hss.generated.undo_changes";
@@ -110,7 +112,6 @@ impl GeneratedMenu {
             remove.map(|label| MenuItem::command(REMOVE_EFFECT, label)),
             Some(MenuItem::command(COPY_EFFECT, "hss-copy-effect")),
             can_paste.then(paste_effect_row),
-            Some(MenuItem::Separator),
         ];
         rows.into_iter().flatten().collect()
     }
@@ -131,7 +132,13 @@ pub struct GridMenuToggles {
     pub has_review_thread: bool,
     pub line_details: Option<DetailsTicks>,
     pub has_ai_change: bool,
+    /// The Document is a `.hss`, whose notes are not only QC notes.
+    pub has_all_notes: bool,
+    /// The active Line is a comment of a `.hss`.
+    pub can_turn_into_note: bool,
     pub generated: Option<GeneratedMenu>,
+    /// The active Line is karaoke of the open `.hss` itself.
+    pub is_hss_karaoke: bool,
     pub can_paste_effect: bool,
 }
 
@@ -184,10 +191,17 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             M::Separator,
         ]);
     }
-    match toggles.generated {
-        Some(generated) => items.extend(generated.rows(toggles.can_paste_effect, i18n)),
-        None if toggles.can_paste_effect => items.extend([paste_effect_row(), M::Separator]),
-        None => {}
+    let can_paste = toggles.can_paste_effect;
+    let mut makers = match toggles.generated {
+        Some(generated) => generated.rows(can_paste, i18n),
+        None => can_paste.then(paste_effect_row).into_iter().collect(),
+    };
+    if toggles.is_hss_karaoke {
+        makers.push(M::command(TEMPLATE_GALLERY, "hss-gallery-open"));
+    }
+    if !makers.is_empty() {
+        items.extend(makers);
+        items.push(M::Separator);
     }
     items.extend([
         M::submenu(
@@ -453,7 +467,17 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
         M::command("GRID_TRANSLATION_DIALOG", "grid-translation-matching"),
     ]);
     items.extend(toggles.line_details.map(|ticks| details_menu(i18n, ticks)));
-    items.push(M::command("GLOBAL_ADD_QC_NOTE", "qc-notes-add-qc-note"));
+    items.push(M::command(
+        "GLOBAL_ADD_QC_NOTE",
+        if toggles.has_all_notes {
+            "qc-notes-add-a-note"
+        } else {
+            "qc-notes-add-qc-note"
+        },
+    ));
+    if toggles.can_turn_into_note {
+        items.push(M::command(TURN_INTO_NOTE, "qc-notes-turn-into-a-note"));
+    }
     if toggles.has_history {
         items.push(M::command(LINE_HISTORY, "source-control-line-history"));
     }

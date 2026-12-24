@@ -192,7 +192,7 @@ pub use hotkey_capture::{
 pub use hss_lua::{
     HssLua, WaitingLua, allow_hss_lua, allow_hss_lua_codes, close_hss_lua_bar, edit_hss_lua,
     hss_lua_codes, hss_lua_permission, hss_lua_saved, install_hss_lua, is_hss_lua_bar_closed,
-    waiting_hss_lua,
+    is_hss_lua_remembered, remember_hss_lua, waiting_hss_lua,
 };
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
@@ -284,7 +284,7 @@ pub use panel::{
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
-    empty_state_icon_asset_path, panel_padding_px,
+    panel_padding_px,
 };
 pub use panel_commands::{PanelCommands, offer_panel_commands, register_panel_commands};
 pub use pending_edits::commit_pending_edits;
@@ -385,8 +385,8 @@ pub use video_overlay::{
     VideoToolChromeFactory, VideoWheelEvent, VisualTool,
 };
 pub use video_preview::{
-    PreviewSource, VideoChange, document_on_video, hide_from_video, maker_is_on_video,
-    show_on_video,
+    PreviewSource, VideoChange, document_on_video, document_on_video_without_makers,
+    hide_from_video, maker_is_on_video, show_on_video,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,

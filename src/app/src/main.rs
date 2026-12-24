@@ -20,6 +20,7 @@ mod api_host;
 mod assistant_wiring;
 mod audio_open;
 mod audio_player;
+mod audio_track_menu;
 mod audio_wiring;
 mod automation_plugins;
 mod background_open;
@@ -41,6 +42,7 @@ mod file_fonts;
 mod file_io;
 mod freed_memory;
 mod generated_lines;
+mod last_writes;
 mod launch_handover;
 mod layout_modes;
 mod library_check;
@@ -76,6 +78,7 @@ mod tab_moves;
 mod translation_question;
 mod typeset_wiring;
 mod update_transport;
+mod usage;
 mod video_dialogs;
 mod video_follow;
 mod video_open;
@@ -284,6 +287,7 @@ fn default_karaoke_templater() -> Option<PathBuf> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AppMode {
+    Help,
     Version,
     CheckLibraries,
     ExportDocs(Option<PathBuf>),
@@ -364,6 +368,7 @@ impl Config {
             }
             match arg {
                 "--" => after_double_dash = true,
+                "-h" | "--help" => return AppMode::Help,
                 "--version" => return AppMode::Version,
                 "--check-libraries" => return AppMode::CheckLibraries,
                 "--export-docs" => {
@@ -836,6 +841,7 @@ fn install_standard_globals(
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
     }
     background_save::install_threads(cx);
+    lifecycle::hss_video::install_store(cx);
     drive::install(cx);
     if !cx.has_global::<SettingsHandle>() {
         let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&app_version()));
@@ -921,6 +927,7 @@ fn install_standard_globals(
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
     chapters_wiring::install_chapters_wiring(cx);
+    audio_track_menu::install(cx);
     let audio_sources = audio_open::AudioSources {
         helper: helper_path("hikari-media-helper"),
         folders: audio_folders,
@@ -1587,6 +1594,11 @@ fn run() -> ExitCode {
     hikari_os_hooks::hold_running_mutex();
     let start = Instant::now();
     let mut config = match Config::from_process() {
+        AppMode::Help => {
+            print_to_callers_terminal();
+            println!("{}", usage::USAGE);
+            return ExitCode::SUCCESS;
+        }
         AppMode::Version => {
             print_to_callers_terminal();
             let info = detect_current_package_kind();
@@ -1946,6 +1958,7 @@ fn run() -> ExitCode {
         show_error_box(windows::APP_NAME, text);
     }
     hikari_vcs::wait_for_running_writes(LONGEST_WAIT_FOR_GIT);
+    last_writes::finish();
     lifecycle::exec_exit_action(handover.and_then(|h| h.close()));
     if failed.get().is_some() {
         ExitCode::FAILURE
@@ -2302,29 +2315,19 @@ mod tests {
     }
 
     #[test]
-    fn version_switch_enters_version_mode_unless_after_double_dash() {
-        assert_eq!(
-            Config::from_args_and_env(
-                ["--version"],
-                Path::new("/tmp"),
-                None,
-                None,
-                None,
-                None,
-                None,
-            ),
-            AppMode::Version
-        );
-        let after_dd = Config::from_args_and_env(
-            ["--", "--version"],
-            Path::new("/tmp"),
-            None,
-            None,
-            None,
-            None,
-            None,
-        );
-        assert!(matches!(after_dd, AppMode::Desktop(_)));
+    fn switches_that_only_print_open_no_window_unless_after_double_dash() {
+        let mode = |args: &[&str]| {
+            Config::from_args_and_env(args, Path::new("/tmp"), None, None, None, None, None)
+        };
+        assert_eq!(mode(&["--version"]), AppMode::Version);
+        for args in [&["--help"][..], &["-h"], &["ep.hss", "-n", "--help"]] {
+            assert_eq!(mode(args), AppMode::Help, "{args:?}");
+        }
+        for print in ["--version", "--help"] {
+            assert!(matches!(mode(&["--", print]), AppMode::Desktop(_)));
+        }
+        let own_help = AppMode::Compile(vec!["--help".to_owned()]);
+        assert_eq!(mode(&["compile", "--help"]), own_help);
         let compile = ["compile", "in.hss", "-o", "out.ass"];
         let compile =
             Config::from_args_and_env(compile, Path::new("/tmp"), None, None, None, None, None);

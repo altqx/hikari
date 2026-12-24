@@ -1,6 +1,7 @@
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px, size,
+    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, div,
+    px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::DocumentId;
@@ -10,7 +11,7 @@ use hikari_shell::controls::{Button, CheckBox, ComboBox, SpinBox, SpinBoxEvent, 
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, DocumentSessionEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, MediaSessionHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle, program_direction,
+    WorkspaceHandle, program_direction, window_project,
 };
 use hikari_tools::reading_limits::{ReadingLimits, script_reading_limits};
 use hikari_tools::script_properties::{
@@ -19,11 +20,13 @@ use hikari_tools::script_properties::{
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
+use crate::file_data_form::{FileDataForm, NotChanged};
 use crate::qt_controls::{FormSection, form_row, form_row_no_label, label};
 use crate::with_app_i18n;
 
 pub const SCRIPT_PROPERTIES_COMMAND_ID: &str = "GLOBAL_OPEN_ASS_PROPERTIES";
 const DIALOG_ID: &str = "scriptProperties";
+const CHANGE_STEP: &str = "Changing the subtitle header";
 const WIDTH: f32 = 521.0;
 const COLLAPSED_HEIGHT: f32 = 844.0;
 
@@ -108,6 +111,8 @@ pub struct ScriptPropertiesDialogView {
     link_resolutions: bool,
     video_size: Option<(i32, i32)>,
     widgets: Option<Widgets>,
+    file_data: Option<Entity<FileDataForm>>,
+    scroll: ScrollHandle,
     widget_subs: Vec<Subscription>,
     widgets_dirty: bool,
     loading: bool,
@@ -169,6 +174,8 @@ impl ScriptPropertiesDialogView {
             link_resolutions: false,
             video_size: None,
             widgets: None,
+            file_data: None,
+            scroll: ScrollHandle::new(),
             widget_subs: Vec::new(),
             widgets_dirty: true,
             loading: false,
@@ -261,11 +268,35 @@ impl ScriptPropertiesDialogView {
             self.widget_subs = subs;
             self.widgets = Some(Widgets { texts, numbers });
             self.widgets_dirty = true;
+            self.file_data = self.file_data_form(window, cx);
+            if let Some(form) = &self.file_data {
+                self.widget_subs
+                    .push(cx.observe(form, |_, _, cx| cx.notify()));
+            }
         }
         if self.widgets_dirty {
             self.load_widgets(window, cx);
             self.widgets_dirty = false;
         }
+    }
+
+    fn file_data_form(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<FileDataForm>> {
+        let document = self.target_session(cx)?.read(cx).document().clone();
+        let workspace = self.workspace.read(cx);
+        let shell = workspace.active_window();
+        let file = self.document_id.and_then(|id| workspace.destination(id));
+        let file = file.map(std::path::Path::to_path_buf);
+        let project = window_project(shell, cx).map(|project| project.root);
+        FileDataForm::new(&document, file, project, shell, window, cx)
+    }
+
+    fn can_save(&self, cx: &App) -> bool {
+        let form = self.file_data.as_ref();
+        form.is_none_or(|form| form.read(cx).can_save(cx))
     }
 
     pub fn wrap_style_label(&self, index: usize, cx: &App) -> Option<String> {
@@ -556,6 +587,9 @@ impl ScriptPropertiesDialogView {
     /// Commits only the edited fields in one undo step (`"Changing the subtitle header"`),
     /// preserving any external edits made to untouched header keys while the dialog was open.
     pub fn accept(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.can_save(cx) {
+            return false;
+        }
         let link = self.link_resolutions;
         self.settings.update(cx, |s, cx| {
             let _ = s.set("scriptProperties.linkResolutions", link, cx);
@@ -581,15 +615,47 @@ impl ScriptPropertiesDialogView {
         }
         merged.reading_limits = (!self.use_my_limits).then_some(self.limits_draft);
         let edits = self.edits;
+        let changes = self.file_data.as_ref().map(|form| {
+            let document = session_entity.read(cx).document();
+            form.read(cx).changes(document, cx)
+        });
+        let mut not_changed = None;
         let ok = session_entity.update(cx, |ent, cx| {
             ent.update_session(cx, |session| {
-                apply_script_properties(session, &merged, edits, link).is_ok()
+                let Some(changes) = changes else {
+                    return apply_script_properties(session, &merged, edits, link).is_ok();
+                };
+                session.begin_transaction(CHANGE_STEP);
+                not_changed = changes.apply(session, CHANGE_STEP).err();
+                let ok = not_changed.is_none()
+                    && apply_script_properties(session, &merged, edits, link).is_ok();
+                if ok {
+                    session.commit_transaction();
+                } else {
+                    session.rollback_transaction();
+                }
+                ok
             })
         });
+        if let Some(NotChanged(error)) = not_changed {
+            if let Some((form, error)) = self.file_data.as_ref().zip(error) {
+                form.update(cx, |form, cx| form.refuse(&error, cx));
+            }
+            cx.notify();
+            return false;
+        }
         self.visible = false;
         cx.emit(ScriptPropertiesEvent::Accepted);
         cx.notify();
         ok
+    }
+
+    /// The window stays open while an included file can't be read.
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.accept(cx);
+        if !self.visible {
+            window.remove_window();
+        }
     }
 
     pub fn reject(&mut self, cx: &mut Context<Self>) {
@@ -887,19 +953,29 @@ impl Render for ScriptPropertiesDialogView {
 
         let save = Button::new("scriptPropertiesSave", t("script-properties-save", cx))
             .primary()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.accept(cx);
-                window.remove_window();
-            }));
+            .disabled(!self.can_save(cx))
+            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::new("scriptPropertiesCancel", t("script-properties-cancel", cx))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.reject(cx);
                 window.remove_window();
             }));
-        DialogLayout::new(WIDTH)
-            .fit_width()
+        let file_data = self.file_data.clone().map(|form| {
+            form.update(cx, |form, cx| {
+                [
+                    form.episode_section(cx).into_any_element(),
+                    form.includes_section(cx).into_any_element(),
+                ]
+            })
+        });
+        let mut layout = DialogLayout::new(WIDTH).fit_width();
+        if file_data.is_some() {
+            layout = layout.scrolls(&self.scroll);
+        }
+        layout
             .child(credits)
             .child(more)
+            .children(file_data.into_iter().flatten())
             .child(resolution)
             .child(rendering)
             .child(limits)
@@ -913,10 +989,7 @@ impl Render for ScriptPropertiesDialogView {
                     this.reject(cx);
                     window.remove_window();
                 },
-                |this, window, cx| {
-                    this.accept(cx);
-                    window.remove_window();
-                },
+                |this, window, cx| this.save(window, cx),
             )
     }
 }

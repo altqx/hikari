@@ -57,7 +57,13 @@ fn made_by_block(kind: EffectKind, items: Vec<ExtraItem>, starts: &[i64]) -> Vec
         },
     };
     let made = generators.run_effect(effect, find("aaaaaaaa"), &ctx);
-    made.unwrap().unwrap()
+    let made = made.unwrap().unwrap();
+    let compiled = compile_to_ass(&doc, None, &generators, &CompileOptions::default()).unwrap();
+    let compiled = compiled.document.lines().map(generated_line);
+    let shown = |line: &GeneratedAssLine| (line.comment, line.layer, line.text.clone());
+    let compiled: Vec<_> = compiled.map(|line| shown(&line)).collect();
+    assert_eq!(compiled, made.iter().map(shown).collect::<Vec<_>>());
+    made
 }
 
 fn made_by_tool(tool: impl FnOnce(&mut DocumentSession)) -> Vec<GeneratedAssLine> {

@@ -33,6 +33,9 @@ use crate::view::{
 /// `"then"`, a command, or `"key"` and `"text"`, a key press.
 pub const ASK_BAKE: &str = "hss.generated.ask_bake";
 const UNDO_CHANGE: &str = "hss.generated.undo_change";
+/// Opens the window that changes one generated Line, with the arguments of [`ASK_BAKE`].
+pub const CHANGE_MADE_LINE: &str = "hss.generated.change_line";
+const LEAVE_MADE_LINE_OUT: &str = "hss.generated.leave_out";
 const SHOW_PROBLEMS: &str = "app.hss.show_problems";
 const ASK_ABOUT_LUA: &str = "app.hss.ask_about_lua";
 const EDIT_TEMPLATE: &str = "app.hss.edit_template";
@@ -121,9 +124,9 @@ impl MadeLabel {
     }
 }
 
-const SEEN_ICON: &str = "hikari/icons/show.svg";
-const UNSEEN_ICON: &str = "hikari/icons/hide.svg";
-const SLOW_ICON: &str = "hikari/icons/render-cost.svg";
+const SEEN_ICON: &str = "show";
+const UNSEEN_ICON: &str = "hide";
+const SLOW_ICON: &str = "render-cost";
 
 fn label_bounds(cell: Bounds<Pixels>, width: f32) -> Bounds<Pixels> {
     Bounds::new(
@@ -821,16 +824,35 @@ impl GridView {
         }
     }
 
-    pub(crate) fn undo_change_row(&self, cx: &App) -> Option<MenuItem> {
-        let row = self.made.cursor.filter(|row| self.made.is_changed(*row))?;
-        let commands = cx.try_global::<CommandRegistry>()?;
-        commands.has_handler(UNDO_CHANGE).then(|| {
-            let text =
-                self.with_menu_i18n(cx, |i18n| i18n.get("grid-undo-this-change").into_owned());
-            let args = json!({ "line": row.source.0, "index": row.index });
-            let item = LiteralMenuItem::new(UNDO_CHANGE, text);
-            item.args(args).enabled(true).into()
-        })
+    /// What the menu offers for the current generated Line alone.
+    pub(crate) fn made_line_rows(&self, cx: &App) -> Vec<MenuItem> {
+        let (Some(row), Some(commands)) = (self.made.cursor, cx.try_global::<CommandRegistry>())
+        else {
+            return Vec::new();
+        };
+        let undo = (UNDO_CHANGE, "grid-undo-this-change");
+        let undo = self.made.is_changed(row).then_some(undo);
+        let others = [
+            (CHANGE_MADE_LINE, "hss-change-line-menu"),
+            (LEAVE_MADE_LINE_OUT, "hss-change-leave-out"),
+        ];
+        let known = undo.into_iter().chain(others);
+        let known = known.filter(|(command, _)| commands.has_handler(command));
+        let mut rows: Vec<MenuItem> = self.with_menu_i18n(cx, |i18n| {
+            let item = |(command, text)| {
+                let item = LiteralMenuItem::new(command, i18n.get(text).into_owned());
+                let item = item.args(made_line_args(row)).enabled(true);
+                match command {
+                    CHANGE_MADE_LINE => item.shortcut("F2").into(),
+                    _ => item.into(),
+                }
+            };
+            known.map(item).collect()
+        });
+        if !rows.is_empty() {
+            rows.push(MenuItem::Separator);
+        }
+        rows
     }
 
     /// The tool whose glyph is at this point, beside the number of its source.
@@ -854,6 +876,26 @@ pub(crate) fn run_after_press(
     window.defer(cx, move |window, cx| {
         let _ = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
     });
+}
+
+fn made_line_args(row: MadeRow) -> Value {
+    json!({ "line": row.source.0, "index": row.index })
+}
+
+/// Opens the window that changes the current generated Line of `grid`. `false` when it is on another row.
+pub(crate) fn changes_made_line(
+    grid: &Entity<GridView>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let current = grid.read(cx).made.cursor;
+    if let Some(row) = current {
+        window.defer(cx, move |window, cx| {
+            let args = made_line_args(row);
+            let _ = CommandRegistry::dispatch_global(CHANGE_MADE_LINE, &args, Some(window), cx);
+        });
+    }
+    current.is_some()
 }
 
 /// What to do once a generated Line is an ordinary one.
@@ -894,10 +936,10 @@ pub(crate) fn ask_to_bake(row: MadeRow, after: BakeFor<'_>, window: &mut Window,
 
 pub(crate) const fn tool_icon(tool: SourceTool) -> &'static str {
     match tool {
-        SourceTool::Gradient => "hikari/icons/tool-gradient.svg",
-        SourceTool::Layers => "hikari/icons/layers.svg",
-        SourceTool::Frames => "hikari/icons/split-frames.svg",
-        SourceTool::Motion => "hikari/icons/motion-apply.svg",
+        SourceTool::Gradient => "tool-gradient",
+        SourceTool::Layers => "layers",
+        SourceTool::Frames => "split-frames",
+        SourceTool::Motion => "motion-apply",
     }
 }
 

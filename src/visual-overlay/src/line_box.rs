@@ -10,7 +10,7 @@ use hikari_a11y::ControlA11yExt;
 use hikari_editor_core::editor_time_texts;
 use hikari_editor_core::syntax::colour_runs;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::{Button, TextArea, mark_focused_as_tab};
+use hikari_shell::controls::{Button, TextArea, body_text, mark_focused_as_tab};
 use hikari_shell::{
     LocaleDirectionExt as _, SettingsHandle, TypingStep, VideoFullscreenControl,
     VideoFullscreenRequest, WorkspaceHandle, active_theme, colour_to_rgba, command_of_key,
@@ -496,7 +496,7 @@ impl Render for LineBox {
             .flex_shrink_0()
             .bg(p.panel)
             .text_color(p.text)
-            .text_size(px(13.0))
+            .text_size(body_text(cx))
             .child(column)
             .child(self.styles.clone())
             .children(focused.then(|| {

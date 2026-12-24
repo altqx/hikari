@@ -9,6 +9,7 @@ use gpui::{
 };
 use hikari_document::{Command, CommandRefusal, DocumentId, Selection, SubtitleDocument};
 use hikari_editor::{EDITOR_PANEL_NAME, EditorFocusField};
+use hikari_editor_core::{EditorTextRole, LineEditorState};
 use hikari_hss::{CURRENT_ENGINE, HssBlock};
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{
@@ -34,7 +35,7 @@ use serde_json::{Value, json};
 use crate::assistant_wiring::line_editor;
 use crate::generated_lines::{is_being_made, typed_source};
 
-use super::change_generated::CHANGE_LINE;
+use super::change_generated::offered_after;
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 
@@ -420,11 +421,12 @@ fn bake_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         BarCommand::with_args(EDIT_SOURCE, asked.args.clone()),
     )];
     let commands = cx.try_global::<CommandRegistry>();
-    if asked.index.is_some() && commands.is_some_and(|all| all.descriptor(CHANGE_LINE).is_some()) {
+    let (change, text) = offered_after(&asked.args);
+    if asked.index.is_some() && commands.is_some_and(|all| all.descriptor(change).is_some()) {
         actions.push(button(
-            tr(cx, "hss-bake-bar-change").to_string(),
+            tr(cx, text).to_string(),
             secondary,
-            BarCommand::with_args(CHANGE_LINE, asked.args.clone()),
+            BarCommand::with_args(change, asked.args.clone()),
         ));
     }
     actions.push(button(
@@ -478,6 +480,12 @@ fn syllable_in(open: &Open, source: LineId, index: usize, cx: &App) -> Option<(S
     Some((text, *starts.get(syllable)?))
 }
 
+/// Where the Line editor shows a place in `text`, in UTF-16, while it still has that text.
+fn shown_caret(editor: &LineEditorState, (text, at): &(String, usize)) -> Option<usize> {
+    let role = EditorTextRole::Original;
+    (editor.stored_text(role) == text).then(|| editor.shown_place(role, &text[..*at]))
+}
+
 /// Makes the source of a generated Line the active Line, ready to type in. For karaoke the caret goes to the syllable
 /// that the Line is made for.
 fn edit_source(
@@ -502,12 +510,12 @@ fn edit_source(
         window.defer(cx, move |window, cx| {
             editor.update(cx, |editor, cx| {
                 editor.focus_field(EditorFocusField::LineText, Some(window), cx);
-                let syllable = syllable.as_ref();
-                editor.original_input().clone().update(cx, |input, cx| {
-                    if let Some((_, start)) = syllable.filter(|(text, _)| text == input.content()) {
-                        input.select_utf8(*start..*start, Some(window), cx);
-                    }
-                });
+                let place = syllable.and_then(|place| shown_caret(editor.state(), &place));
+                if let Some(caret) = place {
+                    editor.original_input().clone().update(cx, |input, cx| {
+                        input.select_utf16(caret, caret, Some(window), cx);
+                    });
+                }
             });
         });
     }
@@ -882,6 +890,34 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn the_caret_goes_to_the_syllable_as_the_line_editor_shows_it(cx: &mut TestAppContext) {
+        const SONG: &str = "HikariSub Source 1\n\n[karaoke kkkkkkkk] 0:07 0:10\nstyle: Default\n\
+            ~ 0 hi\n~ 80 ka\n~ 160 ri\n\n[graph gggggggg] Turn\nstyle: Default\nbody:\n  {}\n";
+        cx.update(|cx| {
+            let desk = Desk::new("syllable-caret", cx);
+            let open = open_file(&desk, "ep.hss", SONG, cx);
+            choose_all(&open, cx);
+            let session = open.session.read(cx).session();
+            let song = session.document().lines().next().unwrap().id;
+            let binding = HssBinding::of(session.document()).unwrap();
+            let (text, starts) = binding
+                .karaoke_block(song)
+                .unwrap()
+                .source_text_and_starts();
+            for show_tags in [true, false] {
+                let mut editor = LineEditorState::new();
+                editor.reload_from_session(session);
+                editor.set_show_tags(show_tags, session);
+                assert_eq!(editor.text(), "hi|ka|ri");
+                let carets = starts
+                    .iter()
+                    .map(|at| shown_caret(&editor, &(text.clone(), *at)));
+                assert_eq!(carets.collect::<Vec<_>>(), [Some(0), Some(3), Some(6)]);
+            }
+        });
+    }
+
     fn shown_bars(cx: &App) -> Vec<String> {
         let bars = inline_bars(WindowId(0), cx).into_iter();
         bars.map(|bar| bar.key).collect()
@@ -929,6 +965,13 @@ mod tests {
                     "Bake into ordinary lines"
                 ]
             );
+            for deletes in [
+                json!({ "line": source.0, "index": 1, "key": "delete" }),
+                json!({ "line": source.0, "index": 1, "then": "GLOBAL_REMOVE_LINES" }),
+            ] {
+                run(ASK_BAKE, deletes, cx);
+                assert_eq!(labels(cx)[1], "Leave only this line out");
+            }
             run(CLOSE_BAR, Value::Null, cx);
             assert!(!shown_bars(cx).contains(&"hss-bake-bar".to_owned()));
 

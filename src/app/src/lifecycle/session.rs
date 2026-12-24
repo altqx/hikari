@@ -752,7 +752,12 @@ fn save_last_session(closing: bool, cx: &mut App) {
     }
     session.windows = without_empty_window(std::mem::take(&mut session.windows));
     session.closed = Some(closing);
-    if write_session(&path, &session) {
+    if closing {
+        cx.global_mut::<SessionState>().writable = false;
+        crate::last_writes::write(move || {
+            write_session(&path, &session);
+        });
+    } else if write_session(&path, &session) {
         cx.global_mut::<SessionState>().had_tabs = had_tabs;
     }
 }
@@ -2202,9 +2207,14 @@ mod tests {
             cx.update(|cx| windows::remove(shell, cx));
             cx.run_until_parked();
         }
-        cx.update(|cx| save_last_session(true, cx));
+        cx.update(|cx| {
+            save_last_session(true, cx);
+            save_last_session(false, cx);
+        });
+        crate::last_writes::finish();
         let closed = cx.update(|cx| read_session_at(&file, cx)).expect("saved");
         assert_eq!(closed.windows[0]["project"], json!(project));
+        assert_eq!(closed.closed, Some(true), "nothing is saved after it");
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 
