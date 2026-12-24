@@ -550,7 +550,7 @@ exit 2
             batch.look_at(&file, Episodes::All, &stop)
         };
         let gradient = "[effect eeeeeeee] gradient\nsource: aaaaaaaa\nmode: by-char\n\
-            tag: 1c &H000000FF &H00FF0000\n\n";
+            tag: 1c &H000000FF &H00FF0000\nmeasured\n\n";
         let graph = r#"[graph gggggggg] Soft
 style: Song
 body:
