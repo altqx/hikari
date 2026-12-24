@@ -616,14 +616,17 @@ glow: 12 6 - &HA0
 
             show(id, vec![(source.clone(), slow_now(cx))], cx);
             run(TRY_QUICKER_LINES, try_it.clone(), cx);
-            let block_now = |cx: &App| {
+            let effect_now = |cx: &App| {
                 let binding = HssBinding::of(session.read(cx).document()).unwrap();
-                generator_of(binding.hss(), &source).unwrap().clone()
+                match generator_of(binding.hss(), &source) {
+                    Some(HssBlock::Effect(effect)) => effect.clone(),
+                    other => panic!("no effect: {other:?}"),
+                }
             };
-            let mut edited = block_now(cx);
-            if let HssBlock::Effect(effect) = &mut edited {
-                effect.seed = HssId::parse("bbbbbbbb").ok();
-            }
+            let mut edited = effect_now(cx);
+            edited.seed = HssId::parse("bbbbbbbb").ok();
+            let new_seed = edited.seed.clone();
+            let edited = HssBlock::Effect(edited);
             session.update(cx, |session, cx| {
                 let revision = session.session().revision();
                 let change = |doc: &mut SubtitleDocument| replace_block(doc, &edited).is_ok();
@@ -631,7 +634,11 @@ glow: 12 6 - &HA0
                 session.run(step, cx).unwrap();
             });
             run(USE_TRIED, Value::Null, cx);
-            assert_eq!(block_now(cx), edited, "a newer edit stays");
+            assert_eq!(
+                (effect_now(cx).seed, glows(cx)),
+                (new_seed, 2),
+                "a newer edit stays"
+            );
             let slow = slow_line(id, line, cx).unwrap();
             assert_eq!((slow.ways, slow.is_trying), (Vec::new(), true));
             run(TRY_QUICKER_LINES, try_it, cx);
