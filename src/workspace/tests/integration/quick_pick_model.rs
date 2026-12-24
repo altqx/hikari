@@ -77,6 +77,19 @@ fn groups_show_headings_until_the_user_types() {
 }
 
 #[test]
+fn the_whole_name_ranks_above_longer_ones_and_recent_ones() {
+    let mut model = QuickPickModel::new();
+    let mut last = QuickPickItem::new("last", "Shift times with the last values");
+    last.rank = Some(0);
+    model.set_items(vec![last, QuickPickItem::new("window", "Shift times…")]);
+    let repeat = "Shift times with the last values";
+    model.set_filter("shift times");
+    assert_eq!(row_labels(&model), ["Shift times…", repeat]);
+    model.set_filter("shift");
+    assert_eq!(row_labels(&model), [repeat, "Shift times…"]);
+}
+
+#[test]
 fn separators_start_groups() {
     let mut model = QuickPickModel::new();
     model.set_items(vec![
