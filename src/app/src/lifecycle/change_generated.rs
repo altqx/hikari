@@ -3,8 +3,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Global,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    px,
 };
 use gpui_component::input::{InputState, TextareaState};
 use hikari_ass::ass_time_text;
@@ -272,7 +273,7 @@ fn show_window(open: &Open, place: Place, line: EditableLine, cx: &mut App) {
             field(line.style.clone()),
         ];
         let [start, end, layer, style] = fields;
-        text.update(cx, |text, cx| text.focus(window, cx));
+        let typing = text.read(cx).focus_handle(cx);
         let view = cx.new(|cx| {
             for field in [&start, &end, &layer, &style] {
                 cx.observe(field, |_, _, cx| cx.notify()).detach();
@@ -293,6 +294,7 @@ fn show_window(open: &Open, place: Place, line: EditableLine, cx: &mut App) {
         });
         let mut spec = DialogWindowSpec::new(ID, title);
         spec.modality = Modality::Window;
+        spec.initial_focus = Some(typing);
         spec.default_button = Some(default);
         let on_enter = view.clone();
         spec.on_enter = Some(Rc::new(move |_, cx| {
@@ -523,7 +525,8 @@ pub(super) fn register(registry: &mut CommandRegistry) {
         let open = open_in(window.as_deref(), cx)?;
         let place = place_in(args, &open, cx)?;
         close_bar_in(window.as_deref(), cx);
-        if args.get("then").and_then(Value::as_str) == Some(REMOVE_LINES) {
+        let is = |name: &str, wanted: &str| args.get(name).and_then(Value::as_str) == Some(wanted);
+        if is("then", REMOVE_LINES) || is("key", "delete") {
             act_on(
                 &open,
                 place,
