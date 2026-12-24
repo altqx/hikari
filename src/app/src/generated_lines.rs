@@ -32,6 +32,7 @@ use crate::lifecycle::change_generated::tell_left_out_changes;
 use crate::lifecycle::dialog_window::tr_count;
 use crate::lifecycle::hss_finished::{finished_files, set_found};
 use crate::line_generators::LineGenerators;
+use crate::named_video::frame_times_of;
 use crate::video_wiring::{forget_script, live_video, shows_typing, typed_document};
 use crate::window_media::media_window;
 
@@ -39,7 +40,6 @@ const TYPING: Duration = Duration::from_millis(150);
 const BEFORE_MAKING_SHOWS: Duration = Duration::from_millis(300);
 const BEFORE_TOAST: Duration = Duration::from_millis(700);
 const BETWEEN_PICTURES: Duration = Duration::from_millis(250);
-const MAX_FRAMES: i64 = 4_000_000;
 
 /// The media that a document was last shown with.
 #[derive(Clone, Default)]
@@ -291,25 +291,37 @@ pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
         .try_global::<Runs>()
         .and_then(|runs| runs.graph_caches.get(&document))
         .cloned();
-    let services = cx.try_global::<ServiceRegistryGlobal>();
+    let audio = cx
+        .try_global::<ServiceRegistryGlobal>()
+        .zip(media.sound)
+        .map(|(services, identity)| AudioPeaks {
+            port: Arc::clone(services.0.audio_peaks()),
+            identity,
+        });
     Inputs {
         frame_times: media.frame_times,
         video_size: media.size,
         lua: hss_lua_permission(document, cx),
-        services: services
-            .map(|services| Services {
-                audio: media.sound.map(|identity| AudioPeaks {
-                    port: Arc::clone(services.0.audio_peaks()),
-                    identity,
-                }),
-                text: Some(Arc::clone(services.0.text_measure())),
-                glyphs: Some(Arc::clone(services.0.glyph_outlines())),
-                lua_nodes: Some(Arc::clone(services.0.lua_node_executor())),
-                templater: Some(crate::template_helper()),
-                graph_cache,
-            })
-            .unwrap_or_default(),
+        services: Services {
+            audio,
+            graph_cache,
+            ..services(cx)
+        },
         stop: Stop::default(),
+    }
+}
+
+/// What the app gives every file's blocks.
+pub(crate) fn services(cx: &App) -> Services {
+    let Some(ServiceRegistryGlobal(services)) = cx.try_global() else {
+        return Services::default();
+    };
+    Services {
+        text: Some(Arc::clone(services.text_measure())),
+        glyphs: Some(Arc::clone(services.glyph_outlines())),
+        lua_nodes: Some(Arc::clone(services.lua_node_executor())),
+        templater: Some(crate::template_helper()),
+        ..Services::default()
     }
 }
 
@@ -334,12 +346,7 @@ pub(crate) fn follow_media(cx: &mut App) {
     let seen = SeenMedia {
         timeline: Some(timeline.generation()),
         size,
-        frame_times: timeline.video().and_then(|_| {
-            let codes = timeline.timecodes();
-            let frames = 0..codes.frame_count().min(MAX_FRAMES);
-            let starts: Option<Vec<i64>> = frames.map(|frame| codes.ms_at_frame(frame)).collect();
-            FrameTimes::from_frame_starts(starts?)
-        }),
+        frame_times: (timeline.video()).and_then(|_| frame_times_of(timeline.timecodes())),
         sound: timeline
             .audio()
             .map(|audio| format!("{:?} {audio:?}", timeline.audio_path())),
@@ -760,6 +767,16 @@ fn tell_making(id: DocumentId, lines: usize, cx: &mut App) {
 fn cancel(id: DocumentId, cx: &mut App) {
     end_run(id, cx);
     show_as_stopped(id, cx);
+}
+
+#[cfg(test)]
+pub(crate) fn see_video(document: DocumentId, frame_times: FrameTimes, cx: &mut App) {
+    let seen = SeenMedia {
+        size: Some((1920, 1080)),
+        frame_times: Some(frame_times),
+        ..SeenMedia::default()
+    };
+    cx.default_global::<Runs>().media.insert(document, seen);
 }
 
 #[cfg(test)]

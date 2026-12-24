@@ -615,6 +615,10 @@ hss-compile-over-its-source = The .hss is made of this file, so it wasn’t repl
 
 hss-compile-not-written = This file couldn’t be written. If there was one before, it is unchanged.
 
+hss-compile-names-no-video = This block needs the frame times of a video. Name the video in the header of the .hss, as in “video: ep01.mkv”, or export the file from HikariSub.
+
+hss-compile-video-unread = This block needs the frame times of { $video }, which can’t be read. Correct the “video:” in the header of the .hss, or export the file from HikariSub.
+
 hss-problem-cant-make-lines = HikariSub can’t make lines from this block yet.
 
 hss-problem-lua-not-allowed = This block runs Lua that hasn’t been allowed for this file.
