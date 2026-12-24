@@ -39,7 +39,7 @@ pub struct LogNoticeRequest {
     pub details: String,
     /// The shell window whose tab the notice is about; `None` for the active window.
     pub window: Option<SettingsWindowId>,
-    pub action: Option<LogNoticeAction>,
+    pub action: Option<Box<LogNoticeAction>>,
 }
 
 impl LogNoticeRequest {
@@ -65,7 +65,7 @@ impl LogNoticeRequest {
     }
 
     pub fn action(mut self, label_ftl: &'static str, command: &'static str, args: Value) -> Self {
-        self.action = Some(LogNoticeAction::new(label_ftl, command, args));
+        self.action = Some(Box::new(LogNoticeAction::new(label_ftl, command, args)));
         self
     }
 }
