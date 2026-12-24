@@ -17,6 +17,7 @@ hikari-automation = { path = "../automation" }
 hikari-base64.workspace = true
 hikari-document.workspace = true
 hikari-hotkeys.workspace = true
+hikari-hss.workspace = true
 hikari-hss-session = { path = "../hss-session" }
 hikari-lua-protocol = { path = "../lua-protocol" }
 hikari-media-helper.workspace = true
@@ -33,7 +34,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-hikari-hss.workspace = true
 hikari-settings.workspace = true
 
 [lints]
