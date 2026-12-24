@@ -867,12 +867,14 @@ style: Default
             assert_eq!(buttons(cx), None);
             let session = opened.workspace.read(cx).session_entity(opened.id).unwrap();
             session.update(cx, |session, cx| session.undo(cx));
+            assert_eq!(buttons(cx), Some(2), "the edits can be baked again");
             save_document(opened.id, None, cx).unwrap();
             assert!(opened.file().contains("[effect"));
             assert_eq!(fs::read_to_string(&ass).unwrap(), by_hand);
             assert!(buttons(cx).is_some(), "an undone bake settles nothing");
 
             session.update(cx, |session, cx| session.redo(cx));
+            assert_eq!(buttons(cx), None);
             save_document(opened.id, None, cx).unwrap();
             assert_eq!(buttons(cx), None);
             assert!(opened.file().contains("> By hand"));
