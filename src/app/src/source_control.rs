@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, HashSet};
+use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::{env, fs};
 
 use futures::channel::oneshot;
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Task, Window};
