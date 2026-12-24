@@ -44,20 +44,24 @@ fn misses_lines(id: DocumentId, cx: &App) -> bool {
 }
 
 fn text(id: DocumentId, waiting: WaitingLua, cx: &App) -> String {
-    let (key, count) = match (waiting.templates, misses_lines(id, cx)) {
-        (0, true) => ("hss-bar-graphs", waiting.graphs),
-        (0, false) => ("hss-bar-graphs-waiting", waiting.graphs),
-        (templates, true) => ("hss-bar-templates", templates),
-        (templates, false) => ("hss-bar-templates-waiting", templates),
+    let misses_lines = misses_lines(id, cx);
+    let (key, count) = match (waiting.templates, waiting.graphs) {
+        (0, graphs) if misses_lines => ("hss-bar-graphs", graphs),
+        (0, graphs) => ("hss-bar-graphs-waiting", graphs),
+        (templates, 0) if misses_lines => ("hss-bar-templates", templates),
+        (templates, 0) => ("hss-bar-templates-waiting", templates),
+        _ if misses_lines => return tr(cx, "hss-bar-templates-and-graphs").to_string(),
+        _ => return tr(cx, "hss-bar-templates-and-graphs-waiting").to_string(),
     };
     let count = i64::try_from(count).unwrap_or(i64::MAX);
     tr_count(cx, key, count, &[]).to_string()
 }
 
 fn run_label(waiting: WaitingLua) -> &'static str {
-    match waiting.templates {
-        0 => "hss-bar-run-graphs",
-        _ => "hss-bar-run-templates",
+    match (waiting.templates, waiting.graphs) {
+        (0, _) => "hss-bar-run-graphs",
+        (_, 0) => "hss-bar-run-templates",
+        _ => "hss-bar-run-templates-and-graphs",
     }
 }
 
@@ -190,6 +194,7 @@ mod tests {
     use hikari_hss_session::edit_hss;
     use hikari_settings::Defaults;
     use hikari_shell::{SettingsEntity, SettingsHandle, hss_lua_saved};
+    use hikari_subtitle::{Line, SharedLine};
     use serde_json::json;
     use std::cell::Cell;
     use std::rc::Rc;
@@ -207,25 +212,46 @@ mod tests {
         desk.workspace.read(cx).active_document().unwrap()
     }
 
-    fn set_body(desk: &Desk, id: DocumentId, body: &str, cx: &mut App) {
+    fn run(
+        desk: &Desk,
+        id: DocumentId,
+        edit: impl FnOnce(&mut SubtitleDocument) -> bool,
+        cx: &mut App,
+    ) {
         let session = desk.workspace.read(cx).session_entity(id).unwrap();
         session.update(cx, |session, cx| {
             let revision = session.session().revision();
-            let edit = |doc: &mut SubtitleDocument| {
-                let changed = edit_hss(doc, |hss| {
-                    for block in &mut hss.blocks {
-                        if let HssBlock::Template(template) = block {
-                            template.body = vec![body.to_owned()];
-                            template.meta.edited = true;
-                        }
-                    }
-                    Ok::<_, Infallible>(())
-                });
-                changed.is_ok()
-            };
             let command = Command::new("Edit", revision, BTreeSet::new(), true, edit);
             session.run(command, cx).unwrap();
         });
+    }
+
+    fn set_body(desk: &Desk, id: DocumentId, body: &str, cx: &mut App) {
+        let edit = |doc: &mut SubtitleDocument| {
+            let changed = edit_hss(doc, |hss| {
+                for block in &mut hss.blocks {
+                    if let HssBlock::Template(template) = block {
+                        template.body = vec![body.to_owned()];
+                        template.meta.edited = true;
+                    }
+                }
+                Ok::<_, Infallible>(())
+            });
+            changed.is_ok()
+        };
+        run(desk, id, edit, cx);
+    }
+
+    fn set_actor(desk: &Desk, id: DocumentId, actor: &str, cx: &mut App) {
+        let edit = |doc: &mut SubtitleDocument| {
+            let line = doc.lines().next().unwrap();
+            let line = Line {
+                actor: actor.into(),
+                ..Line::clone(line)
+            };
+            doc.replace_line(SharedLine::new(line))
+        };
+        run(desk, id, edit, cx);
     }
 
     #[gpui::test]
@@ -266,6 +292,34 @@ mod tests {
             let other = open(&desk, "ep.hss", cx);
             assert!(asks(other, cx), "changed outside");
         });
+    }
+
+    #[gpui::test]
+    fn an_actor_that_becomes_part_of_the_code_asks_again(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let desk = Desk::new("hss-lua-actor", cx);
+            let file = KARAOKE.replace("!syl.i!", "!fx(\"$actor\")!");
+            fs::write(desk.folder.join("ep.hss"), file).unwrap();
+            let id = open(&desk, "ep.hss", cx);
+            allow_hss_lua(id, cx);
+            assert!(waiting_hss_lua(id, cx).is_none());
+
+            set_actor(&desk, id, "Mai", cx);
+            assert!(waiting_hss_lua(id, cx).is_some());
+            assert!(lua_bar(id, cx).is_some());
+            allow_hss_lua(id, cx);
+            assert!(waiting_hss_lua(id, cx).is_none());
+        });
+    }
+
+    #[test]
+    fn the_button_names_all_that_it_allows() {
+        let label = |templates, graphs| run_label(WaitingLua { templates, graphs });
+        assert_eq!(label(2, 0), "hss-bar-run-templates");
+        assert_eq!(label(0, 1), "hss-bar-run-graphs");
+        assert_eq!(label(2, 1), "hss-bar-run-templates-and-graphs");
     }
 
     #[gpui::test]

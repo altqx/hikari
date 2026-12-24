@@ -1696,8 +1696,10 @@ impl LineEditorState {
         self.active_end_ms = end_ms;
         let active_text = if self.translation_mode && !self.raw_text[1].is_empty() {
             &self.raw_text[1]
+        } else if let Some(syllables) = &self.syllables {
+            syllables.drawn()
         } else {
-            self.stored_text(EditorTextRole::Original)
+            &self.raw_text[0]
         };
         self.measures = measure_line(active_text, self.format, self.measure_options());
         self.cps = legacy_cps(self.measures.chars, start_ms, end_ms);

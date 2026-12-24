@@ -1077,6 +1077,10 @@ pub trait VisualHost {
     fn video_time_ms(&self) -> i64 {
         0
     }
+    /// How far the picture shows `line` from its place on [`view`](Self::view), in script pixels.
+    fn shown_beside(&self, _line: LineId) -> PointF {
+        PointF::default()
+    }
     fn timebase(&self) -> LegacyTimebase {
         LegacyTimebase::default()
     }

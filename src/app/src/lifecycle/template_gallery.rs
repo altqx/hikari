@@ -766,7 +766,7 @@ impl Gallery {
             .bg(p.field)
             .border_1()
             .border_color(if is_chosen { p.accent } else { p.line })
-            .hover(|style| style.border_color(p.accent))
+            .hover(|style| style.border_color(if is_chosen { p.accent } else { p.muted }))
             .cursor_pointer()
             .role(accesskit::Role::Button)
             .aria_label(label)

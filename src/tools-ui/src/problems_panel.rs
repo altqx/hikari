@@ -1649,10 +1649,9 @@ impl ProblemsPanelView {
                     self.file_entry(index, found, file, document, &name, i18n)
                 });
                 let of_blocks = made_problems::entries(id, document, &name, cx);
-                let found: Vec<_> = of_text
-                    .chain(of_blocks)
-                    .take(MOST_PROBLEMS_PER_DOCUMENT)
-                    .collect();
+                let mut found: Vec<_> = of_text.chain(of_blocks).collect();
+                found.sort_by_key(|entry| entry.severity != ProblemSeverity::Error);
+                found.truncate(MOST_PROBLEMS_PER_DOCUMENT);
                 problems = found.len();
                 if !found.is_empty() {
                     sources.push(SourceCountChip {
@@ -2315,7 +2314,7 @@ impl ProblemsPanelView {
             kind_qc: t(kind_id(NoteKind::Qc)),
             about: t("qc-notes-for"),
             about_time: t("qc-notes-for-a-time"),
-            whole_file: t("qc-notes-whole-file"),
+            whole_file: t("qc-notes-the-file"),
         }
     }
 
