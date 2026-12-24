@@ -105,19 +105,15 @@ impl ReviewController {
         recorded
     }
 
-    pub fn waiting(&self, document: DocumentId, current: &SubtitleDocument) -> usize {
+    pub fn waiting(&self, document: DocumentId, session: &DocumentSession) -> usize {
         let review = self.review.lock().unwrap_or_else(|e| e.into_inner());
-        review.pending(document, current).len()
+        review.pending(document, session).len()
     }
 
-    pub fn turns(
-        &self,
-        document: DocumentId,
-        current: &SubtitleDocument,
-    ) -> Vec<ReviewTurnSummary> {
+    pub fn turns(&self, document: DocumentId, session: &DocumentSession) -> Vec<ReviewTurnSummary> {
         let review = self.review.lock().unwrap_or_else(|e| e.into_inner());
         let mut waiting_by_change: HashMap<u64, usize> = HashMap::new();
-        for pending in review.pending(document, current) {
+        for pending in review.pending(document, session) {
             *waiting_by_change.entry(pending.change).or_insert(0) += 1;
         }
 
@@ -155,7 +151,7 @@ impl ReviewController {
     pub fn keep(
         &self,
         document: DocumentId,
-        current: &SubtitleDocument,
+        session: &DocumentSession,
         change: Option<u64>,
         item: Option<usize>,
     ) {
@@ -163,7 +159,7 @@ impl ReviewController {
             let mut review = self.review.lock().unwrap_or_else(|e| e.into_inner());
             review.keep(
                 document,
-                current,
+                session,
                 ReviewTarget {
                     change,
                     item,

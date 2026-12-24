@@ -50,6 +50,24 @@ pub struct Step<L: Clone> {
     pub active_row: usize,
     touched_ids: BTreeSet<LineId>,
     added_bytes: usize,
+    /// Contents of the steps that became part of this one, ascending.
+    absorbed: Vec<u64>,
+}
+
+impl<L: Clone> Step<L> {
+    fn absorb(&mut self, earlier: impl IntoIterator<Item = Step<L>>) {
+        let mut absorbed = Vec::new();
+        for mut step in earlier {
+            if absorbed.is_empty() {
+                absorbed = step.absorbed;
+            } else {
+                absorbed.append(&mut step.absorbed);
+            }
+            absorbed.push(step.content);
+        }
+        absorbed.append(&mut self.absorbed);
+        self.absorbed = absorbed;
+    }
 }
 
 /// What a jump through history did.
@@ -181,6 +199,7 @@ impl<L: LinePayload> History<L> {
             active_row: 0,
             touched_ids: BTreeSet::new(),
             added_bytes: 0,
+            absorbed: Vec::new(),
         });
         Self {
             steps,
@@ -269,6 +288,19 @@ impl<L: LinePayload> History<L> {
         self.steps.iter().position(|step| step.content == content)
     }
 
+    /// Whether the current Document still builds on a step made after the content `after`, up to `last`: false once
+    /// those steps are undone, also when other steps took their place.
+    pub fn builds_on(&self, after: u64, last: u64) -> bool {
+        let at = self.steps.partition_point(|step| step.content <= after);
+        if at > self.cursor {
+            return false;
+        }
+        let step = &self.steps[at];
+        let absorbed = step.absorbed.partition_point(|&content| content <= after);
+        let first = step.absorbed.get(absorbed).copied();
+        first.unwrap_or(step.content) <= last
+    }
+
     fn take_content(&mut self) -> u64 {
         let content = self.next_content;
         self.next_content += 1;
@@ -309,6 +341,7 @@ impl<L: LinePayload> History<L> {
                 step.touched_ids.clear();
             }
             step.document = document;
+            step.absorbed.push(step.content);
             step.content = content;
             Self::record(&before.document, step, touched);
             step.added_bytes = step
@@ -329,6 +362,7 @@ impl<L: LinePayload> History<L> {
             active_row: 0,
             touched_ids: BTreeSet::new(),
             added_bytes: 0,
+            absorbed: Vec::new(),
         };
         Self::record(before, &mut step, touched);
         step.added_bytes = step
@@ -345,10 +379,11 @@ impl<L: LinePayload> History<L> {
     }
 
     fn drop_oldest(&mut self) {
-        self.steps.pop_front();
-        if let Some(front) = self.steps.front_mut() {
+        let oldest = self.steps.pop_front();
+        if let (Some(oldest), Some(front)) = (oldest, self.steps.front_mut()) {
             self.history_bytes -= front.added_bytes;
             front.added_bytes = 0;
+            front.absorb([oldest]);
         }
         self.cursor = self.cursor.saturating_sub(1);
         self.dropped += 1;
@@ -409,11 +444,12 @@ impl<L: LinePayload> History<L> {
         }
         let touched = lines_touched(&self.steps[from].document, &self.steps[to].document);
         let folded: usize = (from + 1..to).map(|i| self.steps[i].added_bytes).sum();
-        let step = &mut self.steps[to];
+        let between: Vec<Step<L>> = self.steps.drain(from + 1..to).collect();
+        let step = &mut self.steps[from + 1];
         step.name = name;
         step.touched = touched;
         step.added_bytes += folded;
-        self.steps.drain(from + 1..to);
+        step.absorb(between);
         if self.cursor >= to {
             self.cursor -= to - from - 1;
         }

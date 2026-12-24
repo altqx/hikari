@@ -1,6 +1,6 @@
 use hikari_document::{
-    Command, CommandRefusal, ContentId, DocumentId, DocumentSession, Line, LineId, SharedLine,
-    SubtitleDocument, same_line_fields,
+    Command, CommandRefusal, ContentId, DocumentId, DocumentSession, Line, LineId, SessionSerial,
+    SharedLine, SubtitleDocument, same_line_fields,
 };
 use hikari_subtitle::{Record, SectionKind, decode_styles, style_raw_fields};
 use std::cell::OnceCell;
@@ -38,8 +38,16 @@ pub struct ReviewChange {
     pub document: DocumentId,
     pub caller: String,
     pub name: String,
+    pub session: SessionSerial,
+    pub previous: ContentId,
     pub step: ContentId,
     pub items: Vec<ReviewItem>,
+}
+
+impl ReviewChange {
+    fn is_undone_in(&self, session: &DocumentSession) -> bool {
+        self.session == session.serial() && !session.builds_on(self.previous, self.step)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,6 +271,8 @@ impl AiReview {
             document,
             caller: caller_label.to_owned(),
             name: name.into(),
+            session: session.serial(),
+            previous,
             step,
             items,
         });
@@ -287,14 +297,13 @@ impl AiReview {
             .collect()
     }
 
-    pub fn pending(&self, document: DocumentId, current: &SubtitleDocument) -> Vec<PendingItem> {
+    pub fn pending(&self, document: DocumentId, session: &DocumentSession) -> Vec<PendingItem> {
         let mine: Vec<&ReviewChange> = self
             .changes
             .iter()
             .filter(|c| c.document == document)
             .collect();
-        let now = Snapshot::new(current);
-        live_items(&mine, &now, |item| !item.settled)
+        live_items(&mine, session, |item| !item.settled)
             .into_iter()
             .map(|live| PendingItem {
                 change: mine[live.change].id,
@@ -304,9 +313,9 @@ impl AiReview {
             .collect()
     }
 
-    pub fn pending_lines(&self, document: DocumentId, current: &SubtitleDocument) -> usize {
+    pub fn pending_lines(&self, document: DocumentId, session: &DocumentSession) -> usize {
         let mut lines = BTreeSet::new();
-        for p in self.pending(document, current) {
+        for p in self.pending(document, session) {
             if let Some(change) = self.change(p.change)
                 && change.items[p.item].kind == ItemKind::Line
             {
@@ -329,8 +338,8 @@ impl AiReview {
         steps
     }
 
-    pub fn keep(&mut self, document: DocumentId, current: &SubtitleDocument, target: ReviewTarget) {
-        let picks = self.waiting_indices(document, current, target);
+    pub fn keep(&mut self, document: DocumentId, session: &DocumentSession, target: ReviewTarget) {
+        let picks = self.waiting_indices(document, session, target);
         for (change_idx, item_idx) in picks {
             self.changes[change_idx].items[item_idx].settled = true;
         }
@@ -339,10 +348,10 @@ impl AiReview {
     pub fn edited_since(
         &self,
         document: DocumentId,
-        current: &SubtitleDocument,
+        session: &DocumentSession,
         target: ReviewTarget,
     ) -> Vec<PendingItem> {
-        self.pending(document, current)
+        self.pending(document, session)
             .into_iter()
             .filter(|p| {
                 p.edited_since
@@ -365,12 +374,12 @@ impl AiReview {
     ) -> Result<bool, CommandRefusal> {
         let current = session.document();
         let skip: HashSet<(u64, usize)> = self
-            .edited_since(document, current, target)
+            .edited_since(document, session, target)
             .into_iter()
             .map(|p| (p.change, p.item))
             .collect();
         let picked: Vec<(usize, usize)> = self
-            .waiting_indices(document, current, target)
+            .waiting_indices(document, session, target)
             .into_iter()
             .filter(|&(change_idx, item_idx)| {
                 force || !skip.contains(&(self.changes[change_idx].id, item_idx))
@@ -450,7 +459,6 @@ impl AiReview {
                 .iter()
                 .filter(|c| c.document == document && c.turn >= turn)
                 .collect();
-            let now = Snapshot::new(session.document());
             let mut entry = CheckpointDocument {
                 document,
                 lines: 0,
@@ -459,7 +467,7 @@ impl AiReview {
             };
             let mut lines = BTreeSet::new();
             let mut edited = HashSet::new();
-            for live in live_items(&mine, &now, |item| !item.undone) {
+            for live in live_items(&mine, session, |item| !item.undone) {
                 let item = &mine[live.change].items[live.item];
                 if item.kind != ItemKind::Line {
                     entry.others += 1;
@@ -504,8 +512,7 @@ impl AiReview {
                 .collect();
             let mine: Vec<&ReviewChange> =
                 mine_indices.iter().map(|&idx| &self.changes[idx]).collect();
-            let now = Snapshot::new(session.document());
-            let live: Vec<Live> = live_items(&mine, &now, |item| !item.undone)
+            let live: Vec<Live> = live_items(&mine, session, |item| !item.undone)
                 .into_iter()
                 .filter(|l| force || !l.edited_since)
                 .collect();
@@ -748,7 +755,7 @@ impl AiReview {
     fn waiting_indices(
         &self,
         document: DocumentId,
-        current: &SubtitleDocument,
+        session: &DocumentSession,
         target: ReviewTarget,
     ) -> Vec<(usize, usize)> {
         let mine_indices: Vec<usize> = self
@@ -758,9 +765,8 @@ impl AiReview {
             .filter_map(|(idx, c)| (c.document == document).then_some(idx))
             .collect();
         let mine: Vec<&ReviewChange> = mine_indices.iter().map(|&idx| &self.changes[idx]).collect();
-        let now = Snapshot::new(current);
         let mut out = Vec::new();
-        for live in live_items(&mine, &now, |item| !item.settled) {
+        for live in live_items(&mine, session, |item| !item.settled) {
             let change_idx = mine_indices[live.change];
             let change = &self.changes[change_idx];
             if target.change.is_some_and(|id| change.id != id) {
@@ -1144,13 +1150,17 @@ struct Live {
 
 fn live_items(
     changes: &[&ReviewChange],
-    now: &Snapshot<'_>,
+    session: &DocumentSession,
     mut pick: impl FnMut(&ReviewItem) -> bool,
 ) -> Vec<Live> {
     let mut out = Vec::new();
     let mut newest: HashMap<ItemKey, usize> = HashMap::new();
     let mut matches: Vec<bool> = Vec::new();
+    let now = Snapshot::new(session.document());
     for (c, change) in changes.iter().enumerate() {
+        if change.is_undone_in(session) {
+            continue;
+        }
         for (i, item) in change.items.iter().enumerate() {
             if !pick(item) {
                 continue;
