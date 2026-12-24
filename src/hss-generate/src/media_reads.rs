@@ -32,6 +32,11 @@ fn takes_frame_times(block: &HssBlock) -> bool {
     }
 }
 
+/// Whether the Lines of `file` depend on the frame times of its video.
+pub fn reads_frame_times(file: &GeneratorFile<'_>) -> bool {
+    MediaReads::of(file, None).frame_times
+}
+
 const HOST_NAMES: [&str; 2] = ["_G", "tenv"];
 
 /// Whether a template's Lua can get at `aegisub.video_size` and the like, which only these two names lead to.

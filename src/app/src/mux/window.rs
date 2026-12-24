@@ -61,7 +61,7 @@ use crate::lifecycle::dialog_window::{
     icon_text_button, open_dialog, palette, plain_button, primary_button, retitle_with_language,
     row, tr, tr_args, tr_count,
 };
-use crate::line_generators::SavedFileGenerators;
+use crate::line_generators::{MuxedVideo, SavedFileGenerators};
 
 pub(super) const MUX_WINDOW: &str = "muxToMkv";
 
@@ -609,7 +609,7 @@ impl MuxWindow {
         let Some(first) = files.first() else {
             return;
         };
-        let video_size = video.source.video_size();
+        let (muxed, size) = (video.file.clone(), video.source.video_size());
         self.read_count += 1;
         let read = self.read_count;
         self.reading = Some(first.clone());
@@ -618,7 +618,8 @@ impl MuxWindow {
         let lines = self.saved_lines(cx);
         let added = on_own_thread(move || {
             let read = files.into_iter().map(|file| {
-                let added = script.add(&tools, &file, &lines.of(&file, video_size));
+                let video = MuxedVideo { file: &muxed, size };
+                let added = script.add(&tools, &file, &lines.of(&file, Some(video)));
                 added.map_err(|why| (file, why))
             });
             read.collect::<Vec<_>>()

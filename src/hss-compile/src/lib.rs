@@ -16,8 +16,8 @@ use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
 use hikari_hss::{
     CompileOptions, CompiledAss, GeneratorFailure, GeneratorProvider, HssDiagnostic, HssDocument,
-    HssSeverity, IncludeError, IncludeResolver, StyleBlock, TextDirection, compile_to_ass,
-    parse_hss,
+    HssSeverity, IncludeError, IncludeResolver, LiveBlocks, StyleBlock, TextDirection,
+    compile_to_ass, parse_hss,
 };
 use hikari_hss_generate::{CacheSetup, FinishedLines, read_back};
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
@@ -72,6 +72,14 @@ pub fn compile_document(
 ) -> Result<Compiled, CompileFailure> {
     let save = saved_as(document, job.file)?;
     compile_source(job, &save.bytes, &save.added_files)
+}
+
+/// Whether the generated Lines of `source`, the bytes of `file`, depend on the frame times of its video.
+pub fn reads_frame_times(file: &Path, project: Option<&Path>, source: &[u8]) -> bool {
+    let files = SourceFiles::new(file, project, &[]);
+    let document = parse_hss(source).document;
+    let blocks = LiveBlocks::new(document, Some(&files), &CompileOptions::default());
+    blocks.is_ok_and(|blocks| hikari_hss_generate::reads_frame_times(&blocks.file()))
 }
 
 fn saved_as(document: &SubtitleDocument, file: &Path) -> Result<HssSave, CompileFailure> {

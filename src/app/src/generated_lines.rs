@@ -32,6 +32,7 @@ use crate::lifecycle::change_generated::tell_left_out_changes;
 use crate::lifecycle::dialog_window::tr_count;
 use crate::lifecycle::hss_finished::{finished_files, set_found};
 use crate::line_generators::LineGenerators;
+use crate::named_video::frame_times_of;
 use crate::video_wiring::{forget_script, live_video, shows_typing, typed_document};
 use crate::window_media::media_window;
 
@@ -39,7 +40,6 @@ const TYPING: Duration = Duration::from_millis(150);
 const BEFORE_MAKING_SHOWS: Duration = Duration::from_millis(300);
 const BEFORE_TOAST: Duration = Duration::from_millis(700);
 const BETWEEN_PICTURES: Duration = Duration::from_millis(250);
-const MAX_FRAMES: i64 = 4_000_000;
 
 /// The media that a document was last shown with.
 #[derive(Clone, Default)]
@@ -346,12 +346,7 @@ pub(crate) fn follow_media(cx: &mut App) {
     let seen = SeenMedia {
         timeline: Some(timeline.generation()),
         size,
-        frame_times: timeline.video().and_then(|_| {
-            let codes = timeline.timecodes();
-            let frames = 0..codes.frame_count().min(MAX_FRAMES);
-            let starts: Option<Vec<i64>> = frames.map(|frame| codes.ms_at_frame(frame)).collect();
-            FrameTimes::from_frame_starts(starts?)
-        }),
+        frame_times: (timeline.video()).and_then(|_| frame_times_of(timeline.timecodes())),
         sound: timeline
             .audio()
             .map(|audio| format!("{:?} {audio:?}", timeline.audio_path())),

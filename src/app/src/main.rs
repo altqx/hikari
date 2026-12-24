@@ -55,6 +55,7 @@ mod media_tabs;
 mod minor_dialogs;
 mod motion_wiring;
 mod mux;
+mod named_video;
 mod node_mode;
 mod panels;
 mod picture_click;

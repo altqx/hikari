@@ -8,6 +8,7 @@ use std::sync::Arc;
 use gpui::{App, Global};
 use hikari_document::DocumentId;
 use hikari_export::ExportOptions;
+use hikari_ffms2::Ffms2DecoderFactory;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_fonts_ui::{FontCatalogsHandle, FontServiceGlobal};
@@ -15,7 +16,7 @@ use hikari_hss::{
     CompileError, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorProvider, GraphBlock,
     HssBlock, HssId, KaraokeBlock, MotionBlock, TemplateBlock,
 };
-use hikari_hss_compile::{CompileJob, Target, own_fonts};
+use hikari_hss_compile::{CompileJob, Target, own_fonts, reads_frame_times};
 use hikari_hss_generate::{
     CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, Generators, Inputs, LuaPermission,
     Services, Stop,
@@ -26,8 +27,12 @@ use hikari_shell::{RememberedLua, WorkspaceHandle};
 use hikari_tools_ui::hss_export::WithGenerators;
 use hikari_workspace::nearest_project_root;
 
+use crate::api_host::ApiVideoDecoders;
+use crate::audio_wiring::index_files_in;
 use crate::file_fonts::FileFonts;
 use crate::lifecycle::hss_finished::{lines_of, may_use_finished_lines, may_use_finished_lines_in};
+use crate::mux::open_saved_hss;
+use crate::named_video::{NamedVideo, ReadVideo, VideoReader};
 use crate::projects::{TrustedFolders, real_folder};
 
 const CACHE_FOLDER: &str = "generated";
@@ -40,6 +45,14 @@ impl Global for AppCache {}
 pub(crate) fn install_cache(user_cache: &Path, cx: &mut App) {
     let cache = GeneratedCache::new(user_cache.join(CACHE_FOLDER));
     cx.set_global(AppCache(Arc::new(cache)));
+}
+
+/// What the Lines of a saved file need on the command line, which has no window.
+pub(crate) fn install_for_command(user_cache: &Path, cx: &mut App) {
+    install_cache(user_cache, cx);
+    let index_files = Some(index_files_in(user_cache));
+    let videos = Ffms2DecoderFactory::new(0, crate::media_helper_path(), index_files);
+    cx.set_global(ApiVideoDecoders(Arc::new(videos)));
 }
 
 fn app_cache(cx: &App) -> Option<Arc<GeneratedCache>> {
@@ -153,6 +166,14 @@ pub(crate) struct SavedFileGenerators {
     remembered: RememberedLua,
     /// What the open videos give the files that are open too.
     open: HashMap<PathBuf, Inputs>,
+    videos: Option<VideoReader>,
+}
+
+/// The video that a saved file is muxed with.
+#[derive(Clone, Copy)]
+pub(crate) struct MuxedVideo<'a> {
+    pub file: &'a Path,
+    pub size: Option<(u32, u32)>,
 }
 
 impl SavedFileGenerators {
@@ -178,6 +199,7 @@ impl SavedFileGenerators {
             trusted: TrustedFolders::of(cx),
             remembered: RememberedLua::of(cx),
             open: inputs_of_open_files(cx),
+            videos: VideoReader::of(cx),
         }
     }
 
@@ -207,6 +229,7 @@ impl SavedFileGenerators {
             trusted: TrustedFolders::of(cx),
             remembered: RememberedLua::default(),
             open: HashMap::new(),
+            videos: VideoReader::of(cx),
         }
     }
 
@@ -222,21 +245,22 @@ impl SavedFileGenerators {
         self
     }
 
-    pub(crate) fn of(&self, file: &Path, video_size: Option<(u32, u32)>) -> LineGenerators {
+    pub(crate) fn of(&self, file: &Path, muxed: Option<MuxedVideo<'_>>) -> LineGenerators {
         let source = match self.of_any_file.leaves_lines_out {
             true => Vec::new(),
             false => fs::read(file).unwrap_or_default(),
         };
         let (own, _) = own_fonts(file, nearest_project_root(file).as_deref(), &source);
-        self.with_own_fonts(file, own, video_size)
+        self.with_own_fonts(file, &source, own, muxed)
     }
 
-    /// As [`Self::of`], with the fonts that `file` brings read already.
+    /// As [`Self::of`], with `source`, the bytes of `file`, and the fonts it brings read already.
     pub(crate) fn with_own_fonts(
         &self,
         file: &Path,
+        source: &[u8],
         own: Vec<(String, Vec<u8>)>,
-        video_size: Option<(u32, u32)>,
+        muxed: Option<MuxedVideo<'_>>,
     ) -> LineGenerators {
         let own = own.into_iter().map(|(name, bytes)| FontAttachment {
             name,
@@ -246,17 +270,44 @@ impl SavedFileGenerators {
         let service = self.font_service.clone();
         let mut generators = self.of_any_file.clone();
         generators.fonts = service.map(|service| Arc::new(FileFonts::new(service, fonts)));
-        generators.inputs.video_size = video_size;
+        let inputs = &mut generators.inputs;
+        inputs.video_size = muxed.and_then(|muxed| muxed.size);
         if let Some(open) = self.open.get(&resolved(file)) {
-            generators.inputs.frame_times = open.frame_times.clone();
-            generators.inputs.video_size = video_size.or(open.video_size);
-            generators.inputs.services.audio = open.services.audio.clone();
+            inputs.frame_times = open.frame_times.clone();
+            inputs.video_size = inputs.video_size.or(open.video_size);
+            inputs.services.audio = open.services.audio.clone();
+        }
+        if inputs.frame_times.is_none()
+            && let Some(read) = self.video_for(file, source, muxed)
+        {
+            inputs.frame_times = read.frame_times;
+            inputs.video_size = inputs.video_size.or(read.size);
         }
         generators.inputs.lua = match self.trusts(file) {
             true => LuaPermission::Allowed,
             false => LuaPermission::Only(Arc::new(self.remembered.in_file(file))),
         };
         generators
+    }
+
+    /// The video that the file names, or the one it is muxed with. It is read only when the Lines
+    /// depend on its frame times.
+    fn video_for(
+        &self,
+        file: &Path,
+        source: &[u8],
+        muxed: Option<MuxedVideo<'_>>,
+    ) -> Option<ReadVideo> {
+        if !reads_frame_times(file, nearest_project_root(file).as_deref(), source) {
+            return None;
+        }
+        let reader = self.videos.as_ref()?;
+        let stop = &self.of_any_file.inputs.stop;
+        let named = NamedVideo::of(&open_saved_hss(source, file), file);
+        let named = named.and_then(|named| named.read(reader, stop));
+        named
+            .filter(|read| read.frame_times.is_some())
+            .or_else(|| reader.read(muxed?.file, None, stop))
     }
 
     pub(crate) fn trusts(&self, file: &Path) -> bool {

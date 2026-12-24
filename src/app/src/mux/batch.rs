@@ -18,7 +18,7 @@ use hikari_matroska::mux::{
 use hikari_shell::OpenProject;
 use hikari_subtitle::{Document, SharedLine};
 
-use crate::line_generators::SavedFileGenerators;
+use crate::line_generators::{MuxedVideo, SavedFileGenerators};
 
 use super::fonts::{FontCheck, FontCheckError, FontInputs, FontProof, check_fonts, unchecked};
 use super::hashes::input_hash;
@@ -254,7 +254,11 @@ impl Batch {
         let (title, place) = (name.into_owned(), Some(file.to_path_buf()));
         let script = match subtitles {
             Subtitles::Hss(document) => {
-                let generators = lines.of(file, source.video_size());
+                let muxed = MuxedVideo {
+                    file: &video,
+                    size: source.video_size(),
+                };
+                let generators = lines.of(file, Some(muxed));
                 Script::of_hss(&document, title, place, &generators)
             }
             Subtitles::Ass(ass) => Script::write(ass, title, place).map_err(NotCopied::Io),

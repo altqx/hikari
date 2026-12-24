@@ -30,7 +30,7 @@ use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
 use crate::lifecycle::hss_lua_bar::ask_before_compile;
-use crate::line_generators::{LineGenerators, SavedFileGenerators};
+use crate::line_generators::{LineGenerators, MuxedVideo, SavedFileGenerators};
 use crate::video_wiring::live_video;
 use crate::window_media::for_window;
 
@@ -364,7 +364,7 @@ fn not_writable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
     }
 }
 
-fn open_saved_hss(bytes: &[u8], file: &Path) -> SubtitleDocument {
+pub(crate) fn open_saved_hss(bytes: &[u8], file: &Path) -> SubtitleDocument {
     let root = nearest_project_root(file);
     SubtitleDocument::new(open_hss_file(bytes, file, root.as_deref()).document)
 }
@@ -545,8 +545,13 @@ fn video_of(
         attached: attached.filter_map(Result::ok).collect(),
         hss_chapters: script.write_chapters(tools.version)?,
     };
+    let muxed = video.file.clone();
+    let muxed = MuxedVideo {
+        file: &muxed,
+        size: video_size,
+    };
     for file in other.tracks {
-        match script.add(tools, &file, &lines.of(&file, video_size)) {
+        match script.add(tools, &file, &lines.of(&file, Some(muxed))) {
             Ok(added) => video.push(added),
             Err(why) => video.not_added.push((file, why)),
         }

@@ -33,7 +33,7 @@ use super::presets::PresetList;
 use super::recipe::{Chosen, Export, Part, import_as_recipe};
 use super::{chosen_folder, find_tools, text};
 use crate::lifecycle::dialog_window::{tr, tr_args, tr_count};
-use crate::line_generators::{SavedFileGenerators, install_cache};
+use crate::line_generators::{SavedFileGenerators, install_for_command};
 use crate::projects;
 
 const USAGE: &str = "\
@@ -59,7 +59,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     let ending = Rc::clone(&ended);
     gpui_platform::headless().run(move |cx: &mut App| {
         let unread = install(cx);
-        install_cache(UserFolder::current().cache(), cx);
+        install_for_command(UserFolder::current().cache(), cx);
         ending.set(match (MuxCli::parse(&args), unread) {
             (Err(why), _) => {
                 eprintln!("{}\n{USAGE}", text::error(&why, cx));
