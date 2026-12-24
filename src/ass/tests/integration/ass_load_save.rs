@@ -4,11 +4,10 @@ use hikari_ass::{
     parse_extradata_line, with_extradata, with_generator_comment, without_extradata,
 };
 use hikari_subtitle::{
-    Arranged, AttachedFontsKey, AttachmentKind, DiagnosticKind, Document, DocumentTime, Extradata,
-    GroupMarker, Line, LineFields, LineId, LineVisibility, Record, SectionKind, SharedLine,
-    SourceSpan, SubtitleFormat, TextEncoding, attached_fonts, attached_fonts_key, attachment_bytes,
-    attachment_name, attachments, decode_ass_attachment, embedding_restricted,
-    encode_ass_attachment,
+    Arranged, AttachmentKind, DiagnosticKind, Document, DocumentTime, Extradata, GroupMarker, Line,
+    LineFields, LineId, LineVisibility, Record, SectionKind, SharedLine, SourceSpan,
+    SubtitleFormat, TextEncoding, attached_fonts, attachment_bytes, attachment_name, attachments,
+    decode_ass_attachment, embedding_restricted, encode_ass_attachment,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -1935,11 +1934,6 @@ fn ass_attachments_keeps_every_font_of_every_section() {
     assert_eq!(fonts[0].bytes, a);
     assert_eq!(fonts[1].name, b"b.otf");
     assert_eq!(fonts[1].bytes, b);
-    assert_ne!(attached_fonts_key(doc.parts()), AttachedFontsKey::default());
-    assert_eq!(
-        attached_fonts_key(doc_from(b"[Script Info]\n").parts()),
-        AttachedFontsKey::default()
-    );
 }
 
 #[test]
