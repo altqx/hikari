@@ -750,6 +750,10 @@ impl MessageBoxView {
                                 NoticeSeverity::Info | NoticeSeverity::Question
                             ),
                         )
+                        .aria_description(spoken_message(
+                            &spec.text.clone().into(),
+                            spec.detail.clone().map(SharedString::from).as_ref(),
+                        ))
                         .child(card),
                 ),
         );
@@ -864,6 +868,13 @@ fn message_rows(
     scroll_area(div(), list, bar)
 }
 
+pub(crate) fn spoken_message(text: &SharedString, detail: Option<&SharedString>) -> SharedString {
+    match detail.filter(|detail| !detail.is_empty()) {
+        Some(detail) => format!("{text}\n{detail}").into(),
+        None => text.clone(),
+    }
+}
+
 /// The body of qt-final's `MessageBox`: the severity's icon beside the text and its detail.
 pub(crate) fn message_body(
     severity: NoticeSeverity,
@@ -881,11 +892,7 @@ pub(crate) fn message_body(
         NoticeSeverity::Info | NoticeSeverity::Question => c.text,
     };
     let detail = detail.filter(|detail| !detail.is_empty());
-    let spoken = [Some(&text), detail.as_ref()].into_iter().flatten();
-    let spoken = spoken
-        .map(SharedString::as_ref)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let spoken = spoken_message(&text, detail.as_ref());
     let row = div()
         .w_0()
         .min_w_full()

@@ -43,7 +43,7 @@ use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
 };
-use crate::popup_kit::{NoticeSeverity, message_body};
+use crate::popup_kit::{NoticeSeverity, message_body, spoken_message};
 use crate::preferences::ShellPreferences;
 use crate::seams_adapters::{SettingsHandle, ToastHandle};
 use crate::shell_windows::{
@@ -720,6 +720,8 @@ pub struct DialogWindowSpec {
     pub title: SharedString,
     /// The Fluent id of a title that follows the language; shown instead of `title`.
     pub title_ftl: Option<&'static str>,
+    /// What a screen reader says after the title when the dialog opens.
+    pub spoken_message: Option<SharedString>,
     pub modality: Modality,
     pub resizable: bool,
     pub closable: bool,
@@ -754,6 +756,7 @@ impl DialogWindowSpec {
             guide_id: None,
             title: title.into(),
             title_ftl: None,
+            spoken_message: None,
             modality: Modality::None,
             resizable: false,
             closable: true,
@@ -1404,6 +1407,13 @@ impl DialogHost {
                 None => window.focus(&focus, cx),
             }
         }
+        let message = match &dialog.body {
+            DialogBody::Spec { spec, .. } => spec
+                .message
+                .as_ref()
+                .map(|message| spoken_message(message, spec.detail.as_ref())),
+            DialogBody::View { spec, .. } => spec.spoken_message.clone(),
+        };
         let is_alert = match &dialog.body {
             DialogBody::Spec { spec, .. } => spec
                 .buttons
@@ -1424,6 +1434,7 @@ impl DialogHost {
                 .w_full()
                 .when(facts.resizable, |root| root.h_full())
                 .a11y_dialog(title.clone(), facts.modality != Modality::None, is_alert)
+                .when_some(message, |root, message| root.aria_description(message))
                 .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                     if is_user_guide_key(&event.keystroke, window, cx) {
                         open_guide(GuideSurface::Window, &guide_id, cx);
