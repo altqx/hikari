@@ -21,7 +21,7 @@ use hikari_shell::{
     register_inline_bar_source,
 };
 use hikari_subtitle::LineId;
-use hikari_tools_ui::{SHOW_PROBLEMS_COMMAND_ID, file_text};
+use hikari_tools_ui::{OpenFoundFile, SHOW_PROBLEMS_COMMAND_ID, file_text};
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
@@ -36,6 +36,7 @@ use crate::document_commands::{document_to_save, window_of};
 const CHECK_FOR_UPDATES: &str = "GLOBAL_CHECK_FOR_UPDATES";
 const SAVE_COPY: &str = "app.hss.save_copy";
 const FIND_INCLUDE: &str = "app.hss.find_include";
+const OPEN_INCLUDE: &str = "app.hss.open_include";
 const REMOVE_INCLUDE: &str = "app.hss.remove_include";
 const MOVE_TOGETHER: &str = "app.hss.move_together";
 const CLOSE_INCLUDE: &str = "app.hss.close_include_bar";
@@ -398,6 +399,35 @@ fn move_group_together(id: DocumentId, args: &Value, cx: &mut App) -> Result<Val
     Ok(Value::Null)
 }
 
+fn open_include(id: DocumentId, args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+    let path = {
+        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+        let Some(folder) = workspace.destination(id).and_then(Path::parent) else {
+            return Ok(Value::Null);
+        };
+        let Some(session) = workspace.session(id, cx) else {
+            return Ok(Value::Null);
+        };
+        let line = args
+            .get("line")
+            .and_then(Value::as_u64)
+            .map(LineId)
+            .or_else(|| session.selection().active);
+        let Some(file) =
+            line.and_then(|line| HssBinding::of(session.document())?.included_file(line))
+        else {
+            return Ok(Value::Null);
+        };
+        file.split('/')
+            .fold(folder.to_path_buf(), |path, part| path.join(part))
+    };
+    let window = window_of(id, cx).unwrap_or(WindowId(0));
+    if let Some(open) = cx.try_global::<OpenFoundFile>().map(|open| open.0) {
+        open(path, window, Box::new(|_, _| {}), cx);
+    }
+    Ok(Value::Null)
+}
+
 pub(super) fn register(cx: &mut App) {
     hss_video::register(cx);
     super::hss_lua_bar::register(cx);
@@ -414,6 +444,10 @@ pub(super) fn register(cx: &mut App) {
                 cx,
             );
             Ok(json!({ "picker": true }))
+        });
+        reg.register_handler(OPEN_INCLUDE, |args, window, cx| {
+            let id = document_to_save(window.as_deref(), cx)?;
+            open_include(id, args, cx)
         });
         reg.register_handler(REMOVE_INCLUDE, |args, window, cx| {
             let id = document_to_save(window.as_deref(), cx)?;
@@ -581,6 +615,59 @@ mod tests {
                 session.update_session(cx, |session| session.undo());
             });
             assert_eq!(texts(cx), ["Yours"]);
+        });
+    }
+
+    #[gpui::test]
+    fn open_include_opens_the_file_of_an_included_line(cx: &mut TestAppContext) {
+        let (desk, included, target) = cx.update(|cx| {
+            let desk = Desk::new("open-include", cx);
+            load_in_background(1, cx);
+            fs::create_dir(desk.folder.join("songs")).unwrap();
+            let target = desk.folder.join("songs").join("op.hss");
+            let op = "HikariSub Source 1\n\n@bbbbbbbb 0:01.000 0:02.000\nstyle: Default\n> La\n";
+            fs::write(&target, op).unwrap();
+            let file = desk.folder.join("ep04.hss");
+            fs::write(&file, GOOD.replace("\n\n@", "\ninclude: songs/op.hss\n\n@")).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            let lines: Vec<LineId> = desk
+                .workspace
+                .read(cx)
+                .session(id, cx)
+                .unwrap()
+                .document()
+                .lines()
+                .map(|line| line.id)
+                .collect();
+            assert_eq!(lines.len(), 2);
+            CommandRegistry::dispatch_global(
+                OPEN_INCLUDE,
+                &json!({ "line": lines[1].0 }),
+                None,
+                cx,
+            )
+            .unwrap();
+            (desk, lines[0], target)
+        });
+        wait_for_files(cx);
+        cx.update(|cx| {
+            assert_eq!(desk.workspace.read(cx).open_documents().len(), 1);
+            CommandRegistry::dispatch_global(
+                OPEN_INCLUDE,
+                &json!({ "line": included.0 }),
+                None,
+                cx,
+            )
+            .unwrap();
+        });
+        wait_for_files(cx);
+        cx.update(|cx| {
+            let ws = desk.workspace.read(cx);
+            assert_eq!(ws.open_documents().len(), 2);
+            let active = ws.active_document().unwrap();
+            assert_eq!(ws.destination(active), Some(target.as_path()));
         });
     }
 }
