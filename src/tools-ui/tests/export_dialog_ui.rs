@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{App, AppContext as _, Context, Entity, TestAppContext, VisualTestContext, px};
+use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext, px};
 use hikari_document::document_files::ProjectGarbageEdit;
 use hikari_document::{LineId, Selection, StagedOpen};
 use hikari_export::{ExportFormat, srv3_style_options};
