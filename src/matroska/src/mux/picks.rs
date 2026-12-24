@@ -1399,6 +1399,7 @@ mod tests {
                 without: &without,
                 with,
                 own,
+                names: &NamePatterns::default(),
                 fonts,
             };
             changed_picks(plan, before, place, in_show).unwrap()
