@@ -192,8 +192,11 @@ fn row_element(
             LayoutDirection::Ltr => element.pl(indent).pr(px(6.0)),
             LayoutDirection::Rtl => element.pr(indent).pl(px(6.0)),
         });
+    if selected && handlers.is_some_and(|(_, list)| list.is_focused(window)) {
+        element = element.aria_active_descendant();
+    }
     element = if selected {
-        element.aria_active_descendant().bg(rgba(c.select)).child(
+        element.bg(rgba(c.select)).child(
             div()
                 .absolute()
                 .map(|mark| match dir {

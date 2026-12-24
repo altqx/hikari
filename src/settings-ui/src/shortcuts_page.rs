@@ -749,9 +749,9 @@ impl ShortcutsPageView {
                     cx.entity(),
                     "hotkeyRows",
                     Rc::new(sizes),
-                    |this, range: Range<usize>, _, cx| {
+                    |this, range: Range<usize>, window, cx| {
                         range
-                            .map(|index| this.item_under_blocks(index, cx))
+                            .map(|index| this.item_under_blocks(index, window, cx))
                             .collect()
                     },
                 )
@@ -761,7 +761,7 @@ impl ShortcutsPageView {
     }
 
     /// The "+" of a row lies across its lower edge, so the next item draws it and stays below it.
-    fn item_under_blocks(&self, index: usize, cx: &mut Context<Self>) -> Div {
+    fn item_under_blocks(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> Div {
         let line = UiFont::label_height(cx);
         let last = index + 1 == self.items.len();
         let above = index.checked_sub(1).map(|above| (above, px(0.0)));
@@ -787,11 +787,11 @@ impl ShortcutsPageView {
         div()
             .relative()
             .size_full()
-            .child(self.item(self.items[index], cx))
+            .child(self.item(self.items[index], window, cx))
             .children(blocks)
     }
 
-    fn item(&self, item: ShortcutItem, cx: &mut Context<Self>) -> AnyElement {
+    fn item(&self, item: ShortcutItem, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match item {
             ShortcutItem::Columns => self.columns(cx).into_any_element(),
             ShortcutItem::Area(area) => {
@@ -810,7 +810,7 @@ impl ShortcutsPageView {
                 let title = SharedString::from(self.groups.title(group).to_owned());
                 self.heading(title, GROUP_TOP, cx).into_any_element()
             }
-            ShortcutItem::Row(position) => self.row(position, cx).into_any_element(),
+            ShortcutItem::Row(position) => self.row(position, window, cx).into_any_element(),
             ShortcutItem::Clash(position) => self.clash(position, cx).into_any_element(),
         }
     }
@@ -943,7 +943,7 @@ impl ShortcutsPageView {
         Some(self.text_with("hotkeys-takes-it", name, cx))
     }
 
-    fn row(&self, position: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn row(&self, position: usize, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = ControlColours::active(cx);
         let row = &self.rows[position];
         let selected = self.editor.selected() == Some(position);
@@ -980,7 +980,9 @@ impl ShortcutsPageView {
             .role(accesskit::Role::ListBoxOption)
             .aria_label(SharedString::from(format!("{title} {keys}")))
             .aria_selected(selected)
-            .when(selected, |el| el.aria_active_descendant())
+            .when(selected && self.focus.is_focused(window), |el| {
+                el.aria_active_descendant()
+            })
             .relative()
             .size_full()
             .when(selected, |el| {
