@@ -25,10 +25,10 @@ use hikari_i18n::FluentValue;
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::controls::{ComboBox, ScrollBar, TextField, ToolButton};
 use hikari_shell::{
-    DialogContent, DocumentSessionChanged, I18nHandle, LocaleDirectionExt as _, MessageBoxSpec,
-    MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity, ServiceRegistryGlobal,
-    SettingsHandle, UnappliedWork, WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle,
-    colour_to_rgba, program_direction,
+    AdmitClose, DialogContent, DocumentSessionChanged, I18nHandle, LocaleDirectionExt as _,
+    MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
+    ServiceRegistryGlobal, SettingsHandle, UnappliedWork, WindowDocumentChanged, WorkspaceChanged,
+    WorkspaceHandle, colour_to_rgba, program_direction,
 };
 use hikari_theme::{Colour, TypeRole, UiFont, UiFontStyled as _};
 
@@ -183,7 +183,7 @@ struct KanjiTimerDialog {
     reading: Entity<InputState>,
     shown_reading: String,
     over_rest: bool,
-    close_answered: bool,
+    close_answered: Rc<Cell<bool>>,
     messages: Entity<MessageHost>,
     pair_scroll: UniformListScrollHandle,
     group_scroll: ScrollHandle,
@@ -232,7 +232,7 @@ impl KanjiTimerDialog {
             reading,
             shown_reading: String::new(),
             over_rest: false,
-            close_answered: false,
+            close_answered: Rc::default(),
             messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             pair_scroll: UniformListScrollHandle::new(),
             group_scroll: ScrollHandle::new(),
@@ -445,7 +445,7 @@ impl KanjiTimerDialog {
             }
             _ => false,
         };
-        self.close_answered = close;
+        self.close_answered.set(close);
         close
     }
 
@@ -1655,17 +1655,21 @@ impl DialogBody for KanjiTimerDialog {
         true
     }
 
-    fn admit_close(&mut self, cx: &mut Context<Self>) -> bool {
-        let pending = self.model.read(cx).controller.pending();
-        if pending > 0 && !self.close_answered {
-            let this = cx.weak_entity();
+    fn admit_close(&self, cx: &Context<Self>) -> Option<AdmitClose> {
+        let this = cx.weak_entity();
+        let model = self.model.clone();
+        let answered = self.close_answered.clone();
+        Some(Rc::new(move |cx| {
+            let pending = model.read(cx).controller.pending();
+            if answered.take() || pending == 0 {
+                return true;
+            }
+            let this = this.clone();
             cx.defer(move |cx| {
                 let _ = this.update(cx, |this, cx| this.ask_close(pending, cx));
             });
-            return false;
-        }
-        self.close_answered = false;
-        true
+            false
+        }))
     }
 
     fn closed(&mut self, cx: &mut App) {
