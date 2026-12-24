@@ -21,7 +21,7 @@ use hikari_vcs::{
 use super::app::{SourceControlApp, UnsavedDocument};
 use super::changes::{ChangesView, ShownFile};
 use super::create_pull_request::Draft;
-use super::places::{Around, Found, KnownFolder, Place, Tab, is_too_wide, real_path};
+use super::places::{Around, Found, KnownFolder, Place, Tab, real_path};
 use super::sign_in::{Answers, PromptSender, with_prompts};
 use super::sync::is_sync;
 use super::text::tr;

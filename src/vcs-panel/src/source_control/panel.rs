@@ -626,7 +626,7 @@ impl SourceControlPanelView {
                 "untrusted",
                 tr_name(cx, "source-control-untrusted-banner", &repo.name()),
                 Button::new("trust-folder", tr(cx, "project-trust-folder-ask")).on_click(
-                    cx.listener(move |this, _, window, cx| {
+                    cx.listener(move |this, _, _, cx| {
                         this.source_control
                             .update(cx, |it, cx| it.ask_to_trust(&root, cx));
                     }),
