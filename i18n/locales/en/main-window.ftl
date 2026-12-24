@@ -368,6 +368,12 @@ main-window-extend-tracked-lines = Extend tracked lines…
 
 main-window-render-cost = Render cost
 
+# Video menu: goes to the next installed subtitle renderer (libass, vsfiltermod_textsub), and after the last one to the first
+main-window-next-subtitle-renderer = Next subtitle renderer
+
+# The status bar’s help for “Next subtitle renderer”
+main-window-draws-the-subtitles-with-the = Draws the subtitles on the video with the next installed renderer
+
 main-window-gives-the-active-line-the = Gives the active line the audio selection and ends the line before it where the selection starts
 
 main-window-untagged-video = Untagged video

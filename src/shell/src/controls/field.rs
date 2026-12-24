@@ -781,9 +781,8 @@ struct ComboList {
 
 impl ComboList {
     fn wanted(&self, window: &Window, cx: &App) -> Size<Pixels> {
-        let text = widest_text(self.items.iter(), FontWeight::SEMIBOLD, window, cx);
         size(
-            text + px(2.0 * LIST_ROW_PADDING + LIST_FRAME),
+            list_width(&self.items, window, cx),
             px(self.items.len() as f32 * ComboBox::ROW_HEIGHT + LIST_FRAME),
         )
     }
@@ -818,6 +817,11 @@ impl ComboList {
             cx,
         )
     }
+}
+
+fn list_width(items: &[SharedString], window: &Window, cx: &App) -> Pixels {
+    let text = widest_text(items, FontWeight::SEMIBOLD, window, cx);
+    text + px(2.0 * LIST_ROW_PADDING + LIST_FRAME)
 }
 
 struct ComboListWindow {
@@ -868,6 +872,7 @@ pub struct ComboBox {
     search: Option<(Rc<[ChoiceDetail]>, ChoiceSearch)>,
     presets: Option<ComboPresets>,
     list_min_width: f32,
+    list_fits_text: bool,
     in_own_window: bool,
     on_select: Option<SelectHandler>,
 }
@@ -904,6 +909,12 @@ impl ComboBox {
         self
     }
 
+    /// The open list is wide enough for its longest item, even when the face is narrower.
+    pub fn list_fits_text(mut self) -> Self {
+        self.list_fits_text = true;
+        self
+    }
+
     /// Opens a plain list in its own window, wide enough for its longest item and not limited by
     /// the size of this one.
     pub fn in_own_window(mut self) -> Self {
@@ -934,6 +945,7 @@ impl ComboBox {
             search: None,
             presets: None,
             list_min_width: 0.0,
+            list_fits_text: false,
             in_own_window: false,
             on_select: None,
         }
@@ -1258,11 +1270,15 @@ impl RenderOnce for ComboBox {
                     on_dismiss: Rc::new(dismiss),
                 });
             } else {
+                let text_width = match self.list_fits_text {
+                    true => f32::from(list_width(&items, window, cx)),
+                    false => 0.0,
+                };
                 let mut list = ComboPopupList::new(id, anchor, items, current)
                     .details(self.details)
                     .on_dismiss(dismiss);
                 list.presets = self.presets;
-                list.min_width = self.list_min_width;
+                list.min_width = self.list_min_width.max(text_width);
                 if let Some(handler) = on_select {
                     list = list.on_select(move |index, window, cx| handler(index, window, cx));
                 }

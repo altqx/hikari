@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
 use hikari_ass::{SaveOptions, encode_ass};
@@ -25,22 +25,23 @@ use hikari_panel_video::{
     install_video_fullscreen_leave_handler,
 };
 use hikari_seams::SubtitleRendererFactory;
-use hikari_settings::{WindowId, ids};
+use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_settings_ui::{SubtitleRenderers, subtitle_renderers};
 use hikari_shell::{
-    CommandError, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
-    GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest, LogSeverity, MediaSessionChanged,
-    SettingsChanged, SettingsHandle, SlowLinesStore, TriedLinesChanged, WindowDocumentChanged,
-    WorkspaceHandle, active_shell_window, document_on_video, document_on_video_without_makers,
-    generated_lines, log_line, maker_is_on_video, picture_shows_generated_lines, post_notice,
-    shell_window_of, tried_lines, typed_document, unseen_generated_sources, window_value,
+    CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
+    DocumentSessionEntity, GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest,
+    LogSeverity, MediaSessionChanged, SettingsChanged, SettingsHandle, SlowLinesStore,
+    TriedLinesChanged, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
+    document_on_video, document_on_video_without_makers, generated_lines, log_line,
+    maker_is_on_video, picture_shows_generated_lines, post_notice, shell_window_of,
+    show_status_message, tried_lines, typed_document, unseen_generated_sources, window_value,
 };
 use hikari_subtitle::{AttachedFontSections, DocumentParts, LineFields, attached_fonts};
 use hikari_telemetry::FrameCounter;
 use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::session_video_matrix;
-use hikari_video::selection::{LIBASS_PROVIDER, resolve_provider};
+use hikari_video::selection::{LIBASS_PROVIDER, next_provider, resolve_provider};
 use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
@@ -478,6 +479,9 @@ pub(crate) fn live_video(cx: &App) -> Option<Arc<LiveVideoFrameSource>> {
     window_state::<LiveVideoHandle>(cx).map(|live| Arc::clone(&live.0))
 }
 
+const NEXT_SUBTITLE_RENDERER: &str = "GLOBAL_NEXT_SUBTITLE_RENDERER";
+const RENDERER_MESSAGE_TIME: Duration = Duration::from_secs(5);
+
 struct SubtitleProviders {
     missing_reported: String,
     follow_setting: Option<Subscription>,
@@ -862,6 +866,18 @@ pub fn register_app_video_commands(cx: &mut App) {
             }))
         });
 
+        reg.register_handler(NEXT_SUBTITLE_RENDERER, |_args, _window, cx| {
+            let name = use_next_subtitle_renderer(cx).map_err(CommandError::Execution)?;
+            Ok(json!({ "renderer": name }))
+        });
+        reg.set_availability(NEXT_SUBTITLE_RENDERER, |cx| {
+            if subtitle_renderers(cx).len() < 2 {
+                CommandAvailability::Disabled(Some("video-only-libass-is-installed"))
+            } else {
+                CommandAvailability::Enabled
+            }
+        });
+
         reg.register_handler("VIDEO_PLAYBACK_STATS", |_args, _window, cx| {
             let stats = window_state::<LiveVideoHandle>(cx)
                 .map(|h| h.0.metrics_snapshot())
@@ -869,6 +885,29 @@ pub fn register_app_video_commands(cx: &mut App) {
             Ok(metrics_to_json(&stats))
         });
     });
+}
+
+fn use_next_subtitle_renderer(cx: &mut App) -> Result<String, String> {
+    let available = subtitle_renderers(cx);
+    let next = next_provider(&requested_subtitle_provider(cx), &available)
+        .ok_or("libass is the only subtitle renderer installed")?
+        .to_owned();
+    let settings = cx
+        .try_global::<SettingsHandle>()
+        .map(|handle| handle.0.clone())
+        .ok_or("the settings are not open")?;
+    settings
+        .update(cx, |settings, cx| {
+            settings.set(
+                ids::VIDEO_SUBTITLE_PROVIDER,
+                SettingValue::Text(next.clone()),
+                cx,
+            )
+        })
+        .map_err(|err| err.to_string())?;
+    let text = tr_args(cx, "video-subtitles-drawn-by", &[("name", next.clone())]);
+    show_status_message(text, RENDERER_MESSAGE_TIME, cx);
+    Ok(next)
 }
 
 fn metrics_to_json(stats: &PlaybackMetricsSnapshot) -> serde_json::Value {
@@ -939,7 +978,7 @@ mod tests {
         FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleDirtyRect,
         SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleSurface,
     };
-    use hikari_settings::{Defaults, SettingValue};
+    use hikari_settings::Defaults;
     use hikari_shell::{
         LineLoop, MediaSessionHandle, PanelRegistration as _, PreviewSource, VideoChange,
         hide_from_video, register_shell_window, show_on_video,
@@ -1001,6 +1040,35 @@ mod tests {
                 scripts: Arc::clone(&self.scripts),
             }))
         }
+    }
+
+    #[gpui::test]
+    fn next_subtitle_renderer_goes_round_the_installed_ones(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let settings = cx.new(|_| hikari_shell::SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            register_app_video_commands(cx);
+            let mut next = |cx: &mut App| {
+                let null = serde_json::Value::Null;
+                CommandRegistry::dispatch_global(NEXT_SUBTITLE_RENDERER, &null, None, cx)
+                    .map(|_| requested_subtitle_provider(cx))
+            };
+
+            assert!(matches!(next(cx), Err(CommandError::Disabled { .. })));
+            assert_eq!(requested_subtitle_provider(cx), "");
+
+            let installed = [VSFILTERMOD_PROVIDER, "other_textsub"].map(str::to_owned);
+            cx.set_global(SubtitleRenderers(installed.to_vec()));
+            let chosen = [(); 4].map(|()| next(cx).expect("the next renderer"));
+            let expected = [
+                "other_textsub",
+                VSFILTERMOD_PROVIDER,
+                LIBASS_PROVIDER,
+                "other_textsub",
+            ];
+            assert_eq!(chosen, expected);
+        });
     }
 
     #[test]

@@ -44,6 +44,16 @@ pub fn resolve_provider<'a>(requested: &str, available: &'a [String]) -> &'a str
     LIBASS_PROVIDER
 }
 
+/// The provider after `current`, and after the last one the first; `None` with fewer than two.
+pub fn next_provider<'a>(current: &str, available: &'a [String]) -> Option<&'a str> {
+    if available.len() < 2 {
+        return None;
+    }
+    let shown = resolve_provider(current, available);
+    let at = available.iter().position(|name| name == shown)?;
+    Some(&available[(at + 1) % available.len()])
+}
+
 type LogCallback = Box<dyn FnMut(&str) + Send>;
 type CostObserver = Box<dyn FnMut(f64) + Send>;
 type ExternalFactory = Box<dyn Fn(&str) -> Option<Box<dyn SubtitleRendererPort>> + Send>;
