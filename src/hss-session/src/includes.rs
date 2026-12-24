@@ -7,7 +7,7 @@ use crate::project::{
 use crate::reconcile::same_locked_line;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{HssDocument, HssId, IncludeSpec};
-use hikari_subtitle::{Arranged, Line, LineId, NativeSource, SharedLine, StyleSlot};
+use hikari_subtitle::{Arranged, Line, LineId, NativeSource, SharedLine, StyleRecord, StyleSlot};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -41,6 +41,16 @@ impl ChangedIncludes {
         &self.problems
     }
 
+    /// Whether the included entries, their contents or their problems differ from what `document` holds.
+    pub fn differs(&self, document: &SubtitleDocument) -> bool {
+        let Some(binding) = HssBinding::of(document) else {
+            return false;
+        };
+        binding.hss.header.includes != self.includes
+            || binding.included.as_deref() != self.included.as_ref()
+            || binding.include_problems != self.problems
+    }
+
     /// Gives `document` these entries with their Lines and styles, and keeps every other edit. Run it in a Command, so
     /// that undo brings the earlier ones back. `false`, with nothing changed, when it can't be done.
     pub fn apply(self, document: &mut SubtitleDocument) -> bool {
@@ -48,8 +58,10 @@ impl ChangedIncludes {
             return false;
         };
         let mut hss = HssDocument::clone(&before.hss);
-        hss.header.includes = self.includes;
-        hss.header.meta.edited = true;
+        if hss.header.includes != self.includes {
+            hss.header.includes = self.includes;
+            hss.header.meta.edited = true;
+        }
 
         let mut working = document.clone();
         let Some(origins) = arrange_lines(&mut working, &before, &hss, self.included.as_ref())
@@ -60,7 +72,7 @@ impl ChangedIncludes {
         let new_styles = effective_styles(&hss, self.included.as_ref());
         if !working.rearrange_styles(&style_slots(
             &working,
-            &style_names(&old_styles),
+            &style_records(&old_styles),
             &style_records(&new_styles),
         )) {
             return false;
@@ -82,35 +94,41 @@ impl ChangedIncludes {
     }
 }
 
-fn style_names(styles: &[hikari_hss::StyleBlock]) -> HashSet<Vec<u8>> {
-    let records = style_records(styles).into_iter();
-    records.map(|style| style.name).collect()
-}
-
 /// The styles `wanted` shows, each as `document` has it now, without the ones it removed, then its own new ones.
 fn style_slots(
     document: &SubtitleDocument,
-    before: &HashSet<Vec<u8>>,
-    wanted: &[hikari_subtitle::StyleRecord],
+    before: &[StyleRecord],
+    wanted: &[StyleRecord],
 ) -> Vec<StyleSlot> {
     let shown = document_styles(document);
     let mut left: Vec<usize> = (0..shown.len()).collect();
     let mut slots = Vec::new();
+    let had = |name: &[u8]| before.iter().find(|style| style.name == name);
     for style in wanted {
         let at = left.iter().position(|&at| shown[at].name == style.name);
         if let Some(at) = at {
-            slots.push(StyleSlot {
-                from: Some(left.remove(at)),
-                fields: None,
-            });
-        } else if !before.contains(&style.name) {
+            let index = left.remove(at);
+            let unchanged = had(&style.name).is_some_and(|old| old.fields == shown[index].fields);
+            if unchanged && style.fields != shown[index].fields {
+                slots.push(StyleSlot {
+                    from: None,
+                    fields: Some(style.fields.clone()),
+                });
+            } else {
+                slots.push(StyleSlot {
+                    from: Some(index),
+                    fields: None,
+                });
+            }
+        } else if had(&style.name).is_none() {
             slots.push(StyleSlot {
                 from: None,
                 fields: Some(style.fields.clone()),
             });
         }
     }
-    let is_gone = |at: &usize| before.contains(&shown[*at].name) && !shown[*at].edited;
+    let is_gone =
+        |at: &usize| had(&shown[*at].name).is_some_and(|old| old.fields == shown[*at].fields);
     let own = left.into_iter().filter(|at| !is_gone(at));
     slots.extend(own.map(|at| StyleSlot {
         from: Some(at),

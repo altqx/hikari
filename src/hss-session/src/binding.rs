@@ -332,8 +332,11 @@ impl NativeFormat for HssBinding {
         before: &SubtitleDocument,
         after: &SubtitleDocument,
     ) -> Vec<LockedLine> {
-        let included_now = HssBinding::of(after).map(|now| &now.hss.header.includes);
-        let new_includes = included_now.is_some_and(|now| *now != self.hss.header.includes);
+        let new_includes = HssBinding::of(after).is_some_and(|now| {
+            now.hss.header.includes != self.hss.header.includes
+                || now.included != self.included
+                || now.include_problems != self.include_problems
+        });
         let edited = Self::of(after).unwrap_or(self);
         let mut locked: Vec<LockedLine> = after
             .touched()
