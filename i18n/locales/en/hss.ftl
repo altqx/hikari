@@ -178,6 +178,16 @@ hss-bar-graphs = { $count ->
    *[other] This file has { $count } graphs with Lua code that haven’t run on this computer, so their lines are missing.
 }
 
+hss-bar-templates-waiting = { $count ->
+    [one] This file has { $count } template that needs your permission to run.
+   *[other] This file has { $count } templates that need your permission to run.
+}
+
+hss-bar-graphs-waiting = { $count ->
+    [one] This file has { $count } graph with Lua code that needs your permission to run.
+   *[other] This file has { $count } graphs with Lua code that need your permission to run.
+}
+
 hss-bar-run-templates = Run templates
 
 hss-bar-run-graphs = Run graphs

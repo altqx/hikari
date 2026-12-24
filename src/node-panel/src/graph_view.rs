@@ -2644,6 +2644,10 @@ impl NodeGraphView {
     fn render_empty(&self, pal: &Pal, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = self.effects.read(cx).controller();
         let unreadable = c.unreadable().to_owned();
+        let about_graphs = match c.applies_itself() {
+            true => "node-effects-a-graph-in-a-hss",
+            false => "node-effects-a-graph-turns-karaoke-lines",
+        };
         let editable = self.editable(cx);
         let library_empty =
             c.library().iter().all(|t| t.graphs.is_empty()) && c.plugin_library().is_empty();
@@ -2674,7 +2678,7 @@ impl NodeGraphView {
                     .text_color(pal.muted)
                     .text_center()
                     .child(SharedString::from(if unreadable.is_empty() {
-                        tr(cx, "node-effects-a-graph-turns-karaoke-lines")
+                        tr(cx, about_graphs)
                     } else {
                         unreadable.clone()
                     })),
