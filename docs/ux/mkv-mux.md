@@ -188,7 +188,7 @@ Q925, Q928, Q938:
 ## Running a mux
 
 - **The plan.** The window, the queue and the CLI build the same plan from the recipe and inputs, then write it as an mkvmerge options file and run `mkvmerge --gui-mode @options.json` ([ADR 0037](../adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md)). Progress comes from `#GUI#progress` lines, and warnings from `#GUI#warning`.
-- **Compiling.** Each `.hss` subtitle track is [compiled](../formats/hss.md#compiling) to ASS in a temporary folder first, with the generated-Line cache. mkvmerge only ever gets that ASS: no `.hss`, as a track or an attachment, reaches the plan.
+- **Compiling.** Each `.hss` subtitle track is [compiled](../formats/hss.md#compiling) to ASS in a temporary folder first, with the generated-Line cache. Its templates, graphs and effects run as they do for the open file, with the size of the video that is muxed. A saved file's text is measured with its own fonts, then those of the font folders and the installed ones. The frame times and the sound come from the open video, for the open file and for a saved one that is open in a tab (Mux all, an added subtitle track). A file that isn't open gets the frame times of the `video:` in its header, or else of the video it is muxed with. A video is only read for blocks that need them. When there are none, the file isn't muxed. The message names the line, what is wrong there and what to do. Lua in a saved file runs when the file is in a Trusted folder or you allowed it before; the command line needs the folder or `--trust`. For the open file, the lines are made in the background, with **Cancel** in a message, and the window opens when they are there. mkvmerge only ever gets that ASS: no `.hss`, as a track or an attachment, reaches the plan.
 - **Byte-identical output** (Q945). Every mux runs with `--deterministic <seed>`. The seed is the first 8 bytes, as an unsigned number, of the SHA-256 of the `.hss` header's `seed:` and `episode:`, joined by a NUL byte. A plain `.ass` uses its path from the Project root in place of the seed. The same inputs, recipe, HikariSub and MKVToolNix give the same bytes.
 
 ### Output safety
@@ -325,7 +325,7 @@ hikarisub mux --import-mtxcfg <file.mtxcfg> -o <recipe.mux.hss> [--force]
 ```
 
 - It runs without a window or a display, and uses the same plan, check and queue rules (Q925, Q938). It reads the saved files, and the settings of the app: the MKVToolNix folder, the font folder, the trusted folders and the language of its messages.
-- The video is the one that the file's choices name, or `--video`. `--preset` takes a Project preset by its name, or else a personal one.
+- The video is `--video`, or the one that the file's choices name, or the `video:` of a `.hss` header. When `--all` or `--changed` finds nothing to mux, it says why. `--preset` takes a Project preset by its name, or else a personal one.
 - `--all` and `--changed` run the [queue](#the-queue)'s list in the folder (the current one by default), one job at a time unless `--jobs <1–4>` is given.
 - An output that exists is refused without `--force`. A subtitle file, and a file the mux is made from, is never replaced. With `--all` and `--changed`, an earlier mux of HikariSub's is replaced, and `--force` also replaces files it didn't make. An up-to-date output is always skipped.
 - `--dry-run` prints the output, the tracks and the mkvmerge command line, and says when the output exists already. It muxes nothing.

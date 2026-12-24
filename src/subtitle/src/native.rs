@@ -84,6 +84,11 @@ pub trait NativeFormat: Any + Send + Sync {
         false
     }
 
+    /// For each `\k` tag of `kanji`, the kanji line of a karaoke block, how many `\k` tags of the karaoke Line it spans.
+    fn kanji_tag_spans(&self, _kanji: LineId) -> Vec<usize> {
+        Vec::new()
+    }
+
     /// The locked Lines that `after`, an edited copy of `before`, changed, removed or moved.
     fn locked_changes(
         &self,

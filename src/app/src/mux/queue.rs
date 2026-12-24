@@ -44,6 +44,7 @@ use super::{
     on_own_thread, text, unreadable, window::font_service,
 };
 use crate::lifecycle::dialog_window::{self, tr, tr_args, tr_count};
+use crate::line_generators::SavedFileGenerators;
 use crate::panels;
 
 const CLEAR_FINISHED: &str = "muxQueue.clearFinished";
@@ -408,6 +409,8 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
     let cancel = Arc::new(AtomicBool::new(false));
     cx.global_mut::<Runner>().batch = Some(Arc::clone(&cancel));
     let unsaved = unsaved_files(cx);
+    let settings_window = shell.unwrap_or(WindowId(0));
+    let lines = SavedFileGenerators::for_app(settings_window, Arc::clone(&cancel).into(), cx);
     let search = shell.and_then(|shell| ProjectFileSearch::new(shell, cx));
     let tools_folder = chosen_folder(cx);
     let fonts = font_service(cx).map(|service| (service, fonts_in_folders(cx)));
@@ -426,6 +429,7 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
             preset,
             tools,
             fonts,
+            lines,
             force: false,
             made_twice: Vec::new(),
         };

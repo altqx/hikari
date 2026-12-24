@@ -566,7 +566,7 @@ impl Gallery {
         self.go_to(key, window, cx);
     }
 
-    fn ask_to_delete(&mut self, cx: &mut Context<Self>) {
+    fn ask_to_delete(&mut self, window: &Window, cx: &mut Context<Self>) {
         let key = self.chosen;
         let Some(shown) = self.cards.get(&key) else {
             return;
@@ -587,28 +587,33 @@ impl Gallery {
             destructive: true,
         };
         let gallery = cx.weak_entity();
+        let window = window.window_handle();
         let answered = move |yes: bool, cx: &mut App| {
-            let _ = gallery.update(cx, |gallery, cx| {
-                if yes {
-                    gallery.delete(key, &file, cx);
-                }
+            if !yes {
+                return;
+            }
+            let _ = window.update(cx, |_, window, cx| {
+                gallery.update(cx, |gallery, cx| gallery.delete(key, &file, window, cx))
             });
         };
         cx.defer(move |cx| ask(message, Box::new(answered), cx));
     }
 
-    fn delete(&mut self, key: usize, file: &Path, cx: &mut Context<Self>) {
+    fn delete(&mut self, key: usize, file: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if std::fs::remove_file(file).is_err() && file.exists() {
             self.problem = Some("hss-gallery-not-deleted");
             cx.notify();
             return;
         }
+        let order = self.order_on_screen();
+        let at = order.iter().position(|of| *of == key).unwrap_or(0);
+        let neighbour = order.get(at + 1).or(order.get(at.wrapping_sub(1)));
         self.cards.remove(&key);
         self.pictures
             .update(cx, |pictures, cx| pictures.forget(key, cx));
         self.hovered = None;
-        if let Some(first) = self.cards.keys().next().copied() {
-            self.choose(first, cx);
+        if let Some(neighbour) = neighbour {
+            self.go_to(*neighbour, window, cx);
         }
     }
 
@@ -620,6 +625,12 @@ impl Gallery {
             self.scroll.scroll_to_item(row);
         }
         self.choose(key, cx);
+    }
+
+    fn order_on_screen(&self) -> Vec<usize> {
+        let sections = Section::ALL.into_iter();
+        let rows = sections.flat_map(|section| self.rows(section));
+        rows.flatten().collect()
     }
 
     /// The place of the card's row among the list's children, which are section names and rows.
@@ -652,7 +663,7 @@ impl Gallery {
             return;
         };
         let column = rows[row].iter().position(|of| *of == key).unwrap_or(0);
-        let order: Vec<usize> = rows.iter().flatten().copied().collect();
+        let order = self.order_on_screen();
         let at = order.iter().position(|of| *of == key).unwrap_or(0);
         let in_row = |row: Option<usize>| {
             let row = rows.get(row?)?;
@@ -688,7 +699,7 @@ impl Gallery {
         if !shown.card.is_trusted {
             let run = plain_button(
                 "template-gallery-run",
-                tr(cx, "hss-gallery-run"),
+                tr(cx, "hss-gallery-run-ask"),
                 true,
                 cx,
                 {
@@ -846,12 +857,16 @@ impl Gallery {
                 count(self.effect.karaoke),
                 &style,
             )];
+            let effect = &self.effect;
+            let names = [("names", effect.removed_graphs.join(", "))];
             for (number, text) in [
-                (self.effect.replaced, "hss-gallery-replaces"),
-                (self.effect.staying, "hss-gallery-stays"),
+                (effect.replaced, "hss-gallery-replaces"),
+                (effect.removed_graphs.len(), "hss-gallery-removes-graphs"),
+                (effect.staying, "hss-gallery-stays"),
+                (effect.staying_graphs, "hss-gallery-graphs-stay"),
             ] {
                 if number > 0 {
-                    what.push(tr_count(cx, text, count(number), &[]));
+                    what.push(tr_count(cx, text, count(number), &names));
                 }
             }
             what.join(" ").into()
@@ -934,7 +949,9 @@ impl DialogContent for Gallery {
         let gallery = cx.entity();
         let keep = if is_own {
             Button::new("template-gallery-delete", tr(cx, "hss-gallery-delete-ask")).on_click(
-                move |_, _, cx| gallery.update(cx, |gallery, cx| gallery.ask_to_delete(cx)),
+                move |_, window, cx| {
+                    gallery.update(cx, |gallery, cx| gallery.ask_to_delete(window, cx));
+                },
             )
         } else {
             Button::new("template-gallery-keep", tr(cx, "hss-gallery-save-ask"))

@@ -14,6 +14,7 @@ use hikari_subtitle::{
     LockedLine, NativeSource, STEP_CAPACITY, SharedLine, same_line,
 };
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A subtitle `Document` sharing every line payload through [`SharedLine`].
@@ -139,7 +140,7 @@ pub struct DocumentSession {
     transaction: Option<Transaction>,
     next_change_version: u64,
     prepared_versions: HashMap<u64, Vec<u64>>,
-    saved_versions: HashSet<u64>,
+    saved_versions: Arc<HashSet<u64>>,
     last_group_break: Vec<LineId>,
     group_break_count: usize,
     last_locked_lines: Vec<LockedLine>,
@@ -169,7 +170,7 @@ impl DocumentSession {
             transaction: None,
             next_change_version: 1,
             prepared_versions: HashMap::new(),
-            saved_versions: HashSet::new(),
+            saved_versions: Arc::default(),
             last_group_break: Vec::new(),
             group_break_count: 0,
             last_locked_lines: Vec::new(),
@@ -690,6 +691,11 @@ impl DocumentSession {
             if draft.change.extra.is_some() && !other {
                 updated.extra = record.extra.clone();
             }
+            if other {
+                (draft.change.details.without(&draft.own.details)).apply(&mut updated.details);
+            } else {
+                draft.change.details.apply(&mut updated.details);
+            }
             if other
                 && let Some(ref mut cb) = companion
                 && (draft.change.translation_carried
@@ -1201,17 +1207,31 @@ impl DocumentSession {
     pub fn mark_saved(&mut self, content: ContentId) {
         self.saved = Some(content);
         if let Some(versions) = self.prepared_versions.remove(&content.0) {
-            self.saved_versions.extend(versions);
+            self.add_saved_versions(versions);
         } else if let Some(step) = self.history.index_of(content.0)
             && let Some(step) = self.history.step(step)
         {
-            for line in step.document.lines() {
-                if line.change_version != 0 {
-                    self.saved_versions.insert(line.change_version);
-                }
-            }
+            let versions = step
+                .document
+                .lines()
+                .map(|line| line.change_version)
+                .filter(|&version| version != 0)
+                .collect();
+            self.add_saved_versions(versions);
         }
         self.notify_save_state(None);
+    }
+
+    fn add_saved_versions(&mut self, mut versions: Vec<u64>) {
+        versions.retain(|version| !self.saved_versions.contains(version));
+        if !versions.is_empty() {
+            Arc::make_mut(&mut self.saved_versions).extend(versions);
+        }
+    }
+
+    /// The change versions of Lines that a save has written. It is another `Arc` only after a save that adds to them.
+    pub fn saved_versions(&self) -> &Arc<HashSet<u64>> {
+        &self.saved_versions
     }
 
     pub fn mark_unsaved(&mut self) {
@@ -1246,6 +1266,36 @@ impl DocumentSession {
             content_id: self.content_id(),
             generation: doc_gen,
         });
+    }
+
+    /// Changes what the file format keeps beside the Document, in every undo step too. `change` gives `None` to keep it.
+    pub fn amend_native(&mut self, change: impl Fn(&NativeSource) -> Option<NativeSource>) -> bool {
+        let mut last: Option<(NativeSource, Option<NativeSource>)> = None;
+        let mut is_changed = false;
+        for document in self.history.documents_mut() {
+            let Some(native) = document.parts().native.clone() else {
+                continue;
+            };
+            let amended = match last.take() {
+                Some((before, after)) if before.is_same(&native) => after,
+                _ => change(&native),
+            };
+            if let Some(after) = &amended {
+                document.set_native(Some(after.clone()));
+                is_changed = true;
+            }
+            last = Some((native, amended));
+        }
+        if is_changed {
+            self.version += 1;
+            let doc_gen = self.shared.bump_document();
+            self.push_event(SessionEvent::DocumentChanged {
+                revision: self.revision,
+                content_id: self.content_id(),
+                generation: doc_gen,
+            });
+        }
+        is_changed
     }
 
     /// Takes the file format away from the Document in every undo step, after `amend` changed the Document of each.

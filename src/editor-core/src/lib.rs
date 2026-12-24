@@ -46,6 +46,7 @@ pub use editor_font_colour::{
     change_colour, change_colour_in_line, colour_in_effect, colour_non_ass_step,
     default_font_values, font_in_effect, font_steps,
 };
+pub use hikari_grid_core::{STATUS_CHOICES, status_message};
 pub use hikari_hss::SyllableText;
 pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 pub use line_editor_state::{

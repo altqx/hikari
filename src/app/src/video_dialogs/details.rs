@@ -328,7 +328,7 @@ impl Render for VideoDetailsWindow {
                 None,
             ));
         }
-        let line = || div().h(px(24.0)).pt(px(4.0)).whitespace_nowrap();
+        let line = || div().h(px(24.0)).flex().items_center().whitespace_nowrap();
         let mut names = column(4.0, dir).flex_none().text_color(muted);
         let mut values = column(4.0, dir).flex_1().min_w_0();
         while self.values.len() < rows.len() {

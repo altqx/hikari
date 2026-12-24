@@ -1,4 +1,5 @@
 use crate::decode_thread::{BgraPicture, DecodeThread, DecoderSeat, Finished, Order};
+use crate::draw_thread::{DrawThread, Drawing, Of, Order as DrawOrder, RendererSeat};
 use crate::frame::{
     CpuPlanes, FramePool, FrameStorage, IndexedFrame, VideoDecodeError, VideoDecoder, VideoFrame,
 };
@@ -25,7 +26,20 @@ pub struct ReadySlot {
     pub frame: VideoFrame,
     pub overlay: Option<OverlayFrame>,
     pub subtitle_generation: u64,
+    stage: SlotStage,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum SlotStage {
+    /// The overlay was drawn, or none is needed, on the caller's thread.
+    #[default]
+    Ready,
+    AwaitsOverlay,
+    Drawn(DrawnFrom),
+}
+
+/// The script and the time and size that an overlay was drawn from.
+type DrawnFrom = (u64, Drawing);
 
 /// Bounded lookahead ring (default 4 slots) holding decoded video frames and pre-rendered overlays.
 #[derive(Debug)]
@@ -110,13 +124,15 @@ impl LookaheadRing {
         self.slots.back().map(|s| s.frame.index)
     }
 
-    /// Selects the latest slot at or before `target_frame`, recycling skipped frames into `pool`.
+    /// Selects the latest slot at or before `target_frame` that has its overlay, recycling skipped
+    /// frames into `pool`.
     pub fn take_for_frame(&mut self, target_frame: i64, pool: &mut FramePool) -> Option<ReadySlot> {
+        let is_ready = |slot: &ReadySlot| {
+            slot.frame.index <= target_frame && slot.stage != SlotStage::AwaitsOverlay
+        };
+        let newest = self.slots.iter().rposition(is_ready)?;
         let mut chosen: Option<ReadySlot> = None;
-        while let Some(front) = self.slots.front() {
-            if front.frame.index > target_frame {
-                break;
-            }
+        for _ in 0..=newest {
             let popped = self.slots.pop_front().expect("non-empty");
             if popped.frame.is_gpu() {
                 self.gpu_frames = self.gpu_frames.saturating_sub(1);
@@ -126,6 +142,16 @@ impl LookaheadRing {
             }
         }
         chosen
+    }
+
+    fn remove(&mut self, frame: i64, pool: &mut FramePool) {
+        let at = self.slots.iter().position(|slot| slot.frame.index == frame);
+        if let Some(slot) = at.and_then(|at| self.slots.remove(at)) {
+            if slot.frame.is_gpu() {
+                self.gpu_frames = self.gpu_frames.saturating_sub(1);
+            }
+            pool.recycle_frame(slot.frame);
+        }
     }
 
     pub fn clear(&mut self, pool: &mut FramePool) {
@@ -638,6 +664,20 @@ pub enum SessionState {
 const SEEK_PATIENCE: Duration = Duration::from_millis(8);
 /// The next frame takes one decode, any other one everything since its keyframe.
 const NEXT_FRAME_PATIENCE: Duration = Duration::from_millis(25);
+/// How long an edit may hold the caller, so its text and its picture come together.
+const EDIT_PATIENCE: Duration = Duration::from_millis(25);
+const LONGER_THAN_ANYONE_WAITS: Duration = Duration::from_secs(1);
+/// How long a frame that is due may hold the caller for its subtitles.
+const DUE_FRAME_PATIENCE: Duration = Duration::from_millis(2);
+
+/// What was drawn in no longer than `wanted` last time is worth waiting for, anything slower isn't.
+fn patience_for(last: Duration, wanted: Duration) -> Duration {
+    if last <= wanted {
+        wanted
+    } else {
+        Duration::ZERO
+    }
+}
 
 /// Leaves the caller at least as much time to draw as seeks held it, however fast they follow each other.
 #[derive(Default)]
@@ -669,13 +709,18 @@ pub struct PresentedFrame {
 pub struct OrderedPicture {
     pub width: u32,
     pub height: u32,
-    pub overlay: Option<OverlayFrame>,
+    overlay: Option<Receiver<Option<OverlayFrame>>>,
     index: i64,
     pts_us: i64,
     answer: Receiver<Result<BgraPicture, VideoDecodeError>>,
 }
 
 impl OrderedPicture {
+    /// Waits for the subtitles, which are there only once.
+    pub fn overlay(&mut self) -> Option<OverlayFrame> {
+        self.overlay.take()?.recv().ok()?
+    }
+
     /// Waits for the decoder, which finishes the picture also when the video closes meanwhile.
     pub fn wait(self) -> Result<IndexedFrame, VideoDecodeError> {
         let BgraPicture {
@@ -708,7 +753,14 @@ pub struct VideoSession {
     seek_pauses: SeekPauses,
     reading_ahead: bool,
     unreadable_ahead: Option<(i64, VideoDecodeError)>,
-    renderer: Option<Box<dyn SubtitleRendererPort>>,
+    renderer: Option<RendererSeat>,
+    script: u64,
+    script_refused: Option<String>,
+    /// Sought frames that wait for their subtitles: one that is being drawn, and the newest.
+    sought: Vec<VideoFrame>,
+    shown_from: Option<DrawnFrom>,
+    last_draw: Duration,
+    last_edit: Duration,
     clock: PlaybackClock,
     presenter: VsyncPresenter,
     ring: LookaheadRing,
@@ -748,6 +800,12 @@ impl VideoSession {
             reading_ahead: false,
             unreadable_ahead: None,
             renderer: None,
+            script: 0,
+            script_refused: None,
+            sought: Vec::new(),
+            shown_from: None,
+            last_draw: Duration::ZERO,
+            last_edit: Duration::ZERO,
             clock: PlaybackClock::new(now),
             presenter: VsyncPresenter::new(),
             ring: LookaheadRing::default(),
@@ -779,11 +837,27 @@ impl VideoSession {
 
     pub fn set_renderer(&mut self, renderer: Box<dyn SubtitleRendererPort>) {
         self.forget_ahead();
-        self.renderer = Some(renderer);
+        self.renderer = Some(RendererSeat::Here(renderer));
+        self.seat_renderer();
         if !self.ass_bytes.is_empty() {
             let _ = self.prepare_subtitles();
             self.rerender_current_overlay();
         }
+    }
+
+    /// Subtitles are drawn on a thread of their own when the video is decoded on one. Returns
+    /// whether the renderer moved there now, which has to read its script again.
+    fn seat_renderer(&mut self) -> bool {
+        let is_here = matches!(self.renderer, Some(RendererSeat::Here(_)));
+        if !is_here || !matches!(self.decoder, Some(DecoderSeat::Thread(_))) {
+            return false;
+        }
+        self.renderer = self.renderer.take().and_then(RendererSeat::on_a_thread);
+        self.draw_thread().is_some()
+    }
+
+    fn draw_thread(&self) -> Option<&DrawThread> {
+        self.renderer.as_ref()?.thread()
     }
 
     pub fn state(&self) -> SessionState {
@@ -828,6 +902,34 @@ impl VideoSession {
     /// Whether a seek still waits for its picture.
     pub fn is_seeking(&self) -> bool {
         self.seeking.is_some()
+    }
+
+    /// Whether the picture that stands still waits for its newest subtitles.
+    pub fn is_drawing_subtitles(&self) -> bool {
+        !self.is_playing() && !self.is_seeking() && self.redraw_order().is_some()
+    }
+
+    /// What the shown frame's subtitles should be drawn from, when they are from something else.
+    fn redraw_order(&self) -> Option<DrawOrder> {
+        self.draw_thread()?;
+        let shown = self.current_presented.as_ref()?;
+        let order = self.draw_order(Of::Shown(shown.frame.index), &shown.frame)?;
+        (self.shown_from != Some((order.script, order.drawing))).then_some(order)
+    }
+
+    fn draw_order(&self, of: Of, frame: &VideoFrame) -> Option<DrawOrder> {
+        self.subtitles_enabled.then(|| DrawOrder {
+            of,
+            drawing: self.drawing_of(frame),
+            script: self.script,
+        })
+    }
+
+    fn drawing_of(&self, frame: &VideoFrame) -> Drawing {
+        Drawing {
+            time_us: self.subtitle_time_us(frame.index).unwrap_or(frame.pts_us),
+            size: overlay_size_for(frame.width as i32, frame.height as i32, self.screen),
+        }
     }
 
     pub fn current_presented(&self) -> Option<&PresentedFrame> {
@@ -1017,6 +1119,9 @@ impl VideoSession {
         }
         self.screen = screen;
         self.rerender_current_overlay();
+        if !self.wait_for_redraw(patience_for(self.last_draw, SEEK_PATIENCE)) {
+            self.last_draw = self.last_draw.max(LONGER_THAN_ANYONE_WAITS);
+        }
     }
 
     /// The fonts handed to the subtitle renderer besides the installed ones.
@@ -1028,14 +1133,34 @@ impl VideoSession {
         self.fonts = fonts;
         if !self.ass_bytes.is_empty() {
             let _ = self.prepare_subtitles();
+            self.draw_waiting_again();
         }
     }
 
+    /// Shows these subtitles, at once or when [`Self::receive`] or [`Self::on_vsync`] finds them
+    /// drawn. A script that the renderer refuses only later takes the subtitles away then.
     pub fn set_subtitles(&mut self, ass_bytes: Vec<u8>) -> Result<u64, String> {
         self.ass_bytes = ass_bytes;
+        self.script_refused = None;
         let prepared = self.prepare_subtitles();
         self.rerender_current_overlay();
-        prepared
+        if !self.wait_for_redraw(patience_for(self.last_edit, EDIT_PATIENCE)) {
+            self.last_edit = self.last_edit.max(LONGER_THAN_ANYONE_WAITS);
+        }
+        self.script_refused.take().map_or(prepared, Err)
+    }
+
+    /// Whether the newest subtitles are on screen now. While they aren't, nobody waits for others.
+    fn wait_for_redraw(&mut self, patience: Duration) -> bool {
+        let until = Instant::now() + patience;
+        while self.is_drawing_subtitles() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            self.take_drawn(left);
+        }
+        true
     }
 
     fn refresh_applied_matrix(&mut self) {
@@ -1052,6 +1177,9 @@ impl VideoSession {
 
     /// Draws the shown frame's subtitles again.
     pub fn rerender_current_overlay(&mut self) {
+        if self.draw_thread().is_some() {
+            return self.draw_waiting_again();
+        }
         if !self.subtitles_enabled {
             if let Some(ref mut p) = self.current_presented {
                 p.overlay = None;
@@ -1069,7 +1197,7 @@ impl VideoSession {
             return;
         };
         let sub_us = self.subtitle_time_us(frame_idx).unwrap_or(pts_us);
-        if let Some(renderer) = self.renderer.as_mut() {
+        if let Some(RendererSeat::Here(renderer)) = &mut self.renderer {
             let size = overlay_size_for(w, h, self.screen);
             if let Ok(ov) = render_overlay(renderer.as_mut(), sub_us, size)
                 && let Some(ref mut p) = self.current_presented
@@ -1079,6 +1207,153 @@ impl VideoSession {
         }
     }
 
+    /// Every frame that isn't shown yet gets its subtitles from the script and size of now, and so
+    /// does the shown one when it stands still.
+    fn draw_waiting_again(&mut self) {
+        let Some(RendererSeat::Thread(thread)) = &self.renderer else {
+            return;
+        };
+        if !self.subtitles_enabled {
+            thread.forget(|_| true);
+            for slot in &mut self.ring.slots {
+                slot.overlay = None;
+                slot.stage = SlotStage::Ready;
+            }
+            if let Some(shown) = &mut self.current_presented {
+                shown.overlay = None;
+            }
+            self.shown_from = None;
+            let newest = self.sought.pop();
+            for older in std::mem::take(&mut self.sought) {
+                self.pool.recycle_frame(older);
+            }
+            if let Some(newest) = newest {
+                self.show_sought(newest);
+            }
+            return;
+        }
+        for slot in &self.ring.slots {
+            if let Some(order) = self.draw_order(Of::Ahead(slot.frame.index), &slot.frame) {
+                thread.order(order);
+            }
+        }
+        for slot in &mut self.ring.slots {
+            slot.stage = SlotStage::AwaitsOverlay;
+        }
+        if let Some(newest) = self.sought.last()
+            && let Some(order) = self.draw_order(Of::Sought(newest.index), newest)
+        {
+            thread.order(order);
+        }
+        self.redraw_shown();
+    }
+
+    fn redraw_shown(&self) {
+        if !self.is_playing()
+            && !self.is_seeking()
+            && let Some(order) = self.redraw_order()
+            && let Some(thread) = self.draw_thread()
+        {
+            thread.order(order);
+        }
+    }
+
+    /// Takes in what the drawing thread finished, waiting up to `patience` for the first of it.
+    fn take_drawn(&mut self, patience: Duration) {
+        let Some(finished) = self.draw_thread().map(|thread| thread.collect(patience)) else {
+            return;
+        };
+        if let Some((script, why)) = finished.refused_script
+            && script == self.script
+        {
+            self.script_refused = Some(why);
+            self.subtitles_enabled = false;
+            self.draw_waiting_again();
+            return;
+        }
+        for drawn in finished.drawn {
+            let last = match drawn.read_script_first {
+                true => &mut self.last_edit,
+                false => &mut self.last_draw,
+            };
+            *last = drawn.took;
+            let from = (drawn.order.script, drawn.order.drawing);
+            let overlay = drawn.overlay.filter(|_| self.subtitles_enabled);
+            match drawn.order.of {
+                Of::Sought(frame) => {
+                    let Some(at) = self.sought.iter().position(|f| f.index == frame) else {
+                        continue;
+                    };
+                    let mut reached: Vec<VideoFrame> = self.sought.drain(..=at).collect();
+                    if let Some(frame) = reached.pop() {
+                        self.show_sought_with(frame, overlay, Some(from));
+                    }
+                    for older in reached {
+                        self.pool.recycle_frame(older);
+                    }
+                }
+                Of::Shown(frame) => {
+                    if let Some(shown) = &mut self.current_presented
+                        && shown.frame.index == frame
+                    {
+                        shown.overlay = overlay.or(shown.overlay.take());
+                        self.shown_from = Some(from);
+                    }
+                }
+                Of::Ahead(frame) => self.take_drawn_ahead(frame, overlay, from),
+            }
+        }
+        self.redraw_shown();
+    }
+
+    /// A frame that is late already is shown as it was drawn; the next ones have the newest text.
+    fn take_drawn_ahead(&mut self, frame: i64, overlay: Option<OverlayFrame>, from: DrawnFrom) {
+        let is_late = self.presenter.last_frame().is_some_and(|due| frame <= due);
+        let mut slots = self.ring.slots.iter();
+        let Some(at) = slots.position(|slot| slot.frame.index == frame) else {
+            return;
+        };
+        let wanted = self.draw_order(Of::Ahead(frame), &self.ring.slots[at].frame);
+        let is_wanted = wanted.is_some_and(|order| (order.script, order.drawing) == from);
+        if is_wanted || is_late {
+            let slot = &mut self.ring.slots[at];
+            slot.overlay = overlay;
+            slot.stage = SlotStage::Drawn(from);
+        } else if let Some((order, thread)) = wanted.zip(self.draw_thread()) {
+            thread.order(order);
+        }
+    }
+
+    fn show_sought(&mut self, frame: VideoFrame) {
+        let order = self.draw_order(Of::Sought(frame.index), &frame);
+        let Some((order, thread)) = order.zip(self.draw_thread()) else {
+            let overlay = self.frame_overlay(&frame);
+            return self.show_sought_with(frame, overlay, None);
+        };
+        let replaced = thread.order(order);
+        let known = [replaced, Some(frame.index)];
+        let sought = std::mem::take(&mut self.sought);
+        for older in sought {
+            if known.contains(&Some(older.index)) {
+                self.pool.recycle_frame(older);
+            } else {
+                self.sought.push(older);
+            }
+        }
+        self.sought.push(frame);
+    }
+
+    fn show_sought_with(
+        &mut self,
+        frame: VideoFrame,
+        overlay: Option<OverlayFrame>,
+        from: Option<DrawnFrom>,
+    ) {
+        self.seeking.take_if(|target| *target == frame.index);
+        self.install_presented(frame, overlay);
+        self.shown_from = from;
+    }
+
     fn prepare_subtitles(&mut self) -> Result<u64, String> {
         let prepared = self.prepare_script();
         self.subtitles_enabled = prepared.is_ok() && !self.ass_bytes.is_empty();
@@ -1086,20 +1361,24 @@ impl VideoSession {
     }
 
     fn prepare_script(&mut self) -> Result<u64, String> {
-        if let Some(renderer) = self.renderer.as_mut() {
-            let snap = RenderSnapshot {
-                script: self.ass_bytes.clone(),
-                fonts: self.fonts.clone(),
-                default_family: String::new(),
-                system_fonts: true,
-            };
-            let generation = renderer.prepare(snap).map_err(|e| format!("{e:?}"))?;
-            self.subtitle_generation = generation;
-            Ok(generation)
-        } else {
-            self.subtitle_generation = self.subtitle_generation.wrapping_add(1);
-            Ok(self.subtitle_generation)
-        }
+        let snap = RenderSnapshot {
+            script: self.ass_bytes.clone(),
+            fonts: self.fonts.clone(),
+            default_family: String::new(),
+            system_fonts: true,
+        };
+        self.subtitle_generation = match &mut self.renderer {
+            Some(RendererSeat::Here(renderer)) => {
+                renderer.prepare(snap).map_err(|e| format!("{e:?}"))?
+            }
+            Some(RendererSeat::Thread(thread)) => {
+                self.script += 1;
+                thread.read_script(self.script, snap);
+                self.script
+            }
+            None => self.subtitle_generation.wrapping_add(1),
+        };
+        Ok(self.subtitle_generation)
     }
 
     pub fn open_decoder(
@@ -1125,6 +1404,9 @@ impl VideoSession {
         let pending = self.pending_seek_frame.take();
         self.close(now);
         self.decoder = Some(seat);
+        if self.seat_renderer() {
+            let _ = self.prepare_subtitles();
+        }
         self.state = SessionState::Ready;
         self.last_error = None;
         self.failed_frame = None;
@@ -1148,6 +1430,11 @@ impl VideoSession {
         self.presenter.reset();
         self.seeking = None;
         self.forget_ahead();
+        self.sought.clear();
+        self.shown_from = None;
+        if let Some(thread) = self.draw_thread() {
+            thread.forget(|_| true);
+        }
         if let Some(prev) = self.current_presented.take() {
             self.pool.recycle_frame(prev.frame);
         }
@@ -1381,6 +1668,9 @@ impl VideoSession {
         self.seek_generation = self.seek_generation.wrapping_add(1);
         if let Some(DecoderSeat::Thread(thread)) = &self.decoder {
             thread.seek(target);
+            if let Some(drawing) = self.draw_thread() {
+                drawing.forget(|of| matches!(of, Of::Shown(_)));
+            }
             self.seeking = Some(target);
             self.failed_frame = None;
             self.ended = false;
@@ -1456,6 +1746,7 @@ impl VideoSession {
     }
 
     fn receive_within(&mut self, patience: Duration) -> Result<(), VideoDecodeError> {
+        let until = Instant::now() + patience;
         let Some(DecoderSeat::Thread(thread)) = &self.decoder else {
             return Ok(());
         };
@@ -1467,31 +1758,42 @@ impl VideoSession {
                 decoded,
             } = finished;
             match (order, decoded) {
-                (Order::Seek, Ok(frame)) => {
-                    self.seeking.take_if(|target| *target == index);
-                    let overlay = self.frame_overlay(&frame);
-                    self.install_presented(frame, overlay);
-                }
+                (Order::Seek, Ok(frame)) => self.show_sought(frame),
                 (Order::Seek, Err(_)) if self.seeking != Some(index) => {}
                 (Order::Seek, Err(error)) => {
                     self.seeking = None;
                     self.failed_frame = Some(index);
                     result = Err(error);
                 }
-                (Order::Ahead(_), Ok(frame)) => {
-                    let overlay = self.frame_overlay(&frame);
-                    let slot = ReadySlot {
-                        frame,
-                        overlay,
-                        subtitle_generation: self.subtitle_generation,
-                    };
-                    self.ring.push(slot, &mut self.pool);
-                }
+                (Order::Ahead(_), Ok(frame)) => self.queue_ahead(frame),
                 (Order::Ahead(_), Err(error)) => self.unreadable_ahead = Some((index, error)),
             }
         }
+        let left = until.saturating_duration_since(Instant::now());
+        self.take_drawn(match self.sought.is_empty() {
+            true => Duration::ZERO,
+            false => patience_for(self.last_draw, left),
+        });
         self.return_buffers();
         result
+    }
+
+    fn queue_ahead(&mut self, frame: VideoFrame) {
+        let order = self.draw_order(Of::Ahead(frame.index), &frame);
+        let (overlay, stage) = match order.zip(self.draw_thread()) {
+            Some((order, thread)) => {
+                thread.order(order);
+                (None, SlotStage::AwaitsOverlay)
+            }
+            None => (self.frame_overlay(&frame), SlotStage::Ready),
+        };
+        let slot = ReadySlot {
+            frame,
+            overlay,
+            subtitle_generation: self.subtitle_generation,
+            stage,
+        };
+        self.ring.push(slot, &mut self.pool);
     }
 
     /// The decoder thread fills the memory of pictures that are no longer shown.
@@ -1508,6 +1810,9 @@ impl VideoSession {
         self.unreadable_ahead = None;
         if let Some(DecoderSeat::Thread(thread)) = &self.decoder {
             thread.stop_reading_ahead();
+        }
+        if let Some(thread) = self.draw_thread() {
+            thread.forget(|of| matches!(of, Of::Ahead(_)));
         }
         self.return_buffers();
     }
@@ -1593,6 +1898,7 @@ impl VideoSession {
                     frame,
                     overlay,
                     subtitle_generation: self.subtitle_generation,
+                    stage: SlotStage::Ready,
                 },
                 &mut self.pool,
             );
@@ -1654,9 +1960,11 @@ impl VideoSession {
             self.read_ahead_from(target);
         }
         self.start_reading_ahead();
+        self.wait_for_due(target);
         if let Some(slot) = self.ring.take_for_frame(target, &mut self.pool) {
             self.install_slot(slot);
         }
+        self.leave_out_late(target);
         if let Some((frame, error)) = self.unreadable_ahead.take_if(|(frame, _)| *frame <= target) {
             self.reading_ahead = false;
             self.failed_frame = Some(frame);
@@ -1675,6 +1983,26 @@ impl VideoSession {
         Ok(Some(decision))
     }
 
+    fn wait_for_due(&mut self, target: i64) {
+        let mut slots = self.ring.slots.iter();
+        let due = slots.rfind(|slot| slot.frame.index <= target);
+        if due.is_some_and(|slot| slot.stage == SlotStage::AwaitsOverlay) {
+            self.take_drawn(patience_for(self.last_draw, DUE_FRAME_PATIENCE));
+        }
+    }
+
+    /// Slow subtitles cost frames: the one being drawn is still shown, and then the newest that is due.
+    fn leave_out_late(&mut self, target: i64) {
+        let shown = self.current_frame;
+        let Some(thread) = self.draw_thread() else {
+            return;
+        };
+        thread.forget(|of| matches!(of, Of::Ahead(frame) if frame <= shown));
+        for frame in thread.leave_out_late(target) {
+            self.ring.remove(frame, &mut self.pool);
+        }
+    }
+
     /// Only a keyframe saves work: every other picture that is late has to be decoded anyway, so it is shown.
     fn catch_up_with(&self, target: i64) {
         let Some(DecoderSeat::Thread(thread)) = &self.decoder else {
@@ -1690,6 +2018,11 @@ impl VideoSession {
     }
 
     fn install_slot(&mut self, slot: ReadySlot) {
+        if let SlotStage::Drawn(from) = slot.stage {
+            self.install_presented(slot.frame, slot.overlay);
+            self.shown_from = Some(from);
+            return;
+        }
         let overlay =
             if self.subtitles_enabled && slot.subtitle_generation == self.subtitle_generation {
                 slot.overlay
@@ -1722,11 +2055,14 @@ impl VideoSession {
         let answer = decoder.picture(index);
         let pts_us = self.subtitle_time_us(index).unwrap_or_default();
         let size = overlay_size_for(width, height, None);
-        let overlay = self
-            .renderer
-            .as_mut()
+        let drawing = Drawing {
+            time_us: pts_us,
+            size,
+        };
+        let renderer = self.renderer.as_mut();
+        let overlay = renderer
             .filter(|_| with_subtitles && self.subtitles_enabled)
-            .and_then(|renderer| render_overlay(renderer.as_mut(), pts_us, size).ok());
+            .map(|renderer| renderer.picture(drawing));
         Ok(OrderedPicture {
             width: width.max(0) as u32,
             height: height.max(0) as u32,
@@ -1741,9 +2077,8 @@ impl VideoSession {
         if !self.subtitles_enabled {
             return None;
         }
-        let time_us = self.subtitle_time_us(frame.index).unwrap_or(frame.pts_us);
-        let size = overlay_size_for(frame.width as i32, frame.height as i32, self.screen);
-        render_overlay(self.renderer.as_mut()?.as_mut(), time_us, size).ok()
+        let drawing = self.drawing_of(frame);
+        self.renderer.as_mut()?.picture(drawing).recv().ok()?
     }
 
     fn present_frame(&mut self, frame_index: i64) -> Result<(), VideoDecodeError> {
@@ -1755,6 +2090,7 @@ impl VideoSession {
     fn install_presented(&mut self, frame: VideoFrame, overlay: Option<OverlayFrame>) {
         self.seek_generation = self.seek_generation.wrapping_add(1);
         self.current_frame = frame.index;
+        self.shown_from = None;
         if let Some(prev) = self.current_presented.replace(PresentedFrame {
             generation: self.seek_generation,
             frame,

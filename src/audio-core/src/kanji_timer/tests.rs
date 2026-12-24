@@ -45,6 +45,7 @@ fn line(id: u64, text: &str, start_ms: i32, end_ms: i32) -> KanjiTimerLine {
         start_ms,
         end_ms,
         skipped: false,
+        spans: Vec::new(),
     }
 }
 

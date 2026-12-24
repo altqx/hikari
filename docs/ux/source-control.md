@@ -280,7 +280,8 @@ Q848:
 Q844, with [Trusted folders](../adr/0030-open-a-folder-as-a-project.md):
 
 - **In a Trusted folder,** Git runs with the user's whole setup: global and system config, credential helpers, the SSH agent, hooks, LFS and signing.
-- **In an untrusted folder,** Git runs as `vcs.*` does today: no system config, no hooks, fsmonitor, filters, textconv or external diff, and no transport. The app shows changes, diffs, history and Line history. Staging, commit, pull, push, fetch, switching and stash wait for trust. Their controls are disabled with "Trust this folder to commit", and the bar offers **Trust folder**.
+- **In an untrusted folder,** Git runs as `vcs.*` does today: no system config, no hooks, fsmonitor, filters, textconv or external diff, and no transport. The app shows changes, diffs, history and Line history. Staging, commit, pull, push, fetch, switching and stash wait for trust. Their controls are disabled with "Trust this folder to commit", and the bar offers **Trust folder…**.
+- **The question** is the same wherever trust is offered: this bar, a pull request's Files, the Project's trust bar, Settings › AI, and the bar of a `.hss` with Lua. "Trust this folder?" names the folder and says what then runs and is used: the Lua in templates and graphs, the Project's scripts, Git's hooks and filters, plugin settings and AI keys. For a home folder or a whole drive it adds that everything in it is trusted too. **Cancel** is the default. Clone's tick for trust says the same under it, once it is on.
 - **Plugins' read-only `vcs.refs` and `vcs.show`** stay as they are, untrusted environment included.
 
 ## Merge and diff drivers

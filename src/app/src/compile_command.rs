@@ -1,31 +1,29 @@
 //! `hikarisub compile`, which makes a subtitle file of a `.hss` without a window or a display.
 
-mod problem_text;
-
 use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{App, SharedString};
 use hikari_document::{SaveTarget, atomic_write};
 use hikari_export::{ExportFormat, ExportOptions};
-use hikari_font_sys::LibassFontService;
-use hikari_fonts::FontAttachment;
-use hikari_hss_compile::{CompileFailure, CompileJob, Problem, Target, compile_file, own_fonts};
-use hikari_hss_generate::{Inputs, LuaPermission, Services};
+use hikari_hss::GeneratorFailure;
+use hikari_hss_compile::{
+    CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_file, own_fonts,
+};
+use hikari_hss_generate::Stop;
 use hikari_hss_session::HSS_EXTENSION;
 use hikari_settings::UserFolder;
 use hikari_tools_ui::hss_export::refusal_text;
 use hikari_workspace::nearest_project_root;
 
-use crate::file_fonts::FileFonts;
 use crate::lifecycle::dialog_window::{tr, tr_args};
-use crate::line_generators::{LineGenerators, install_cache};
-use crate::projects::trusted;
-use problem_text::{is_warning, problem_text, read_only_text};
+use crate::line_generators::{SavedFileGenerators, install_for_command};
+use crate::mux::open_saved_hss;
+use crate::named_video::NamedVideo;
+use crate::problem_text::{is_warning, problem_text, read_only_text};
 
 const USAGE: &str = "\
 hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts]
@@ -63,7 +61,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     let ending = Rc::clone(&ended);
     gpui_platform::headless().run(move |cx: &mut App| {
         let _ = crate::mux::install_for_command(cx);
-        install_cache(UserFolder::current().cache(), cx);
+        install_for_command(UserFolder::current().cache(), cx);
         ending.set(compile(&args, cx));
         // The event loop on Linux forgets a quit from before it runs.
         cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
@@ -227,28 +225,13 @@ impl Wanted {
         };
         let full_input = absolute(&self.input).unwrap_or_else(|_| self.input.clone());
         let project = nearest_project_root(&full_input);
-        let folder = project.as_deref().or(full_input.parent());
-        let may_run_lua = self.trust || folder.is_some_and(|folder| trusted(folder, cx));
-        let inputs = Inputs {
-            lua: match may_run_lua {
-                true => LuaPermission::Allowed,
-                false => LuaPermission::Denied,
-            },
-            services: generator_services(),
-            ..Inputs::default()
-        };
         let source = fs::read(&self.input).unwrap_or_default();
         let (own, font_problems) = own_fonts(&self.input, project.as_deref(), &source);
-        let own = own.into_iter().map(|(name, bytes)| FontAttachment {
-            name,
-            bytes: bytes.into(),
-        });
-        let others = crate::mux::fonts_of(project.as_deref(), may_run_lua, cx);
-        let fonts = FileFonts::new(
-            Arc::new(LibassFontService::new()),
-            own.chain(others).collect(),
-        );
-        let generators = LineGenerators::for_command(inputs, Arc::new(fonts), cx);
+        let generators = SavedFileGenerators::for_command(self.trust, Stop::default(), cx);
+        let is_trusted = generators.trusts(&self.input);
+        let others = crate::mux::fonts_of(project.as_deref(), is_trusted, cx);
+        let generators = generators.with_fonts(others);
+        let generators = generators.with_own_fonts(&self.input, &source, own, None);
         let compiled = generators.run(&self.input, |generators| {
             compile_file(&CompileJob {
                 file: &self.input,
@@ -264,7 +247,7 @@ impl Wanted {
         });
         let compiled = compiled.map_err(|why| match why {
             CompileFailure::Refused { problems, .. } if !problems.is_empty() => {
-                messages(&problems, cx)
+                self.messages(&problems, &source, cx)
             }
             CompileFailure::Refused { reasons, .. } => {
                 of_file(&self.input, read_only_text(&reasons, cx))
@@ -291,6 +274,21 @@ impl Wanted {
         Ok(warnings)
     }
 
+    fn messages(&self, problems: &[Problem], source: &[u8], cx: &App) -> Vec<String> {
+        let no_times = ProblemKind::Generator(GeneratorFailure::NoFrameTimes);
+        let text = |kind: &ProblemKind| {
+            if *kind != no_times {
+                return problem_text(kind, cx);
+            }
+            match NamedVideo::of(&open_saved_hss(source, &self.input), &self.input) {
+                Some(video) => tr_args(cx, "hss-compile-video-unread", &[("video", video.name)]),
+                None => tr(cx, "hss-compile-names-no-video"),
+            }
+        };
+        let message = |it: &Problem| format!("{}: {}", place(it), text(&it.kind));
+        problems.iter().map(message).collect()
+    }
+
     fn replace(&self, bytes: &[u8]) -> Option<()> {
         let output = absolute(&self.output).ok()?;
         if !output.parent()?.is_dir() {
@@ -304,38 +302,24 @@ impl Wanted {
     }
 }
 
-fn generator_services() -> Services {
-    let fonts = LibassFontService::new();
-    Services {
-        text: Some(Arc::new(fonts.text_measure_port())),
-        glyphs: Some(Arc::new(fonts.glyph_outline_port())),
-        audio: None,
-        lua_nodes: Some(Arc::new(crate::lua_node_helper())),
-        templater: Some(crate::template_helper()),
-        graph_cache: None,
-    }
-}
-
 fn place(problem: &Problem) -> String {
     let file = problem.file.display();
     format!("{file}:{}:{}", problem.line, problem.column)
 }
 
-fn messages(problems: &[Problem], cx: &App) -> Vec<String> {
-    let message = |it: &Problem| format!("{}: {}", place(it), problem_text(&it.kind, cx));
-    problems.iter().map(message).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api_host::ApiVideoDecoders;
     use crate::background_save::tests::Desk;
     use gpui::{AppContext as _, TestAppContext};
     use hikari_export::export_document;
+    use hikari_ffms2::Ffms2DecoderFactory;
     use hikari_settings::Defaults;
     use hikari_shell::{CommandRegistry, SettingsEntity, SettingsHandle};
     use hikari_tools_ui::hss_export::{AssContents, HssExport};
     use serde_json::json;
+    use std::sync::Arc;
 
     const EPISODE: &str = "HikariSub Source 1
 playres: 1920 1080
@@ -427,6 +411,61 @@ body:
                 desk.text("out.srt").contains("La"),
                 "the earlier file stays"
             );
+        });
+    }
+
+    const MOVED: &str = "playres: 1920 1080
+
+[style Default]
+font: 40 Arial
+
+@aaaaaaaa 0:01.000 0:01.500
+style: Default
+> {\\fad(200,0)}Split
+
+[effect eeeeeeee] frames
+source: aaaaaaaa
+animations: bake
+";
+
+    #[gpui::test]
+    fn blocks_that_follow_the_video_get_the_frame_times_of_the_one_the_file_names(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let desk = Desk::new("compile-video", cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let decoders = Ffms2DecoderFactory::new(0, None, None);
+            cx.set_global(ApiVideoDecoders(Arc::new(decoders)));
+            let compile = |header: &str| {
+                let (file, output) = (desk.folder.join("ep.hss"), desk.folder.join("ep.srt"));
+                fs::write(&file, format!("HikariSub Source 1\n{header}{MOVED}")).unwrap();
+                let args = [&file, Path::new("-o"), &output];
+                let args = args.map(|arg| arg.display().to_string());
+                let written = Wanted::parse(&args).unwrap().unwrap().write(cx);
+                written.map(|_| desk.text("ep.srt").matches("Split").count())
+            };
+            let dummy = "video: ?dummy:10:100:1920:1080:47:163:254:\n";
+            assert_eq!(compile(dummy), Ok(5));
+            fs::write(
+                desk.folder.join("times.txt"),
+                "# timecode format v1\nAssume 20\n",
+            )
+            .unwrap();
+            assert_eq!(compile(&format!("{dummy}timecodes: times.txt\n")), Ok(10));
+            if hikari_font_sys::is_vcpkg_enabled() {
+                let clip = "tests/fixtures/playback/h264-open-gop.mkv";
+                let clip = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(clip);
+                fs::copy(clip, desk.folder.join("raw.mkv")).unwrap();
+                assert_eq!(compile("video: raw.mkv\n"), Ok(12));
+            }
+            let why = compile("").unwrap_err();
+            assert!(why[0].contains("video: ep01.mkv"), "{why:?}");
+            let why = compile("video: gone.mkv\n").unwrap_err();
+            assert!(why[0].contains("gone.mkv"), "{why:?}");
         });
     }
 }

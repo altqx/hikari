@@ -74,9 +74,15 @@ hss-ass-not-made = The file has a problem in line { $line } of { $file }.
 
 hss-convert-title = Convert to .hss
 
-hss-convert-makes-beside = This makes { $hss } beside { $ass } and opens it. The subtitles look the same.
+hss-convert-makes-beside = This makes { $hss } beside { $ass } and opens it.
 
-hss-convert-makes = This makes { $hss } and opens it. The subtitles look the same.
+hss-convert-makes = This makes { $hss } and opens it.
+
+# Follows hss-convert-makes or hss-convert-makes-beside.
+hss-convert-looks-same = The subtitles look the same.
+
+# Follows hss-convert-makes or hss-convert-makes-beside. The list under it has hss-convert-readings.
+hss-convert-looks-same-otherwise = The subtitles look the same, except for the readings below.
 
 hss-convert-changes = What changes
 
@@ -88,6 +94,12 @@ hss-convert-notes = { $count ->
 hss-convert-groups = { $count ->
     [one] { $count } group gets its own place in the file
    *[other] { $count } groups get their own place in the file
+}
+
+# Readings are the small text over karaoke syllables. An .ass file writes them after |, and # for one more highlight.
+hss-convert-readings = { $count ->
+    [one] { $count } karaoke line no longer shows its readings (|) and highlight marks (#) as text on the video
+   *[other] { $count } karaoke lines no longer show their readings (|) and highlight marks (#) as text on the video
 }
 
 hss-convert-left-behind = What isn’t carried over
@@ -192,12 +204,6 @@ hss-bar-run-templates = Run templates
 
 hss-bar-run-graphs = Run graphs
 
-hss-bar-trust-folder = Trust this folder…
-
-hss-trust-folder-title = Trust this folder?
-
-hss-trust-folder-text = The Lua code of templates and graphs in { $folder } then runs without asking. You can change this in Settings › General › Trusted folders.
-
 hss-run-lua-title = Run this file’s Lua code?
 
 hss-run-lua-text = Run it only if you trust where the file comes from.
@@ -255,6 +261,8 @@ hss-problem-same-plugin = The plugin { $name } has two blocks.
 hss-problem-default-editions = Only one edition can be the default.
 
 hss-problem-two-effects = Another block already makes lines from the line { $id }, so this one doesn’t. Bake that one first to use both.
+
+hss-problem-two-effects-on-line = Another block already makes lines from line { $line }, so this one doesn’t. Bake that one first to use both.
 
 hss-problem-chapter-parent = This chapter can’t be in the chapter that it names.
 
@@ -355,7 +363,7 @@ hss-gallery-shipped = From HikariSub
 
 hss-gallery-plugins = From plugins
 
-hss-gallery-of-style = The templates of the style { $style }
+hss-gallery-of-style = Templates of the style { $style }
 
 hss-gallery-in-use = In use
 
@@ -371,9 +379,19 @@ hss-gallery-replaces = { $count ->
    *[other] { $count } templates it has now are replaced.
 }
 
+hss-gallery-removes-graphs = { $count ->
+    [one] { $count } graph for this karaoke is removed: { $names }.
+   *[other] { $count } graphs for this karaoke are removed: { $names }.
+}
+
 hss-gallery-stays = { $count ->
     [one] { $count } template for other styles too, or from an included file, stays.
    *[other] { $count } templates for other styles too, or from an included file, stay.
+}
+
+hss-gallery-graphs-stay = { $count ->
+    [one] { $count } graph stays and also makes lines from this karaoke.
+   *[other] { $count } graphs stay and also make lines from this karaoke.
 }
 
 hss-gallery-apply = Apply
@@ -404,7 +422,9 @@ hss-gallery-not-deleted = It couldn’t be deleted.
 
 hss-gallery-holds-lua = This one holds Lua code from someone else, so it hasn’t run yet.
 
-hss-gallery-run = Run and show…
+hss-gallery-run-ask = Run and show…
+
+hss-gallery-run = Run and show
 
 hss-gallery-run-title = Run this template’s Lua code?
 
@@ -575,6 +595,20 @@ hss-problem-includes-too-large = The included files are too many or too large.
 
 hss-problem-id-in-two-files = { $first } and { $second } both have the id { $id }.
 
+hss-bar-other-frames = This video has { $now } frames. The subtitles were timed to one with { $was }.
+
+hss-bar-other-rate = This video has { $now } frames per second. The subtitles were timed to one with { $was }.
+
+hss-bar-other-length = This video is { $now } long. The subtitles were timed to one of { $was }.
+
+hss-bar-use-this-video = Use this video
+
+hss-bar-open-another-video = Open another video…
+
+hss-bar-local-video = { $file } is outside the project folder. HikariSub remembers it on this computer only, not in the file.
+
+hss-bar-choose-another-video = Choose another video…
+
 hss-compile-warning = Warning: { $text }
 
 hss-compile-no-format = HikariSub can’t tell the format from the name { $file }. Name it with --format.
@@ -584,6 +618,10 @@ hss-compile-only-for-ass = { $option } works only for ASS.
 hss-compile-over-its-source = The .hss is made of this file, so it wasn’t replaced. Choose another name.
 
 hss-compile-not-written = This file couldn’t be written. If there was one before, it is unchanged.
+
+hss-compile-names-no-video = This block needs the frame times of a video. Name the video in the header of the .hss, as in “video: ep01.mkv”, or export the file from HikariSub.
+
+hss-compile-video-unread = This block needs the frame times of { $video }, which can’t be read. Correct the “video:” in the header of the .hss, or export the file from HikariSub.
 
 hss-problem-cant-make-lines = HikariSub can’t make lines from this block yet.
 

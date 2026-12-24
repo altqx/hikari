@@ -1839,6 +1839,9 @@ impl VideoPanelView {
         if let Some(source) = self.active_source(cx) {
             source.on_stop_requested();
         }
+        self.held_back_steps = 0;
+        self.current_frame = 0;
+        self.pts_ms = self.frame_pts_ms(0, cx).unwrap_or_default();
         cx.notify();
     }
 
@@ -1959,9 +1962,14 @@ impl VideoPanelView {
         self.active_source(cx).is_some_and(|s| s.is_seeking())
     }
 
-    /// Collects the picture of a seek while no playback does, also when the panel is not drawn.
+    fn awaits_picture(&self, cx: &App) -> bool {
+        let source = self.active_source(cx);
+        source.is_some_and(|s| s.is_seeking() || s.is_drawing_subtitles())
+    }
+
+    /// Collects the picture of a seek or an edit while no playback does, also when the panel is not drawn.
     fn await_picture(&mut self, cx: &mut Context<Self>) {
-        if self.picture_wait.is_some() || self.playing || !self.is_seeking(cx) {
+        if self.picture_wait.is_some() || self.playing || !self.awaits_picture(cx) {
             return;
         }
         let mut last_picture = self.active_source(cx).and_then(|s| s.presented_frame());
@@ -1972,13 +1980,14 @@ impl VideoPanelView {
                 let now = cx.background_executor().now();
                 let waiting = this.update(cx, |view, cx| {
                     view.poll_vsync_now(cx);
-                    let waiting = !view.playing && view.is_seeking(cx);
+                    let waiting = !view.playing && view.awaits_picture(cx);
                     let picture = view.active_source(cx).and_then(|s| s.presented_frame());
                     if last_picture != picture {
                         last_picture = picture;
                         last_picture_at = now;
                     }
-                    let slow = waiting && now - last_picture_at >= SLOW_SEEK;
+                    let is_late = now - last_picture_at >= SLOW_SEEK;
+                    let slow = waiting && is_late && view.is_seeking(cx);
                     if view.seek_is_slow != slow {
                         view.seek_is_slow = slow;
                         cx.notify();
@@ -3980,7 +3989,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn seconds_keys_count_time_where_the_frame_rate_changes(cx: &mut TestAppContext) {
+    fn seconds_keys_count_time_where_the_frame_rate_changes_and_stop_goes_to_the_start(
+        cx: &mut TestAppContext,
+    ) {
         let (_, view, vcx) = setup_video_panel_window(cx);
         let source = RecordingSource {
             slow_from: Some(100),
@@ -3998,6 +4009,8 @@ mod tests {
         assert_eq!(press("VIDEO_MINUTE_FORWARD"), 999);
         assert_eq!(press("VIDEO_MINUTE_BACKWARD"), 249);
         assert_eq!(press("VIDEO_MINUTE_BACKWARD"), 0);
+        assert_eq!(press("VIDEO_5_SECONDS_FORWARD"), 113);
+        assert_eq!(press("VIDEO_STOP"), 0);
     }
 
     #[gpui::test]

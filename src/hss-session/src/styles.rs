@@ -1,10 +1,16 @@
+use crate::binding::HssBinding;
 use crate::binding::UnsupportedEdit;
 use crate::draft::{Draft, DraftBlock};
+use crate::edit::HssEditError;
 use crate::project::shown_style_name;
 use crate::reconcile::text;
-use hikari_hss::{BlockMeta, HssBlock, StyleBlock, canonical_ass_colour, parse_hss_number};
-use hikari_subtitle::StyleRecord;
+use hikari_document::SubtitleDocument;
+use hikari_hss::{
+    BlockMeta, HssBlock, StyleBlock, TextDirection, canonical_ass_colour, parse_hss_number,
+};
+use hikari_subtitle::{NativeSource, StyleRecord};
 use std::collections::HashMap;
+use std::convert::Infallible;
 
 const NAME: usize = 0;
 const COLOURS: std::ops::RangeInclusive<usize> = 3..=6;
@@ -219,4 +225,80 @@ pub(crate) fn lost_styles(
         }
     }
     lost
+}
+
+/// Writes the directions chosen for styles, and gives an included style of another direction a block of its own.
+pub(crate) fn write_directions(
+    hss: &mut Draft,
+    document: &[&StyleRecord],
+    chosen: &HashMap<String, TextDirection>,
+    renames: &HashMap<String, String>,
+    included: &[StyleBlock],
+) {
+    if chosen.is_empty() {
+        return;
+    }
+    for record in document {
+        let shown = name(record);
+        let old = renames.get(&shown);
+        let Some(&direction) = chosen.get(&shown).or_else(|| chosen.get(old?)) else {
+            continue;
+        };
+        if let Some(index) = own_index(hss, &shown) {
+            if let HssBlock::Style(held) = &*hss.blocks[index]
+                && held.direction != direction
+            {
+                let mut style = held.clone();
+                style.direction = direction;
+                style.meta.edited = true;
+                hss.blocks[index] = HssBlock::Style(style).into();
+            }
+            continue;
+        }
+        let base = included
+            .iter()
+            .find(|style| shown_style_name(&style.name) == shown);
+        if base.is_some_and(|base| base.direction != direction) {
+            let mut style = restyled(record, base);
+            style.direction = direction;
+            hss.insert_in_order(vec![HssBlock::Style(style).into()]);
+        }
+    }
+}
+
+impl HssBinding {
+    /// The text direction of the style the Document shows as `shown`.
+    pub fn style_direction(&self, shown: &[u8]) -> TextDirection {
+        let shown = text(shown);
+        if let Some(chosen) = self.directions.get(&shown) {
+            return *chosen;
+        }
+        let own = self.hss.blocks.iter().filter_map(|block| match block {
+            HssBlock::Style(style) => Some(style),
+            _ => None,
+        });
+        let included = self.included.iter().flat_map(|included| &included.styles);
+        own.chain(included)
+            .find(|style| shown_style_name(&style.name) == shown)
+            .map(|style| style.direction)
+            .unwrap_or_default()
+    }
+}
+
+/// Chooses the direction of the style the Document shows as `shown`. Run it in a Command.
+pub fn set_style_direction(
+    document: &mut SubtitleDocument,
+    shown: &[u8],
+    direction: TextDirection,
+) -> Result<(), HssEditError<Infallible>> {
+    let binding = HssBinding::of(document).ok_or(HssEditError::NotHss)?;
+    if binding.hss.is_read_only() {
+        return Err(HssEditError::ReadOnly);
+    }
+    if binding.style_direction(shown) != direction {
+        let mut binding = binding.clone();
+        binding.directions.insert(text(shown), direction);
+        document.set_native(Some(NativeSource::new(binding)));
+    }
+    Ok(())
 }

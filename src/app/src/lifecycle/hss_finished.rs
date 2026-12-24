@@ -11,7 +11,7 @@ use hikari_hss::{HssBlock, HssId};
 use hikari_hss_compile::finished_lines;
 use hikari_hss_generate::{CacheSetup, FinishedLines};
 use hikari_hss_session::{GeneratedEditError, GeneratedView, HssBinding, bake_all};
-use hikari_settings::ids;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     BarCommand, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
     LogNoticeRequest, LogSeverity, PushButtonKind, SettingsHandle, WorkspaceHandle,
@@ -70,7 +70,10 @@ pub(crate) struct Found {
 }
 
 pub(crate) fn may_use_finished_lines(id: DocumentId, cx: &App) -> bool {
-    let window = document_settings_window(id, cx);
+    may_use_finished_lines_in(document_settings_window(id, cx), cx)
+}
+
+pub(crate) fn may_use_finished_lines_in(window: WindowId, cx: &App) -> bool {
     let settings = cx.try_global::<SettingsHandle>();
     let choice = settings.map(|settings| {
         let settings = settings.0.read(cx);

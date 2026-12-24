@@ -7,8 +7,8 @@ use hikari_ass::ass_time_text;
 use hikari_document::{Selection, SubtitleDocument, group_depth, group_memberships};
 use hikari_hss::GeneratedAssLine;
 use hikari_subtitle::{
-    DocumentTime, GroupMarker, Line, LineId, LineVisibility, Record, SectionKind, SharedLine,
-    SubtitleFormat,
+    DocumentTime, GroupMarker, Line, LineDetails, LineId, LineVisibility, Record, SectionKind,
+    SharedLine, SubtitleFormat,
 };
 
 use crate::filtering::{HiddenBlockKind, is_filtered};
@@ -87,6 +87,8 @@ const AUTO_HIDE_BITS: u32 = GridColumn::Layer.hide_bit()
     | GridColumn::MarginRight.hide_bit()
     | GridColumn::MarginVertical.hide_bit()
     | GridColumn::Effect.hide_bit();
+
+const HSS_COLUMN_BITS: u32 = GridColumn::Speaker.hide_bit() | GridColumn::Status.hide_bit();
 
 /// Typed row classification shared by `.ass` and `.hss` Grid + minimap (#1667).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -305,7 +307,6 @@ pub struct ReviewMark {
 pub type UnplacedRunsFn = Box<dyn Fn(&Line) -> bool + Send + Sync>;
 /// Builds the check for one document, or `None` when its lines get no marks.
 pub type UnplacedRunsRule = fn(&SubtitleDocument) -> Option<UnplacedRunsFn>;
-pub type ChangeStateFn = Box<dyn Fn(&Line) -> u32 + Send + Sync>;
 pub type SpellMarksFn =
     Box<dyn Fn(&str, SubtitleFormat, Option<usize>) -> Vec<(usize, usize)> + Send + Sync>;
 
@@ -445,6 +446,12 @@ fn empty_columns_of(line: &Line) -> u32 {
     if blank_bytes(&line.effect) {
         bits |= GridColumn::Effect.hide_bit();
     }
+    if line.details.speaker.is_none() {
+        bits |= GridColumn::Speaker.hide_bit();
+    }
+    if line.details.status.is_none() {
+        bits |= GridColumn::Status.hide_bit();
+    }
     bits
 }
 
@@ -517,6 +524,21 @@ fn swap_tags_str(text: &str, format: SubtitleFormat, swap: &str) -> String {
     formatted
 }
 
+fn line_state_of(line: &Line, saved: &HashSet<u64>) -> u32 {
+    let mut state = match line.change_version {
+        0 => 0,
+        version if saved.contains(&version) => line_state::SAVED,
+        _ => line_state::CHANGED,
+    };
+    if line.unconfirmed {
+        state |= line_state::UNCONFIRMED;
+    }
+    if line.bookmark {
+        state |= line_state::BOOKMARKED;
+    }
+    state
+}
+
 fn minimap_marks(line: &Line) -> (DocumentTime, DocumentTime, bool, bool) {
     (
         line.start.value,
@@ -549,16 +571,12 @@ fn compared_text(line: &Line, translation_mode: bool) -> &[u8] {
 /// What the shown Lines of a `.hss` have, so the Grid makes room for it.
 #[derive(Debug, Clone, Copy, Default)]
 struct SourceUse {
-    speaker: bool,
-    status: bool,
     notes: bool,
     glyphs: bool,
 }
 
 impl SourceUse {
     fn add(&mut self, source: &SourceRow) {
-        self.speaker |= source.speaker.is_some();
-        self.status |= source.status.is_some();
         self.notes |= !source.open_notes.is_empty();
         self.glyphs |= source.tool.is_some() || matches!(source.kind, Some(SourceKind::Karaoke(_)));
     }
@@ -604,7 +622,7 @@ pub struct LineTableModel {
     frames: Option<LegacyTimebase>,
     tags_mode: GridTagsMode,
     tag_swap: String,
-    change_state: Option<ChangeStateFn>,
+    saved_versions: Arc<HashSet<u64>>,
     spelling: Option<SpellMarksFn>,
     has_comparison: bool,
     measures_gen: u64,
@@ -667,7 +685,7 @@ impl LineTableModel {
             frames: None,
             tags_mode: GridTagsMode::Show,
             tag_swap: String::new(),
-            change_state: None,
+            saved_versions: Arc::default(),
             spelling: None,
             has_comparison: false,
             measures_gen: 1,
@@ -733,8 +751,16 @@ impl LineTableModel {
         self.run_marks_gen
     }
 
-    pub fn set_change_state(&mut self, f: ChangeStateFn) {
-        self.change_state = Some(f);
+    /// Takes [`DocumentSession::saved_versions`](hikari_document::DocumentSession::saved_versions). Goes over the rows
+    /// only when it is another set.
+    pub fn set_saved_versions(&mut self, saved: &Arc<HashSet<u64>>) {
+        if Arc::ptr_eq(&self.saved_versions, saved) {
+            return;
+        }
+        self.saved_versions = saved.clone();
+        for row in &mut self.rows {
+            row.state = line_state_of(&row.line, saved);
+        }
     }
 
     /// Drops the document and its marks but keeps the spelling source and the theme's colours.
@@ -858,13 +884,21 @@ impl LineTableModel {
     }
 
     pub fn empty_columns(&self) -> u32 {
-        if !self.auto_hide {
-            return 0;
-        }
-        match &self.draft {
+        let always = if self.has_source_rows() {
+            HSS_COLUMN_BITS
+        } else {
+            0
+        };
+        let hidden = if self.auto_hide {
+            AUTO_HIDE_BITS | always
+        } else {
+            always
+        };
+        let empty = match &self.draft {
             Some(d) => self.empty_columns & empty_columns_of(&d.line),
             None => self.empty_columns,
-        }
+        };
+        empty & hidden
     }
 
     pub fn column_shown(&self, col: GridColumn) -> bool {
@@ -887,8 +921,7 @@ impl LineTableModel {
                     return false;
                 }
             }
-            GridColumn::Speaker if !self.source_use.speaker => return false,
-            GridColumn::Status if !self.source_use.status => return false,
+            GridColumn::Speaker | GridColumn::Status if !self.has_source_rows() => return false,
             GridColumn::Translation => return self.show_original,
             _ => {}
         }
@@ -1177,19 +1210,6 @@ impl LineTableModel {
         !partly_selected.is_empty()
     }
 
-    fn compute_state(&self, line: &Line) -> u32 {
-        let base = self.change_state.as_ref().map_or(0, |f| f(line));
-        base | if line.unconfirmed {
-            line_state::UNCONFIRMED
-        } else {
-            0
-        } | if line.bookmark {
-            line_state::BOOKMARKED
-        } else {
-            0
-        }
-    }
-
     fn try_incremental_update(&mut self, document: &SubtitleDocument) -> bool {
         let Some(prev) = &self.prev_doc else {
             return false;
@@ -1280,7 +1300,7 @@ impl LineTableModel {
             for (row_idx, new_line) in updated_rows {
                 marks_changed |=
                     minimap_marks(&self.rows[row_idx].line) != minimap_marks(&new_line);
-                let state = self.compute_state(&new_line);
+                let state = line_state_of(&new_line, &self.saved_versions);
                 self.empty_columns &= empty_columns_of(&new_line);
                 let row = &mut self.rows[row_idx];
                 if !row.line.comment {
@@ -1329,7 +1349,7 @@ impl LineTableModel {
         self.translation_mode = document.script_info(b"TLMode") == Some(b"Yes");
         self.refresh_unplaced_runs(document);
 
-        let mut empty = AUTO_HIDE_BITS;
+        let mut empty = AUTO_HIDE_BITS | HSS_COLUMN_BITS;
         let mut translated = 0usize;
         let mut translatable = 0usize;
         let mut source_use = SourceUse::default();
@@ -1345,7 +1365,7 @@ impl LineTableModel {
             }
             empty &= empty_columns_of(line);
             let idx = self.rows.len();
-            let state = self.compute_state(line);
+            let state = line_state_of(line, &self.saved_versions);
             self.row_by_id.insert(line.id, idx);
             self.rows.push(Row::new(line.clone(), state));
         }
@@ -1558,6 +1578,12 @@ impl LineTableModel {
     pub fn source_row(&self, row: usize) -> Option<&SourceRow> {
         self.source_rows.as_ref()?;
         self.source_row_of(self.line_at(row)?)
+    }
+
+    /// The Line's details, with those of a pending edit; `None` in a format that doesn't keep any.
+    pub fn details(&self, row: usize) -> Option<&LineDetails> {
+        self.source_rows.as_ref()?;
+        self.shown_row(row).map(|shown| &*shown.line.details)
     }
 
     /// Whether a shown number has a karaoke or tool glyph beside it.
@@ -2210,10 +2236,7 @@ impl LineTableModel {
             GridColumn::End => self.end_text(&r.line),
             GridColumn::Style => String::from_utf8_lossy(&r.line.style).into_owned(),
             GridColumn::Actor => String::from_utf8_lossy(&r.line.actor).into_owned(),
-            GridColumn::Speaker => match self.source_row(row).and_then(|s| s.speaker.as_ref()) {
-                Some(speaker) => speaker.clone(),
-                None => String::from_utf8_lossy(&r.line.actor).into_owned(),
-            },
+            GridColumn::Speaker => r.line.speaker().into_owned(),
             GridColumn::Status => String::new(),
             GridColumn::MarginLeft => r.line.margin_left.value.to_string(),
             GridColumn::MarginRight => r.line.margin_right.value.to_string(),
@@ -2259,10 +2282,8 @@ impl LineTableModel {
         has_without_tags(&line.text)
             || (self.translation_mode && has_without_tags(&line.translation))
             || has(&line.actor)
-            || self
-                .source_row(row)
-                .and_then(|source| source.speaker.as_ref())
-                .is_some_and(|speaker| has(speaker.as_bytes()))
+            || (self.has_source_rows()
+                && (line.details.speaker.as_deref()).is_some_and(|speaker| has(speaker.as_bytes())))
             || has(&line.effect)
             || has(&line.style)
     }

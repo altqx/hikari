@@ -29,6 +29,7 @@ mod hss_convert;
 pub(crate) mod hss_finished;
 pub(crate) mod hss_lua_bar;
 pub(crate) mod hss_saved;
+pub(crate) mod hss_video;
 mod line_groups;
 mod local_time;
 mod message_box;
@@ -44,6 +45,7 @@ mod star_prompt;
 mod still_saving;
 pub(crate) mod telemetry;
 mod template_gallery;
+mod trust_question;
 mod updates_ui;
 mod view_close;
 
@@ -65,6 +67,7 @@ pub(crate) use open_video_question::ask_open_both;
 pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
 pub(crate) use saving::{save_active, tab_title};
 pub(crate) use still_saving::offer_to_save_elsewhere;
+pub(crate) use trust_question::ask_to_trust;
 #[cfg(windows)]
 pub(crate) use updates_ui::windows_process_mode;
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
@@ -274,7 +277,7 @@ pub(crate) fn keep_unsaved_first(cx: &App) {
     cx.on_app_quit(|cx| {
         stop_watchdog(cx);
         if cfg!(windows) && !cx.has_global::<AskedToQuit>() {
-            crate::last_writes::write_at_once();
+            crate::background_writes::write_at_once();
         }
         async {}
     })

@@ -10,7 +10,7 @@ pub(crate) fn keep(window: WindowId, root: &str, file: &Path, cx: &mut App) {
 /// [`keep`] for an app that closes.
 pub(crate) fn keep_before_exit(window: WindowId, root: &str, file: PathBuf, cx: &mut App) {
     if let Some(session) = tabs_in(window, root, cx) {
-        crate::last_writes::write(move || {
+        crate::background_writes::write(move || {
             write_session(&file, &session);
         });
     }

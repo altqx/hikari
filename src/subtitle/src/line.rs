@@ -1,6 +1,7 @@
+use crate::line_details::{HeldDetails, LineDetails};
 use crate::records::{Extradata, SourceSpan};
 use crate::time::{DocumentTime, IntField, TimeField};
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::ops::Deref;
 use std::sync::Arc;
 
@@ -58,6 +59,7 @@ pub struct Line {
     pub generated_from: LineId,
     pub extradata_ids: Vec<u32>,
     pub extra: Vec<Extradata>,
+    pub details: HeldDetails,
 }
 
 impl Line {
@@ -86,6 +88,14 @@ impl Line {
     pub fn group_depth(&self) -> usize {
         let member = matches!(self.group, GroupMarker::Opened | GroupMarker::Closed);
         self.outer_groups.len() + usize::from(member)
+    }
+
+    /// Who speaks the Line: its Actor, unless its details name someone else.
+    pub fn speaker(&self) -> Cow<'_, str> {
+        match &self.details.speaker {
+            Some(speaker) => Cow::Borrowed(speaker),
+            None => String::from_utf8_lossy(&self.actor),
+        }
     }
 
     pub fn is_in_closed_group(&self) -> bool {
@@ -120,6 +130,7 @@ pub struct LineView<'a> {
     pub extradata_ids: &'a [u32],
     pub start_frame: Option<i64>,
     pub end_frame: Option<i64>,
+    pub details: &'a LineDetails,
 }
 
 /// Read access to a Line payload, so one writer serves the Rust [`Line`] and the C++ `LineRecord`.
@@ -180,6 +191,7 @@ impl LineFields for Line {
             extradata_ids: &self.extradata_ids,
             start_frame: self.start_frame,
             end_frame: self.end_frame,
+            details: &self.details,
         }
     }
 
@@ -431,4 +443,5 @@ pub fn same_line<L: LineFields>(a: &L, b: &L) -> bool {
         && x.group == y.group
         && a.outer_groups().eq(b.outer_groups())
         && x.unconfirmed == y.unconfirmed
+        && x.details == y.details
 }

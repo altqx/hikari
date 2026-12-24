@@ -59,12 +59,8 @@ fn version_check_parses_variants_and_refuses_2_33() {
     let tmp = TempDir::new("old-git");
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let fake = tmp.path.join("git");
-        fs::write(&fake, "#!/bin/sh\necho 'git version 2.33.0'\n").unwrap();
-        let mut perms = fs::metadata(&fake).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&fake, perms).unwrap();
+        crate::write_script(&fake, "#!/bin/sh\necho 'git version 2.33.0'\n");
         engine.set_git(Some(fake));
     }
     #[cfg(windows)]
@@ -349,12 +345,8 @@ fn stalled_network_operation_stops_at_stall_timeout() {
     });
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let fake = tmp.path.join("stall-git");
-        fs::write(&fake, "#!/bin/sh\nexec sleep 10\n").unwrap();
-        let mut perms = fs::metadata(&fake).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&fake, perms).unwrap();
+        crate::write_script(&fake, "#!/bin/sh\nexec sleep 10\n");
         engine.set_git(Some(fake));
     }
     #[cfg(windows)]
@@ -398,7 +390,6 @@ pub fn commit_file(engine: &GitEngine, repo: &Path, text: &str, message: &str) {
 #[cfg(unix)]
 #[test]
 fn cancelling_a_commit_ends_its_hook_and_leaves_no_lock() {
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
@@ -415,12 +406,8 @@ fn cancelling_a_commit_ends_its_hook_and_leaves_no_lock() {
     let running = tmp.path.join("running");
     let hook = repo.join(".git/hooks/pre-commit");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(
-        &hook,
-        format!("#!/bin/sh\necho > '{}'\nsleep 300\n", running.display()),
-    )
-    .unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let script = format!("#!/bin/sh\necho > '{}'\nsleep 300\n", running.display());
+    crate::write_script(&hook, &script);
 
     let cancel = Arc::new(AtomicBool::new(false));
     let when_running = Arc::clone(&cancel);

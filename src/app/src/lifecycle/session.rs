@@ -1,7 +1,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{
@@ -392,8 +393,30 @@ fn write_session(path: &Path, session: &SessionJson) -> bool {
     hikari_document::atomic_write(target, &bytes, None).is_ok()
 }
 
+/// Saves of the last session that run off the UI thread. One that a newer save follows is skipped.
+#[derive(Default)]
+struct SessionSaves {
+    newest: AtomicU64,
+    writing: Mutex<()>,
+}
+
+impl SessionSaves {
+    fn save(self: &Arc<Self>, path: PathBuf, session: Arc<SessionJson>) {
+        let saves = Arc::clone(self);
+        let number = saves.newest.fetch_add(1, Ordering::AcqRel) + 1;
+        crate::background_writes::write(move || {
+            let _writing = saves.writing.lock().unwrap_or_else(PoisonError::into_inner);
+            if saves.newest.load(Ordering::Acquire) == number {
+                write_session(&path, &session);
+            }
+        });
+    }
+}
+
 struct SessionState {
     last_session: Option<PathBuf>,
+    saves: Arc<SessionSaves>,
+    saved: Option<Arc<SessionJson>>,
     writable: bool,
     program: String,
     start: Option<SessionJson>,
@@ -746,20 +769,27 @@ fn save_last_session(closing: bool, cx: &mut App) {
         return;
     };
     let had_tabs = state.had_tabs || !session.tabs.is_empty();
-    if !had_tabs && let Some(stored) = read_session_at(&path, cx).filter(|s| !s.tabs.is_empty()) {
+    if !had_tabs && let Some(stored) = stored_session(cx).filter(|s| !s.tabs.is_empty()) {
+        let stored = Arc::unwrap_or_clone(stored);
         session.tabs = stored.tabs;
         session.windows = keep_stored_windows(&session.windows, stored.windows);
     }
     session.windows = without_empty_window(std::mem::take(&mut session.windows));
     session.closed = Some(closing);
-    if closing {
-        cx.global_mut::<SessionState>().writable = false;
-        crate::last_writes::write(move || {
-            write_session(&path, &session);
-        });
-    } else if write_session(&path, &session) {
-        cx.global_mut::<SessionState>().had_tabs = had_tabs;
-    }
+    let session = Arc::new(session);
+    let state = cx.global_mut::<SessionState>();
+    state.had_tabs = had_tabs;
+    state.writable = !closing;
+    state.saved = Some(Arc::clone(&session));
+    state.saves.save(path, session);
+}
+
+/// What the last-session file holds, or is about to.
+fn stored_session(cx: &App) -> Option<Arc<SessionJson>> {
+    let state = cx.try_global::<SessionState>()?;
+    let path = state.last_session.as_deref()?;
+    let saved = state.saved.clone();
+    saved.or_else(|| read_session_at(path, cx).map(Arc::new))
 }
 
 /// Saves the session once the current update is over: it reads the panels, which may run this.
@@ -769,11 +799,7 @@ pub(crate) fn save_last_session_soon(cx: &mut App) {
 
 /// Qt's `lastSessionSummary().names`: what the last-session file holds right now.
 pub(crate) fn last_session_names(cx: &App) -> Vec<String> {
-    cx.try_global::<SessionState>()
-        .and_then(|s| s.last_session.as_deref())
-        .and_then(|path| read_session_at(path, cx))
-        .map(|s| s.names())
-        .unwrap_or_default()
+    stored_session(cx).map(|s| s.names()).unwrap_or_default()
 }
 
 /// Qt's `StartupOffer.onHomeChanged`: leaving Home ends an offer that doesn't keep with documents.
@@ -1308,6 +1334,7 @@ fn load_last_session(cx: &mut App) -> Result<Value, CommandError> {
         .try_global::<SessionState>()
         .and_then(|s| s.last_session.clone())
         .ok_or_else(|| CommandError::Execution("no user folder for the last session".into()))?;
+    crate::background_writes::finish();
     let last = read_last_session(&path, cx);
     cx.global_mut::<SessionState>().writable = last.writable;
     Ok(last.session.map_or(Value::Null, |s| load(s, cx)))
@@ -1786,6 +1813,8 @@ pub(crate) fn install(
         .unwrap_or_default();
     cx.set_global(SessionState {
         last_session,
+        saves: Arc::default(),
+        saved: None,
         writable,
         program: format!("HikariSub v{version}"),
         start,
@@ -1923,7 +1952,7 @@ mod tests {
         assert!(link.is_symlink());
         assert_ne!(std::fs::read(&target).expect("target"), b"{}");
         assert_eq!(std::fs::read(&neighbour).expect("neighbour"), b"mine");
-        std::fs::remove_dir_all(&folder).expect("clean up");
+        clean_up(&folder);
     }
 
     #[test]
@@ -1952,6 +1981,16 @@ mod tests {
             assert_eq!(failure.line, line, "{json}");
             assert!(failure.message.starts_with(message), "{json}: {failure:?}");
         }
+    }
+
+    fn saved_session(file: &Path, cx: &App) -> Option<SessionJson> {
+        crate::background_writes::finish();
+        read_session_at(file, cx)
+    }
+
+    fn clean_up(folder: &Path) {
+        crate::background_writes::finish();
+        std::fs::remove_dir_all(folder).expect("clean up");
     }
 
     fn user_folder(name: &str) -> PathBuf {
@@ -1994,7 +2033,7 @@ mod tests {
 
         let saved = cx.update(|cx| {
             assert_eq!(workspace.read(cx).open_documents().len(), paths.len());
-            read_session_at(&file, cx).expect("saved session")
+            saved_session(&file, cx).expect("saved session")
         });
         let tabs: Vec<_> = saved
             .tabs
@@ -2010,7 +2049,7 @@ mod tests {
                 (unplugged, Some(1), false)
             ]
         );
-        std::fs::remove_dir_all(&folder).expect("clean up");
+        clean_up(&folder);
     }
 
     #[gpui::test]
@@ -2040,7 +2079,7 @@ mod tests {
         std::fs::write(&file, stored.to_string()).expect("session");
         let saved = |cx: &mut App| {
             save_last_session(false, cx);
-            read_session_at(&file, cx).expect("saved session").tabs
+            saved_session(&file, cx).expect("saved session").tabs
         };
 
         let (reached, slow_reached) = std::sync::mpsc::channel();
@@ -2100,7 +2139,7 @@ mod tests {
             assert_eq!(ws.active_document(), Some(open[1]));
             assert_eq!(saved(cx), tabs(&[&slow, &shown, &last]));
         });
-        std::fs::remove_dir_all(&folder).expect("clean up");
+        clean_up(&folder);
     }
 
     #[gpui::test]
@@ -2165,7 +2204,7 @@ mod tests {
             };
             workspace.update(cx, |ws, cx| ws.move_document(b, second, cx));
             save_last_session(false, cx);
-            let saved = read_session_at(&file, cx).expect("saved session");
+            let saved = saved_session(&file, cx).expect("saved session");
             let projects: Vec<_> = saved.windows.iter().map(|w| w.get("project")).collect();
             assert_eq!(projects, [None, Some(&json!(project))]);
             let tabs: Vec<_> = saved
@@ -2198,7 +2237,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             save_last_session(false, cx);
-            let saved = read_session_at(&file, cx).expect("saved session");
+            let saved = saved_session(&file, cx).expect("saved session");
             assert_eq!(saved.windows.len(), 1, "a window that closed stays closed");
             assert_eq!(saved.tabs.len(), paths.len());
             assert!(saved.tabs.iter().all(|tab| tab.window.is_none()));
@@ -2211,11 +2250,10 @@ mod tests {
             save_last_session(true, cx);
             save_last_session(false, cx);
         });
-        crate::last_writes::finish();
-        let closed = cx.update(|cx| read_session_at(&file, cx)).expect("saved");
+        let closed = cx.update(|cx| saved_session(&file, cx)).expect("saved");
         assert_eq!(closed.windows[0]["project"], json!(project));
         assert_eq!(closed.closed, Some(true), "nothing is saved after it");
-        std::fs::remove_dir_all(&folder).expect("clean up");
+        clean_up(&folder);
     }
 
     #[gpui::test]
@@ -2280,7 +2318,7 @@ mod tests {
 
             save_last_session(false, cx);
             let expected = read_json_session(stored.to_string().as_bytes(), &ids_only);
-            let saved = read_session_at(&session, cx).expect("saved session");
+            let saved = saved_session(&session, cx).expect("saved session");
             assert_eq!(saved.tabs, expected.expect("stored session").tabs);
 
             let layouts = [one, two].map(|tab| tab_layout(tab, cx));
@@ -2293,7 +2331,7 @@ mod tests {
             let karaoke = json!({ "schema": 1, "preset": "Karaoke" });
             set_tab_layout(one, &karaoke, None, cx);
             save_last_session(false, cx);
-            let saved = read_session_at(&session, cx).expect("saved session");
+            let saved = saved_session(&session, cx).expect("saved session");
             assert_eq!(saved.tabs[0].layout, Some(karaoke));
 
             std::fs::write(folder.join("gone.mkv"), "").expect("the video comes back");
@@ -2304,7 +2342,7 @@ mod tests {
                 (file("gone.mkv"), 4200)
             );
         });
-        std::fs::remove_dir_all(&folder).expect("clean up");
+        clean_up(&folder);
     }
 
     #[test]
@@ -2353,7 +2391,7 @@ mod tests {
             let settled = cx.update(|cx| session_target(&named(chosen), cx));
             assert_eq!(settled, target, "{chosen}");
         }
-        std::fs::remove_dir_all(&folder).expect("clean up");
+        clean_up(&folder);
     }
 
     #[gpui::test]
@@ -2369,7 +2407,10 @@ mod tests {
             install(Some(&folder), "test", false, cx);
             workspace
         });
-        let read = || std::fs::read_to_string(&file).expect("session");
+        let read = || {
+            crate::background_writes::finish();
+            std::fs::read_to_string(&file).expect("session")
+        };
         for _ in 0..2 {
             crate::windows::tests::shell_window(cx);
         }
@@ -2389,7 +2430,7 @@ mod tests {
             !read().contains("kept.ass"),
             "a new tab starts a new session"
         );
-        std::fs::remove_dir_all(&folder).expect("clean up");
+        clean_up(&folder);
     }
 
     #[gpui::test]
@@ -2434,7 +2475,7 @@ mod tests {
             });
             assert_eq!(on_home(cx), Some(shows));
         }
-        std::fs::remove_dir_all(&folder).expect("clean up");
+        clean_up(&folder);
     }
 
     #[gpui::test]
@@ -2447,7 +2488,7 @@ mod tests {
             cx.set_global(CommandRegistry::with_builtin_actions());
             install(Some(&folder), "test", false, cx);
             save_last_session(false, cx);
-            assert!(read_session_at(&file, cx).is_some());
+            assert!(saved_session(&file, cx).is_some());
 
             cx.global_mut::<SessionState>().writable = false;
             std::fs::write(&file, newer).expect("newer session");
@@ -2456,7 +2497,7 @@ mod tests {
         let kept = std::fs::read_to_string(folder.join("last-session.json.broken"));
         assert_eq!(kept.expect("kept aside"), newer);
         assert_eq!(std::fs::read_to_string(&file).expect("untouched"), newer);
-        std::fs::remove_dir_all(&folder).expect("clean up");
+        clean_up(&folder);
     }
 
     #[test]

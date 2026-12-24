@@ -1,5 +1,5 @@
 use hikari_document::{DocumentSession, SubtitleDocument};
-use hikari_subtitle::{Line, NativeSource, SharedLine};
+use hikari_subtitle::{Line, LineId, NativeSource, SharedLine};
 
 /// The Document of an `.ass` right before and right after Convert to .hss put its karaoke, templates and graphs in
 /// blocks, for a conversion whose save fails.
@@ -14,6 +14,23 @@ impl BeforeBlocks {
             before,
             with_blocks,
         }
+    }
+
+    /// The Line to go to for `line`: itself, or the nearest one after it when a block took it, or else before it.
+    pub fn line_for(&self, line: LineId) -> Option<LineId> {
+        let is_there = |line: &SharedLine| self.with_blocks.line(line.id).is_some();
+        let mut before = None;
+        let mut is_past = false;
+        for other in self.before.lines() {
+            is_past |= other.id == line;
+            if is_there(other) {
+                if is_past {
+                    return Some(other.id);
+                }
+                before = Some(other.id);
+            }
+        }
+        before
     }
 
     /// Makes `session` an `.ass` again in every undo step. What the blocks took comes back as Lines, and edits made since

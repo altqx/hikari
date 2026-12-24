@@ -40,6 +40,7 @@ pub use layers::{layer_items, layer_options};
 pub use lua_code::{
     LuaCodeId, LuaPermission, graph_code, lua_codes, permission_to_try, templates_code,
 };
+pub use media_reads::reads_frame_times;
 pub use motion_edit::{
     MotionExtension, MotionRefusal, SelectedMotion, check_extend_motion, extend_motion,
     remove_motion, selected_motion, set_motion,
@@ -66,6 +67,12 @@ impl Stop {
 
     pub(crate) fn flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.0)
+    }
+}
+
+impl From<Arc<AtomicBool>> for Stop {
+    fn from(is_stopped: Arc<AtomicBool>) -> Self {
+        Self(is_stopped)
     }
 }
 
