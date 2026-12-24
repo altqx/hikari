@@ -576,6 +576,7 @@ impl MessageBoxView {
         let closer = entity.clone();
         let mut card = DialogCard::new("hikari-message-box-card", spec.title.clone())
             .windowed(granted_frame(window, cx))
+            .fits_screen(true)
             .direction(dir)
             .on_close(close_label, move |_, _, cx| {
                 closer.update(cx, |this, cx| this.press_escape(cx));
