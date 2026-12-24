@@ -580,21 +580,6 @@ impl StyleManagerView {
         )
     }
 
-    fn font_catalog_box(&self, cx: &mut Context<Self>) -> ComboBox {
-        let items = self
-            .editor
-            .font_catalog_choices_with(self.i18n.read(cx).runtime())
-            .into_iter()
-            .map(SharedString::from)
-            .collect();
-        let combo = ComboBox::new(
-            "styleFontCatalog",
-            items,
-            Some(self.editor.font_catalog_index),
-        );
-        self.select_with(combo, |this, i, _, cx| this.choose_font_catalog(i, cx), cx)
-    }
-
     fn persist_preview_text(&mut self, cx: &mut Context<Self>) {
         let value = self.preview_text.clone();
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
@@ -2090,11 +2075,7 @@ impl StyleManagerView {
         let roles = active_theme(cx).roles;
         let w = self.window_widgets(window, cx);
         let (name, sample, font) = (w.name.clone(), w.sample.clone(), w.font.clone());
-        let (border, encoding, font_catalog) = (
-            self.border_box(cx),
-            self.encoding_box(cx),
-            self.font_catalog_box(cx),
-        );
+        let (border, encoding) = (self.border_box(cx), self.encoding_box(cx));
         let grid_total = f32::from(self.ui.editor_scroll.bounds().size.width) - 48.0;
         let grid = GridCells::new(grid_total, dir);
         let row4 = |cells: Vec<AnyElement>| grid.row(cells.into_iter().map(|c| (1, c)).collect());
@@ -2292,7 +2273,7 @@ impl StyleManagerView {
                     3,
                     match self.ui.font_catalog_bar.as_ref() {
                         Some(bar) => bar.view.clone().into_any_element(),
-                        None => font_catalog.into_any_element(),
+                        None => div().into_any_element(),
                     },
                 ),
             ]));

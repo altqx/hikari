@@ -15,8 +15,8 @@ use hikari_document::{DocumentId, DocumentSession, SaveOptions};
 use hikari_editor_core::{
     CycleTagKind, CycleValuesConfig, EditorOptions, EditorTextRole, LegacyTimebase,
     LineEditorState, MarginSlot, PluginSnippet, ReadingLimits, STATUS_CHOICES, SplitTimeMode,
-    TagButton, TagButtonType, TagListOptions, TagRunInfo, TimeFieldRole, display_offset, project,
-    status_message, utf16_range_to_utf8,
+    TagButton, TagButtonType, TagListOptions, TagRunInfo, TimeFieldRole, status_message,
+    utf16_range_to_utf8,
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
@@ -2460,11 +2460,12 @@ impl EditorPanel {
             document,
             line: self.last_active_line?,
             field,
-            raw_text: self.state.raw_text(role).to_owned(),
+            raw_text: self.state.stored_text(role).to_owned(),
             carried_lead_utf16: self.active_session.as_ref().map_or(0, |session| {
                 self.state
                     .carried_lead_utf16(session.read(cx).session(), role)
             }),
+            syllables: self.state.syllable_text(role).cloned(),
             tags_hidden: !self.show_tags(),
             offset_utf16: input.cursor_utf16(),
             window: self.host_window,
@@ -2539,6 +2540,16 @@ impl EditorPanel {
         })
     }
 
+    fn field_enabled(&self, field: EditorFocusField) -> bool {
+        match field {
+            EditorFocusField::Speaker
+            | EditorFocusField::Status
+            | EditorFocusField::Forced
+            | EditorFocusField::Sound => self.state.details_editable(),
+            _ => self.state.editable() && self.state.ass_fields(),
+        }
+    }
+
     fn mirror_field_inputs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let soft = self.state.options().soft_line_break;
         for input in [&self.original_input, &self.translation_input] {
@@ -2571,16 +2582,17 @@ impl EditorPanel {
                 }
             });
         }
-        for (input, text) in [
-            (self.actor_input.clone(), self.actor_edit_text.clone()),
-            (self.effect_input.clone(), self.effect_edit_text.clone()),
-            (self.speaker_input.clone(), self.speaker_edit_text.clone()),
+        let details = self.state.details_editable();
+        for (input, text, enabled) in [
+            (&self.actor_input, &self.actor_edit_text, ass),
+            (&self.effect_input, &self.effect_edit_text, ass),
+            (&self.speaker_input, &self.speaker_edit_text, details),
         ] {
             input.update(cx, |input, cx| {
-                input.set_read_only(!ass, cx);
+                input.set_read_only(!enabled, cx);
                 if input.content() != text {
                     let end = text.encode_utf16().count();
-                    input.set_text_and_selection(&text, end, end, Some(window), cx);
+                    input.set_text_and_selection(text, end, end, Some(window), cx);
                 }
             });
         }
@@ -2734,7 +2746,7 @@ impl EditorPanel {
     fn open_list(&mut self, field: EditorFocusField, cx: &mut Context<Self>) {
         if self.open_dropdown == Some(field) {
             self.close_dropdown();
-        } else if !self.list_items(field).is_empty() {
+        } else if self.field_enabled(field) && !self.list_items(field).is_empty() {
             self.open_dropdown = Some(field);
         }
         cx.notify();
@@ -4070,16 +4082,16 @@ impl EditorPanel {
                         view.select_utf16(shown.start, shown.end, Some(window), cx);
                     }
                     TextOffsetSpace::RawUtf8 => {
-                        let raw = self.state.raw_text(role);
-                        if in_box || self.state.show_tags() {
+                        if in_box {
                             view.select_utf8(range.clone(), Some(window), cx);
                         } else {
-                            let s16 = raw[..range.start.min(raw.len())].encode_utf16().count();
-                            let e16 = raw[..range.end.min(raw.len())].encode_utf16().count();
-                            let proj = project(raw);
-                            let ds = display_offset(&proj, s16);
-                            let de = display_offset(&proj, e16);
-                            view.select_utf16(ds, de, Some(window), cx);
+                            let stored = self.state.stored_text(role);
+                            let shown = |end: usize| {
+                                let before = stored.get(..end).unwrap_or(stored);
+                                self.state.shown_place(role, before)
+                            };
+                            let (start, end) = (shown(range.start), shown(range.end));
+                            view.select_utf16(start, end, Some(window), cx);
                         }
                     }
                 }
@@ -4246,7 +4258,18 @@ impl EditorPanel {
             .active_session
             .as_ref()
             .map_or(SubtitleFormat::Ass, |s| s.read(cx).parts().format);
-        let _ = checker.check_text_into(text, format, true, false, &mut self.spell_marks[idx]);
+        let marks = &mut self.spell_marks[idx];
+        if self.state.syllable_text(role).is_none() {
+            let _ = checker.check_text_into(text, format, true, false, marks);
+            return;
+        }
+        let stored = self.state.stored_text(role);
+        let _ = checker.check_text_into(stored, format, true, false, marks);
+        for mark in marks {
+            let shown = |end: usize| self.state.shown_place(role, &stored[..end]);
+            let shown = shown(mark.range.start)..shown(mark.range.end);
+            mark.range = utf16_range_to_utf8(text, shown);
+        }
     }
 
     pub fn problem_marks(&self, role: EditorTextRole, cx: &App) -> Vec<ProblemMark> {

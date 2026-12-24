@@ -260,7 +260,7 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
-        let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
+        let enabled = self.field_enabled(field);
         let tabbed = self.is_tabbed_to(field, window, cx);
         let look = FieldLook {
             enabled,
@@ -350,7 +350,7 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
-        let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
+        let enabled = self.field_enabled(field);
         let (input, anchor, tip_key) = match field {
             EditorFocusField::Actor => (
                 self.actor_input.clone(),
@@ -439,7 +439,7 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
-        let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
+        let enabled = self.field_enabled(field);
         let (on, label) = match field {
             EditorFocusField::Forced => (self.state.details().forced, "grid-forced"),
             EditorFocusField::Sound => (self.state.details().sound, "grid-sound-description"),

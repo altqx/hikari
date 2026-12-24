@@ -9,6 +9,7 @@ use hikari_document::{
 use hikari_grid_core::speakers;
 use hikari_grid_core::split::{SplitTimes, split_at_cursor, split_text_at};
 use hikari_grid_core::timebase::LegacyTimebase as GridTimebase;
+use hikari_hss::{SyllableText, TimedKaraoke};
 use hikari_settings::{Settings, SettingsStorage, ids};
 use hikari_subtitle::{
     DetailsChange, DocumentTime, Line, LineDetails, LineId, LineVisibility, LockReason, SharedLine,
@@ -195,6 +196,14 @@ pub enum EditorProblem {
     NoUntranslatedLines,
     NothingToRevert,
     NothingToSplit,
+}
+
+fn timed_karaoke<'a>(line: &Line, text: &'a str) -> TimedKaraoke<'a> {
+    TimedKaraoke {
+        text,
+        start: line.start.value,
+        end: line.end.value,
+    }
 }
 
 fn unfinished_edit_problem(session: &DocumentSession) -> EditorProblem {
@@ -395,6 +404,7 @@ struct DialogSession {
 pub struct LineEditorState {
     editable: bool,
     line_lock: Option<LockReason>,
+    holds_details: bool,
     options: EditorOptions,
     show_tags: bool,
     show_frames: bool,
@@ -413,6 +423,8 @@ pub struct LineEditorState {
     translation_mode: bool,
     shown_text: [String; 2],
     raw_text: [String; 2],
+    /// The original of a `.hss` karaoke block; `raw_text` is then its syllable text.
+    syllables: Option<SyllableText>,
     syntax_runs: [Vec<SyntaxRun>; 2],
     text_state: TextState,
     measures: LineMeasures,
@@ -475,6 +487,7 @@ impl LineEditorState {
         Self {
             editable: true,
             line_lock: None,
+            holds_details: false,
             options: EditorOptions::default(),
             show_tags: true,
             show_frames: false,
@@ -491,6 +504,7 @@ impl LineEditorState {
             translation_mode: false,
             shown_text: [String::new(), String::new()],
             raw_text: [String::new(), String::new()],
+            syllables: None,
             syntax_runs: [Vec::new(), Vec::new()],
             text_state: TextState::Dialogue,
             measures: LineMeasures {
@@ -718,6 +732,19 @@ impl LineEditorState {
         &self.raw_text[role.index()]
     }
 
+    /// The text of `role` as the Line has it: for a `.hss` karaoke block with its `\k` tags.
+    pub fn stored_text(&self, role: EditorTextRole) -> &str {
+        match self.syllables_in(role) {
+            Some(syllables) => syllables.karaoke(),
+            None => self.raw_text(role),
+        }
+    }
+
+    fn syllables_in(&self, role: EditorTextRole) -> Option<&SyllableText> {
+        let syllables = self.syllables.as_ref();
+        syllables.filter(|_| role == EditorTextRole::Original)
+    }
+
     /// UTF-16 length of the original's leading tags that the translation field leaves out.
     pub fn carried_lead_utf16(&self, session: &DocumentSession, role: EditorTextRole) -> usize {
         if role == EditorTextRole::Original {
@@ -749,6 +776,9 @@ impl LineEditorState {
             };
             start..end
         };
+        if let Some(syllables) = self.syllables_in(role) {
+            return syllables.to_karaoke(raw.start)..syllables.to_karaoke(raw.end);
+        }
         raw.start + lead..raw.end + lead
     }
 
@@ -759,6 +789,10 @@ impl LineEditorState {
         role: EditorTextRole,
         raw: Range<usize>,
     ) -> Range<usize> {
+        let raw = match self.syllables_in(role) {
+            Some(syllables) => syllables.from_karaoke(raw.start)..syllables.from_karaoke(raw.end),
+            None => raw,
+        };
         let lead = self.carried_lead_utf16(session, role);
         let text = self.raw_text(role);
         let len = text.encode_utf16().count();
@@ -961,6 +995,11 @@ impl LineEditorState {
         self.keeps_details
     }
 
+    /// Whether the active Line's details can be changed; a karaoke block has no place for any.
+    pub fn details_editable(&self) -> bool {
+        self.editable() && self.holds_details
+    }
+
     pub fn details(&self) -> &LineDetails {
         &self.details
     }
@@ -1014,7 +1053,8 @@ impl LineEditorState {
         let Some(orig) = &self.as_it_was else {
             return false;
         };
-        orig.text != self.raw_text[0].as_bytes() || orig.translation != self.raw_text[1].as_bytes()
+        orig.text != self.stored_text(EditorTextRole::Original).as_bytes()
+            || orig.translation != self.raw_text[1].as_bytes()
     }
 
     /// The shown text of `role` when its line became active, word by word against the shown text
@@ -1023,11 +1063,7 @@ impl LineEditorState {
         let Some(was) = self.as_it_was.as_ref().filter(|_| self.show_as_it_was) else {
             return Vec::new();
         };
-        let stored = self.without_carry(was);
-        let stored = String::from_utf8_lossy(match role {
-            EditorTextRole::Original => &stored.text,
-            EditorTextRole::Translation => &stored.translation,
-        });
+        let stored = self.edited_form(was, role);
         let before = if self.show_tags {
             to_utf16(&stored)
         } else {
@@ -1106,6 +1142,19 @@ impl LineEditorState {
         out
     }
 
+    /// The text of `role` in `line` as its field would show it with tags.
+    fn edited_form(&self, line: &Line, role: EditorTextRole) -> String {
+        match (role, &self.syllables) {
+            (EditorTextRole::Original, Some(_)) => {
+                let text = String::from_utf8_lossy(&line.text);
+                let shown = SyllableText::of(timed_karaoke(line, &text));
+                shown.text().to_owned()
+            }
+            (EditorTextRole::Original, None) => String::from_utf8_lossy(&line.text).into_owned(),
+            (EditorTextRole::Translation, _) => self.inner_translation(line),
+        }
+    }
+
     fn inner_translation(&self, line: &Line) -> String {
         let stripped = self.without_carry(line);
         String::from_utf8_lossy(&stripped.translation).into_owned()
@@ -1177,12 +1226,54 @@ impl LineEditorState {
         }
     }
 
+    /// `edited`, the original as the field has it, as the Line stores it.
+    fn stored_original(
+        &mut self,
+        session: &DocumentSession,
+        active: LineId,
+        edited: Vec<u8>,
+    ) -> Vec<u8> {
+        let committed = session.document().line(active);
+        let committed = committed.filter(|_| self.syllables.is_some());
+        let Some((was, now)) = committed.zip(self.active_record(session)) else {
+            return edited;
+        };
+        let text = String::from_utf8_lossy(&was.text);
+        let was = timed_karaoke(was, &text);
+        let edited = String::from_utf8_lossy(&edited);
+        let typed = SyllableText::typed(&edited, was, now.start.value, now.end.value);
+        let stored = typed.karaoke().as_bytes().to_vec();
+        self.syllables = Some(typed);
+        stored
+    }
+
+    /// The active line's original as syllable text, when a `.hss` karaoke block shows it.
+    fn syllables_of(&self, session: &DocumentSession, line: &Line) -> Option<SyllableText> {
+        if session.line_lock(line.id) != Some(LockReason::Karaoke)
+            || session.edit_lock(line.id).is_some()
+        {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&line.text);
+        let same_line =
+            self.session_serial == Some(session.serial()) && self.cached_active == Some(line.id);
+        let typed = self.syllables.as_ref().filter(|_| same_line);
+        if let Some(typed) = typed.filter(|typed| typed.karaoke() == text) {
+            return Some(typed.clone());
+        }
+        let committed = session.document().line(line.id);
+        let is_committed = |committed: &&SharedLine| committed.text == line.text;
+        let line = committed.filter(is_committed).map_or(line, |line| line);
+        Some(SyllableText::of(timed_karaoke(line, &text)))
+    }
+
     fn edit_original(
         &mut self,
         session: &mut DocumentSession,
         active: LineId,
         text: Vec<u8>,
     ) -> bool {
+        let text = self.stored_original(session, active, text);
         let carries = self.move_tags && self.translation_mode;
         let Some(line) = carries.then(|| self.active_record(session)).flatten() else {
             return session.edit_draft_text(active, text);
@@ -1455,9 +1546,12 @@ impl LineEditorState {
 
     fn sync_active_line_fields(&mut self, session: &DocumentSession) {
         let active = session.selection().active;
-        self.line_lock = active.and_then(|line| session.line_lock(line));
+        self.line_lock = active.and_then(|line| session.edit_lock(line));
+        self.holds_details =
+            self.keeps_details && active.is_some_and(|line| session.line_lock(line).is_none());
         let Some(line) = self.active_record(session) else {
             self.has_line = false;
+            self.syllables = None;
             self.shown_text[0].clear();
             self.shown_text[1].clear();
             self.raw_text[0].clear();
@@ -1491,7 +1585,11 @@ impl LineEditorState {
         self.has_line = true;
         self.comment = line.comment;
         self.unconfirmed = line.unconfirmed;
-        self.layer_text = line.layer.value.to_string();
+        self.layer_text = line
+            .layer
+            .value
+            .clamp(LAYER_RANGE.from, LAYER_RANGE.to)
+            .to_string();
         self.margin_texts[0] = line.margin_left.value.to_string();
         self.margin_texts[1] = line.margin_right.value.to_string();
         self.margin_texts[2] = line.margin_vertical.value.to_string();
@@ -1506,7 +1604,11 @@ impl LineEditorState {
         self.alignment_mixed = self.compute_alignment_mixed(session, self.alignment);
 
         self.time_texts = editor_time_texts(&line, self.format, self.active_timebase());
-        self.raw_text[0] = String::from_utf8_lossy(&line.text).into_owned();
+        self.syllables = self.syllables_of(session, &line);
+        self.raw_text[0] = match &self.syllables {
+            Some(syllables) => syllables.text().to_owned(),
+            None => String::from_utf8_lossy(&line.text).into_owned(),
+        };
         self.raw_text[1] = String::from_utf8_lossy(&line.translation).into_owned();
         let committed_effect = session
             .document()
@@ -1590,7 +1692,7 @@ impl LineEditorState {
         let active_text = if self.translation_mode && !self.raw_text[1].is_empty() {
             &self.raw_text[1]
         } else {
-            &self.raw_text[0]
+            self.stored_text(EditorTextRole::Original)
         };
         self.measures = measure_line(active_text, self.format, self.measure_options());
         self.cps = legacy_cps(self.measures.chars, start_ms, end_ms);
@@ -2109,13 +2211,7 @@ impl LineEditorState {
         let Some(orig) = self.as_it_was.clone() else {
             return false;
         };
-        let stripped = self.without_carry(&orig);
-        let inserted = match role {
-            EditorTextRole::Original => String::from_utf8_lossy(&stripped.text).into_owned(),
-            EditorTextRole::Translation => {
-                String::from_utf8_lossy(&stripped.translation).into_owned()
-            }
-        };
+        let inserted = self.edited_form(&orig, role);
         let ins_u16 = to_utf16(&inserted);
         let shown_u16 = to_utf16(&self.shown_text[role.index()]);
         let a = selection_start.min(selection_end).min(shown_u16.len());
@@ -2196,13 +2292,26 @@ impl LineEditorState {
         if role != EditorTextRole::Original || !self.editable() {
             return false;
         }
+        let text = to_utf16(self.stored_text(role));
+        self.split_place(caret_utf16)
+            .is_some_and(|(at, _)| split_text_at(&text, at).is_some())
+    }
+
+    /// Where a split of the original at the caret is in its stored text. A karaoke block splits only between syllables,
+    /// at the time in milliseconds that the second one starts.
+    fn split_place(&self, caret_utf16: usize) -> Option<(usize, Option<i64>)> {
         let raw_pos = if self.show_tags {
             caret_utf16
         } else {
             let proj = project(&self.raw_text[0]);
             raw_offset(&proj, caret_utf16, true)
         };
-        split_text_at(&to_utf16(&self.raw_text[0]), raw_pos).is_some()
+        let Some(syllables) = &self.syllables else {
+            return Some((raw_pos, None));
+        };
+        let cut = syllables.cut_at(raw_pos)?;
+        let from_start = i64::try_from(cut.offset_cs).ok()? * 10;
+        Some((cut.at, Some(self.active_start_ms + from_start)))
     }
 
     /// Splits the active line at `caret_utf16` into two lines as one `"Splitting lines"` undo step.
@@ -2219,14 +2328,15 @@ impl LineEditorState {
         let Some(active) = session.selection().active else {
             return false;
         };
-        let raw_pos = if self.show_tags {
-            caret_utf16
-        } else {
-            let proj = project(&self.raw_text[0]);
-            raw_offset(&proj, caret_utf16, true)
+        let Some((raw_pos, sung_ms)) = self.split_place(caret_utf16) else {
+            self.problem = EditorProblem::NothingToSplit;
+            return false;
         };
         let (times, tb, video_ms) = match mode {
-            SplitTimeMode::Estimate => (SplitTimes::Estimate, GridTimebase::default(), 0),
+            SplitTimeMode::Estimate => match sung_ms {
+                Some(ms) => (SplitTimes::AtSyllable, GridTimebase::default(), ms),
+                None => (SplitTimes::Estimate, GridTimebase::default(), 0),
+            },
             SplitTimeMode::Keep => (SplitTimes::Keep, GridTimebase::default(), 0),
             SplitTimeMode::AtVideoMs(ms) => {
                 let Some(tb) = self.timebase.as_ref() else {
@@ -2309,7 +2419,7 @@ impl LineEditorState {
 
     /// Changes the pending edit's details; nothing in a format that doesn't keep any.
     pub fn set_details(&mut self, session: &mut DocumentSession, details: DetailsChange) -> bool {
-        let Some(active) = session.selection().active.filter(|_| self.keeps_details) else {
+        let Some(active) = session.selection().active.filter(|_| self.holds_details) else {
             return false;
         };
         let change = DraftChange {
@@ -2496,8 +2606,21 @@ impl LineEditorState {
         if !session.edit_draft(active, &change) {
             return false;
         }
+        self.retime_typed_syllables(session, active);
         self.reload_from_session(session);
         true
+    }
+
+    /// Fits the last of the syllables typed before the line's times changed to its new end.
+    fn retime_typed_syllables(&mut self, session: &mut DocumentSession, active: LineId) {
+        let Some(typed) = self.syllables.as_ref().map(|it| it.text().to_owned()) else {
+            return;
+        };
+        let committed = session.document().line(active).map(|line| &line.text);
+        if self.active_record(session).map(|line| line.text).as_ref() != committed {
+            let stored = self.stored_original(session, active, typed.into_bytes());
+            session.edit_draft_text(active, stored);
+        }
     }
 
     /// Stages a live-typed time value when live editing is enabled.
@@ -2620,13 +2743,27 @@ impl LineEditorState {
         against: &[u8],
         bytes: &Range<usize>,
     ) -> Option<Range<usize>> {
-        let raw = &self.raw_text[role.index()];
-        if raw.as_bytes() != against {
+        let stored = self.stored_text(role);
+        if stored.as_bytes() != against {
             return None;
         }
-        let units = |end: usize| Some(raw.get(..end)?.encode_utf16().count() as isize);
-        let (start, end) = self.raw_to_display_span(role, units(bytes.start)?, units(bytes.end)?);
+        let shown = |end: usize| Some(self.shown_place(role, stored.get(..end)?));
+        let (start, end) = (shown(bytes.start)?, shown(bytes.end)?);
         (start < end).then_some(start..end)
+    }
+
+    /// The shown UTF-16 offset of the place in `role`'s text that `before`, a start of [`Self::stored_text`], ends at.
+    pub fn shown_place(&self, role: EditorTextRole, before: &str) -> usize {
+        let stored = before.encode_utf16().count();
+        let raw = match self.syllables_in(role) {
+            Some(syllables) => syllables.from_karaoke(stored),
+            None => stored,
+        };
+        self.raw_to_display_span(role, raw as isize, raw as isize).0
+    }
+
+    pub fn syllable_text(&self, role: EditorTextRole) -> Option<&SyllableText> {
+        self.syllables_in(role)
     }
 
     fn raw_to_display_span(
@@ -3109,7 +3246,7 @@ impl LineEditorState {
                 &tag,
             ));
             let dc = DraftChange {
-                text: Some(orig_updated.into_bytes()),
+                text: Some(self.stored_original(session, active, orig_updated.into_bytes())),
                 translation: Some(trans_updated.into_bytes()),
                 ..Default::default()
             };

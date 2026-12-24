@@ -149,11 +149,26 @@ pub(in super::super) fn header(columns: &[Column], cx: &App) -> Div {
         .child(text_cell().child(tr(cx, "source-control-column-text")))
 }
 
-pub(in super::super) fn heading(name: &str) -> Div {
+pub(in super::super) fn heading(name: &str, source_line: Option<usize>, cx: &App) -> Div {
     div()
+        .flex()
+        .flex_row_for(direction(cx))
+        .gap(px(PADDING))
         .py(px(PADDING))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(name.to_owned())
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name.to_owned()),
+        )
+        .children(source_line.map(|line| made_from(line, cx)))
+}
+
+/// Says which Line the changed generated Line is made from.
+pub(in super::super) fn made_from(source_line: usize, cx: &App) -> Div {
+    let c = ControlColours::active(cx);
+    let number = (source_line + 1).into();
+    let text = tr_args(cx, "source-control-made-from-line", [("number", number)]);
+    div().text_color(rgba(c.muted)).child(text)
 }
 
 fn struck(value: impl Into<SharedString>, cx: &App) -> Div {

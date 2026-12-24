@@ -10,6 +10,7 @@ mod convert;
 mod draft;
 mod edit;
 mod effects;
+mod file_problems;
 mod follow;
 mod fs_includes;
 mod generated;
@@ -28,6 +29,7 @@ mod save_as;
 mod shown_script;
 mod slow;
 mod styles;
+mod take_back;
 mod templates;
 mod tool_info;
 mod under_pointer;
@@ -52,6 +54,7 @@ pub use effects::{
     EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block,
     release_sources, set_effect,
 };
+pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
 pub use follow::{copied_effects, paste_effects};
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{
@@ -63,7 +66,7 @@ pub use karaoke::{KaraokeEditError, edit_karaoke, karaoke_to_blocks};
 pub use line_kinds::{LineKind, LineKinds};
 pub use media::LocalPath;
 pub use new_file::{is_new_hss, new_hss};
-pub use project::KaraokePart;
+pub use project::{KaraokePart, shown_style_name};
 pub use rows::{
     GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef, RunPlace,
     infer_ass_rows,
@@ -71,5 +74,6 @@ pub use rows::{
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
 pub use shown_script::ShownScript;
 pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};
+pub use take_back::BeforeBlocks;
 pub use templates::templates_to_blocks;
 pub use under_pointer::{GeneratedLineAt, ShownGeneratedLines};

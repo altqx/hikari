@@ -21,7 +21,7 @@ pub fn publish(scheme: Option<ThemeType>, cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) else {
         return;
     };
-    let (id, resolved) = resolve_theme_from_settings(settings.read(cx), scheme, WindowId(0));
+    let (id, resolved) = resolve_theme_from_settings(settings.read(cx), scheme, WindowId(0), cx);
     set_active_theme(id, resolved, cx);
 }
 
@@ -31,6 +31,6 @@ fn shows_saved_theme(cx: &App) -> bool {
         return true;
     };
     let scheme = cx.try_global::<SystemColorScheme>().and_then(|s| s.0);
-    let (saved, _) = resolve_theme_from_settings(settings.0.read(cx), scheme, WindowId(0));
+    let (saved, _) = resolve_theme_from_settings(settings.0.read(cx), scheme, WindowId(0), cx);
     HikariTheme::try_global(cx).is_none_or(|shown| shown.id == saved)
 }

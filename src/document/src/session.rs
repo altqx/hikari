@@ -293,7 +293,12 @@ impl DocumentSession {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.draft.is_some() || self.saved != Some(self.content_id())
+        self.draft.is_some() || self.has_unsaved_steps()
+    }
+
+    /// [`is_dirty`](Self::is_dirty) without the line that is being edited.
+    pub fn has_unsaved_steps(&self) -> bool {
+        self.saved != Some(self.content_id())
     }
 
     pub fn set_read_only(&mut self, read_only: bool) {
@@ -630,7 +635,7 @@ impl DocumentSession {
             let Some(existing) = self.document().line(id) else {
                 continue;
             };
-            if let Some(lock) = self.line_lock(id).filter(|_| !self.takes_edits(id)) {
+            if let Some(lock) = self.edit_lock(id) {
                 locked.push(LockedLine { line: id, lock });
                 continue;
             }
@@ -721,6 +726,7 @@ impl DocumentSession {
         if !locked.is_empty() {
             self.leave_locked(locked);
         }
+        changed = changed && self.follow_native(&mut next);
         if !changed {
             if was_dirty != self.is_dirty() {
                 self.notify_save_state(None);
@@ -851,9 +857,7 @@ impl DocumentSession {
             }
             self.leave_locked(locked);
         }
-        if let Some(native) = working.parts().native.clone()
-            && !native.format().follow(self.document(), &mut working)
-        {
+        if !self.follow_native(&mut working) {
             return Err(CommandRefusal::Invalid);
         }
         if mark {
@@ -873,6 +877,12 @@ impl DocumentSession {
         native.map_or_else(Vec::new, |native| {
             native.format().locked_changes(self.document(), working)
         })
+    }
+
+    /// Brings what the file format holds beside the Lines in line with the edits of `working`. `false` refuses them.
+    fn follow_native(&self, working: &mut SubtitleDocument) -> bool {
+        let native = working.parts().native.clone();
+        native.is_none_or(|native| native.format().follow(self.document(), working))
     }
 
     /// Undoes what `working` changed in the `locked` Lines. `false` when it changed no other Line, or removed or moved any.
@@ -909,16 +919,15 @@ impl DocumentSession {
         native.format().lock_of(line)
     }
 
-    /// Whether an edit of `line` goes into the file, though a lock says that the Line shows something else of it.
-    pub fn takes_edits(&self, line: LineId) -> bool {
-        let native = self.document().parts().native.as_ref();
-        native.is_none_or(|native| {
-            native.format().lock_of(line).is_none() || native.format().takes_edits(line)
-        })
+    /// [`line_lock`](Self::line_lock), but `None` when an edit of `line` goes into what the Line shows of the file.
+    pub fn edit_lock(&self, line: LineId) -> Option<LockReason> {
+        let native = self.document().parts().native.as_ref()?;
+        let lock = native.format().lock_of(line)?;
+        (!native.format().takes_edits(line)).then_some(lock)
     }
 
     fn refuse_locked_draft(&mut self, line: LineId) -> bool {
-        let Some(lock) = self.line_lock(line).filter(|_| !self.takes_edits(line)) else {
+        let Some(lock) = self.edit_lock(line) else {
             return false;
         };
         self.leave_locked(vec![LockedLine { line, lock }]);
@@ -1211,6 +1220,22 @@ impl DocumentSession {
         });
     }
 
+    /// Takes the file format away from the Document in every undo step, after `amend` changed the Document of each.
+    pub fn leave_native(&mut self, mut amend: impl FnMut(&mut SubtitleDocument)) {
+        self.history.amend_documents(|document| {
+            amend(document);
+            document.set_native(None);
+        });
+        self.revision += 1;
+        self.version += 1;
+        let doc_gen = self.shared.bump_document();
+        self.push_event(SessionEvent::DocumentChanged {
+            revision: self.revision,
+            content_id: self.content_id(),
+            generation: doc_gen,
+        });
+    }
+
     pub fn amend_script_info(&mut self, key: &[u8], value: Vec<u8>) -> bool {
         let changed = self.history.document_mut().set_script_info(key, value);
         if changed {
@@ -1339,6 +1364,9 @@ impl DocumentSession {
         let locked = self.settle_native(&mut next);
         if !locked.is_empty() {
             self.refuse_locked(locked);
+            return false;
+        }
+        if !self.follow_native(&mut next) {
             return false;
         }
         self.push_state(next, name, amending, was_dirty);

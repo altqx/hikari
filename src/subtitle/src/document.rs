@@ -136,6 +136,8 @@ pub struct Touched {
     pub reordered: bool,
     /// Each Line added as a copy or a part of another, with that other Line.
     pub copies: Vec<(LineId, LineId)>,
+    /// Each Line that was joined to another and removed, with that other Line.
+    pub joins: Vec<(LineId, LineId)>,
 }
 
 /// An entry of [`Document::arrange_lines`]: an existing Line by id, or a new one.
@@ -468,6 +470,18 @@ impl<L: LinePayload> Document<L> {
     /// it what the format holds for `of`.
     pub fn mark_copy(&mut self, copy: LineId, of: LineId) {
         self.touched.copies.push((copy, of));
+    }
+
+    /// The Lines given to [`mark_join`](Self::mark_join) since the last [`take_touched`](Self::take_touched), each with
+    /// the Line it was joined to.
+    pub fn joins(&self) -> &[(LineId, LineId)] {
+        &self.touched.joins
+    }
+
+    /// Says that `gone`, a Line that this edit removes, was joined to `kept`, so a
+    /// [`NativeFormat`](crate::NativeFormat) can give `kept` what the format holds for `gone`.
+    pub fn mark_join(&mut self, gone: LineId, kept: LineId) {
+        self.touched.joins.push((gone, kept));
     }
 
     /// The Lines added, removed, changed or moved since the last call, or since this copy was made.

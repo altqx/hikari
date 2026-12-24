@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{AnyWindowHandle, App, Bounds, Global, Pixels, Window};
 use hikari_document::{DocumentId, LineId};
-use hikari_editor_core::{display_offset, project};
+use hikari_editor_core::{SyllableText, display_offset, project};
 use hikari_seams::EditorField;
 use hikari_settings::WindowId;
 
@@ -18,6 +18,8 @@ pub struct EditedCaret {
     pub raw_text: String,
     /// UTF-16 length of the original's leading tags that a translation stores but `raw_text` omits.
     pub carried_lead_utf16: usize,
+    /// How the field shows the text of a `.hss` karaoke block.
+    pub syllables: Option<SyllableText>,
     /// `true` when the field shows its text without override tags.
     pub tags_hidden: bool,
     /// UTF-16 offset into the shown text; compare it with [`Self::shown_span`].
@@ -33,10 +35,18 @@ impl EditedCaret {
     pub fn shown_span(&self, raw_utf16: Range<usize>) -> Range<usize> {
         let start = raw_utf16.start.saturating_sub(self.carried_lead_utf16);
         let end = raw_utf16.end.saturating_sub(self.carried_lead_utf16);
+        let (text, start, end) = match &self.syllables {
+            Some(syllables) => (
+                syllables.text(),
+                syllables.from_karaoke(start),
+                syllables.from_karaoke(end),
+            ),
+            None => (self.raw_text.as_str(), start, end),
+        };
         if !self.tags_hidden {
             return start..end;
         }
-        let projection = project(&self.raw_text);
+        let projection = project(text);
         display_offset(&projection, start)..display_offset(&projection, end)
     }
 }

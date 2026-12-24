@@ -126,3 +126,31 @@ fn set_details_survive_save_undo_paste_split_and_join() {
     join_lines(&mut session, JoinKind::WithNext, None).expect("it joins");
     assert_eq!(details(&reopened(&saved(&session))), wanted);
 }
+
+#[test]
+fn a_karaoke_line_beside_the_changed_ones_stays_as_it_was() {
+    let sung = "\n[karaoke r6m2q4za] 5 7\nstyle: Default\n~ 0 a\n~ 50 shi\n";
+    let file = format!("{}{sung}", EPISODE.replace("include: op.hss\n", ""));
+    let includes = MemoryIncludes(HashMap::new());
+    let mut session = DocumentSession::new(open(&file, &includes), false);
+    let wanted = LineDetails {
+        forced: true,
+        ..LineDetails::default()
+    };
+    let change = DetailsChange {
+        forced: Some(true),
+        ..DetailsChange::default()
+    };
+
+    select(&mut session, &[2]);
+    assert!(set_line_details(&mut session, &change, None).is_err());
+    assert_eq!(saved(&session), file.as_bytes());
+    select(&mut session, &[0, 2]);
+    set_line_details(&mut session, &change, None).expect("the other Line takes it");
+    let bytes = saved(&session);
+    let expected = [wanted, LineDetails::default(), LineDetails::default()];
+    assert_eq!(details(session.document()), expected);
+    let reopened = open(std::str::from_utf8(&bytes).unwrap(), &includes);
+    assert_eq!(details(&reopened), expected);
+    assert!(String::from_utf8(bytes).unwrap().ends_with(sung));
+}

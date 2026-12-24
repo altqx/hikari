@@ -1,3 +1,4 @@
+use crate::bake::generators;
 use crate::binding::HssBinding;
 use crate::change_follow::{Counted, follow_source};
 use crate::project::{KANJI_SKIP_KEY, KaraokePart, Origin, OriginKind, karaoke_lines};
@@ -6,8 +7,8 @@ use hikari_document::SubtitleDocument;
 use hikari_hss::{
     BlockMeta, HssBlock, HssDocument, HssId, KaraokeBlock, KaraokeSources, LineBlock,
 };
-use hikari_subtitle::{GroupMarker, Line, LineFields, LineId, NativeSource, SharedLine};
-use std::collections::{BTreeSet, HashMap};
+use hikari_subtitle::{Arranged, GroupMarker, Line, LineFields, LineId, NativeSource, SharedLine};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// The karaoke blocks and their Lines that differ from the opened file.
@@ -51,11 +52,16 @@ pub fn karaoke_to_blocks(document: &mut SubtitleDocument) -> usize {
 #[derive(Debug, Clone, Copy)]
 struct Shown {
     main: LineId,
+    parts: Parts,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Parts {
     kanji: Option<LineId>,
     translation: Option<LineId>,
 }
 
-impl Shown {
+impl Parts {
     fn part(&mut self, part: KaraokePart) -> &mut Option<LineId> {
         match part {
             KaraokePart::Kanji => &mut self.kanji,
@@ -81,10 +87,14 @@ pub fn edit_karaoke(
     let mut block = block.clone();
     edit(&mut block);
     let mut changed = binding.clone();
-    changed.show(document, shown, block);
+    let replaced = changed.show(document, shown, block);
+    changed.follow_changes(replaced.into_iter().collect());
     document.set_native(Some(NativeSource::new(changed)));
     Ok(())
 }
+
+/// A karaoke block's id, and the block that an edit replaced when it wasn't the opened one.
+type Replaced = (HssId, Option<Arc<KaraokeBlock>>);
 
 impl HssBinding {
     pub(crate) fn is_own_karaoke(&self, line: LineId) -> bool {
@@ -136,49 +146,61 @@ impl HssBinding {
         };
         let main = self.origins().find(|(_, origin)| is_main(origin));
         if let Some(shown) = main.and_then(|(line, _)| self.shown_with(line)) {
-            self.show(document, shown, block);
+            let replaced = self.show(document, shown, block);
+            self.follow_changes(replaced.into_iter().collect());
         }
     }
 
     fn shown_with(&self, line: LineId) -> Option<Shown> {
         let id = &self.origin(line)?.id;
-        let mut main = None;
-        let mut parts = Shown {
-            main: line,
-            kanji: None,
-            translation: None,
-        };
-        for (line, origin) in self.origins().filter(|(_, origin)| origin.id == *id) {
+        self.shown_by_id(HashSet::from([id])).remove(id)
+    }
+
+    /// The Lines of each of these karaoke blocks.
+    fn shown_by_id<'a>(&self, ids: HashSet<&'a HssId>) -> HashMap<&'a HssId, Shown> {
+        let mut found: HashMap<&'a HssId, (Option<LineId>, Parts)> = HashMap::new();
+        for (line, origin) in self.origins() {
+            let Some(&id) = ids.get(&origin.id) else {
+                continue;
+            };
+            let (main, parts) = found.entry(id).or_default();
             match origin.kind {
-                OriginKind::Karaoke { .. } => main = Some(line),
+                OriginKind::Karaoke { .. } => *main = Some(line),
                 OriginKind::KaraokePart(part) => *parts.part(part) = Some(line),
                 _ => {}
             }
         }
-        Some(Shown {
-            main: main?,
-            ..parts
-        })
+        let shown = found.into_iter().filter_map(|(id, (main, parts))| {
+            let main = main?;
+            Some((id, Shown { main, parts }))
+        });
+        shown.collect()
     }
 
-    /// Gives `document` the Lines of `block` in the places of those in `shown`.
-    fn show(&mut self, document: &mut SubtitleDocument, mut shown: Shown, mut block: KaraokeBlock) {
-        let Some(main) = document.line(shown.main).cloned() else {
-            return;
-        };
-        let Some(origin) = self.origin(shown.main).cloned() else {
-            return;
-        };
+    /// Puts the Lines of `block` in `document` in the places of those in `shown`. What it replaced is for
+    /// [`follow_changes`](Self::follow_changes).
+    fn show(
+        &mut self,
+        document: &mut SubtitleDocument,
+        mut shown: Shown,
+        mut block: KaraokeBlock,
+    ) -> Option<Replaced> {
+        let main = document.line(shown.main).cloned()?;
+        let origin = self.origin(shown.main).cloned()?;
         block.meta.edited = true;
         let edits = Arc::make_mut(&mut self.karaoke);
         let mut last = shown.main;
         let mut now = vec![(shown.main, origin.kind.clone())];
-        let mut unused: BTreeSet<LineId> =
-            shown.kanji.into_iter().chain(shown.translation).collect();
+        let mut unused: BTreeSet<LineId> = shown
+            .parts
+            .kanji
+            .into_iter()
+            .chain(shown.parts.translation)
+            .collect();
         for (line, part) in karaoke_lines(&block) {
             let place = match part {
                 None => Some(shown.main),
-                Some(part) => *shown.part(part),
+                Some(part) => *shown.parts.part(part),
             };
             match place.and_then(|id| document.line(id)) {
                 Some(present) => {
@@ -217,27 +239,74 @@ impl HssBinding {
             }
         }
         let before = edits.blocks.insert(origin.id.clone(), Arc::new(block));
-        self.follow_changes(&origin.id, before.as_deref());
+        Some((origin.id, before))
     }
 
-    /// Keeps the changes of generated Lines on their syllables after an edit of the karaoke block `id`.
-    fn follow_changes(&mut self, id: &HssId, before: Option<&KaraokeBlock>) {
-        let read = || match self.hss.block_by_id(id)? {
-            HssBlock::Karaoke(read) => Some(read.clone()),
-            _ => None,
-        };
-        let has_changes = self.changes().any(|change| change.source == *id);
-        let Some(before) = before.cloned().or_else(read).filter(|_| has_changes) else {
-            return;
-        };
-        if let Some(after) = self.karaoke.blocks.get(id) {
-            let hss = Arc::make_mut(&mut self.hss);
-            let (before, after) = (Counted::Karaoke(&before), Counted::Karaoke(after));
-            follow_source(hss, id, &before, &after);
+    /// Keeps the changes of generated Lines on their syllables after edits of karaoke blocks.
+    fn follow_changes(&mut self, replaced: Vec<Replaced>) {
+        let changed: HashSet<HssId> = self.changes().map(|change| change.source.clone()).collect();
+        for (id, before) in replaced {
+            if !changed.contains(&id) {
+                continue;
+            }
+            let read = || match self.hss.block_by_id(&id)? {
+                HssBlock::Karaoke(read) => Some(Arc::new(read.clone())),
+                _ => None,
+            };
+            let known = before.or_else(read).zip(self.karaoke.blocks.get(&id));
+            if let Some((before, after)) = known {
+                let hss = Arc::make_mut(&mut self.hss);
+                let (before, after) = (Counted::Karaoke(&before), Counted::Karaoke(after));
+                follow_source(hss, &id, &before, &after);
+            }
         }
     }
 
     pub(crate) fn take_karaoke_edits(&self, document: &mut SubtitleDocument) {
+        self.take_changed_karaoke(document);
+        let touched = document.touched().iter();
+        let has_new = touched
+            .filter(|&&line| self.origin(line).is_none())
+            .any(|&line| document.line(line).is_some());
+        if document.reordered() || has_new {
+            Self::of(document)
+                .unwrap_or(self)
+                .clone()
+                .keep_parts_beside_their_line(document);
+        }
+    }
+
+    /// Puts the kanji line and the translation of each karaoke block right after its main Line again: the file keeps
+    /// them as one block, so no other Line can be between them.
+    fn keep_parts_beside_their_line(&self, document: &mut SubtitleDocument) {
+        let parts = self.origins().filter_map(|(_, origin)| {
+            matches!(origin.kind, OriginKind::KaraokePart(_)).then_some(&origin.id)
+        });
+        let shown = self.shown_by_id(parts.collect());
+        let mut parts_of: HashMap<LineId, Vec<LineId>> = HashMap::new();
+        for shown in shown.values() {
+            let parts = shown.parts.kanji.into_iter().chain(shown.parts.translation);
+            let present = parts.filter(|&part| document.line(part).is_some());
+            if document.line(shown.main).is_some() {
+                parts_of.insert(shown.main, present.collect());
+            }
+        }
+        if parts_of.is_empty() {
+            return;
+        }
+        let placed: HashSet<LineId> = parts_of.values().flatten().copied().collect();
+        let now: Vec<LineId> = document.lines().map(|line| line.id).collect();
+        let mut order = Vec::with_capacity(now.len());
+        for &line in now.iter().filter(|line| !placed.contains(line)) {
+            order.push(line);
+            order.extend(parts_of.get(&line).into_iter().flatten());
+        }
+        if order != now {
+            document.arrange_lines(order.into_iter().map(Arranged::Keep).collect());
+        }
+    }
+
+    fn take_changed_karaoke(&self, document: &mut SubtitleDocument) {
         let edited: Vec<LineId> = document
             .touched()
             .iter()
@@ -267,21 +336,26 @@ impl HssBinding {
         }
         let mut changed = self.clone();
         let names = self.style_names();
-        let mut done: BTreeSet<LineId> = BTreeSet::new();
+        let ids = edited.iter().filter_map(|&line| self.origin(line));
+        let mut all_shown = self.shown_by_id(ids.map(|origin| &origin.id).collect());
+        let mut replaced = Vec::with_capacity(all_shown.len());
         for line in edited {
-            let known = self.karaoke_block(line).zip(self.shown_with(line));
-            let Some((block, shown)) = known else {
+            let shown = self
+                .origin(line)
+                .and_then(|origin| all_shown.remove(&origin.id));
+            let Some(shown) = shown else {
                 continue;
             };
-            if !done.insert(shown.main) {
+            let Some(block) = self.karaoke_block(shown.main) else {
                 continue;
-            }
+            };
             if document.line(shown.main).is_none() {
                 changed.forget(document, shown);
             } else if let Some(block) = self.edited_block(document, shown, block, &names) {
-                changed.show(document, shown, block);
+                replaced.extend(changed.show(document, shown, block));
             }
         }
+        changed.follow_changes(replaced);
         for (line, block, kind) in new {
             changed.show_new(document, line, block, kind);
         }
@@ -306,6 +380,7 @@ impl HssBinding {
             return Vec::new();
         };
         let names = self.style_names();
+        let makers = generators(&self.hss);
         sung.into_iter()
             .filter_map(|line| {
                 let (id, group, kind) = match self.origin(line.id) {
@@ -323,7 +398,7 @@ impl HssBinding {
                     }
                 };
                 let read = self.own_line_block(line.id);
-                if read.is_some_and(says_more_than_karaoke) {
+                if read.is_some_and(says_more_than_karaoke) || makers.contains_key(&id) {
                     return None;
                 }
                 let block = KaraokeBlock {
@@ -361,6 +436,17 @@ impl HssBinding {
             .collect()
     }
 
+    /// Whether a block that makes or changes Lines names the Line `id`.
+    fn is_named(&self, id: &HssId) -> bool {
+        self.hss.blocks.iter().any(|block| match block {
+            HssBlock::Effect(effect) => effect.sources.contains(id),
+            HssBlock::Motion(motion) => motion.sources.contains(id),
+            HssBlock::Change(change) => change.source == *id,
+            HssBlock::Graph(graph) => graph.body.iter().any(|line| line.contains(id.as_str())),
+            _ => false,
+        })
+    }
+
     fn own_line_block(&self, line: LineId) -> Option<&LineBlock> {
         let OriginKind::Own { block } = self.origin(line)?.kind else {
             return None;
@@ -391,8 +477,7 @@ impl HssBinding {
         edits.origins.insert(line, Some(origin));
         let shown = Shown {
             main: line,
-            kanji: None,
-            translation: None,
+            parts: Parts::default(),
         };
         self.show(document, shown, block);
     }
@@ -417,8 +502,10 @@ impl HssBinding {
             return false;
         };
         let says_more = |block: &LineBlock| says_more_than_karaoke(block) || has_notes(&block.meta);
-        let is_own_line = is_own_line && !self.own_line_block(kanji).is_some_and(says_more);
-        if !is_own_line || shown.kanji.is_some() || shown.main != karaoke {
+        let is_own_line = is_own_line
+            && !self.own_line_block(kanji).is_some_and(says_more)
+            && !self.hss_id(kanji).is_some_and(|id| self.is_named(&id));
+        if !is_own_line || shown.parts.kanji.is_some() || shown.main != karaoke {
             return false;
         }
         let mut block = block.clone();
@@ -450,9 +537,10 @@ impl HssBinding {
         if next != Some(kanji) {
             document.move_line(kanji, next);
         }
-        shown.kanji = Some(kanji);
+        shown.parts.kanji = Some(kanji);
         let mut changed = self.clone();
-        changed.show(document, shown, block);
+        let replaced = changed.show(document, shown, block);
+        changed.follow_changes(replaced.into_iter().collect());
         document.set_native(Some(NativeSource::new(changed)));
         true
     }
@@ -460,7 +548,7 @@ impl HssBinding {
     fn forget(&mut self, document: &mut SubtitleDocument, shown: Shown) {
         let edits = Arc::make_mut(&mut self.karaoke);
         edits.origins.insert(shown.main, None);
-        for part in shown.kanji.into_iter().chain(shown.translation) {
+        for part in shown.parts.kanji.into_iter().chain(shown.parts.translation) {
             document.remove_line(part);
             edits.origins.insert(part, None);
         }
@@ -479,7 +567,7 @@ impl HssBinding {
         let main_was = was(shown.main)?;
         let mut block = block.clone();
         apply_main(&mut block, main_was, main, names);
-        if let Some(kanji) = shown.kanji {
+        if let Some(kanji) = shown.parts.kanji {
             match document.line(kanji) {
                 None => {
                     block.kanji.clear();
@@ -499,7 +587,7 @@ impl HssBinding {
                 }
             }
         }
-        if let Some(translation) = shown.translation {
+        if let Some(translation) = shown.parts.translation {
             match document.line(translation) {
                 None => {
                     block.translation = None;
@@ -527,7 +615,7 @@ impl HssBinding {
             };
             !is_changed || same_locked_line(&kept, now)
         };
-        let mut places = shown;
+        let mut places = shown.parts;
         karaoke_lines(&block)
             .iter()
             .all(|(line, part)| {

@@ -8,6 +8,7 @@ pub mod choose_styles;
 pub mod clash_review;
 pub mod colour_picker_content;
 mod colour_picker_parts;
+mod colour_picker_window;
 pub mod colour_popover;
 pub mod command_needs;
 pub mod commands;
@@ -47,6 +48,7 @@ pub mod line_jumps;
 pub mod line_loop;
 pub mod line_step;
 pub mod line_suggestions;
+pub mod list_window;
 pub mod lua_trust;
 pub mod lua_trust_bar;
 pub mod markdown;
@@ -66,7 +68,6 @@ pub mod panel_commands;
 pub mod pending_edits;
 pub mod plugin_content;
 pub mod pointer_focus;
-pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod popup_window;
 pub mod preferences;
@@ -167,9 +168,9 @@ pub use fonts::{
 };
 pub use generated_lines::{
     GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, SELECT_GENERATED_AT,
-    SHOW_GENERATED_LINES, TOGGLE_GENERATED_IN_PICTURE, UnseenSources, generated_lines,
-    picture_shows_generated_lines, ready_generated_lines, remembered_unseen_sources,
-    shows_generated_lines, unseen_generated_sources,
+    SHOW_GENERATED_LINES, TOGGLE_GENERATED_IN_PICTURE, UnseenSources, current_generated_lines,
+    generated_lines, picture_shows_generated_lines, ready_generated_lines,
+    remembered_unseen_sources, shows_generated_lines, unseen_generated_sources,
 };
 pub use generator_failure::generator_failure_text;
 pub use guide::{
@@ -238,6 +239,7 @@ pub use line_jumps::{LineJump, LineJumpGlobal, show_line_in_grid};
 pub use line_loop::LineLoop;
 pub use line_step::{LineStep, select_only};
 pub use line_suggestions::{EditedPlace, LineSuggestions, LineSuggestionsHandle, line_suggestions};
+pub use list_window::{ListPlace, ListWindow, widest_text};
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use lua_trust_bar::LuaTrustBar;
 pub use menu_bar::{
@@ -292,11 +294,6 @@ pub use plugin_content::{
 pub use pointer_focus::{
     PanelScope, focus_stays, follows_pointer, install_pointer_focus, note_used_text_field,
     watch_pointer,
-};
-pub use popup_dropdown::{
-    DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
-    PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
-    PopupDropdownState, PopupDropdownWindow, PopupPlacementSide, open_popup_dropdown,
 };
 pub use popup_kit::{
     CalendarDate, ContextMenuFieldKind, InlineBarEvent, InlineBarHost, ListChooser,
@@ -370,7 +367,8 @@ pub use text_menu::{
     with_text_menu,
 };
 pub use theme_bridge::{
-    active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
+    active_theme, builtin_theme_title, colour_to_rgba, ensure_theme_initialized, set_active_theme,
+    theme_pair_setting,
 };
 pub use timing_keys::{TimingKeys, run_timing_key};
 pub use typing_history::{TypingStep, register_typing_history, step_typing};
