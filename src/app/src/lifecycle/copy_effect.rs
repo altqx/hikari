@@ -71,7 +71,10 @@ fn tell(open: &Open, pasted: &PastedEffect, cx: &mut App) {
         ("hss-effect-unfit", pasted.unfit),
     ];
     let told = told.into_iter().filter(|(_, count)| *count > 0);
-    let told: Vec<SharedString> = told.map(|(id, count)| counted(id, count)).collect();
+    let mut told: Vec<SharedString> = told.map(|(id, count)| counted(id, count)).collect();
+    if pasted.chosen_by_graph > 0 {
+        told.push(tr(cx, "hss-effect-other-generator"));
+    }
     if pasted.lines > 0 {
         let title = counted("hss-effect-pasted", pasted.lines);
         tell_with_undo(open, title, told.join(" ").into(), cx);

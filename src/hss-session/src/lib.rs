@@ -53,7 +53,7 @@ pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
 pub use effects::{
     EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block,
-    release_effects, release_sources, set_effect,
+    is_effect_line, release_effects, release_sources, set_effect,
 };
 pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
 pub use follow::{copied_effects, give_copy, paste_effects};
