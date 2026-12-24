@@ -253,9 +253,9 @@ qc-notes-notes = Notes
 
 qc-notes-no-problems = No problems in this file
 
-qc-notes-the-file = The file
+qc-notes-the-file = File
 
-qc-notes-whole-file = The whole file
+qc-notes-whole-file = Whole file
 
 qc-notes-open-in-text-editor = Open in text editor
 

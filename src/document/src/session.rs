@@ -1248,6 +1248,36 @@ impl DocumentSession {
         });
     }
 
+    /// Changes what the file format keeps beside the Document, in every undo step too. `change` gives `None` to keep it.
+    pub fn amend_native(&mut self, change: impl Fn(&NativeSource) -> Option<NativeSource>) -> bool {
+        let mut last: Option<(NativeSource, Option<NativeSource>)> = None;
+        let mut is_changed = false;
+        for document in self.history.documents_mut() {
+            let Some(native) = document.parts().native.clone() else {
+                continue;
+            };
+            let amended = match last.take() {
+                Some((before, after)) if before.is_same(&native) => after,
+                _ => change(&native),
+            };
+            if let Some(after) = &amended {
+                document.set_native(Some(after.clone()));
+                is_changed = true;
+            }
+            last = Some((native, amended));
+        }
+        if is_changed {
+            self.version += 1;
+            let doc_gen = self.shared.bump_document();
+            self.push_event(SessionEvent::DocumentChanged {
+                revision: self.revision,
+                content_id: self.content_id(),
+                generation: doc_gen,
+            });
+        }
+        is_changed
+    }
+
     /// Takes the file format away from the Document in every undo step, after `amend` changed the Document of each.
     pub fn leave_native(&mut self, mut amend: impl FnMut(&mut SubtitleDocument)) {
         self.history.amend_documents(|document| {

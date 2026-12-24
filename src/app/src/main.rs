@@ -837,6 +837,7 @@ fn install_standard_globals(
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
     }
     background_save::install_threads(cx);
+    lifecycle::hss_video::install_store(cx);
     drive::install(cx);
     if !cx.has_global::<SettingsHandle>() {
         let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&app_version()));

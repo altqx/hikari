@@ -565,6 +565,20 @@ hss-problem-includes-too-large = The included files are too many or too large.
 
 hss-problem-id-in-two-files = { $first } and { $second } both have the id { $id }.
 
+hss-bar-other-frames = This video has { $now } frames. The subtitles were timed to one with { $was }.
+
+hss-bar-other-rate = This video has { $now } frames per second. The subtitles were timed to one with { $was }.
+
+hss-bar-other-length = This video is { $now } long. The subtitles were timed to one of { $was }.
+
+hss-bar-use-this-video = Use this video
+
+hss-bar-open-another-video = Open another video…
+
+hss-bar-local-video = { $file } is outside the project folder. HikariSub remembers it on this computer only, not in the file.
+
+hss-bar-choose-another-video = Choose another video…
+
 hss-compile-warning = Warning: { $text }
 
 hss-compile-no-format = HikariSub can’t tell the format from the name { $file }. Name it with --format.

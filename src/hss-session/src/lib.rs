@@ -34,6 +34,7 @@ mod template_sets;
 mod templates;
 mod tool_info;
 mod under_pointer;
+mod video_check;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
 pub use bake::{
@@ -85,3 +86,4 @@ pub use template_sets::{
 };
 pub use templates::templates_to_blocks;
 pub use under_pointer::{GeneratedLineAt, ShownGeneratedLines};
+pub use video_check::{VideoDifference, note_first_video, set_video_check, video_difference};
