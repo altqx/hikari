@@ -10,7 +10,7 @@ use gpui::{
     WindowOptions, point, px,
 };
 
-const SCREEN_MARGIN: Pixels = px(8.0);
+pub(crate) const SCREEN_MARGIN: Pixels = px(8.0);
 // X11 window managers report one focus change as a loss and a gain some time apart.
 const FOCUS_SETTLES: Duration = Duration::from_millis(100);
 const FOCUS_RETURNS: Duration = Duration::from_millis(300);
