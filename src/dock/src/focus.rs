@@ -120,6 +120,15 @@ pub fn focused_panel_in(window: &Window, cx: &App) -> Option<String> {
     workspace.read(cx).focused_panel_or_header(window, cx)
 }
 
+/// Whether the keyboard focus is in the panels of `window`, or in what covers them.
+pub fn focus_is_in_dock(window: &Window, cx: &App) -> bool {
+    workspace_for_window(window.window_handle().window_id(), cx).is_some_and(|workspace| {
+        let workspace = workspace.read(cx);
+        workspace.focused_panel_or_header(window, cx).is_some()
+            || workspace.overlay_has_focus(window, cx)
+    })
+}
+
 type MarkTabFocus = dyn Fn(&mut Window, &mut App);
 
 struct TabFocusMarker(std::rc::Rc<MarkTabFocus>);

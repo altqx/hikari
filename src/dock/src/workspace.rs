@@ -1593,6 +1593,11 @@ impl DockWorkspace {
         self.center_overlay.is_none() || window != self.main_window_id
     }
 
+    pub(crate) fn overlay_has_focus(&self, window: &Window, cx: &App) -> bool {
+        let overlay = self.center_overlay.as_ref();
+        overlay.is_some_and(|overlay| overlay.focus.contains_focused(window, cx))
+    }
+
     fn is_covered(&self, window: WindowId, panel_name: &str) -> bool {
         !self.shows_docked_panels(window) && self.sidebars.contains_panel(panel_name).is_none()
     }

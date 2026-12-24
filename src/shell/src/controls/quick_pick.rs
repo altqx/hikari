@@ -14,8 +14,8 @@ use hikari_workspace::quick_pick::{QuickPickButton, QuickPickItem, QuickPickMode
 use super::button::{Button, ToolButton, icon_element};
 use super::focus::{CONTROL_SCOPE_CONTEXT, FocusNext, FocusPrevious};
 use super::quick_frame::{
-    FIELD, PADDING, QuickField, QuickPlace, SMALL_TEXT, TITLE, TitleRow, announce, place_panel,
-    quick_panel, replace_open, side_margins, text, text_with,
+    FIELD, PADDING, QuickField, QuickPlace, SMALL_TEXT, TITLE, TitleRow, announce, forget_open,
+    keep_focus, place_panel, quick_panel, replace_open, side_margins, text, text_with,
 };
 use super::range::ScrollBar;
 use super::style::{ControlColours, ICON, RADIUS, rgba};
@@ -138,7 +138,13 @@ impl QuickPick {
         cx: &mut Context<Self>,
     ) {
         if !self.open {
-            replace_open(&cx.entity(), Self::cancel, window, cx);
+            replace_open(
+                &cx.entity(),
+                self.focus_handle(cx),
+                Self::cancel,
+                window,
+                cx,
+            );
             self.return_focus = window.focused(cx);
         }
         self.configure(|current| *current = options, window, cx);
@@ -203,6 +209,7 @@ impl QuickPick {
     /// Closes after an answer.
     pub fn finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
+        forget_open(cx.entity_id(), cx);
         self.count_announcement = None;
         if let Some(focus) = self.return_focus.take() {
             window.focus(&focus, cx);
@@ -733,6 +740,7 @@ impl Render for QuickPick {
         if !self.open {
             return div().into_any_element();
         }
+        keep_focus(window, cx);
         let c = ControlColours::active(cx);
         let place = self.options.place;
         let width = place.width(window);

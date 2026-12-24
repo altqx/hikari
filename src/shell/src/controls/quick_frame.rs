@@ -3,11 +3,13 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, Bounds, BoxShadow, Context,
-    Div, Entity, EntityId, Focusable as _, FontWeight, Global, IntoElement, Pixels, SharedString,
-    Stateful, Window, anchored, deferred, div, point, prelude::*, px, relative,
+    Div, Entity, EntityId, FocusHandle, Focusable as _, FontWeight, Global, IntoElement, Keystroke,
+    Pixels, SharedString, Stateful, Window, WindowId, anchored, deferred, div, point, prelude::*,
+    px, relative,
 };
 use gpui_component::input::{Input, InputState};
 use hikari_a11y::AnnouncementHostHandle;
+use hikari_dock::focus_is_in_dock;
 use hikari_i18n::FluentArgs;
 use hikari_theme::Colour;
 
@@ -15,6 +17,8 @@ use super::button::{ClickHandler, ToolButton};
 use super::style::{CONTROL_HEIGHT, ControlColours, RADIUS, body_text, rgba, with_opacity};
 use super::surface::list_surface;
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
+use crate::key_router::menu_is_open;
+use crate::menu_hosts::dialog_host_for;
 use crate::seams_adapters::I18nHandle;
 
 pub(super) const PADDING: f32 = 6.0;
@@ -31,6 +35,7 @@ struct OpenInput {
     view: EntityId,
     window: AnyWindowHandle,
     cancel: CancelOpen,
+    field: FocusHandle,
 }
 
 #[derive(Default)]
@@ -41,6 +46,7 @@ impl Global for OpenInputHandle {}
 /// Cancels the quick pick or input box open in this window, as `view` opens in its place.
 pub(super) fn replace_open<V: 'static>(
     view: &Entity<V>,
+    field: FocusHandle,
     cancel: fn(&mut V, &mut Window, &mut Context<V>),
     window: &mut Window,
     cx: &mut App,
@@ -52,6 +58,7 @@ pub(super) fn replace_open<V: 'static>(
         cancel: Rc::new(move |window, cx| {
             let _ = weak.update(cx, |view, cx| cancel(view, window, cx));
         }),
+        field,
     };
     let before = cx.default_global::<OpenInputHandle>().0.replace(opened);
     if let Some(before) = before
@@ -60,6 +67,58 @@ pub(super) fn replace_open<V: 'static>(
     {
         (before.cancel)(window, cx);
     }
+}
+
+pub(super) fn forget_open(view: EntityId, cx: &mut App) {
+    let open = &mut cx.default_global::<OpenInputHandle>().0;
+    open.take_if(|open| open.view == view);
+}
+
+/// Whether a quick pick or input box is open in `window`. The keys are for it until it closes.
+pub(crate) fn quick_input_is_open(window: WindowId, cx: &App) -> bool {
+    open_input_in(window, cx).is_some()
+}
+
+fn open_input_in(window: WindowId, cx: &App) -> Option<&OpenInput> {
+    let open = cx.try_global::<OpenInputHandle>()?.0.as_ref();
+    open.filter(|open| open.window.window_id() == window)
+}
+
+/// The field of the open quick pick or input box while the keys would go to the panels behind it.
+fn field_without_keys(window: &Window, cx: &App) -> Option<FocusHandle> {
+    let id = window.window_handle().window_id();
+    let open = open_input_in(id, cx)?;
+    let is_behind = window.focused(cx).is_none() || focus_is_in_dock(window, cx);
+    let is_covered = menu_is_open(id, cx)
+        || dialog_host_for(id, cx).is_some_and(|dialogs| dialogs.read(cx).is_modal_open());
+    (is_behind && !is_covered).then(|| open.field.clone())
+}
+
+/// Takes the focus back from the panels. For each frame that shows an open quick pick or input box.
+pub(super) fn keep_focus(window: &mut Window, cx: &mut App) {
+    window.defer(cx, |window, cx| {
+        if window.is_window_active()
+            && let Some(field) = field_without_keys(window, cx)
+        {
+            window.focus(&field, cx);
+        }
+    });
+}
+
+/// Sends a key that would go to the panels behind an open quick pick or input box to its field.
+pub(crate) fn give_key_to_quick_input(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
+    if ks.is_modifier_key() {
+        return false;
+    }
+    let Some(field) = field_without_keys(window, cx) else {
+        return false;
+    };
+    window.focus(&field, cx);
+    let ks = ks.clone();
+    window.defer(cx, move |window, cx| {
+        window.dispatch_keystroke(ks, cx);
+    });
+    true
 }
 
 /// Where a quick pick or input box opens, in window coordinates.
