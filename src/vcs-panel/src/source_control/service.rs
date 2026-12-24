@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, Window};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use hikari_document::DocumentId;
 use hikari_settings::WindowId;
-use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice, show_dialog};
+use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice};
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::{
     ChangeGroups, ChangedFile, Compared, GitEngine, GitPlace, GitProgress, GitVersion, JobId,
@@ -22,7 +22,6 @@ use super::app::{SourceControlApp, UnsavedDocument};
 use super::changes::{ChangesView, ShownFile};
 use super::create_pull_request::Draft;
 use super::places::{Around, Found, KnownFolder, Place, Tab, is_too_wide, real_path};
-use super::questions;
 use super::sign_in::{Answers, PromptSender, with_prompts};
 use super::sync::is_sync;
 use super::text::tr;
@@ -930,32 +929,8 @@ impl SourceControl {
         })
     }
 
-    pub fn trust_folder(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        if !is_too_wide(root) {
-            self.trust_now(root, window, cx);
-            return;
-        }
-        let (this, handle) = (cx.weak_entity(), window.window_handle());
-        let root = root.to_path_buf();
-        let question = questions::trust_wide(&root, cx).on_close(move |button, cx| {
-            if button != Some(questions::GO) {
-                return;
-            }
-            cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, cx| {
-                    let _ = this.update(cx, |it, cx| it.trust_now(&root, window, cx));
-                });
-            });
-        });
-        window.defer(cx, move |window, cx| {
-            show_dialog(window, cx, question);
-        });
-    }
-
-    fn trust_now(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let app = self.app();
-        app.trust_folder(root, window, cx);
-        self.update_engines(cx);
+    pub fn ask_to_trust(&self, root: &Path, cx: &mut App) {
+        self.app.ask_to_trust(root, cx);
     }
 
     pub fn can_start_repository(&self, window: WindowId, cx: &App) -> bool {

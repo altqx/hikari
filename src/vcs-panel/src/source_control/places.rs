@@ -136,7 +136,8 @@ pub(super) fn repository_around(folder: &Path) -> Option<Around> {
     })
 }
 
-pub(super) fn is_too_wide(folder: &Path) -> bool {
+/// Whether so much is in it that it can't be one project.
+pub fn is_too_wide(folder: &Path) -> bool {
     let home = env::home_dir().map(|home| real_path(&home));
     holds_a_home_or_drive(folder, home.as_deref())
 }

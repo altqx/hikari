@@ -9,7 +9,6 @@ use hikari_document::DocumentId;
 use hikari_hss::{HssBlock, HssId};
 use hikari_hss_generate::LuaCodeId;
 use hikari_hss_session::HssBinding;
-use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
     PushButtonKind, SettingsHandle, WaitingLua, WorkspaceHandle, allow_hss_lua,
@@ -19,8 +18,9 @@ use hikari_shell::{
 use hikari_tools_ui::hss_export::Answered;
 use serde_json::Value;
 
-use super::dialog_window::{tr, tr_args, tr_count};
+use super::dialog_window::{tr, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
+use super::trust_question::ask_to_trust;
 use crate::document_commands::document_to_save;
 use crate::projects;
 
@@ -64,7 +64,7 @@ pub(super) fn lua_bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
         RUN_TEMPLATES,
     )];
     if folder_of(id, cx).is_some() {
-        let label = "hss-bar-trust-folder";
+        let label = "project-trust-folder-ask";
         actions.push(button(label, PushButtonKind::Normal, TRUST_FOLDER));
     }
     Some(InlineBarSpec {
@@ -84,42 +84,9 @@ fn folder_of(id: DocumentId, cx: &App) -> Option<&Path> {
 }
 
 fn ask_to_trust_folder(id: DocumentId, cx: &mut App) {
-    let Some(folder) = folder_of(id, cx).map(Path::to_path_buf) else {
-        return;
-    };
-    let folder_arg = ("folder", folder.display().to_string());
-    let message = Message {
-        id: "hssTrustFolder",
-        severity: Severity::Warning,
-        title: tr(cx, "hss-trust-folder-title"),
-        text: tr_args(cx, "hss-trust-folder-text", &[folder_arg]),
-        detail: Vec::new(),
-        accept: tr(cx, "project-trust-folder"),
-        reject: Some(tr(cx, "documents-cancel")),
-        default: DefaultButton::Reject,
-        destructive: false,
-    };
-    let answered = move |yes: bool, cx: &mut App| {
-        if yes {
-            trust_folder(&folder, cx);
-        }
-    };
-    ask(message, Box::new(answered), cx);
-}
-
-fn trust_folder(folder: &Path, cx: &mut App) {
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) else {
-        return;
-    };
-    if projects::trusted(folder, cx) {
-        return;
+    if let Some(folder) = folder_of(id, cx).map(Path::to_path_buf) {
+        ask_to_trust(&folder, cx);
     }
-    settings.update(cx, |settings, cx| {
-        let mut folders = settings.list(ids::TRUST_FOLDERS, WindowId(0));
-        folders.push(projects::display(folder));
-        let _ = settings.set(ids::TRUST_FOLDERS, SettingValue::List(folders), cx);
-        settings.flush();
-    });
 }
 
 /// Asks before `id` is compiled, when some of its Lua may not run yet. `then` hears whether all may.

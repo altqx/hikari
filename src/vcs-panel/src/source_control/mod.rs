@@ -46,7 +46,7 @@ pub use app::{
 pub use commands::install_source_control_commands;
 pub use line_history::{install_line_history, last_change_of_line};
 pub use panel::{PANEL_SOURCE_CONTROL, SourceControlPanelRegistration, SourceControlPanelView};
-pub use places::Tab;
+pub use places::{Tab, is_too_wide};
 pub use replacement::{commit_replacement, repository_to_commit};
 pub use row_marks::{RowMarks, RowMarksHandle, install_row_marks};
 pub use service::{

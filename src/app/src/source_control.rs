@@ -20,7 +20,6 @@ use hikari_shell::{
     PanelRegistrationStore, ProjectChanged, ProjectsHandle, SettingRowExtra, SettingsChanged,
     SettingsHandle, SettingsPageRegistry, WorkspaceHandle, apply_unapplied_work, command_window,
     commit_pending_edits, post_notice, register_setting_row_extra, request_panel_in, status_bar_in,
-    window_project,
 };
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::hosts::sign_in::HostSignIns;
@@ -43,6 +42,7 @@ use serde_json::{Value, json};
 
 use crate::api_host::tell_repository_changed;
 use crate::document_commands::{SaveFailure, save_and_then};
+use crate::lifecycle::ask_to_trust;
 use crate::{ai_questions, background_open, file_bars, panels, projects};
 
 const ANY_WINDOW: WindowId = WindowId(0);
@@ -59,23 +59,12 @@ impl SourceControlApp for AppAround {
         is_trusted(&folder.to_string_lossy()) || is_trusted(&verbatim(folder))
     }
 
-    fn trust_folder(&self, folder: &Path, window: &mut Window, cx: &mut App) {
-        let shell = command_window(Some(&*window), cx);
-        let project = shell.and_then(|shell| window_project(shell, cx));
-        if project.is_some_and(|project| trust_entry(&project.root) == trust_entry(folder)) {
-            let trust = projects::TRUST;
-            let _ = CommandRegistry::dispatch_global(trust, &Value::Null, Some(window), cx);
-            return;
-        }
-        let Some(settings) = cx.try_global::<SettingsHandle>().map(|it| it.0.clone()) else {
-            return;
-        };
-        let mut folders = settings.read(cx).list(ids::TRUST_FOLDERS, ANY_WINDOW);
-        folders.push(trust_entry(folder));
-        settings.update(cx, |settings, cx| {
-            let _ = settings.set(ids::TRUST_FOLDERS, SettingValue::List(folders), cx);
-            settings.flush();
-        });
+    fn ask_to_trust(&self, folder: &Path, cx: &mut App) {
+        ask_to_trust(&projects::real_folder(folder), cx);
+    }
+
+    fn trust_folder(&self, folder: &Path, cx: &mut App) {
+        projects::trust(&projects::real_folder(folder), cx);
     }
 
     fn is_unsaved(&self, id: DocumentId, cx: &App) -> bool {
@@ -248,12 +237,6 @@ impl SourceControlApp for AppAround {
     fn ask_ai(&self, question: AiQuestion, cx: &mut App) -> Task<Result<String, String>> {
         ai_questions::ask(question, cx)
     }
-}
-
-/// A folder as Settings › Trusted folders holds it.
-fn trust_entry(folder: &Path) -> String {
-    let real = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    real.to_string_lossy().into_owned()
 }
 
 /// `folder`, which is a real path, the way `fs::canonicalize` writes it on Windows.
