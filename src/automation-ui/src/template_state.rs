@@ -18,7 +18,7 @@ use hikari_automation::{
 };
 use hikari_document::{CommandRefusal, DocumentId, DocumentSession, SessionSerial};
 use hikari_hss::HssId;
-use hikari_hss_generate::lua_codes;
+use hikari_hss_generate::{LuaPermission, lua_codes, permission_to_try};
 use hikari_hss_session::HssBinding;
 use hikari_lua_protocol::MacroSnapshot;
 use hikari_settings::{WindowId, ids};
@@ -445,7 +445,8 @@ impl TemplateEditor {
         self.follow_reference(cx);
     }
 
-    /// Writes the edits of the templates into `real`. The user's own may run when all of its code could before.
+    /// Writes the edits of the templates into `real`. The user's own code may run when all of the file's could
+    /// before, and none of the file's names becomes a part of it.
     fn write_hss(
         hss: &mut HssTemplates,
         controller: &mut TemplateEditorController,
@@ -457,22 +458,21 @@ impl TemplateEditor {
         if !hss.has_edits() {
             return;
         }
-        let codes = |real: &DocumentSession| {
-            let binding = HssBinding::of(real.document());
-            binding.map(|binding| lua_codes(binding.blocks()))
-        };
-        let before = codes(real).unwrap_or_default();
-        if !hss.write(real) || !is_own {
+        let binding = |real: &DocumentSession| HssBinding::of(real.document()).cloned();
+        let before = is_own.then(|| binding(real)).flatten();
+        if !hss.write(real) {
             return;
         }
-        if let Some((document, codes)) = document.zip(codes(real)) {
-            cx.defer(move |cx| {
-                let permission = hss_lua_permission(document, cx);
-                if before.iter().all(|code| permission.allows(code)) {
-                    allow_hss_lua_codes(document, codes, cx);
-                }
-            });
-        }
+        let Some(((document, before), after)) = document.zip(before).zip(binding(real)) else {
+            return;
+        };
+        cx.defer(move |cx| {
+            let permission = hss_lua_permission(document, cx);
+            let own = permission_to_try(&permission, before.blocks(), after.blocks());
+            if matches!(own, Some(LuaPermission::Only(_))) {
+                allow_hss_lua_codes(document, lua_codes(after.blocks()), cx);
+            }
+        });
     }
 
     pub fn controller(&self) -> &TemplateEditorController {
@@ -1346,6 +1346,37 @@ mod tests {
             assert_eq!(hss_lua_codes(document, cx).len(), 1);
             assert_eq!(waiting_hss_lua(document, cx), None);
         });
+    }
+
+    #[gpui::test]
+    fn own_code_that_a_name_of_the_file_fills_in_asks_first(cx: &mut TestAppContext) {
+        const FILE: &[u8] =
+            b"HikariSub Source 1\nseed: a2b3c4d5\n\n[style Song]\nfont: 60 Arial\n\n\
+            [karaoke k7d4n2ce] 0:01 0:03\nstyle: Song\nactor: os.time()\n~ 0 hi\n";
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
+        let editor = open_window(cx);
+        let song = SubtitleDocument::new(open_hss(FILE, None).document);
+        let document = workspace.update(cx, |w, cx| w.create_unsaved_in(WindowId(0), song, cx));
+        cx.run_until_parked();
+        editor.update(cx, |e, cx| {
+            e.edit(cx, |c, s| c.set_shown(true, s));
+            e.edit(cx, |c, s| assert!(c.insert_template("template syl", s)));
+        });
+        cx.run_until_parked();
+        for (text, asks) in [("{\\frz!syl.i!}", false), ("{\\frz!$actor!}", true)] {
+            editor.update(cx, |e, cx| {
+                e.edit(cx, |c, s| {
+                    c.set_text(text, s);
+                    c.commit(s);
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|cx| {
+                assert_eq!(hss_lua_codes(document, cx).len(), 1, "{text}");
+                assert_eq!(waiting_hss_lua(document, cx).is_some(), asks, "{text}");
+            });
+        }
     }
 
     #[gpui::test]
