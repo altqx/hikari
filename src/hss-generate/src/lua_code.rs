@@ -193,7 +193,10 @@ pub fn permission_to_try<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_document::{Command, DocumentSession, SubtitleDocument};
     use hikari_hss::{HssDocument, parse_hss};
+    use hikari_hss_session::{HssBinding, open_hss};
+    use hikari_subtitle::{LineId, SharedLine};
 
     fn file(actor: &str, templates: &[&str]) -> HssDocument {
         let templates = templates.iter().zip('a'..).map(|(body, id)| {
@@ -206,6 +209,67 @@ mod tests {
             templates.collect::<String>()
         );
         parse_hss(text.as_bytes()).document
+    }
+
+    fn change(doc: &mut SubtitleDocument, id: LineId, edit: impl FnOnce(&mut Line)) -> bool {
+        let mut line = Line::clone(doc.line(id).unwrap());
+        edit(&mut line);
+        doc.replace_line(SharedLine::new(line))
+    }
+
+    #[test]
+    fn the_codes_of_an_edited_file_are_those_of_its_save() {
+        const FILE: &str = "HikariSub Source 1\nseed: a2b3c4d5\n\n\
+            [style Romaji]\nfont: 40 Arial\n\n[style Kanji]\nfont: 40 Arial\n\n\
+            [karaoke k7d4n2ce] 0:01 0:03\nstyle: Romaji\nactor: Mai\n~ 0 hi\nkanji:\n  1 日\n\n\
+            [karaoke k7d4n2cd] 0:04 0:05\nstyle: Romaji\nactor: Yui\n~ 0 no\n\n\
+            [template t5k2m7qa]\nclass: syl\nstyle: Romaji\nbody:\n  {\\frz!fx(\"$actor\")!}\n";
+        type Edit = fn(&mut SubtitleDocument, [LineId; 3]) -> bool;
+        let edits: [(&str, Edit); 6] = [
+            ("actor", |doc, [main, ..]| {
+                change(doc, main, |line| line.actor = b"Ren".to_vec())
+            }),
+            ("style", |doc, [main, ..]| {
+                change(doc, main, |line| line.style = b"Kanji".to_vec())
+            }),
+            ("kanji style", |doc, [_, kanji, _]| {
+                change(doc, kanji, |line| line.style = b"Kanji".to_vec())
+            }),
+            ("comment", |doc, [main, ..]| {
+                change(doc, main, |line| line.comment = true)
+            }),
+            ("removed", |doc, [.., other]| doc.remove_line(other)),
+            ("added", |doc, [.., other]| {
+                let mut line = Line::clone(doc.line(other).unwrap());
+                line.actor = b"Ren".to_vec();
+                doc.insert_line_after(other, &SharedLine::new(line))
+                    .is_some()
+            }),
+        ];
+        for (name, edit) in edits {
+            let document = SubtitleDocument::new(open_hss(FILE.as_bytes(), None).document);
+            let mut session = DocumentSession::new(document, false);
+            let lines: Vec<LineId> = session.document().lines().map(|line| line.id).collect();
+            let lines = <[LineId; 3]>::try_from(lines).unwrap();
+            let codes = |session: &DocumentSession| {
+                lua_codes(HssBinding::of(session.document()).unwrap().blocks())
+            };
+            let before = codes(&session);
+            let revision = session.revision();
+            let edit = |doc: &mut SubtitleDocument| edit(doc, lines);
+            let command = Command::new("Edit", revision, BTreeSet::new(), false, edit);
+            session.run(command).unwrap();
+
+            let binding = HssBinding::of(session.document()).unwrap();
+            let save = binding.encode(session.document()).unwrap();
+            let now = codes(&session);
+            assert_ne!(now, before, "{name}");
+            assert_eq!(
+                now,
+                lua_codes(&parse_hss(&save.bytes).document.blocks),
+                "{name}"
+            );
+        }
     }
 
     #[test]

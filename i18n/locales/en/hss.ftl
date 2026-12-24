@@ -200,9 +200,15 @@ hss-bar-graphs-waiting = { $count ->
    *[other] This file has { $count } graphs with Lua code that need your permission to run.
 }
 
+hss-bar-templates-and-graphs = This file has templates and graphs with Lua code that haven’t run on this computer, so their lines are missing.
+
+hss-bar-templates-and-graphs-waiting = This file has templates and graphs with Lua code that need your permission to run.
+
 hss-bar-run-templates = Run templates
 
 hss-bar-run-graphs = Run graphs
+
+hss-bar-run-templates-and-graphs = Run templates and graphs
 
 hss-run-lua-title = Run this file’s Lua code?
 
