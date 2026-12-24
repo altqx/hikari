@@ -1,6 +1,8 @@
+use crate::excerpt;
 use crate::overlay::{OverlayFrame, OverlaySize, RenderSnapshot};
 use crate::subtitle_render::{SubtitleRendererPort, render_overlay};
 use std::collections::VecDeque;
+use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -241,9 +243,7 @@ fn run(shared: &Shared) {
     let Some(mut renderer) = lock(shared).renderer.take() else {
         return;
     };
-    let mut script = 0;
-    let mut can_draw = false;
-    let mut reading = None;
+    let mut script = Script::default();
     loop {
         let job = {
             let mut desk = lock(shared);
@@ -258,40 +258,126 @@ fn run(shared: &Shared) {
             }
         };
         let started = Instant::now();
-        let mut draw = |drawing: Drawing| {
-            let overlay = can_draw
-                .then(|| render_overlay(renderer.as_mut(), drawing.time_us, drawing.size))?;
-            overlay.ok()
-        };
         match job {
             Job::Picture(Picture { drawing, answer }) => {
-                let _ = answer.send(draw(drawing));
+                script.read_for(drawing.time_us, renderer.as_mut());
+                let _ = answer.send(script.draw(drawing, renderer.as_mut()));
             }
             Job::Draw(order) => {
-                let overlay = draw(order.drawing);
-                let reading = reading.take();
+                let time_us = order.drawing.time_us;
+                let read_before = script.reading.take();
+                match order.of {
+                    Of::Ahead(_) => script.read_whole(renderer.as_mut()),
+                    Of::Sought(_) | Of::Shown(_) => script.read_for(time_us, renderer.as_mut()),
+                }
+                let overlay = script.draw(order.drawing, renderer.as_mut());
+                let read_now = script.reading.take();
                 let mut desk = lock(shared);
+                desk.finished.refused_script = script
+                    .refused
+                    .take()
+                    .or(desk.finished.refused_script.take());
                 desk.current = None;
                 desk.finished.drawn.push_back(Drawn {
-                    order: Order { script, ..order },
+                    order: Order {
+                        script: script.serial,
+                        ..order
+                    },
                     overlay,
-                    took: started.elapsed() + reading.unwrap_or_default(),
-                    read_script_first: reading.is_some(),
+                    took: started.elapsed() + read_before.unwrap_or_default(),
+                    read_script_first: read_before.or(read_now).is_some(),
                 });
                 shared.1.notify_all();
             }
             Job::Script(serial, snapshot) => {
-                let read = renderer.prepare(snapshot);
-                script = serial;
-                can_draw = read.is_ok();
-                reading = Some(started.elapsed());
-                if let Err(error) = read {
-                    let refused = (serial, format!("{error:?}"));
+                script = Script {
+                    serial,
+                    unread: Some(snapshot),
+                    ..Script::default()
+                };
+                if !script.is_worth_an_excerpt() {
+                    script.read_whole(renderer.as_mut());
+                }
+                if let Some(refused) = script.refused.take() {
                     lock(shared).finished.refused_script = Some(refused);
                     shared.1.notify_all();
                 }
             }
         }
+    }
+}
+
+/// A script that takes longer to read than most frames take to draw.
+const WORTH_AN_EXCERPT: usize = 256 * 1024;
+
+/// The newest script and how much of it the renderer has read: all of it to play, and of a long one
+/// only what is on screen around a frame that stands still.
+#[derive(Default)]
+struct Script {
+    serial: u64,
+    unread: Option<RenderSnapshot>,
+    drawable: Option<RangeInclusive<i64>>,
+    refused: Option<(u64, String)>,
+    reading: Option<Duration>,
+}
+
+impl Script {
+    fn is_worth_an_excerpt(&self) -> bool {
+        let unread = self.unread.as_ref();
+        unread.is_some_and(|snapshot| snapshot.script.len() >= WORTH_AN_EXCERPT)
+    }
+
+    fn can_draw(&self, time_us: i64) -> bool {
+        let drawable = self.drawable.as_ref();
+        drawable.is_some_and(|times| times.contains(&time_us))
+    }
+
+    fn read_whole(&mut self, renderer: &mut dyn SubtitleRendererPort) {
+        if let Some(snapshot) = self.unread.take() {
+            self.read(snapshot, i64::MIN..=i64::MAX, renderer);
+        }
+    }
+
+    fn read_for(&mut self, time_us: i64, renderer: &mut dyn SubtitleRendererPort) {
+        let Some(snapshot) = self.unread.as_ref().filter(|_| !self.can_draw(time_us)) else {
+            return;
+        };
+        let excerpt = RenderSnapshot {
+            script: excerpt::around(&snapshot.script, time_us),
+            fonts: snapshot.fonts.clone(),
+            default_family: snapshot.default_family.clone(),
+            system_fonts: snapshot.system_fonts,
+        };
+        self.read(excerpt, excerpt::drawable_around(time_us), renderer);
+    }
+
+    fn read(
+        &mut self,
+        snapshot: RenderSnapshot,
+        times: RangeInclusive<i64>,
+        renderer: &mut dyn SubtitleRendererPort,
+    ) {
+        let started = Instant::now();
+        match renderer.prepare(snapshot) {
+            Ok(_) => self.drawable = Some(times),
+            Err(error) => {
+                self.drawable = None;
+                self.unread = None;
+                self.refused = Some((self.serial, format!("{error:?}")));
+            }
+        }
+        self.reading = Some(started.elapsed());
+    }
+
+    fn draw(
+        &self,
+        drawing: Drawing,
+        renderer: &mut dyn SubtitleRendererPort,
+    ) -> Option<OverlayFrame> {
+        let overlay = self
+            .can_draw(drawing.time_us)
+            .then(|| render_overlay(renderer, drawing.time_us, drawing.size))?;
+        overlay.ok()
     }
 }
 

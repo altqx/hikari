@@ -392,3 +392,49 @@ fn an_edit_and_a_seek_never_wait_for_a_slow_drawing_and_the_newest_wins() {
     finish_drawing(&mut video);
     assert_eq!(subtitles_on_screen(&video), Some(picture_of(1, 30)));
 }
+
+struct CountsEvents(u64);
+
+impl SubtitleRendererPort for CountsEvents {
+    fn prepare(&mut self, snapshot: RenderSnapshot) -> Result<u64, RenderError> {
+        let script = String::from_utf8(snapshot.script).map_err(|_| RenderError::InvalidInput)?;
+        self.0 = script.matches("Dialogue:").count() as u64;
+        Ok(self.0)
+    }
+
+    fn render(&mut self, _: i64, _: i32, _: i32) -> Result<OverlayFrame, RenderError> {
+        Ok(OverlayFrame {
+            generation: self.0,
+            ..OverlayFrame::default()
+        })
+    }
+}
+
+#[test]
+fn a_still_frame_needs_only_the_events_around_it_and_playing_needs_them_all() {
+    let t0 = Instant::now();
+    let (mut video, frames) = opened(None, t0);
+    let _decoded = frames.open();
+    video.set_renderer(Box::new(CountsEvents(0)));
+    let events = 3600 * 3;
+    let script: String = (0..events)
+        .map(|second| {
+            let (hour, minute, second) = (second / 3600, second / 60 % 60, second % 60);
+            let time = format!("{hour}:{minute:02}:{second:02}");
+            format!("Dialogue: 0,{time}.00,{time}.50,Sign,,0,0,0,,text\n")
+        })
+        .collect();
+
+    video.set_subtitles(script.clone().into_bytes()).unwrap();
+    finish_drawing(&mut video);
+    assert_eq!(subtitles_on_screen(&video), Some(4));
+
+    assert!(video.play(t0));
+    while subtitles_on_screen(&video) != Some(events) {
+        video.on_vsync(t0 + frame_time(1)).expect("vsync");
+    }
+    video.pause(t0 + frame_time(1));
+    video.set_subtitles(script.into_bytes()).unwrap();
+    finish_drawing(&mut video);
+    assert_eq!(subtitles_on_screen(&video), Some(4));
+}

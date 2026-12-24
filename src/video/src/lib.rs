@@ -3,6 +3,7 @@
 pub mod analysis;
 mod decode_thread;
 mod draw_thread;
+mod excerpt;
 pub mod frame;
 pub mod frame_costs;
 pub mod fullscreen;
