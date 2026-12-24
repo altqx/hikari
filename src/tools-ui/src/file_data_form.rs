@@ -563,8 +563,13 @@ impl FileDataForm {
             .children(rows)
             .children(empty);
         let chosen = self.chosen.and_then(|at| self.rows.get(at));
-        let can_open =
-            |row: &&IncludeRow| !matches!(row.contents, Err(IncludeError::OutsideProject(_)));
+        let can_open = |row: &&IncludeRow| {
+            use IncludeError::{AbsolutePathNotAllowed, InvalidPath, OutsideProject};
+            !matches!(
+                row.contents,
+                Err(AbsolutePathNotAllowed(_) | InvalidPath(_) | OutsideProject(_))
+            )
+        };
         let open = chosen.filter(can_open).map(|row| {
             let name = row.path.rsplit('/').next().unwrap_or(&row.path).to_owned();
             t_args("script-properties-open-file", &[("file", name.into())], cx)
