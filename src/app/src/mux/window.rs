@@ -18,7 +18,7 @@ use hikari_fonts_ui::FontServiceGlobal;
 use hikari_hss_generate::Stop;
 use hikari_matroska::mux::mtxcfg::NotImported;
 use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, free_name, mime_type_of};
-use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
+use hikari_matroska::mux::presets::{NamePatterns, PresetId, preset_from_plan};
 use hikari_matroska::mux::queue::{MuxJobState, QueuedOutput};
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{
@@ -909,8 +909,6 @@ impl MuxWindow {
         let Ok(id) = form.target(&self.presets, cx) else {
             return;
         };
-        let used = self.preset.as_ref().and_then(|id| self.presets.get(id));
-        let used = used.cloned().unwrap_or_default();
         let mut plan = self.current_plan(cx);
         let script = &self.script.ass;
         plan.tracks
@@ -919,9 +917,10 @@ impl MuxWindow {
         let output = plan.output_path.strip_prefix(&folder);
         let output = output.unwrap_or(&plan.output_path).to_string_lossy();
         let output = output.replace(std::path::MAIN_SEPARATOR, "/");
-        let mut template = preset_from_plan(&plan, &video.source, &used, &output, &video.tokens);
+        let names = self.names_in_use();
+        let mut template = preset_from_plan(&plan, &video.source, &names, &output, &video.tokens);
         if self.left_out.options && self.preset.as_ref() == Some(&id) {
-            template.options = used.options;
+            template.options = self.options_of_preset();
         }
         match self.presets.save(&id, &template) {
             Ok(()) => {
@@ -936,6 +935,23 @@ impl MuxWindow {
             }
         }
         cx.notify();
+    }
+
+    fn options_of_preset(&self) -> String {
+        let used = self.preset.as_ref().and_then(|id| self.presets.get(id));
+        used.map(|used| used.options.clone()).unwrap_or_default()
+    }
+
+    pub(super) fn names_in_use(&self) -> NamePatterns {
+        let mut names = NamePatterns::default();
+        if let Some(picks) = &self.picks {
+            picks.add_names_to(&mut names);
+        }
+        let preset = self.preset.as_ref();
+        if let Some(preset) = preset.and_then(|id| self.presets.allowed(id)) {
+            preset.add_names_to(&mut names);
+        }
+        names
     }
 
     /// The plan with what the fields hold now.
@@ -1016,6 +1032,7 @@ impl MuxWindow {
 
     fn remember(&mut self, plan: &MuxPlan, cx: &mut Context<Self>) {
         let fonts = self.fonts_against_the_check();
+        let names = self.names_in_use();
         let (Some(picks), Some(video)) = (&mut self.picks, &self.video) else {
             return;
         };
@@ -1029,6 +1046,7 @@ impl MuxWindow {
             video,
             is_new_video: self.first_video.as_ref() != Some(&video.file),
             script: &self.script,
+            names: &names,
             fonts: &fonts,
         };
         let undo_name = tr(cx, "matroska-mux-remember-undo");

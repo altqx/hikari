@@ -9,6 +9,7 @@ use hikari_hss_mux::set_picks;
 use hikari_matroska::mux::export::export_mux;
 use hikari_matroska::mux::mtxcfg::{ImportedMtxcfg, MtxcfgPlace, import_mtxcfg};
 use hikari_matroska::mux::picks::{MuxPicks, PicksBefore, PicksPlace, changed_picks};
+use hikari_matroska::mux::presets::NamePatterns;
 use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxPlan};
 
 use super::fonts::FontProof;
@@ -49,6 +50,7 @@ pub(super) struct Chosen<'a> {
     pub plan: &'a MuxPlan,
     pub video: &'a Video,
     pub script: &'a Script,
+    pub names: &'a NamePatterns,
     pub fonts: &'a [(String, Option<bool>)],
 }
 
@@ -59,6 +61,7 @@ impl Chosen<'_> {
             without: &without.plan,
             with: &without.plan,
             own: &MuxPicks::default(),
+            names: self.names,
             fonts: self.fonts,
         };
         let place = PicksPlace {

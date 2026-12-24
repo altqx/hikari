@@ -11,6 +11,7 @@ use hikari_fonts::{FontAttachment, FontError, FontServicePort};
 use hikari_hss::{HssBlock, IncludeError};
 use hikari_hss_session::HssBinding;
 use hikari_matroska::mux::picks::PicksLeftOut;
+use hikari_matroska::mux::presets::NamePatterns;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{
     MayReplace, MkvToolNixTools, MuxError, MuxPlan, OutputPlaces, read_input_hashes, read_source,
@@ -59,6 +60,7 @@ pub(super) struct Prepared {
     preset_left_out: LeftOut,
     picks_left_out: PicksLeftOut,
     confined_to: Option<PathBuf>,
+    names: NamePatterns,
     attachments: BTreeMap<String, bool>,
 }
 
@@ -67,6 +69,7 @@ pub(super) struct Ready {
     pub plan: MuxPlan,
     pub script: Arc<Script>,
     pub video: Video,
+    pub names: NamePatterns,
     pub chosen_fonts: Vec<(String, Option<bool>)>,
     pub all_fonts: Vec<FontAttachment>,
     pub fonts: Option<FontCheck>,
@@ -273,9 +276,13 @@ impl Batch {
         if !planned.picks_left_out.unmatched.is_empty() {
             return Err(NotQueued::TracksGone(planned.picks_left_out.unmatched));
         }
+        let mut names = NamePatterns::default();
+        picks.add_names_to(&mut names);
+        self.preset.add_names_to(&mut names);
         Ok(Some(Prepared {
             script,
             video,
+            names,
             plan: planned.plan,
             preset_left_out: planned.preset_left_out,
             picks_left_out: planned.picks_left_out,
@@ -294,6 +301,7 @@ impl Batch {
             video,
             mut plan,
             confined_to,
+            names,
             attachments,
             ..
         } = prepared;
@@ -329,6 +337,7 @@ impl Batch {
             plan,
             script: Arc::new(script),
             video,
+            names,
             chosen_fonts,
             all_fonts,
             fonts,
