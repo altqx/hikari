@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{
-    Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState,
+    Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::{FluentArgs, I18n};
@@ -20,7 +20,10 @@ use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direc
 use crate::list_window::{ListPlace, ListWindow, widest_text};
 use crate::text_menu::TextMenu;
 
-use super::choice_list::{ChoiceDetail, ChoiceList, ChoiceSearch};
+use super::choice_list::{
+    ChoiceDetail, ChoiceList, ChoiceSearch, FilteredChoiceList, choice_after, contains_choice,
+    matching_editable_rows, row_position,
+};
 use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::range::requested_number;
 use super::style::{
@@ -1290,8 +1293,11 @@ fn combo_glow(colours: &ControlColours) -> Div {
 pub struct EditableComboBox {
     id: ElementId,
     state: Entity<InputState>,
-    items: Vec<SharedString>,
-    values: Option<Vec<SharedString>>,
+    items: Rc<[SharedString]>,
+    values: Option<Rc<[SharedString]>>,
+    search: Option<(Rc<[ChoiceDetail]>, ChoiceSearch)>,
+    normalize: Option<fn(&str) -> Option<String>>,
+    error: bool,
     label: Option<SharedString>,
     description: Option<SharedString>,
     disabled: bool,
@@ -1302,8 +1308,16 @@ pub struct EditableComboBox {
 
 struct EditablePopup {
     open_on: Option<SharedString>,
+    search_open: bool,
+    filter_by_text: bool,
+    picked_value: Option<SharedString>,
+    highlighted: Option<usize>,
+    reveal: bool,
+    scroll: ScrollHandle,
     bounds: Option<Bounds<Pixels>>,
     values: Rc<[SharedString]>,
+    searchable: bool,
+    normalize: Option<fn(&str) -> Option<String>>,
     unselected: usize,
     _typing: Subscription,
 }
@@ -1312,23 +1326,79 @@ impl EditablePopup {
     fn new(state: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             open_on: None,
+            search_open: false,
+            filter_by_text: false,
+            picked_value: None,
+            highlighted: None,
+            reveal: false,
+            scroll: ScrollHandle::new(),
             bounds: None,
             values: Rc::default(),
+            searchable: false,
+            normalize: None,
             unselected: 0,
-            _typing: cx.subscribe_in(state, window, Self::complete),
+            _typing: cx.subscribe_in(state, window, Self::on_input_event),
         }
     }
 
-    fn complete(
+    fn on_input_event(
         &mut self,
         state: &Entity<InputState>,
         event: &InputEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(event, InputEvent::Change) {
-            return;
+        match event {
+            InputEvent::Change => {
+                if self.searchable {
+                    let typed = state.read(cx).value();
+                    if self.picked_value.as_ref() == Some(&typed) {
+                        self.picked_value = None;
+                        return;
+                    }
+                    self.picked_value = None;
+                    if state.read(cx).focus_handle(cx).is_focused(window) {
+                        self.search_open = true;
+                        self.filter_by_text = true;
+                        self.highlighted = None;
+                        self.reveal = true;
+                        cx.notify();
+                        window.refresh();
+                    }
+                    return;
+                }
+                self.complete(state, window, cx);
+            }
+            InputEvent::Blur => {
+                if self.search_open {
+                    self.search_open = false;
+                    cx.notify();
+                    window.refresh();
+                }
+                if let Some(normalize) = self.normalize {
+                    let typed = state.read(cx).value();
+                    let trimmed = typed.trim();
+                    if let Some(canonical) = normalize(trimmed)
+                        && canonical.as_str() != &*typed
+                    {
+                        self.picked_value = Some(SharedString::from(canonical.clone()));
+                        state.update(cx, |input, cx| {
+                            input.set_value(canonical, window, cx);
+                            cx.emit(InputEvent::Change);
+                        });
+                    }
+                }
+            }
+            _ => {}
         }
+    }
+
+    fn complete(
+        &mut self,
+        state: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = state.read(cx);
         let typed = input.value();
         let end = typed.len();
@@ -1383,11 +1453,22 @@ impl EditableComboBox {
         state: &Entity<InputState>,
         items: Vec<SharedString>,
     ) -> Self {
+        Self::from_shared(id, state, items.into())
+    }
+
+    pub fn from_shared(
+        id: impl Into<ElementId>,
+        state: &Entity<InputState>,
+        items: Rc<[SharedString]>,
+    ) -> Self {
         Self {
             id: id.into(),
             state: state.clone(),
             items,
             values: None,
+            search: None,
+            normalize: None,
+            error: false,
             label: None,
             description: None,
             disabled: false,
@@ -1399,7 +1480,29 @@ impl EditableComboBox {
 
     /// What each row puts in the box, where that isn't the text the list shows.
     pub fn values(mut self, values: Vec<SharedString>) -> Self {
+        self.values = Some(values.into());
+        self
+    }
+
+    pub fn shared_values(mut self, values: Rc<[SharedString]>) -> Self {
         self.values = Some(values);
+        self
+    }
+
+    /// Filters rows live as the user types without stealing focus from the text input.
+    pub fn searchable(mut self, details: Rc<[ChoiceDetail]>, search: ChoiceSearch) -> Self {
+        self.search = Some((details, search));
+        self
+    }
+
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
+    }
+
+    /// Normalises the field value when focus leaves if `normalize` returns `Some(canonical)`.
+    pub fn normalize(mut self, normalize: fn(&str) -> Option<String>) -> Self {
+        self.normalize = Some(normalize);
         self
     }
 
@@ -1449,16 +1552,46 @@ impl RenderOnce for EditableComboBox {
             cx,
             |window, cx| EditablePopup::new(&self.state, window, cx),
         );
-        let items: Rc<[SharedString]> = self.items.into();
-        let values = self.values.map_or_else(|| Rc::clone(&items), Rc::from);
+        let items = self.items;
+        let values = self.values.unwrap_or_else(|| Rc::clone(&items));
+        let is_searchable = self.search.is_some();
         let text = self.state.read(cx).value();
         let unselected = text.len() - self.state.read(cx).selected_range().len();
         popup.update(cx, |p, _| {
             p.values = Rc::clone(&values);
             p.unselected = unselected;
+            p.searchable = is_searchable;
+            p.normalize = self.normalize;
         });
-        let open = enabled && popup.read(cx).open_on.as_ref() == Some(&text);
+        let open = enabled
+            && if is_searchable {
+                popup.read(cx).search_open
+            } else {
+                popup.read(cx).open_on.as_ref() == Some(&text)
+            };
         let current = entry_index(&values, &text);
+        let search_state = if open && let Some((details, _)) = &self.search {
+            let query = if popup.read(cx).filter_by_text {
+                &*text
+            } else {
+                ""
+            };
+            let rows = matching_editable_rows(&items, details, query);
+            let chosen = popup.read(cx).highlighted;
+            let highlighted = chosen
+                .filter(|index| contains_choice(&rows, *index))
+                .or_else(|| choice_after(&rows, None, false));
+            let reveal = popup.update(cx, |p, _| std::mem::take(&mut p.reveal));
+            if reveal
+                && let Some(index) = highlighted
+                && let Some(at) = row_position(&rows, index)
+            {
+                popup.read(cx).scroll.scroll_to_item(at);
+            }
+            Some((rows, highlighted))
+        } else {
+            None
+        };
         let choose: SelectHandler = {
             let state = self.state.clone();
             let popup = popup.clone();
@@ -1466,7 +1599,12 @@ impl RenderOnce for EditableComboBox {
             let values = Rc::clone(&values);
             Rc::new(move |index, window, cx| {
                 if let Some(value) = values.get(index).cloned() {
-                    popup.update(cx, |p, _| p.unselected = value.len());
+                    popup.update(cx, |p, _| {
+                        p.open_on = None;
+                        p.search_open = false;
+                        p.picked_value = Some(value.clone());
+                        p.unselected = value.len();
+                    });
                     state.update(cx, |s, cx| s.set_value(value, window, cx));
                 }
                 if let Some(handler) = &on_select {
@@ -1481,7 +1619,7 @@ impl RenderOnce for EditableComboBox {
             disabled: !enabled,
             editing: open || typing,
             keyboard_focus: typing && tab_focused(&focus, window, cx),
-            error: false,
+            error: self.error,
             hover_fill: None,
         };
         let mut input = Input::new(&self.state)
@@ -1540,15 +1678,31 @@ impl RenderOnce for EditableComboBox {
         if enabled {
             let toggler = popup.clone();
             let opened_on = text.clone();
+            let state = self.state.clone();
             opener = opener.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                toggler.update(cx, |p, cx| {
-                    p.open_on = if p.open_on.as_ref() == Some(&opened_on) {
-                        None
+                let should_focus = toggler.update(cx, |p, cx| {
+                    if is_searchable {
+                        p.search_open = !p.search_open;
+                        if p.search_open {
+                            p.filter_by_text = false;
+                            p.highlighted = current;
+                            p.reveal = true;
+                        }
+                        cx.notify();
+                        p.search_open
                     } else {
-                        Some(opened_on.clone())
-                    };
-                    cx.notify();
+                        p.open_on = if p.open_on.as_ref() == Some(&opened_on) {
+                            None
+                        } else {
+                            Some(opened_on.clone())
+                        };
+                        cx.notify();
+                        false
+                    }
                 });
+                if should_focus {
+                    state.update(cx, |s, cx| s.focus(window, cx));
+                }
                 cx.stop_propagation();
                 window.refresh();
             });
@@ -1593,38 +1747,97 @@ impl RenderOnce for EditableComboBox {
             .child(input)
             .child(opener);
         if enabled {
-            let step = |delta: isize| {
-                let choose = Rc::clone(&choose);
-                let values = Rc::clone(&values);
-                let state = self.state.clone();
-                move |window: &mut Window, cx: &mut App| {
-                    let current = entry_index(&values, &state.read(cx).value());
-                    let next = step_index(current, delta, values.len());
-                    if let Some(index) = next.filter(|_| next != current) {
-                        choose(index, window, cx);
-                        window.refresh();
-                    }
-                    cx.stop_propagation();
-                }
-            };
-            let (up, down) = (step(-1), step(1));
-            let opener = popup.clone();
-            let open_on = text.clone();
-            face = face
-                .capture_action(move |_: &MoveUp, window, cx| up(window, cx))
-                .capture_action(move |_: &MoveDown, window, cx| down(window, cx))
-                .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    let keys = &event.keystroke;
-                    if keys.key == "down" && keys.modifiers.alt {
-                        opener.update(cx, |p, _| p.open_on = Some(open_on.clone()));
+            if let Some((rows, highlighted)) = &search_state {
+                let above = choice_after(rows, *highlighted, true);
+                let below = choice_after(rows, *highlighted, false);
+                let picked = *highlighted;
+                let move_to = |target: Option<usize>| {
+                    let popup = popup.clone();
+                    move |window: &mut Window, cx: &mut App| {
+                        popup.update(cx, |p, cx| {
+                            p.highlighted = target;
+                            p.reveal = true;
+                            cx.notify();
+                        });
                         cx.stop_propagation();
                         window.refresh();
                     }
-                });
+                };
+                let (up, down) = (move_to(above), move_to(below));
+                let accept = Rc::clone(&choose);
+                let esc_popup = popup.clone();
+                face = face
+                    .capture_action(move |_: &MoveUp, window, cx| up(window, cx))
+                    .capture_action(move |_: &MoveDown, window, cx| down(window, cx))
+                    .capture_action(move |_: &Enter, window, cx| {
+                        if let Some(index) = picked {
+                            accept(index, window, cx);
+                            window.refresh();
+                        }
+                        cx.stop_propagation();
+                    })
+                    .capture_action(move |_: &Escape, window, cx| {
+                        esc_popup.update(cx, |p, cx| {
+                            p.search_open = false;
+                            cx.notify();
+                        });
+                        cx.stop_propagation();
+                        window.refresh();
+                    });
+            } else {
+                let step = |delta: isize| {
+                    let choose = Rc::clone(&choose);
+                    let values = Rc::clone(&values);
+                    let state = self.state.clone();
+                    move |window: &mut Window, cx: &mut App| {
+                        let current = entry_index(&values, &state.read(cx).value());
+                        let next = step_index(current, delta, values.len());
+                        if let Some(index) = next.filter(|_| next != current) {
+                            choose(index, window, cx);
+                            window.refresh();
+                        }
+                        cx.stop_propagation();
+                    }
+                };
+                let (up, down) = (step(-1), step(1));
+                let opener = popup.clone();
+                let open_on = text.clone();
+                face = face
+                    .capture_action(move |_: &MoveUp, window, cx| up(window, cx))
+                    .capture_action(move |_: &MoveDown, window, cx| down(window, cx))
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let keys = &event.keystroke;
+                        if keys.key == "down" && keys.modifiers.alt {
+                            opener.update(cx, |p, _| {
+                                if is_searchable {
+                                    p.search_open = true;
+                                    p.filter_by_text = false;
+                                    p.highlighted = current;
+                                    p.reveal = true;
+                                } else {
+                                    p.open_on = Some(open_on.clone());
+                                }
+                            });
+                            cx.stop_propagation();
+                            window.refresh();
+                        }
+                    });
+            }
             let opened = popup.clone();
             let field_focus = focus.clone();
             face = popup_actions(face, open, move |open, window, cx| {
-                opened.update(cx, |p, _| p.open_on = open.then(|| text.clone()));
+                opened.update(cx, |p, _| {
+                    if is_searchable {
+                        p.search_open = open;
+                        if open {
+                            p.filter_by_text = false;
+                            p.highlighted = current;
+                            p.reveal = true;
+                        }
+                    } else {
+                        p.open_on = open.then(|| text.clone());
+                    }
+                });
                 if !open {
                     window.focus(&field_focus, cx);
                 }
@@ -1633,21 +1846,60 @@ impl RenderOnce for EditableComboBox {
 
         let mut root = div().relative().child(face);
         if open && let Some(anchor) = popup.read(cx).bounds {
-            let closer = popup.clone();
-            let field_focus = focus.clone();
-            let list = ComboPopupList::new(
-                ElementId::from((self.id.clone(), "list")),
-                anchor,
-                items,
-                current,
-            )
-            .on_dismiss(move |window, cx| {
-                closer.update(cx, |p, _| p.open_on = None);
-                window.focus(&field_focus, cx);
-                window.refresh();
-            })
-            .on_select(move |index, window, cx| choose(index, window, cx));
-            root = root.child(list);
+            if let (Some((details, search)), Some((rows, highlighted))) =
+                (self.search, search_state)
+            {
+                let closer = popup.clone();
+                let hoverer = popup.clone();
+                let scroll = popup.read(cx).scroll.clone();
+                let list = FilteredChoiceList {
+                    id: ElementId::from((self.id.clone(), "list")),
+                    anchor,
+                    labels: items,
+                    details,
+                    rows,
+                    no_matches: search.no_matches,
+                    current,
+                    highlighted,
+                    scroll,
+                    on_hover: Rc::new(move |index, cx| {
+                        hoverer.update(cx, |p, cx| {
+                            if p.highlighted != Some(index) {
+                                p.highlighted = Some(index);
+                                cx.notify();
+                            }
+                        });
+                    }),
+                    on_select: Rc::new(move |index, window, cx| {
+                        choose(index, window, cx);
+                        window.refresh();
+                    }),
+                    on_dismiss: Rc::new(move |window, cx| {
+                        closer.update(cx, |p, cx| {
+                            p.search_open = false;
+                            cx.notify();
+                        });
+                        window.refresh();
+                    }),
+                };
+                root = root.child(list);
+            } else {
+                let closer = popup.clone();
+                let field_focus = focus.clone();
+                let list = ComboPopupList::new(
+                    ElementId::from((self.id.clone(), "list")),
+                    anchor,
+                    items,
+                    current,
+                )
+                .on_dismiss(move |window, cx| {
+                    closer.update(cx, |p, _| p.open_on = None);
+                    window.focus(&field_focus, cx);
+                    window.refresh();
+                })
+                .on_select(move |index, window, cx| choose(index, window, cx));
+                root = root.child(list);
+            }
         }
         root
     }
