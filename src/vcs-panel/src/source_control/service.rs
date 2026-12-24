@@ -611,7 +611,8 @@ impl SourceControl {
         self.is_used
     }
 
-    pub(super) fn begin_use(&mut self, cx: &mut Context<Self>) {
+    /// Finds the repositories of files outside a Project too, from now on.
+    pub fn begin_use(&mut self, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.is_used, true) {
             self.open_and_close_repositories(cx);
         }

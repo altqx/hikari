@@ -25,7 +25,7 @@ The Changes, Merge and Pull request tabs open in the Document tab row, after the
 
 ## Repositories
 
-- **Which ones (Q830).** Every Repository in the window's Project folder is found, nested ones and submodules too. Each is shown on its own. A Document opened from outside the Project, or with no Project, adds the Repository holding its file. The search skips `.git` internals and folders Git ignores, and stops 6 folders deep.
+- **Which ones (Q830).** Every Repository in the window's Project folder is found, nested ones and submodules too. Each is shown on its own. A Document opened from outside the Project, or with no Project, adds the Repository holding its file, without the panel being opened. That starts after the first picture of the window. The search skips `.git` internals and folders Git ignores, and stops 6 folders deep.
 - **Watching.** Changes on disk show at once: the app watches each Repository's `HEAD`, index and refs, and its working tree, and refreshes no more than every 300 ms. A change made in a terminal shows the same way. Folders that Git ignores aren't watched. When the system can't watch any more folders, a bar says so with **Refresh**, and the app also reads the Repository again when its window gets focus. **Refresh** is always in the ⋯ menu.
 - **The current Repository** is the one holding the current tab's Document, or else the one picked last in the side bar. The status bar, Commit and the keys act on it.
 - **Git is the git CLI only** (Q847). See [ADR 0035](../adr/0035-source-control-is-built-in-and-runs-the-git-cli.md) for how it runs, and [Git missing or too old](#git-missing-or-too-old).

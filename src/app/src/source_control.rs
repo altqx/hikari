@@ -337,6 +337,12 @@ fn show_status(source_control: &Entity<SourceControl>, cx: &mut App) {
     }
 }
 
+pub(crate) fn follow_files(cx: &mut App) {
+    if let Some(source_control) = cx.try_global::<SourceControlHandle>().cloned() {
+        source_control.0.update(cx, |it, cx| it.begin_use(cx));
+    }
+}
+
 /// Looks for new commits and pull requests.
 pub(crate) fn window_got_focus(cx: &mut App) {
     let Some(source_control) = cx
