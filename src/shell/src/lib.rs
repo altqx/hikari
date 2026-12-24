@@ -89,6 +89,7 @@ pub mod style_preview;
 pub mod text_menu;
 pub mod theme_bridge;
 pub mod timing_keys;
+pub mod typed_document;
 pub mod typing_history;
 pub mod unapplied_work;
 pub mod video_cover;
@@ -372,6 +373,7 @@ pub use theme_bridge::{
     theme_pair_setting,
 };
 pub use timing_keys::{TimingKeys, run_timing_key};
+pub use typed_document::{shows_typing, take_typed_karaoke, typed_document};
 pub use typing_history::{TypingStep, register_typing_history, step_typing};
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,

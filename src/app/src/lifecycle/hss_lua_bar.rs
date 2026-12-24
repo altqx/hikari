@@ -190,7 +190,7 @@ mod tests {
     use std::fs;
 
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_document::{Command, SubtitleDocument};
+    use hikari_document::{Command, DraftChange, SubtitleDocument};
     use hikari_hss_session::edit_hss;
     use hikari_settings::Defaults;
     use hikari_shell::{SettingsEntity, SettingsHandle, hss_lua_saved};
@@ -311,6 +311,20 @@ mod tests {
             assert!(lua_bar(id, cx).is_some());
             allow_hss_lua(id, cx);
             assert!(waiting_hss_lua(id, cx).is_none());
+
+            let session = desk.workspace.read(cx).session_entity(id).unwrap();
+            session.update(cx, |session, cx| {
+                let line = session.document().lines().next().unwrap().id;
+                let typed = DraftChange {
+                    actor: Some(b"Ren".to_vec()),
+                    ..DraftChange::default()
+                };
+                assert!(session.edit_draft(line, &typed, cx));
+            });
+            assert!(waiting_hss_lua(id, cx).is_some(), "typed, not committed");
+            allow_hss_lua(id, cx);
+            session.update(cx, |session, cx| assert!(session.commit_draft(cx)));
+            assert!(waiting_hss_lua(id, cx).is_none(), "the same code");
         });
     }
 
