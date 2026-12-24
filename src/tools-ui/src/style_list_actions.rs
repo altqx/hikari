@@ -11,7 +11,7 @@ use hikari_tools::style_manager::{
     move_styles, sort_document_styles, sort_styles,
 };
 
-use crate::dialog_window::open_dialog_handle;
+use crate::dialog_window::open_dialog_of;
 use crate::style_manager_panel::StyleManagerView;
 use crate::style_manager_window::{STYLE_MANAGER_DIALOG_ID, StyleStep};
 
@@ -78,8 +78,7 @@ fn delete_unused_styles(
 
 /// "Delete unused styles" as a command: through the Style manager while it is open.
 pub(crate) fn run_clean_styles(cx: &mut App) {
-    if let Some(window) = open_dialog_handle(STYLE_MANAGER_DIALOG_ID, cx)
-        .and_then(|window| window.downcast::<StyleManagerView>())
+    if let Some(window) = open_dialog_of::<StyleManagerView>(STYLE_MANAGER_DIALOG_ID, cx)
         && window
             .update(cx, |view, window, cx| view.clean_file_styles(window, cx))
             .is_ok()

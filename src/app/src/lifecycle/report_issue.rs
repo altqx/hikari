@@ -20,18 +20,17 @@ use hikari_shell::controls::{
     field_frame, focus_as_tab, mark_focused_as_tab, rgba, tab_focused,
 };
 use hikari_shell::{
-    I18nHandle, LocaleChanged, LocaleDirectionExt as _, WorkspaceHandle, dialog_text_size,
-    program_direction,
+    I18nHandle, LocaleChanged, LocaleDirectionExt as _, WorkspaceHandle, ask_before_close,
+    dialog_text_size, program_direction, set_window_title,
 };
 use hikari_theme::UiFont;
 use image::{Frame, RgbaImage};
 
 use super::crash_window::{attachments_folder, has_reports, peek, set_current_file, with_reports};
 use super::dialog_window::{
-    DialogChrome, DialogSpec, SectionToggle, ask_before_close, check_box, close_window,
-    default_button, dialog_chrome, field_box, footer_button_height, grow_window, icon,
-    icon_text_button, main_window, open_dialog, palette, plain_button, row, section_toggle_height,
-    set_title, tr, tr_args,
+    DialogChrome, DialogSpec, SectionToggle, check_box, close_window, default_button,
+    dialog_chrome, field_box, footer_button_height, grow_window, icon, icon_text_button,
+    main_window, open_dialog, palette, plain_button, row, section_toggle_height, tr, tr_args,
 };
 
 const SCREENSHOT_NAME: &str = "hikarisub-window.png";
@@ -295,7 +294,7 @@ impl ReportIssueWindow {
                     &i18n,
                     window,
                     |this, _, _: &LocaleChanged, window, cx| {
-                        set_title(tr(cx, "reports-report-an-issue"), window, cx);
+                        set_window_title(tr(cx, "reports-report-an-issue"), window, cx);
                         this.apply_placeholders(window, cx);
                         cx.notify();
                     },
@@ -1037,9 +1036,9 @@ impl Render for ReportIssueWindow {
                 body,
                 leading,
                 buttons,
-                flush: false,
             },
             &self.focus,
+            window,
             cx,
             |window, _| close_window(window),
             move |window, cx| {

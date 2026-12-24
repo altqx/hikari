@@ -31,7 +31,7 @@ use hikari_shell::controls::{
 use hikari_shell::{
     CommandRegistry, FileDialogCallback, FileDialogOutcome, FileDialogRole, FileDialogService,
     FileFilter, LogSeverity, OpenFileRequest, SaveFileRequest, active_settings_window,
-    dialog_text_size, log_notice, video_filters,
+    ask_before_close, dialog_text_size, log_notice, video_filters,
 };
 use hikari_tools_ui::is_valid_language_tag;
 use serde_json::Value;
@@ -57,9 +57,9 @@ use super::{
     tools_row,
 };
 use crate::lifecycle::dialog_window::{
-    DialogChrome, DialogSpec, ask_before_close, check_box, close_window, dialog_chrome, footer,
-    icon, icon_text_button, open_dialog, palette, plain_button, primary_button,
-    retitle_with_language, row, tr, tr_args, tr_count,
+    DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
+    icon_text_button, open_dialog, palette, plain_button, primary_button, retitle_with_language,
+    row, tr, tr_args, tr_count,
 };
 use crate::line_generators::{MuxedVideo, SavedFileGenerators};
 
@@ -2617,12 +2617,12 @@ impl Render for MuxWindow {
             body: vec![body.into_any_element()],
             leading: self.leading(can_mux, cx),
             buttons: self.buttons(can_mux, cx),
-            flush: false,
         };
         let escaping = cx.entity().downgrade();
         dialog_chrome(
             chrome,
             &self.focus,
+            window,
             cx,
             move |window, cx| {
                 let _ = escaping.update(cx, |this, cx| this.escape(window, cx));

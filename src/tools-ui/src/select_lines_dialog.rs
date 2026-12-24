@@ -18,7 +18,7 @@ use hikari_shell::{
     LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, MediaSessionEntity,
     ServiceRegistryGlobal, SettingsEntity, SettingsHandle, ToastHandle, ToastLevel,
     WorkspaceEntity, WorkspaceHandle, document_settings_window, post_notice, program_direction,
-    shown_lines,
+    set_window_title, shown_lines,
 };
 use hikari_subtitle::LineVisibility;
 use hikari_tools::case_fold::unicode_fold;
@@ -138,7 +138,7 @@ impl SelectLinesDialogView {
                             .read(cx)
                             .get("select-lines-select-lines")
                             .into_owned();
-                        window.set_window_title(&this.title);
+                        set_window_title(this.title.clone().into(), window, cx);
                         cx.notify();
                     },
                 )
@@ -950,6 +950,7 @@ pub fn open_select_lines_window(
         size: size(px(WIDTH), px(HEIGHT)),
         modal: false,
         resizable: false,
+        flush: false,
         plain_initial_focus: true,
     };
     open_dialog_window(spec, opener, cx, move |window, cx| {
