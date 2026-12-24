@@ -22,7 +22,7 @@ use hikari_shell::controls::{CheckBox, focus_as_tab};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
     LocaleDirectionExt as _, Modality, SettingsHandle, WorkspaceHandle, colour_to_rgba,
-    media_session_in, open_dialog_window, program_direction,
+    dialog_text_size, media_session_in, open_dialog_window, program_direction,
 };
 use serde_json::{Value, json};
 
@@ -226,7 +226,7 @@ pub(crate) fn status_row(kind: Kind, text: String, window: &Window, cx: &App) ->
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.0))
+                .text_size(dialog_text_size(12.0, cx))
                 .text_color(tint)
                 .child(SharedString::from(text)),
         )
@@ -251,10 +251,10 @@ fn rule(p: &Palette) -> Div {
     div().h(px(1.0)).w_full().bg(p.line)
 }
 
-fn heading(text: SharedString, p: &Palette) -> Div {
+fn heading(text: SharedString, p: &Palette, cx: &App) -> Div {
     div()
         .mt(px(2.0))
-        .text_size(px(12.0))
+        .text_size(dialog_text_size(12.0, cx))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(p.muted)
         .child(text)
@@ -401,7 +401,7 @@ impl DataField {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(12.0))
+                            .text_size(dialog_text_size(12.0, cx))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_align_for(dir)
                             .child(title.clone()),
@@ -912,20 +912,23 @@ impl Render for MotionDataWindow {
                         window,
                         cx,
                     ))
-                    .child(div().text_size(px(12.0)).text_color(p.muted).child(
-                        SharedString::from(tr(
-                            cx,
-                            "tracking-of-video-frame",
-                            None,
-                            &[
-                                ("arg1", self.at.frames.to_string()),
-                                ("arg2", video_frame.to_string()),
-                            ],
-                        )),
-                    )),
+                    .child(
+                        div()
+                            .text_size(dialog_text_size(12.0, cx))
+                            .text_color(p.muted)
+                            .child(SharedString::from(tr(
+                                cx,
+                                "tracking-of-video-frame",
+                                None,
+                                &[
+                                    ("arg1", self.at.frames.to_string()),
+                                    ("arg2", video_frame.to_string()),
+                                ],
+                            ))),
+                    ),
             )
             .child(rule(&p))
-            .child(heading(translate(cx, "tracking-follow"), &p))
+            .child(heading(translate(cx, "tracking-follow"), &p, cx))
             .child(
                 row(4.0, dir)
                     .child(toggle(
@@ -1034,7 +1037,7 @@ impl Render for MotionDataWindow {
                 blur_row
             })
             .child(rule(&p))
-            .child(heading(translate(cx, "tracking-clips"), &p))
+            .child(heading(translate(cx, "tracking-clips"), &p, cx))
             .child(
                 row(16.0, dir)
                     .child(
@@ -1151,7 +1154,7 @@ impl DialogContent for MotionDataWindow {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = Palette::of(cx);
         let leading = div()
-            .text_size(px(12.0))
+            .text_size(dialog_text_size(12.0, cx))
             .text_color(p.muted)
             .child(SharedString::from(frames_label(&self.at, cx)));
         vec![leading.into_any_element()]
@@ -1526,7 +1529,7 @@ impl DialogContent for ExtendTrackingWindow {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = Palette::of(cx);
         let leading = div()
-            .text_size(px(12.0))
+            .text_size(dialog_text_size(12.0, cx))
             .text_color(p.muted)
             .child(SharedString::from(frames_label(&self.at, cx)));
         vec![leading.into_any_element()]
