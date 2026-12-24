@@ -68,6 +68,16 @@ pub struct SubtitleDrawing {
 }
 
 impl SubtitlePoolState {
+    /// For the next renderer: the one before it may still be drawing into the pictures here.
+    fn settings_only(&self) -> Self {
+        Self {
+            last_config: self.last_config.clone(),
+            count_cost: self.count_cost,
+            frame_times: Arc::clone(&self.frame_times),
+            ..Self::default()
+        }
+    }
+
     fn clear(&mut self) {
         self.in_flight.clear();
         self.last_overlay = None;
@@ -787,10 +797,10 @@ impl LiveState {
         let Ok(renderer) = factory.create() else {
             return false;
         };
-        self.subtitle_pool
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.subtitle_pool = {
+            let before = self.subtitle_pool.lock().unwrap_or_else(|e| e.into_inner());
+            Arc::new(Mutex::new(before.settings_only()))
+        };
         self.session.set_renderer(Box::new(SeamSubtitlePort::new(
             renderer,
             Arc::clone(&self.subtitle_pool),
@@ -1660,6 +1670,11 @@ impl VideoFrameSource for LiveVideoFrameSource {
         s.session.is_seeking()
     }
 
+    fn is_drawing_subtitles(&self) -> bool {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.is_drawing_subtitles()
+    }
+
     fn frame_time_ms(&self, frame: i64) -> Option<i64> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.frame_start_us(frame).map(|us| us / 1_000)
@@ -1685,8 +1700,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
         let (width, height) = (ordered.width, ordered.height);
         Some(VideoSnapshot::new(width, height, move || {
             let overlay = ordered
-                .overlay
-                .take()
+                .overlay()
                 .filter(|overlay| !overlay.empty)
                 .map(bgra_overlay);
             if mode == VideoSnapshotMode::SubtitlesOnly {
