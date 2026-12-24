@@ -222,6 +222,16 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
     ),
 ];
 
+const WHEEL_ACTIONS: &[ChoiceLabel] = &[
+    ChoiceLabel::Ftl("options-zooms-the-video"),
+    ChoiceLabel::Ftl("options-zooms-the-video-reversed"),
+    ChoiceLabel::Ftl("options-pans-the-video"),
+    ChoiceLabel::Ftl("options-pans-the-video-x-and"),
+    ChoiceLabel::Ftl("options-does-nothing"),
+    ChoiceLabel::Ftl("options-resizes-the-video-panel"),
+    ChoiceLabel::Ftl("options-resizes-the-video-panel-reversed"),
+];
+
 const CHOICES: &[(&str, &[ChoiceLabel])] = &[
     (
         "documents.newFormat",
@@ -329,36 +339,9 @@ const CHOICES: &[(&str, &[ChoiceLabel])] = &[
             ChoiceLabel::Ftl("options-scroll-bar"),
         ],
     ),
-    (
-        "video.scrollAction",
-        &[
-            ChoiceLabel::Ftl("options-zooms-the-video"),
-            ChoiceLabel::Ftl("options-zooms-the-video-reversed"),
-            ChoiceLabel::Ftl("options-pans-the-video"),
-            ChoiceLabel::Ftl("options-pans-the-video-x-and"),
-            ChoiceLabel::Ftl("options-does-nothing"),
-        ],
-    ),
-    (
-        "video.ctrlScrollAction",
-        &[
-            ChoiceLabel::Ftl("options-zooms-the-video"),
-            ChoiceLabel::Ftl("options-zooms-the-video-reversed"),
-            ChoiceLabel::Ftl("options-pans-the-video"),
-            ChoiceLabel::Ftl("options-pans-the-video-x-and"),
-            ChoiceLabel::Ftl("options-does-nothing"),
-        ],
-    ),
-    (
-        "video.shiftScrollAction",
-        &[
-            ChoiceLabel::Ftl("options-zooms-the-video"),
-            ChoiceLabel::Ftl("options-zooms-the-video-reversed"),
-            ChoiceLabel::Ftl("options-pans-the-video"),
-            ChoiceLabel::Ftl("options-pans-the-video-x-and"),
-            ChoiceLabel::Ftl("options-does-nothing"),
-        ],
-    ),
+    ("video.scrollAction", WHEEL_ACTIONS),
+    ("video.ctrlScrollAction", WHEEL_ACTIONS),
+    ("video.shiftScrollAction", WHEEL_ACTIONS),
     (
         "video.moveToActiveLine",
         &[
@@ -427,4 +410,19 @@ pub(crate) fn choice_labels(setting: &str) -> Option<&'static [ChoiceLabel]> {
         .iter()
         .find(|(id, _)| *id == setting)
         .map(|(_, labels)| *labels)
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_settings::find_options_binding;
+
+    use super::CHOICES;
+
+    #[test]
+    fn every_value_a_choice_allows_can_be_picked() {
+        for (setting, labels) in CHOICES {
+            let binding = find_options_binding(setting).expect(setting);
+            assert_eq!(labels.len(), binding.entries, "{setting}");
+        }
+    }
 }

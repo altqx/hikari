@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
@@ -3832,18 +3831,6 @@ fn video_min_body_height() -> f32 {
         + VISUAL_TOOL_BAR_LINE_HEIGHT
         + CONTROLS_SPACING
         + VIDEO_STAGE_MIN_HEIGHT
-}
-
-pub const fn scroll_action_label_ftl(action: ScrollAction) -> Cow<'static, str> {
-    Cow::Borrowed(match action {
-        ScrollAction::Zoom => "options-zooms-the-video",
-        ScrollAction::ZoomReversed => "options-zooms-the-video-reversed",
-        ScrollAction::Pan => "options-pans-the-video",
-        ScrollAction::PanSwapped => "options-pans-the-video-x-and",
-        ScrollAction::Nothing => "options-does-nothing",
-        ScrollAction::ResizeBox => "options-resizes-the-video-box",
-        ScrollAction::ResizeBoxReversed => "options-resizes-the-video-box-reversed",
-    })
 }
 
 fn frame_ms(frame: i64, meta: &VideoSourceMeta) -> Option<i64> {
