@@ -5,8 +5,10 @@ use gpui::{
     SharedString, Subscription, Window, anchored, deferred, div, point, prelude::*, px,
 };
 use hikari_settings::WindowId;
-use hikari_shell::{LocaleDirectionExt as _, VideoToolChrome, VideoToolChromeFactory};
-use hikari_theme::UiFont;
+use hikari_shell::{
+    LocaleDirectionExt as _, VideoToolChrome, VideoToolChromeFactory, type_role_size,
+};
+use hikari_theme::{TypeRole, UiFont};
 use hikari_visual_tools::{Family, LastChange, ToolValue};
 
 use crate::bar::VisualSubBar;
@@ -165,7 +167,7 @@ impl VisualStageOverlay {
             .border_1()
             .border_color(p.line)
             .text_color(p.text)
-            .text_size(px(13.0))
+            .text_size(body_text(cx))
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -203,7 +205,11 @@ impl VisualStageOverlay {
             .child(values)
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(UiFont::current(cx).role_size(TypeRole::pixels_less(
+                        1.0,
+                        10.0,
+                        gpui::FontWeight::NORMAL,
+                    )))
                     .text_color(p.muted)
                     .child(translate(cx, "visual-tools-change-a-value-to-redo")),
             )
@@ -315,7 +321,7 @@ impl Render for VisualStageOverlay {
                     .border_1()
                     .border_color(p.line)
                     .text_color(p.text)
-                    .text_size(px(12.0))
+                    .text_size(type_role_size(12.0, cx))
                     .whitespace_nowrap()
                     .child(translate(cx, id)),
             );

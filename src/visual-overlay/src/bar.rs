@@ -8,12 +8,13 @@ use gpui::{
     Point, Render, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
+use hikari_shell::controls::body_text;
 use hikari_shell::{
     LocaleDirectionExt as _, VideoFullscreenControl, VideoFullscreenRequest, WorkspaceHandle,
-    media_session_in,
+    media_session_in, type_role_size,
 };
 use hikari_subtitle::LineId;
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, TypeRole, UiFont};
 use hikari_visual_tools::{Family, ToolOption, ToolOptionKind, ToolValue, ValueEdit};
 
 use crate::controller::VisualToolsController;
@@ -44,7 +45,7 @@ pub(crate) const BAR_HEIGHT: f32 = 32.0;
 #[derive(Clone)]
 enum Item {
     Opt(ToolOption),
-    Val(ToolValue),
+    Val { value: ToolValue, mark_room: bool },
 }
 
 #[derive(Clone)]
@@ -71,7 +72,7 @@ fn group_runs(items: Vec<Item>, group_of: impl Fn(&Item) -> &str) -> Vec<Segment
 fn item_group(item: &Item) -> &str {
     match item {
         Item::Opt(o) => &o.group,
-        Item::Val(v) => &v.group,
+        Item::Val { value, .. } => &value.group,
     }
 }
 
@@ -89,7 +90,12 @@ fn ordered_segments(options: &[ToolOption], values: &[ToolValue]) -> Vec<Segment
         .map(Item::Opt)
         .collect();
     let mut head = group_runs(before, item_group);
-    let mut vals = group_runs(values.iter().cloned().map(Item::Val).collect(), item_group);
+    let mark_room = values.iter().any(|value| value.marked);
+    let values = values.iter().cloned();
+    let mut vals = group_runs(
+        values.map(|value| Item::Val { value, mark_room }).collect(),
+        item_group,
+    );
     if let (Some(last), Some(first)) = (head.last_mut(), vals.first())
         && !last.group.is_empty()
         && last.group == first.group
@@ -529,7 +535,10 @@ impl VisualSubBar {
                 .child(
                     widest_label(note, opt.notes.clone(), 70.0)
                         .font_family("monospace")
-                        .text_size(px(11.0))
+                        .text_size(
+                            UiFont::current(cx)
+                                .role_size(TypeRole::pixel_factor(0.92, gpui::FontWeight::NORMAL)),
+                        )
                         .text_color(p.muted),
                 )
                 .child(arrow)
@@ -643,6 +652,7 @@ impl VisualSubBar {
     fn render_value(
         &mut self,
         val: &ToolValue,
+        mark_room: bool,
         live: bool,
         enabled_tools: bool,
         window: &mut Window,
@@ -673,8 +683,14 @@ impl VisualSubBar {
                     .bg(crate::paint::argb_to_rgba(val.swatch | 0xff00_0000)),
             );
         }
-        if val.editable && val.marked {
-            row = row.child(div().text_size(px(9.0)).text_color(p.accent).child("◆"));
+        if val.editable && mark_room {
+            row = row.child(
+                div()
+                    .text_size(px(9.0))
+                    .text_color(p.accent)
+                    .when(!val.marked, |mark| mark.invisible())
+                    .child("◆"),
+            );
         }
         if matches!(val.icon_role.as_str(), "shift-by-x" | "shift-by-y")
             && let Some(el) = icon(&val.icon_role, 16.0, p.roles.text(), window, cx)
@@ -786,7 +802,7 @@ impl VisualSubBar {
             row = row.child(
                 div()
                     .ms_for(p.dir.flipped(), px(3.0))
-                    .text_size(px(12.0))
+                    .text_size(type_role_size(12.0, cx))
                     .text_color(p.muted)
                     .child(SharedString::from(group_label_text(&seg.group, cx))),
             );
@@ -794,7 +810,9 @@ impl VisualSubBar {
         for item in &seg.items {
             row = row.child(match item {
                 Item::Opt(o) => self.render_option(o, live, enabled, window, cx),
-                Item::Val(v) => self.render_value(v, live, enabled, window, cx),
+                Item::Val { value, mark_room } => {
+                    self.render_value(value, *mark_room, live, enabled, window, cx)
+                }
             });
         }
         row
@@ -1255,7 +1273,7 @@ impl Render for VisualSubBar {
             .pe_for(p.dir, px(4.0))
             .bg(p.panel)
             .text_color(p.text)
-            .text_size(px(13.0))
+            .text_size(body_text(cx))
             .child(bounds_probe(self.area.clone(), Some(entity)))
             .child(row);
 
@@ -1348,7 +1366,7 @@ fn popover(
                     .shadow_md()
                     .text_align_for(p.dir)
                     .text_color(p.text)
-                    .text_size(px(13.0))
+                    .text_size(body_text(cx))
                     .on_mouse_down_out(move |_, _, cx| {
                         let _ = this.update(cx, |bar, cx| {
                             bar.press_outside_popover();

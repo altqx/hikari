@@ -10,7 +10,7 @@ use gpui::{
 };
 use hikari_shell::{
     ContextMenuEvent, ContextMenuSpec, LayoutDirection, LocaleDirectionExt as _, active_theme,
-    colour_to_rgba, context_menu_for, program_direction, show_context_menu,
+    colour_to_rgba, context_menu_for, program_direction, show_context_menu, type_role_size,
 };
 use hikari_theme::{Colour, IconBridge, Roles, ThemeMetrics};
 
@@ -90,7 +90,7 @@ impl Render for Tip {
             .border_1()
             .border_color(p.line)
             .text_color(p.text)
-            .text_size(px(12.0))
+            .text_size(type_role_size(12.0, cx))
             .flex()
             .flex_col()
             .child(hikari_shell::cuts_into_web_views());
@@ -310,7 +310,7 @@ pub(crate) fn popup_menu(
         .border_color(p.line)
         .shadow_md()
         .text_color(p.text)
-        .text_size(px(13.0))
+        .text_size(body_text(cx))
         .flex()
         .flex_col()
         .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| close_out(window, cx));
