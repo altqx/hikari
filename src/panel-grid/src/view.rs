@@ -70,7 +70,8 @@ use crate::commands::{RowNotes, active_grid, active_window};
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{
     self, GeneratedMenu, GeneratorKind, GridMenuToggles, KEEP_AI_CHANGE, LINE_HISTORY,
-    OPEN_REVIEW_THREAD, PASTE_EFFECT, TURN_INTO_NOTE, grid_group_menu, grid_row_menu,
+    OPEN_INCLUDE, OPEN_REVIEW_THREAD, PASTE_EFFECT, TURN_INTO_NOTE, grid_group_menu, grid_row_menu,
+    open_include_row,
 };
 use crate::folds::{
     GridToggleRequested, RowLabels, paint_block_mark, paint_fold_arrow, paint_folded_edges,
@@ -2066,10 +2067,41 @@ impl GridView {
         let selected = self.selected_count();
         let mut items = self.slow_line_rows(self.model.selection().active, slow_line_menu, cx);
         items.extend(self.made_line_rows(cx));
+        items.extend(self.included_line_rows(cx));
         items.extend(self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles)));
         items.extend(MenuContributions::rows("grid.context", cx));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
+    }
+
+    fn included_line_rows(&self, cx: &App) -> Vec<hikari_shell::MenuItem> {
+        let Some(line) = self.model.selection().active else {
+            return Vec::new();
+        };
+        if !cx
+            .try_global::<CommandRegistry>()
+            .is_some_and(|commands| commands.has_handler(OPEN_INCLUDE))
+        {
+            return Vec::new();
+        }
+        let has_folder = cx
+            .try_global::<WorkspaceHandle>()
+            .map(|ws| ws.0.read(cx))
+            .and_then(|ws| ws.destination(ws.active_in(self.window)?))
+            .is_some();
+        if !has_folder {
+            return Vec::new();
+        }
+        let Some(SourceKind::Included { file }) = self
+            .model
+            .row_of(line)
+            .and_then(|row| self.model.source_row(row))
+            .and_then(|source| source.kind.as_ref())
+        else {
+            return Vec::new();
+        };
+        let item = self.with_menu_i18n(cx, |i18n| open_include_row(i18n, file, line));
+        vec![item, hikari_shell::MenuItem::Separator]
     }
 
     fn is_on_hss_karaoke(&self, cx: &App) -> bool {
