@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::document_files::relative_file_path;
 use hikari_document::{Command, DocumentSession, SubtitleDocument};
-use hikari_hss::{IncludeError, IncludeSpec, format_hss_time, parse_hss_time};
+use hikari_hss::{CURRENT_ENGINE, IncludeError, IncludeSpec, format_hss_time, parse_hss_time};
 use hikari_hss_session::{
     EpisodeInfo, FsIncludeResolver, HssBinding, HssEditError, IncludeContents, IncludeEntry,
     include_contents, set_episode_info, set_included_files,
@@ -22,11 +22,13 @@ use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, ControlColours, RADIUS, TextField, ToolButton, rgba};
 use hikari_shell::{
-    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, LocaleDirectionExt as _,
-    OpenFileRequest, program_direction,
+    CommandRegistry, DocumentSessionChanged, DocumentSessionEntity, FileDialogOutcome,
+    FileDialogRole, FileDialogService, FileFilter, LocaleDirectionExt as _, OpenFileRequest,
+    program_direction,
 };
 use hikari_subtitle::DocumentTime;
 use hikari_theme::{TypeRole, UiFontStyled as _};
+use serde_json::Value;
 
 use crate::file_problems::file_text;
 use crate::find_replace_panel::OpenFoundFile;
@@ -36,6 +38,7 @@ use crate::with_app_i18n;
 const ROW_HEIGHT: f32 = 32.0;
 const LEAST_ROWS: f32 = 2.0;
 const DELAY_WIDTH: f32 = 90.0;
+const UPDATE_RULES_COMMAND: &str = "GLOBAL_UPDATE_GENERATED_LINE_RULES";
 
 fn t(key: &str, cx: &App) -> String {
     with_app_i18n(cx, |i| i.get(key).into_owned())
@@ -114,22 +117,30 @@ pub(crate) struct FileDataForm {
     list: FocusHandle,
     refusal: Option<Refusal>,
     read_only: bool,
+    engine: u32,
+    _session_sub: Subscription,
 }
 
 impl FileDataForm {
     /// `None` for a Document of another format.
     pub fn new(
-        document: &SubtitleDocument,
+        session: Entity<DocumentSessionEntity>,
         file: Option<PathBuf>,
         project: Option<PathBuf>,
         shell: WindowId,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<Self>> {
-        let binding = HssBinding::of(document)?;
-        let info = binding.episode_info();
-        let read = binding.included_files();
-        let read_only = !binding.read_only().is_empty();
+        let (info, read, read_only, engine) = {
+            let document = session.read(cx).document();
+            let binding = HssBinding::of(document)?;
+            (
+                binding.episode_info(),
+                binding.included_files(),
+                !binding.read_only().is_empty(),
+                binding.hss().header.engine,
+            )
+        };
         Some(cx.new(|cx| {
             let fields = [info.episode, info.language, info.source_language].map(|text| {
                 cx.new(|cx| {
@@ -138,6 +149,16 @@ impl FileDataForm {
                     state
                 })
             });
+            let session_sub = cx.subscribe(
+                &session,
+                |this: &mut Self, session, _: &DocumentSessionChanged, cx| {
+                    if let Some(binding) = HssBinding::of(session.read(cx).document()) {
+                        this.engine = binding.hss().header.engine;
+                        this.read_only = !binding.read_only().is_empty();
+                        cx.notify();
+                    }
+                },
+            );
             let mut form = Self {
                 file,
                 project,
@@ -149,6 +170,8 @@ impl FileDataForm {
                 list: cx.focus_handle(),
                 refusal: None,
                 read_only,
+                engine,
+                _session_sub: session_sub,
             };
             for entry in read {
                 let contents = form.contents(&entry.spec.path);
@@ -619,6 +642,72 @@ impl FileDataForm {
             .children(self.refusal_row(&c, cx))
             .child(buttons)
             .render(cx)
+    }
+
+    fn update_rules_disabled_reason(&self, cx: &App) -> Option<String> {
+        if self.read_only {
+            Some(t("hss-generated-read-only", cx))
+        } else if self.engine >= CURRENT_ENGINE {
+            Some(t("hss-rules-are-newest", cx))
+        } else {
+            None
+        }
+    }
+
+    pub fn generated_lines_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
+        let title = t("script-properties-generated-lines", cx);
+        let about = rules_text(self.engine, cx);
+        let disabled_reason = self.update_rules_disabled_reason(cx);
+        let mut button = Button::new("propUpdateRules", t("script-properties-update-rules", cx))
+            .disabled(disabled_reason.is_some());
+        if let Some(reason) = disabled_reason {
+            button = button.tooltip(reason.clone()).aria_description(reason);
+        } else {
+            button = button.on_click(cx.listener(|_, _, _, cx| {
+                cx.defer(|cx| {
+                    let _ = CommandRegistry::dispatch_global(
+                        UPDATE_RULES_COMMAND,
+                        &Value::Null,
+                        None,
+                        cx,
+                    );
+                });
+            }));
+        }
+        FormSection::new("propGeneratedLinesHeader", title)
+            .child(
+                div()
+                    .w_full()
+                    .text_size(role_px(TypeRole::SMALL, cx))
+                    .text_color(rgba(c.muted))
+                    .child(about),
+            )
+            .child(div().flex().flex_row_for(dir).child(button))
+            .render(cx)
+    }
+}
+
+fn rules_version(engine: u32) -> Option<&'static str> {
+    match engine {
+        1 => Some("0.1"),
+        _ => None,
+    }
+}
+
+fn rules_text(engine: u32, cx: &App) -> String {
+    match rules_version(engine) {
+        Some(version) => t_args(
+            "script-properties-rules-version",
+            &[("version", version.into())],
+            cx,
+        ),
+        None => t_args(
+            "script-properties-rules-level",
+            &[("level", i64::from(engine).into())],
+            cx,
+        ),
     }
 }
 
