@@ -268,7 +268,7 @@ unsafe extern "C" fn on_selected(data: *mut c_void, raw: *const AssFontSelection
         if let Some(read_fn) = s.read {
             // SAFETY: libass stream reader returns total byte length when dst is null.
             let size = unsafe { read_fn(s.read_data, ptr::null_mut(), 0, 0) };
-            if size > 0 && size <= crate::MAX_FONT_FILE_BYTES {
+            if size > 0 && size <= hikari_fonts::MAX_FONT_FILE_BYTES {
                 bytes.resize(size, 0);
                 // SAFETY: `bytes` has length `size` and is writable.
                 let got = unsafe { read_fn(s.read_data, bytes.as_mut_ptr(), 0, size) };
@@ -276,7 +276,7 @@ unsafe extern "C" fn on_selected(data: *mut c_void, raw: *const AssFontSelection
             }
         } else if !s.path.is_null() {
             face.path = cstr_opt(s.path);
-            if let Some(read) = crate::read_bounded_font_file(Path::new(&face.path)) {
+            if let Some(read) = hikari_fonts::read_font_file(Path::new(&face.path)) {
                 bytes = read;
             }
         }
