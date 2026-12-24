@@ -403,6 +403,34 @@ fn a_split_in_the_line_editor_leaves_both_parts_their_syllables_and_times() {
 }
 
 #[test]
+fn an_edit_of_a_block_that_is_selected_whole_stays_in_its_line() {
+    let (mut session, mut editor) = edit(FILE, 0);
+    let [main, kanji, translation] = ids(&session);
+    let next = line_of(session.document(), "k3m5x2qa", 0).id;
+    let select = |session: &mut DocumentSession, active| {
+        session.set_selection(Selection {
+            selected: BTreeSet::from([main, kanji, translation]),
+            ..Selection::single(active)
+        });
+    };
+    select(&mut session, main);
+    editor.reload_from_session(&session);
+    retype(&mut session, &mut editor, "a[あ]|ta_|na");
+    assert!(editor.choose_style(&mut session, "Kanji"));
+    let sung = FILE.replace("~ 100 no", "~ 100 na");
+    let sung = sung.replacen("] 5 7\nstyle: Romaji", "] 5 7\nstyle: Kanji", 1);
+    assert_eq!(saved(&session), sung);
+    assert!(editor.next_line(&mut session, true));
+    assert_eq!(session.selection().active, Some(next));
+
+    select(&mut session, kanji);
+    editor.reload_from_session(&session);
+    retype(&mut session, &mut editor, "{\\kf20}{\\kf80}今日{\\kf100}の");
+    assert!(editor.commit(&mut session));
+    assert_eq!(saved(&session), sung.replace("明日", "今日"));
+}
+
+#[test]
 fn only_the_main_line_of_a_block_is_syllable_text() {
     let (mut session, mut editor) = edit(FILE, 1);
     assert_eq!(editor.text(), "{\\kf20}{\\kf80}明日{\\kf100}の");
