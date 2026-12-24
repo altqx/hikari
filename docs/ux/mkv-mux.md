@@ -302,6 +302,7 @@ Q927, Q949:
   - `{lang}`: the first subtitle track's language;
   - `{height}`: the video's height, as in `1080`;
   - `{crc32}`: the output's CRC-32 in 8 uppercase hex digits, filled in by a rename after the check.
+- **Typing one** in the output or the title works too, in both views. The summary shows the name it gives, and the file, a recipe and a template keep the token. Braces in the name of a file or a folder that was there already stay text.
 - An unknown token is an error in the Output step: "Unknown name part {resolution}".
 
 ## MKVToolNix

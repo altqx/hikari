@@ -23,7 +23,7 @@ use hikari_matroska::mux::queue::{MuxJobState, QueuedOutput};
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{
     ChapterSourceChoice, MayReplace, MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxPlan,
-    MuxSource, MuxTrackPlan, TrackType,
+    MuxSource, MuxTrackPlan, OutputTokens, TrackType, TypedName,
 };
 use hikari_shell::controls::{
     ComboBox, EditableComboBox, FooterRole, ProgressBar, RadioButton, TextField,
@@ -248,6 +248,8 @@ pub(super) struct MuxWindow {
     fonts_shown: bool,
     title: Entity<InputState>,
     output: Entity<InputState>,
+    /// The last text that the app put in the field.
+    shown_output: String,
     step: Step,
     pub(super) stage: Stage,
     pub(super) problem: Option<MuxError>,
@@ -376,6 +378,7 @@ impl MuxWindow {
                 fonts_shown: false,
                 title: cx.new(|cx| InputState::new(window, cx)),
                 output: cx.new(|cx| InputState::new(window, cx)),
+                shown_output: String::new(),
                 step: Step::Subtitles,
                 stage: Stage::Editing,
                 problem: None,
@@ -585,7 +588,8 @@ impl MuxWindow {
             cx.new(|cx| InputState::new(window, cx).default_value(text))
         };
         self.title = field(plan.title.as_deref().unwrap_or_default());
-        self.output = field(&plan.output_path.to_string_lossy());
+        self.shown_output = plan.output_path.to_string_lossy().trim().to_owned();
+        self.output = field(&self.shown_output);
         self.start = tidied(plan.clone());
         if let Stage::AskingToEditInPlace(_) = self.stage {
             self.stage = Stage::Editing;
@@ -917,7 +921,7 @@ impl MuxWindow {
         let output = plan.output_path.strip_prefix(&folder);
         let output = output.unwrap_or(&plan.output_path).to_string_lossy();
         let output = output.replace(std::path::MAIN_SEPARATOR, "/");
-        let names = self.names_in_use();
+        let names = self.names_in_use(cx);
         let mut template = preset_from_plan(&plan, &video.source, &names, &output, &video.tokens);
         if self.left_out.options && self.preset.as_ref() == Some(&id) {
             template.options = self.options_of_preset();
@@ -942,8 +946,15 @@ impl MuxWindow {
         used.map(|used| used.options.clone()).unwrap_or_default()
     }
 
-    pub(super) fn names_in_use(&self) -> NamePatterns {
+    pub(super) fn names_in_use(&self, cx: &App) -> NamePatterns {
         let mut names = NamePatterns::default();
+        let typed = |field: &Entity<InputState>| {
+            let typed = field.read(cx).value().trim().to_owned();
+            Some(typed).filter(|typed| typed.contains('{'))
+        };
+        let output = typed(&self.output);
+        let output = output.map(|output| output.replace(std::path::MAIN_SEPARATOR, "/"));
+        names.add(output.as_deref(), typed(&self.title).as_deref());
         if let Some(picks) = &self.picks {
             picks.add_names_to(&mut names);
         }
@@ -952,6 +963,30 @@ impl MuxWindow {
             preset.add_names_to(&mut names);
         }
         names
+    }
+
+    fn typed_output(&self, cx: &App) -> Result<String, MuxError> {
+        let typed = self.output.read(cx).value();
+        let shown = &self.shown_output;
+        self.typed_name(typed.trim(), shown, |name, tokens| name.output(tokens))
+    }
+
+    fn typed_title(&self, cx: &App) -> Result<String, MuxError> {
+        let typed = self.title.read(cx).value();
+        let shown = self.start.title.as_deref().unwrap_or_default();
+        self.typed_name(typed.trim(), shown, |name, tokens| name.title(tokens))
+    }
+
+    fn typed_name(
+        &self,
+        typed: &str,
+        shown: &str,
+        fill: fn(TypedName<'_>, &OutputTokens) -> Result<String, MuxError>,
+    ) -> Result<String, MuxError> {
+        match &self.video {
+            Some(video) => fill(TypedName { typed, shown }, &video.tokens),
+            None => Ok(typed.to_owned()),
+        }
     }
 
     /// The plan with what the fields hold now.
@@ -965,8 +1000,10 @@ impl MuxWindow {
         if let Some(fonts) = self.fonts.check() {
             fonts.apply(&self.font_ticks, &mut plan);
         }
-        plan.title = Some(text(&self.title));
-        let output = text(&self.output);
+        let title = self.typed_title(cx);
+        plan.title = Some(title.unwrap_or_else(|_| text(&self.title)));
+        let output = self.typed_output(cx);
+        let output = output.unwrap_or_else(|_| text(&self.output));
         plan.output_path = match &self.video {
             Some(video) if !output.is_empty() => {
                 self.script.output_folder(&video.file).join(output)
@@ -1012,8 +1049,18 @@ impl MuxWindow {
             Step::Output if plan.output_path.as_os_str().is_empty() => {
                 Some(tr(cx, "matroska-mux-error-choose-output"))
             }
-            Step::Output => None,
+            Step::Output => {
+                let names = self.typed_output(cx).and_then(|_| self.typed_title(cx));
+                names.err().map(|why| text::error(&why, cx))
+            }
         }
+    }
+
+    pub(super) fn problems(&self, plan: &MuxPlan, cx: &App) -> Vec<SharedString> {
+        let steps = STEPS.iter().filter(|_| self.is_read());
+        steps
+            .filter_map(|(step, _)| self.problem_of(*step, plan, cx))
+            .collect()
     }
 
     pub(super) fn can_mux(&self, plan: &MuxPlan, cx: &App) -> bool {
@@ -1035,7 +1082,7 @@ impl MuxWindow {
 
     fn remember(&mut self, plan: &MuxPlan, cx: &mut Context<Self>) {
         let fonts = self.fonts_against_the_check();
-        let names = self.names_in_use();
+        let names = self.names_in_use(cx);
         let (Some(picks), Some(video)) = (&mut self.picks, &self.video) else {
             return;
         };
@@ -1345,6 +1392,7 @@ impl MuxWindow {
         let prompt = tr(cx, &request.prompt_ftl);
         let done = self.on_picked(window, cx, |this, file, window, cx| {
             let file = file.to_string_lossy().into_owned();
+            this.shown_output.clone_from(&file);
             this.output
                 .update(cx, |field, cx| field.set_value(file, window, cx));
         });
