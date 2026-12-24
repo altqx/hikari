@@ -363,7 +363,7 @@ hss-gallery-shipped = From HikariSub
 
 hss-gallery-plugins = From plugins
 
-hss-gallery-of-style = The templates of the style { $style }
+hss-gallery-of-style = Templates of the style { $style }
 
 hss-gallery-in-use = In use
 
@@ -379,9 +379,19 @@ hss-gallery-replaces = { $count ->
    *[other] { $count } templates it has now are replaced.
 }
 
+hss-gallery-removes-graphs = { $count ->
+    [one] { $count } graph for this karaoke is removed: { $names }.
+   *[other] { $count } graphs for this karaoke are removed: { $names }.
+}
+
 hss-gallery-stays = { $count ->
     [one] { $count } template for other styles too, or from an included file, stays.
    *[other] { $count } templates for other styles too, or from an included file, stay.
+}
+
+hss-gallery-graphs-stay = { $count ->
+    [one] { $count } graph stays and also makes lines from this karaoke.
+   *[other] { $count } graphs stay and also make lines from this karaoke.
 }
 
 hss-gallery-apply = Apply

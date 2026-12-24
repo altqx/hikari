@@ -857,12 +857,16 @@ impl Gallery {
                 count(self.effect.karaoke),
                 &style,
             )];
+            let effect = &self.effect;
+            let names = [("names", effect.removed_graphs.join(", "))];
             for (number, text) in [
-                (self.effect.replaced, "hss-gallery-replaces"),
-                (self.effect.staying, "hss-gallery-stays"),
+                (effect.replaced, "hss-gallery-replaces"),
+                (effect.removed_graphs.len(), "hss-gallery-removes-graphs"),
+                (effect.staying, "hss-gallery-stays"),
+                (effect.staying_graphs, "hss-gallery-graphs-stay"),
             ] {
                 if number > 0 {
-                    what.push(tr_count(cx, text, count(number), &[]));
+                    what.push(tr_count(cx, text, count(number), &names));
                 }
             }
             what.join(" ").into()
