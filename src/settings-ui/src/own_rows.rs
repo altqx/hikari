@@ -346,13 +346,14 @@ impl SettingsPanelView {
     }
 
     /// Whether this copy of HikariSub shows the row at all.
-    pub(crate) fn row_offered(&self, id: &str) -> bool {
+    pub(crate) fn row_offered(&self, id: &str, cx: &App) -> bool {
         match id {
             ids::UPDATER_CHECK_FOR_STABLE => {
                 has_stable_only_option(PACKAGE.kind, PACKAGE.aur_channel)
             }
             ids::UPDATER_AUTO_INSTALL => PACKAGE.kind.installs_updates(),
             ids::PRIVACY_ALWAYS_SEND_CRASH_REPORTS => CAN_SEND_REPORTS,
+            ids::VIDEO_SUBTITLE_PROVIDER => subtitle_renderers(cx).len() > 1,
             _ => true,
         }
     }
