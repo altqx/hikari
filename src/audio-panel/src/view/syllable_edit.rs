@@ -387,7 +387,7 @@ impl AudioPanelView {
 mod tests {
     use super::*;
     use crate::view::AudioPanelShared;
-    use gpui::{AppContext as _, Keystroke};
+    use gpui::Keystroke;
     use hikari_hss::{HssBlock, parse_hss};
     use hikari_shell::{WorkspaceEntity, WorkspaceHandle, install_shell_globals};
     use hikari_test_support::{run_headless, viewport};
