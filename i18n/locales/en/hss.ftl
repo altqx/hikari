@@ -283,6 +283,10 @@ hss-failure-too-many-lines = Makes too many lines. Lower its loop, or use it on 
 
 hss-failure-field = “{ $key }” is missing or can’t be used
 
+hss-failure-too-many-frames = Too many frames for one line, or it ends too late
+
+hss-failure-gradient-points = Needs “from” and “to” at two different points
+
 hss-generated-lines = Generated lines
 
 # { $line } is the number of the source line
@@ -302,6 +306,23 @@ hss-generated-bake-all = Bake all
 hss-generated-reroll = Reroll
 
 hss-generated-reroll-all = Reroll all
+
+hss-reroll-previews = Reroll…
+
+hss-reroll-title = Reroll
+
+hss-reroll-choose = Choose the look you like best. Escape keeps the one you have.
+
+hss-reroll-try = Try { $number }
+
+hss-reroll-six-more = Six more
+
+hss-reroll-also-changes = { $count ->
+    [one] { $count } other line shares this effect and changes with it.
+   *[other] { $count } other lines share this effect and change with it.
+}
+
+hss-reroll-all-alike = Every try looks the same: random numbers don’t change this line.
 
 hss-generated-remove = Remove effect
 
@@ -391,6 +412,14 @@ hss-baked-left = { $count ->
    *[other] The lines of { $count } sources stay generated: they aren’t made yet, or an included file has the source.
 }
 
+# Shown under “Baked 97 lines” after “Bake the edits”. { $ass } is the .ass file that was edited
+hss-edits-left-in-includes = { $count ->
+    [one] The lines of { $count } source weren’t baked, because an included file has it. If you changed them in { $ass }, those changes are lost when { $ass } is written again.
+   *[other] The lines of { $count } sources weren’t baked, because included files have them. If you changed them in { $ass }, those changes are lost when { $ass } is written again.
+}
+
+hss-hide-in-the-preview = Hide in the preview
+
 hss-update-rules = Update rules
 
 hss-update-rules-title = Update the rules?
@@ -400,6 +429,8 @@ hss-update-rules-text = Generated lines may look a little different. You can und
 hss-generated-included = Not baked: line { $line } comes from an included file. Bake it in that file.
 
 hss-generated-nothing = Nothing changed: line { $line } has no generated lines.
+
+hss-generated-nothing-to-bake = Nothing changed: this file has no generated lines.
 
 hss-generated-not-ready = Not baked: some of the generated lines aren’t made yet. Nothing was changed.
 
@@ -473,6 +504,8 @@ hss-problem-bad-field = The “{ $field }” of this block is missing or can’t
 hss-problem-script = This block’s script failed: { $text }
 
 hss-problem-file-changed = { $file } isn’t the file that this .hss was saved with.
+
+hss-problem-font-not-found = The font “{ $name }” isn’t in this file or on this computer, so its text was measured with another font.
 
 hss-effect-not-split = Not split into frames
 
@@ -561,3 +594,35 @@ hss-problem-file-unreadable = { $file } can’t be read.
 hss-problem-id-missing = The id is missing.
 
 hss-problem-time-missing = The time is missing.
+
+hss-copy-effect = Copy effect
+
+hss-paste-effect = Paste effect
+
+hss-effect-copied = Copied the effect of line { $line }
+
+hss-no-effect-copied = Copy a line’s effect first
+
+hss-effect-pasted = { $count ->
+    [one] Pasted the effect on { $count } line
+   *[other] Pasted the effect on { $count } lines
+}
+
+hss-effect-not-pasted = Effect not pasted
+
+hss-effect-replaced = { $count ->
+    [one] { $count } line had another effect, which was replaced.
+   *[other] { $count } lines had another effect, which was replaced.
+}
+
+hss-effect-outside-track = { $count ->
+    [one] The motion data doesn’t cover { $count } line.
+   *[other] The motion data doesn’t cover { $count } lines.
+}
+
+hss-effect-unfit = { $count ->
+    [one] { $count } line can’t have it: effects are for ordinary lines, templates for karaoke.
+   *[other] { $count } lines can’t have it: effects are for ordinary lines, templates for karaoke.
+}
+
+hss-effect-is-there = These lines have it already.

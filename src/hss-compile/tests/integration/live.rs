@@ -7,7 +7,9 @@ use hikari_hss::{
     TemplateBlock,
 };
 use hikari_hss_compile::{CompileJob, LiveLines, compile_document};
-use hikari_hss_session::{BlockFailure, SourceState, open_hss_file, with_generated_lines};
+use hikari_hss_session::{
+    BlockFailure, SourceState, compiled_line_counts, open_hss_file, with_generated_lines,
+};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -151,7 +153,7 @@ fn the_picture_has_the_lines_of_a_compile_and_a_failing_block_takes_only_its_own
     assert_eq!(
         shown,
         [
-            "made 1", "made 2", "made 1", "made 2", "layers", "made 3", "fails", "plain"
+            "made 1", "made 2", "made 1", "made 2", "made 3", "fails", "plain"
         ]
     );
     let id = |id| HssId::parse(id).expect("an id");
@@ -175,6 +177,8 @@ fn the_picture_has_the_lines_of_a_compile_and_a_failing_block_takes_only_its_own
         .map(|line| String::from_utf8_lossy(&line.text).into_owned())
         .collect();
     assert_eq!(shown, compiled);
+    let counts = compiled_line_counts(&document, view, false);
+    assert_eq!(counts.values().sum::<usize>(), compiled.len());
     assert_eq!(
         document.lines().count(),
         5,

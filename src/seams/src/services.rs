@@ -662,10 +662,19 @@ pub struct FontEnvironment {
 impl FontEnvironment {
     /// Whether `name` is one of these fonts, which only the subtitle renderer is given.
     pub fn has_face_named(&self, name: &str) -> bool {
+        self.source_of(name).is_some()
+    }
+
+    /// Where the font called `name` comes from. `None` when it isn't one of these.
+    pub fn source_of(&self, name: &str) -> Option<MemoryFontSource> {
+        let is_named = |font: &&MemoryFont| {
+            let mut names = font.face_names.iter();
+            names.any(|face| face.eq_ignore_ascii_case(name))
+        };
         self.memory_fonts
             .iter()
-            .flat_map(|font| font.face_names.iter())
-            .any(|face| face.eq_ignore_ascii_case(name))
+            .find(is_named)
+            .map(|font| font.source)
     }
 
     /// Whether the renderer may draw some of `text` with one of these fonts where `measure` uses an

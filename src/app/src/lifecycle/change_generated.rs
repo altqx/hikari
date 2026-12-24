@@ -3,8 +3,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Global,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    px,
 };
 use gpui_component::input::{InputState, TextareaState};
 use hikari_ass::ass_time_text;
@@ -28,7 +29,9 @@ use super::dialog_window::{
     accept, body_text, close, default_button, footer, open_hosted, palette, plain_button, row, tr,
     tr_args, tr_count,
 };
-use super::generated_lines::{Open, change_or_tell, close_bar_in, line_in, open_in};
+use super::generated_lines::{
+    Open, change_or_tell, close_bar_in, index_in, line_in, open_in, revision_of,
+};
 use crate::generated_lines::{is_being_made, make_to_change};
 
 const ID: &str = "changeGeneratedLine";
@@ -69,10 +72,6 @@ fn shown_time(time: DocumentTime) -> String {
     ass_time_text(milliseconds(time))
 }
 
-fn revision_of(open: &Open, cx: &App) -> u64 {
-    open.session.read(cx).session().revision()
-}
-
 fn styles_of(open: &Open, cx: &App) -> Vec<SharedString> {
     let session = open.session.read(cx);
     let sections = session.document().parts().sections.iter();
@@ -86,12 +85,10 @@ fn styles_of(open: &Open, cx: &App) -> Vec<SharedString> {
 }
 
 fn place_in(args: &Value, open: &Open, cx: &App) -> Result<Place, CommandError> {
-    let index = args.get("index").and_then(Value::as_u64);
-    let index = index.and_then(|index| usize::try_from(index).ok());
     Ok(Place {
         document: open.id,
         source: line_in(args)?,
-        index: index.ok_or_else(|| CommandError::Execution("no generated line".into()))?,
+        index: index_in(args).ok_or_else(|| CommandError::Execution("no generated line".into()))?,
         revision: revision_of(open, cx),
     })
 }
@@ -272,7 +269,7 @@ fn show_window(open: &Open, place: Place, line: EditableLine, cx: &mut App) {
             field(line.style.clone()),
         ];
         let [start, end, layer, style] = fields;
-        text.update(cx, |text, cx| text.focus(window, cx));
+        let typing = text.read(cx).focus_handle(cx);
         let view = cx.new(|cx| {
             for field in [&start, &end, &layer, &style] {
                 cx.observe(field, |_, _, cx| cx.notify()).detach();
@@ -293,6 +290,7 @@ fn show_window(open: &Open, place: Place, line: EditableLine, cx: &mut App) {
         });
         let mut spec = DialogWindowSpec::new(ID, title);
         spec.modality = Modality::Window;
+        spec.initial_focus = Some(typing);
         spec.default_button = Some(default);
         let on_enter = view.clone();
         spec.on_enter = Some(Rc::new(move |_, cx| {
@@ -523,7 +521,8 @@ pub(super) fn register(registry: &mut CommandRegistry) {
         let open = open_in(window.as_deref(), cx)?;
         let place = place_in(args, &open, cx)?;
         close_bar_in(window.as_deref(), cx);
-        if args.get("then").and_then(Value::as_str) == Some(REMOVE_LINES) {
+        let is = |name: &str, wanted: &str| args.get(name).and_then(Value::as_str) == Some(wanted);
+        if is("then", REMOVE_LINES) || is("key", "delete") {
             act_on(
                 &open,
                 place,

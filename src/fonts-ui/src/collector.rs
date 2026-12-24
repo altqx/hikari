@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, EventEmitter};
+use gpui::{App, Context, Entity, EventEmitter, Global};
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{
     AttachmentFile, Command, CommandRefusal, DocumentId, LineId, SubtitleDocument,
@@ -62,6 +62,7 @@ pub struct CollectorRowView {
     pub italic: bool,
     pub state: CollectorRowState,
     pub file: String,
+    pub from_video: bool,
     pub lines: usize,
     pub notes: String,
     pub simulated_bold: bool,
@@ -661,6 +662,7 @@ impl FontCollectorEntity {
         if target.action == CollectorAction::Attach {
             self.attach_warnings = self.warnings_for(&review.files, cx);
         }
+        let shown_by = other_renderer(cx);
         let (rows, log_text) = self.with_text(cx, |text| {
             let rows = review
                 .faces
@@ -675,7 +677,7 @@ impl FontCollectorEntity {
                 .collect();
             let mut out = log::retrieved(text, &review);
             out.push_str(&log::families(text, &review.found, &review.not_found));
-            out.push_str(&log::renderer_check(text, &review));
+            out.push_str(&log::renderer_check(text, &review, shown_by.as_deref()));
             if target.action == CollectorAction::Check {
                 let result = FontCollector::new(self.service.as_ref(), None).result(&review);
                 out.push_str(&log::outcome(text, &review, &result, ""));
@@ -721,6 +723,7 @@ impl FontCollectorEntity {
                 italic: false,
                 state: CollectorRowState::Found,
                 file: font.name.clone(),
+                from_video: false,
                 lines: 0,
                 notes: named(&tab.video_path),
                 simulated_bold: false,
@@ -905,6 +908,7 @@ impl FontCollectorEntity {
     ) {
         let subtitles = self.subtitles_name(target.subtitles, cx);
         let mut rows = std::mem::take(&mut self.rows);
+        let shown_by = other_renderer(cx);
         let (log_text, outcome, failed) = self.with_text(cx, |text| {
             let mut out = self.videos_left_out.clone();
             let (outcome, failed) = match &written {
@@ -913,7 +917,7 @@ impl FontCollectorEntity {
                     if !result.path_not_available {
                         out.push_str(&log::families(text, &result.found, &result.not_found));
                         out.push_str(&log::kept(text, target.action, kept));
-                        out.push_str(&log::renderer_check(text, review));
+                        out.push_str(&log::renderer_check(text, review, shown_by.as_deref()));
                     }
                     mark_result(&mut rows, text, result);
                     let outcome = log::outcome(text, review, result, &subtitles);
@@ -994,6 +998,7 @@ impl FontCollectorEntity {
             italic: face.italic,
             state,
             file: face.file.clone(),
+            from_video: is_from_video(&face.attachment),
             lines: face.lines.max(0) as usize,
             notes,
             simulated_bold: face.simulated_bold,
@@ -1147,6 +1152,21 @@ fn video_fonts(video: &Path) -> Vec<FontAttachment> {
             bytes: font.data,
         })
         .collect()
+}
+
+/// The name of the renderer that the video shows the subtitles with, when the check can't speak for it.
+#[derive(Default)]
+pub struct OtherVideoRenderer(pub Option<String>);
+
+impl Global for OtherVideoRenderer {}
+
+fn other_renderer(cx: &App) -> Option<String> {
+    cx.try_global::<OtherVideoRenderer>()?.0.clone()
+}
+
+fn is_from_video(attachment: &str) -> bool {
+    let video = Path::new(attachment).parent();
+    video.is_some_and(|video| is_mkv_extension(&video.to_string_lossy()))
 }
 
 fn write(

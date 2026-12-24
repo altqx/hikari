@@ -191,7 +191,8 @@ pub use hotkey_capture::{
 };
 pub use hss_lua::{
     HssLua, WaitingLua, allow_hss_lua, allow_hss_lua_codes, close_hss_lua_bar, edit_hss_lua,
-    hss_lua_permission, hss_lua_saved, install_hss_lua, is_hss_lua_bar_closed, waiting_hss_lua,
+    hss_lua_codes, hss_lua_permission, hss_lua_saved, install_hss_lua, is_hss_lua_bar_closed,
+    waiting_hss_lua,
 };
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
@@ -347,8 +348,8 @@ pub use shell_windows::{
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use slow_lines::{
     IGNORE_SLOW_LINES, SlowLinesChanged, SlowLinesStore, SlowSources, TRY_QUICKER_LINES,
-    TriedLinesChanged, quicker_change_text, slow_line, slow_line_label, slow_line_menu,
-    slow_sources, tried_lines,
+    TriedLinesChanged, quicker_change_text, slow_line, slow_line_choices, slow_line_label,
+    slow_line_menu, slow_sources, tried_lines,
 };
 pub use status_actions::StatusAction;
 pub use status_bar::{

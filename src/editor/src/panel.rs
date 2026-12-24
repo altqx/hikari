@@ -3439,7 +3439,11 @@ impl EditorPanel {
     }
 
     pub fn inspector_layout(&self) -> InspectorLayout {
-        let width = (self.panel_width - INSPECTOR_CHROME_X).max(0.0);
+        self.inspector_layout_at(self.panel_width)
+    }
+
+    fn inspector_layout_at(&self, panel_width: f32) -> InspectorLayout {
+        let width = (panel_width - INSPECTOR_CHROME_X).max(0.0);
         let details = self.state.keeps_details();
         InspectorLayout::compute_with(width, self.inspector_heights, details, |slot| {
             self.slot_minimums

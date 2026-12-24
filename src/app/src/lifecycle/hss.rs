@@ -373,7 +373,7 @@ pub(crate) fn tell_unreachable(id: DocumentId, target: &Path, moved: MovedPaths,
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext};
-    use hikari_document::{ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus};
+    use hikari_document::{ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus, Command};
     use hikari_document::{RecoveryStore, load_subtitle_file_sync, start_background_autosave};
     use hikari_export::ExportOptions;
     use hikari_hss::{
@@ -841,6 +841,23 @@ style: Default
             let buttons = |cx: &App| hss_finished::bar(opened.id, cx).map(|bar| bar.actions.len());
 
             read(cx);
+            assert_eq!(buttons(cx), Some(2));
+            let session = opened.workspace.read(cx).session_entity(opened.id).unwrap();
+            let revision = session.read(cx).session().revision();
+            let later = Command::new("Edit", revision, BTreeSet::new(), true, |doc| {
+                let own = doc.lines().find(|line| line.text == b"One");
+                let mut line = Line::clone(own.unwrap());
+                line.text = b"Later".to_vec();
+                doc.replace_line(SharedLine::new(line))
+            });
+            session
+                .update(cx, |session, cx| session.run(later, cx))
+                .unwrap();
+            assert_eq!(buttons(cx), Some(1), "the edits belong to an older .hss");
+            let before = document(cx);
+            hss_finished::bake_edits(opened.id, cx);
+            assert!(document(cx).lines().eq(before.lines()));
+            session.update(cx, |session, cx| session.undo(cx));
             assert_eq!(buttons(cx), Some(2));
             save_document(opened.id, None, cx).unwrap();
             assert_eq!(fs::read_to_string(&ass).unwrap(), by_hand);

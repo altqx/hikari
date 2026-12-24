@@ -1,6 +1,7 @@
 use hikari_hss::{EffectKind, HssBlock};
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem};
+use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem, TOGGLE_GENERATED_IN_PICTURE};
+use hikari_subtitle::LineId;
 
 use crate::line_details::{DetailsTicks, details_menu};
 
@@ -9,8 +10,11 @@ pub const KEEP_AI_CHANGE: &str = "GLOBAL_KEEP_AI_CHANGE";
 pub const OPEN_REVIEW_THREAD: &str = "source_control.open_review_thread";
 pub const BAKE_GENERATED: &str = "GRID_BAKE_GENERATED_LINES";
 pub const REROLL_GENERATED: &str = "GRID_REROLL_GENERATED_LINES";
+pub const REROLL_WITH_PREVIEWS: &str = "GRID_REROLL_WITH_PREVIEWS";
 pub const REMOVE_EFFECT: &str = "GRID_REMOVE_LINE_EFFECT";
 pub const EDIT_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
+pub const COPY_EFFECT: &str = "GRID_COPY_LINE_EFFECT";
+pub const PASTE_EFFECT: &str = "GRID_PASTE_LINE_EFFECT";
 pub const UNDO_GENERATED_CHANGES: &str = "hss.generated.undo_changes";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
@@ -77,24 +81,43 @@ pub struct GeneratedMenu {
     pub uses_chance: bool,
     /// The user changed one of the Lines it makes.
     pub has_changes: bool,
+    pub source: LineId,
+    /// Whether its generated Lines are left out of the picture. `None` while it has none to show.
+    pub is_hidden: Option<bool>,
 }
 
 impl GeneratedMenu {
-    fn rows(self, i18n: &I18n) -> Vec<MenuItem> {
+    fn rows(self, can_paste: bool, i18n: &I18n) -> Vec<MenuItem> {
         let undo = i18n.get("hss-undo-its-changes");
         let undo = LiteralMenuItem::new(UNDO_GENERATED_CHANGES, undo.into_owned());
         let edit = self.kind.and_then(GeneratorKind::edit_label);
         let remove = self.kind.and_then(GeneratorKind::remove_label);
+        let hide = self.is_hidden.map(|is_hidden| {
+            let label = i18n.get("hss-hide-in-the-preview").into_owned();
+            LiteralMenuItem::new(TOGGLE_GENERATED_IN_PICTURE, label)
+                .args(serde_json::json!({ "line": self.source.0, "only": false }))
+                .enabled(true)
+                .checked(is_hidden)
+        });
         let rows = [
             edit.map(|label| MenuItem::command(EDIT_EFFECT, label)),
             (self.uses_chance).then(|| MenuItem::command(REROLL_GENERATED, "hss-generated-reroll")),
+            (self.uses_chance)
+                .then(|| MenuItem::command(REROLL_WITH_PREVIEWS, "hss-reroll-previews")),
             Some(MenuItem::command(BAKE_GENERATED, "hss-generated-bake")),
+            hide.map(MenuItem::from),
             (self.has_changes).then(|| undo.into()),
             remove.map(|label| MenuItem::command(REMOVE_EFFECT, label)),
+            Some(MenuItem::command(COPY_EFFECT, "hss-copy-effect")),
+            can_paste.then(paste_effect_row),
             Some(MenuItem::Separator),
         ];
         rows.into_iter().flatten().collect()
     }
+}
+
+fn paste_effect_row() -> MenuItem {
+    MenuItem::command(PASTE_EFFECT, "hss-paste-effect")
 }
 
 /// Document state and settings the row menu's conditional, check and radio rows read.
@@ -109,6 +132,7 @@ pub struct GridMenuToggles {
     pub line_details: Option<DetailsTicks>,
     pub has_ai_change: bool,
     pub generated: Option<GeneratedMenu>,
+    pub can_paste_effect: bool,
 }
 
 fn counted(i18n: &I18n, id: &str, count: usize) -> String {
@@ -160,8 +184,11 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             M::Separator,
         ]);
     }
-    let generated = toggles.generated.into_iter();
-    items.extend(generated.flat_map(|generated| generated.rows(i18n)));
+    match toggles.generated {
+        Some(generated) => items.extend(generated.rows(toggles.can_paste_effect, i18n)),
+        None if toggles.can_paste_effect => items.extend([paste_effect_row(), M::Separator]),
+        None => {}
+    }
     items.extend([
         M::submenu(
             "grid-insert",

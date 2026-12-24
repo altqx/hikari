@@ -72,6 +72,28 @@ pub fn release_sources(hss: &mut HssDocument, sources: &[HssId], of: impl Fn(&Hs
     });
 }
 
+/// Takes `sources` out of every effect and motion block, with the changes of their generated Lines, but for those of
+/// a block that `still_makes` picks. Gives how many changes went, for [`note_left_out`](crate::note_left_out).
+pub fn release_effects(
+    hss: &mut HssDocument,
+    sources: &[HssId],
+    still_makes: impl Fn(&HssBlock) -> bool,
+) -> usize {
+    let still: BTreeSet<HssId> = hss
+        .blocks
+        .iter()
+        .filter(|block| still_makes(block))
+        .filter_map(|block| block.id().cloned())
+        .collect();
+    release_sources(hss, sources, |_| true);
+    let before = hss.blocks.len();
+    hss.blocks.retain(|block| match block {
+        HssBlock::Change(change) => !sources.contains(&change.source) || still.contains(&change.by),
+        _ => true,
+    });
+    before - hss.blocks.len()
+}
+
 fn with_comments_of(items: &[ExtraItem], before: &[ExtraItem]) -> Vec<ExtraItem> {
     let mut before: Vec<&ExtraItem> = before.iter().collect();
     let mut comments_of = |key: &str| {
@@ -139,10 +161,12 @@ pub fn set_effect(
     let binding = HssBinding::of(document).ok_or(HssEditError::NotHss)?;
     let binding = binding.clone();
     check_effect(document, lines, kind).map_err(HssEditError::Edit)?;
+    let ids = binding.ids_for(lines, lines.len());
+    let (sources, new_ids) = ids.map_err(|error| HssEditError::Edit(EffectRefusal::Id(error)))?;
+    let mut new_ids = new_ids.into_iter();
     let mut changed = false;
     edit_hss(document, |hss| {
-        for &line in lines {
-            let source = binding.id_for(line).map_err(EffectRefusal::Id)?;
+        for (&line, source) in lines.iter().zip(sources) {
             let made_by = hss.blocks.iter().position(|b| makes_lines_of(b, &source));
             match made_by.map(|at| &mut hss.blocks[at]) {
                 Some(HssBlock::Effect(effect)) if effect.kind == *kind => {
@@ -154,11 +178,8 @@ pub fn set_effect(
                 Some(_) => return Err(EffectRefusal::OtherGenerator(line)),
                 None => {}
             }
-            let id = loop {
-                let id = binding.id_for_block().map_err(EffectRefusal::Id)?;
-                if hss.block_by_id(&id).is_none() {
-                    break id;
-                }
+            let Some(id) = new_ids.next() else {
+                break;
             };
             insert_block(
                 hss,

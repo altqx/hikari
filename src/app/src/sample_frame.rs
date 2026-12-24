@@ -63,7 +63,7 @@ fn sky(t: f32) -> [u8; 3] {
     std::array::from_fn(|i| (ca[i] as f32 + (cb[i] as f32 - ca[i] as f32) * f).round() as u8)
 }
 
-fn sky_bgra(width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn sky_bgra(width: u32, height: u32) -> Vec<u8> {
     let (w, h) = (width as usize, height as usize);
     let mut bgra = vec![0u8; w * h * 4];
     let length = (w * w + h * h) as f32;
