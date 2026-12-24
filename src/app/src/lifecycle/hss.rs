@@ -339,6 +339,7 @@ pub(crate) fn tell_local_paths(
     left_out: Vec<LocalPath>,
     cx: &mut App,
 ) {
+    let left_out = super::hss_video::keep_on_this_computer(id, target, left_out, cx);
     if left_out.is_empty() {
         return;
     }

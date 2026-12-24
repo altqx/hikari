@@ -2,11 +2,13 @@ mod bake;
 mod changes;
 mod convert;
 mod edits;
+mod file_data;
 mod file_problems;
 mod follow;
 mod karaoke;
 mod rows;
 mod session;
+mod video_check;
 
 use hikari_document::SubtitleDocument;
 use hikari_hss::{IncludeError, IncludeResolver};

@@ -845,7 +845,10 @@ pub(crate) fn show_opened_video(
     video_shown(meta.frame_count, cx);
     let window = media_window(cx);
     cx.defer(move |cx| {
-        for_window(window, cx, crate::video_questions::check_opened_video);
+        for_window(window, cx, |cx| {
+            crate::lifecycle::hss_video::note_opened_video(cx);
+            crate::video_questions::check_opened_video(cx);
+        });
     });
     Ok(meta)
 }

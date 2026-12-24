@@ -8,6 +8,7 @@ use hikari_document::{
     DocumentId, Line, LoadError, ReloadTarget, StagedOpen, load_subtitle_file_sync,
     parse_subtitle_file,
 };
+use hikari_hss_session::HssBinding;
 use hikari_i18n::FluentArgs;
 use hikari_panel_tabs::DocumentTabBar;
 use hikari_settings::WindowId;
@@ -228,9 +229,20 @@ pub fn check_external_change(cx: &mut App) {
     let ws = cx.global::<WorkspaceHandle>().0.read(cx);
     if ws.known_bytes(id) == Some(bytes.as_slice()) {
         record_time(id, time, cx);
-    } else {
-        update_bars(cx, |bars| bars.changed.insert(id));
+    } else if update_bars(cx, |bars| bars.changed.insert(id))
+        && is_read_only_hss(id, cx)
+        && !has_unsaved_work(id, cx)
+    {
+        reload_changed(vec![id], cx);
     }
+}
+
+/// Whether the tab holds a `.hss` that is read-only, so that only another program can repair it.
+fn is_read_only_hss(id: DocumentId, cx: &App) -> bool {
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    let hss = ws.session(id, cx).map(|session| session.document());
+    hss.and_then(HssBinding::of)
+        .is_some_and(|hss| !hss.read_only().is_empty())
 }
 
 fn severity(dirty: bool) -> InlineBarSeverity {

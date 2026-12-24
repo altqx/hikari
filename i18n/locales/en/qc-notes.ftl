@@ -253,10 +253,30 @@ qc-notes-notes = Notes
 
 qc-notes-no-problems = No problems in this file
 
-qc-notes-the-file = The file
+qc-notes-the-file = File
 
-qc-notes-whole-file = The whole file
+qc-notes-whole-file = Whole file
 
 qc-notes-open-in-text-editor = Open in text editor
 
 qc-notes-no-text-editor = The system’s text editor couldn’t be opened.
+
+qc-notes-kind = Kind
+
+qc-notes-kind-note = Note
+
+qc-notes-kind-qc = QC
+
+qc-notes-kind-review = Review
+
+qc-notes-for = For
+
+qc-notes-for-line = Line { $line }
+
+qc-notes-for-no-line = Line
+
+qc-notes-for-a-time = A time
+
+qc-notes-add-a-note = Add note…
+
+qc-notes-turn-into-a-note = Turn into a note
