@@ -19,7 +19,7 @@ pub(crate) struct FileFonts {
     service: Arc<dyn FontServicePort>,
     attached: Option<AttachedFontSections<SharedLine>>,
     document: Option<DocumentParts<SharedLine>>,
-    others: Vec<FontAttachment>,
+    pub(crate) others: Vec<FontAttachment>,
     installed_generation: u64,
     ready: OnceLock<Ready>,
 }

@@ -266,10 +266,9 @@ impl Wanted {
         }
         self.replace(&compiled.bytes)
             .ok_or_else(|| not_written("hss-compile-not-written"))?;
-        let missing = generators.missing_fonts().into_iter();
-        let missing = missing.map(|family| Problem::of_font(&self.input, &source, family));
         let mut warnings = compiled.warnings;
-        warnings.extend(font_problems.into_iter().chain(missing));
+        warnings.extend(font_problems);
+        warnings.extend(generators.font_problems(&self.input, &source));
         warnings.retain(|warning| is_warning(&warning.kind));
         Ok(warnings)
     }
