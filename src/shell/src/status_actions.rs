@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, ClickEvent, InteractiveElement as _,
     IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Transformation, Window, div, percentage, prelude::FluentBuilder as _, px, svg,
+    Styled as _, Transformation, Window, div, percentage, prelude::FluentBuilder as _, px,
 };
 use hikari_a11y::ControlA11yExt as _;
 use serde_json::Value;
@@ -14,7 +14,7 @@ use crate::menu_bar::MenuItem;
 use crate::menu_hosts::show_context_menu;
 use crate::overlays::ContextMenuSpec;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
-use crate::widgets::text_tooltip;
+use crate::widgets::{icon_shape, text_tooltip};
 
 const TURN: Duration = Duration::from_secs(1);
 
@@ -46,10 +46,7 @@ pub(crate) fn status_action(
         roles.text()
     });
     let icon = action.icon.map(|icon| {
-        let icon = svg()
-            .path(format!("hikari/icons/{icon}.svg"))
-            .size(px(14.0))
-            .text_color(colour);
+        let icon = icon_shape(icon, 14.0, cx).text_color(colour);
         if action.is_busy {
             let turn = |icon: gpui::Svg, at: f32| {
                 icon.with_transformation(Transformation::rotate(percentage(at)))
