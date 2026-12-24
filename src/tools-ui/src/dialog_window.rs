@@ -46,7 +46,7 @@ impl DialogPlace {
         let bounds = int_rect(opener.bounds());
         let screen = opener
             .display(cx)
-            .map_or(bounds, |display| int_rect(display.bounds()));
+            .map_or(bounds, |display| int_rect(display.visible_bounds()));
         Self {
             opener: bounds,
             screen,
