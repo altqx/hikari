@@ -25,7 +25,7 @@ The Changes, Merge and Pull request tabs open in the Document tab row, after the
 
 ## Repositories
 
-- **Which ones (Q830).** Every Repository in the window's Project folder is found, nested ones and submodules too. Each is shown on its own. A Document opened from outside the Project, or with no Project, adds the Repository holding its file. The search skips `.git` internals and folders Git ignores, and stops 6 folders deep.
+- **Which ones (Q830).** Every Repository in the window's Project folder is found, nested ones and submodules too. Each is shown on its own. A Document opened from outside the Project, or with no Project, adds the Repository holding its file, without the panel being opened. That starts after the first picture of the window. The search skips `.git` internals and folders Git ignores, and stops 6 folders deep.
 - **Watching.** Changes on disk show at once: the app watches each Repository's `HEAD`, index and refs, and its working tree, and refreshes no more than every 300 ms. A change made in a terminal shows the same way. Folders that Git ignores aren't watched. When the system can't watch any more folders, a bar says so with **Refresh**, and the app also reads the Repository again when its window gets focus. **Refresh** is always in the ⋯ menu.
 - **The current Repository** is the one holding the current tab's Document, or else the one picked last in the side bar. The status bar, Commit and the keys act on it.
 - **Git is the git CLI only** (Q847). See [ADR 0035](../adr/0035-source-control-is-built-in-and-runs-the-git-cli.md) for how it runs, and [Git missing or too old](#git-missing-or-too-old).
@@ -56,7 +56,7 @@ From top to bottom:
 
 **Opening a file** opens subtitles, video, audio, keyframes and timecodes in HikariSub. Any other file is shown in the file manager and never run, because a repository can bring any file.
 
-**Without a Repository.** In a Project folder that has none, the panel shows a short text and two buttons: **Start a repository** and **Clone repository…** ([Clone, start and publish](#clone-start-and-publish)). With no Project and a Document outside any Repository, it says "Open a folder or a file in a Git repository to see its changes" and offers **Open folder…** and **Clone repository…**.
+**Without a Repository.** In a Project folder that has none, the panel shows a short text and two buttons: **Start a repository** and **Clone repository…** ([Clone, start and publish](#clone-start-and-publish)). Starting one needs trust, so an untrusted folder also gets **Trust folder…** there. With no Project and a Document outside any Repository, it says "Open a folder or a file in a Git repository to see its changes" and offers **Open folder…** and **Clone repository…**.
 
 ## The Pull requests side bar
 
@@ -116,9 +116,9 @@ One file's diff between two sides. Each window has one Changes tab, and the next
 
 It opens from a conflicted subtitle file in Source control, or when a pull, merge or stash pop leaves one (Q840). A file that can only be merged as text opens as text instead. Closing the tab with answers in it asks first. It reads the three sides from the index stages, so it works without the [merge driver](#merge-and-diff-drivers).
 
-- **Merging on their own.** Lines changed on one side only, or changed the same way on both, are merged without asking. So are header keys changed on one side only. The tab opens with them done and counts them: "36 Lines merged on their own".
+- **Merging on their own.** Lines changed on one side only, or changed the same way on both, are merged without asking. So are header keys changed on one side only. View state, which is `[Aegisub Project Garbage]` and keys such as `Active Line` in `[Script Info]`, never conflicts: yours stays. Changes leaves it out, except in Raw text. The tab opens with them done and counts them: "36 Lines merged on their own".
 - **Conflicts** are the Lines both sides changed differently, a Line changed on one side and removed on the other, and a header key both changed. Each is a card with three columns, **Base**, **Yours** (the current branch) and **Theirs** (the incoming branch's name). During a rebase Yours stays the branch being rebased, and after a stash pop Theirs reads "Stashed changes". Changed fields are marked as in the Changes tab. The card's buttons are **Take yours**, **Take theirs**, **Take both** (only for Lines: keeps both, Yours first) and **Edit…**, which opens the result inside the card as the text it has in the file. Text that doesn't fit there is refused.
-- **Toolbar**: "3 conflicts left", **Previous conflict** and **Next conflict** (the Previous change and Next change keys), **Conflicts | All changes**, **Open as text**, and **Abort merge…**.
+- **Toolbar**: "3 conflicts left", **Previous conflict** and **Next conflict** (the Previous change and Next change keys), **Conflicts | All changes**, **Open as text**, and **Abort merge…**. Open as text shows the file on disk with its conflict marks in the Changes tab, as Raw text against the version from before the merge. Nothing can be staged from there.
 - **Finish** (primary, enabled when no conflict is left) writes the file and stages it. If the file is open in a tab, that tab reloads; with unsaved changes there, Finish asks to save or undo them first. If something else wrote the file since the Merge tab opened, the tab says that Finish replaces it. The tab then closes and Source control moves the file to Staged.
 - **Matching Lines** across the three sides follows the same rule as the Changes tab: by id for `.hss`, and Q875's rule for `.ass`. Two `.hss` Lines inserted at the same place on both sides are kept, ordered by start (Q882). Two changes of the same generated Line merge value by value ([hss.md](../formats/hss.md#git)), and a conflict between them says which Line it is made from.
 

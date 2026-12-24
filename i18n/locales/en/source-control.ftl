@@ -393,6 +393,7 @@ source-control-options-fetch-help = Looks for new commits every 5 minutes and wh
 
 source-control-disk-and-staged = On disk ↔ staged
 source-control-staged-and-commit = Staged ↔ last commit
+source-control-disk-and-before-merge = On disk, with conflict marks ↔ before the merge
 source-control-commit-and-parent = Commit { $name } ↔ its parent
 source-control-stashed-and-before = Stashed ↔ the commit before
 source-control-previous-change = Previous change

@@ -349,6 +349,19 @@ impl SourceControl {
         self.known_folder(tab)?.around.as_ref()
     }
 
+    /// The document of an open tab of the file at `path`, one in `window` first.
+    pub fn document_at(&self, window: WindowId, path: &Path) -> Option<DocumentId> {
+        let is_there = |tab: &&Tab| {
+            let real = || Some(self.known_folder(tab)?.real.join(tab.path.file_name()?));
+            tab.path == path || real().is_some_and(|real| real == path)
+        };
+        let here = self.places.get(&window).into_iter();
+        let mut tabs = here
+            .chain(self.places.values())
+            .flat_map(|place| &place.tabs);
+        tabs.find(is_there).map(|tab| tab.document)
+    }
+
     pub fn pick(&mut self, window: WindowId, root: &Path, cx: &mut Context<Self>) {
         self.places.entry(window).or_default().picked = Some(root.to_path_buf());
         cx.notify();
@@ -598,7 +611,8 @@ impl SourceControl {
         self.is_used
     }
 
-    pub(super) fn begin_use(&mut self, cx: &mut Context<Self>) {
+    /// Finds the repositories of files outside a Project too, from now on.
+    pub fn begin_use(&mut self, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.is_used, true) {
             self.open_and_close_repositories(cx);
         }
