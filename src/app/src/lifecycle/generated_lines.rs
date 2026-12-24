@@ -109,7 +109,7 @@ fn find_sources(
     let view = generated_lines(open.id, cx).unwrap_or_default();
     let makers = binding.line_makers(session.document());
     let is_source = |line: &LineId| match wanted {
-        Some(wanted) => makers.of(*line).into_iter().any(wanted),
+        Some(wanted) => makers.run_for(*line).into_iter().any(wanted),
         None => {
             let id = binding.hss_id(*line);
             id.is_some_and(|id| view.sources.contains_key(&id)) || !makers.of(*line).is_empty()

@@ -543,3 +543,38 @@ fn a_line_with_an_effect_does_not_reroll_the_graph_of_its_style() {
     let of_graph = Reroll::of(&document, lines[1]).expect("the graph draws random numbers");
     assert_eq!(of_graph.shared_with, 1);
 }
+
+#[test]
+fn converted_karaoke_can_reroll_templates_without_reopening() {
+    let ass = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
+        Format: Name, Fontname, Fontsize\nStyle: OP,Arial,50\n\n[Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Comment: 0,0:00:00.00,0:00:00.00,Other,,0,0,0,code once,pick = math.random\n\
+        Comment: 0,0:00:00.00,0:00:00.00,OP,,0,0,0,template syl,{\\fscx!pick(100)!}\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,OP,,0,0,0,,{\\k50}la{\\k50}la\n\
+        Dialogue: 0,0:00:03.00,0:00:04.00,OP,,0,0,0,,{\\k50}lo{\\k50}lo\n";
+    let mut document = SubtitleDocument::new(hikari_ass::load_ass(ass.as_bytes()).document);
+    let conversion = hikari_hss_session::convert_to_hss(&document, Path::new("song.ass")).unwrap();
+    document.set_native(Some(conversion.native));
+    assert_eq!(hikari_hss_session::karaoke_to_blocks(&mut document), 2);
+    assert_eq!(
+        hikari_hss_session::templates_to_blocks(&mut document, hikari_hss::TemplaterKind::Aegisub),
+        2
+    );
+    let lines: Vec<LineId> = document.lines().map(|line| line.id).collect();
+    let of_second = Reroll::of(&document, lines[1]).expect("code once uses math.random");
+    assert_eq!(of_second.shared_with, 1);
+
+    hikari_hss_session::reroll(&mut document, &[lines[1]]).unwrap();
+    let binding = hikari_hss_session::HssBinding::of(&document).unwrap();
+    let seeds: Vec<_> = binding
+        .hss()
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            HssBlock::Template(template) => Some(template.seed.is_some()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seeds, [true, true]);
+}

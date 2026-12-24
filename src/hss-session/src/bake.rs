@@ -11,7 +11,7 @@ use hikari_ass::KARA_FROM_KEY;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     CURRENT_ENGINE, ChangeBlock, EFFECT_FROM_KEY, GeneratedAssLine, GraphScope, HssBlock,
-    HssDocument, HssId, IdError, KaraokeBlock, TemplateBlock, TextDirection,
+    HssDocument, HssId, IdError, KaraokeBlock, TemplateBlock, TemplateClass, TextDirection,
 };
 use hikari_subtitle::{Arranged, Extradata, Line, LineId, LineVisibility, SharedLine};
 use std::collections::{HashMap, HashSet};
@@ -612,6 +612,48 @@ impl<'a> LineMakers<'a> {
         places.map(|at| &self.binding.hss.blocks[at]).collect()
     }
 
+    /// As [`of`](Self::of), with every template of the file when one runs on `source`: templates run together.
+    pub fn run_for(&self, source: LineId) -> Vec<&'a HssBlock> {
+        let places = self.run_places_of(source).into_iter();
+        places.map(|at| &self.binding.hss.blocks[at]).collect()
+    }
+
+    fn run_places_of(&self, source: LineId) -> Vec<usize> {
+        let blocks = &self.binding.hss.blocks;
+        let is_template = |at: &usize| matches!(blocks[*at], HssBlock::Template(_));
+        let mut places = self.places_of(source);
+        places.retain(|at| !is_template(at));
+        if self.runs_templates(source) {
+            let templates = blocks
+                .iter()
+                .enumerate()
+                .filter_map(|(at, block)| match block {
+                    HssBlock::Template(_) => Some(at),
+                    _ => None,
+                });
+            places.extend(templates);
+        }
+        places
+    }
+
+    fn runs_templates(&self, source: LineId) -> bool {
+        let sung = |line| self.binding.karaoke_of(line).filter(|it| !it.comment);
+        let Some(karaoke) = sung(source) else {
+            return false;
+        };
+        let is_first = || {
+            let first = self.document.lines().find_map(|line| sung(line.id));
+            first.is_some_and(|first| first.id == karaoke.id)
+        };
+        self.shared.iter().any(|(_, maker)| match maker {
+            SharedMaker::Template(template) => {
+                karaoke.shown_styles().any(|style| template.replaces(style))
+                    || (template.class == TemplateClass::Once && is_first())
+            }
+            SharedMaker::Graph(_) => false,
+        })
+    }
+
     fn places_of(&self, source: LineId) -> Vec<usize> {
         let Some(id) = self.binding.hss_id(source) else {
             return Vec::new();
@@ -650,7 +692,7 @@ pub fn reroll(
     let makers = binding.line_makers(document);
     let mut places = HashSet::new();
     for &source in sources {
-        let found = makers.places_of(source);
+        let found = makers.run_places_of(source);
         let mut seeded = found
             .into_iter()
             .filter(|at| !matches!(binding.hss.blocks[*at], HssBlock::Motion(_)))
