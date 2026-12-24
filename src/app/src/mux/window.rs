@@ -2251,12 +2251,20 @@ impl MuxWindow {
                 ),
                 Vec::new(),
             ),
-            (_, Some(problem)) => (
-                "notice-error",
-                p.raw_danger,
-                text::error(problem, cx),
-                Vec::new(),
-            ),
+            (_, Some(problem)) => {
+                let lines = match problem {
+                    MuxError::ToolMissing | MuxError::ToolTooOld { .. } => {
+                        vec![tools_row::install_line(cx)]
+                    }
+                    _ => Vec::new(),
+                };
+                (
+                    "notice-error",
+                    p.raw_danger,
+                    text::error(problem, cx),
+                    lines,
+                )
+            }
             _ if self.not_added.is_some() => (
                 "notice-error",
                 p.raw_danger,
