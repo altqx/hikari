@@ -12,7 +12,7 @@ use gpui_component::input::{Enter, Escape, InputEvent, InputState, MoveDown, Mov
 use hikari_fonts::FontFamilyFilter;
 use hikari_theme::IconBridge;
 
-use crate::controls::{CONTROL_HEIGHT, ControlColours, TextField, rgba};
+use crate::controls::{CONTROL_HEIGHT, ControlColours, TextField, announce, rgba};
 use crate::{I18nHandle, LocaleChanged};
 
 const FAMILY_ROW_HEIGHT: f32 = 28.0;
@@ -293,6 +293,7 @@ impl FontFamilyBoxView {
         } else {
             ScrollStrategy::Nearest
         });
+        announce(self.state.chosen(), false, cx);
         cx.stop_propagation();
         cx.notify();
     }

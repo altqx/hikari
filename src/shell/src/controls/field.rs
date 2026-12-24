@@ -1886,7 +1886,10 @@ impl RenderOnce for ComboPopupList {
             if Some(index) == highlighted {
                 let fill = if accent { c.accent } else { c.select };
                 let pressed = over(c.pressed, Some(fill));
-                row = row.bg(rgba(fill)).active(move |s| s.bg(rgba(pressed)));
+                row = row
+                    .aria_active_descendant()
+                    .bg(rgba(fill))
+                    .active(move |s| s.bg(rgba(pressed)));
             }
             let row_pick = Rc::clone(&pick);
             row = row.on_click(move |_, window, cx| row_pick(index, window, cx));

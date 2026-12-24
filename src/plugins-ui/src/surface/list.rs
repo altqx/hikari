@@ -193,7 +193,7 @@ fn row_element(
             LayoutDirection::Rtl => element.pr(indent).pl(px(6.0)),
         });
     element = if selected {
-        element.bg(rgba(c.select)).child(
+        element.aria_active_descendant().bg(rgba(c.select)).child(
             div()
                 .absolute()
                 .map(|mark| match dir {
