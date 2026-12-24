@@ -487,7 +487,9 @@ mod tests {
     #[test]
     fn karaoke_that_was_converted_gives_and_takes_effects_without_reopening() {
         let ass = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
-            Format: Name, Fontname, Fontsize\nStyle: OP,Arial,50\nStyle: ED,Arial,50\n\n[Events]\n\
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+            Style: OP,Arial,50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+            Style: ED,Arial,50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n[Events]\n\
             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
             Comment: 0,0:00:00.00,0:00:00.00,OP,,0,0,0,template syl,{\\fscx!math.random(100)!}\n\
             Dialogue: 0,0:00:01.00,0:00:02.00,OP,,0,0,0,,{\\k50}la{\\k50}la\n\
