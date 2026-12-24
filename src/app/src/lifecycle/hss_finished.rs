@@ -39,6 +39,8 @@ struct EditedAss {
     content: [u8; 20],
     lines: Option<ReadLines>,
     is_closed: bool,
+    /// Its edits are in the `.hss`, until the user undoes that.
+    is_baked: bool,
 }
 
 /// Lines from an `.ass`, with the content of the `.hss` that they were checked against.
@@ -144,6 +146,7 @@ pub(crate) fn set_found(id: DocumentId, found: Option<Found>, cx: &mut App) {
                     lines: Arc::clone(&lines),
                 }),
                 is_closed: false,
+                is_baked: false,
             };
             finished.edited.insert(id, edited);
         }
@@ -153,7 +156,11 @@ pub(crate) fn set_found(id: DocumentId, found: Option<Found>, cx: &mut App) {
 
 /// A save found that `ass` was edited, and left it alone.
 pub(super) fn found_by_save(id: DocumentId, ass: &Path, content: [u8; 20], cx: &mut App) {
+    let is_shown = edited(id, cx).is_some();
     let finished = cx.default_global::<FinishedAss>();
+    if let Some(known) = finished.edited.get_mut(&id) {
+        known.is_baked &= is_shown;
+    }
     let known = finished.edited.get(&id);
     if known.is_none_or(|known| known.content != content || known.ass != ass) {
         let edited = EditedAss {
@@ -161,6 +168,7 @@ pub(super) fn found_by_save(id: DocumentId, ass: &Path, content: [u8; 20], cx: &
             content,
             lines: None,
             is_closed: false,
+            is_baked: false,
         };
         finished.edited.insert(id, edited);
     }
@@ -191,12 +199,17 @@ fn content_of(id: DocumentId, cx: &App) -> Option<ContentId> {
 
 /// The edited Lines, while the `.hss` is what they were made from.
 fn lines_to_bake(id: DocumentId, cx: &App) -> Option<Arc<FinishedLines>> {
-    let read = edited(id, cx)?.lines.as_ref()?;
+    let read = known(id, cx)?.lines.as_ref()?;
     (content_of(id, cx) == Some(read.made_from)).then(|| Arc::clone(&read.lines))
 }
 
-fn edited(id: DocumentId, cx: &App) -> Option<&EditedAss> {
+fn known(id: DocumentId, cx: &App) -> Option<&EditedAss> {
     cx.try_global::<FinishedAss>()?.edited.get(&id)
+}
+
+/// The `.ass` whose edits aren't in the `.hss`.
+fn edited(id: DocumentId, cx: &App) -> Option<&EditedAss> {
+    known(id, cx).filter(|known| !known.is_baked || lines_to_bake(id, cx).is_some())
 }
 
 pub(super) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
@@ -231,10 +244,16 @@ pub(super) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
 pub(super) fn settle(id: DocumentId, baked: BTreeSet<HssId>, cx: &mut App) {
     let settled = cx.update_global::<FinishedAss, _>(|finished, _| {
         finished.lines.remove(&id);
-        finished.edited.remove(&id)
+        if baked.is_empty() {
+            let edited = finished.edited.remove(&id)?;
+            return Some((edited.ass, edited.content));
+        }
+        let edited = finished.edited.get_mut(&id)?;
+        edited.is_baked = true;
+        Some((edited.ass.clone(), edited.content))
     });
-    if let Some(edited) = settled {
-        let_replace(&edited.ass, edited.content, baked, cx);
+    if let Some((ass, content)) = settled {
+        let_replace(&ass, content, baked, cx);
         crate::generated_lines::make_all_again(id, cx);
     }
 }
