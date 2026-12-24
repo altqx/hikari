@@ -567,8 +567,20 @@ impl MadePlace {
         self.part(word, None, Covers::Nothing)
     }
 
-    pub fn unit_text(&self) -> Option<&str> {
-        self.unit.as_deref()
+    /// Whether `other` is the same Line of a unit with the same text, whatever the number of that unit is.
+    pub fn is_in_same_unit(&self, other: &Self) -> bool {
+        (&self.by, &self.node, &self.unit) == (&other.by, &other.node, &other.unit)
+            && self.parts_in_unit().eq(other.parts_in_unit())
+    }
+
+    /// Its parts, without the number of the first unit.
+    fn parts_in_unit(&self) -> impl Iterator<Item = (&str, Option<&str>, Option<Covers>)> {
+        let is_unit = |part: &MadePart| UNITS.contains(&part.word.as_str());
+        let unit = self.parts.iter().position(is_unit);
+        self.parts.iter().enumerate().map(move |(at, part)| {
+            let covers = (Some(at) != unit).then_some(part.covers);
+            (part.word.as_str(), part.name.as_deref(), covers)
+        })
     }
 
     /// Whether `other` is this place, whatever the text of its unit is.
