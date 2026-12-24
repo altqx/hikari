@@ -2360,29 +2360,32 @@ impl ToastHost {
         )
     }
 
-    /// Pushes a notice the Log holds already. `details` is its entry when it has more to say.
+    /// A notice the Log already holds, to be shown as a toast.
+pub struct LoggedToast {
+    pub level: ToastLevel,
+    pub title: SharedString,
+    pub text: SharedString,
+    pub details: Option<i32>,
+    pub window: Option<SettingsWindowId>,
+    pub actions: Vec<ToastButton>,
+}
+
+/// Pushes a notice the Log holds already. `details` is its entry when it has more to say.
     /// Without an open `window` the active one shows it.
-    pub fn push_logged(
-        &mut self,
-        level: ToastLevel,
-        title: impl Into<SharedString>,
-        text: impl Into<SharedString>,
-        details: Option<i32>,
-        window: Option<SettingsWindowId>,
-        actions: Vec<ToastButton>,
-        cx: &mut Context<Self>,
-    ) -> u64 {
+    pub fn push_logged(&mut self, toast: LoggedToast, cx: &mut Context<Self>) -> u64 {
         self.push_item(
             NewToast {
-                level,
-                message: title.into(),
-                text: text.into(),
+                level: toast.level,
+                message: toast.title,
+                text: toast.text,
                 progress: None,
                 persistent: false,
                 ttl: None,
-                logged: Logged::Yes { details },
-                actions,
-                window,
+                logged: Logged::Yes {
+                    details: toast.details,
+                },
+                actions: toast.actions,
+                window: toast.window,
             },
             cx,
         )

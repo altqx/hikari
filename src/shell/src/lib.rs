@@ -274,7 +274,7 @@ pub use overlays::{
     DialogRequest, DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle,
     DialogWindowSpec, LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues,
     SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost,
-    ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
+    ToastHostEvent, ToastItem, ToastLevel, LoggedToast, accepted_dialog_value, cancel_answer,
     clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result,
     is_modal_dialog_open, is_question, last_dialog_answer, named_dialog_values, open_dialog_window,
     replayed_answer, safe_prefill, same_dialog,
