@@ -140,7 +140,7 @@ fn without_detours(path: &Path) -> PathBuf {
 
 /// The file that picks name from `folder`, with either system's separators.
 pub fn named_file(folder: &Path, named: &str) -> PathBuf {
-    folder.join(named.replace('\\', "/"))
+    folder.join(named.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR))
 }
 
 /// A file that picks attach, as it is now.

@@ -125,6 +125,7 @@ matroska-mux-project-file-unreadable = Couldn’t read { $file }: { $reason }
 matroska-mux-cli-no-folder = There is no such folder.
 matroska-mux-cli-no-recipes = Nothing to mux: no .hss file here has a recipe. Mux a file once in the Mux window with “Remember these choices”, or add a [mux] block to it.
 matroska-mux-cli-none-muxed-before = Nothing to mux: no .hss file here with a recipe was muxed before. Use --all to mux those too.
+matroska-mux-cli-font-restricted = { $font } wasn’t attached: its licence doesn’t allow embedding.
 matroska-mux-not-queued-twice = A mux in the queue makes the same file.
 matroska-mux-batch-summary = { $arg1 }: { $arg2 } queued · { $arg3 } up to date, skipped
 
@@ -563,6 +564,7 @@ matroska-mux-close-the-window-first = Another mux is open. Close it first.
 matroska-mux-job-not-opened = Could not open the mux again
 matroska-mux-error-bad-queue = Could not read the mux queue: { $reason }
 matroska-mux-error-bad-argument = Unknown argument { $argument }
+matroska-mux-error-bad-jobs = --jobs takes a number from 1 to { $max }, not “{ $value }”.
 matroska-mux-error-missing-argument = A value is missing after { $after }
 matroska-mux-error-cancelled = Muxing was cancelled.
 

@@ -1,6 +1,6 @@
 # Muxing to MKV
 
-HikariSub muxes a video and its subtitles into a finished MKV, with the fonts collected and the chapters chosen, in 0.1.0-beta.7 ([#1572](https://github.com/altqx/hikari/issues/1572)). The owner decided it in five grilling rounds on 2026-12-01 (Q919–Q955; see [Decisions](#decisions)). The prior art is the [MKV muxing research](../research/mkv-muxing.md), and the engine is [ADR 0037](../adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md). The `.hss` blocks it reads and writes are in [hss.md](../formats/hss.md#chapter-id-start). The gate board is `evidence/w9-ds-1572` (`board-mkv-mux.png`), drawn in Quiet.
+HikariSub muxes a video and its subtitles into a finished MKV, with the fonts collected and the chapters chosen, in 0.1.0-beta.8 ([#1572](https://github.com/altqx/hikari/issues/1572)). The owner decided it in five grilling rounds on 2026-12-01 (Q919–Q955; see [Decisions](#decisions)). The prior art is the [MKV muxing research](../research/mkv-muxing.md), and the engine is [ADR 0037](../adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md). The `.hss` blocks it reads and writes are in [hss.md](../formats/hss.md#chapter-id-start). The gate board is `evidence/w9-ds-1572` (`board-mkv-mux.png`), drawn in Quiet.
 
 **A `.hss` is never muxed.** Only its compiled ASS goes into the MKV, as a subtitle track (owner, 2026-12-01).
 
@@ -355,7 +355,7 @@ New roles on the 16-unit grid ([icons.md](icons.md)), checked with the gate's ic
 
 ## Implementing
 
-Eight PR-sized parts, all in beta.7 after beta.6. Parts 1 and 2 start at once. New strings follow [the translations rule](../localisation.md), and RF reviews each part with a UI against this document and the gate board.
+Eight PR-sized parts, all in 0.1.0-beta.8. Parts 1 and 2 start at once. New strings follow [the translations rule](../localisation.md), and RF reviews each part with a UI against this document and the gate board.
 
 | Part | What | Needs | Done when |
 | --- | --- | --- | --- |

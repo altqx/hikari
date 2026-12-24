@@ -18,7 +18,9 @@ use hikari_fonts::FontServicePort;
 use hikari_fonts_ui::FontServiceGlobal;
 use hikari_hss_generate::Stop;
 use hikari_matroska::mux::mtxcfg::NotImported;
-use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, free_name, mime_type_of};
+use hikari_matroska::mux::picks::{
+    AttachedFile, PicksLeftOut, free_name, mime_type_of, named_file,
+};
 use hikari_matroska::mux::presets::{NamePatterns, PresetId, preset_from_plan};
 use hikari_matroska::mux::queue::{MuxJobState, QueuedOutput};
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
@@ -594,7 +596,11 @@ impl MuxWindow {
             cx.new(|cx| InputState::new(window, cx).default_value(text))
         };
         self.title = field(plan.title.as_deref().unwrap_or_default());
-        self.shown_output = plan.output_path.to_string_lossy().trim().to_owned();
+        self.shown_output = plan
+            .output_path
+            .to_string_lossy()
+            .trim()
+            .replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR);
         self.output = field(&self.shown_output);
         self.start = tidied(plan.clone());
         if let Stage::AskingToEditInPlace(_) = self.stage {
@@ -1012,7 +1018,7 @@ impl MuxWindow {
         let output = output.unwrap_or_else(|_| text(&self.output));
         plan.output_path = match &self.video {
             Some(video) if !output.is_empty() => {
-                self.script.output_folder(&video.file).join(output)
+                named_file(&self.script.output_folder(&video.file), &output)
             }
             _ => PathBuf::from(output),
         };

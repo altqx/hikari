@@ -197,6 +197,10 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
             "matroska-mux-error-bad-argument",
             &[("argument", argument.clone())],
         ),
+        MuxError::BadJobs { value, max } => with(
+            "matroska-mux-error-bad-jobs",
+            &[("value", value.clone()), ("max", max.to_string())],
+        ),
         MuxError::MissingArgument { after } => with(
             "matroska-mux-error-missing-argument",
             &[("after", after.clone())],

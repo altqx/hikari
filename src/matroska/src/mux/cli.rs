@@ -68,7 +68,10 @@ impl MuxCli {
                     let jobs = value()?;
                     let number = jobs.parse().ok();
                     let number = number.filter(|jobs| (1..=MOST_JOBS).contains(jobs));
-                    cli.jobs = number.ok_or_else(|| bad_argument(jobs))?;
+                    cli.jobs = number.ok_or_else(|| MuxError::BadJobs {
+                        value: jobs.clone(),
+                        max: MOST_JOBS,
+                    })?;
                 }
                 other if other.starts_with('-') => return Err(bad_argument(other)),
                 _ => paths.push(arg),

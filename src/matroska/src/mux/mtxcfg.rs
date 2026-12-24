@@ -437,7 +437,7 @@ impl Import<'_> {
             let options: Vec<String> = options.split_whitespace().map(str::to_owned).collect();
             picks.options = Some(join_shell_options(&options));
         }
-        if track.is_on("audioEmphasis") {
+        if track.number("audioEmphasis").is_some() {
             self.leave_out(NotImported::AudioEmphasis);
         }
         if kind == TrackType::Subtitles {
@@ -803,6 +803,7 @@ files\0\tracks\0\defaultTrackFlag=2
 files\0\tracks\0\colourRange=2
 files\0\tracks\0\colorPrimaries=1
 files\0\tracks\0\properties\color_primaries=1
+files\0\tracks\0\audioEmphasis=-1
 files\0\tracks\1\objectID=12
 files\0\tracks\1\type=0
 files\0\tracks\1\muxThis=true
@@ -915,6 +916,13 @@ attachments\1\fileName=/gone.pdf
         let newer = ini.replace("version=2", "version=4");
         let refused = MuxError::UnsupportedMtxcfgVersion { version: 4 };
         assert_eq!(import(&newer, None), Err(refused));
+        let with_emphasis = ini.replace("audioEmphasis=-1", "audioEmphasis=1");
+        assert!(
+            import(&with_emphasis, None)
+                .unwrap()
+                .not_imported
+                .contains(&NotImported::AudioEmphasis)
+        );
         fs::remove_dir_all(folder).unwrap();
     }
 }
