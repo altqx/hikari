@@ -541,9 +541,9 @@ options-pans-the-video-x-and = Pans the video (X and Y swapped)
 
 options-does-nothing = Does nothing
 
-options-resizes-the-video-box = Resizes the video box
+options-resizes-the-video-panel = Resizes the video panel
 
-options-resizes-the-video-box-reversed = Resizes the video box (reversed)
+options-resizes-the-video-panel-reversed = Resizes the video panel (reversed)
 
 options-always-fit-the-video-panel = Always fit the video panel to the video
 
