@@ -1,7 +1,8 @@
+use hikari_fonts::sfnt::font_names;
 use hikari_fonts::{FontRequest, FontServiceEnvironment, FontServicePort};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 const DRAWN_TEXT: &str = "a";
 
@@ -9,6 +10,7 @@ const DRAWN_TEXT: &str = "a";
 pub struct InstalledFonts {
     service: Arc<dyn FontServicePort>,
     environment: FontServiceEnvironment,
+    names: OnceLock<HashSet<String>>,
     known: Mutex<BTreeMap<String, Family>>,
     missing: Mutex<BTreeSet<String>>,
 }
@@ -24,6 +26,7 @@ impl InstalledFonts {
         Self {
             service,
             environment,
+            names: OnceLock::new(),
             known: Mutex::default(),
             missing: Mutex::default(),
         }
@@ -44,8 +47,10 @@ impl InstalledFonts {
     ) -> BTreeMap<String, [u8; 32]> {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         let new: Vec<&String> = names
-            .keys()
-            .filter(|name| !known.contains_key(*name))
+            .iter()
+            .filter(|(name, _)| !known.contains_key(*name) && !name.contains([',', '\r', '\n']))
+            .filter(|(name, is_font)| **is_font || self.is_like_a_font(name))
+            .map(|(name, _)| name)
             .collect();
         if !new.is_empty() {
             known.extend(self.families(&new));
@@ -60,6 +65,27 @@ impl InstalledFonts {
                 (family.is_found || *is_font).then(|| (name.clone(), family.digest))
             })
             .collect()
+    }
+
+    /// Whether `text` is the name of a font, or starts with a family as full names do ("Arial Bold").
+    fn is_like_a_font(&self, text: &str) -> bool {
+        let names = self.names.get_or_init(|| {
+            let installed = self.service.system_faces().into_iter();
+            let installed = installed.flat_map(|mut face| {
+                face.families.push(face.postscript_name);
+                face.families
+            });
+            let own = self.environment.attachments.iter();
+            let own = own.flat_map(|font| font_names(&font.bytes));
+            installed
+                .chain(own)
+                .map(|name| name.to_lowercase())
+                .collect()
+        });
+        let text = text.to_lowercase();
+        let ends = text.match_indices(' ').map(|(at, _)| at);
+        ends.chain([text.len()])
+            .any(|end| names.contains(&text[..end]))
     }
 
     fn families(&self, names: &[&String]) -> BTreeMap<String, Family> {
