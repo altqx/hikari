@@ -127,3 +127,11 @@ script-properties-styles-in-file =
         [one] { $count } style
        *[other] { $count } styles
     }
+
+script-properties-generated-lines = Generated lines
+
+script-properties-rules-version = Made with the rules of HikariSub { $version }. A newer version keeps using them, so nothing changes by itself.
+
+script-properties-rules-level = Made with rules level { $level }. A newer version keeps using them, so nothing changes by itself.
+
+script-properties-update-rules = Update rules…
