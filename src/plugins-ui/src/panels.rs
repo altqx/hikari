@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{App, Global};
+use hikari_plugin_protocol::DEFAULT_PANEL_ICON;
 use hikari_plugin_runtime::process::ProcessState;
 use hikari_settings::WindowId;
 use hikari_shell::{MenuItem, active_shell_window};
@@ -44,6 +45,7 @@ pub struct PluginPanel {
     /// The panel's name in the dock, for `hikari_shell::request_panel`.
     pub dock_id: String,
     pub title: String,
+    pub icon: String,
     pub plugin_name: String,
     /// Whether the plugin is on in the window used last.
     pub is_shown: bool,
@@ -57,16 +59,17 @@ pub fn plugin_panels(cx: &App) -> Vec<PluginPanel> {
     let window = active_shell_window(cx);
     let mut panels = rt.with_state(|st| {
         let widgets = st.widget_panels.values();
-        let widgets = widgets.map(|p| (&p.plugin_id, &p.dock_id, &p.title));
+        let widgets = widgets.map(|p| (&p.plugin_id, &p.dock_id, &p.title, Some(&p.icon_role)));
         let webviews = st.webview_panels.values();
-        let webviews = webviews.map(|p| (&p.plugin_id, &p.dock_id, &p.title));
+        let webviews = webviews.map(|p| (&p.plugin_id, &p.dock_id, &p.title, p.icon.as_ref()));
         widgets
             .chain(webviews)
-            .filter_map(|(plugin, dock_id, title)| {
+            .filter_map(|(plugin, dock_id, title, icon)| {
                 let plugin = st.plugins.get(plugin).filter(|p| st.runs(p))?;
                 Some(PluginPanel {
                     dock_id: dock_id.clone(),
                     title: title.clone(),
+                    icon: icon.map_or(DEFAULT_PANEL_ICON, String::as_str).to_owned(),
                     plugin_name: plugin.name.clone(),
                     is_shown: st.is_on_in(plugin, window),
                 })

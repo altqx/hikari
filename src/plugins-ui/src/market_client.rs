@@ -12,6 +12,7 @@ use hikari_plugin_runtime::net::{
     BodyEncoding, HttpRequest, HttpTransport, NetError, transfer_timeout_ms,
 };
 use hikari_plugin_runtime::package::{PackageFile, PackageProblem, unpack_package};
+use hikari_theme::IconColours;
 use image::Frame;
 
 use crate::coordination::parse_url_authority;
@@ -38,7 +39,8 @@ pub enum DownloadProblem {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MediaKind {
-    Icon,
+    /// Drawn in the theme's colours.
+    Icon(IconColours),
     Screenshot,
 }
 
@@ -65,21 +67,23 @@ pub(crate) fn decode_media(
     svg: &SvgRenderer,
 ) -> Option<Arc<RenderImage>> {
     let problem = match kind {
-        MediaKind::Icon => icon_problem(file),
+        MediaKind::Icon(_) => icon_problem(file),
         MediaKind::Screenshot => screenshot_problem(file),
     };
     if problem.is_some() {
         return None;
     }
-    if file.path.ends_with(".svg") {
-        let parsed = svg.parse_svg(&file.data).ok()?;
+    if let MediaKind::Icon(colours) = kind
+        && file.path.ends_with(".svg")
+    {
+        let parsed = svg.parse_svg(&colours.tint(&file.data)).ok()?;
         let side = ICON_PIXELS.into();
         return svg
             .render_parsed(&parsed, SvgSize::Size(size(side, side)))
             .ok();
     }
     let (width, height) = match kind {
-        MediaKind::Icon => (ICON_PIXELS, ICON_PIXELS),
+        MediaKind::Icon(_) => (ICON_PIXELS, ICON_PIXELS),
         MediaKind::Screenshot => SCREENSHOT_PIXELS,
     };
     let picture = image::load_from_memory(&file.data).ok()?;
@@ -172,7 +176,7 @@ impl MarketClient {
             return None;
         }
         let limit = match kind {
-            MediaKind::Icon => MAX_ICON_BYTES,
+            MediaKind::Icon(_) => MAX_ICON_BYTES,
             MediaKind::Screenshot => MAX_SCREENSHOT_BYTES,
         };
         let file = PackageFile {

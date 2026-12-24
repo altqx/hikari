@@ -49,7 +49,7 @@ fn panel_submenus(cx: &mut App) -> Vec<MenuItem> {
                 panel.title.replace('&', "&&"),
                 panel_rows(&panel.dock_id, cx),
             )
-            .submenu_icon("plugins")
+            .submenu_icon(panel.icon)
             .submenu_detail(panel.plugin_name)
         })
         .collect()

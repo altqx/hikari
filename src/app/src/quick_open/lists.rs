@@ -203,6 +203,7 @@ pub(super) fn view(cx: &mut App) -> Listing {
         let id = format!("panel:{}", status.panel);
         let mut item = QuickPickItem::new(id, status.title.to_string());
         item.description = status.plugin.unwrap_or_default().to_string();
+        item.icon = status.icon.to_string();
         item.group = Some(tr("quick-pick-panels", cx));
         entries.push((item, Target::Panel(status.panel)));
     }
