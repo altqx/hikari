@@ -163,14 +163,14 @@ pub struct DocumentMarks {
 }
 
 impl DocumentMarks {
-    pub fn of(review: &AiReview, document: DocumentId, current: &SubtitleDocument) -> Self {
+    pub fn of(review: &AiReview, document: DocumentId, session: &DocumentSession) -> Self {
         let mut out = Self::default();
         let changes: HashMap<u64, &ReviewChange> = review
             .changes(document)
             .into_iter()
             .map(|change| (change.id, change))
             .collect();
-        for p in review.pending(document, current) {
+        for p in review.pending(document, session) {
             out.pending.insert((p.change, p.item), p.edited_since);
             let Some(change) = changes.get(&p.change) else {
                 continue;
@@ -189,7 +189,8 @@ impl DocumentMarks {
             mark.newest = p.change;
         }
         out.in_row_order = out.marks.keys().copied().collect();
-        out.in_row_order.sort_by_key(|line| current.row(*line));
+        out.in_row_order
+            .sort_by_key(|line| session.document().row(*line));
         out.count_by_child(review, &changes);
         out
     }
@@ -835,7 +836,7 @@ impl AiReviewHub {
             let session = workspace.read(cx).session(document, cx)?;
             Some(
                 self.controller
-                    .with_review(|r| DocumentMarks::of(r, document, session.document())),
+                    .with_review(|r| DocumentMarks::of(r, document, session)),
             )
         });
         self.marks.extend(marks.map(|marks| (document, marks)));
@@ -1050,7 +1051,7 @@ impl AiReviewHub {
         self.controller.with_review(|r| {
             r.edited_since(
                 document,
-                session.document(),
+                session,
                 ReviewTarget {
                     change,
                     item,
@@ -1069,11 +1070,10 @@ impl AiReviewHub {
             return;
         };
         if let Some(session) = workspace.read(cx).session(document, cx) {
-            let current = session.document();
             self.controller.with_review_mut(|r| {
                 r.keep(
                     document,
-                    current,
+                    session,
                     ReviewTarget {
                         change,
                         item,
@@ -1152,7 +1152,7 @@ impl AiReviewHub {
         self.controller.with_review(|r| {
             r.edited_since(
                 document,
-                session.document(),
+                session,
                 ReviewTarget {
                     line: Some(line),
                     ..ReviewTarget::default()
@@ -1172,11 +1172,10 @@ impl AiReviewHub {
         if let Some(session) = workspace.read(cx).session(document, cx)
             && let Some(line) = session.selection().active
         {
-            let current = session.document();
             self.controller.with_review_mut(|r| {
                 r.keep(
                     document,
-                    current,
+                    session,
                     ReviewTarget {
                         line: Some(line),
                         ..ReviewTarget::default()
@@ -1477,8 +1476,8 @@ mod tests {
         );
         ai_edit(&mut review, there, &mut b, &[(lb[1], "TWO")]);
 
-        let marks_here = DocumentMarks::of(&review, here, a.document());
-        let marks_there = DocumentMarks::of(&review, there, b.document());
+        let marks_here = DocumentMarks::of(&review, here, &a);
+        let marks_there = DocumentMarks::of(&review, there, &b);
         let docs = [
             ReviewDocument {
                 id: here,
@@ -1522,7 +1521,7 @@ mod tests {
         assert_eq!(step_target(&marks_here, &a, -1), Some(la[2]));
 
         set_texts(&mut a, &[(la[0], "mine now")]);
-        let marks = DocumentMarks::of(&review, here, a.document());
+        let marks = DocumentMarks::of(&review, here, &a);
         let current = current_change(&review, &marks, &a).expect("line 1 still waits");
         assert!(current.edited_since);
         assert_eq!((current.index, current.count), (1, 2));

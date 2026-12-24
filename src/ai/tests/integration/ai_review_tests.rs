@@ -167,12 +167,9 @@ fn an_applied_change_waits_per_line_and_undo_restores_the_exact_line() {
     });
     assert_eq!(f.review.changes(DOC).len(), 1);
     assert_eq!(f.review.changes(DOC)[0].name, "Shortened 2 Lines");
-    assert_eq!(
-        f.review.pending_lines(DOC, f.sessions.session.document()),
-        2
-    );
+    assert_eq!(f.review.pending_lines(DOC, &f.sessions.session), 2);
 
-    let pending = f.review.pending(DOC, f.sessions.session.document());
+    let pending = f.review.pending(DOC, &f.sessions.session);
     assert_eq!(pending.len(), 2);
     assert_eq!(
         f.review.undo(
@@ -196,10 +193,7 @@ fn an_applied_change_waits_per_line_and_undo_restores_the_exact_line() {
         b"Undo AI change to Line 2"
     );
     assert_eq!(line(&f.sessions.session, f.l3).text, b"3");
-    assert_eq!(
-        f.review.pending_lines(DOC, f.sessions.session.document()),
-        1
-    );
+    assert_eq!(f.review.pending_lines(DOC, &f.sessions.session), 1);
 }
 
 #[test]
@@ -209,12 +203,8 @@ fn keep_clears_the_marks_without_a_step() {
     f.ai("Edit", |d| set_line_text(d, l1, b"1"));
     let steps = f.sessions.session.history_size();
     f.review
-        .keep(DOC, f.sessions.session.document(), ReviewTarget::default());
-    assert!(
-        f.review
-            .pending(DOC, f.sessions.session.document())
-            .is_empty()
-    );
+        .keep(DOC, &f.sessions.session, ReviewTarget::default());
+    assert!(f.review.pending(DOC, &f.sessions.session).is_empty());
     assert_eq!(f.sessions.session.history_size(), steps);
     assert_eq!(line(&f.sessions.session, f.l1).text, b"1");
 }
@@ -265,11 +255,7 @@ fn inserted_deleted_and_moved_lines_come_back_in_place() {
         f.sessions.session.history_steps().last().unwrap().name,
         b"Undo AI: Rearranged"
     );
-    assert!(
-        f.review
-            .pending(DOC, f.sessions.session.document())
-            .is_empty()
-    );
+    assert!(f.review.pending(DOC, &f.sessions.session).is_empty());
 }
 
 #[test]
@@ -281,12 +267,9 @@ fn style_and_script_info_changes_are_items_too() {
         d.edit_style(0, style_raw_fields(&styles[0]))
             && d.set_script_info(b"Title", b"Episode 1".to_vec())
     });
-    let pending = f.review.pending(DOC, f.sessions.session.document());
+    let pending = f.review.pending(DOC, &f.sessions.session);
     assert_eq!(pending.len(), 2);
-    assert_eq!(
-        f.review.pending_lines(DOC, f.sessions.session.document()),
-        0
-    );
+    assert_eq!(f.review.pending_lines(DOC, &f.sessions.session), 0);
     assert_eq!(
         f.review
             .undo(DOC, &mut f.sessions.session, ReviewTarget::default(), false),
@@ -337,7 +320,7 @@ fn restoring_a_checkpoint_undoes_kept_changes_in_every_tab() {
     f.ai("Tighten", |d| set_line_text(d, l2, b"2"));
     f.ai_on(OTHER, "Tighten", "ai", |d| set_line_text(d, l3, b"3"));
     f.review
-        .keep(DOC, f.sessions.session.document(), ReviewTarget::default());
+        .keep(DOC, &f.sessions.session, ReviewTarget::default());
     f.user(l2, b"2!");
 
     let plan = f.review.checkpoint(second, &f.sessions);
@@ -407,4 +390,31 @@ fn forgetting_a_document_drops_its_changes() {
     f.review.forget(DOC);
     assert!(f.review.changes(DOC).is_empty());
     assert_eq!(f.review.documents(), vec![OTHER]);
+}
+
+#[test]
+fn typing_after_an_undone_ai_change_leaves_nothing_to_review() {
+    let mut f = Fixture::new();
+    let l1 = f.l1;
+    let waiting = |f: &Fixture| f.review.pending(DOC, &f.sessions.session).len();
+    let opened = f.sessions.session.content_id();
+    f.ai("Rewrite", |d| set_line_text(d, l1, b"ai one"));
+    f.ai("Rewrite", |d| set_line_text(d, l1, b"ai two"));
+    let last = f.sessions.session.content_id();
+    assert!(f.sessions.session.fold_steps(opened, last, b"Both"));
+    assert_eq!(waiting(&f), 2);
+
+    assert!(f.sessions.session.undo());
+    assert_eq!(waiting(&f), 0);
+    assert!(f.sessions.session.redo());
+    assert_eq!(waiting(&f), 2);
+
+    assert!(f.sessions.session.undo());
+    f.user(l1, b"mine");
+    assert_eq!(waiting(&f), 0);
+    assert!(f.review.checkpoint(1, &f.sessions).is_empty());
+
+    f.ai("Rewrite", |d| set_line_text(d, l1, b"ai three"));
+    f.user(l1, b"mine again");
+    assert_eq!(waiting(&f), 1);
 }

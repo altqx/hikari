@@ -247,13 +247,13 @@ impl McpReviewHarness {
 
     fn waiting(&self) -> usize {
         let session = self.api.session.lock().unwrap_or_else(|e| e.into_inner());
-        self.review.waiting(DOC_ID, session.document())
+        self.review.waiting(DOC_ID, &session)
     }
 
     fn waiting_change(&self) -> u64 {
         let session = self.api.session.lock().unwrap_or_else(|e| e.into_inner());
         self.review
-            .turns(DOC_ID, session.document())
+            .turns(DOC_ID, &session)
             .first()
             .and_then(|t| t.changes.first())
             .map(|c| c.change)
@@ -284,7 +284,7 @@ fn a_claude_code_edit_waits_in_the_review_panel_until_kept() {
             .session
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        harness.review.turns(DOC_ID, session.document())
+        harness.review.turns(DOC_ID, &session)
     };
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].changes.len(), 1);
@@ -300,9 +300,7 @@ fn a_claude_code_edit_waits_in_the_review_panel_until_kept() {
             .session
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        harness
-            .review
-            .keep(DOC_ID, session.document(), Some(change_id), None);
+        harness.review.keep(DOC_ID, &session, Some(change_id), None);
     }
     assert_eq!(harness.waiting(), 0);
     assert_eq!(harness.history_size(), steps);
@@ -314,7 +312,7 @@ fn a_claude_code_edit_waits_in_the_review_panel_until_kept() {
             .session
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        harness.review.turns(DOC_ID, session.document())
+        harness.review.turns(DOC_ID, &session)
     };
     assert_eq!(after_keep[0].changes[0].waiting, 0);
 }
