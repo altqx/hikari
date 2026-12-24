@@ -31,7 +31,6 @@ use crate::column::{Anchor, ColumnScroll};
 use crate::landing::{Flash, RowFocus};
 use crate::legacy_section::LegacySettings;
 use crate::project_ai_keys::ProjectKeysPage;
-use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
 use crate::sidebar::{
     SIDEBAR_WIDTH_PX, SidebarEntry, SidebarEntryKind, SidebarRowGeometry, build_sidebar_entries,
@@ -608,9 +607,7 @@ impl SettingsPanelView {
             {
                 continue;
             }
-            if !self.row_offered(row.setting)
-                || (row.setting == ids::VIDEO_SUBTITLE_PROVIDER && subtitle_renderers(cx).len() < 2)
-            {
+            if !self.row_offered(row.setting, cx) {
                 continue;
             }
             rows.push(VisibleSettingRow {
