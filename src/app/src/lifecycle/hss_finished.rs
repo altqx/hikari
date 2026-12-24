@@ -53,6 +53,7 @@ struct ReadLines {
 pub(crate) struct FinishedAss {
     lines: HashMap<DocumentId, Arc<FinishedLines>>,
     edited: HashMap<DocumentId, EditedAss>,
+    settled: HashMap<DocumentId, (PathBuf, [u8; 20])>,
 }
 
 impl Global for FinishedAss {}
@@ -128,16 +129,35 @@ pub(crate) fn set_found(id: DocumentId, found: Option<Found>, cx: &mut App) {
     let open = cx.global::<WorkspaceHandle>().0.read(cx).open_documents();
     let open = open.to_vec();
     cx.default_global::<FinishedAss>();
-    cx.update_global::<FinishedAss, _>(|finished, _| {
+    let bar_changed = cx.update_global::<FinishedAss, _>(|finished, _| {
         finished.lines.retain(|id, _| open.contains(id));
         finished.edited.retain(|id, _| open.contains(id));
+        finished.settled.retain(|id, _| open.contains(id));
+        let before = finished
+            .edited
+            .get(&id)
+            .map(|e| (e.is_closed, e.is_baked, e.lines.is_some()));
         finished.lines.remove(&id);
-        finished.edited.remove(&id);
         let Some(found) = found else {
-            return;
+            return false;
         };
         let lines = Arc::new(found.lines);
         if lines.is_edited() {
+            let is_settled = finished
+                .settled
+                .get(&id)
+                .is_some_and(|(ass, content)| *ass == found.ass && *content == found.content);
+            if is_settled {
+                return false;
+            }
+            let same_known = finished
+                .edited
+                .get(&id)
+                .filter(|known| known.ass == found.ass && known.content == found.content);
+            if same_known.is_some_and(|known| known.is_baked) {
+                return false;
+            }
+            let is_closed = same_known.is_some_and(|known| known.is_closed);
             let edited = EditedAss {
                 ass: found.ass,
                 content: found.content,
@@ -145,13 +165,23 @@ pub(crate) fn set_found(id: DocumentId, found: Option<Found>, cx: &mut App) {
                     made_from: found.made_from,
                     lines: Arc::clone(&lines),
                 }),
-                is_closed: false,
+                is_closed,
                 is_baked: false,
             };
             finished.edited.insert(id, edited);
+        } else {
+            finished.edited.remove(&id);
         }
         finished.lines.insert(id, lines);
+        let after = finished
+            .edited
+            .get(&id)
+            .map(|e| (e.is_closed, e.is_baked, e.lines.is_some()));
+        before != after
     });
+    if bar_changed {
+        crate::banners::changed(cx);
+    }
 }
 
 /// A save found that `ass` was edited, and left it alone.
@@ -183,6 +213,13 @@ pub(super) fn replaced_by_save(id: DocumentId, ass: &Path, cx: &mut App) {
     {
         finished.edited.remove(&id);
     }
+    if finished
+        .settled
+        .get(&id)
+        .is_some_and(|(settled, _)| settled == ass)
+    {
+        finished.settled.remove(&id);
+    }
 }
 
 fn name_of(path: &Path) -> String {
@@ -212,7 +249,7 @@ fn edited(id: DocumentId, cx: &App) -> Option<&EditedAss> {
     known(id, cx).filter(|known| !known.is_baked || lines_to_bake(id, cx).is_some())
 }
 
-pub(super) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
+pub(crate) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
     let edited = edited(id, cx).filter(|edited| !edited.is_closed)?;
     let button = |label, command| InlineBarAction {
         icon_role: None,
@@ -241,11 +278,14 @@ pub(super) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
 }
 
 /// The edits aren't needed any more: the next save may replace the file.
-pub(super) fn settle(id: DocumentId, baked: BTreeSet<HssId>, cx: &mut App) {
+pub(crate) fn settle(id: DocumentId, baked: BTreeSet<HssId>, cx: &mut App) {
     let settled = cx.update_global::<FinishedAss, _>(|finished, _| {
         finished.lines.remove(&id);
         if baked.is_empty() {
             let edited = finished.edited.remove(&id)?;
+            finished
+                .settled
+                .insert(id, (edited.ass.clone(), edited.content));
             return Some((edited.ass, edited.content));
         }
         let edited = finished.edited.get_mut(&id)?;
@@ -340,6 +380,7 @@ fn close_bar(id: DocumentId, cx: &mut App) {
             edited.is_closed = true;
         }
     });
+    crate::banners::changed(cx);
 }
 
 type TabCommand = fn(DocumentId, &mut App);

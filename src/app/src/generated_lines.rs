@@ -355,7 +355,12 @@ pub(crate) fn follow_media(cx: &mut App) {
     let same = before.size == seen.size
         && before.frame_times == seen.frame_times
         && before.sound == seen.sound;
-    cx.default_global::<Runs>().media.insert(document, seen);
+    let may_match_finished = before.frame_times != seen.frame_times || before.size != seen.size;
+    let runs = cx.default_global::<Runs>();
+    runs.media.insert(document, seen);
+    if may_match_finished {
+        runs.looked_for_finished.remove(&document);
+    }
     if !same {
         make_all_again(document, cx);
     }
@@ -771,7 +776,9 @@ pub(crate) fn see_video(document: DocumentId, frame_times: FrameTimes, cx: &mut 
         frame_times: Some(frame_times),
         ..SeenMedia::default()
     };
-    cx.default_global::<Runs>().media.insert(document, seen);
+    let runs = cx.default_global::<Runs>();
+    runs.media.insert(document, seen);
+    runs.looked_for_finished.remove(&document);
 }
 
 #[cfg(test)]
@@ -975,6 +982,92 @@ tag: 1c &H000000FF &H00FF0000
             let view = generated_lines(id, cx).unwrap();
             let made = &view.lines[&source];
             assert!(made.iter().any(|line| line.text.ends_with("high")));
+        });
+    }
+
+    const FRAMES: &str = "HikariSub Source 1
+playres: 1920 1080
+
+[style Default]
+font: 40 Arial
+
+@aaaaaaaa 0 1
+style: Default
+> {\\fad(200,0)}Split
+
+[effect eeeeeeee] frames
+source: aaaaaaaa
+animations: bake
+";
+
+    #[gpui::test]
+    fn a_hand_edited_ass_for_frames_is_noticed_once_frame_times_arrive(cx: &mut TestAppContext) {
+        use crate::lifecycle::hss_finished;
+        use std::collections::BTreeSet;
+
+        let times = FrameTimes::from_frame_starts(vec![0, 250, 500, 750, 1000]).unwrap();
+        let (_desk, id) = cx.update(|cx| {
+            let desk = Desk::new("finished-frames", cx);
+            install(cx);
+            let hss = desk.folder.join("ep.hss");
+            let ass = desk.folder.join("ep.ass");
+            fs::write(&hss, FRAMES).unwrap();
+            let generators = LineGenerators {
+                inputs: Inputs {
+                    frame_times: Some(times.clone()),
+                    video_size: Some((1920, 1080)),
+                    ..Inputs::default()
+                },
+                ..LineGenerators::default()
+            };
+            let made = generators.run_job(&hss, None, |job| {
+                hikari_hss_compile::compile_file(job).unwrap().bytes
+            });
+            let by_hand = String::from_utf8(made).unwrap().replace("Split", "Hand");
+            fs::write(&ass, &by_hand).unwrap();
+            let args = json!({ "file": hss });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            (desk, id)
+        });
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(hss_finished::bar(id, cx).is_none());
+            see_video(id, times.clone(), cx);
+            make_all_again(id, cx);
+        });
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                hss_finished::bar(id, cx).map(|bar| bar.actions.len()),
+                Some(2)
+            );
+            assert!(hss_finished::lines_of(id, cx).is_some());
+            CommandRegistry::dispatch_global(
+                "app.hss.close_edited_ass_bar",
+                &Value::Null,
+                None,
+                cx,
+            )
+            .unwrap();
+            see_video(id, times.clone(), cx);
+            make_all_again(id, cx);
+        });
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(hss_finished::bar(id, cx).is_none());
+            hss_finished::settle(id, BTreeSet::new(), cx);
+            see_video(id, times, cx);
+            make_all_again(id, cx);
+        });
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(hss_finished::bar(id, cx).is_none());
+            assert!(hss_finished::lines_of(id, cx).is_none());
         });
     }
 }
