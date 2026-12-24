@@ -7,10 +7,7 @@ fn main() {
     if std::env::var_os("CARGO_FEATURE_VCPKG").is_some() {
         let prefix = hikari_vcpkg_build::VcpkgPrefix::discover()
             .unwrap_or_else(|e| panic!("hikari-cmath-sys vcpkg discovery failed:\n{e}"));
-        let probe = prefix
-            .probe_pkg_config(&["hikari-cmath"])
-            .unwrap_or_else(|e| panic!("hikari-cmath-sys pkg-config probe failed:\n{e}"));
-        prefix.emit_probe(&probe);
+        link_alone(&prefix);
         return;
     }
 
@@ -31,6 +28,22 @@ fn main() {
     exact(sources)
         .file(sources.join("dispatch.c"))
         .compile("hikari-cmath-dispatch");
+}
+
+/// Links the library from a folder of its own. In the vcpkg one the linker would also find a static FreeType for
+/// gpui's `-lfreetype`, without the libraries it needs.
+fn link_alone(prefix: &hikari_vcpkg_build::VcpkgPrefix) {
+    let name = prefix.static_lib_filename("hikari-cmath");
+    let library = prefix.lib_dir().join(&name);
+    let folder = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    std::fs::copy(&library, folder.join(&name))
+        .unwrap_or_else(|e| panic!("{} can't be copied: {e}", library.display()));
+    println!("cargo:rerun-if-changed={}", library.display());
+    println!("cargo:rustc-link-search=native={}", folder.display());
+    println!("cargo:rustc-link-lib=static=hikari-cmath");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        println!("cargo:rustc-link-lib=m");
+    }
 }
 
 fn functions(folder: &Path) -> Vec<PathBuf> {
