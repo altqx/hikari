@@ -460,7 +460,7 @@ fn window_empty(window: WindowId, cx: &App) -> bool {
     }
 }
 
-fn activate(window: WindowId, cx: &mut App) {
+pub(crate) fn activate(window: WindowId, cx: &mut App) {
     if let Some(handle) = crate::windows::handle_of(window, cx) {
         let _ = handle.update(cx, |_, window, _| window.activate_window());
     }
