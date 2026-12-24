@@ -1385,10 +1385,14 @@ fn styles_of<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<StyleRec
         .collect()
 }
 
+/// Whether `key` names what a Line was generated from. Only compile writes these.
+pub(crate) fn is_generated_link(key: &[u8]) -> bool {
+    key == KARA_FROM_KEY || key == EFFECT_FROM_KEY
+}
+
 fn generated_from(line: &impl LineFields) -> Option<HssId> {
     line.extra().find_map(|(key, value)| {
-        let is_link = key == KARA_FROM_KEY || key == EFFECT_FROM_KEY;
-        is_link
+        is_generated_link(key)
             .then(|| parse_generated_link_source(value))
             .flatten()
     })
@@ -1714,6 +1718,7 @@ fn build_ass_line(
                 value: entry.encoded_value.as_bytes().to_vec(),
             })
         })
+        .filter(|entry| !is_generated_link(&entry.key))
         .collect();
     if let Some(order) = &line.run_order {
         extradata.push(Extradata {
@@ -1796,7 +1801,7 @@ fn map_generated_lines(
                     value: v,
                 })
                 .collect();
-            extradata.retain(|entry| entry.key != KARA_FROM_KEY && entry.key != EFFECT_FROM_KEY);
+            extradata.retain(|entry| !is_generated_link(&entry.key));
             extradata.push(Extradata {
                 key: link_key.to_vec(),
                 value: link_val.clone(),

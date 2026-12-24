@@ -30,7 +30,7 @@ Three rules hold for every screen:
 
 - **File › Convert to .hss…**, after Export as…. In a `.hss` it is greyed, with "This file is a .hss already" under it, as other greyed items give their reason.
 - **The offer** is the last [bar](#the-bars-3), on an `.ass`: "A HikariSub Source file (.hss) keeps karaoke, effects, notes and groups as they are, and works well with Git." **Convert to .hss…** · **Not now** · ×. It shows once for each user: after any of the three it never comes back, and the command stays in the File menu.
-- **The dialog** says "This makes **ep04.hss** beside ep04.ass and opens it. The subtitles look the same." Then:
+- **The dialog** says "This makes **ep04.hss** beside ep04.ass and opens it. The subtitles look the same." When karaoke Lines without a template have readings, it ends with "except for the readings below" and the list says how many Lines that concerns. Then:
   - **What changes:** one row for each kind the file has, with its count (QC notes, groups; later karaoke and templates). Until karaoke and templates can be edited as `.hss` data, their Lines stay ordinary Lines, here and in the first save of a new document, and the dialog has no row for them. The picture shows the later state.
   - **What isn't carried over:** remarks at the top of the file, an earlier style with the name of a later one (players use the later one), fonts that can't be read, full paths and paths that no relative path reaches from the folder of the `.hss`, and any other row the reader couldn't place, each with its text. With nothing to list, one row: "Everything is carried over."
   - **Scripts that can load when you open the .hss again**, only when there are any: scripts the `.ass` named without saying where they are, so HikariSub didn't find them. Each with its path, and the note "HikariSub asks before it runs one, unless you already allowed it."
@@ -54,7 +54,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 | 3 | Errors in the file | ep04.hss has 3 errors, so it is open read-only. | Show problems · Save a copy… |
 | 4 | Missing include | op.hss can't be found, so its lines and styles are missing here. | Find file… · Remove from this file · × |
 | 5 | Finished `.ass` edited by hand | ep04.ass was changed in another program. Making its lines again would lose those changes. | Bake the edits · Make them again… · × |
-| 6 | Templates not run | This file has 3 templates that haven't run on this computer, so their lines are missing. | Run templates · Trust this folder… · × |
+| 6 | Templates not run | This file has 3 templates that haven't run on this computer, so their lines are missing. While their lines are there from an earlier run: This file has 3 templates that need your permission to run. | Run templates · Trust folder… · × |
 | 7 | Another video | This video has 34,567 frames. The subtitles were timed to one with 34,519. | Use this video · Open another video… · × |
 | 8 | Path outside the project | ep04.mkv is outside the project folder. HikariSub remembers it on this computer only, not in the file. | Choose another video… · × |
 | 9 | The offer, on an `.ass` | [Above](#convert-to-hss-2) | Convert to .hss… · Not now · × |
@@ -65,7 +65,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 - **5: Make them again…** asks first: "Make the lines again? The changes in ep04.ass are lost." **Make them again** · **Cancel**.
 - **7** names what differs: the frames, the frame rate or the length. **Use this video** is one undo step.
 - **8** shows once for each path and file.
-- **The bar for a generated Line** answers a key press, so it goes in front of the others: "This line is made from line 12." **Edit line 12** (primary) · **Change only this line** · **Bake into ordinary lines** · ×. Bake then applies the key press. Escape closes it. [hss-grid.md](hss-grid.md#typing-in-a-generated-line) has the details.
+- **The bar for a generated Line** answers a key press, so it goes in front of the others: "This line is made from line 12." **Edit line 12** (primary) · **Change only this line** (after Delete **Leave only this line out**) · **Bake into ordinary lines** · ×. Bake then applies the key press. Escape closes it. [hss-grid.md](hss-grid.md#typing-in-a-generated-line) has the details.
 
 ## Line details (4)
 
@@ -100,11 +100,22 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 - **Its context menu**, on the source line or its generated lines: **Edit gradient…** (or layers, motion, template), **Reroll** (only when it uses chance), **Bake**, **Hide in the preview** (ticked while its lines are left out of the picture, as with the eye), **Remove gradient**. Removing leaves the source Line, so it is also what Revert did.
 - **Copy effect and Paste effect**, in the Grid's context menu, in Subtitles › Generated lines and as commands. Copy takes the active Line's effect or motion, or karaoke's style with its templates and graphs. Paste gives it to every selected Line of this or another `.hss` in one undo step, with ids and seeds of their own.
   - It takes the place of a Line's own effect or motion. The toast says "Pasted the effect on 3 lines", how many had another, and **Undo**. Changes to single generated Lines of the replaced effect go with it.
-  - Motion goes only on Lines whose every frame the track covers. Effects go on ordinary Lines, templates on karaoke. The toast counts the Lines left out and why.
+  - Motion goes only on Lines whose every frame the track covers. Effects go on ordinary Lines, templates on karaoke. A Line that a graph names keeps that graph. The toast counts the Lines left out and why.
   - Karaoke takes the copied style. A file without it gets the style, its templates and its graphs. A file whose own style of that name has other templates gets the copy as "OP 2", so its other karaoke stays as it is.
 - **Subtitles › Generated lines ›** Show generated lines (a tick, Ctrl+Shift+L), Bake all, Reroll all, Update rules…, Run templates. The switch only changes the view; each of the others is one undo step, so Bake all doesn't ask. Its toast says "Baked 97 lines" with **Undo**.
 - **Progress:** they are made in the background. The fold says "Making 79 lines…"; after a second a task toast shows with **Cancel**. The earlier result stays in the picture until the new one is ready.
 - **An error** shows on the fold, "Couldn't make lines · gradient needs two points", and in Problems. Enter or a click on it opens Problems.
+
+### Template gallery
+
+**Karaoke templates…** in the Grid's context menu on a karaoke block, and in the Template editor, opens a window of cards. Each card is a set of templates that together give karaoke one look.
+
+- **Where they come from:** the file's own templates, one card for each style that has some, with **In use** on the ones the line has now; the user's saved ones; HikariSub's; and those of plugins.
+- **Every card shows the user's own line**, drawn by the picture's renderer on the video's current frame, with the whole song in the run so that turn-taking effects look as they will. The one under the pointer, else the chosen one, moves and also shows on the video in its place. A picture that isn't ready leaves the video as it is.
+- **Nothing in the file changes until Apply.** Apply, Enter or a double click makes the set the templates of the line's style, in one undo step. Templates for that style alone go, ones for more styles leave it, and ones for every style or from an included file stay. A graph goes only when the style's karaoke is all it makes lines from: one with chosen lines, for every style, or for other sung lines stays. The window counts templates and graphs apart, names the graphs that go, and says how many karaoke lines change. The random numbers are the ones the card showed.
+- **Keys:** the arrows, Home and End move between cards, Enter applies, Escape closes the window and the video goes back. **Loop the line** plays the line over and over.
+- **Lua:** HikariSub's own templates run at once. A card with Lua from a plugin, or from a saved file that the user didn't make here, shows no picture and has **Run and show…**, which asks first. The same goes for the file's own cards while its Lua waits for a yes; HikariSub's cards then run without the file's other templates.
+- **Save to your templates…** keeps the chosen card for other files, as a small `.hss` in `karaoke-templates` in the settings folder. **Delete…** takes one out again.
 
 ## Export (8)
 

@@ -107,6 +107,12 @@ impl HssBinding {
         )
     }
 
+    /// The id of the open file's own karaoke block that `line` shows or is a part of.
+    pub fn karaoke_id(&self, line: LineId) -> Option<&HssId> {
+        let origin = self.origin(line)?;
+        self.is_own_karaoke(line).then_some(&origin.id)
+    }
+
     /// The open file's own karaoke block that `line` shows or is a part of, as it is now.
     pub fn karaoke_block(&self, line: LineId) -> Option<&KaraokeBlock> {
         let origin = self.origin(line)?;
@@ -128,6 +134,14 @@ impl HssBinding {
             HssBlock::Karaoke(block) => Some(block),
             _ => None,
         }
+    }
+
+    pub(crate) fn kanji_spans(&self, line: LineId) -> Vec<usize> {
+        let is_kanji = self.origin(line).is_some_and(|origin| {
+            matches!(origin.kind, OriginKind::KaraokePart(KaraokePart::Kanji))
+        });
+        let block = self.karaoke_block(line).filter(|_| is_kanji);
+        block.map_or_else(Vec::new, KaraokeBlock::kanji_tag_spans)
     }
 
     pub(crate) fn shows_karaoke(&self) -> bool {

@@ -74,9 +74,15 @@ hss-ass-not-made = The file has a problem in line { $line } of { $file }.
 
 hss-convert-title = Convert to .hss
 
-hss-convert-makes-beside = This makes { $hss } beside { $ass } and opens it. The subtitles look the same.
+hss-convert-makes-beside = This makes { $hss } beside { $ass } and opens it.
 
-hss-convert-makes = This makes { $hss } and opens it. The subtitles look the same.
+hss-convert-makes = This makes { $hss } and opens it.
+
+# Follows hss-convert-makes or hss-convert-makes-beside.
+hss-convert-looks-same = The subtitles look the same.
+
+# Follows hss-convert-makes or hss-convert-makes-beside. The list under it has hss-convert-readings.
+hss-convert-looks-same-otherwise = The subtitles look the same, except for the readings below.
 
 hss-convert-changes = What changes
 
@@ -88,6 +94,12 @@ hss-convert-notes = { $count ->
 hss-convert-groups = { $count ->
     [one] { $count } group gets its own place in the file
    *[other] { $count } groups get their own place in the file
+}
+
+# Readings are the small text over karaoke syllables. An .ass file writes them after |, and # for one more highlight.
+hss-convert-readings = { $count ->
+    [one] { $count } karaoke line no longer shows its readings (|) and highlight marks (#) as text on the video
+   *[other] { $count } karaoke lines no longer show their readings (|) and highlight marks (#) as text on the video
 }
 
 hss-convert-left-behind = What isn’t carried over
@@ -178,15 +190,19 @@ hss-bar-graphs = { $count ->
    *[other] This file has { $count } graphs with Lua code that haven’t run on this computer, so their lines are missing.
 }
 
+hss-bar-templates-waiting = { $count ->
+    [one] This file has { $count } template that needs your permission to run.
+   *[other] This file has { $count } templates that need your permission to run.
+}
+
+hss-bar-graphs-waiting = { $count ->
+    [one] This file has { $count } graph with Lua code that needs your permission to run.
+   *[other] This file has { $count } graphs with Lua code that need your permission to run.
+}
+
 hss-bar-run-templates = Run templates
 
 hss-bar-run-graphs = Run graphs
-
-hss-bar-trust-folder = Trust this folder…
-
-hss-trust-folder-title = Trust this folder?
-
-hss-trust-folder-text = The Lua code of templates and graphs in { $folder } then runs without asking. You can change this in Settings › General › Trusted folders.
 
 hss-run-lua-title = Run this file’s Lua code?
 
@@ -246,6 +262,8 @@ hss-problem-default-editions = Only one edition can be the default.
 
 hss-problem-two-effects = Another block already makes lines from the line { $id }, so this one doesn’t. Bake that one first to use both.
 
+hss-problem-two-effects-on-line = Another block already makes lines from line { $line }, so this one doesn’t. Bake that one first to use both.
+
 hss-problem-chapter-parent = This chapter can’t be in the chapter that it names.
 
 hss-problem-syllable-order = This syllable starts before the one above it.
@@ -297,6 +315,9 @@ hss-bake-bar-edit = Edit line { $line }
 # Keeps the line generated and stores the change beside its source
 hss-bake-bar-change = Change only this line
 
+# In the place of “Change only this line” after Delete: it does so at once
+hss-bake-bar-leave-out = Leave only this line out
+
 hss-bake-bar-bake = Bake into ordinary lines
 
 hss-generated-bake = Bake
@@ -315,6 +336,12 @@ hss-reroll-choose = Choose the look you like best. Escape keeps the one you have
 
 hss-reroll-try = Try { $number }
 
+# In the place of a picture that isn’t there yet
+hss-reroll-making = Making…
+
+# Said instead of a small picture of how generated lines will look
+hss-picture-not-drawn = The picture of these lines can’t be drawn.
+
 hss-reroll-six-more = Six more
 
 hss-reroll-also-changes = { $count ->
@@ -324,11 +351,98 @@ hss-reroll-also-changes = { $count ->
 
 hss-reroll-all-alike = Every try looks the same: random numbers don’t change this line.
 
+hss-gallery-open = Karaoke templates…
+
+hss-gallery-title = Karaoke templates
+
+hss-gallery-this-file = In this file
+
+hss-gallery-yours = Your templates
+
+hss-gallery-shipped = From HikariSub
+
+hss-gallery-plugins = From plugins
+
+hss-gallery-of-style = Templates of the style { $style }
+
+hss-gallery-in-use = In use
+
+hss-gallery-keeps = { $style } has these templates now.
+
+hss-gallery-changes = { $count ->
+    [one] Apply gives them to the style { $style }: { $count } karaoke line changes.
+   *[other] Apply gives them to the style { $style }: { $count } karaoke lines change.
+}
+
+hss-gallery-replaces = { $count ->
+    [one] { $count } template it has now is replaced.
+   *[other] { $count } templates it has now are replaced.
+}
+
+hss-gallery-removes-graphs = { $count ->
+    [one] { $count } graph for this karaoke is removed: { $names }.
+   *[other] { $count } graphs for this karaoke are removed: { $names }.
+}
+
+hss-gallery-stays = { $count ->
+    [one] { $count } template for other styles too, or from an included file, stays.
+   *[other] { $count } templates for other styles too, or from an included file, stay.
+}
+
+hss-gallery-graphs-stay = { $count ->
+    [one] { $count } graph stays and also makes lines from this karaoke.
+   *[other] { $count } graphs stay and also make lines from this karaoke.
+}
+
+hss-gallery-apply = Apply
+
+hss-gallery-loop = Loop the line
+
+hss-gallery-save-ask = Save to your templates…
+
+hss-gallery-save = Save
+
+hss-gallery-name = Name
+
+hss-gallery-name-empty = Give it a name.
+
+hss-gallery-name-taken = One of your templates has this name already.
+
+hss-gallery-not-saved = It couldn’t be saved in your settings folder.
+
+hss-gallery-delete-ask = Delete…
+
+hss-gallery-delete = Delete
+
+hss-gallery-delete-title = Delete this template?
+
+hss-gallery-delete-text = “{ $title }” is taken out of your templates. Files that use it keep theirs.
+
+hss-gallery-not-deleted = It couldn’t be deleted.
+
+hss-gallery-holds-lua = This one holds Lua code from someone else, so it hasn’t run yet.
+
+hss-gallery-run-ask = Run and show…
+
+hss-gallery-run = Run and show
+
+hss-gallery-run-title = Run this template’s Lua code?
+
+hss-gallery-run-text = Run “{ $title }” only if you trust where it comes from.
+
+hss-gallery-no-karaoke = This file has no karaoke line
+
+# The undo step of applying a template from the gallery
+hss-gallery-step = Apply karaoke templates
+
 hss-generated-remove = Remove effect
 
 hss-generated-undo = Undo
 
 hss-change-line = Change only this line
+
+# In the menu of a generated line: opens a window
+hss-change-line-menu = Change only this line…
 
 # { $line } is the number of the source line
 hss-change-stays = Line { $line } makes this line. Your change stays when its lines are made again.
@@ -481,6 +595,20 @@ hss-problem-includes-too-large = The included files are too many or too large.
 
 hss-problem-id-in-two-files = { $first } and { $second } both have the id { $id }.
 
+hss-bar-other-frames = This video has { $now } frames. The subtitles were timed to one with { $was }.
+
+hss-bar-other-rate = This video has { $now } frames per second. The subtitles were timed to one with { $was }.
+
+hss-bar-other-length = This video is { $now } long. The subtitles were timed to one of { $was }.
+
+hss-bar-use-this-video = Use this video
+
+hss-bar-open-another-video = Open another video…
+
+hss-bar-local-video = { $file } is outside the project folder. HikariSub remembers it on this computer only, not in the file.
+
+hss-bar-choose-another-video = Choose another video…
+
 hss-compile-warning = Warning: { $text }
 
 hss-compile-no-format = HikariSub can’t tell the format from the name { $file }. Name it with --format.
@@ -490,6 +618,10 @@ hss-compile-only-for-ass = { $option } works only for ASS.
 hss-compile-over-its-source = The .hss is made of this file, so it wasn’t replaced. Choose another name.
 
 hss-compile-not-written = This file couldn’t be written. If there was one before, it is unchanged.
+
+hss-compile-names-no-video = This block needs the frame times of a video. Name the video in the header of the .hss, as in “video: ep01.mkv”, or export the file from HikariSub.
+
+hss-compile-video-unread = This block needs the frame times of { $video }, which can’t be read. Correct the “video:” in the header of the .hss, or export the file from HikariSub.
 
 hss-problem-cant-make-lines = HikariSub can’t make lines from this block yet.
 

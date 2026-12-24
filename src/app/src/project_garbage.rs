@@ -2,16 +2,18 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::App;
-use hikari_document::DocumentId;
 use hikari_document::document_files::{
     ProjectGarbageEdit, aegisub_decimal, aspect_garbage, relative_file_path,
 };
+use hikari_document::{DocumentId, SavePlan, SubtitleDocument};
+use hikari_hss_session::HssBinding;
 use hikari_panel_grid::grid_scroll_position;
 use hikari_panel_video::video_panel_in;
 use hikari_settings::WindowId;
 use hikari_shell::WorkspaceHandle;
 use hikari_tools_ui::export_filters_to_save;
 use hikari_video::sources::{KEYFRAMES_FILE_KEY, TIMECODES_FILE_KEY};
+use hikari_workspace::nearest_project_root;
 
 use crate::media_tabs::is_dummy_media;
 use crate::tab_media::{MediaFile, tab_media};
@@ -76,6 +78,41 @@ fn media_file_garbage(
     edits
 }
 
+/// Names the media files outside the Project of a `.hss` by their full paths, which a save leaves out. Those that the file
+/// names already stay as they are.
+pub(crate) fn keep_to_project(plan: &mut SavePlan, cx: &App) {
+    if plan.snapshot.parts.native.is_none() {
+        return;
+    }
+    let named = SubtitleDocument::new(plan.snapshot.parts.clone());
+    if HssBinding::of(&named).is_none() {
+        return;
+    }
+    let Some(media) = tab_media(plan.document, cx) else {
+        return;
+    };
+    let Some(project) = nearest_project_root(&plan.destination) else {
+        return;
+    };
+    let files = [
+        (&b"Audio File"[..], &media.opened_audio),
+        (b"Video File", &media.video),
+        (TIMECODES_FILE_KEY, &media.timecodes),
+        (KEYFRAMES_FILE_KEY, &media.keyframes),
+    ];
+    for (key, file) in files {
+        let is_inside = relative_file_path(&project, Path::new(file))
+            .is_some_and(|path| !path.starts_with("../"));
+        let edits = plan.project_garbage.iter_mut();
+        for edit in edits.filter(|edit| edit.key == key && edit.value.is_some()) {
+            let is_named = !plan.save_as && edit.value == named.project_garbage(key);
+            if !is_dummy_media(file) && !is_inside && !is_named {
+                edit.value = Some(with_forward_slashes(Path::new(file)).into_bytes());
+            }
+        }
+    }
+}
+
 fn edit(key: &[u8], value: Option<Vec<u8>>) -> ProjectGarbageEdit {
     ProjectGarbageEdit {
         key: key.to_vec(),
@@ -108,7 +145,6 @@ fn with_forward_slashes(path: &Path) -> String {
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ass::load_ass;
-    use hikari_document::SubtitleDocument;
     use hikari_panel_video::VideoPanelView;
     use hikari_shell::{
         I18nEntity, WorkspaceEntity, install_shell_globals, note_window_panel,

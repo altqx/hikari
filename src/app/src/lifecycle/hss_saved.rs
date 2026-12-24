@@ -24,21 +24,14 @@ use serde_json::Value;
 
 use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
-use crate::background_save::{Stop, digest, replace};
+use crate::background_save::{NotReplaced, Stop, digest, replace};
 use crate::document_commands::{save_target_of, window_of};
 use crate::line_generators::LineGenerators;
 
-pub(crate) fn after_save(
-    id: DocumentId,
-    file: &Path,
-    first_save: bool,
-    ass: Option<Result<(), NoAss>>,
-    cx: &mut App,
-) {
+/// `may_tell_players` is for the first save of a file that gets no `.ass` beside it.
+pub(crate) fn after_save(id: DocumentId, file: &Path, may_tell_players: bool, cx: &mut App) {
     hss_lua_saved(id, cx);
-    if let Some(written) = ass {
-        tell_ass(id, file, written, cx);
-    } else if first_save && !setting(ids::WORKSPACE_TOLD_HSS_PLAYERS, WindowId(0), cx) {
+    if may_tell_players && !setting(ids::WORKSPACE_TOLD_HSS_PLAYERS, WindowId(0), cx) {
         turn_on(ids::WORKSPACE_TOLD_HSS_PLAYERS, cx);
         tell_players(file, cx);
     }
@@ -61,6 +54,8 @@ pub(crate) enum NoAss {
     WasEdited([u8; 20]),
     NotWritten,
     NotCompiled(CompileFailure),
+    /// A newer save makes it, or nobody waits for it any more.
+    Stopped,
 }
 
 /// The user's edits in an ASS are baked or given up, so one save may replace this content of it.
@@ -131,6 +126,10 @@ impl AssCopy {
         ass_beside(&self.file)
     }
 
+    pub(crate) fn hss(&self) -> &Path {
+        &self.file
+    }
+
     pub(crate) fn write(&self, document: &SubtitleDocument, stop: &Stop) -> Result<(), NoAss> {
         let ass = self.path();
         let before = match fs::read(&ass) {
@@ -151,9 +150,14 @@ impl AssCopy {
             baked.ok_or_else(|| NoAss::WasEdited(digest(bytes)))
         });
         let baked = baked.transpose()?.unwrap_or_default();
-        let compiled = self.generators.run(&self.file, |generators| {
+        let mut generators = self.generators.clone();
+        generators.inputs.stop = stop.into();
+        let compiled = generators.run(&self.file, |generators| {
             compile(document, &self.file, &ass, generators)
         });
+        if generators.inputs.stop.is_stopped() {
+            return Err(NoAss::Stopped);
+        }
         let compiled = compiled.map_err(NoAss::NotCompiled)?;
         if let Some(bytes) = edited.filter(|_| !baked.is_empty()) {
             let made = decode_generated(&compiled.bytes).lines;
@@ -167,7 +171,10 @@ impl AssCopy {
                 let store = self.replaced.as_ref().ok_or(NoAss::NotWritten)?;
                 keep_replaced_file(store, &ass, before).map_err(|_| NoAss::NotWritten)?;
             }
-            replace(&target, before, &compiled.bytes, stop).map_err(|_| NoAss::NotWritten)?;
+            replace(&target, before, &compiled.bytes, stop).map_err(|why| match why {
+                NotReplaced::Stopped => NoAss::Stopped,
+                NotReplaced::Changed | NotReplaced::Failed(_) => NoAss::NotWritten,
+            })?;
         }
         self.written.wrote(&target, &compiled.bytes);
         Ok(())
@@ -221,7 +228,10 @@ fn name_of(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut App) {
+pub(crate) fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut App) {
+    if written == Err(NoAss::Stopped) {
+        return;
+    }
     let Err(why) = written else {
         cx.default_global::<Told>().0.remove(&id);
         super::hss_finished::replaced_by_save(id, &ass_beside(file), cx);
@@ -240,7 +250,7 @@ fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut Ap
             tr_args(cx, "hss-ass-is-another-file", &[("ass", ass.clone())]),
             String::new(),
         ),
-        NoAss::NotWritten => (
+        NoAss::NotWritten | NoAss::Stopped => (
             tr_args(cx, "hss-ass-not-written", &[("ass", ass.clone())]),
             String::new(),
         ),

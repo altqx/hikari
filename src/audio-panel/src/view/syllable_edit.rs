@@ -387,10 +387,12 @@ impl AudioPanelView {
 mod tests {
     use super::*;
     use crate::view::AudioPanelShared;
-    use gpui::{AppContext as _, Keystroke};
+    use gpui::Keystroke;
+    use hikari_audio_core::{DisplayAudio, ram_audio_store};
     use hikari_hss::{HssBlock, parse_hss};
     use hikari_shell::{WorkspaceEntity, WorkspaceHandle, install_shell_globals};
     use hikari_test_support::{run_headless, viewport};
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn the_open_field_gets_the_letters_that_are_audio_keys() {
@@ -406,7 +408,12 @@ mod tests {
             });
             let win = session
                 .open_window(viewport(640, 240), |_, cx| {
-                    cx.new(|cx| AudioPanelView::new(AudioPanelShared::default(), cx))
+                    let audio = DisplayAudio::new(48_000, 48_000, Some(ram_audio_store(1)));
+                    let shared = AudioPanelShared {
+                        audio: Arc::new(Mutex::new(Some(Arc::new(audio)))),
+                        ..AudioPanelShared::default()
+                    };
+                    cx.new(|cx| AudioPanelView::new(shared, cx))
                 })
                 .await?;
             let _ = session.capture_frame(win)?;
@@ -414,6 +421,8 @@ mod tests {
                 let panel = view.downcast::<AudioPanelView>().expect("the Audio panel");
                 window.focus(&panel.focus_handle(cx), cx);
                 panel.update(cx, |panel, cx| {
+                    let x = Keystroke::parse("x").expect("a key");
+                    assert!(panel.key_action(&x, cx).is_some());
                     let input = cx.new(|cx| InputState::new(window, cx));
                     panel.syllable_edit = Some(SyllableEdit {
                         field: SyllableField::Reading,

@@ -44,6 +44,17 @@ editor-line-actor-label-does-not = Line actor label. Does not affect the appeara
 
 editor-margins = Margins
 
+editor-line-speaker = Who speaks the line. Empty means the actor
+
+# Read out for an empty Speaker box. $actor: the line's actor
+editor-speaker-is-the-actor = Speaker, empty, Actor is { $actor }
+
+editor-line-status = How far the work on the line is
+
+editor-line-forced = Shows the line even when subtitles are turned off
+
+editor-line-sound-description = Marks the line as a description of a sound, for viewers who can’t hear it
+
 editor-left-margin = Left margin
 
 editor-line-left-margin = Line left margin

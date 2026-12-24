@@ -33,7 +33,7 @@ use crate::drive::ask_drive;
 use crate::lifecycle::hss::{
     NotSaved, encode_for_save, tell_local_paths, tell_not_saved, tell_unreachable,
 };
-use crate::lifecycle::hss_saved::{AssCopy, NoAss, after_save, ass_beside};
+use crate::lifecycle::hss_saved::{AssCopy, NoAss, after_save, tell_ass};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
 static NEXT_SAVE_PERMIT: AtomicU64 = AtomicU64::new(1);
@@ -139,6 +139,12 @@ pub(crate) enum NotReplaced {
     Failed(String),
 }
 
+impl From<&Stop> for hikari_hss_generate::Stop {
+    fn from(Stop(is_set): &Stop) -> Self {
+        Arc::clone(is_set).into()
+    }
+}
+
 /// Writes `bytes` to `target`, unless it no longer holds `found` once they are on its drive, and gives `found` back.
 pub(crate) fn replace(
     target: &Path,
@@ -174,10 +180,14 @@ struct Asked {
     number: u64,
     limits: SaveLimits,
     stop: Stop,
+    /// The `.ass` that is made once this save is over.
+    makes_ass: Option<SaveTarget>,
+    /// Whether this is that `.ass` itself.
+    is_ass: bool,
 }
 
 struct Saves {
-    queue: SaveQueue<Finished, Saved>,
+    queue: SaveQueue<Ended, Saved>,
     asked: Vec<Asked>,
     waiting: Vec<(Awaited, Then)>,
     /// The version of each document that its autosave holds in place of a save that doesn't end.
@@ -186,6 +196,7 @@ struct Saves {
     writes: u64,
     ours: OurWrites,
     in_background: bool,
+    quits: bool,
     _wake: Task<()>,
 }
 
@@ -341,6 +352,11 @@ struct SaveWork {
     ass: Option<AssCopy>,
 }
 
+enum Ended {
+    Save(Box<Finished>),
+    Ass(DocumentId, PathBuf, Result<(), NoAss>),
+}
+
 struct Finished {
     save: StartedSave,
     version: Option<u64>,
@@ -360,7 +376,7 @@ struct Written {
 struct HssWritten {
     local_paths: Vec<LocalPath>,
     moved: Option<MovedPaths>,
-    ass: Option<Result<(), NoAss>>,
+    ass: Option<(AssCopy, SubtitleDocument)>,
 }
 
 enum NotWritten {
@@ -437,10 +453,7 @@ impl SaveWork {
                 written.hss = Some(HssWritten {
                     local_paths: save.local_paths,
                     moved: save.moved,
-                    ass: self.ass.as_ref().map(|ass| {
-                        catch_unwind(AssertUnwindSafe(|| ass.write(&document, &self.stop)))
-                            .unwrap_or(Err(NoAss::NotWritten))
-                    }),
+                    ass: self.ass.take().map(|ass| (ass, document)),
                 });
                 Ok(written)
             }
@@ -523,10 +536,11 @@ fn install(cx: &mut App) {
         writes: 0,
         ours: OurWrites::default(),
         in_background,
+        quits: false,
         _wake: wake,
     });
     cx.on_app_quit(|cx| {
-        drain(cx);
+        drain_to_quit(cx);
         async {}
     })
     .detach();
@@ -557,10 +571,8 @@ pub(crate) fn write_in_background(save: StartedSave, content: Content, done: Sav
     let ass = (!save.limits.no_ass_copy)
         .then(|| AssCopy::wanted(document, &destination, cx))
         .flatten();
-    let mut targets = vec![target.clone()];
-    if let Some(ass) = &ass {
-        targets.push(target_of(&ass.path(), cx));
-    }
+    let targets = vec![target.clone()];
+    let makes_ass = ass.as_ref().map(|ass| target_of(&ass.path(), cx));
     let stop = Stop::default();
     let holds_document = matches!(content, Content::Own);
     let work = SaveWork {
@@ -575,13 +587,18 @@ pub(crate) fn write_in_background(save: StartedSave, content: Content, done: Sav
     };
     let saves = cx.global_mut::<Saves>();
     saves.given_up.remove(&document);
+    let older_copies = saves.asked.iter().filter(|asked| {
+        asked.is_ass && asked.document == document && Some(&asked.target) == makes_ass.as_ref()
+    });
+    older_copies.for_each(|copy| copy.stop.set());
     let in_background = saves.in_background;
     let ticket = saves.queue.ask(SaveJob {
         document,
         destination,
         targets,
         save_as,
-        work: Box::new(move || work.run()),
+        is_copy: false,
+        work: Box::new(move || Ended::Save(Box::new(work.run()))),
         waiter: done,
     });
     saves.asked.push(Asked {
@@ -591,6 +608,8 @@ pub(crate) fn write_in_background(save: StartedSave, content: Content, done: Sav
         number,
         limits,
         stop,
+        makes_ass,
+        is_ass: false,
     });
     if in_background {
         if is_held_back(ticket, cx) {
@@ -600,6 +619,66 @@ pub(crate) fn write_in_background(save: StartedSave, content: Content, done: Sav
     } else {
         drain(cx);
     }
+}
+
+/// Makes the `.ass` beside a saved `.hss`, unless a later save does.
+fn make_ass(
+    document: DocumentId,
+    number: u64,
+    ass: AssCopy,
+    content: SubtitleDocument,
+    cx: &mut App,
+) {
+    let path = ass.path();
+    let target = target_of(&path, cx);
+    let saves = cx.global_mut::<Saves>();
+    let is_later = |asked: &Asked| {
+        asked.document == document
+            && asked.number > number
+            && asked.makes_ass.as_ref() == Some(&target)
+    };
+    if saves.asked.iter().any(is_later) {
+        return;
+    }
+    let stop = Stop::default();
+    let work = {
+        let stop = stop.clone();
+        move || {
+            let file = ass.hss().to_path_buf();
+            let write = AssertUnwindSafe(|| ass.write(&content, &stop));
+            let written = catch_unwind(write).unwrap_or(Err(NoAss::NotWritten));
+            Ended::Ass(document, file, written)
+        }
+    };
+    let ticket = saves.queue.ask(SaveJob {
+        document,
+        destination: path,
+        targets: vec![target.clone()],
+        save_as: false,
+        is_copy: true,
+        work: Box::new(work),
+        waiter: Box::new(|_, _| ()),
+    });
+    saves.asked.push(Asked {
+        ticket,
+        document,
+        target,
+        number,
+        limits: SaveLimits::default(),
+        stop,
+        makes_ass: None,
+        is_ass: true,
+    });
+}
+
+/// As [`drain`], for an exit that can't be put off: an `.ass` that isn't made yet stays as it was.
+pub(crate) fn drain_to_quit(cx: &mut App) -> Vec<DocumentId> {
+    if let Some(saves) = cx.try_global::<Saves>() {
+        let copies = saves.asked.iter().filter(|asked| asked.is_ass);
+        copies.for_each(|copy| copy.stop.set());
+        cx.global_mut::<Saves>().quits = true;
+    }
+    drain(cx)
 }
 
 fn finish_ended(cx: &mut App) {
@@ -623,6 +702,10 @@ pub(crate) fn drain(cx: &mut App) -> Vec<DocumentId> {
             failed.extend(queue.saving());
             break;
         };
+        if matches!(ended.result, Some(Ended::Ass(..))) {
+            finish(ended, cx);
+            continue;
+        }
         let document = ended.document;
         failed.retain(|&id| id != document);
         if !finish(ended, cx) {
@@ -632,7 +715,7 @@ pub(crate) fn drain(cx: &mut App) -> Vec<DocumentId> {
     failed
 }
 
-fn finish(ended: EndedSave<Finished>, cx: &mut App) -> bool {
+fn finish(ended: EndedSave<Ended>, cx: &mut App) -> bool {
     let EndedSave {
         ticket,
         document,
@@ -641,7 +724,14 @@ fn finish(ended: EndedSave<Finished>, cx: &mut App) -> bool {
         ..
     } = ended;
     let answer = match result {
-        Some(finished) => apply_finished(finished, cx),
+        Some(Ended::Save(finished)) => apply_finished(*finished, cx),
+        Some(Ended::Ass(id, hss, written)) => {
+            if written.is_ok() {
+                record_write(target_of(&destination, cx), cx);
+            }
+            tell_ass(id, &hss, written, cx);
+            Ok(Value::Null)
+        }
         None => {
             tell_not_written(document, &destination, SAVE_FAILED, cx);
             Err(not_written(&destination, "the save did not run"))
@@ -722,10 +812,12 @@ fn apply_finished(finished: Finished, cx: &mut App) -> Result<Value, SaveFailure
     }
     set_file_format(&file, format, cx);
     if let Some(hss) = written.hss {
-        if hss.ass == Some(Ok(())) {
-            record_write(target_of(&ass_beside(&file), cx), cx);
+        after_save(id, &file, tab_file.is_none() && hss.ass.is_none(), cx);
+        if let Some((ass, content)) = hss.ass
+            && !cx.global::<Saves>().quits
+        {
+            make_ass(id, number, ass, content, cx);
         }
-        after_save(id, &file, tab_file.is_none(), hss.ass, cx);
         tell_local_paths(id, &file, hss.local_paths, cx);
         if let Some(moved) = hss.moved.filter(|_| save_as) {
             tell_unreachable(id, &file, moved, cx);
@@ -824,6 +916,11 @@ pub(crate) fn saving(awaited: &Awaited, cx: &App) -> Vec<DocumentId> {
 pub(crate) fn give_up(documents: &[DocumentId], cx: &mut App) {
     commit_pending_edits(cx);
     for &id in documents {
+        let saves = cx.try_global::<Saves>();
+        if saves.is_some_and(|saves| saves.queue.only_makes_copies(id)) {
+            leave_behind(id, true, cx);
+            continue;
+        }
         cx.spawn(async move |cx| {
             let kept = crate::lifecycle::keep_as_autosave(id, cx).await;
             cx.update(|cx| match kept {
@@ -936,10 +1033,10 @@ pub(crate) mod tests {
 
     use gpui::{AppContext as _, Entity, TestAppContext};
     use hikari_document::Command;
-    use hikari_settings::WindowId;
+    use hikari_settings::{Defaults, WindowId, ids};
     use hikari_shell::{
-        CommandRegistry, I18nEntity, I18nHandle, WorkspaceEntity, install_shell_globals,
-        set_app_log_sink,
+        CommandRegistry, I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
+        install_shell_globals, set_app_log_sink,
     };
     use hikari_subtitle::{Line, SharedLine};
     use hikari_task_pool::TaskPool;
@@ -1087,6 +1184,47 @@ pub(crate) mod tests {
         assert!(desk.text("a.ass").contains("first"));
         assert!(desk.text("b.ass").contains("third"));
         cx.read(|cx| assert!(desk.workspace.read(cx).session(id, cx).is_none()));
+    }
+
+    #[gpui::test]
+    fn a_hss_is_saved_before_its_ass_is_made_and_a_quit_makes_none(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let desk = Desk::new("ass-after", cx);
+            desk.start.send(()).unwrap();
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings.clone()));
+            settings.update(cx, |settings, cx| {
+                let on = settings.set(ids::DOCUMENTS_ALSO_WRITE_ASS, true, cx);
+                on.unwrap();
+            });
+            let source = "HikariSub Source 1\n\n[style Default]\nfont: 40 Arial\n\n\
+                @aaaaaaaa 0 1\nstyle: Default\n> Abc\n";
+            let file = desk.folder.join("ep.hss");
+            fs::write(&file, source).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+
+            let go = hold_saves(cx);
+            desk.type_text(id, "first", cx);
+            desk.save(id, "first", None, cx);
+            let hold_ass = hold_saves(cx);
+            go.send(()).unwrap();
+            let saved = cx.global_mut::<Saves>().queue.wait_for_next().unwrap();
+            assert!(finish(saved, cx));
+            assert_eq!(desk.answers.take(), [("first", true)]);
+            assert!(!desk.is_dirty(id, cx) && !are_over(&Awaited::All, cx));
+            assert!(!desk.folder.join("ep.ass").exists());
+            hold_ass.send(()).unwrap();
+            drain(cx);
+            assert!(desk.text("ep.ass").contains("first"));
+
+            desk.type_text(id, "last", cx);
+            desk.save(id, "last", None, cx);
+            assert_eq!(drain_to_quit(cx), []);
+            assert!(desk.text("ep.hss").contains("last"));
+            assert!(desk.text("ep.ass").contains("first"));
+        });
     }
 
     #[gpui::test]

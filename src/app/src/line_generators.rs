@@ -1,19 +1,39 @@
 //! Makes the Lines of a `.hss`, or finds them in the cache or in its finished `.ass`.
 
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf, absolute};
 use std::sync::Arc;
 
 use gpui::{App, Global};
 use hikari_document::DocumentId;
-use hikari_hss::{GeneratorProvider, HssId};
-use hikari_hss_generate::{
-    CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, Generators, Inputs,
+use hikari_export::ExportOptions;
+use hikari_ffms2::Ffms2DecoderFactory;
+use hikari_font_sys::LibassFontService;
+use hikari_fonts::{FontAttachment, FontServicePort};
+use hikari_fonts_ui::{FontCatalogsHandle, FontServiceGlobal};
+use hikari_hss::{
+    CompileError, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorProvider, GraphBlock,
+    HssBlock, HssId, KaraokeBlock, MotionBlock, TemplateBlock,
 };
+use hikari_hss_compile::{CompileJob, Target, own_fonts, reads_frame_times};
+use hikari_hss_generate::{
+    CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, Generators, Inputs, LuaPermission,
+    Services, Stop,
+};
+use hikari_matroska::mux::resolved;
+use hikari_settings::WindowId;
+use hikari_shell::{RememberedLua, WorkspaceHandle};
 use hikari_tools_ui::hss_export::WithGenerators;
+use hikari_workspace::nearest_project_root;
 
+use crate::api_host::ApiVideoDecoders;
+use crate::audio_wiring::index_files_in;
 use crate::file_fonts::FileFonts;
-use crate::lifecycle::hss_finished::{lines_of, may_use_finished_lines};
+use crate::lifecycle::hss_finished::{lines_of, may_use_finished_lines, may_use_finished_lines_in};
+use crate::mux::open_saved_hss;
+use crate::named_video::{NamedVideo, ReadVideo, VideoReader};
+use crate::projects::{TrustedFolders, real_folder};
 
 const CACHE_FOLDER: &str = "generated";
 const LUA_VERSION: &str = include_str!("../../../ports/luajit/vcpkg.json");
@@ -25,6 +45,14 @@ impl Global for AppCache {}
 pub(crate) fn install_cache(user_cache: &Path, cx: &mut App) {
     let cache = GeneratedCache::new(user_cache.join(CACHE_FOLDER));
     cx.set_global(AppCache(Arc::new(cache)));
+}
+
+/// What the Lines of a saved file need on the command line, which has no window.
+pub(crate) fn install_for_command(user_cache: &Path, cx: &mut App) {
+    install_cache(user_cache, cx);
+    let index_files = Some(index_files_in(user_cache));
+    let videos = Ffms2DecoderFactory::new(0, crate::media_helper_path(), index_files);
+    cx.set_global(ApiVideoDecoders(Arc::new(videos)));
 }
 
 fn app_cache(cx: &App) -> Option<Arc<GeneratedCache>> {
@@ -41,6 +69,7 @@ pub(crate) struct LineGenerators {
     changed_source: Option<HssId>,
     fonts: Option<Arc<FileFonts>>,
     cache: Option<Arc<GeneratedCache>>,
+    leaves_lines_out: bool,
 }
 
 impl LineGenerators {
@@ -53,16 +82,7 @@ impl LineGenerators {
             fonts: crate::generated_lines::fonts(document, cx)
                 .or_else(|| FileFonts::of(document, None, cx)),
             cache: is_cached.then(|| app_cache(cx)).flatten(),
-        }
-    }
-
-    pub(crate) fn for_command(inputs: Inputs, fonts: Arc<FileFonts>, cx: &App) -> Self {
-        Self {
-            inputs,
-            finished: None,
-            changed_source: None,
-            fonts: Some(fonts),
-            cache: app_cache(cx),
+            leaves_lines_out: false,
         }
     }
 
@@ -79,11 +99,39 @@ impl LineGenerators {
 
     /// `file` is where the `.hss` is saved, or would be.
     pub(crate) fn run<R>(&self, file: &Path, make: impl FnOnce(&dyn GeneratorProvider) -> R) -> R {
+        if self.leaves_lines_out {
+            return make(&NoLines);
+        }
         self.with_setup(file, |setup| {
             let generators = CachedGenerators::new(setup);
             make(&match &self.changed_source {
                 Some(source) => generators.with_places_of(source.clone()),
                 None => generators,
+            })
+        })
+    }
+
+    /// As [`Self::run`], as a compile of `file` to ASS.
+    pub(crate) fn run_job<R>(
+        &self,
+        file: &Path,
+        project: Option<&Path>,
+        make: impl FnOnce(&CompileJob<'_>) -> R,
+    ) -> R {
+        self.run(file, |generators| {
+            make(&CompileJob {
+                file,
+                project,
+                output: file,
+                target: Target::Ass {
+                    include_sources: false,
+                    embed_fonts: false,
+                },
+                forced_only: false,
+                no_sdh: false,
+                app_version: "",
+                export: ExportOptions::default(),
+                generators,
             })
         })
     }
@@ -103,5 +151,256 @@ impl LineGenerators {
             cache: self.cache.as_deref(),
             finished: self.finished.as_deref(),
         })
+    }
+}
+
+/// What makes the Lines of `.hss` files as they are saved. Any thread can use it.
+#[derive(Clone, Default)]
+pub(crate) struct SavedFileGenerators {
+    of_any_file: LineGenerators,
+    font_service: Option<Arc<dyn FontServicePort>>,
+    /// The fonts of the folders, which come after a file's own ones.
+    fonts: Vec<FontAttachment>,
+    trusts_all: bool,
+    trusted: TrustedFolders,
+    remembered: RememberedLua,
+    /// What the open videos give the files that are open too.
+    open: HashMap<PathBuf, Inputs>,
+    videos: Option<VideoReader>,
+}
+
+/// The video that a saved file is muxed with.
+#[derive(Clone, Copy)]
+pub(crate) struct MuxedVideo<'a> {
+    pub file: &'a Path,
+    pub size: Option<(u32, u32)>,
+}
+
+impl SavedFileGenerators {
+    /// `window` is the one whose settings count.
+    pub(crate) fn for_app(window: WindowId, stop: Stop, cx: &App) -> Self {
+        let service = cx.try_global::<FontServiceGlobal>();
+        let catalogs = cx.try_global::<FontCatalogsHandle>();
+        let fonts = catalogs.map(|catalogs| catalogs.0.read(cx).environment().external_fonts);
+        let cache = app_cache(cx).filter(|_| may_use_finished_lines_in(window, cx));
+        Self {
+            of_any_file: LineGenerators {
+                inputs: Inputs {
+                    services: crate::generated_lines::services(cx),
+                    stop,
+                    ..Inputs::default()
+                },
+                cache,
+                ..LineGenerators::default()
+            },
+            font_service: service.map(|service| Arc::clone(&service.0)),
+            fonts: fonts.unwrap_or_default(),
+            trusts_all: false,
+            trusted: TrustedFolders::of(cx),
+            remembered: RememberedLua::of(cx),
+            open: inputs_of_open_files(cx),
+            videos: VideoReader::of(cx),
+        }
+    }
+
+    /// The command line runs Lua only in a Trusted folder, or when `trusts_all`.
+    pub(crate) fn for_command(trusts_all: bool, stop: Stop, cx: &App) -> Self {
+        let fonts = LibassFontService::new();
+        let services = Services {
+            text: Some(Arc::new(fonts.text_measure_port())),
+            glyphs: Some(Arc::new(fonts.glyph_outline_port())),
+            lua_nodes: Some(Arc::new(crate::lua_node_helper())),
+            templater: Some(crate::template_helper()),
+            ..Services::default()
+        };
+        Self {
+            of_any_file: LineGenerators {
+                inputs: Inputs {
+                    services,
+                    stop,
+                    ..Inputs::default()
+                },
+                cache: app_cache(cx),
+                ..LineGenerators::default()
+            },
+            font_service: Some(Arc::new(fonts)),
+            fonts: Vec::new(),
+            trusts_all,
+            trusted: TrustedFolders::of(cx),
+            remembered: RememberedLua::default(),
+            open: HashMap::new(),
+            videos: VideoReader::of(cx),
+        }
+    }
+
+    /// Runs no block, for a compile that only has to tell what else a file holds.
+    pub(crate) fn without_lines(&self) -> Self {
+        let mut without = self.clone();
+        without.of_any_file.leaves_lines_out = true;
+        without
+    }
+
+    pub(crate) fn with_fonts(mut self, of_the_folders: Vec<FontAttachment>) -> Self {
+        self.fonts = of_the_folders;
+        self
+    }
+
+    pub(crate) fn of(&self, file: &Path, muxed: Option<MuxedVideo<'_>>) -> LineGenerators {
+        let source = match self.of_any_file.leaves_lines_out {
+            true => Vec::new(),
+            false => fs::read(file).unwrap_or_default(),
+        };
+        let (own, _) = own_fonts(file, nearest_project_root(file).as_deref(), &source);
+        self.with_own_fonts(file, &source, own, muxed)
+    }
+
+    /// As [`Self::of`], with `source`, the bytes of `file`, and the fonts it brings read already.
+    pub(crate) fn with_own_fonts(
+        &self,
+        file: &Path,
+        source: &[u8],
+        own: Vec<(String, Vec<u8>)>,
+        muxed: Option<MuxedVideo<'_>>,
+    ) -> LineGenerators {
+        let own = own.into_iter().map(|(name, bytes)| FontAttachment {
+            name,
+            bytes: bytes.into(),
+        });
+        let fonts = own.chain(self.fonts.iter().cloned()).collect();
+        let service = self.font_service.clone();
+        let mut generators = self.of_any_file.clone();
+        generators.fonts = service.map(|service| Arc::new(FileFonts::new(service, fonts)));
+        let inputs = &mut generators.inputs;
+        inputs.video_size = muxed.and_then(|muxed| muxed.size);
+        if let Some(open) = self.open.get(&resolved(file)) {
+            inputs.frame_times = open.frame_times.clone();
+            inputs.video_size = inputs.video_size.or(open.video_size);
+            inputs.services.audio = open.services.audio.clone();
+        }
+        if inputs.frame_times.is_none()
+            && let Some(read) = self.video_for(file, source, muxed)
+        {
+            inputs.frame_times = read.frame_times;
+            inputs.video_size = inputs.video_size.or(read.size);
+        }
+        generators.inputs.lua = match self.trusts(file) {
+            true => LuaPermission::Allowed,
+            false => LuaPermission::Only(Arc::new(self.remembered.in_file(file))),
+        };
+        generators
+    }
+
+    /// The video that the file names, or the one it is muxed with. It is read only when the Lines
+    /// depend on its frame times.
+    fn video_for(
+        &self,
+        file: &Path,
+        source: &[u8],
+        muxed: Option<MuxedVideo<'_>>,
+    ) -> Option<ReadVideo> {
+        if !reads_frame_times(file, nearest_project_root(file).as_deref(), source) {
+            return None;
+        }
+        let reader = self.videos.as_ref()?;
+        let stop = &self.of_any_file.inputs.stop;
+        let named = NamedVideo::of(&open_saved_hss(source, file), file);
+        let named = named.and_then(|named| named.read(reader, stop));
+        named
+            .filter(|read| read.frame_times.is_some())
+            .or_else(|| reader.read(muxed?.file, None, stop))
+    }
+
+    pub(crate) fn trusts(&self, file: &Path) -> bool {
+        let full = absolute(file).ok();
+        let folder = full.as_deref().and_then(Path::parent);
+        self.trusts_all || folder.is_some_and(|folder| self.trusted.hold(&real_folder(folder)))
+    }
+}
+
+fn inputs_of_open_files(cx: &App) -> HashMap<PathBuf, Inputs> {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>() else {
+        return HashMap::new();
+    };
+    let workspace = workspace.0.read(cx);
+    let open = workspace.documents().into_iter().filter_map(|id| {
+        let file = resolved(workspace.destination(id)?);
+        Some((file, crate::generated_lines::inputs(id, cx)))
+    });
+    open.collect()
+}
+
+/// Makes nothing of every block.
+struct NoLines;
+
+type Made = Result<Option<Vec<GeneratedAssLine>>, CompileError>;
+
+impl GeneratorProvider for NoLines {
+    fn run_templates(
+        &self,
+        _: &[&TemplateBlock],
+        _: &KaraokeBlock,
+        _: &GeneratorContext<'_>,
+    ) -> Made {
+        Ok(Some(Vec::new()))
+    }
+
+    fn run_graph(&self, _: &GraphBlock, _: &HssBlock, _: &GeneratorContext<'_>) -> Made {
+        Ok(Some(Vec::new()))
+    }
+
+    fn run_effect(&self, _: &EffectBlock, _: &HssBlock, _: &GeneratorContext<'_>) -> Made {
+        Ok(Some(Vec::new()))
+    }
+
+    fn run_motion(&self, _: &MotionBlock, _: &HssBlock, _: &GeneratorContext<'_>) -> Made {
+        Ok(Some(Vec::new()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_hss_generate::LuaCodeId;
+    use hikari_settings::{Defaults, SettingValue, ids};
+    use hikari_shell::{SettingsEntity, SettingsHandle};
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_saved_file_runs_only_the_lua_that_its_folder_or_the_user_allows(cx: &mut TestAppContext) {
+        let name = format!("hikari-saved-lua-{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        for folder in ["show/subs", "away"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let root = real_folder(&root);
+        let (trusted, away) = (root.join("show/subs/ep.hss"), root.join("away/ep.hss"));
+        let around = root.join("show/subs/../../away/ep.hss");
+        let code = LuaCodeId::of([&b"code"[..]]);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        settings.update(cx, |settings, cx| {
+            let folder = root.join("show").display().to_string();
+            let allowed = format!("{} {}", code.as_str(), away.display());
+            for (id, entry) in [(ids::TRUST_FOLDERS, folder), (ids::TRUST_HSS_LUA, allowed)] {
+                let list = SettingValue::List(vec![entry]);
+                settings.set(id, list, cx).unwrap();
+            }
+        });
+        cx.update(|cx| {
+            cx.set_global(SettingsHandle(settings));
+            let app = SavedFileGenerators::for_app(WindowId(0), Stop::default(), cx);
+            let command =
+                |trusts_all| SavedFileGenerators::for_command(trusts_all, Stop::default(), cx);
+            let runs = |generators: &SavedFileGenerators| {
+                [&trusted, &away, &around]
+                    .map(|file| generators.of(file, None).inputs.lua.allows(&code))
+            };
+            assert_eq!(runs(&app), [true, true, false]);
+            assert_eq!(runs(&command(false)), [true, false, false]);
+            assert_eq!(runs(&command(true)), [true, true, true]);
+        });
+        fs::remove_dir_all(root).unwrap();
     }
 }

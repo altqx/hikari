@@ -8,6 +8,7 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use hikari_document::DocumentId;
+use hikari_hss::TextDirection;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::font_checks::{FontFamiliesAnswered, FontFamilyChecksHandle};
@@ -23,6 +24,8 @@ use hikari_tools::style_manager::{
     compare_styles, default_style, document_styles, new_style_name, set_document_styles,
     transfer_styles_with_choices,
 };
+
+use crate::style_direction::{SharedDirection, choose_direction};
 use serde_json::json;
 
 pub const STYLE_MANAGER_PANEL_NAME: &str = "styles";
@@ -200,6 +203,8 @@ pub struct StyleEditorState {
     pub opened_mixed: u32,
     /// Those of `opened_mixed` that nobody has changed yet.
     pub mixed: u32,
+    /// The text direction chosen since the editor opened, for a `.hss`.
+    pub direction: Option<TextDirection>,
     pub name_focused: bool,
     pub colour_popover: StyleColourPopover,
 }
@@ -653,6 +658,7 @@ impl StyleManagerView {
         self.editor.original = Some(style.clone());
         self.editor.draft = style.clone();
         self.editor.opened_mixed = 0;
+        self.editor.direction = None;
         self.editor.mixed = 0;
         self.editor.name_focused = true;
         self.editor.colour_popover.opened = false;
@@ -679,6 +685,7 @@ impl StyleManagerView {
         self.editor.original = None;
         self.editor.draft = style.clone();
         self.editor.opened_mixed = 0;
+        self.editor.direction = None;
         self.editor.mixed = 0;
         self.editor.name_focused = true;
         self.editor.colour_popover.opened = false;
@@ -720,6 +727,7 @@ impl StyleManagerView {
         self.editor.row = None;
         self.editor.original = None;
         self.editor.opened_mixed = 0;
+        self.editor.direction = None;
         self.editor.mixed = 0;
         self.editor.name_focused = false;
         self.editor.colour_popover.opened = false;
@@ -812,13 +820,41 @@ impl StyleManagerView {
             .clone()
             .filter(|_| self.editor.row.is_none())
             .map(|source| (source, values.name.clone()));
-        session_entity
-            .update(cx, |ent, cx| {
-                ent.update_session(cx, |session| {
-                    set_document_styles(session, &styles, &origin, rename, copy)
-                })
+        let direction = self.editor.direction.or(match self.shown_direction(cx) {
+            Some(SharedDirection::One(copied))
+                if self.editor.copy_of.is_some() && self.editor.row.is_none() =>
+            {
+                Some(copied)
+            }
+            _ => None,
+        });
+        let named: Vec<Vec<u8>> = match edit.selected.as_slice() {
+            [] => vec![values.name.clone()],
+            rows => rows
+                .iter()
+                .filter_map(|&row| Some(styles.get(row)?.name.clone()))
+                .collect(),
+        };
+        session_entity.update(cx, |ent, cx| {
+            ent.update_session(cx, |session| {
+                session.begin_transaction("Style editing");
+                let set = set_document_styles(session, &styles, &origin, rename, copy)
+                    .map_err(|refusal| format!("{refusal:?}"))
+                    .and_then(|()| match direction {
+                        Some(chosen) if !choose_direction(session, &named, chosen) => {
+                            Err("direction".to_owned())
+                        }
+                        _ => Ok(()),
+                    });
+                if set.is_ok() {
+                    session.commit_transaction();
+                } else {
+                    session.rollback_transaction();
+                }
+                set
             })
-            .map_err(|e| format!("{e:?}"))?;
+        })?;
+        self.editor.direction = None;
         self.see_document(cx);
         self.editor.row = Some(row);
         self.editor.original = Some(values.clone());

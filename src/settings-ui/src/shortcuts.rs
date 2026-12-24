@@ -34,6 +34,10 @@ const GLOBAL_OFF_MENU_GROUPS: &[StaticGroupSpec] = &[
         ],
     },
     StaticGroupSpec {
+        title_ftl: "options-generated-lines",
+        ids: &[5401, 5402, 5422, 5403, 5404, 5411],
+    },
+    StaticGroupSpec {
         title_ftl: "options-timing",
         ids: &[5167, 5158, 5159, 5304, 5305, 5300, 5215],
     },

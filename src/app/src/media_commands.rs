@@ -34,7 +34,7 @@ mod timecodes;
 pub(crate) use recent::remember_recent;
 pub(crate) use timecodes::{
     active_frame_times, close_timecodes, open_timecodes_path, read_tab_timecodes,
-    show_tab_frame_times, video_fps, warn_short_timecodes,
+    show_tab_frame_times, timecodes_of_file, video_fps, warn_short_timecodes,
 };
 
 use crate::audio_wiring::{

@@ -1,6 +1,7 @@
 use crate::binding::HssBinding;
 use crate::line_kinds::{LineKind, LineKinds};
 use crate::project::{KaraokePart, Origin, OriginKind};
+use crate::reconcile::text;
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::RowKind;
 use hikari_hss::{
@@ -149,25 +150,27 @@ impl<'a> Makers<'a> {
     }
 
     /// The effect or motion alone, or else the first template and every graph.
-    fn makers_of(&self, source: &HssId) -> Vec<Generator> {
+    fn makers_of(&self, source: &HssId, line: &Line) -> Vec<Generator> {
         if let Some(generator) = self.by_source.get(source) {
             return vec![generator.clone()];
         }
         let karaoke = self.binding.karaoke.blocks.get(source).map(Arc::as_ref);
-        let (style, is_karaoke) = match (karaoke, self.sources.get(source)) {
-            (Some(k), _) | (None, Some(HssBlock::Karaoke(k))) => (&k.style, true),
-            (None, Some(HssBlock::Line(l))) => (&l.style, false),
-            _ => return Vec::new(),
-        };
-        let mut templates = self.templates.iter().filter(|_| is_karaoke);
-        let template = templates.find(|template| template.selects(style));
-        let template = template.map(|template| Generator::Template {
-            class: template.class,
-            style: style.clone(),
+        let karaoke = karaoke.or_else(|| match self.sources.get(source) {
+            Some(HssBlock::Karaoke(karaoke)) => Some(karaoke),
+            _ => None,
         });
-        let runs = |(_, scope): &&(_, GraphScope)| match self.sources.get(source) {
-            Some(HssBlock::Line(line)) => scope.takes_line(source, style, &line.effect),
-            _ => scope.takes_karaoke(source, [style.as_str()]),
+        let template = karaoke.and_then(|karaoke| {
+            let style = &karaoke.style;
+            let mut templates = self.templates.iter();
+            let template = templates.find(|template| template.selects(style))?;
+            Some(Generator::Template {
+                class: template.class,
+                style: style.clone(),
+            })
+        });
+        let runs = |(_, scope): &&(_, GraphScope)| match karaoke {
+            Some(karaoke) => scope.takes_karaoke(source, [karaoke.style.as_str()]),
+            None => scope.takes_line(source, &text(&line.style), &text(&line.effect)),
         };
         let graphs = self.graphs.iter().filter(runs);
         let graphs = graphs.map(|(graph, _)| Generator::Graph {
@@ -207,7 +210,7 @@ impl HssBinding {
                     id,
                     source: line.id,
                     last: line.id,
-                    generators: makers.makers_of(id),
+                    generators: makers.makers_of(id, line),
                 });
                 open = true;
             } else if open && let Some(place) = places.last_mut() {
@@ -248,7 +251,7 @@ impl HssBinding {
     fn push_run(
         &self,
         rows: &mut Vec<RowFacts>,
-        source: LineId,
+        source: &Line,
         id: &HssId,
         made: Option<&(&GeneratedLines, Makers<'_>)>,
         depth: usize,
@@ -260,20 +263,23 @@ impl HssBinding {
             return;
         };
         rows.push(RowFacts {
-            row: RowRef::GeneratedRun { source },
+            row: RowRef::GeneratedRun { source: source.id },
             kind: HssRowKind::GeneratedRun,
             lock: Some(LockReason::Generated),
             include: None,
             depth,
             run: Some(GeneratedRun {
-                generators: makers.makers_of(id),
+                generators: makers.makers_of(id, source),
                 count: output.len(),
                 start: output.iter().map(|g| g.start).min().unwrap_or_default(),
                 end: output.iter().map(|g| g.end).max().unwrap_or_default(),
             }),
         });
         rows.extend((0..output.len()).map(|index| RowFacts {
-            row: RowRef::GeneratedLine { source, index },
+            row: RowRef::GeneratedLine {
+                source: source.id,
+                index,
+            },
             kind: HssRowKind::GeneratedLine,
             lock: Some(LockReason::Generated),
             include: None,
@@ -292,7 +298,7 @@ impl HssBinding {
         let made = generated.map(|generated| (generated, Makers::of(self)));
 
         let mut rows = Vec::with_capacity(document.lines().size_hint().0);
-        let mut pending: Option<(LineId, &HssId, usize)> = None;
+        let mut pending: Option<(&Line, &HssId, usize)> = None;
         for line in document.lines() {
             let line: &Line = line;
             let origin = self.origin(line.id);
@@ -305,7 +311,7 @@ impl HssBinding {
             let depth = line.group_depth();
             rows.push(self.origin_row(line, origin, depth));
             if let Some(id) = sources.get(&line.id) {
-                pending = Some((line.id, id, depth));
+                pending = Some((line, id, depth));
             }
         }
         if let Some((source, id, depth)) = pending {

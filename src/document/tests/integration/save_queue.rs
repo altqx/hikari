@@ -49,6 +49,7 @@ impl Gate {
             destination: destination.clone(),
             targets: vec![SaveTarget::of(path)],
             save_as,
+            is_copy: false,
             work: Box::new(move || {
                 starts.send(text.to_owned()).unwrap();
                 opened.lock().unwrap().recv().unwrap();
@@ -180,6 +181,7 @@ fn work_that_fails_or_panics_ends_its_save_and_lets_the_next_one_run() {
             destination: unwritable.clone(),
             targets: vec![SaveTarget::of(&unwritable)],
             save_as: true,
+            is_copy: false,
             work,
             waiter,
         })
@@ -210,6 +212,7 @@ fn a_save_that_writes_two_files_keeps_its_order_with_saves_of_either() {
         destination: hss.clone(),
         targets: vec![SaveTarget::of(&hss), SaveTarget::of(&ass)],
         save_as: false,
+        is_copy: false,
         work: Box::new(move || {
             starts.send("hss".to_owned()).unwrap();
             opened.lock().unwrap().recv().unwrap();
@@ -240,6 +243,7 @@ fn a_save_left_behind_holds_back_only_saves_to_its_own_file() {
             destination: path.to_path_buf(),
             targets: vec![SaveTarget::of(path)],
             save_as: true,
+            is_copy: false,
             work: Box::new(move || {
                 started.lock().unwrap().push(text);
                 true
@@ -265,4 +269,35 @@ fn a_save_left_behind_holds_back_only_saves_to_its_own_file() {
     assert_eq!(queue.leave_behind(A, true).waiters, ["after the dead one"]);
     assert_eq!(queue.saving().next(), None);
     gate.open.send(()).unwrap();
+}
+
+#[test]
+fn a_copy_that_is_being_made_holds_back_only_what_writes_its_file() {
+    let dir = TempDir::new("save-queue");
+    let [hss, ass] = ["ep.hss", "ep.ass"].map(|name| dir.path().join(name));
+    let (gate, mut queue) = (Gate::new(), queue());
+    let (starts, opened) = (gate.starts.clone(), Arc::clone(&gate.opened));
+    queue.ask(SaveJob {
+        document: A,
+        destination: ass.clone(),
+        targets: vec![SaveTarget::of(&ass)],
+        save_as: false,
+        is_copy: true,
+        work: Box::new(move || {
+            starts.send("copy".to_owned()).unwrap();
+            opened.lock().unwrap().recv().is_ok()
+        }),
+        waiter: "copy",
+    });
+    assert_eq!(gate.started.recv().unwrap(), "copy");
+    assert!(queue.only_makes_copies(A));
+    gate.ask(&mut queue, B, &ass, "by hand");
+    gate.ask(&mut queue, A, &hss, "newer");
+    assert_eq!(gate.started.recv().unwrap(), "newer");
+    assert!(gate.started.try_recv().is_err(), "the .ass has to wait");
+    assert!(!queue.only_makes_copies(A));
+    let mut answered = [(); 3].map(|()| gate.finish_one(&mut queue)).concat();
+    answered.sort_unstable();
+    assert_eq!(answered, ["by hand", "copy", "newer"]);
+    assert_eq!(fs::read(&ass).unwrap(), b"by hand");
 }

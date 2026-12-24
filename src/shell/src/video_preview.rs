@@ -32,6 +32,10 @@ impl PreviewSource {
             | Self::Interpolate(window) => window,
         }
     }
+
+    const fn is_maker(self) -> bool {
+        matches!(self, Self::NodeEffects(_) | Self::TemplateEditor(_))
+    }
 }
 
 /// Makes the changed document from the one the video would show without the change.
@@ -120,14 +124,20 @@ pub fn document_on_video(id: DocumentId, document: SubtitleDocument, cx: &App) -
     changes.fold(document, |document, (_, change)| change(&document, cx))
 }
 
+/// As [`document_on_video`], without the previews of graphs and templates.
+pub fn document_on_video_without_makers(
+    id: DocumentId,
+    document: SubtitleDocument,
+    cx: &App,
+) -> SubtitleDocument {
+    let changes = changes_on_video(id, cx).into_iter();
+    let others = changes.filter(|(source, _)| !source.is_maker());
+    others.fold(document, |document, (_, change)| change(&document, cx))
+}
+
 /// Whether the video shows the preview of a graph or a template. It takes the place of the Lines that one made, so
 /// a `.hss` needs its generated Lines in the document first.
 pub fn maker_is_on_video(id: DocumentId, cx: &App) -> bool {
     let changes = changes_on_video(id, cx);
-    changes.iter().any(|(source, _)| {
-        matches!(
-            source,
-            PreviewSource::NodeEffects(_) | PreviewSource::TemplateEditor(_)
-        )
-    })
+    changes.iter().any(|(source, _)| source.is_maker())
 }

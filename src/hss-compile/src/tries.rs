@@ -98,54 +98,66 @@ impl Reroll {
         let mut tried = document.clone();
         self.take(&mut tried, seed)
             .map_err(|_| CompileFailure::NotHss)?;
-
-        let save = saved_as(&tried, job.file)?;
-        let files = SourceFiles::new(job.file, job.project, &save.added_files);
-        let refused = |error| CompileFailure::Refused {
-            problems: vec![Problem::of_compile_error(
-                job.file,
-                &save.bytes,
-                error,
-                &files,
-            )],
-            reasons: Vec::new(),
-        };
-        let (parsed, _) = parse_source(job, &save.bytes)?;
-        let options = compile_options(job);
-        let blocks = LiveBlocks::new(parsed, Some(&files), &options).map_err(refused)?;
-        job.generators.outside_inputs(&blocks.file());
-        let run = CompileRun::default();
-        let maker = blocks.maker(&run, &options);
-        let mut sources = maker.sources();
-        let source = sources.find(|source| *source.id == self.source);
-        let source = source.ok_or(CompileFailure::NotHss)?;
-        let made = maker.make(&source, job.generators).map_err(refused)?;
-
-        let view = GeneratedView {
-            lines: Arc::new(BTreeMap::from([(self.source.clone(), made.lines)])),
-            before_own: Arc::new(
-                made.before_own
-                    .map(|own| (self.source.clone(), own))
-                    .into_iter()
-                    .collect(),
-            ),
-            styles: Arc::new(run.added_styles()),
-            ..GeneratedView::default()
-        };
-        let alone = SourcesAlone::of(&tried).ok_or(CompileFailure::NotHss)?;
-        let shown = alone.shown(&view, &self.source);
-        let times = shown.lines().filter(|line| !line.comment).map(|line| {
-            let ms = |microseconds: i64| microseconds.div_euclid(1000);
-            let (start, end) = (line.start.value, line.end.value);
-            (ms(start.microseconds()), ms(end.microseconds()))
-        });
-        let (start_ms, end_ms) = times
-            .reduce(|(start, end), (from, to)| (start.min(from), end.max(to)))
-            .unwrap_or_default();
-        Ok(TriedLines {
-            start_ms,
-            end_ms,
-            script: encode_ass(shown.parts(), SaveOptions::default()),
-        })
+        let view = lines_of_source(&tried, &self.source, job)?;
+        lines_alone(&tried, &self.source, &view).ok_or(CompileFailure::NotHss)
     }
+}
+
+/// The generated Lines of `source` in `document`, a changed copy of the open one, as a view with no
+/// other source. No other source's Lines are asked for.
+pub fn lines_of_source(
+    document: &SubtitleDocument,
+    source: &HssId,
+    job: &CompileJob<'_>,
+) -> Result<GeneratedView, CompileFailure> {
+    let save = saved_as(document, job.file)?;
+    let files = SourceFiles::new(job.file, job.project, &save.added_files);
+    let refused = |error| CompileFailure::Refused {
+        problems: vec![Problem::of_compile_error(
+            job.file,
+            &save.bytes,
+            error,
+            &files,
+        )],
+        reasons: Vec::new(),
+    };
+    let (parsed, _) = parse_source(job, &save.bytes)?;
+    let options = compile_options(job);
+    let blocks = LiveBlocks::new(parsed, Some(&files), &options).map_err(refused)?;
+    job.generators.outside_inputs(&blocks.file());
+    let run = CompileRun::default();
+    let maker = blocks.maker(&run, &options);
+    let mut sources = maker.sources();
+    let made_from = sources.find(|made_from| made_from.id == source);
+    let made_from = made_from.ok_or(CompileFailure::NotHss)?;
+    let made = maker.make(&made_from, job.generators).map_err(refused)?;
+    let before_own = made.before_own.map(|own| (source.clone(), own));
+    Ok(GeneratedView {
+        lines: Arc::new(BTreeMap::from([(source.clone(), made.lines)])),
+        before_own: Arc::new(before_own.into_iter().collect()),
+        styles: Arc::new(run.added_styles()),
+        ..GeneratedView::default()
+    })
+}
+
+/// What the picture shows of `source` with the Lines in `view`, without the rest of the file.
+pub fn lines_alone(
+    document: &SubtitleDocument,
+    source: &HssId,
+    view: &GeneratedView,
+) -> Option<TriedLines> {
+    let shown = SourcesAlone::of(document)?.shown(view, source);
+    let times = shown.lines().filter(|line| !line.comment).map(|line| {
+        let ms = |microseconds: i64| microseconds.div_euclid(1000);
+        let (start, end) = (line.start.value, line.end.value);
+        (ms(start.microseconds()), ms(end.microseconds()))
+    });
+    let (start_ms, end_ms) = times
+        .reduce(|(start, end), (from, to)| (start.min(from), end.max(to)))
+        .unwrap_or_default();
+    Some(TriedLines {
+        start_ms,
+        end_ms,
+        script: encode_ass(shown.parts(), SaveOptions::default()),
+    })
 }

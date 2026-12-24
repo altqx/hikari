@@ -11,7 +11,7 @@ const WAS: &str = "was-";
 const WAS_TEXT: &str = "was-text";
 const AT: &str = "at";
 const SOURCE_TIMES: &str = "source-times";
-const SYLLABLES: &str = "syllables";
+pub const SYLLABLES: &str = "syllables";
 
 /// One separately mergeable stretch of a block's canonical text; the units in order give the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -308,6 +308,30 @@ pub fn changed_keys(old: &[Unit], new: &[Unit]) -> Vec<String> {
         .chain(gone)
         .map(|u| u.key.clone())
         .collect()
+}
+
+/// The syllables that differ, of two values of [`SYLLABLES`]. `None` where a side only has the ones that are the same.
+pub fn changed_syllables(old: &str, new: &str) -> (Option<String>, Option<String>) {
+    let [old, new] = [old, new].map(|value| {
+        let value = value.to_owned() + "\n";
+        pieces(SYLLABLES, &value)
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    });
+    let same = |(a, b): &(&String, &String)| a == b;
+    let head = old.iter().zip(&new).take_while(same).count();
+    let (old, new) = (&old[head..], &new[head..]);
+    let ends = old.iter().rev().zip(new.iter().rev());
+    let tail = ends.take_while(same).count();
+    let (old, new) = (&old[..old.len() - tail], &new[..new.len() - tail]);
+    let is_other = |at: &usize| old.len() != new.len() || old[*at] != new[*at];
+    let shown = |side: &[String]| {
+        let kept = (0..side.len()).filter(is_other).map(|at| &*side[at]);
+        let text: String = kept.collect();
+        Some(text.trim_end_matches('\n').to_owned()).filter(|text| !text.is_empty())
+    };
+    (shown(old), shown(new))
 }
 
 fn by_key(units: &[Unit]) -> HashMap<&str, &str> {
