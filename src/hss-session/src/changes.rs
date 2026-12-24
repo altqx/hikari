@@ -3,7 +3,7 @@ use crate::binding::HssBinding;
 use crate::change_follow::syllable_of;
 use crate::edit::edit_hss;
 use crate::effects::insert_block;
-use crate::generated::{GeneratedView, MadeLines, SourceState};
+use crate::generated::{BlockLines, GeneratedView, MadeLines, SourceState};
 use crate::project::{OriginKind, shown_style_name};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
@@ -24,6 +24,18 @@ impl MadeLines {
             left -= lines.len();
         }
         None
+    }
+
+    /// The block that made the shown Line `index`.
+    pub(crate) fn block_of(&self, index: usize) -> Option<&HssId> {
+        let mut left = self.origins.get(index)?.made;
+        let lines = |call: &BlockLines| call.lines.as_ref().map_or(0, Vec::len);
+        let call = self.calls.iter().find(|call| {
+            let is_in_it = left < lines(call);
+            left = left.saturating_sub(lines(call));
+            is_in_it
+        });
+        call.map(|call| &call.block)
     }
 
     fn has_change(&self, change: &HssId) -> bool {
