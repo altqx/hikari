@@ -57,7 +57,7 @@ pub fn runs_its_own_graphs(document: &SubtitleDocument) -> bool {
 }
 
 /// The Lines that an effect or motion of the `.hss` already makes Lines from.
-pub(crate) fn lines_with_a_maker(document: &SubtitleDocument) -> BTreeSet<LineId> {
+pub fn lines_with_a_maker(document: &SubtitleDocument) -> BTreeSet<LineId> {
     let Some(binding) = HssBinding::of(document) else {
         return BTreeSet::new();
     };
