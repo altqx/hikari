@@ -23,7 +23,7 @@ use hikari_shell::{
     ColourPickerOptions, ColourPopover, ColourPopoverEvent, CommandRegistry, DialogContent,
     DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, PreviewSource, SettingsHandle,
     TagColour, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, colour_to_rgba, dialog_body,
-    hide_from_video, open_dialog_window, show_on_video,
+    dialog_text_size, hide_from_video, open_dialog_window, show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -1015,7 +1015,7 @@ impl BlurGlowWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(10.0))
+                .text_size(dialog_text_size(10.0, cx))
                 .text_color(p.muted)
                 .child(translate(cx, "layers-line")),
         };
@@ -1097,7 +1097,7 @@ impl BlurGlowWindow {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_size(px(13.0))
+                    .text_size(dialog_text_size(13.0, cx))
                     .child(title.clone()),
             )
             .child(if on {
@@ -1107,7 +1107,7 @@ impl BlurGlowWindow {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.0))
+                    .text_size(dialog_text_size(12.0, cx))
                     .text_color(p.muted)
                     .child(summary)
             })
@@ -1128,8 +1128,9 @@ impl Render for BlurGlowWindow {
         let p = Palette::of(cx);
         let status = self.status(cx);
         let t = |cx: &App, id: &'static str| translate(cx, id);
-        let label = |text: SharedString| div().text_size(px(12.0)).text_color(p.muted).child(text);
-        let hint = |text: SharedString| div().text_size(px(12.0)).text_color(p.muted).child(text);
+        let small = dialog_text_size(12.0, cx);
+        let label = |text: SharedString| div().text_size(small).text_color(p.muted).child(text);
+        let hint = |text: SharedString| div().text_size(small).text_color(p.muted).child(text);
         let rule = || div().h(px(1.0)).w_full().bg(p.line);
         let chevron = |window: &mut Window, cx: &App| {
             icon("chevron-right", 12.0, p.roles.muted(), window, cx)
@@ -1531,7 +1532,7 @@ impl Render for BlurGlowWindow {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(12.0))
+                        .text_size(dialog_text_size(12.0, cx))
                         .text_color(colour_to_rgba(tint))
                         .child(SharedString::from(text)),
                 ),

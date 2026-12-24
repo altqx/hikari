@@ -8,12 +8,13 @@ use gpui::{
     Point, Render, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
+use hikari_shell::controls::body_text;
 use hikari_shell::{
-    LocaleDirectionExt as _, VideoFullscreenControl, VideoFullscreenRequest, WorkspaceHandle,
-    media_session_in,
+    ContextMenuSpec, LiteralMenuItem, LocaleDirectionExt as _, MenuItem, VideoFullscreenControl,
+    VideoFullscreenRequest, WorkspaceHandle, context_menu_for, media_session_in, type_role_size,
 };
 use hikari_subtitle::LineId;
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, TypeRole, UiFont};
 use hikari_visual_tools::{Family, ToolOption, ToolOptionKind, ToolValue, ValueEdit};
 
 use crate::controller::VisualToolsController;
@@ -25,8 +26,8 @@ use crate::views::{
     entry_text, family_hint, group_label_text, option_tooltip_text, translate, translate_count,
 };
 use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, below, beside, bounds_probe, chevron, combo_list, icon,
-    popup_menu, separator, tip_builder, tool_button, widest_label,
+    BoundsCell, MenuButton, Palette, below, beside, bounds_probe, chevron, click_menu_button, icon,
+    separator, tip_builder, tool_button, widest_label,
 };
 use crate::window_tools::tools_of;
 
@@ -44,7 +45,7 @@ pub(crate) const BAR_HEIGHT: f32 = 32.0;
 #[derive(Clone)]
 enum Item {
     Opt(ToolOption),
-    Val(ToolValue),
+    Val { value: ToolValue, mark_room: bool },
 }
 
 #[derive(Clone)]
@@ -71,7 +72,7 @@ fn group_runs(items: Vec<Item>, group_of: impl Fn(&Item) -> &str) -> Vec<Segment
 fn item_group(item: &Item) -> &str {
     match item {
         Item::Opt(o) => &o.group,
-        Item::Val(v) => &v.group,
+        Item::Val { value, .. } => &value.group,
     }
 }
 
@@ -89,7 +90,12 @@ fn ordered_segments(options: &[ToolOption], values: &[ToolValue]) -> Vec<Segment
         .map(Item::Opt)
         .collect();
     let mut head = group_runs(before, item_group);
-    let mut vals = group_runs(values.iter().cloned().map(Item::Val).collect(), item_group);
+    let mark_room = values.iter().any(|value| value.marked);
+    let values = values.iter().cloned();
+    let mut vals = group_runs(
+        values.map(|value| Item::Val { value, mark_room }).collect(),
+        item_group,
+    );
     if let (Some(last), Some(first)) = (head.last_mut(), vals.first())
         && !last.group.is_empty()
         && last.group == first.group
@@ -100,6 +106,55 @@ fn ordered_segments(options: &[ToolOption], values: &[ToolValue]) -> Vec<Segment
     head.extend(vals);
     head.extend(group_runs(after, item_group));
     head
+}
+
+fn has_edit_row(option: &ToolOption) -> bool {
+    option.list_ends && option.choices.len() > 1
+}
+
+/// A line stands above the row that edits the list.
+fn choice_of_row(option: &ToolOption, row: usize) -> i32 {
+    let below_line = has_edit_row(option) && row >= option.choices.len();
+    i32::try_from(row - usize::from(below_line)).unwrap_or(-1)
+}
+
+fn choice_rows(option: &ToolOption, cx: &App) -> Vec<MenuItem> {
+    let last = option.choices.len().saturating_sub(1);
+    let mut rows = Vec::with_capacity(option.choices.len() + 1);
+    for (index, choice) in option.choices.iter().enumerate() {
+        let edits = has_edit_row(option) && index == last;
+        let text = match (option.list_ends, index) {
+            (true, 0) => translate(cx, "visual-tools-free-drawing"),
+            (true, _) if edits => translate(cx, "visual-tools-edit-shapes-ecfb0fcf"),
+            (true, _) => choice.clone().into(),
+            (false, _) => entry_text(choice, cx).into(),
+        };
+        let row = LiteralMenuItem::new("", text)
+            .args(index.into())
+            .enabled(true)
+            .closes_menu();
+        if edits {
+            rows.push(MenuItem::Separator);
+            rows.push(row.icon("edit").into());
+            continue;
+        }
+        let row = row.checked(i32::try_from(index) == Ok(option.index));
+        let combines = [
+            "shape-unite",
+            "shape-subtract",
+            "shape-intersect",
+            "shape-exclude",
+        ];
+        let role = option
+            .choice_roles
+            .get(index)
+            .filter(|role| combines.contains(&role.as_str()));
+        rows.push(match role {
+            Some(role) => row.icon(role.clone()).into(),
+            None => row.into(),
+        });
+    }
+    rows
 }
 
 fn format_number(v: f64) -> String {
@@ -114,10 +169,6 @@ fn format_number(v: f64) -> String {
 
 #[derive(Clone)]
 enum Popup {
-    Choice {
-        name: String,
-        at: Point<Pixels>,
-    },
     Tags {
         name: String,
         at: Point<Pixels>,
@@ -126,6 +177,13 @@ enum Popup {
     Guide {
         at: Point<Pixels>,
     },
+}
+
+/// The option whose choices the window's shared menu shows.
+struct OpenChoice {
+    name: String,
+    previewed: i32,
+    _watch: Subscription,
 }
 
 struct Scrub {
@@ -157,6 +215,8 @@ pub struct VisualSubBar {
     widths: Vec<BoundsCell>,
     anchors: HashMap<String, BoundsCell>,
     popup: Option<Popup>,
+    choice: Option<OpenChoice>,
+    choice_menu: MenuButton,
     more: Option<Point<Pixels>>,
     fields: ValueFields,
     edit_target: EditTarget,
@@ -186,6 +246,8 @@ impl VisualSubBar {
             widths: Vec::new(),
             anchors: HashMap::new(),
             popup: None,
+            choice: None,
+            choice_menu: MenuButton::default(),
             more: None,
             fields: ValueFields::default(),
             edit_target: EditTarget::default(),
@@ -291,15 +353,12 @@ impl VisualSubBar {
     }
 
     fn close_popup(&mut self, cx: &mut Context<Self>) {
-        if let Some(Popup::Choice { name, .. }) = self.popup.take() {
-            self.tools
-                .update(cx, |tools, cx| tools.preview_option(&name, -1, cx));
-        }
+        self.popup = None;
         cx.notify();
     }
 
     fn press_outside_popover(&mut self) {
-        let list_open = matches!(self.popup, Some(Popup::Choice { .. } | Popup::Tags { .. }));
+        let list_open = self.choice.is_some() || matches!(self.popup, Some(Popup::Tags { .. }));
         if !list_open {
             self.popup = None;
             self.more = None;
@@ -307,9 +366,12 @@ impl VisualSubBar {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.choice.is_some() {
+            return;
+        }
         match ev.keystroke.key.as_str() {
             "escape" => match self.popup {
-                Some(Popup::Choice { .. } | Popup::Guide { .. }) => self.close_popup(cx),
+                Some(Popup::Guide { .. }) => self.close_popup(cx),
                 None if self.more.take().is_some() => cx.notify(),
                 _ => {}
             },
@@ -486,11 +548,8 @@ impl VisualSubBar {
             .cloned()
             .unwrap_or_default();
         let open = live
-            && match &self.popup {
-                Some(Popup::Choice { name, .. }) => *name == opt.name,
-                Some(Popup::Tags { name, .. }) => *name == opt.name,
-                _ => false,
-            };
+            && (self.shows_choices_of(&opt.name)
+                || matches!(&self.popup, Some(Popup::Tags { name, .. }) if *name == opt.name));
         let anchor = self.anchor(&opt.name);
         let fg = if enabled { p.text } else { p.disabled };
         let arrow = chevron(fg);
@@ -529,7 +588,10 @@ impl VisualSubBar {
                 .child(
                     widest_label(note, opt.notes.clone(), 70.0)
                         .font_family("monospace")
-                        .text_size(px(11.0))
+                        .text_size(
+                            UiFont::current(cx)
+                                .role_size(TypeRole::pixel_factor(0.92, gpui::FontWeight::NORMAL)),
+                        )
                         .text_color(p.muted),
                 )
                 .child(arrow)
@@ -621,6 +683,15 @@ impl VisualSubBar {
         if enabled {
             let name = opt.name.clone();
             let searchable = opt.searchable;
+            let pressed = opt.name.clone();
+            button = button.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, _| {
+                    if this.shows_choices_of(&pressed) {
+                        this.choice_menu.press();
+                    }
+                }),
+            );
             button = button.on_click(cx.listener(move |this, _, window, cx| {
                 if this.popup.is_some() {
                     this.close_popup(cx);
@@ -629,10 +700,7 @@ impl VisualSubBar {
                 if searchable {
                     this.open_tag_picker(&name, &anchor, window, cx);
                 } else {
-                    this.popup = Some(Popup::Choice {
-                        name: name.clone(),
-                        at: below(anchor.get()),
-                    });
+                    this.click_choices(&name, anchor.get(), window, cx);
                 }
                 cx.notify();
             }));
@@ -643,6 +711,7 @@ impl VisualSubBar {
     fn render_value(
         &mut self,
         val: &ToolValue,
+        mark_room: bool,
         live: bool,
         enabled_tools: bool,
         window: &mut Window,
@@ -673,8 +742,14 @@ impl VisualSubBar {
                     .bg(crate::paint::argb_to_rgba(val.swatch | 0xff00_0000)),
             );
         }
-        if val.editable && val.marked {
-            row = row.child(div().text_size(px(9.0)).text_color(p.accent).child("◆"));
+        if val.editable && mark_room {
+            row = row.child(
+                div()
+                    .text_size(px(9.0))
+                    .text_color(p.accent)
+                    .when(!val.marked, |mark| mark.invisible())
+                    .child("◆"),
+            );
         }
         if matches!(val.icon_role.as_str(), "shift-by-x" | "shift-by-y")
             && let Some(el) = icon(&val.icon_role, 16.0, p.roles.text(), window, cx)
@@ -786,7 +861,7 @@ impl VisualSubBar {
             row = row.child(
                 div()
                     .ms_for(p.dir.flipped(), px(3.0))
-                    .text_size(px(12.0))
+                    .text_size(type_role_size(12.0, cx))
                     .text_color(p.muted)
                     .child(SharedString::from(group_label_text(&seg.group, cx))),
             );
@@ -794,93 +869,75 @@ impl VisualSubBar {
         for item in &seg.items {
             row = row.child(match item {
                 Item::Opt(o) => self.render_option(o, live, enabled, window, cx),
-                Item::Val(v) => self.render_value(v, live, enabled, window, cx),
+                Item::Val { value, mark_room } => {
+                    self.render_value(value, *mark_room, live, enabled, window, cx)
+                }
             });
         }
         row
     }
 
-    fn render_choice_menu(
-        &self,
-        opt: &ToolOption,
-        at: Point<Pixels>,
+    fn shows_choices_of(&self, name: &str) -> bool {
+        self.choice.as_ref().is_some_and(|open| open.name == name)
+    }
+
+    fn click_choices(
+        &mut self,
+        name: &str,
+        button: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if opt.icon_role.is_empty() {
-            let width = self
-                .anchors
-                .get(&opt.name)
-                .map_or(px(0.0), |b| b.get().size.width);
-            let entries = opt.choices.iter().map(|c| entry_text(c, cx)).collect();
-            let name = opt.name.clone();
-            let this = cx.entity().downgrade();
-            return combo_list(
-                at,
-                width,
-                entries,
-                usize::try_from(opt.index).ok(),
-                Rc::new(move |ix, window, cx| Self::set_option(&name, ix as i32, window, cx)),
-                Rc::new(move |_window, cx| {
-                    let _ = this.update(cx, |bar, cx| bar.close_popup(cx));
-                }),
-                cx,
-            )
-            .into_any_element();
-        }
-        let n = opt.choices.len();
-        let mut order: Vec<usize> = (0..n).collect();
-        let action = opt.list_ends && n > 1;
-        let entries: Vec<MenuEntry> = order
-            .iter_mut()
-            .map(|&mut ix| {
-                let is_action = action && ix == n - 1;
-                let text = if opt.list_ends && ix == 0 {
-                    translate(cx, "visual-tools-free-drawing").to_string()
-                } else if is_action {
-                    translate(cx, "visual-tools-edit-shapes-ecfb0fcf").to_string()
-                } else if opt.list_ends {
-                    opt.choices[ix].clone()
-                } else {
-                    entry_text(&opt.choices[ix], cx)
-                };
-                let mut e = MenuEntry::new(text);
-                if is_action {
-                    e.icon = Some("edit".into());
-                    e.separator_before = true;
-                } else {
-                    e.checked = Some(ix as i32 == opt.index);
-                    let role = opt.choice_roles.get(ix).cloned().unwrap_or_default();
-                    if matches!(
-                        role.as_str(),
-                        "shape-unite" | "shape-subtract" | "shape-intersect" | "shape-exclude"
-                    ) {
-                        e.icon = Some(role.into());
-                    }
+    ) {
+        let options = self.tools.update(cx, |tools, cx| tools.options(cx));
+        let Some(option) = options.into_iter().find(|option| option.name == name) else {
+            return;
+        };
+        let Some(menu) = context_menu_for(window.window_handle().window_id(), cx) else {
+            return;
+        };
+        let picked = name.to_owned();
+        let spec = ContextMenuSpec::new(button.origin, choice_rows(&option, cx))
+            .below(button)
+            .on_activate(move |_, choice, window, cx| {
+                if let Some(choice) = choice
+                    .as_i64()
+                    .and_then(|choice| i32::try_from(choice).ok())
+                {
+                    Self::set_option(&picked, choice, window, cx);
                 }
-                e
-            })
-            .collect();
-        let name = opt.name.clone();
-        let hover_name = opt.name.clone();
-        let this = cx.entity().downgrade();
-        let tools = self.tools.clone();
-        popup_menu(
-            "visual-option-menu",
-            at,
-            entries,
-            Rc::new(move |ix, window, cx| Self::set_option(&name, ix as i32, window, cx)),
-            Some(Rc::new(move |ix, _window, cx| {
-                let index = ix.map_or(-1, |i| i as i32);
-                tools.update(cx, |tools, cx| tools.preview_option(&hover_name, index, cx));
-            })),
-            Rc::new(move |_window, cx| {
-                let _ = this.update(cx, |bar, cx| bar.close_popup(cx));
+                true
+            });
+        click_menu_button(self, |bar| &mut bar.choice_menu, spec, window, cx);
+        if !self.choice_menu.is_open() {
+            return;
+        }
+        self.choice = Some(OpenChoice {
+            name: name.to_owned(),
+            previewed: -1,
+            _watch: cx.observe(&menu, move |bar, menu, cx| {
+                let menu = menu.read(cx);
+                let choice = menu
+                    .highlighted_item()
+                    .map(|row| choice_of_row(&option, row));
+                bar.preview_choice(choice.unwrap_or(-1), menu.is_open(), cx);
             }),
-            window,
-            cx,
-        )
-        .into_any_element()
+        });
+    }
+
+    fn preview_choice(&mut self, choice: i32, menu_open: bool, cx: &mut Context<Self>) {
+        let Some(open) = self.choice.as_mut() else {
+            return;
+        };
+        if open.previewed != choice {
+            open.previewed = choice;
+            self.tools.update(cx, |tools, cx| {
+                tools.preview_option(&open.name, choice, cx);
+            });
+        }
+        if !menu_open {
+            self.choice = None;
+            cx.notify();
+        }
     }
 
     fn open_tag_picker(
@@ -1000,6 +1057,7 @@ impl Render for VisualSubBar {
         if family != self.family {
             self.family = family;
             self.popup = None;
+            self.choice = None;
             self.more = None;
             self.scrub = None;
             self.fields.drop_edits();
@@ -1255,7 +1313,7 @@ impl Render for VisualSubBar {
             .pe_for(p.dir, px(4.0))
             .bg(p.panel)
             .text_color(p.text)
-            .text_size(px(13.0))
+            .text_size(body_text(cx))
             .child(bounds_probe(self.area.clone(), Some(entity)))
             .child(row);
 
@@ -1306,12 +1364,6 @@ impl Render for VisualSubBar {
             bar = bar.child(popover(at, "visual-tool-more-popover", body, cx));
         }
         match self.popup.clone() {
-            Some(Popup::Choice { name, at }) => {
-                if let Some(opt) = options.iter().find(|o| o.name == name) {
-                    window.focus(&focus, cx);
-                    bar = bar.child(self.render_choice_menu(opt, at, window, cx));
-                }
-            }
             Some(Popup::Tags { at, picker, .. }) => bar = bar.child(tag_popup(at, picker)),
             Some(Popup::Guide { at }) => {
                 let body = render_guide(family, cx);
@@ -1348,7 +1400,7 @@ fn popover(
                     .shadow_md()
                     .text_align_for(p.dir)
                     .text_color(p.text)
-                    .text_size(px(13.0))
+                    .text_size(body_text(cx))
                     .on_mouse_down_out(move |_, _, cx| {
                         let _ = this.update(cx, |bar, cx| {
                             bar.press_outside_popover();
@@ -1360,4 +1412,29 @@ fn popover(
     )
     .with_priority(2)
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn a_highlighted_row_previews_the_choice_it_runs(cx: &mut gpui::TestAppContext) {
+        let shapes = |list_ends| ToolOption {
+            choices: ["", "Star", "Heart", ""].map(str::to_owned).to_vec(),
+            list_ends,
+            ..ToolOption::default()
+        };
+        for option in [shapes(false), shapes(true)] {
+            let rows = cx.update(|cx| choice_rows(&option, cx));
+            let mut run = Vec::new();
+            for (row, item) in rows.iter().enumerate() {
+                if let MenuItem::Literal(item) = item {
+                    assert_eq!(item.args, choice_of_row(&option, row));
+                    run.push(choice_of_row(&option, row));
+                }
+            }
+            assert_eq!(run, [0, 1, 2, 3]);
+        }
+    }
 }
