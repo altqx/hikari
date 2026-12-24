@@ -1755,22 +1755,26 @@ impl VideoPanelView {
                 if self.fullscreen {
                     self.fullscreen_mode = FullscreenMode::Simple;
                     self.fullscreen_bar_awake = true;
+                    self.focus_picture(window, cx);
                     cx.notify();
                 }
             }
             VideoFullscreenRequest::Leave => self.exit_fullscreen_in_window(window, cx),
-            VideoFullscreenRequest::FocusPicture => {
-                if let Some(window) = window {
-                    let focus = if self.is_fullscreen_window(window) {
-                        self.fullscreen_focus_handle()
-                    } else {
-                        self.focus_handle.clone()
-                    };
-                    window.focus(&focus, cx);
-                }
-            }
+            VideoFullscreenRequest::FocusPicture => self.focus_picture(window, cx),
         }
         self.fullscreen_state(cx)
+    }
+
+    fn focus_picture(&self, window: Option<&mut Window>, cx: &mut App) {
+        let Some(window) = window else {
+            return;
+        };
+        let focus = if self.is_fullscreen_window(window) {
+            &self.fullscreen_focus_handle
+        } else {
+            &self.focus_handle
+        };
+        window.focus(focus, cx);
     }
 
     pub fn set_playing(

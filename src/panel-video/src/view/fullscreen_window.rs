@@ -568,8 +568,9 @@ mod tests {
     use gpui::{Keystroke, TestAppContext};
     use hikari_settings::Defaults;
     use hikari_shell::{
-        I18nHandle, SettingsEntity, WorkspaceEntity, command_window, dialog_host_for,
-        install_shell_globals, register_shell_window, route_shell_keys, shell_window_of,
+        I18nHandle, SettingsEntity, VideoFullscreenRequest, WorkspaceEntity, command_window,
+        dialog_host_for, install_shell_globals, register_shell_window, route_shell_keys,
+        shell_window_of,
     };
 
     use super::*;
@@ -722,9 +723,16 @@ mod tests {
         view.read_with(vcx, |v, _| {
             assert!(!v.fullscreen_pointer_hidden());
         });
-        view.update(vcx, |v, _| {
-            v.fullscreen_mode = FullscreenMode::Simple;
-        });
+        let picture_has_keyboard = fs_handle
+            .update(vcx, |_, win, cx| {
+                view.update(cx, |v, cx| {
+                    win.focus(&v.typesetting_regions.top, cx);
+                    v.apply_fullscreen_request(VideoFullscreenRequest::Simple, Some(&mut *win), cx);
+                    v.fullscreen_focus_handle.is_focused(win)
+                })
+            })
+            .expect("full-screen window");
+        assert!(picture_has_keyboard);
 
         view.update(vcx, |v, cx| {
             v.fullscreen_pointer_moved(point(px(20.0), px(30.0)), cx);
