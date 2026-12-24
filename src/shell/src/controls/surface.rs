@@ -566,7 +566,9 @@ impl RenderOnce for DialogCard {
             .flex()
             .flex_col()
             .bg(rgba(c.panel))
-            .when(boundary, |card| card.border_1().border_color(rgba(c.line)))
+            .when(boundary && !self.windowed, |card| {
+                card.border_1().border_color(rgba(c.line))
+            })
             .when(!self.windowed, |card| card.shadow(popover_shadow()))
             .when(self.windowed, |card| card.size_full())
             .text_color(rgba(c.text))
@@ -612,7 +614,15 @@ impl RenderOnce for DialogCard {
         } else if !self.whole_body {
             card = card.child(div().h(px(24.0)));
         }
-        card
+        card.when(boundary && self.windowed, |card| {
+            card.relative().child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_1()
+                    .border_color(rgba(c.line)),
+            )
+        })
     }
 }
 
@@ -659,14 +669,10 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let start = size(px(400.0), px(300.0));
-        let borders = if cfg!(windows) { 0.0 } else { 2.0 };
         let cases: [(fn() -> Div, f32); 4] = [
             (|| div().h(px(20.0)), 400.0),
             (|| div().h(px(1.0)).mx(px(-24.0)), 400.0),
-            (
-                || div().h(px(20.0)).w(px(500.0)).flex_none(),
-                548.0 + borders,
-            ),
+            (|| div().h(px(20.0)).w(px(500.0)).flex_none(), 548.0),
             (|| div().h(px(20.0)).mr(px(-24.0)), 424.0),
         ];
         for (body, expected) in cases {

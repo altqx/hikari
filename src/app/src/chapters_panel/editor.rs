@@ -19,17 +19,18 @@ use hikari_mkv_panel::{chapter_time, chapters_not_changed};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, CheckBox, FooterRole, ScrollBar, TextField};
 use hikari_shell::{
-    DocumentSessionEntity, I18nHandle, LocaleChanged, MediaSessionChanged, UnappliedWork,
-    WorkspaceChanged, WorkspaceHandle, active_theme, media_session_in, program_direction,
+    DocumentSessionEntity, FramedView, I18nHandle, LocaleChanged, MediaSessionChanged,
+    UnappliedWork, WorkspaceChanged, WorkspaceHandle, active_theme, ask_before_close,
+    media_session_in, program_direction, set_window_title,
 };
 use hikari_tools_ui::is_valid_language_tag;
 
 use super::import::{counted, nearest_end, nearest_start, video_timeline_in};
 use super::tr;
 use crate::lifecycle::dialog_window::{
-    self, DialogChrome, DialogSpec, ask_before_close, check_box, close_window, danger_button,
-    dialog_chrome, field_box, footer, icon_text_button, open_dialog, palette, plain_button,
-    primary_button, row, scroll_list, section_label, set_title, tr_args,
+    self, DialogChrome, DialogSpec, check_box, close_window, danger_button, dialog_chrome,
+    field_box, footer, icon_text_button, open_dialog, palette, plain_button, primary_button, row,
+    scroll_list, section_label, tr_args,
 };
 use crate::mux::language_box;
 
@@ -147,15 +148,12 @@ impl UnappliedWork for EditedChapters {
 }
 
 pub(super) fn open(window: WindowId, session: Entity<DocumentSessionEntity>, cx: &mut App) {
-    let opened = dialog_window::handle(WINDOW_ID, cx);
-    let editor = cx.try_global::<OpenEditor>();
-    let editor = editor.and_then(|editor| editor.0.upgrade());
-    if let (Some(opened), Some(editor)) = (opened, editor) {
-        let _ = opened.update(cx, |_, gpui_window, cx| {
+    let opened = dialog_window::handle(WINDOW_ID, cx)
+        .and_then(|opened| FramedView::<ChapterEditor>::in_window(opened, cx));
+    if let Some(opened) = opened {
+        let _ = opened.update(cx, |editor, gpui_window, cx| {
             gpui_window.activate_window();
-            editor.update(cx, |editor, cx| {
-                editor.show_for(window, session, gpui_window, cx);
-            });
+            editor.show_for(window, session, gpui_window, cx);
         });
         return;
     }
@@ -1263,7 +1261,7 @@ fn signed_time(text: &str) -> Option<i64> {
 impl Render for ChapterEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(title) = window_title(&self.session, cx).filter(|title| *title != self.titled) {
-            set_title(title.clone(), window, cx);
+            set_window_title(title.clone(), window, cx);
             self.titled = title;
         }
         let columns = row(cx)
@@ -1291,13 +1289,13 @@ impl Render for ChapterEditor {
             body,
             leading,
             buttons: footer(self.answers(cx)),
-            flush: false,
         };
         let editor = cx.entity().downgrade();
         let entering = editor.clone();
         dialog_chrome(
             chrome,
             &self.focus,
+            window,
             cx,
             move |window, cx| {
                 let _ = editor.update(cx, |this, cx| this.escape(window, cx));
