@@ -87,3 +87,27 @@ workload = "blackbox.audio.open_peaks"
 kind = "exception"
 decision = "owner-2026-12-23"
 reason = "1.25× vs qt-final; owner's bar for beta.8: not noticeably slower than qt-final"
+
+[[entry]]
+workload = "blackbox.video.playback.1080p"
+kind = "exception"
+decision = "owner-2026-12-23"
+reason = "0.61× vs qt-final with heavy subtitles (14.52 against 8.81 ms processor time per picture, 0.93× with one plain line), both play all 24 pictures/s; owner: 1080p playback may stay under 2× in beta.8; beta.9: decode MPEG-4 on the graphics card"
+
+[[entry]]
+workload = "blackbox.audio.waveform_scroll_zoom"
+kind = "exception"
+decision = "owner-2026-12-23"
+reason = "0.75× vs qt-final per frame (2.25 against 1.68 ms); the whole window is drawn for each frame; owner's bar for beta.8: not noticeably slower than qt-final; beta.9: draw only the changed part"
+
+[[entry]]
+workload = "blackbox.audio.spectrum_render"
+kind = "exception"
+decision = "owner-2026-12-23"
+reason = "0.68× vs qt-final per frame (1.96 against 1.33 ms); the whole window is drawn for each frame; owner's bar for beta.8: not noticeably slower than qt-final; beta.9: draw only the changed part"
+
+[[entry]]
+workload = "blackbox.audio.scrub"
+kind = "exception"
+decision = "owner-2026-12-23"
+reason = "0.57× vs qt-final per frame (1.92 against 1.09 ms); the whole window is drawn for each frame; owner's bar for beta.8: not noticeably slower than qt-final; beta.9: draw only the changed part"
