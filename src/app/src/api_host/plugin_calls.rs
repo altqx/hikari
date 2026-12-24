@@ -178,8 +178,7 @@ pub(crate) fn marks_of_caller(caller: &str, cx: &App) -> Vec<PluginMarks> {
             document,
             file: cx
                 .try_global::<WorkspaceHandle>()
-                .and_then(|workspace| workspace.0.read(cx).tab_text(document, cx))
-                .map(|text| text.name)
+                .and_then(|workspace| workspace.0.read(cx).tab_name(document, cx))
                 .unwrap_or_default(),
             colour: first.colour,
             lines,
