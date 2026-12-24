@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -834,6 +835,7 @@ impl<'a> FontCollector<'a> {
             attachments: Vec::new(),
             external_fonts: folder_fonts,
         };
+        let is_given = |path: &str| env.external_fonts.iter().any(|font| font.name == path);
         let faces = self.fonts.system_faces();
 
         if copy_fonts && !self.retrieved {
@@ -1046,7 +1048,10 @@ impl<'a> FontCollector<'a> {
                 match base {
                     None => face.status = UsedFaceStatus::Missing,
                     Some(b) => {
-                        face.attachment.clone_from(&b.attachment);
+                        face.attachment.clone_from(match is_given(&b.path) {
+                            true => &b.path,
+                            false => &b.attachment,
+                        });
                         face.file = file_basename(&b.path);
                         if face.file.is_empty() {
                             face.file = file_basename(&b.attachment);
@@ -1118,6 +1123,9 @@ impl<'a> FontCollector<'a> {
                     self.read.as_ref(),
                     action == CollectorAction::LinkToFolder,
                 );
+                if is_given(&file.path) && !Path::new(&file.path).is_file() {
+                    file.path.clear();
+                }
                 let flc = block_for(&mut review.found, fn_name, BlockHeader::FoundDot);
                 flc.infos
                     .push(Note::new(NoteKind::FoundFile, fn_name).with_a(file.shown.clone()));

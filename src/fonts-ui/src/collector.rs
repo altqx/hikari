@@ -723,7 +723,7 @@ impl FontCollectorEntity {
                 italic: false,
                 state: CollectorRowState::Found,
                 file: font.name.clone(),
-                from_video: false,
+                from_video: true,
                 lines: 0,
                 notes: named(&tab.video_path),
                 simulated_bold: false,
