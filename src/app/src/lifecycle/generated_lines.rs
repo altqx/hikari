@@ -68,6 +68,7 @@ struct BakeBars(HashMap<WindowId, Asked>);
 
 impl Global for BakeBars {}
 
+#[derive(Clone)]
 pub(super) struct Open {
     pub id: DocumentId,
     pub session: Entity<DocumentSessionEntity>,
@@ -252,9 +253,26 @@ impl Global for WaitingBake {}
 
 /// Bakes once the generated Lines are those of the document as it is now.
 fn bake_when_made(open: &Open, bake: Bake, cx: &mut App) -> Value {
-    if !is_being_made(open.id, cx) {
+    open.session
+        .update(cx, |session, cx| session.commit_pending_edits(cx));
+    if is_being_made(open.id, cx) {
+        wait_to_bake(open, bake, cx);
+    } else if current_generated_lines(open.id, cx).is_some() {
         return json!({ "baked": bake(open, cx) });
+    } else {
+        let open = open.clone();
+        cx.defer(move |cx| {
+            if is_being_made(open.id, cx) {
+                wait_to_bake(&open, bake, cx);
+            } else {
+                bake(&open, cx);
+            }
+        });
     }
+    json!({ "waiting": true })
+}
+
+fn wait_to_bake(open: &Open, bake: Bake, cx: &mut App) {
     let (document, revision) = (open.id, revision_of(open, cx));
     let store = GeneratedLinesStore::global(cx);
     let ready = cx.subscribe(&store, move |_, event: &GeneratedLinesReady, cx| {
@@ -271,7 +289,6 @@ fn bake_when_made(open: &Open, bake: Bake, cx: &mut App) -> Value {
         bake: Some(bake),
         _until_made: vec![ready, changed],
     });
-    json!({ "waiting": true })
 }
 
 fn stop_waiting(document: DocumentId, revision: u64, cx: &mut App) {
@@ -801,7 +818,7 @@ mod tests {
             cx.executor().advance_clock(Duration::from_millis(200));
             cx.run_until_parked();
         };
-        let (desk, open) = cx.update(|cx| {
+        let (_desk, open) = cx.update(|cx| {
             let desk = Desk::new("bake-waits", cx);
             crate::generated_lines::install(cx);
             let open = open_file(&desk, "ep.hss", TWO, cx);
@@ -811,7 +828,10 @@ mod tests {
         settle(cx);
         let asked = cx.update(|cx| {
             assert!(current_generated_lines(open.id, cx).is_some());
-            desk.type_text(open.id, "new", cx);
+            open.session.update(cx, |session, cx| {
+                let line = session.document().lines().next().unwrap().id;
+                session.edit_draft_text(line, b"new".to_vec(), cx);
+            });
             run(BAKE, Value::Null, cx)
         });
         assert_eq!(asked, json!({ "waiting": true }));

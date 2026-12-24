@@ -845,7 +845,8 @@ style: Default
             let session = opened.workspace.read(cx).session_entity(opened.id).unwrap();
             let revision = session.read(cx).session().revision();
             let later = Command::new("Edit", revision, BTreeSet::new(), true, |doc| {
-                let mut line = Line::clone(doc.lines().next().unwrap());
+                let own = doc.lines().find(|line| line.text == b"One");
+                let mut line = Line::clone(own.unwrap());
                 line.text = b"Later".to_vec();
                 doc.replace_line(SharedLine::new(line))
             });

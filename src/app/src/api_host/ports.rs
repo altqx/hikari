@@ -68,13 +68,10 @@ impl DocumentHost for DocumentsPort {
 
     fn generated(&self, document: DocumentId) -> Option<GeneratedView> {
         let (made_for, view) = self.generated.get(&document)?;
-        let revision = self.sessions.get(&document)?.revision();
+        let session = self.sessions.get(&document)?;
+        let is_current = *made_for == Some(session.revision()) && session.draft_line().is_none();
         let view = view.clone();
-        Some(if *made_for == Some(revision) {
-            view
-        } else {
-            view.outdated()
-        })
+        Some(if is_current { view } else { view.outdated() })
     }
 
     fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
