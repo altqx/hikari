@@ -42,7 +42,7 @@ use super::dialog_window::{
     accept, body_text, close, default_button, field_box, footer, hosted_view, open_hosted, palette,
     scroll_list, tr, tr_args, tr_count,
 };
-use crate::background_save::{Awaited, are_over, drain, is_given_up};
+use crate::background_save::{Awaited, are_over, drain_to_quit, is_given_up};
 use crate::panels::tab_layouts::layout_for_file;
 
 use super::local_time::{local, short_date, short_time};
@@ -559,7 +559,7 @@ fn keep_unsaved(cx: &mut App) {
 }
 
 fn quit(cx: &mut App) {
-    let not_saved = drain(cx);
+    let not_saved = drain_to_quit(cx);
     if !cx.has_global::<Autosave>() {
         return;
     }

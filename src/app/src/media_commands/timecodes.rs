@@ -117,6 +117,15 @@ fn read_timecodes(path: &Path, cx: &App) -> Result<Timecodes, SharedString> {
     parse_timecodes(&text, TimecodesRules::default()).map_err(|err| parse_error_text(err, cx))
 }
 
+/// The frame times that a timecodes file gives a video, if it can be read.
+pub(crate) fn timecodes_of_file(path: &Path, frame_count: i64) -> Option<SeamsTimecodes> {
+    let bytes = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let codes = parse_timecodes(&text, TimecodesRules::default()).ok()?;
+    let times = AegisubFrameTimes::from_timecodes(&codes);
+    Some(seams_timecodes(&times, frame_count))
+}
+
 fn seams_timecodes(times: &AegisubFrameTimes, frame_count: i64) -> SeamsTimecodes {
     let count = frame_count.max(0);
     let pts_ms: Vec<i64> = (0..count).map(|frame| times.start_of(frame)).collect();

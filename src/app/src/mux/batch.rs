@@ -6,18 +6,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{App, SharedString};
 use hikari_ass::load_ass;
+use hikari_document::SubtitleDocument;
 use hikari_fonts::{FontAttachment, FontError, FontServicePort};
 use hikari_hss::{HssBlock, IncludeError};
 use hikari_hss_session::HssBinding;
 use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{
-    MayReplace, MkvToolNixTools, MuxError, MuxPlan, OutputPlaces, read_input_hashes,
+    MayReplace, MkvToolNixTools, MuxError, MuxPlan, OutputPlaces, read_input_hashes, read_source,
 };
 use hikari_shell::OpenProject;
-use hikari_subtitle::Document;
+use hikari_subtitle::{Document, SharedLine};
 
-use crate::line_generators::LineGenerators;
+use crate::line_generators::{MuxedVideo, SavedFileGenerators};
 
 use super::fonts::{FontCheck, FontCheckError, FontInputs, FontProof, check_fonts, unchecked};
 use super::hashes::input_hash;
@@ -27,8 +28,8 @@ use super::presets::AllowedPreset;
 use super::queue::NewJob;
 use super::subset;
 use super::{
-    LeftOut, NotAdded, NotCopied, Script, Video, open_saved_hss, plan_for_file, read_video, text,
-    unreadable,
+    LeftOut, NotAdded, NotCopied, Script, Video, open_saved_hss, plan_for_file, text, unreadable,
+    video_of,
 };
 
 const CRC_TOKEN: &str = "{crc32}";
@@ -94,6 +95,8 @@ impl NotQueued {
         matches!(
             self,
             Self::Mux(MuxError::Cancelled)
+                | Self::NotCompiled(NotCompiled::Stopped)
+                | Self::NotAdded(_, NotAdded::Hss(NotCompiled::Stopped))
                 | Self::Fonts(
                     FontCheckError::Mux(MuxError::Cancelled)
                         | FontCheckError::Renderer(FontError::Cancelled)
@@ -108,11 +111,18 @@ impl From<MuxError> for NotQueued {
     }
 }
 
+enum Subtitles {
+    Hss(SubtitleDocument),
+    Ass(Document<SharedLine>),
+}
+
 pub(super) struct Batch {
     pub project: OpenProject,
     pub preset: AllowedPreset,
     pub tools: MkvToolNixTools,
     pub fonts: Option<(Arc<dyn FontServicePort>, Vec<FontAttachment>)>,
+    /// Its [`Stop`](hikari_hss_generate::Stop) is the flag that cancels the batch.
+    pub lines: SavedFileGenerators,
     /// Files in an output's place that HikariSub didn't mux are replaced too.
     pub force: bool,
     pub made_twice: Vec<OutputPlaces>,
@@ -126,12 +136,13 @@ impl Batch {
         files: impl IntoIterator<Item = PathBuf>,
         cancel: &AtomicBool,
     ) {
+        let lines = self.lines.without_lines();
         let mut places = Vec::new();
         for file in files {
             if is_cancelled(cancel) {
                 return;
             }
-            if let Ok(Some(prepared)) = self.prepare(&file, None, true) {
+            if let Ok(Some(prepared)) = self.prepare_with(&lines, &file, None, true) {
                 places.push(OutputPlaces::of(&prepared.plan));
             }
         }
@@ -190,6 +201,16 @@ impl Batch {
         video: Option<PathBuf>,
         needs_recipe: bool,
     ) -> Result<Option<Prepared>, NotQueued> {
+        self.prepare_with(&self.lines, file, video, needs_recipe)
+    }
+
+    fn prepare_with(
+        &self,
+        lines: &SavedFileGenerators,
+        file: &Path,
+        video: Option<PathBuf>,
+        needs_recipe: bool,
+    ) -> Result<Option<Prepared>, NotQueued> {
         let bytes = fs::read(file).map_err(unreadable(file))?;
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         let not_copied = |why| match why {
@@ -199,13 +220,14 @@ impl Batch {
                 reason: error.to_string(),
             }),
         };
-        let (script, picks) = if is_hss(file) {
+        let (subtitles, picks) = if is_hss(file) {
             let document = open_saved_hss(&bytes, file);
             let Some(binding) = HssBinding::of(&document) else {
                 return Ok(None);
             };
             let hss = binding.hss();
-            if !hss.blocks.iter().any(|b| matches!(b, HssBlock::Line(_))) {
+            let is_shown = |b: &HssBlock| matches!(b, HssBlock::Line(_) | HssBlock::Karaoke(_));
+            if !hss.blocks.iter().any(is_shown) {
                 return Ok(None);
             }
             let picks = FilePicks::of_saved_hss(file, hss, &self.project);
@@ -213,20 +235,12 @@ impl Batch {
                 let unread = picks.series_unread;
                 return unread.map_or(Ok(None), |why| Err(NotQueued::SeriesUnread(why)));
             }
-            let script = Script::of_hss(
-                &document,
-                name.into_owned(),
-                Some(file.to_path_buf()),
-                &LineGenerators::default(),
-            );
-            (script.map_err(not_copied)?, picks)
+            (Subtitles::Hss(document), picks)
         } else {
             let picks = FilePicks::of_saved_file(file, &self.project)
                 .map_err(|reason| MuxError::BadRecipe { reason })?;
-            let subtitles = Document::new(load_ass(&bytes).document);
-            let script = Script::write(subtitles, name.into_owned(), Some(file.to_path_buf()));
-            let script = script.map_err(|error| not_copied(NotCopied::Io(error)))?;
-            (script, picks)
+            let ass = Document::new(load_ass(&bytes).document);
+            (Subtitles::Ass(ass), picks)
         };
         let video = match (video, picks.video()) {
             (Some(video), _) | (None, Some(PickedVideo::Here(video))) => video,
@@ -236,7 +250,22 @@ impl Batch {
             }
             (None, None) => return Err(NotQueued::NoVideo),
         };
-        let mut video = read_video(&self.tools, video, picks.other_files(), &script)?;
+        let source = read_source(&self.tools, &video, None)?;
+        let (title, place) = (name.into_owned(), Some(file.to_path_buf()));
+        let script = match subtitles {
+            Subtitles::Hss(document) => {
+                let muxed = MuxedVideo {
+                    file: &video,
+                    size: source.video_size(),
+                };
+                let generators = lines.of(file, Some(muxed));
+                Script::of_hss(&document, title, place, &generators)
+            }
+            Subtitles::Ass(ass) => Script::write(ass, title, place).map_err(NotCopied::Io),
+        };
+        let script = script.map_err(not_copied)?;
+        let other = picks.other_files();
+        let mut video = video_of(&self.tools, video, source, other, &script, lines)?;
         if let Some((file, why)) = video.not_added.pop() {
             return Err(NotQueued::NotAdded(file, why));
         }
@@ -430,9 +459,15 @@ fn made_before(output: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
+    use hikari_hss::GeneratorFailure;
+    #[cfg(unix)]
+    use hikari_hss_compile::ProblemKind;
+    #[cfg(unix)]
     use hikari_matroska::mux::MkvToolNixVersion;
 
     use super::*;
+    #[cfg(unix)]
+    use crate::line_generators::LineGenerators;
 
     /// Reads any video as the same one, and says when a mux starts.
     #[cfg(unix)]
@@ -448,12 +483,12 @@ exit 2
   "tracks": [ { "id": 0, "type": "video", "codec": "HEVC", "properties": {} } ]
 }"#;
 
+    /// A folder with a video, and a batch that muxes in it.
     #[cfg(unix)]
-    #[test]
-    fn an_episode_is_refused_before_a_mux_starts_that_would_lose_something() {
-        use std::os::unix::fs::{PermissionsExt as _, symlink};
+    fn batch_in(name: &str, lines: SavedFileGenerators) -> (PathBuf, Batch) {
+        use std::os::unix::fs::PermissionsExt as _;
 
-        let folder = std::env::temp_dir().join(format!("hikari-mux-refuse-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("hikari-mux-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         for inner in ["en", "mux"] {
             fs::create_dir_all(folder.join(inner)).unwrap();
@@ -471,16 +506,7 @@ exit 2
         fs::set_permissions(&mkvmerge, fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(folder.join("identify.json"), IDENTIFY).unwrap();
         fs::write(folder.join("raw.mkv"), "raw").unwrap();
-        let script = |name: &str, more: &str| {
-            let source = format!(
-                "HikariSub Source 1\n\n[style Default]\nfont: 72 Arial\n\n\
-                 @aaaaaaaa 0 1\nstyle: Default\n> Abc\n\n{more}"
-            );
-            let file = folder.join(name);
-            fs::write(&file, source).unwrap();
-            file
-        };
-        let mut batch = Batch {
+        let batch = Batch {
             project: OpenProject {
                 name: String::new(),
                 root: folder.clone(),
@@ -495,8 +521,94 @@ exit 2
                 bundled: false,
             },
             fonts: None,
+            lines,
             force: true,
             made_twice: Vec::new(),
+        };
+        (folder, batch)
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn an_episode_has_the_lines_that_its_blocks_make(cx: &mut gpui::TestAppContext) {
+        if !hikari_font_sys::is_vcpkg_enabled() {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let lines =
+            cx.update(|cx| SavedFileGenerators::for_command(false, Arc::clone(&stop).into(), cx));
+        let (folder, batch) = batch_in("made", lines);
+        let file = folder.join("ep04.hss");
+        let look_at = |blocks: &str| {
+            let source = format!(
+                "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1920 1080\n\n\
+                 [mux]\nsource: raw.mkv\n\n[style Default]\nfont: 72 Arial\n\n\
+                 [style Song]\nfont: 72 Arial\n\n@aaaaaaaa 0 1\nstyle: Default\n> iiiW\n\n\
+                 [karaoke cccccccc] 1 2\nstyle: Song\n~ 0 ka\n~ 50 ra\n\n{blocks}"
+            );
+            fs::write(&file, source).unwrap();
+            batch.look_at(&file, Episodes::All, &stop)
+        };
+        let gradient = "[effect eeeeeeee] gradient\nsource: aaaaaaaa\nmode: by-char\n\
+            tag: 1c &H000000FF &H00FF0000\n\n";
+        let graph = r#"[graph gggggggg] Soft
+style: Song
+body:
+  {"format": 1, "nodes": [{"id": "syl", "type": "units.for_each"},
+  {"id": "blur", "type": "tags.tag", "fields": {"tag": "blur", "value": 3}},
+  {"id": "emit", "type": "output.emit"}], "wires": [
+  {"from": "syl.units", "to": "emit.units"}, {"from": "blur.tags", "to": "emit.tags"}]}
+"#;
+        let Ok(Looked::ToMux(ready)) = look_at(&format!("{gradient}{graph}")) else {
+            panic!("the blocks don't run");
+        };
+        let made = fs::read_to_string(&ready.script.ass).unwrap();
+        assert!(made.contains("\\blur3"), "{made}");
+        let colours = |ass: &str| {
+            let line = ass.lines().find(|line| line.ends_with('W')).unwrap();
+            let (_, colours) = line.split_once("c&H").unwrap();
+            colours.to_owned()
+        };
+        look_at(gradient).ok().unwrap();
+        let document = open_saved_hss(&fs::read(&file).unwrap(), &file);
+        let (unmeasured, _) =
+            super::super::hss::compile(&document, &file, &LineGenerators::default()).unwrap();
+        assert_ne!(
+            colours(&made),
+            colours(&String::from_utf8(unmeasured).unwrap())
+        );
+
+        let template = "[template tttttttt]\ntemplater: aegisub\nclass: syl\nstyle: Song\n\
+            body:\n  {\\frz!syl.i!}\n";
+        let refused = look_at(template).err();
+        let Some(NotQueued::NotCompiled(NotCompiled::Refused(problem))) = refused else {
+            panic!("it isn't refused");
+        };
+        let lua = ProblemKind::Generator(GeneratorFailure::LuaNotAllowed);
+        assert_eq!(problem.kind, lua);
+        stop.store(true, Ordering::SeqCst);
+        assert!(
+            look_at(gradient)
+                .err()
+                .is_some_and(|why| why.is_cancelled())
+        );
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_episode_is_refused_before_a_mux_starts_that_would_lose_something() {
+        use std::os::unix::fs::symlink;
+
+        let (folder, mut batch) = batch_in("refuse", SavedFileGenerators::default());
+        let script = |name: &str, more: &str| {
+            let source = format!(
+                "HikariSub Source 1\n\n[style Default]\nfont: 72 Arial\n\n\
+                 @aaaaaaaa 0 1\nstyle: Default\n> Abc\n\n{more}"
+            );
+            let file = folder.join(name);
+            fs::write(&file, source).unwrap();
+            file
         };
         let never = AtomicBool::new(false);
 
@@ -537,10 +649,10 @@ exit 2
 
         let effect = "[effect e2a3b4c5] gradient\nsource: aaaaaaaa\nmode: rect\n\n";
         let effect = script("ep04.hss", &format!("{effect}{}", to("mux/ep04.mkv")));
-        let Err(NotQueued::NotCompiled(NotCompiled::Error { file, .. })) = look_at(&effect) else {
+        let Err(NotQueued::NotCompiled(NotCompiled::Refused(problem))) = look_at(&effect) else {
             panic!("the effect is not named");
         };
-        assert_eq!(file.file_name().unwrap_or_default(), "ep04.hss");
+        assert_eq!(problem.file.file_name().unwrap_or_default(), "ep04.hss");
 
         let plain = look_at(&script("ep04.hss", &to("mux/ep04.mkv")));
         assert!(matches!(plain, Ok(Looked::ToMux(_))));

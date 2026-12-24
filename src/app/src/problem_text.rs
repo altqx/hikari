@@ -6,14 +6,14 @@ use hikari_tools_ui::{diagnostic_text, file_text, generator_text};
 use crate::lifecycle::dialog_window::{tr, tr_args};
 
 /// Whether the result lacks something that the target could have held.
-pub(super) fn is_warning(kind: &ProblemKind) -> bool {
+pub(crate) fn is_warning(kind: &ProblemKind) -> bool {
     !matches!(
         kind,
         ProblemKind::Source(HssDiagnosticKind::IncludeChaptersDropped { .. })
     )
 }
 
-pub(super) fn problem_text(kind: &ProblemKind, cx: &App) -> SharedString {
+pub(crate) fn problem_text(kind: &ProblemKind, cx: &App) -> SharedString {
     match kind {
         ProblemKind::Source(kind) => diagnostic_text(kind, cx),
         ProblemKind::File(error) => file_text(error, cx),
@@ -25,7 +25,7 @@ pub(super) fn problem_text(kind: &ProblemKind, cx: &App) -> SharedString {
     }
 }
 
-pub(super) fn read_only_text(reasons: &[ReadOnlyReason], cx: &App) -> SharedString {
+pub(crate) fn read_only_text(reasons: &[ReadOnlyReason], cx: &App) -> SharedString {
     match reasons.first() {
         Some(ReadOnlyReason::HigherVersion(_) | ReadOnlyReason::HigherEngine(_)) => {
             tr(cx, "hss-problem-newer-version")
