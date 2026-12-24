@@ -605,6 +605,7 @@ pub struct MenuBarHost {
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     _i18n_sub: Option<Subscription>,
+    _activation_sub: Option<Subscription>,
     last_rendered_rows: Vec<RenderedMenuRow>,
 }
 
@@ -634,6 +635,7 @@ impl MenuBarHost {
             window_id: None,
             occlusion_id: None,
             _i18n_sub: None,
+            _activation_sub: None,
             last_rendered_rows: Vec::new(),
         }
     }
@@ -802,6 +804,12 @@ impl MenuBarHost {
         self.show_mnemonics = false;
         self.close(cx);
         cx.notify();
+    }
+
+    fn leave_keyboard_mode(&mut self, cx: &mut Context<Self>) {
+        if self.keyboard_stop.is_some() && self.open.is_none() {
+            self.dismiss(cx);
+        }
     }
 
     /// F10 / Alt tap: focus the first title (or leave keyboard mode when already there).
@@ -1307,15 +1315,16 @@ trait Pipe: Sized {
 
 impl<T> Pipe for T {}
 
-fn watch_mouse_during_alt(bar: &Entity<MenuBarHost>) -> impl IntoElement + use<> {
+fn watch_mouse(bar: &Entity<MenuBarHost>) -> impl IntoElement + use<> {
     let bar = bar.downgrade();
     canvas(
         |_, _, _| {},
         move |_, (), window, _| {
             let wheel_bar = bar.clone();
             window.on_mouse_event(move |_: &MouseDownEvent, _, window, cx| {
-                let _ = bar.update(cx, |bar, _| {
-                    bar.alt_used_with_mouse |= window.modifiers().alt
+                let _ = bar.update(cx, |bar, cx| {
+                    bar.alt_used_with_mouse |= window.modifiers().alt;
+                    bar.leave_keyboard_mode(cx);
                 });
             });
             window.on_mouse_event(move |_: &ScrollEvent, _, window, cx| {
@@ -1339,6 +1348,13 @@ impl Render for MenuBarHost {
         if self._i18n_sub.is_none() {
             self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
                 cx.notify();
+            }));
+        }
+        if self._activation_sub.is_none() {
+            self._activation_sub = Some(cx.observe_window_activation(window, |bar, window, cx| {
+                if !window.is_window_active() {
+                    bar.leave_keyboard_mode(cx);
+                }
             }));
         }
         self.refresh_labels(cx);
@@ -1367,7 +1383,7 @@ impl Render for MenuBarHost {
             .type_role(TypeRole::BODY, cx)
             .text_color(text);
 
-        bar = bar.child(watch_mouse_during_alt(&cx.entity()));
+        bar = bar.child(watch_mouse(&cx.entity()));
 
         {
             let mut bounds = self.title_bounds.borrow_mut();

@@ -361,6 +361,49 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_press_elsewhere_or_leaving_the_window_gives_the_keys_back(cx: &mut TestAppContext) {
+    cx.update(install_shell_globals);
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let panel_keys = Arc::new(AtomicUsize::new(0));
+    let (root, vcx) = cx.add_window_view(|_, cx| {
+        let file = TopMenu::new(
+            "file",
+            "&File",
+            vec![MenuItem::command("GLOBAL_SAVE_SUBS", "&Save")],
+        );
+        let model = MenuBarModel::new(vec![file]);
+        Root {
+            bar: cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults())),
+            menu: cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults())),
+            focus: cx.focus_handle(),
+            panel_keys: panel_keys.clone(),
+            recording: false,
+        }
+    });
+    let (bar, panel) = root.read_with(vcx, |root, _| (root.bar.clone(), root.focus.clone()));
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes("f10");
+    assert!(bar.read_with(vcx, |bar, _| bar.is_keyboard_active()));
+    vcx.simulate_click(point(px(300.0), px(300.0)), Modifiers::default());
+    assert!(
+        vcx.update(|window, _| panel.is_focused(window)),
+        "the press still reaches the panel"
+    );
+    vcx.simulate_keystrokes("end space enter");
+    assert_eq!(panel_keys.load(Ordering::SeqCst), 3);
+    assert!(!bar.read_with(vcx, |bar, _| bar.is_open()));
+
+    vcx.simulate_keystrokes("f10");
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("end");
+    assert_eq!(panel_keys.load(Ordering::SeqCst), 4);
+}
+
+#[gpui::test]
 fn dynamic_submenus_rebuild_on_open_and_empty_or_disabled_ones_are_skipped(
     cx: &mut TestAppContext,
 ) {
