@@ -393,18 +393,22 @@ fn an_edit_and_a_seek_never_wait_for_a_slow_drawing_and_the_newest_wins() {
     assert_eq!(subtitles_on_screen(&video), Some(picture_of(1, 30)));
 }
 
-struct CountsEvents(u64);
+struct CountsEvents {
+    events: u64,
+    reads: Sender<u64>,
+}
 
 impl SubtitleRendererPort for CountsEvents {
     fn prepare(&mut self, snapshot: RenderSnapshot) -> Result<u64, RenderError> {
         let script = String::from_utf8(snapshot.script).map_err(|_| RenderError::InvalidInput)?;
-        self.0 = script.matches("Dialogue:").count() as u64;
-        Ok(self.0)
+        self.events = script.matches("Dialogue:").count() as u64;
+        let _ = self.reads.send(self.events);
+        Ok(self.events)
     }
 
     fn render(&mut self, _: i64, _: i32, _: i32) -> Result<OverlayFrame, RenderError> {
         Ok(OverlayFrame {
-            generation: self.0,
+            generation: self.events,
             ..OverlayFrame::default()
         })
     }
@@ -415,7 +419,11 @@ fn a_still_frame_needs_only_the_events_around_it_and_playing_needs_them_all() {
     let t0 = Instant::now();
     let (mut video, frames) = opened(None, t0);
     let _decoded = frames.open();
-    video.set_renderer(Box::new(CountsEvents(0)));
+    let (tell, reads) = channel();
+    video.set_renderer(Box::new(CountsEvents {
+        events: 0,
+        reads: tell,
+    }));
     let events = 3600 * 3;
     let script: String = (0..events)
         .map(|second| {
@@ -430,10 +438,15 @@ fn a_still_frame_needs_only_the_events_around_it_and_playing_needs_them_all() {
     assert_eq!(subtitles_on_screen(&video), Some(4));
 
     assert!(video.play(t0));
-    while subtitles_on_screen(&video) != Some(events) {
+    while !reads.try_iter().any(|read| read == events) {
         video.on_vsync(t0 + frame_time(1)).expect("vsync");
     }
-    video.pause(t0 + frame_time(1));
+    let mut due = 1;
+    while subtitles_on_screen(&video) != Some(events) {
+        due += i64::from(on_screen(&video) == Some(due));
+        video.on_vsync(t0 + frame_time(due)).expect("vsync");
+    }
+    video.pause(t0 + frame_time(due));
     video.set_subtitles(script.into_bytes()).unwrap();
     finish_drawing(&mut video);
     assert_eq!(subtitles_on_screen(&video), Some(4));
