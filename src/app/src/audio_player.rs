@@ -43,6 +43,7 @@ const TEST_SOUND_FADE: f64 = TEST_SOUND_RATE as f64 / 50.0;
 const TEST_SOUND_HZ: f64 = 660.0;
 const TEST_SOUND_AMPLITUDE: f64 = 10_000.0;
 const POSITION_POLL: Duration = Duration::from_millis(5);
+const LOST_DEVICE_POLL: Duration = Duration::from_millis(250);
 const SOUND_STARTS_WITHIN: Duration = Duration::from_secs(1);
 const SILENT_DEVICE_LIMIT: Duration = Duration::from_secs(3);
 const DEVICE_POLL: Duration = Duration::from_secs(1);
@@ -139,7 +140,13 @@ impl AudioControl {
                     device_worked: Instant::now(),
                 };
                 loop {
-                    match rx.recv_timeout(POSITION_POLL) {
+                    let is_playing = worker_shared.state.load(Ordering::Acquire) == PLAYING;
+                    let wait = if is_playing {
+                        POSITION_POLL
+                    } else {
+                        LOST_DEVICE_POLL
+                    };
+                    match rx.recv_timeout(wait) {
                         Ok(job) => job(&player),
                         Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => break,
