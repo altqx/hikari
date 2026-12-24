@@ -589,6 +589,7 @@ pub struct LineTableModel {
     prev_doc: Option<SubtitleDocument>,
     draft: Option<Row>,
     draft_row: Option<usize>,
+    draft_source: Option<SourceRow>,
     selection: Selection,
     anchor: Option<LineId>,
     format: SubtitleFormat,
@@ -652,6 +653,7 @@ impl LineTableModel {
             prev_doc: None,
             draft: None,
             draft_row: None,
+            draft_source: None,
             selection: Selection::default(),
             anchor: None,
             format: SubtitleFormat::Ass,
@@ -1568,6 +1570,10 @@ impl LineTableModel {
     }
 
     fn source_row_of(&self, id: LineId) -> Option<&SourceRow> {
+        let is_typed = self.draft.as_ref().is_some_and(|row| row.line.id == id);
+        if is_typed && let Some(source) = &self.draft_source {
+            return Some(source);
+        }
         self.source_rows.as_ref()?.get(&id)
     }
 
@@ -1671,7 +1677,22 @@ impl LineTableModel {
         }
     }
 
+    /// As [`set_draft`](Self::set_draft), for a Line of a karaoke block of a `.hss`, whose `syllables` are as it is
+    /// typed.
+    pub fn set_karaoke_draft(&mut self, draft: Line, syllables: Vec<StripSyllable>) -> DraftChange {
+        let rows = self.source_rows.as_ref();
+        let mut source = rows.and_then(|rows| rows.get(&draft.id)).cloned();
+        if let Some(SourceKind::Karaoke(shown)) = source.as_mut().and_then(|row| row.kind.as_mut())
+        {
+            *shown = syllables;
+        }
+        let change = self.set_draft(Some(draft));
+        self.draft_source = source;
+        change
+    }
+
     pub fn set_draft(&mut self, draft: Option<Line>) -> DraftChange {
+        self.draft_source = None;
         let prev_empty = self.empty_columns();
         let prev_row = self.draft_row;
         let prev_minimap_state = self
