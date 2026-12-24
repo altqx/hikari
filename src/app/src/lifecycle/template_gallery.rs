@@ -29,8 +29,9 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, GeneratedLinesChanged,
-    GeneratedLinesStore, LineLoop, Modality, SlowLinesStore, WorkspaceHandle, allow_hss_lua_codes,
-    command_window, dialog_text_size, generated_lines, remember_hss_lua,
+    GeneratedLinesStore, LayoutDirection, LineLoop, LocaleDirectionExt as _, Modality,
+    SlowLinesStore, WorkspaceHandle, allow_hss_lua_codes, command_window, dialog_text_size,
+    generated_lines, program_direction, remember_hss_lua,
 };
 use hikari_subtitle::LineId;
 use hikari_tools::resample::script_resolution;
@@ -657,9 +658,13 @@ impl Gallery {
             let row = rows.get(row?)?;
             row.get(column).or(row.last()).copied()
         };
+        let (back, forward) = match program_direction(cx) {
+            LayoutDirection::Ltr => ("left", "right"),
+            LayoutDirection::Rtl => ("right", "left"),
+        };
         let to = match event.keystroke.key.as_str() {
-            "left" => at.checked_sub(1).and_then(|at| order.get(at).copied()),
-            "right" => order.get(at + 1).copied(),
+            key if key == back => at.checked_sub(1).and_then(|at| order.get(at).copied()),
+            key if key == forward => order.get(at + 1).copied(),
             "up" => in_row(row.checked_sub(1)),
             "down" => in_row(Some(row + 1)),
             "home" => order.first().copied(),
@@ -706,7 +711,13 @@ impl Gallery {
                 .into_any_element();
         }
         match self.pictures.read(cx).picture(key) {
-            LinePicture::Waiting => div().size_full().into_any_element(),
+            LinePicture::Waiting => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(text(tr(cx, "hss-reroll-making"), cx))
+                .into_any_element(),
             LinePicture::Still(image) | LinePicture::Moving(image) => img(image)
                 .id(("template-gallery-picture", key))
                 .size_full()
@@ -776,6 +787,7 @@ impl Gallery {
                     .pt(px(4.0))
                     .px(px(2.0))
                     .flex()
+                    .flex_row_for(program_direction(cx))
                     .justify_between()
                     .gap(px(6.0))
                     .child(div().truncate().child(shown.card.title.clone()))
@@ -805,6 +817,7 @@ impl Gallery {
             let field = TextField::new("template-gallery-name", name).aria_label(label.clone());
             let row = div()
                 .flex()
+                .flex_row_for(program_direction(cx))
                 .items_center()
                 .gap(px(8.0))
                 .child(label)
@@ -855,6 +868,7 @@ impl Gallery {
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = program_direction(cx);
         let mut list: Vec<AnyElement> = Vec::new();
         for section in Section::ALL {
             let rows = self.rows(section);
@@ -869,7 +883,8 @@ impl Render for Gallery {
                     .into_iter()
                     .map(|key| self.render_card(key, window, cx))
                     .collect();
-                let row = div().flex().flex_shrink_0().gap(px(GAP)).pb(px(GAP));
+                let row = div().flex().flex_row_for(dir).flex_shrink_0();
+                let row = row.gap(px(GAP)).pb(px(GAP));
                 list.push(row.children(cards).into_any_element());
             }
         }
@@ -881,6 +896,7 @@ impl Render for Gallery {
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
+                .text_align_for(dir)
                 .on_key_down(cx.listener(|gallery, event: &KeyDownEvent, window, cx| {
                     gallery.move_focus(event, window, cx);
                 }))
