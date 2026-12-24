@@ -18,13 +18,13 @@ use hikari_shell::{
     CommandError, LocaleDirectionExt as _, TabView, UiFont, ViewTabState, WorkspaceHandle,
     active_theme, command_window,
 };
-use hikari_vcs::{BadAnswer, FileMerge, MergeAnswer, RepoOperation};
+use hikari_vcs::{BadAnswer, Compared, FileMerge, MergeAnswer, RepoOperation};
 use serde_json::Value;
 
 use super::super::actions::Actions;
 use super::super::changes::cells::{self, Column};
 use super::super::changes::rows::{Row, line_rows, step};
-use super::super::changes::{LineChanges, NEXT_CHANGE, PREVIOUS_CHANGE};
+use super::super::changes::{LineChanges, NEXT_CHANGE, PREVIOUS_CHANGE, ShownFile, show_changes};
 use super::super::flow::ask;
 use super::super::panel::{PANEL_SOURCE_CONTROL, direction};
 use super::super::questions;
@@ -371,9 +371,16 @@ impl MergeView {
     }
 
     fn open_as_text(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let app = self.source_control.read(cx).app();
-        let path = self.root.join(&self.merge.path);
-        window.defer(cx, move |window, cx| app.open_file(&path, window, cx));
+        let shell = command_window(Some(&*window), cx).unwrap_or(self.opened_in);
+        let source_control = self.source_control.clone();
+        let file = ShownFile {
+            root: self.root.clone(),
+            path: self.merge.path.clone(),
+            old_path: None,
+            compared: Compared::Unmerged,
+            is_stashed: false,
+        };
+        cx.defer(move |cx| show_changes(&source_control, file, shell, cx));
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {

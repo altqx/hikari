@@ -73,7 +73,8 @@ impl ShownFile {
         let hunks = diff_text(old, new);
         // MUST KILL: `diff_ass` doesn't show every change, such as one in UTF-16 or to a comment.
         let lines = LineChanges::between(old, new, &self.path)
-            .filter(|lines| lines.shown().has_changes() || hunks.is_empty());
+            .filter(|lines| lines.shown().has_changes() || hunks.is_empty())
+            .filter(|_| self.compared != Compared::Unmerged);
         let can_comment = matches!(self.compared, Compared::Between { .. });
         let was_at = old_path.unwrap_or(&self.path);
         Ok(Loaded {
