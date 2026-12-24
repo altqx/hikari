@@ -37,3 +37,5 @@ project-ask-before-changing-them-on = சேமிக்கும்போது
 project-this-project-has-its-own-7bac3c1b = இந்தத் திட்டப்பணியில் அதன் சொந்த ஸ்கிரிப்ட்கள் அல்லது செருகுநிரல் அமைப்புகள் உள்ளன. அவற்றை இயக்க “{ $arg1 }” ஐ நம்புங்கள்.
 
 project-trust-folder = கோப்புறையை நம்பு
+
+project-trust-folder-ask = கோப்புறையை நம்பு…

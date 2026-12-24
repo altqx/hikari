@@ -440,7 +440,7 @@ impl SettingsPanelView {
             let text = self.keys_tr1("project-isn-t-trusted-so-its", project.name.clone(), cx);
             let action = Button::new(
                 "projectAiKeysTrust",
-                self.keys_tr("project-trust-folder", cx),
+                self.keys_tr("project-trust-folder-ask", cx),
             )
             .icon("trust")
             .on_click(cx.listener(|_, _, window, cx| {
