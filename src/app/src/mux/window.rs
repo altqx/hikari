@@ -1948,9 +1948,7 @@ impl MuxWindow {
     }
 
     fn hss_session(&self, cx: &App) -> Option<(WindowId, Entity<DocumentSessionEntity>)> {
-        if self.script.hss.is_none() {
-            return None;
-        }
+        self.script.hss.as_ref()?;
         let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
         let session = self
             .session

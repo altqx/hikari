@@ -1012,13 +1012,11 @@ animations: bake
             let hss = desk.folder.join("ep.hss");
             let ass = desk.folder.join("ep.ass");
             fs::write(&hss, FRAMES).unwrap();
-            let generators = LineGenerators {
-                inputs: Inputs {
-                    frame_times: Some(times.clone()),
-                    video_size: Some((1920, 1080)),
-                    ..Inputs::default()
-                },
-                ..LineGenerators::default()
+            let mut generators = LineGenerators::default();
+            generators.inputs = Inputs {
+                frame_times: Some(times.clone()),
+                video_size: Some((1920, 1080)),
+                ..Inputs::default()
             };
             let made = generators.run_job(&hss, None, |job| {
                 hikari_hss_compile::compile_file(job).unwrap().bytes
