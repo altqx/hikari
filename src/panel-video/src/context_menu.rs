@@ -37,6 +37,7 @@ pub struct VideoContextMenuModel {
     pub opened: bool,
     pub playing: bool,
     pub has_video: bool,
+    pub show_audio_tracks: bool,
     pub show_chapters: bool,
     pub show_recent: bool,
     /// The full screen bar's settings, only in full screen.
@@ -62,6 +63,7 @@ impl VideoContextMenuModel {
 pub struct VideoContextMenuInputs<'a> {
     pub opened: bool,
     pub has_video: bool,
+    pub has_audio_tracks: bool,
     pub has_chapters: bool,
     pub is_playing: bool,
     pub is_zoomed: bool,
@@ -292,6 +294,7 @@ pub fn build_video_context_menu(inputs: VideoContextMenuInputs<'_>) -> VideoCont
         opened: inputs.opened,
         playing: inputs.is_playing,
         has_video: inputs.has_video,
+        show_audio_tracks: inputs.has_video && inputs.has_audio_tracks,
         show_chapters: inputs.has_chapters,
         show_recent: inputs.is_fullscreen && has_recent,
         fullscreen_bar: inputs.is_fullscreen.then_some(inputs.fullscreen_bar),
@@ -406,11 +409,10 @@ fn recent_menu(model: &VideoContextMenuModel) -> hikari_shell::MenuItem {
         .submenu_icon("recent-subtitles")
 }
 
-fn fullscreen_bar_menu(
+pub(crate) fn fullscreen_bar_rows(
     (position, mode): (FullscreenBarPosition, FullscreenBarMode),
-    keys: &str,
     i18n: &I18n,
-) -> hikari_shell::MenuItem {
+) -> Vec<hikari_shell::MenuItem> {
     use hikari_shell::MenuItem as M;
     let text = |id: &str| i18n.get(id).into_owned();
     let positions = [
@@ -456,22 +458,27 @@ fn fullscreen_bar_menu(
         .help(text(help))
         .into()
     });
-    M::submenu(
-        "video-full-screen-bar",
-        "video-full-screen-bar",
-        vec![
-            M::submenu("video-bar-position", "video-bar-position", positions.into())
-                .submenu_icon("align-bottom"),
-            M::submenu("video-show-bar", "video-show-bar", modes.into()).submenu_icon("show"),
-            hikari_shell::LiteralMenuItem::new(
-                FULLSCREEN_SETTINGS,
-                text("video-full-screen-settings"),
-            )
+    vec![
+        M::submenu("video-bar-position", "video-bar-position", positions.into())
+            .submenu_icon("align-bottom"),
+        M::submenu("video-show-bar", "video-show-bar", modes.into()).submenu_icon("show"),
+        hikari_shell::LiteralMenuItem::new(FULLSCREEN_SETTINGS, text("video-full-screen-settings"))
             .args(json!({ "page": "video" }))
             .icon("settings-video")
             .enabled(true)
             .into(),
-        ],
+    ]
+}
+
+fn fullscreen_bar_menu(
+    bar: (FullscreenBarPosition, FullscreenBarMode),
+    keys: &str,
+    i18n: &I18n,
+) -> hikari_shell::MenuItem {
+    hikari_shell::MenuItem::submenu(
+        "video-full-screen-bar",
+        "video-full-screen-bar",
+        fullscreen_bar_rows(bar, i18n),
     )
     .submenu_icon("show-toolbar")
     .submenu_detail(keys.to_owned())
@@ -564,6 +571,13 @@ pub fn video_panel_menu(
         "video-export-frame",
         export,
     ));
+    if model.show_audio_tracks {
+        items.push(M::submenu(
+            "video-audio-track",
+            "video-audio-track",
+            Vec::new(),
+        ));
+    }
     if model.show_chapters {
         items.push(M::submenu("video-chapters", "video-chapters", Vec::new()));
     }

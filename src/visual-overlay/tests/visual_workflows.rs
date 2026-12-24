@@ -244,3 +244,57 @@ fn the_wheel_changes_the_tool_and_a_point_pick_comes_first() {
     })
     .expect("wheel and point-pick tests pass");
 }
+
+#[test]
+fn a_handle_beside_the_picture_can_be_dragged_and_keeps_its_clicks() {
+    const SUBTITLES: &str = "[Script Info]\r\n\
+        ScriptType: v4.00+\r\n\
+        PlayResX: 640\r\n\
+        PlayResY: 480\r\n\
+        \r\n\
+        [Events]\r\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n\
+        Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\pos(-40,240)}sign\r\n";
+
+    hikari_test_support::run_headless_no_gpu(|session| async move {
+        session.update(|cx| setup_shell_with_script(cx, SUBTITLES));
+        let window = session
+            .open_window(size(px(840.0), px(480.0)), |window, cx| {
+                let tools = visual_tools(register_shell_window(window, cx), cx);
+                let rail = cx.new(|_| VisualToolRail::new(tools.clone()));
+                let bar = cx.new(|_| VisualSubBar::new(tools));
+                cx.new(|_| OverlayHarnessRoot { rail, bar })
+            })
+            .await?;
+        let vp = VideoViewport {
+            stage_rect: Rect2D::new(0.0, 0.0, 840.0, 480.0),
+            image_rect: Rect2D::new(100.0, 0.0, 640.0, 480.0),
+            ..viewport_of(640, 480)
+        };
+        session.update_window(window, |_, win, cx| {
+            CommandRegistry::dispatch_global("VIDEO_TOOL_POSITION", &json!({}), Some(win), cx)
+                .expect("position tool");
+            let mut send = |kind, button, x: f64| {
+                let event = VideoPointerEvent {
+                    kind,
+                    position: Point2D::new(x, 240.0),
+                    button,
+                    modifiers: Modifiers::none(),
+                };
+                cx.update_global::<VideoOverlayRegistry, _>(|registry, cx| {
+                    registry.dispatch_pointer(&event, &vp, win, cx)
+                })
+            };
+            let left = Some(MouseButton::Left);
+            send(VideoPointerKind::Move, None, 60.0);
+            assert!(send(VideoPointerKind::DoubleClick, left, 60.0).is_consumed());
+            send(VideoPointerKind::Up, left, 60.0);
+            assert!(send(VideoPointerKind::Down, left, 60.0).is_consumed());
+            send(VideoPointerKind::Move, left, 80.0);
+            send(VideoPointerKind::Up, left, 80.0);
+            assert_eq!(first_line_text(cx), "{\\pos(-20,240)}sign");
+        })?;
+        Ok(())
+    })
+    .expect("a handle beside the picture");
+}
