@@ -1839,6 +1839,9 @@ impl VideoPanelView {
         if let Some(source) = self.active_source(cx) {
             source.on_stop_requested();
         }
+        self.held_back_steps = 0;
+        self.current_frame = 0;
+        self.pts_ms = self.frame_pts_ms(0, cx).unwrap_or_default();
         cx.notify();
     }
 
@@ -3980,7 +3983,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn seconds_keys_count_time_where_the_frame_rate_changes(cx: &mut TestAppContext) {
+    fn seconds_keys_count_time_where_the_frame_rate_changes_and_stop_goes_to_the_start(
+        cx: &mut TestAppContext,
+    ) {
         let (_, view, vcx) = setup_video_panel_window(cx);
         let source = RecordingSource {
             slow_from: Some(100),
@@ -3998,6 +4003,8 @@ mod tests {
         assert_eq!(press("VIDEO_MINUTE_FORWARD"), 999);
         assert_eq!(press("VIDEO_MINUTE_BACKWARD"), 249);
         assert_eq!(press("VIDEO_MINUTE_BACKWARD"), 0);
+        assert_eq!(press("VIDEO_5_SECONDS_FORWARD"), 113);
+        assert_eq!(press("VIDEO_STOP"), 0);
     }
 
     #[gpui::test]
