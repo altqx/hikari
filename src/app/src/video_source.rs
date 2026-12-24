@@ -182,6 +182,10 @@ impl GpuiPlanePool {
     }
 }
 
+fn next_generation(newest: &AtomicU64) -> u64 {
+    newest.fetch_add(1, Relaxed) + 1
+}
+
 struct SeamSubtitlePort {
     renderer: Box<dyn SubtitleRenderer>,
     pool: Arc<Mutex<SubtitlePoolState>>,
@@ -233,10 +237,6 @@ impl SeamSubtitlePort {
             newest_overlay,
             generation: 0,
         }
-    }
-
-    fn start_generation(&mut self) {
-        self.generation = self.newest_overlay.fetch_add(1, Relaxed) + 1;
     }
 
     fn render_timed(
@@ -318,7 +318,7 @@ impl SeamSubtitlePort {
                 pool.last_overlay = None;
                 pool.last_drawn_bounds = None;
                 drop(pool);
-                self.start_generation();
+                self.generation = next_generation(&self.newest_overlay);
                 Ok(OverlayFrame {
                     width,
                     height,
@@ -374,7 +374,7 @@ impl SeamSubtitlePort {
                 };
                 pool.last_drawn_bounds = Some(drawn_bounds);
                 pool.return_surface(Arc::clone(&arc), Some(drawn_bounds));
-                self.start_generation();
+                self.generation = next_generation(&self.newest_overlay);
                 let bounds_rect = dirty_to_pixel_rect(drawn_bounds);
                 let upload_pixel_rect = dirty_to_pixel_rect(effective_upload);
                 let frame = OverlayFrame {
@@ -414,7 +414,7 @@ impl SubtitleRendererPort for SeamSubtitlePort {
         self.pool.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.width = 0;
         self.height = 0;
-        self.start_generation();
+        self.generation = next_generation(&self.newest_overlay);
         Ok(self.generation)
     }
 
