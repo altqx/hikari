@@ -303,6 +303,11 @@ impl AudioPanelView {
         }
     }
 
+    /// The panel's own keys are plain letters, which the open field needs.
+    pub(super) fn is_typing_in_a_field(&self) -> bool {
+        self.syllable_edit.is_some()
+    }
+
     fn keep_syllable_edit(&mut self, cx: &mut Context<Self>) {
         let Some(edit) = self.syllable_edit.take() else {
             return;
@@ -381,7 +386,61 @@ impl AudioPanelView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view::AudioPanelShared;
+    use gpui::{AppContext as _, Keystroke};
     use hikari_hss::{HssBlock, parse_hss};
+    use hikari_shell::{WorkspaceEntity, WorkspaceHandle, install_shell_globals};
+    use hikari_test_support::{run_headless, viewport};
+
+    #[test]
+    fn the_open_field_gets_the_letters_that_are_audio_keys() {
+        run_headless(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                workspace.update(cx, |workspace, cx| {
+                    let id = workspace.create_new(cx);
+                    workspace.set_active(id, cx);
+                });
+            });
+            let win = session
+                .open_window(viewport(640, 240), |_, cx| {
+                    cx.new(|cx| AudioPanelView::new(AudioPanelShared::default(), cx))
+                })
+                .await?;
+            let _ = session.capture_frame(win)?;
+            let input = session.update_window(win, |view, window, cx| {
+                let panel = view.downcast::<AudioPanelView>().expect("the Audio panel");
+                window.focus(&panel.focus_handle(cx), cx);
+                panel.update(cx, |panel, cx| {
+                    let input = cx.new(|cx| InputState::new(window, cx));
+                    panel.syllable_edit = Some(SyllableEdit {
+                        field: SyllableField::Reading,
+                        line: panel.live.active_id.expect("a line"),
+                        syllables: (0, 0),
+                        opened_with: String::new(),
+                        input: input.clone(),
+                        anchor: Bounds::default(),
+                        _input_sub: cx.subscribe(&input, |_, _, _: &InputEvent, _| {}),
+                    });
+                    cx.notify();
+                    input
+                })
+            })?;
+            for _ in 0..3 {
+                let _ = session.capture_frame(win)?;
+            }
+            session.update_window(win, |_, window, cx| {
+                for key in ["x", "c", "z"] {
+                    window.dispatch_keystroke(Keystroke::parse(key).expect("a key"), cx);
+                }
+                assert_eq!(input.read(cx).value().as_ref(), "xcz");
+            })?;
+            Ok(())
+        })
+        .expect("keys typed in the field");
+    }
 
     #[test]
     fn boxes_of_the_bar_find_their_syllables_and_highlights() {
