@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use hikari_ass::ass_time_text;
 use hikari_document::{Command, CommandRefusal, DocumentTime, Selection, SubtitleDocument};
+use hikari_hss_session::{HssBinding, LineKind, LineKinds};
 use hikari_subtitle::{
     IntField, Line, LineId, LockReason, LockedLine, SharedLine, StyleValues, TimeField,
     decode_style, decode_styles, parse_colour, style_raw_fields,
@@ -334,13 +335,29 @@ fn edit_refuse(
     ))
 }
 
+fn edits_of_lines(edits: &[Value]) -> impl Iterator<Item = u64> {
+    let set = edits.iter().filter(|edit| edit["op"] == "set_line");
+    set.filter_map(|edit| edit["line"].as_u64())
+}
+
+fn idle_templates(document: &SubtitleDocument, edited: impl Iterator<Item = u64>) -> BTreeSet<u64> {
+    if HssBinding::of(document).is_none() {
+        return BTreeSet::new();
+    }
+    let kinds = LineKinds::of(document);
+    let is_template = |line: &SharedLine| kinds.kind(line) == LineKind::Template;
+    edited
+        .filter(|&id| document.line(LineId(id)).is_some_and(is_template))
+        .collect()
+}
+
 pub(crate) fn op_document_apply(
     api: &mut Api,
     host: &mut ApiHost<'_>,
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let (id, revision, inserted, changed) = {
+    let (id, revision, inserted, idle, changed) = {
         let Some(docs) = host.documents.as_deref_mut() else {
             return fail(errors::UNAVAILABLE, "No documents are available.");
         };
@@ -681,8 +698,10 @@ pub(crate) fn op_document_apply(
                     );
                 }
                 let revision = session.revision();
+                let edited = edits_of_lines(&edits).chain(inserted.iter().copied());
+                let idle = idle_templates(session.document(), edited);
                 docs.committed(id);
-                (id, revision, inserted, true)
+                (id, revision, inserted, idle, true)
             }
             Err(refusal) => {
                 if let Some(err) = problem {
@@ -752,11 +771,15 @@ pub(crate) fn op_document_apply(
     if changed {
         api.document_changed(host, id);
     }
-    Ok(json!({
+    let mut answer = json!({
         "revision": revision,
         "inserted": inserted,
         "changed": changed,
-    }))
+    });
+    if !idle.is_empty() {
+        answer["idleTemplates"] = json!(idle);
+    }
+    Ok(answer)
 }
 
 pub(crate) fn op_group_begin(

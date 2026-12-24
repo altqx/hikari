@@ -91,6 +91,8 @@ Lines are addressed by their stable Line id, never by row ([document model](docu
 
 `document.apply` takes the Document `revision` the caller read, a step `name`, and a list of `edits`: `set_line`, `insert_line`, `delete_line`, `move_line`, `set_style`, `delete_style` and `set_info`. The whole list applies as one command through `EditSession::run`, the path Automation macros use, so it is one undo step named `"<caller>: <name>"`. If the revision moved since the read, nothing changes and the call fails with `stale_revision`; read again and retry. A pending Line editor draft on a touched Line is committed first, which moves the revision. If any edit fails, the Document stays as it was and `data.edit` gives the failing edit's index. A change set that changes nothing adds no step and answers `changed: false`.
 
+In a `.hss`, karaoke templates and graphs are blocks of their own, not Comment Lines. A Comment with an Effect such as `template syl` or `code once` stays a Comment there and makes nothing, so the answer lists it in `idleTemplates`. `effects.save` adds a graph; no operation adds a template block yet.
+
 One write runs at a time; another write meanwhile gets `busy`.
 
 ## Files

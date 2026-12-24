@@ -375,6 +375,30 @@ fn apply_without_sources_runs_a_typesetting_graph_on_its_chosen_lines() {
 }
 
 #[test]
+fn an_edit_names_the_ass_templates_that_do_nothing_in_a_hss() {
+    let hss = b"HikariSub Source 1\nplayres: 1920 1080\n\n[style Default]\nfont: 60 Arial\n\n\
+        @k3m5x2qa 1 2\nstyle: Default\n> Hello\n";
+    let ass = b"[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n";
+    for (loaded, is_hss) in [(open_hss(hss, None), true), (load_ass(ass), false)] {
+        let mut h = Harness::new();
+        h.docs.session = DocumentSession::from_loaded(loaded);
+        let line = h.docs.session.document().lines().next().unwrap().id.0;
+        let edits = json!({
+            "revision": h.docs.session.revision(),
+            "name": "Add a template",
+            "edits": [
+                {"op": "set_line", "line": line, "fields": {"comment": true, "effect": "code once"}},
+                {"op": "insert_line", "fields": {"comment": true, "effect": "template syl"}},
+                {"op": "insert_line", "fields": {"comment": true, "text": "A note"}},
+            ],
+        });
+        let answer = h.call(&ai_caller(), "document.apply", edits).unwrap();
+        let idle = is_hss.then(|| json!([line, answer["inserted"][0]]));
+        assert_eq!(answer.get("idleTemplates"), idle.as_ref());
+    }
+}
+
+#[test]
 fn a_hss_file_takes_a_graph_and_never_its_lines() {
     let file = b"HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1920 1080\n\n\
         [style Romaji]\nfont: 60 Arial\n\n\
