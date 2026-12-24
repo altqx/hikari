@@ -212,6 +212,13 @@ impl GitEngine {
             env.retain(|(k, _)| !k.to_string_lossy().eq_ignore_ascii_case(name));
             env.push((name.into(), value.into()));
         }
+        for name in [
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_NOSYSTEM",
+        ] {
+            env.retain(|(k, _)| !k.to_string_lossy().eq_ignore_ascii_case(name));
+        }
         env.push(("GIT_CONFIG_NOSYSTEM".into(), "1".into()));
     }
 
