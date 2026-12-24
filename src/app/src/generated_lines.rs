@@ -1,11 +1,14 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, AsyncApp, BorrowAppContext, Entity, Global, Subscription, Task};
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_export::ExportOptions;
+use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
 use hikari_hss::HssId;
 use hikari_hss_compile::{CompileJob, LiveLines, Target};
 use hikari_hss_generate::{AudioPeaks, Inputs, LuaPermission, Services, Stop};
@@ -25,6 +28,7 @@ use hikari_subtitle::LineId;
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
+use crate::file_fonts::FileFonts;
 use crate::lifecycle::change_generated::tell_left_out_changes;
 use crate::lifecycle::dialog_window::tr_count;
 use crate::lifecycle::hss_finished::{finished_files, set_found};
@@ -69,6 +73,7 @@ struct Runs {
     looked_for_finished: HashSet<DocumentId>,
     lua: HashMap<DocumentId, LuaPermission>,
     changed_sources: HashMap<DocumentId, HssId>,
+    fonts: HashMap<DocumentId, Arc<FileFonts>>,
     sessions: HashMap<DocumentId, Subscription>,
     _followed: Vec<Subscription>,
 }
@@ -84,7 +89,18 @@ pub(crate) fn install(cx: &mut App) {
         follow_documents(&workspace, cx);
         follow_lua(cx);
     });
-    let mut followed = vec![changes, cx.observe_global::<HssLua>(follow_lua)];
+    let font_changes: Rc<RefCell<Option<Subscription>>> = Rc::default();
+    let catalogs = cx.observe_global::<FontCatalogsHandle>(move |cx| {
+        let catalogs = cx.global::<FontCatalogsHandle>().0.clone();
+        let changes = cx.subscribe(&catalogs, |_, event: &FontCatalogsEvent, cx| {
+            if matches!(event, FontCatalogsEvent::FontsChanged(_)) {
+                follow_fonts(cx);
+            }
+        });
+        *font_changes.borrow_mut() = Some(changes);
+    });
+    let lua = cx.observe_global::<HssLua>(follow_lua);
+    let mut followed = vec![changes, catalogs, lua];
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         followed.push(cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
             if event.full_reload || event.changed_ids.contains(&ids::TRUST_FOLDERS) {
@@ -178,6 +194,7 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         runs.looked_for_finished.remove(&id);
         runs.lua.remove(&id);
         runs.changed_sources.remove(&id);
+        runs.fonts.remove(&id);
         forget_script(id, cx);
         GeneratedLinesStore::global(cx).update(cx, |store, cx| store.close(id, cx));
     }
@@ -196,6 +213,44 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         runs.graph_caches.insert(id, Arc::default());
         make_again(id, cx);
     }
+}
+
+/// Runs the blocks again that measured text with other fonts.
+fn follow_fonts(cx: &mut App) {
+    let runs = cx.default_global::<Runs>();
+    let made: Vec<DocumentId> = runs.fonts.keys().copied().collect();
+    for id in made {
+        if take_new_fonts(id, cx) {
+            make_again(id, cx);
+        }
+    }
+}
+
+/// Whether text is measured with other fonts than before, so that every block has to run again.
+fn take_new_fonts(id: DocumentId, cx: &mut App) -> bool {
+    let before = fonts(id, cx);
+    let now = FileFonts::of(id, before.as_ref(), cx);
+    let (Some(now), runs) = (now, cx.default_global::<Runs>()) else {
+        return false;
+    };
+    if before.is_some_and(|before| Arc::ptr_eq(&before, &now)) {
+        return false;
+    }
+    let is_first = runs.fonts.insert(id, now).is_none();
+    if is_first {
+        return false;
+    }
+    runs.graph_caches.insert(id, Arc::default());
+    end_run(id, cx);
+    if let Some(made) = cx.default_global::<Runs>().made.get_mut(&id) {
+        *made = made.to_make_again();
+    }
+    true
+}
+
+/// The fonts that the blocks of the document measure text with.
+pub(crate) fn fonts(document: DocumentId, cx: &App) -> Option<Arc<FileFonts>> {
+    cx.try_global::<Runs>()?.fonts.get(&document).cloned()
 }
 
 /// Runs the blocks again whose Lua may run now.
@@ -465,6 +520,7 @@ pub(crate) fn make_again(id: DocumentId, cx: &mut App) {
         show(id, None, cx);
         return;
     }
+    take_new_fonts(id, cx);
     let stop = Stop::default();
     let number = {
         let runs = cx.default_global::<Runs>();

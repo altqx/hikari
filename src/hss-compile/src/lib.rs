@@ -6,6 +6,7 @@ mod problem;
 mod source_lines;
 mod tries;
 
+pub use fonts::own_fonts;
 pub use live::LiveLines;
 pub use problem::{CompileFailure, Problem, ProblemKind};
 pub use tries::{Reroll, TriedLines};
