@@ -1,5 +1,6 @@
 # Strings that break docs/ux/text-style.md, each with the reason it may. "pending #596 <area>": that area PR fixes it.
 context	source	rule	reason
+HikariSub.Editor	Speaker, empty, Actor is {$actor}	title-case	names the Actor field
 HikariSub.Export	Opens Mux to MKV with the exported file.	title-case	names the Mux to MKV command
 HikariSub.Fonts	Catalogues are saved automatically to fonts.toml in the “catalogs” folder of your user folder.	spelling	the folder on disk is named catalogs
 HikariSub.Fonts	fonts.toml in the “catalogs” folder of your user folder could not be written. Saving is tried again on exit.	spelling	the folder on disk is named catalogs
