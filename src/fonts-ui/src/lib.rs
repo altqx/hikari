@@ -46,7 +46,7 @@ pub use catalogs::{
 };
 pub use collector::{
     CollectorConflict, CollectorRowState, CollectorRowView, CollectorStage, CollectorStop,
-    FontCollectorEntity, FontCollectorEvent, GLOBAL_OPEN_FONT_COLLECTOR,
+    FontCollectorEntity, FontCollectorEvent, GLOBAL_OPEN_FONT_COLLECTOR, OtherVideoRenderer,
 };
 pub use collector_view::{FONT_COLLECTOR_DIALOG_ID, FontCollectorView, open_font_collector};
 pub use from_subtitles_view::{
