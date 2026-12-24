@@ -3,6 +3,7 @@ use crate::change_follow::{follow_changes, note_left_out};
 use crate::edit::edit_hss;
 use crate::effects::{insert_block, release_sources};
 use crate::project::OriginKind;
+use crate::split_groups::join_parts;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     BlockMeta, EffectBlock, HssBlock, HssDocument, HssId, MotionBlock, encode_block, parse_hss,
@@ -46,7 +47,7 @@ fn with_copies(sources: &mut Vec<HssId>, copies: &Copies) {
 
 /// Keeps the blocks that are about Lines right after an edit of them: see [`hikari_subtitle::NativeFormat::follow`].
 pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bool {
-    follow_effects(before, after) && follow_changes(before, after)
+    follow_effects(before, after) && follow_changes(before, after) && join_parts(before, after)
 }
 
 fn follow_effects(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bool {

@@ -254,7 +254,7 @@ parent: f2k6m3qa
 - A group has a name (the title) and an optional `parent:` (Q912). Groups nest through `parent:`.
 - **Members** carry `group: id` (Lines and karaoke blocks), naming their innermost group. A group's members and its child groups' members stay next to each other in Line order, so groups can't cross.
 - **Folded state isn't stored** (Q890).
-- **Members that aren't next to each other** (after a hand edit or a merge) load as they are. The Grid shows the group once for each run, and Problems lists "Cold open is split", with **Move together**.
+- **Members that aren't next to each other** (after a hand edit or a merge) load as they are. The Grid shows the group once for each run, and Problems lists "“Cold open” is split", with **Move together**. Once an edit brings two parts next to each other, they are one group with one header, as the saved file will read.
 
 ### Lines
 

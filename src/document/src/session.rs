@@ -863,15 +863,42 @@ impl DocumentSession {
             }
             self.leave_locked(locked);
         }
+        let joined_by_command = working.joins().len();
         if !self.follow_native(&mut working) {
             return Err(CommandRefusal::Invalid);
         }
+        let joined = working.joins()[joined_by_command..].to_vec();
         if mark {
             self.mark_changed_lines(&mut working);
         }
         let was_dirty = self.is_dirty();
         self.push_state(working, command.name, None, was_dirty);
+        self.select_joined(&joined);
         Ok(())
+    }
+
+    /// Selects the kept Line where one that was joined to it was selected.
+    fn select_joined(&mut self, joined: &[(LineId, LineId)]) {
+        if joined.is_empty() {
+            return;
+        }
+        let mut selection = self.selection().clone();
+        for &(gone, kept) in joined {
+            if selection.selected.remove(&gone) {
+                selection.selected.insert(kept);
+            }
+            let ends = [
+                &mut selection.active,
+                &mut selection.anchor,
+                &mut selection.extent,
+            ];
+            for end in ends {
+                if *end == Some(gone) {
+                    *end = Some(kept);
+                }
+            }
+        }
+        self.set_selection(selection);
     }
 
     /// Lets the file format write the edits of `working` into what its Lines show, and gives those it can't hold.
