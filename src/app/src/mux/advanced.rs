@@ -74,6 +74,9 @@ enum OutputField {
     Split,
     GlobalTags,
     SegmentInfo,
+    SegmentUid,
+    PreviousUid,
+    NextUid,
     Options,
 }
 
@@ -291,6 +294,49 @@ fn is_on(track: &MuxTrackPlan, flag: Flag, name: &str) -> bool {
 
 const WEBM: &str = "--webm";
 const STOP_AFTER_VIDEO: &str = "--stop-after-video-ends";
+const SEGMENT_UID: &str = "--segment-uid";
+const LINK_TO_PREVIOUS: &str = "--link-to-previous";
+const LINK_TO_NEXT: &str = "--link-to-next";
+
+fn option_value(options: &[String], flag: &str) -> String {
+    let mut iter = options.iter();
+    while let Some(arg) = iter.next() {
+        if arg == flag {
+            return iter.next().cloned().unwrap_or_default();
+        }
+        if let Some(value) = arg
+            .strip_prefix(flag)
+            .and_then(|rest| rest.strip_prefix('='))
+        {
+            return value.to_owned();
+        }
+    }
+    String::new()
+}
+
+fn set_option_value(options: &mut Vec<String>, flag: &str, value: &str) {
+    let mut cleaned = Vec::with_capacity(options.len() + 2);
+    let mut iter = options.drain(..);
+    while let Some(arg) = iter.next() {
+        if arg == flag {
+            let _ = iter.next();
+            continue;
+        }
+        if arg
+            .strip_prefix(flag)
+            .is_some_and(|rest| rest.starts_with('='))
+        {
+            continue;
+        }
+        cleaned.push(arg);
+    }
+    let value = value.trim();
+    if !value.is_empty() {
+        cleaned.push(flag.to_owned());
+        cleaned.push(value.to_owned());
+    }
+    *options = cleaned;
+}
 
 fn type_icon(kind: TrackType) -> &'static str {
     match kind {
@@ -366,6 +412,18 @@ impl MuxWindow {
             (OutputField::Split, places),
             (OutputField::GlobalTags, file(&self.plan.global_tags_file)),
             (OutputField::SegmentInfo, file(&self.plan.segment_info_file)),
+            (
+                OutputField::SegmentUid,
+                option_value(&self.plan.additional_options, SEGMENT_UID),
+            ),
+            (
+                OutputField::PreviousUid,
+                option_value(&self.plan.additional_options, LINK_TO_PREVIOUS),
+            ),
+            (
+                OutputField::NextUid,
+                option_value(&self.plan.additional_options, LINK_TO_NEXT),
+            ),
             (OutputField::Options, self.plan.additional_options_text()),
         ];
         self.advanced.outputs = texts
@@ -375,13 +433,14 @@ impl MuxWindow {
                 let is_read = unread.is_none();
                 let text = unread.unwrap_or(text);
                 let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
-                let changed = cx.subscribe(&input, move |this, input, event, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let text = input.read(cx).value().to_string();
-                        this.change_output(field, &text);
-                        cx.notify();
-                    }
-                });
+                let changed =
+                    cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            let text = input.read(cx).value().to_string();
+                            this.change_output(field, &text, window, cx);
+                            cx.notify();
+                        }
+                    });
                 FieldBox {
                     field,
                     input,
@@ -441,7 +500,35 @@ impl MuxWindow {
         }
     }
 
-    fn change_output(&mut self, field: OutputField, text: &str) {
+    fn sync_output_box(
+        &mut self,
+        field: OutputField,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(output) = self
+            .advanced
+            .outputs
+            .iter_mut()
+            .find(|output| output.field == field)
+        else {
+            return;
+        };
+        output.is_read = true;
+        let input = output.input.clone();
+        if &*input.read(cx).value() != text.as_str() {
+            input.update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+    }
+
+    fn change_output(
+        &mut self,
+        field: OutputField,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let file = self.named_file(text);
         let is_file_read = text.trim().is_empty() || file.is_some();
         let is_read = match field {
@@ -453,7 +540,40 @@ impl MuxWindow {
                 self.plan.segment_info_file = file;
                 is_file_read
             }
-            OutputField::Options => self.plan.set_additional_options(text),
+            OutputField::SegmentUid | OutputField::PreviousUid | OutputField::NextUid => {
+                let trimmed = text.trim();
+                if matches!(trimmed, "-r" | "--redirect-output") {
+                    false
+                } else {
+                    let flag = match field {
+                        OutputField::SegmentUid => SEGMENT_UID,
+                        OutputField::PreviousUid => LINK_TO_PREVIOUS,
+                        _ => LINK_TO_NEXT,
+                    };
+                    set_option_value(&mut self.plan.additional_options, flag, trimmed);
+                    self.sync_output_box(
+                        OutputField::Options,
+                        self.plan.additional_options_text(),
+                        window,
+                        cx,
+                    );
+                    true
+                }
+            }
+            OutputField::Options => {
+                let ok = self.plan.set_additional_options(text);
+                if ok {
+                    for (uid_field, flag) in [
+                        (OutputField::SegmentUid, SEGMENT_UID),
+                        (OutputField::PreviousUid, LINK_TO_PREVIOUS),
+                        (OutputField::NextUid, LINK_TO_NEXT),
+                    ] {
+                        let value = option_value(&self.plan.additional_options, flag);
+                        self.sync_output_box(uid_field, value, window, cx);
+                    }
+                }
+                ok
+            }
             OutputField::Split => {
                 let mode = self.advanced.split_mode.map(|mode| SPLIT_MODES[mode].0);
                 let split = mode.map(|mode| format!("{mode}:{}", text.trim()));
@@ -1118,7 +1238,7 @@ impl MuxWindow {
                 let places = mode.map_or("", |mode| SPLIT_MODES[mode].1);
                 let _ = weak.update(cx, |this, cx| {
                     this.advanced.split_mode = mode;
-                    this.change_output(OutputField::Split, places);
+                    this.change_output(OutputField::Split, places, window, cx);
                     cx.notify();
                 });
                 input.update(cx, |input, cx| input.set_value(places, window, cx));
@@ -1143,6 +1263,9 @@ impl MuxWindow {
                 }
                 OutputField::GlobalTags => ("matroska-mux-field-global-tags", "mux-global-tags"),
                 OutputField::SegmentInfo => ("matroska-mux-field-segment-info", "mux-segment-info"),
+                OutputField::SegmentUid => ("matroska-mux-field-segment-uid", "mux-segment-uid"),
+                OutputField::PreviousUid => ("matroska-mux-field-previous-uid", "mux-previous-uid"),
+                OutputField::NextUid => ("matroska-mux-field-next-uid", "mux-next-uid"),
                 OutputField::Options => ("matroska-mux-field-options", "mux-options"),
             };
             let input = TextField::new(id, &output.input)
@@ -1150,9 +1273,10 @@ impl MuxWindow {
                 .error(!output.is_read);
             let field = output.field;
             let shown = output.input.clone();
-            let browse = (field != OutputField::Options).then(|| {
+            let has_browse = matches!(field, OutputField::GlobalTags | OutputField::SegmentInfo);
+            let browse = has_browse.then(|| {
                 Self::browse_button(label, cx, move |this, file, window, cx| {
-                    this.change_output(field, &file);
+                    this.change_output(field, &file, window, cx);
                     shown.update(cx, |input, cx| input.set_value(file, window, cx));
                 })
             });
@@ -1439,5 +1563,49 @@ impl MuxWindow {
         self.browse(true, filters, window, cx, |this, files, window, cx| {
             this.add_files(files, window, cx);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segment_uid_options_round_trip_without_touching_other_options() {
+        let mut options = vec!["--webm".to_owned(), "--segment-uid=0x01".to_owned()];
+        assert_eq!(option_value(&options, SEGMENT_UID), "0x01");
+        assert_eq!(option_value(&options, LINK_TO_PREVIOUS), "");
+
+        set_option_value(&mut options, SEGMENT_UID, "0x02,0x03");
+        set_option_value(&mut options, LINK_TO_PREVIOUS, "0x10");
+        set_option_value(&mut options, LINK_TO_NEXT, "0x20");
+        assert_eq!(
+            options,
+            [
+                "--webm",
+                "--segment-uid",
+                "0x02,0x03",
+                "--link-to-previous",
+                "0x10",
+                "--link-to-next",
+                "0x20",
+            ]
+        );
+        assert_eq!(option_value(&options, SEGMENT_UID), "0x02,0x03");
+        assert_eq!(option_value(&options, LINK_TO_PREVIOUS), "0x10");
+        assert_eq!(option_value(&options, LINK_TO_NEXT), "0x20");
+
+        set_option_value(&mut options, LINK_TO_PREVIOUS, "  ");
+        assert_eq!(option_value(&options, LINK_TO_PREVIOUS), "");
+        assert_eq!(
+            options,
+            [
+                "--webm",
+                "--segment-uid",
+                "0x02,0x03",
+                "--link-to-next",
+                "0x20",
+            ]
+        );
     }
 }

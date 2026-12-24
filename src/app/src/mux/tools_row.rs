@@ -59,9 +59,49 @@ fn look(found: &Rc<RefCell<Found>>, cx: &App) {
     .detach();
 }
 
+fn install_command() -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        Some("brew install mkvtoolnix")
+    }
+    #[cfg(windows)]
+    {
+        Some("winget install MoritzBunkus.MKVToolNix")
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        const MANAGERS: [(&str, &str); 4] = [
+            ("apt", "sudo apt install mkvtoolnix"),
+            ("dnf", "sudo dnf install mkvtoolnix"),
+            ("pacman", "sudo pacman -S mkvtoolnix-cli"),
+            ("zypper", "sudo zypper install mkvtoolnix"),
+        ];
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let has =
+            |program: &str| std::env::split_paths(&path).any(|dir| dir.join(program).is_file());
+        MANAGERS
+            .into_iter()
+            .find_map(|(program, command)| has(program).then_some(command))
+    }
+}
+
+pub(super) fn install_line(cx: &App) -> SharedString {
+    match install_command() {
+        Some(command) => tr_args(
+            cx,
+            "matroska-mux-install-command",
+            &[("command", command.to_owned())],
+        ),
+        None => tr(cx, "matroska-mux-install-website"),
+    }
+}
+
 fn note(found: &Found, cx: &App) -> SharedString {
     match &found.tools {
         None => SharedString::default(),
+        Some(Err(why @ (MuxError::ToolMissing | MuxError::ToolTooOld { .. }))) => {
+            format!("{} {}", text::error(why, cx), install_line(cx)).into()
+        }
         Some(Err(why)) => text::error(why, cx),
         Some(Ok(tools)) => {
             let folder = tools.mkvmerge.parent().unwrap_or(Path::new(""));

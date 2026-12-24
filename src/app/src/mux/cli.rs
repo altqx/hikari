@@ -28,7 +28,7 @@ use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::ProjectFile;
 
 use super::batch::{Batch, Episodes, Looked, NotQueued, Ready, is_cancelled, is_hss};
-use super::fonts::FontTicks;
+use super::fonts::is_ticked;
 use super::presets::PresetList;
 use super::recipe::{Chosen, Export, Part, import_as_recipe};
 use super::{chosen_folder, find_tools, text};
@@ -384,15 +384,39 @@ fn tell_left_out(file: &Path, ready: &Ready, cx: &App) -> Ended {
 
 /// Warns when the subtitles may look different. Answers whether it did.
 fn tell_fonts(file: &Path, ready: &Ready, cx: &App) -> bool {
-    let fonts = ready.fonts.as_ref();
-    let summary = fonts.map(|fonts| text::fonts(fonts, &FontTicks::new(), cx));
-    match summary {
-        Some((warning, true)) => {
-            eprintln!("{}: {warning}", file.display());
-            true
-        }
-        _ => false,
+    let Some(fonts) = ready.fonts.as_ref() else {
+        return false;
+    };
+    let ticks = fonts.ticks_in(&ready.plan);
+    let restricted: Vec<&str> = fonts
+        .fonts
+        .iter()
+        .filter(|font| font.used && font.restricted && !is_ticked(font, &ticks))
+        .map(|font| font.name.as_str())
+        .collect();
+    for name in &restricted {
+        let note = tr_args(
+            cx,
+            "matroska-mux-cli-font-restricted",
+            &[("font", (*name).to_owned())],
+        );
+        eprintln!("{}: {note}", file.display());
     }
+    let other_left_out = fonts
+        .fonts
+        .iter()
+        .any(|font| font.used && !font.restricted && !is_ticked(font, &ticks));
+    let (warning, is_warning) = text::fonts(fonts, &ticks, cx);
+    let has_other_warning = restricted.is_empty()
+        || other_left_out
+        || !fonts.missing.is_empty()
+        || !fonts.substituted.is_empty()
+        || !fonts.without_characters.is_empty()
+        || !fonts.looks_the_same;
+    if is_warning && has_other_warning {
+        eprintln!("{}: {warning}", file.display());
+    }
+    is_warning || !restricted.is_empty()
 }
 
 fn show_plan(file: &Path, ready: &Ready, tools: &MkvToolNixTools, cx: &App) -> Ended {

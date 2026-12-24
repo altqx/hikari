@@ -12,7 +12,9 @@ use hikari_fonts::FontAttachment;
 use hikari_fonts_ui::FontCatalogsHandle;
 use hikari_hss_session::open_hss_file;
 use hikari_matroska::mux::chapters::write_chapters_xml;
-use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, PicksPlace, apply_picks};
+use hikari_matroska::mux::picks::{
+    AttachedFile, PicksLeftOut, PicksPlace, apply_picks, named_file,
+};
 use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
 use hikari_matroska::mux::{
@@ -94,11 +96,18 @@ pub(crate) fn register(cx: &mut App) {
             let picks = shell_window
                 .filter(|_| exported.is_none())
                 .map_or(Ok(None), |shell| picks_of_active_document(shell, cx));
+            let session = shell_window
+                .filter(|_| exported.is_none())
+                .and_then(|shell| {
+                    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+                    workspace.active_session_in(shell).map(|s| s.downgrade())
+                });
             let settings = args.get("settings").and_then(Value::as_str);
             let start = Start::File {
                 picks: picks.map(|picks| picks.map(Box::new)),
                 video,
                 settings: settings.map(PathBuf::from),
+                session,
             };
             if let Some(active) = active {
                 return active.open_window(presets, start, cx);
@@ -664,7 +673,7 @@ fn plan_with(
     let folder = script.output_folder(&video.file);
     let place = |pattern: &str| {
         let name = expand_output_pattern(pattern, &video.tokens)?;
-        Ok::<_, MuxError>(folder.join(name))
+        Ok::<_, MuxError>(named_file(&folder, &name))
     };
     let mut left_out = LeftOut::default();
     let mut output = place(preset.output.as_deref().unwrap_or(DEFAULT_OUTPUT))?;
