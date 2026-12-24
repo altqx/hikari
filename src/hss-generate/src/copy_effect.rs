@@ -46,7 +46,7 @@ fn style_fields(document: &SubtitleDocument, name: &str) -> Option<Vec<Vec<u8>>>
 /// The effect or motion of `line`, else its style with the templates and graphs of the file that run on it.
 pub fn copy_effect(document: &SubtitleDocument, line: LineId) -> Option<CopiedEffect> {
     let binding = HssBinding::of(document)?;
-    let makers = binding.generator_blocks(line);
+    let makers = binding.line_makers(document).of(line);
     let is_effect = |block: &&&HssBlock| matches!(block, HssBlock::Effect(_) | HssBlock::Motion(_));
     if let Some(&block) = makers.iter().find(is_effect) {
         return Some(CopiedEffect::Block(Box::new(block.clone())));
@@ -228,6 +228,7 @@ fn paste_style(
     let binding = HssBinding::of(document)?.clone();
     let (name, is_known) = style_here(document, name, makers);
     let fits_lines = makers.iter().any(is_graph);
+    let own_makers = binding.line_makers(document);
     let mut pasted = PastedEffect::default();
     let mut karaoke = BTreeSet::new();
     let mut restyled: Vec<Line> = Vec::new();
@@ -259,7 +260,7 @@ fn paste_style(
         if is_known && style == name && !has_effect {
             continue;
         }
-        pasted.replaced += usize::from(!binding.generator_blocks(line).is_empty());
+        pasted.replaced += usize::from(!own_makers.of(line).is_empty());
         pasted.lines += 1;
         if let Some(HssBlock::Karaoke(block)) = block {
             karaoke.insert(block.id.clone());

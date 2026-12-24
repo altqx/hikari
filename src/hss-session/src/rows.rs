@@ -4,7 +4,8 @@ use crate::project::{KaraokePart, Origin, OriginKind};
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::RowKind;
 use hikari_hss::{
-    EffectKind, GeneratedAssLine, GraphBlock, HssBlock, HssId, TemplateBlock, TemplateClass,
+    EffectKind, GeneratedAssLine, GraphBlock, GraphScope, HssBlock, HssId, TemplateBlock,
+    TemplateClass,
 };
 use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId, LockReason};
 use std::collections::{BTreeMap, HashMap};
@@ -104,7 +105,7 @@ struct Makers<'a> {
     sources: HashMap<&'a HssId, &'a HssBlock>,
     by_source: HashMap<&'a HssId, Generator>,
     templates: Vec<&'a TemplateBlock>,
-    graphs: Vec<&'a GraphBlock>,
+    graphs: Vec<(&'a GraphBlock, GraphScope)>,
 }
 
 impl<'a> Makers<'a> {
@@ -133,7 +134,7 @@ impl<'a> Makers<'a> {
                     continue;
                 }
                 HssBlock::Graph(g) => {
-                    makers.graphs.push(g);
+                    makers.graphs.push((g, g.scope()));
                     continue;
                 }
                 _ => continue,
@@ -166,8 +167,12 @@ impl<'a> Makers<'a> {
                 style: style.clone(),
             };
         }
-        match self.graphs.iter().find(|graph| graph.selects(style)) {
-            Some(graph) => Generator::Graph {
+        let runs = |(_, scope): &&(_, GraphScope)| match self.sources.get(source) {
+            Some(HssBlock::Line(line)) => scope.takes_line(source, style, &line.effect),
+            _ => scope.takes_karaoke(source, [style.as_str()]),
+        };
+        match self.graphs.iter().find(runs) {
+            Some((graph, _)) => Generator::Graph {
                 name: graph.name.clone(),
             },
             None => Generator::Unknown,
