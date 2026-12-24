@@ -4,10 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hikari_matroska::{
-    AttachmentBlob, AttachmentReadLimits, AttachmentReader, MatroskaAttachment, MatroskaError,
+    AttachmentBlob, AttachmentReadLimits, AttachmentReader, EbmlAttachmentReader,
+    MatroskaAttachment, MatroskaError,
 };
 
 use crate::collector::CollectorOutput;
+use crate::service::FontAttachment;
 
 /// Raw Matroska attachment metadata and payload handed in from L0 `hikari-matroska` / `hikari-media-helper`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,9 +209,23 @@ pub fn usable_matroska_fonts(
     reader: &dyn AttachmentReader,
     path: &Path,
     limits: AttachmentReadLimits,
-) -> Vec<MatroskaFont> {
-    let fonts = read_fonts(reader, path, limits, true).unwrap_or_default();
-    OwnNames::default().give(fonts)
+) -> Result<Vec<MatroskaFont>, MatroskaError> {
+    let fonts = read_fonts(reader, path, limits, true)?;
+    Ok(OwnNames::default().give(fonts))
+}
+
+/// The fonts attached to `video`, none when it isn't an MKV. `None` when it can't be read.
+pub fn fonts_of_video(video: &Path) -> Option<Vec<FontAttachment>> {
+    if !is_mkv_extension(&video.to_string_lossy()) {
+        return Some(Vec::new());
+    }
+    let limits = AttachmentReadLimits::default();
+    let fonts = usable_matroska_fonts(&EbmlAttachmentReader, video, limits).ok()?;
+    let fonts = fonts.into_iter().map(|font| FontAttachment {
+        name: font.name,
+        bytes: font.data,
+    });
+    Some(fonts.collect())
 }
 
 fn read_fonts(

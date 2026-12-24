@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use gpui::App;
 use hikari_document::SubtitleDocument;
+use hikari_fonts::{FontAttachment, fonts_of_video};
 use hikari_hss_generate::Stop;
 use hikari_motion_data::FrameTimes;
 use hikari_seams::Timecodes;
@@ -59,6 +60,11 @@ impl NamedVideo {
             timecodes: media.timecodes.as_ref().and_then(place),
             name: video.authored,
         })
+    }
+
+    /// The fonts attached to the video. `None` when it can't be read.
+    pub(crate) fn fonts(&self) -> Option<Vec<FontAttachment>> {
+        fonts_of_video(self.place.as_deref()?)
     }
 
     pub(crate) fn read(&self, reader: &VideoReader, stop: &Stop) -> Option<ReadVideo> {

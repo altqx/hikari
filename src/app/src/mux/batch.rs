@@ -402,6 +402,11 @@ impl Ready {
         hss.is_some_and(|hss| hss.included_chapters_left_out)
     }
 
+    pub(super) fn measures_with_other_fonts(&self) -> bool {
+        let hss = self.script.hss.as_ref();
+        hss.is_some_and(|hss| !hss.missing_fonts.is_empty())
+    }
+
     pub(super) fn run(
         &self,
         tools: &MkvToolNixTools,

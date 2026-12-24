@@ -23,6 +23,12 @@ pub(super) struct FromHss {
     pub episode: String,
     pub seed: Option<String>,
     pub included_chapters_left_out: bool,
+    /// The fonts of its text that weren't there to measure it with.
+    #[serde(default)]
+    pub missing_fonts: Vec<String>,
+    /// Its video, which may have them but can't be read.
+    #[serde(default)]
+    pub unread_video: Option<String>,
     /// The files that its header includes, which no output may replace.
     #[serde(default)]
     pub includes: Vec<PathBuf>,
@@ -93,8 +99,18 @@ pub(super) fn compile(
         .includes
         .iter()
         .map(|include| folder.join(&include.path));
+    let (mut missing_fonts, mut unread_video) = (Vec::new(), None);
+    for problem in generators.font_problems(file, &saved.bytes) {
+        match problem.kind {
+            ProblemKind::FontNotFound(family) => missing_fonts.push(family),
+            ProblemKind::VideoNotRead(video) => unread_video = Some(video),
+            _ => {}
+        }
+    }
     let from_hss = FromHss {
         chapters,
+        missing_fonts,
+        unread_video,
         includes: includes.collect(),
         language: hss.header.language.unwrap_or_default(),
         title: hss.header.title.unwrap_or_default(),

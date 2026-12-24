@@ -91,7 +91,7 @@ fn fonts_of_several_videos_never_share_a_name_and_repeats_are_left_out() {
         max_attachment_bytes: 3,
         ..limits
     };
-    let usable = usable_matroska_fonts(&videos, &first, small);
+    let usable = usable_matroska_fonts(&videos, &first, small).expect("readable");
     assert_eq!(usable.len(), 1);
     assert_eq!(usable[0].name, "a.ttf");
 }

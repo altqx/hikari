@@ -1,6 +1,6 @@
 //! Makes the Lines of a `.hss`, or finds them in the cache or in its finished `.ass`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
 use std::sync::Arc;
@@ -10,13 +10,13 @@ use hikari_document::DocumentId;
 use hikari_export::ExportOptions;
 use hikari_ffms2::Ffms2DecoderFactory;
 use hikari_font_sys::LibassFontService;
-use hikari_fonts::{FontAttachment, FontServicePort};
-use hikari_fonts_ui::{FontCatalogsHandle, FontServiceGlobal};
+use hikari_fonts::{FontAttachment, FontServicePort, fonts_of_video};
+use hikari_fonts_ui::FontServiceGlobal;
 use hikari_hss::{
     CompileError, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorProvider, GraphBlock,
     HssBlock, HssId, KaraokeBlock, MotionBlock, TemplateBlock,
 };
-use hikari_hss_compile::{CompileJob, Target, own_fonts, reads_frame_times};
+use hikari_hss_compile::{CompileJob, Problem, Target, VideoNeeds, needs_of_video, own_fonts};
 use hikari_hss_generate::{
     CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, Generators, Inputs, LuaPermission,
     Services, Stop,
@@ -31,9 +31,10 @@ use crate::api_host::ApiVideoDecoders;
 use crate::audio_wiring::index_files_in;
 use crate::file_fonts::FileFonts;
 use crate::lifecycle::hss_finished::{lines_of, may_use_finished_lines, may_use_finished_lines_in};
-use crate::mux::open_saved_hss;
+use crate::mux::{fonts_in_folders, open_saved_hss};
 use crate::named_video::{NamedVideo, ReadVideo, VideoReader};
 use crate::projects::{TrustedFolders, real_folder};
+use crate::tab_media::tab_videos;
 
 const CACHE_FOLDER: &str = "generated";
 const LUA_VERSION: &str = include_str!("../../../ports/luajit/vcpkg.json");
@@ -68,6 +69,8 @@ pub(crate) struct LineGenerators {
     /// The source whose Lines the user changes one by one.
     changed_source: Option<HssId>,
     fonts: Option<Arc<FileFonts>>,
+    /// The video that a saved file names and that can't be read, as it is written there.
+    unread_video: Option<String>,
     cache: Option<Arc<GeneratedCache>>,
     leaves_lines_out: bool,
 }
@@ -81,6 +84,7 @@ impl LineGenerators {
             changed_source: crate::generated_lines::changed_source(document, cx),
             fonts: crate::generated_lines::fonts(document, cx)
                 .or_else(|| FileFonts::of(document, None, cx)),
+            unread_video: None,
             cache: is_cached.then(|| app_cache(cx)).flatten(),
             leaves_lines_out: false,
         }
@@ -91,10 +95,16 @@ impl LineGenerators {
         WithGenerators(Arc::new(move |file, export| own.run(file, export)))
     }
 
-    /// The families that the text of the last file is in and no font has.
-    pub(crate) fn missing_fonts(&self) -> BTreeSet<String> {
+    /// The families that the text of the last file, `source` in `file`, is in and no font has, after the video that
+    /// may have them but can't be read.
+    pub(crate) fn font_problems(&self, file: &Path, source: &[u8]) -> Vec<Problem> {
         let fonts = self.fonts.as_ref();
-        fonts.map(|fonts| fonts.missing()).unwrap_or_default()
+        let missing = fonts.map(|fonts| fonts.missing()).unwrap_or_default();
+        let video = self.unread_video.clone().filter(|_| !missing.is_empty());
+        let video = video.map(|name| Problem::of_video(file, source, name));
+        let missing = missing.into_iter();
+        let missing = missing.map(|family| Problem::of_font(file, source, family));
+        video.into_iter().chain(missing).collect()
     }
 
     /// `file` is where the `.hss` is saved, or would be.
@@ -164,9 +174,15 @@ pub(crate) struct SavedFileGenerators {
     trusts_all: bool,
     trusted: TrustedFolders,
     remembered: RememberedLua,
-    /// What the open videos give the files that are open too.
-    open: HashMap<PathBuf, Inputs>,
+    open: HashMap<PathBuf, OpenFile>,
     videos: Option<VideoReader>,
+}
+
+/// What the tab of a file that is open too gives it.
+#[derive(Clone)]
+struct OpenFile {
+    inputs: Inputs,
+    video: Option<PathBuf>,
 }
 
 /// The video that a saved file is muxed with.
@@ -180,8 +196,6 @@ impl SavedFileGenerators {
     /// `window` is the one whose settings count.
     pub(crate) fn for_app(window: WindowId, stop: Stop, cx: &App) -> Self {
         let service = cx.try_global::<FontServiceGlobal>();
-        let catalogs = cx.try_global::<FontCatalogsHandle>();
-        let fonts = catalogs.map(|catalogs| catalogs.0.read(cx).environment().external_fonts);
         let cache = app_cache(cx).filter(|_| may_use_finished_lines_in(window, cx));
         Self {
             of_any_file: LineGenerators {
@@ -194,11 +208,11 @@ impl SavedFileGenerators {
                 ..LineGenerators::default()
             },
             font_service: service.map(|service| Arc::clone(&service.0)),
-            fonts: fonts.unwrap_or_default(),
+            fonts: fonts_in_folders(window, cx),
             trusts_all: false,
             trusted: TrustedFolders::of(cx),
             remembered: RememberedLua::of(cx),
-            open: inputs_of_open_files(cx),
+            open: open_files(cx),
             videos: VideoReader::of(cx),
         }
     }
@@ -266,19 +280,39 @@ impl SavedFileGenerators {
             name,
             bytes: bytes.into(),
         });
-        let fonts = own.chain(self.fonts.iter().cloned()).collect();
-        let service = self.font_service.clone();
+        let needs = match self.of_any_file.leaves_lines_out {
+            true => VideoNeeds::default(),
+            false => needs_of_video(file, nearest_project_root(file).as_deref(), source),
+        };
+        let named = (needs != VideoNeeds::default())
+            .then(|| NamedVideo::of(&open_saved_hss(source, file), file))
+            .flatten();
+        let open = self.open.get(&resolved(file));
         let mut generators = self.of_any_file.clone();
+        let mut of_video = Vec::new();
+        if needs.fonts {
+            let of_tab = open.and_then(|open| fonts_of_video(open.video.as_deref()?));
+            let of_file = of_tab.or_else(|| named.as_ref()?.fonts());
+            if of_file.is_none() {
+                generators.unread_video = named.as_ref().map(|named| named.name.clone());
+            }
+            let fonts = of_file.or_else(|| fonts_of_video(muxed?.file));
+            of_video = fonts.unwrap_or_default();
+        }
+        let fonts = own.chain(of_video).chain(self.fonts.iter().cloned());
+        let fonts = fonts.collect();
+        let service = self.font_service.clone();
         generators.fonts = service.map(|service| Arc::new(FileFonts::new(service, fonts)));
         let inputs = &mut generators.inputs;
         inputs.video_size = muxed.and_then(|muxed| muxed.size);
-        if let Some(open) = self.open.get(&resolved(file)) {
+        if let Some(OpenFile { inputs: open, .. }) = open {
             inputs.frame_times = open.frame_times.clone();
             inputs.video_size = inputs.video_size.or(open.video_size);
             inputs.services.audio = open.services.audio.clone();
         }
-        if inputs.frame_times.is_none()
-            && let Some(read) = self.video_for(file, source, muxed)
+        if needs.frame_times
+            && inputs.frame_times.is_none()
+            && let Some(read) = self.frame_times_for(named.as_ref(), muxed)
         {
             inputs.frame_times = read.frame_times;
             inputs.video_size = inputs.video_size.or(read.size);
@@ -290,20 +324,14 @@ impl SavedFileGenerators {
         generators
     }
 
-    /// The video that the file names, or the one it is muxed with. It is read only when the Lines
-    /// depend on its frame times.
-    fn video_for(
+    /// From the video that the file names, else from the one it is muxed with.
+    fn frame_times_for(
         &self,
-        file: &Path,
-        source: &[u8],
+        named: Option<&NamedVideo>,
         muxed: Option<MuxedVideo<'_>>,
     ) -> Option<ReadVideo> {
-        if !reads_frame_times(file, nearest_project_root(file).as_deref(), source) {
-            return None;
-        }
         let reader = self.videos.as_ref()?;
         let stop = &self.of_any_file.inputs.stop;
-        let named = NamedVideo::of(&open_saved_hss(source, file), file);
         let named = named.and_then(|named| named.read(reader, stop));
         named
             .filter(|read| read.frame_times.is_some())
@@ -317,14 +345,18 @@ impl SavedFileGenerators {
     }
 }
 
-fn inputs_of_open_files(cx: &App) -> HashMap<PathBuf, Inputs> {
+fn open_files(cx: &App) -> HashMap<PathBuf, OpenFile> {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>() else {
         return HashMap::new();
     };
     let workspace = workspace.0.read(cx);
+    let mut videos = tab_videos(cx);
     let open = workspace.documents().into_iter().filter_map(|id| {
-        let file = resolved(workspace.destination(id)?);
-        Some((file, crate::generated_lines::inputs(id, cx)))
+        let open = OpenFile {
+            inputs: crate::generated_lines::inputs(id, cx),
+            video: videos.remove(&id),
+        };
+        Some((resolved(workspace.destination(id)?), open))
     });
     open.collect()
 }
@@ -400,6 +432,53 @@ mod tests {
             assert_eq!(runs(&app), [true, true, false]);
             assert_eq!(runs(&command(false)), [true, false, false]);
             assert_eq!(runs(&command(true)), [true, true, true]);
+        });
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    const EPISODE: &str = "playres: 1920 1080
+
+[style Default]
+font: 40 Arial
+
+@aaaaaaaa 0:01.000 0:01.500
+style: Default
+> Split
+
+[effect eeeeeeee] frames
+source: aaaaaaaa
+animations: bake
+";
+
+    #[gpui::test]
+    fn a_saved_file_is_measured_with_the_fonts_of_the_video_it_names_or_is_muxed_with(
+        cx: &mut TestAppContext,
+    ) {
+        let name = format!("hikari-saved-fonts-{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        fs::create_dir_all(&root).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        let (file, video) = (root.join("ep.hss"), root.join("ep.mkv"));
+        fs::copy(fixtures.join("matroska-muxed/multi.mkv"), &video).unwrap();
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.update(|cx| {
+            cx.set_global(SettingsHandle(settings));
+            let saved = SavedFileGenerators::for_command(false, Stop::default(), cx);
+            let found = |header: &str, muxed: Option<&Path>| {
+                fs::write(&file, format!("HikariSub Source 1\n{header}{EPISODE}")).unwrap();
+                let muxed = muxed.map(|file| MuxedVideo { file, size: None });
+                let made = saved.of(&file, muxed);
+                let has_font = |fonts: &Arc<FileFonts>| {
+                    let mut fonts = fonts.others.iter();
+                    fonts.any(|font| font.name == "a.ttf")
+                };
+                (made.fonts.as_ref().is_some_and(has_font), made.unread_video)
+            };
+            let gone = Some("gone.mkv".to_owned());
+            assert_eq!(found("", None), (false, None));
+            assert_eq!(found("video: ep.mkv\n", None), (true, None));
+            assert_eq!(found("video: gone.mkv\n", None), (false, gone.clone()));
+            assert_eq!(found("video: gone.mkv\n", Some(&video)), (true, gone));
         });
         fs::remove_dir_all(root).unwrap();
     }

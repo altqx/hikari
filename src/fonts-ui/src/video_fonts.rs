@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use gpui::{Context, EventEmitter, Task};
 use hikari_document::DocumentId;
-use hikari_fonts::{FontAttachment, is_mkv_extension, memory_fonts, usable_matroska_fonts};
-use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader};
+use hikari_fonts::{fonts_of_video, is_mkv_extension, memory_fonts};
 use hikari_seams::{MemoryFont, MemoryFontSource};
 
 /// Emitted when a document has other fonts from its video than before.
@@ -79,12 +78,7 @@ impl VideoFontsEntity {
             let fonts = cx
                 .background_executor()
                 .spawn(async move {
-                    let limits = AttachmentReadLimits::default();
-                    let fonts = usable_matroska_fonts(&EbmlAttachmentReader, &read, limits);
-                    let fonts = fonts.into_iter().map(|font| FontAttachment {
-                        name: font.name,
-                        bytes: font.data,
-                    });
+                    let fonts = fonts_of_video(&read).unwrap_or_default();
                     memory_fonts(fonts, MemoryFontSource::MkvAttachment)
                 })
                 .await;

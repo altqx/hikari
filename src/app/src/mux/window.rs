@@ -735,7 +735,7 @@ impl MuxWindow {
         self.fonts = Fonts::Checking {
             cancel: Arc::clone(&cancel),
         };
-        let in_folders = fonts_in_folders(cx);
+        let in_folders = fonts_in_folders(active_settings_window(cx), cx);
         let known = self.font_inputs.clone();
         let plan = self.plan.clone();
         let script = Arc::clone(&self.script);

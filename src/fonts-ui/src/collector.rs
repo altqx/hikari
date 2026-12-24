@@ -14,8 +14,8 @@ use hikari_fonts::{
     CollectorResult, CollectorReview, FileReader, FolderCollectorOutput, FontAttachment,
     FontCollector, FontError, FontServicePort, MatroskaFont, MatroskaFontTab,
     MatroskaFontTabStatus, MatroskaFontsSaved, NoteKind, PlaceProblem, UsedFace, UsedFaceStatus,
-    ZipCollectorOutput, existing_files, fonts_from_mkv_enabled, is_mkv_extension, is_taken,
-    read_matroska_font_tabs, save_matroska_fonts, usable_matroska_fonts,
+    ZipCollectorOutput, existing_files, fonts_from_mkv_enabled, fonts_of_video, is_mkv_extension,
+    is_taken, read_matroska_font_tabs, save_matroska_fonts,
 };
 use hikari_i18n::I18n;
 use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader};
@@ -1141,17 +1141,11 @@ impl CheckJob {
 
 /// The fonts attached to `video`, named as if it were a folder so it shows where they come from.
 fn video_fonts(video: &Path) -> Vec<FontAttachment> {
-    if !is_mkv_extension(&video.to_string_lossy()) {
-        return Vec::new();
+    let mut fonts = fonts_of_video(video).unwrap_or_default();
+    for font in &mut fonts {
+        font.name = video.join(&font.name).to_string_lossy().into_owned();
     }
-    let limits = AttachmentReadLimits::default();
-    usable_matroska_fonts(&EbmlAttachmentReader, video, limits)
-        .into_iter()
-        .map(|font| FontAttachment {
-            name: video.join(font.name).to_string_lossy().into_owned(),
-            bytes: font.data,
-        })
-        .collect()
+    fonts
 }
 
 /// The name of the renderer that the video shows the subtitles with, when the check can't speak for it.
