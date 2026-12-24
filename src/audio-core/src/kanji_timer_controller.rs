@@ -1006,6 +1006,40 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Kanji,,0,0,0,,\u{98a8}\u{306e}\u{97f3}\n"
             SubtitleDocument::new(hikari_hss_session::open_hss(written.as_bytes(), None).document);
         let kanji = reopened.lines().find(|l| l.style == b"Kanji");
         assert_eq!(kanji.expect("kanji line").text, in_ass.as_bytes());
+
+        let own = |kanji: &str| {
+            let block = "~ 20 ka\n  + 40 |\u{304c}\n~ 50 ze\n/\n~ 100 no\n~ 130 ne\nkanji-style: Kanji\nkanji:\n";
+            let start = hss.find("~ 0 ka").expect("the block");
+            let file = format!("{}{block}{kanji}", &hss[..start]);
+            let loaded = hikari_hss_session::open_hss(file.as_bytes(), None);
+            let session = DocumentSession::new(SubtitleDocument::new(loaded.document), false);
+            let mut ctrl = KanjiTimerController::new(None);
+            ctrl.open(1, &session);
+            let timer = ctrl.timer.as_ref().expect("a timer");
+            let view = timer.view().expect("a pair");
+            let groups = |groups: &[KanjiGroup]| -> Vec<(usize, usize)> {
+                groups.iter().map(|g| (g.syllables, g.characters)).collect()
+            };
+            (
+                timer.pairs()[0].status,
+                groups(&view.linked),
+                groups(&view.rest),
+            )
+        };
+        let all = own("  1 \u{98a8}\u{306e}\n  3 \u{97f3}\n");
+        assert_eq!(
+            all,
+            (
+                KanjiTimerStatus::Applied,
+                vec![(1, 0), (2, 2), (3, 1)],
+                vec![]
+            )
+        );
+        let (status, linked, _) = own("  1 \u{98a8}\u{306e}\n");
+        assert_ne!(status, KanjiTimerStatus::Applied);
+        assert_eq!(linked, [(1, 0), (2, 2)]);
+        let (_, linked, _) = own("  0 \u{98a8}\u{306e}\u{97f3}\n");
+        assert_eq!(linked, []);
         assert!(session.undo());
         assert_eq!(saved(&session), hss);
     }

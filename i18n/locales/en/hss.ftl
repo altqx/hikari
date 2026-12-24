@@ -74,9 +74,15 @@ hss-ass-not-made = The file has a problem in line { $line } of { $file }.
 
 hss-convert-title = Convert to .hss
 
-hss-convert-makes-beside = This makes { $hss } beside { $ass } and opens it. The subtitles look the same.
+hss-convert-makes-beside = This makes { $hss } beside { $ass } and opens it.
 
-hss-convert-makes = This makes { $hss } and opens it. The subtitles look the same.
+hss-convert-makes = This makes { $hss } and opens it.
+
+# Follows hss-convert-makes or hss-convert-makes-beside.
+hss-convert-looks-same = The subtitles look the same.
+
+# Follows hss-convert-makes or hss-convert-makes-beside. The list under it has hss-convert-readings.
+hss-convert-looks-same-otherwise = The subtitles look the same, except for the readings below.
 
 hss-convert-changes = What changes
 
@@ -88,6 +94,12 @@ hss-convert-notes = { $count ->
 hss-convert-groups = { $count ->
     [one] { $count } group gets its own place in the file
    *[other] { $count } groups get their own place in the file
+}
+
+# Readings are the small text over karaoke syllables. An .ass file writes them after |, and # for one more highlight.
+hss-convert-readings = { $count ->
+    [one] { $count } karaoke line no longer shows its readings (|) and highlight marks (#) as text on the video
+   *[other] { $count } karaoke lines no longer show their readings (|) and highlight marks (#) as text on the video
 }
 
 hss-convert-left-behind = What isn’t carried over

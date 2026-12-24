@@ -314,6 +314,10 @@ impl NativeFormat for HssBinding {
         self.take_karaoke_edits(document);
     }
 
+    fn kanji_tag_spans(&self, kanji: LineId) -> Vec<usize> {
+        self.kanji_spans(kanji)
+    }
+
     fn join_kanji(&self, document: &mut SubtitleDocument, karaoke: LineId, kanji: LineId) -> bool {
         self.take_kanji_line(document, karaoke, kanji)
     }
