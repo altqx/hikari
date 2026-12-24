@@ -16,6 +16,7 @@ use hikari_workspace::{
 use serde_json::{Value, json};
 
 use crate::audio_wiring::main_dock;
+use crate::lifecycle::hss_video::with_files_on_this_computer;
 use crate::media_commands::{open_audio, open_keyframes, open_timecodes_path};
 use crate::media_tabs::{seek_shown_video, window_showing};
 use crate::tab_media::{tab_media, tab_media_paths, update_tab_media};
@@ -75,8 +76,9 @@ pub(crate) fn offer_associations(document: DocumentId, cx: &mut App) {
         return;
     };
     let windows = cfg!(windows);
+    let named = with_files_on_this_computer(session.document(), path, cx);
     let mut associations = resolve_media_associations(
-        session.document(),
+        named.as_ref().unwrap_or(session.document()),
         &path.to_string_lossy(),
         |p| Path::new(p).is_file(),
         windows,

@@ -389,13 +389,14 @@ fn start_save(
     }
     crate::lifecycle::before_save(id, cx);
     let layout = crate::panels::tab_layouts::layout_for_file(id, cx);
-    let plan = ws
+    let mut plan = ws
         .update(cx, |w, cx| w.prepare_save(id, save_as, layout, cx))
         .map_err(|err| {
             SaveFailure::Refused(CommandError::Execution(format!(
                 "cannot save document: {err:?}"
             )))
         })?;
+    crate::project_garbage::keep_to_project(&mut plan, cx);
     let number = NEXT_SAVE.fetch_add(1, Ordering::Relaxed);
     let target = target_of(&plan.destination, cx);
     Ok(StartedSave {

@@ -42,6 +42,8 @@ template-editor-from-a-preset-5e9ce4ba = From a preset…
 
 template-editor-templates-turn-karaoke-lines-into = Templates turn karaoke lines into effect lines when you apply them.
 
+template-editor-templates-make-effect-lines-live = Templates turn karaoke lines into effect lines. The effect lines follow every change.
+
 template-editor-problem = Problem
 
 template-editor-line-bd5a424b = Line { $arg1 }
@@ -181,6 +183,8 @@ template-editor-uses-karaok-template-syntax-switch = Uses karaOK template syntax
 template-editor-nothing-runs-until-you-trust = Nothing runs until you trust the file’s Lua: choose Preview in the bar above.
 
 template-editor-the-new-line-goes-above = The new line goes above the first karaoke line, with that line’s style.
+
+template-editor-the-new-template-goes-last = The new template goes after the others, with the style of the first karaoke line.
 
 template-editor-once = Once
 

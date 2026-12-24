@@ -436,9 +436,12 @@ impl Element for VideoStageElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if !prepaint.cursor_hidden {
-            window.set_cursor_style(prepaint.cursor, &prepaint.hitbox);
-        }
+        let cursor = if prepaint.cursor_hidden {
+            CursorStyle::None
+        } else {
+            prepaint.cursor
+        };
+        window.set_cursor_style(cursor, &prepaint.hitbox);
         if self.input.force_hide_cursor
             && window.is_window_active()
             && prepaint.hitbox.is_hovered(window)

@@ -2,6 +2,7 @@ use crate::attachments::{AddedFile, Attachments, MissingFile, NameOnDisk, lost_f
 use crate::change_follow::LeftOut;
 use crate::convert::Converted;
 use crate::draft::{Draft, DraftBlock};
+use crate::file_data::includes_agree;
 use crate::follow::follow;
 use crate::fs_includes::FsIncludeResolver;
 use crate::generated::is_generator;
@@ -18,13 +19,13 @@ use crate::reconcile::{
     reconcile_data, same_line, same_locked_line, text, unused_id,
 };
 use crate::save_as::HSS_EXTENSION;
-use crate::styles::{lost_styles, reconcile_styles};
+use crate::styles::{lost_styles, reconcile_styles, write_directions};
 use crate::tool_info::{NewNote, ToolInfo, reconcile_notes, reconcile_srv3};
 use hikari_document::{Loaded, SubtitleDocument};
 use hikari_hss::{
     BlockMeta, GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError,
-    IncludeLimits, IncludeResolver, ReadOnlyReason, ResolvedDocument, StyleBlock, encode_block,
-    parse_hss, resolve_includes,
+    IncludeLimits, IncludeResolver, ReadOnlyReason, ResolvedDocument, StyleBlock, TextDirection,
+    encode_block, parse_hss, resolve_includes,
 };
 use hikari_subtitle::{
     AttachedFile, DocumentParts, GroupMarker, Line, LineId, LockReason, LockedLine, NativeCopy,
@@ -108,6 +109,8 @@ pub struct HssBinding {
     new_ids: Arc<Mutex<NewIds>>,
     folder: Option<PathBuf>,
     converted: Option<Arc<Converted>>,
+    /// The directions chosen since the file was opened, by the shown name of their style.
+    pub(crate) directions: HashMap<String, TextDirection>,
 }
 
 /// The ids given to what was added since the file was opened, so every save writes the same ones.
@@ -323,12 +326,17 @@ impl NativeFormat for HssBinding {
         before: &SubtitleDocument,
         after: &SubtitleDocument,
     ) -> Vec<LockedLine> {
+        let included_now = HssBinding::of(after).map(|now| &now.hss.header.includes);
+        let new_includes = included_now.is_some_and(|now| *now != self.hss.header.includes);
         let edited = Self::of(after).unwrap_or(self);
         let mut locked: Vec<LockedLine> = after
             .touched()
             .iter()
             .filter_map(|&line| {
                 let lock = NativeFormat::lock_of(self, line)?;
+                if new_includes && lock == LockReason::Included && includes_agree(after, line) {
+                    return None;
+                }
                 if self.is_own_karaoke(line) {
                     let kept = match (edited.origin(line), after.line(line)) {
                         (Some(origin), Some(now)) => same_locked_line(&origin.shown, now),
@@ -345,7 +353,7 @@ impl NativeFormat for HssBinding {
                 (!kept).then_some(LockedLine { line, lock })
             })
             .collect();
-        if locked.is_empty() && after.reordered() {
+        if locked.is_empty() && after.reordered() && !new_includes {
             let included = |document: &SubtitleDocument| -> Vec<LineId> {
                 let lines = document.lines().map(|line| line.id);
                 lines
@@ -399,6 +407,7 @@ impl HssBinding {
             new_ids: Arc::default(),
             folder: None,
             converted: None,
+            directions: HashMap::new(),
         }
     }
 
@@ -617,6 +626,21 @@ impl HssBinding {
         lines
     }
 
+    /// The Line of each block in `ids` that has one. Goes over the file once, however many there are.
+    pub fn lines_with_ids<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a HssId>,
+    ) -> HashMap<&'a HssId, LineId> {
+        let lines = self.lines_of(ids.into_iter().collect());
+        lines.into_iter().map(|(line, id)| (id, line)).collect()
+    }
+
+    /// The Line whose block has `id`.
+    pub fn line_with_id(&self, id: &HssId) -> Option<LineId> {
+        let held = self.lines_of(HashSet::from([id])).into_keys().next();
+        held.or_else(|| self.new_line(id))
+    }
+
     pub(crate) fn lock_of_origin(origin: &Origin) -> Option<LockReason> {
         match origin.kind {
             OriginKind::Own { .. } | OriginKind::Group { .. } => None,
@@ -682,6 +706,13 @@ impl HssBinding {
         let id = unused_id(&mut self.ids_in_use(&ids))?;
         ids.notes.insert(note, id.clone());
         Ok(id)
+    }
+
+    /// The Line added since the file was opened that got `id`.
+    pub(crate) fn new_line(&self, id: &HssId) -> Option<LineId> {
+        let ids = self.new_ids();
+        let mut lines = ids.lines.iter();
+        lines.find(|(_, held)| *held == id).map(|(line, _)| *line)
     }
 
     fn removed_lines(&self, document: &SubtitleDocument) -> Vec<(LineId, &Origin)> {
@@ -885,6 +916,13 @@ impl HssBinding {
             included_styles,
             &moved_lines,
             &mut problems,
+        );
+        write_directions(
+            &mut hss,
+            &styles,
+            &self.directions,
+            &renames,
+            included_styles,
         );
         reconcile_data(&mut hss, &data_before, data);
         let target = place.file.parent();
