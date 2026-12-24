@@ -688,7 +688,7 @@ impl Gallery {
         if !shown.card.is_trusted {
             let run = plain_button(
                 "template-gallery-run",
-                tr(cx, "hss-gallery-run"),
+                tr(cx, "hss-gallery-run-ask"),
                 true,
                 cx,
                 {

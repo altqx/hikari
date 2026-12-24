@@ -394,7 +394,9 @@ hss-gallery-not-deleted = It couldn’t be deleted.
 
 hss-gallery-holds-lua = This one holds Lua code from someone else, so it hasn’t run yet.
 
-hss-gallery-run = Run and show…
+hss-gallery-run-ask = Run and show…
+
+hss-gallery-run = Run and show
 
 hss-gallery-run-title = Run this template’s Lua code?
 
