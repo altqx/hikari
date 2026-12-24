@@ -483,6 +483,30 @@ fn tracked_outputs(
     options: &MotionOptions,
     new_set: &dyn Fn() -> String,
 ) -> Vec<Line> {
+    outputs_in(
+        doc,
+        lines,
+        first_frame,
+        times,
+        track,
+        options,
+        None,
+        new_set,
+    )
+}
+
+/// `only` leaves out the Lines of every other frame of the video.
+#[allow(clippy::too_many_arguments)]
+fn outputs_in(
+    doc: &SubtitleDocument,
+    lines: &[&Line],
+    first_frame: i64,
+    times: &FrameTimes,
+    track: &MotionTrack,
+    options: &MotionOptions,
+    only: Option<i64>,
+    new_set: &dyn Fn() -> String,
+) -> Vec<Line> {
     let res = script_resolution(doc);
     let res_x = f64::from(res.width);
     let res_y = f64::from(res.height);
@@ -568,7 +592,11 @@ fn tracked_outputs(
         }
         let first_start = floor_ten(ms(first_frame + rel_start - 1));
         let capped_end = rel_end.min(rel_start.saturating_add(MAX_FRAME_OUTPUTS));
-        for frame in rel_start..=capped_end {
+        let (from, to) = only.map_or((rel_start, capped_end), |only| {
+            let frame = (only - first_frame + 1).min(capped_end).max(rel_start);
+            (frame, frame.min(capped_end))
+        });
+        for frame in from..=to {
             let new_start = floor_ten(ms(first_frame + frame - 1));
             let new_end = floor_ten(ms(first_frame + frame));
             let at = times.frame_from_ms(new_start);
@@ -659,11 +687,55 @@ pub fn follow_track(
     options: &MotionOptions,
     set: &str,
 ) -> Option<Vec<Line>> {
+    let set = || set.to_owned();
+    covers(line, first_frame, times, track)
+        .then(|| tracked_outputs(doc, &[line], first_frame, times, track, options, &set))
+}
+
+fn covers(line: &Line, first_frame: i64, times: &FrameTimes, track: &MotionTrack) -> bool {
     let start = times.frame_from_ms(ms_of(line.start.value));
     let end = times.frame_from_ms(ms_of(line.end.value));
-    let covered = start >= first_frame && end <= first_frame + i64::from(track.frames());
-    let set = || set.to_owned();
-    covered.then(|| tracked_outputs(doc, &[line], first_frame, times, track, options, &set))
+    start >= first_frame && end <= first_frame + i64::from(track.frames())
+}
+
+/// How far the Lines of [`follow_track`] are at `ms` from where `line` itself is then, in script pixels.
+pub fn shift_at(
+    doc: &SubtitleDocument,
+    line: &Line,
+    first_frame: i64,
+    times: &FrameTimes,
+    track: &MotionTrack,
+    options: &MotionOptions,
+    ms: i64,
+) -> Option<[f64; 2]> {
+    if !covers(line, first_frame, times, track) {
+        return None;
+    }
+    let frame = Some(times.frame_at(ms));
+    let place = |options: &MotionOptions| {
+        let set = String::new;
+        let made = outputs_in(
+            doc,
+            &[line],
+            first_frame,
+            times,
+            track,
+            options,
+            frame,
+            &set,
+        );
+        let made = made.first()?;
+        let (start, end) = (ms_of(made.start.value), ms_of(made.end.value));
+        let block = first_block_of(&String::from_utf8_lossy(&made.text), end - start);
+        let moving = || block.mv.map(|mv| mv.at((ms - start) as f64));
+        block.pos.or_else(moving)
+    };
+    let still = MotionOptions {
+        clips_only: true,
+        ..options.clone()
+    };
+    let ([x, y], [own_x, own_y]) = (place(options)?, place(&still)?);
+    Some([x - own_x, y - own_y])
 }
 
 /// What [`apply_motion`] works on: the selected shown dialogue Lines, whose first frame the track starts at.

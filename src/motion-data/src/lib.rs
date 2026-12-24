@@ -13,7 +13,7 @@ pub use motion_data::{
     LineVisible, MotionCheck, MotionFollow, MotionOptions, MotionProblem, MotionTarget, SeriesFits,
     apply_motion, check_extend, check_motion, derive_motion, extend_track, extend_tracked_lines,
     extrapolate_move, extrapolate_moves, follow_track, is_animated, motion_target, revert_motion,
-    worst_confidence,
+    shift_at, worst_confidence,
 };
 pub use motion_fit::{
     ExtendAt, Extension, FitConfidence, PolynomialFit, extend_values, fit_polynomial,

@@ -130,6 +130,7 @@ pub struct VisualToolsController {
     viewport: VideoViewport,
     tool_needs_reset: bool,
     tool_fonts: u64,
+    tool_motion: PointF,
     left_down: bool,
     right_down: bool,
     middle_down: bool,
@@ -158,6 +159,7 @@ impl VisualToolsController {
             viewport: VideoViewport::default(),
             tool_needs_reset: false,
             tool_fonts: 0,
+            tool_motion: PointF::default(),
             left_down: false,
             right_down: false,
             middle_down: false,
@@ -661,6 +663,8 @@ impl VisualToolsController {
         let fonts = self.host.fonts.generation;
         self.tool_needs_reset |= std::mem::replace(&mut self.tool_fonts, fonts) != fonts
             && self.family == Family::Perspective;
+        let motion = self.host.motion;
+        self.tool_needs_reset |= std::mem::replace(&mut self.tool_motion, motion) != motion;
 
         if self.tool_needs_reset && !self.gesture_active() {
             self.tool_needs_reset = false;
@@ -746,6 +750,7 @@ impl VisualToolsController {
         let left = std::mem::replace(&mut self.tool, next);
         self.shelf.0.insert(self.family, left);
         self.family = family;
+        self.host.family = family;
         true
     }
 

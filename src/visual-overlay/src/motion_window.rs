@@ -96,7 +96,7 @@ fn frame_starts(shell: WindowId, cx: &App) -> Option<Vec<i64>> {
     (0..count).map(|f| tc.ms_at_frame(f)).collect()
 }
 
-fn motion_times(shell: WindowId, cx: &App) -> Option<FrameTimes> {
+pub(crate) fn motion_times(shell: WindowId, cx: &App) -> Option<FrameTimes> {
     FrameTimes::from_frame_starts(frame_starts(shell, cx)?)
 }
 
