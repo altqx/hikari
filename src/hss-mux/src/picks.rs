@@ -148,9 +148,6 @@ pub fn set_picks(document: &mut HssDocument, picks: &MuxPicks) -> Result<(), Pic
     Ok(())
 }
 
-const MUX_ORDER: u8 = 11;
-const ATTACHMENT_ORDER: u8 = 13;
-
 fn is_mux(block: &HssBlock) -> bool {
     matches!(block, HssBlock::Mux(_))
 }
@@ -187,7 +184,7 @@ fn put_tracks(blocks: &mut Vec<HssBlock>, picks: &[TrackPicks]) -> Vec<TrackPick
     let named: BTreeSet<usize> = named.collect();
     let before = blocks.clone();
     let first = named.first().or(places.first()).copied();
-    let mut next = first.unwrap_or_else(|| after_the_others(blocks, MUX_ORDER));
+    let mut next = first.unwrap_or_else(|| after_the_others(blocks, HssBlock::MUX_ORDER));
     let mut named = named.into_iter();
     let mut added = 0;
     for (picks, at) in picks.iter().zip(of_picks) {
@@ -236,7 +233,7 @@ fn put_attachments(
         }
     }
     for picks in picks.into_iter().flatten() {
-        let at = after_the_others(blocks, ATTACHMENT_ORDER);
+        let at = after_the_others(blocks, HssBlock::MUX_ATTACHMENT_ORDER);
         let new = attachment_block(None, picks)?;
         blocks.insert(at, HssBlock::MuxAttachment(new));
     }
@@ -297,7 +294,7 @@ fn put_mux(blocks: &mut Vec<HssBlock>, picks: &MuxPicks) {
             };
             set_mux(&mut mux, picks);
             let first = blocks.iter().position(is_mux_track);
-            let at = first.unwrap_or_else(|| after_the_others(blocks, MUX_ORDER));
+            let at = first.unwrap_or_else(|| after_the_others(blocks, HssBlock::MUX_ORDER));
             blocks.insert(at, HssBlock::Mux(mux));
         }
     }

@@ -5,9 +5,10 @@ use hikari_document::{CommandRefusal, DocumentId, DocumentSession, SubtitleDocum
 use hikari_node_effects::{
     DocumentGraph, GraphEnd, GraphNode, GraphTarget, GraphWire, NodeEffectProblem, NodeGraph,
     RefusedWire, WireRefusal, add_graph, apply_node_effect_session, chosen_sources,
-    document_graphs, edit_graph, field_spec, free_node_id, graph_from_json, graph_json,
-    is_graph_name, is_node_id, laid_out_graph, node_spec, port_type_name, run_document_graph,
-    run_node_effect, validate_graph, wire_refusal, with_wire, without_node,
+    document_graphs, edit_graph, field_spec, file_run, free_node_id, graph_candidates,
+    graph_from_json, graph_json, is_graph_name, is_node_id, laid_out_graph, node_spec,
+    port_type_name, run_document_graph, run_node_effect, runs_its_own_graphs, validate_graph,
+    wire_refusal, with_wire, without_node,
 };
 use hikari_subtitle::{Line, LineFields, LineId};
 use serde_json::{Map, Value, json};
@@ -226,7 +227,7 @@ fn restrict_sources(options: &mut hikari_node_effects::NodeEffectOptions<'_>, pa
     }
 }
 
-fn refusal_error(refusal: CommandRefusal, session: &DocumentSession) -> ApiResult {
+pub(crate) fn refusal_error(refusal: CommandRefusal, session: &DocumentSession) -> ApiResult {
     match refusal {
         CommandRefusal::StaleRevision => fail_with(
             errors::STALE_REVISION,
@@ -267,7 +268,7 @@ fn refusal_error(refusal: CommandRefusal, session: &DocumentSession) -> ApiResul
     }
 }
 
-fn check_writable(
+pub(crate) fn check_writable(
     host: &ApiHost<'_>,
     caller: &Caller,
     params: &Value,
@@ -413,6 +414,7 @@ pub(crate) fn op_effects_preview(host: &ApiHost<'_>, caller: &Caller, params: &V
         );
     };
     let document = session.document();
+    let mut graph_at = None;
     let mut name = "preview".to_owned();
     let mut style = String::new();
     let mut graph: Option<NodeGraph> = None;
@@ -422,6 +424,7 @@ pub(crate) fn op_effects_preview(host: &ApiHost<'_>, caller: &Caller, params: &V
         };
         name = g.name;
         style = g.style;
+        graph_at = Some(g.line);
         match g.graph {
             Ok(parsed) => graph = Some(parsed),
             Err(problem) if params.get("graph").is_none() => {
@@ -437,7 +440,7 @@ pub(crate) fn op_effects_preview(host: &ApiHost<'_>, caller: &Caller, params: &V
     if params.get("graph").is_some() {
         graph = Some(graph_param(params)?);
     }
-    let Some(graph) = graph else {
+    let Some(mut graph) = graph else {
         return fail(
             errors::INVALID_PARAMS,
             "Give a graph Line, a graph, or both.",
@@ -458,6 +461,14 @@ pub(crate) fn op_effects_preview(host: &ApiHost<'_>, caller: &Caller, params: &V
     let mut options = effects.options();
     options.trust_lua = false;
     restrict_sources(&mut options, params);
+    let candidates = graph_candidates(document, &style, &graph);
+    let sources: Vec<_> = candidates.iter().map(|line| line.id).collect();
+    let file_run = graph_at.and_then(|line| file_run(document, line, graph.seed, sources));
+    if let Some(run) = &file_run {
+        graph.seed = run.seed;
+        options.line_seeds.clone_from(&run.line_seeds);
+        options.before_lines = run.before_lines.as_ref();
+    }
     let run = run_node_effect(document, &name, &style, &graph, options);
     let limit = params
         .get("limit")
@@ -605,6 +616,13 @@ pub(crate) fn op_effects_apply(
         let Some(g) = graph_at_line(document, line) else {
             return no_graph(line);
         };
+        if runs_its_own_graphs(document) {
+            return fail_with(
+                errors::REFUSED,
+                "A .hss file makes its graphs' Lines itself, so there is nothing to apply; effects.save changes the graph.",
+                json!({ "reason": "applies_itself" }),
+            );
+        }
         let mut options = effects.options();
         options.trust_lua = false;
         let mut owners = None;

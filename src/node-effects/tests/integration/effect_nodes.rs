@@ -577,6 +577,7 @@ fn engine_halves_of_hybrid_export_tests_match() {
         ch: -1,
         furi: -1,
         loops: &loop_a,
+        line_seed: None,
     };
     let b = RandomPlace {
         line_start_ms: 5000,
@@ -586,6 +587,7 @@ fn engine_halves_of_hybrid_export_tests_match() {
         ch: -1,
         furi: -1,
         loops: &loop_b,
+        line_seed: None,
     };
     assert_eq!(
         seed(RandomScope::Graph, &a, 7, 2, "r"),

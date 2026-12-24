@@ -44,11 +44,13 @@ use hikari_shell::{
     LocaleDirectionExt as _, MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole,
     MessageHost, NoticeSeverity, RunCard, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
     WorkspaceEntity, active_theme, all_files_filter, colour_to_rgba, commit_pending_edits,
-    program_direction, run_line, show_line_in_grid, shown_lines,
+    program_direction, run_line, show_line_in_grid, shown_lines, waiting_hss_lua,
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
-use crate::hss_export::{HssExport, HssVersion, srv3_options_to_save};
+use crate::hss_export::{
+    AskAboutLua, HssExport, HssVersion, remember_finished_ass, srv3_options_to_save,
+};
 use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::AegisubFrameTimes;
@@ -1665,7 +1667,19 @@ impl ExportDialogView {
             replace: self.saved_before_failure.clone(),
             ..ExportConsent::default()
         };
-        self.export_with(consent, cx);
+        let waiting = self.document_id.filter(|_| self.run_enabled());
+        let waiting = waiting.filter(|id| waiting_hss_lua(*id, cx).is_some());
+        let Some((id, ask)) = waiting.zip(cx.try_global::<AskAboutLua>().map(|ask| ask.0)) else {
+            self.export_with(consent, cx);
+            return;
+        };
+        let this = cx.weak_entity();
+        let answered = move |may_run: bool, cx: &mut App| {
+            if may_run {
+                let _ = this.update(cx, |this, cx| this.export_with(consent, cx));
+            }
+        };
+        cx.defer(move |cx| ask(id, Box::new(answered), cx));
     }
 
     /// Ends the running export at once, unless it already writes its file.
@@ -1903,6 +1917,9 @@ impl ExportDialogView {
             BASE_DIALOG_HEIGHT_PX + REPORT_EXTRA_HEIGHT_PX
         };
         for export in written {
+            if let Some(hss) = job.hss.as_ref().filter(|_| export.is_finished_ass) {
+                remember_finished_ass(hss, &export.file, cx);
+            }
             cx.emit(ExportDialogEvent::Exported(export.file.clone()));
         }
         if job.mux {
@@ -2711,7 +2728,8 @@ impl ExportDialogView {
     }
 }
 
-pub(crate) fn refusal_text(reason: &str, cx: &App) -> String {
+/// Why YouTube Timed Text can't hold a Document, from an export's refusal.
+pub fn refusal_text(reason: &str, cx: &App) -> String {
     let mut args = FluentArgs::new();
     args.set("arg1", FluentValue::from(reason));
     crate::with_app_i18n(cx, |i| {

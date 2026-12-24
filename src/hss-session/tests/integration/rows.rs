@@ -66,6 +66,7 @@ fn generated(start: i64) -> GeneratedAssLine {
         effect: "fx".to_owned(),
         text: "hi".to_owned(),
         extradata: Vec::new(),
+        place: None,
     }
 }
 
@@ -114,6 +115,13 @@ fn row_kinds_cover_every_hss_and_inferred_ass_row() {
     );
     assert_eq!(rows[1].row, RowRef::Line(line_of(&doc, "g4h2k7ma", 0).id));
     let run = rows[7].run.as_ref().unwrap();
+    let places = binding.run_places(&doc, output.keys());
+    let place = &places[0];
+    assert_eq!(
+        (RowRef::Line(place.source), RowRef::Line(place.last)),
+        (rows[4].row.clone(), rows[6].row.clone())
+    );
+    assert_eq!(place.generator, run.generator);
     assert_eq!(
         run.generator,
         Generator::Template {

@@ -1,15 +1,21 @@
 mod karaoke_support;
 
+use hikari_ass::{KARA_FROM_KEY, extradata_value, load_ass};
 use hikari_automation::{
     BUILTIN_KARAOKE_TEMPLATER, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState,
     apply_macro_result, snapshot_for_macro,
 };
-use hikari_document::DocumentSession;
+use hikari_document::{DocumentSession, SubtitleDocument};
+use hikari_hss::{
+    CompileError, CompileOptions, GeneratedAssLine, GeneratorFailure, HssBlock, HssDocument, HssId,
+    ImportOptions, NoopGeneratorProvider, compile_to_ass, encode_hss, import_ass, parse_hss,
+};
+use hikari_hss_generate::{Generators, Inputs, LuaHelper, LuaPermission, Services, generated_line};
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
 use hikari_subtitle::LineId;
 use karaoke_support::{
-    corpus_dir, encode_ass_text, fake_measure_reply, helper_path, include_dir, load_ass_text,
-    without_karaoke_marks,
+    FakeMeasure, corpus_dir, encode_ass_text, fake_measure_reply, helper_path, include_dir,
+    load_ass_text, without_karaoke_marks,
 };
 use serde_json::Value as JsonValue;
 use std::collections::{BTreeSet, HashMap};
@@ -354,5 +360,193 @@ fn karaoke_templater_karaok_count_variables_stay_text_in_stock_mode() {
             "missing {name} in {}",
             h.log
         );
+    }
+}
+
+fn hss_of(ass: &str) -> HssDocument {
+    let options = ImportOptions {
+        source_filename: None,
+        seed: HssId::parse("a2b3c4d5").ok(),
+        generators_as_lines: false,
+    };
+    let imported = import_ass(ass.as_bytes(), &options).expect("it imports");
+    parse_hss(&encode_hss(&imported.document)).document
+}
+
+fn compiled_hss(file: &HssDocument, lua: LuaPermission) -> Result<SubtitleDocument, CompileError> {
+    let generators = Generators {
+        inputs: Inputs {
+            lua,
+            services: Services {
+                text: Some(Arc::new(FakeMeasure)),
+                templater: Some(LuaHelper {
+                    path: helper_path(),
+                    include: include_dir(),
+                }),
+                ..Services::default()
+            },
+            ..Inputs::default()
+        },
+    };
+    let compiled = compile_to_ass(file, None, &generators, &CompileOptions::default())?;
+    let mut document = SubtitleDocument::new(load_ass(&compiled.ass_bytes).document);
+    document.remove_lines_if(|line| extradata_value(&line.extra, KARA_FROM_KEY).is_none());
+    Ok(document)
+}
+
+fn effect_lines(document: &SubtitleDocument) -> Vec<GeneratedAssLine> {
+    document
+        .lines()
+        .filter(|line| !line.comment && line.effect == b"fx")
+        .map(|line| GeneratedAssLine {
+            extradata: Vec::new(),
+            ..generated_line(line)
+        })
+        .collect()
+}
+
+fn aegisub_sources(file: &HssDocument) -> String {
+    let options = CompileOptions {
+        include_sources_for_aegisub: true,
+        ..CompileOptions::default()
+    };
+    let compiled = compile_to_ass(file, None, &NoopGeneratorProvider, &options).unwrap();
+    let text = String::from_utf8(compiled.ass_bytes).unwrap();
+    let sources = text.lines().filter(|line| !line.starts_with("Dialogue:"));
+    sources.collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn templates_of_a_hss_make_the_lines_they_make_in_an_ass() {
+    let mut h = KtHarness::new();
+    for (name, keeps_the_karaoke_exactly) in [
+        ("late-template.ass", true),
+        ("stock-furigana.ass", false),
+        ("stock-inline-fx.ass", false),
+        ("karaok/code-units.ass", false),
+        ("karaok/furigana.ass", true),
+        ("karaok/leading-text.ass", false),
+        ("karaok/ln-kara.ass", false),
+        ("karaok/style.ass", true),
+        ("km-minimal.ass", false),
+        ("stock-environment.ass", false),
+        ("stock-modifiers.ass", false),
+        ("stock-tutorials.ass", false),
+        ("karaok/classes.ass", false),
+        ("karaok/environment.ass", false),
+    ] {
+        let path = corpus_dir().join(name);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let without_chance = text.replace("math.random(", "math.max(");
+        let file = hss_of(&without_chance);
+        let made = compiled_hss(&file, LuaPermission::Allowed).unwrap();
+        let wanted = if keeps_the_karaoke_exactly {
+            golden_of(&path)
+        } else {
+            h.templated_text(&aegisub_sources(&file), BUILTIN_KARAOKE_TEMPLATER, APPLY)
+        };
+        let (made, wanted) = (effect_lines(&made), effect_lines(&load_ass_text(&wanted)));
+        assert!(!wanted.is_empty(), "{name}");
+        for (made, wanted) in made.iter().zip(&wanted) {
+            assert_eq!(made, wanted, "{name}");
+        }
+        assert_eq!(made.len(), wanted.len(), "{name}");
+    }
+}
+
+#[test]
+fn a_hss_template_that_fails_stops_the_compile_and_is_named() {
+    let text = std::fs::read_to_string(corpus_dir().join("errors.ass")).unwrap();
+    let file = hss_of(&text);
+    let Err(CompileError::Generator { block, failure, .. }) =
+        compiled_hss(&file, LuaPermission::Allowed)
+    else {
+        panic!("it compiled");
+    };
+    assert!(
+        matches!(failure, GeneratorFailure::Script(_)),
+        "{failure:?}"
+    );
+    let failed = file.blocks.iter().find_map(|found| match found {
+        HssBlock::Template(template) if template.id == block => Some(template),
+        _ => None,
+    });
+    assert!(failed.unwrap().body[0].contains("function (broken"));
+}
+
+#[test]
+fn a_hss_line_keeps_its_random_effect_when_another_line_changes() {
+    let file = |other: &str| {
+        let text = format!(
+            "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Romaji]\nfont: 40 Arial\n\n\
+             [karaoke k7d4n2ce] 0:01 0:03\nstyle: Romaji\n~ 0 {other}\n\n\
+             [karaoke k7d4n2cf] 0:04 0:06\nstyle: Romaji\n~ 0 hi\n~ 50 ka\n\n\
+             [template t5k2m7qa]\nclass: syl\nstyle: Romaji\nbody:\n  {{\\frz!math.random(1000000)!}}\n"
+        );
+        let file = parse_hss(text.as_bytes()).document;
+        effect_lines(&compiled_hss(&file, LuaPermission::Allowed).unwrap())
+    };
+    let (one, two) = (file("a"), file("a\n~ 30 b\n~ 60 c"));
+    let last = |lines: &[GeneratedAssLine]| lines[lines.len() - 2..].to_vec();
+    assert_eq!(last(&one), last(&two));
+    let turn = |line: &GeneratedAssLine| line.text.split('}').next().unwrap().to_owned();
+    assert_ne!(turn(&last(&one)[0]), turn(&last(&one)[1]));
+}
+
+#[test]
+fn a_change_finds_its_template_line_by_unit_and_loop_pass() {
+    let changed = |templater: &str, class: &str, change: &str| {
+        let (fields, was) = change.split_once('|').unwrap();
+        let text = format!(
+            "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Romaji]\nfont: 40 Arial\n\n\
+             [style Kanji]\nfont: 40 Arial\n\n\
+             [karaoke k7d4n2cf] 0:04 0:06\nstyle: Romaji\n~ 0 hi\n~ 50 kano\n  + 80\n  + 90\n\
+             kanji-style: Kanji\nkanji:\n  1 日\n  1 本\n\n\
+             [template t5k2m7qa]\n{class}\ntemplater: {templater}\nstyle: Romaji\nstyle: Kanji\nbody:\n  {{\\an5}}\n\n\
+             [change c3p6m2qa]\nsource: k7d4n2cf\nby: t5k2m7qa\n{fields}was-text: {was}\n> found\n"
+        );
+        let parsed = parse_hss(text.as_bytes());
+        assert!(!parsed.document.is_read_only(), "{:?}", parsed.diagnostics);
+        let lines = effect_lines(&compiled_hss(&parsed.document, LuaPermission::Allowed).unwrap());
+        let found: Vec<usize> = (0..lines.len())
+            .filter(|at| lines[*at].text == "found")
+            .collect();
+        found
+    };
+    for (templater, class, change, at) in [
+        ("karaok", "class: line", "|{\\an5}hikano", 0),
+        (
+            "aegisub",
+            "class: syl\nloop: 2",
+            "at: syl 2 loop 2\nunit: kano\n|{\\an5}kano",
+            5,
+        ),
+        (
+            "karaok",
+            "class: syl\nloop: 2",
+            "at: syl 2 loop 2\nunit: kano\n|{\\an5}kano",
+            3,
+        ),
+        (
+            "aegisub",
+            "class: syl\nchar",
+            "at: syl 2 char 3\nunit: kano\n|{\\an5}n",
+            4,
+        ),
+        (
+            "aegisub",
+            "class: syl\nmulti",
+            "at: highlight 3\nunit: kano\n|{\\an5}kano",
+            3,
+        ),
+        ("karaok", "class: char", "at: char 4\nunit: a\n|{\\an5}a", 3),
+        (
+            "aegisub",
+            "class: syl",
+            "at: kanji syl 2\nunit: 本\n|{\\an5}本",
+            5,
+        ),
+    ] {
+        assert_eq!(changed(templater, class, change), [at], "{class} {change}");
     }
 }

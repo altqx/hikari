@@ -1,14 +1,21 @@
 #![forbid(unsafe_code)]
 
 mod attachments;
+mod bake;
 mod binding;
 mod blocks;
+mod change_follow;
+mod changes;
 mod convert;
 mod draft;
 mod edit;
+mod effects;
+mod follow;
 mod fs_includes;
+mod generated;
 mod includes;
 mod info;
+mod karaoke;
 mod line_details;
 mod line_kinds;
 mod media;
@@ -18,27 +25,52 @@ mod project;
 mod reconcile;
 mod rows;
 mod save_as;
+mod shown_script;
+mod slow;
 mod styles;
+mod templates;
 mod tool_info;
+mod under_pointer;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
+pub use bake::{
+    Baked, GeneratedEditError, bake, bake_all, remove_effects, reroll, reroll_all, update_rules,
+};
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
     UnsupportedEdit, open_hss, open_hss_file,
 };
 pub use blocks::OpenBlock;
+pub use change_follow::LeftOut;
+pub use changes::{
+    EditableLine, change_generated_line, editable_line, remove_changes, remove_generated_line,
+    syllable_of_line,
+};
 pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
+pub use effects::{
+    EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block,
+    release_sources, set_effect,
+};
+pub use follow::{copied_effects, paste_effects};
 pub use fs_includes::FsIncludeResolver;
+pub use generated::{
+    BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, with_generated_lines,
+};
 pub use hikari_subtitle::LockReason;
 pub use includes::ChangedIncludes;
+pub use karaoke::{KaraokeEditError, edit_karaoke, karaoke_to_blocks};
 pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};
 pub use media::LocalPath;
 pub use new_file::{is_new_hss, new_hss};
 pub use project::KaraokePart;
 pub use rows::{
-    GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef,
+    GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef, RunPlace,
     infer_ass_rows,
 };
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
+pub use shown_script::ShownScript;
+pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};
+pub use templates::templates_to_blocks;
+pub use under_pointer::{GeneratedLineAt, ShownGeneratedLines};

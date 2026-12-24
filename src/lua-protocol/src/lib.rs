@@ -292,6 +292,19 @@ pub struct MacroDialogueLine {
     pub translation: String,
     pub raw: String,
     pub extra: Vec<(String, String)>,
+    /// Where in a template's output the Line is, for a run with [`MacroSnapshot::random_seeds`].
+    pub made_at: Option<MadeAt>,
+}
+
+/// The template and the unit that a generated Line was made for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MadeAt {
+    /// The number of the template's Line among the dialogue Lines, from 1.
+    pub template: i32,
+    /// `syl`, `word`, `furi`, `highlight`, `char` and `loop` with their numbers, the outer one first.
+    pub parts: Vec<(String, i32)>,
+    /// The text of the first unit.
+    pub unit: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,6 +316,9 @@ pub struct MacroSnapshot {
     pub selected: Vec<i32>,
     pub active: i32,
     pub can_modify: bool,
+    /// For each dialogue, what the templater seeds `math.random` with: a template's seed and id
+    /// joined by NUL, a karaoke Line's id. Empty when it keeps Lua's own.
+    pub random_seeds: Vec<String>,
 }
 
 impl Default for MacroSnapshot {
@@ -315,6 +331,7 @@ impl Default for MacroSnapshot {
             selected: Vec::new(),
             active: 0,
             can_modify: true,
+            random_seeds: Vec::new(),
         }
     }
 }
@@ -946,7 +963,36 @@ fn write_lists(
         for (key, value) in &line.extra {
             writer.str(key.as_bytes()).str(value.as_bytes());
         }
+        writer.u8(u8::from(line.made_at.is_some()));
+        if let Some(made_at) = &line.made_at {
+            writer.i32(made_at.template).i32(made_at.parts.len() as i32);
+            for (word, number) in &made_at.parts {
+                writer.str(word.as_bytes()).i32(*number);
+            }
+            writer.u8(u8::from(made_at.unit.is_some()));
+            if let Some(unit) = &made_at.unit {
+                writer.str(unit.as_bytes());
+            }
+        }
     }
+}
+
+fn read_made_at(reader: &mut Reader<'_>, payload_size: usize) -> Option<MadeAt> {
+    let template = reader.i32();
+    let count = read_count(reader, payload_size, 8)?;
+    let mut parts = Vec::with_capacity(count.min(MAX_PREALLOC));
+    for _ in 0..count {
+        if !reader.ok() {
+            return None;
+        }
+        parts.push((read_string(reader), reader.i32()));
+    }
+    let unit = (reader.u8() != 0).then(|| read_string(reader));
+    Some(MadeAt {
+        template,
+        parts,
+        unit,
+    })
 }
 
 fn read_lists(
@@ -985,7 +1031,7 @@ fn read_lists(
         }
         styles.push(MacroStyleLine { fields });
     }
-    let n_dialogues = read_count(reader, payload_size, 74)?;
+    let n_dialogues = read_count(reader, payload_size, 75)?;
     let mut dialogues = Vec::with_capacity(n_dialogues.min(MAX_PREALLOC));
     for _ in 0..n_dialogues {
         if !reader.ok() {
@@ -1008,6 +1054,7 @@ fn read_lists(
             translation: read_string(reader),
             raw: String::new(),
             extra: Vec::new(),
+            made_at: None,
         };
         if reader.u8() != 0 {
             if !lazy_raw {
@@ -1027,6 +1074,9 @@ fn read_lists(
             let key = read_string(reader);
             let value = read_string(reader);
             line.extra.push((key, value));
+        }
+        if reader.u8() != 0 {
+            line.made_at = Some(read_made_at(reader, payload_size)?);
         }
         dialogues.push(line);
     }
@@ -1048,7 +1098,11 @@ pub fn encode_snapshot_into(writer: &mut Writer, snapshot: &MacroSnapshot) {
     }
     writer
         .i32(snapshot.active)
-        .u8(u8::from(snapshot.can_modify));
+        .u8(u8::from(snapshot.can_modify))
+        .i32(snapshot.random_seeds.len() as i32);
+    for seed in &snapshot.random_seeds {
+        writer.str(seed.as_bytes());
+    }
 }
 
 pub fn encode_snapshot(snapshot: &MacroSnapshot) -> Vec<u8> {
@@ -1074,6 +1128,14 @@ fn decode_snapshot_inner(
     }
     let active = reader.i32();
     let can_modify = reader.u8() != 0;
+    let n_seeds = read_count(reader, payload_size, 4)?;
+    let mut random_seeds = Vec::with_capacity(n_seeds.min(MAX_PREALLOC));
+    for _ in 0..n_seeds {
+        if !reader.ok() {
+            return None;
+        }
+        random_seeds.push(String::from_utf8_lossy(reader.str()).into_owned());
+    }
     reader.ok().then_some(MacroSnapshot {
         revision,
         info,
@@ -1082,6 +1144,7 @@ fn decode_snapshot_inner(
         selected,
         active,
         can_modify,
+        random_seeds,
     })
 }
 
@@ -1759,6 +1822,11 @@ mod tests {
             translation: String::new(),
             raw: "Dialogue: 2,0:00:01.00,0:00:02.50,Default,A,1,2,3,fx,hi".into(),
             extra: vec![("k".into(), "v".into())],
+            made_at: Some(MadeAt {
+                template: 2,
+                parts: vec![("syl".into(), 3), ("loop".into(), 2)],
+                unit: Some("ka".into()),
+            }),
         };
         let snapshot = MacroSnapshot {
             revision: 9,
@@ -1773,6 +1841,7 @@ mod tests {
             selected: vec![3],
             active: 3,
             can_modify: true,
+            random_seeds: vec!["a2b3c4d5\0t2b3c4d5".into()],
         };
         let snap_bytes = encode_snapshot(&snapshot);
         let mut snap_reader = Reader::new(&snap_bytes);

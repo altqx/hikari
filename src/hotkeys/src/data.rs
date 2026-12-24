@@ -492,6 +492,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5342,
     },
     HotkeyActionDef {
+        symbol: "GLOBAL_BAKE_ALL_GENERATED_LINES",
+        id: 5405,
+    },
+    HotkeyActionDef {
         symbol: "GLOBAL_BLUR_AND_GLOW_LAYERS",
         id: 5264,
     },
@@ -1064,6 +1068,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5284,
     },
     HotkeyActionDef {
+        symbol: "GLOBAL_REROLL_ALL_GENERATED_LINES",
+        id: 5406,
+    },
+    HotkeyActionDef {
         symbol: "GLOBAL_RESET_VIDEO_ZOOM",
         id: 5044,
     },
@@ -1178,6 +1186,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
     HotkeyActionDef {
         symbol: "GLOBAL_SHOW_EXPLORER",
         id: 5337,
+    },
+    HotkeyActionDef {
+        symbol: "GLOBAL_SHOW_GENERATED_LINES",
+        id: 5408,
     },
     HotkeyActionDef {
         symbol: "GLOBAL_SHOW_MUX_QUEUE",
@@ -1416,6 +1428,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5007,
     },
     HotkeyActionDef {
+        symbol: "GLOBAL_UPDATE_GENERATED_LINE_RULES",
+        id: 5407,
+    },
+    HotkeyActionDef {
         symbol: "GLOBAL_VIDEO_DETAILS",
         id: 5237,
     },
@@ -1480,6 +1496,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5033,
     },
     HotkeyActionDef {
+        symbol: "GRID_BAKE_GENERATED_LINES",
+        id: 5401,
+    },
+    HotkeyActionDef {
         symbol: "GRID_COPY",
         id: 4531,
     },
@@ -1494,6 +1514,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
     HotkeyActionDef {
         symbol: "GRID_DUPLICATE_LINES",
         id: 4527,
+    },
+    HotkeyActionDef {
+        symbol: "GRID_EDIT_LINE_EFFECT",
+        id: 5404,
     },
     HotkeyActionDef {
         symbol: "GRID_FILTER",
@@ -1650,6 +1674,14 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
     HotkeyActionDef {
         symbol: "GRID_PASTE_TRANSLATION",
         id: 4548,
+    },
+    HotkeyActionDef {
+        symbol: "GRID_REMOVE_LINE_EFFECT",
+        id: 5403,
+    },
+    HotkeyActionDef {
+        symbol: "GRID_REROLL_GENERATED_LINES",
+        id: 5402,
     },
     HotkeyActionDef {
         symbol: "GRID_SELECT_VISIBLE_LINES",
@@ -2594,6 +2626,14 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (5398, "GLOBAL_SHOW_CHAPTERS"),
     (5399, "GLOBAL_IMPORT_MTXCFG"),
     (5400, "GLOBAL_CONVERT_TO_HSS"),
+    (5401, "GRID_BAKE_GENERATED_LINES"),
+    (5402, "GRID_REROLL_GENERATED_LINES"),
+    (5403, "GRID_REMOVE_LINE_EFFECT"),
+    (5404, "GRID_EDIT_LINE_EFFECT"),
+    (5405, "GLOBAL_BAKE_ALL_GENERATED_LINES"),
+    (5406, "GLOBAL_REROLL_ALL_GENERATED_LINES"),
+    (5407, "GLOBAL_UPDATE_GENERATED_LINE_RULES"),
+    (5408, "GLOBAL_SHOW_GENERATED_LINES"),
     (6001, "NODE_GRAPH_ADD_NODE"),
     (6002, "NODE_GRAPH_COPY"),
     (6003, "NODE_GRAPH_CUT"),
@@ -3120,6 +3160,14 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5398, "Chapters"),
     (5399, "Import MKVToolNix settings…"),
     (5400, "Convert to .hss…"),
+    (5401, "Bake generated lines"),
+    (5402, "Reroll generated lines"),
+    (5403, "Remove the line’s effect or motion"),
+    (5404, "Edit the line’s effect…"),
+    (5405, "Bake all generated lines"),
+    (5406, "Reroll all generated lines"),
+    (5407, "Update the rules of generated lines…"),
+    (5408, "Show generated lines"),
     (6001, "Add node…"),
     (6002, "Copy"),
     (6003, "Cut"),
@@ -3169,6 +3217,12 @@ pub const MAIN_DEFAULTS: &[HotkeyDefaultDef] = &[
         window: HotkeyWindow::Global,
         name: "Close tab",
         accel: "Ctrl-W",
+    },
+    HotkeyDefaultDef {
+        id: 5408,
+        window: HotkeyWindow::Global,
+        name: "Show generated lines",
+        accel: "Ctrl-Shift-L",
     },
     HotkeyDefaultDef {
         id: 5030,
@@ -4632,6 +4686,14 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (5398, "hotkeys-chapters"),
     (5399, "hotkeys-import-mkvtoolnix-settings"),
     (5400, "hotkeys-convert-to-hss"),
+    (5401, "hotkeys-bake-generated-lines"),
+    (5402, "hotkeys-reroll-generated-lines"),
+    (5403, "hotkeys-remove-line-effect"),
+    (5404, "hotkeys-edit-line-effect"),
+    (5405, "hotkeys-bake-all-generated-lines"),
+    (5406, "hotkeys-reroll-all-generated-lines"),
+    (5407, "hotkeys-update-generated-line-rules"),
+    (5408, "hotkeys-show-generated-lines"),
     (6001, "hotkeys-add-node"),
     (6002, "hotkeys-copy"),
     (6003, "hotkeys-cut"),

@@ -1,9 +1,9 @@
 use hikari_hss::{
-    HssBlock, HssDiagnostic, HssDiagnosticKind, HssDocument, HssId, IncludeError, IncludeLimits,
-    IncludeResolver, LineOrigin, LineStatus, ParseLimits, ReadOnlyReason, TextDirection,
-    derive_line_seed, encode_block, encode_hss, extract_episode_from_filename, format_hss_number,
-    format_hss_time, lua_seed_53, parse_hss, parse_hss_time, parse_hss_with_limits,
-    resolve_includes,
+    HssBlock, HssDiagnostic, HssDiagnosticKind, HssDocument, HssId, HssSeverity, IncludeError,
+    IncludeLimits, IncludeResolver, LineOrigin, LineStatus, ParseLimits, ReadOnlyReason,
+    TextDirection, derive_line_seed, encode_block, encode_hss, extract_episode_from_filename,
+    format_hss_number, format_hss_time, lua_seed_53, parse_hss, parse_hss_time,
+    parse_hss_with_limits, resolve_includes,
 };
 use hikari_subtitle::{DocumentTime, SubtitleFormat, TextEncoding};
 use std::collections::HashMap;
@@ -843,4 +843,47 @@ fn roundtrip_idempotence_for_comment_and_header_edge_cases() {
     assert!(!canonical.windows(2).any(|w| w == b"\r\n"));
     let reparsed = parse_hss(&canonical);
     assert_eq!(canonical, encode_hss(&reparsed.document));
+}
+
+#[test]
+fn change_blocks_are_read_and_written_with_every_field() {
+    let bytes = read_fixture_lf("change-blocks.hss");
+    let parsed = parse_hss(&bytes);
+    assert_eq!(parsed.diagnostics, []);
+    let file = String::from_utf8(bytes).unwrap();
+    let from_first_change = file.find("[change ").unwrap();
+    let changes = parsed.document.blocks.iter();
+    let changes = changes.filter(|block| matches!(block, HssBlock::Change(_)));
+    let written: Vec<String> = changes
+        .map(|block| String::from_utf8(encode_block(block)).unwrap())
+        .collect();
+    assert_eq!(written.join("\n"), file[from_first_change..]);
+}
+
+#[test]
+fn an_incomplete_change_block_is_an_error_at_its_place() {
+    let parsed = parse_hss(&std::fs::read(fixture_path("invalid-change.hss")).unwrap());
+    let found: Vec<(usize, HssDiagnosticKind)> = parsed
+        .diagnostics
+        .into_iter()
+        .filter(|found| found.severity == HssSeverity::Error)
+        .map(|found| (found.pos.line, found.kind))
+        .collect();
+    let missing = |key: &str| HssDiagnosticKind::MissingRequiredField {
+        key: key.to_owned(),
+    };
+    let invalid = |key: &str, raw: &str| HssDiagnosticKind::InvalidFieldValue {
+        key: key.to_owned(),
+        raw: raw.to_owned(),
+    };
+    let expected = [
+        (14, missing("by")),
+        (16, invalid("at", "3 frame")),
+        (14, missing("was-layer")),
+        (18, invalid("comment", "maybe")),
+        (23, invalid("source-times", "1:20")),
+        (20, missing(">")),
+        (31, HssDiagnosticKind::LineTextNotLast),
+    ];
+    assert_eq!(found, expected);
 }

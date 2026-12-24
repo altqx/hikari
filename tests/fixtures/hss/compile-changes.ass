@@ -1,0 +1,20 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+ScaledBorderAndShadow: yes
+HikariSub Source: 442db48fe0624cb4886776ad2381eb303de0e2f0d3e7fa6d1700a720ba7163af d75b99af13d254b77e4d7b9ef4afb85a50e0c9614eefc4654a6201c4f0fb9d96
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sign,Arial,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:59.95,0:01:00.05,Sign,,0,0,0,,{=1}{\fscx100\fscy100\bord2\shad2\pos(100,100)\blur2}SHOP
+Dialogue: 3,0:01:00.05,0:01:00.20,Sign,,0,0,0,,{=1}{\fscx100\fscy100\bord2\shad2\pos(110,90)\blur2}SHOP
+Dialogue: 0,0:01:00.15,0:01:00.25,Sign,,0,0,0,,{=1}{\fscx100\fscy100\bord2\shad2\pos(120,100)\blur2\c&H0000FF&}SHOP
+
+[Aegisub Extradata]
+Data: 1,_hikari_from,e1;s2d4n2ce
+

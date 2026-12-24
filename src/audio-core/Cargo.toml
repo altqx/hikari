@@ -29,6 +29,7 @@ unicode-properties = { workspace = true }
 unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
+hikari-hss-session = { path = "../hss-session" }
 hikari-perf = { workspace = true }
 serde_json = { workspace = true }
 

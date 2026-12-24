@@ -13,6 +13,7 @@ pub mod geometry;
 mod group_description;
 mod hss_rows;
 mod karaoke_strip;
+pub mod made_rows;
 pub mod minimap;
 mod run_marks;
 mod selection_facts;
@@ -43,6 +44,7 @@ pub use geometry::{
     MINIMAP_MIN_PANEL_WIDTH, MINIMAP_WIDTH, QC_GUTTER_EXTRA, ROW_MARKS_GUTTER_EXTRA,
     SCROLLBAR_ROOM, default_column_width, grid_row_height,
 };
+pub use made_rows::ASK_BAKE;
 pub use minimap::{MinimapState, ScrollbarMode};
 pub use settings::{
     DEFAULT_SPLIT_EVERY_COUNT, GridFilterChanged, GridPreferences, MAX_SAVED_COLUMN_WIDTH,

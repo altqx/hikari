@@ -47,11 +47,12 @@ fn menu_rows(cx: &App) -> Vec<MenuItem> {
         let editor = editor.read(cx);
         let session = editor.session(cx)?;
         let c = editor.controller();
-        Some((c.can_apply_selected(session), c.karaok_mode(session)))
+        let can_apply = (!editor.makes_lines_live()).then(|| c.can_apply_selected(session));
+        Some((can_apply, c.karaok_mode(session)))
     });
     let (can_apply, kara_ok) = match state {
         Some((can_apply, kara_ok)) => (can_apply, Some(kara_ok)),
-        None => (false, None),
+        None => (Some(false), None),
     };
     let apply = cx
         .try_global::<I18nHandle>()
@@ -72,12 +73,13 @@ fn menu_rows(cx: &App) -> Vec<MenuItem> {
                 .into()
         })
         .collect();
-    vec![
+    let apply = can_apply.map(|can_apply| {
         MenuItem::literal(APPLY_SELECTED_ROW, apply)
             .icon("select-lines")
             .enabled(can_apply)
-            .into(),
-        MenuItem::submenu(MODE_ROW, "template-editor-template-language", modes)
-            .submenu_icon("template-editor"),
-    ]
+            .into()
+    });
+    let modes = MenuItem::submenu(MODE_ROW, "template-editor-template-language", modes)
+        .submenu_icon("template-editor");
+    apply.into_iter().chain([modes]).collect()
 }

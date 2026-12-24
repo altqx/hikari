@@ -5,6 +5,7 @@ pub mod commands;
 pub mod dialog_memory;
 mod filter_settings;
 pub mod hotkeys_ui;
+mod hss_templates;
 mod karaoke_report;
 mod macro_keys;
 pub mod manager_view;

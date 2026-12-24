@@ -363,6 +363,7 @@ nodeEffects.exportFormat		String	profile	Mapped	0	str:karaOK	0	0	Anyone
 grammar.language		Int	profile	Mapped	0	int:0	1	0	Anyone
 trust.folders		StringList	profile	Mapped	0	list0:	0	0	Trust
 trust.scripts		StringList	profile	Mapped	0	list0:	0	0	Trust
+trust.hssLua		StringList	profile	Mapped	0	list0:	0	0	Trust
 ai.mcp.server		Bool	profile	Mapped	0	bool:false	0	0	AiRights
 ai.mcp.http		Bool	profile	Mapped	0	bool:false	0	0	AiRights
 ai.mcp.skills		Bool	profile	Mapped	0	bool:false	0	0	AiRights
@@ -423,8 +424,11 @@ autosave.intervalSeconds		Int	profile	Mapped	0	int:20	0	0	Anyone
 autosave.savedCopies		Int	profile	Mapped	0	int:3	0	0	Anyone
 documents.newFormat		Int	profile	Mapped	0	int:0	0	0	Anyone
 documents.alsoWriteAss		Bool	profile	Mapped	0	bool:false	0	0	Anyone
+documents.generatedLines		Int	profile	Mapped	0	int:0	0	0	Anyone
+workspace.finishedAss		StringList	workspace	Mapped	0	list0:	0	0	Anyone
 workspace.toldHssPlayers		Bool	workspace	Mapped	0	bool:false	0	0	Anyone
 workspace.offeredHss		Bool	workspace	Mapped	0	bool:false	0	0	Anyone
+workspace.quietSlowLines		StringList	workspace	Mapped	0	list0:	0	0	Anyone
 scm.gitPath		String	profile	Mapped	0	str:	0	0	Programs
 scm.fetchAutomatically		Bool	profile	Mapped	0	bool:false	0	0	Anyone
 scm.notifications		Bool	profile	Mapped	0	bool:false	0	0	Anyone

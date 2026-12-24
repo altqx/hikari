@@ -13,8 +13,10 @@ layer = "L0"
 [dependencies]
 getrandom.workspace = true
 hikari-ass.workspace = true
+hikari-override-tags.workspace = true
 hikari-subtitle.workspace = true
 memchr.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 

@@ -1,4 +1,8 @@
-use hikari_hss::{CompileError, HssDiagnostic, HssDiagnosticKind, IncludeError, ReadOnlyReason};
+use crate::SourceFiles;
+use hikari_hss::{
+    CompileError, GeneratorFailure, HssDiagnostic, HssDiagnosticKind, HssId, IncludeError,
+    IncludeResolver, ReadOnlyReason,
+};
 use hikari_hss_session::HssSaveRefusal;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +22,10 @@ pub enum ProblemKind {
     File(IncludeError),
     /// A font or graphic whose SHA-256 isn't the one written beside it.
     FileChanged(String),
-    Generator(String),
+    /// A block's Lines can't be made. The place is the block's.
+    Generator(GeneratorFailure),
+    IncludesNotLoaded,
+    CannotCompile(Vec<ReadOnlyReason>),
 }
 
 /// Why nothing was compiled.
@@ -47,6 +54,9 @@ impl Problem {
             HssDiagnosticKind::ScriptPathDoesNotFitAss { path } => {
                 field_line(source, "automation", path)
             }
+            HssDiagnosticKind::ChangeWithoutLine { change, .. } => {
+                block_line(source, change).unwrap_or(1)
+            }
             _ => diagnostic.pos.line.max(1),
         };
         Self {
@@ -57,7 +67,12 @@ impl Problem {
         }
     }
 
-    pub(crate) fn of_compile_error(root: &Path, source: &[u8], error: CompileError) -> Self {
+    pub(crate) fn of_compile_error(
+        root: &Path,
+        source: &[u8],
+        error: CompileError,
+        files: &SourceFiles<'_>,
+    ) -> Self {
         let in_root = |line, kind| Self {
             file: root.to_path_buf(),
             line,
@@ -84,12 +99,51 @@ impl Problem {
                     ProblemKind::File(error),
                 )
             }
-            CompileError::Generator(message) => in_root(1, ProblemKind::Generator(message)),
-            CompileError::CannotCompile(_) | CompileError::IncludeResolverRequired => {
-                in_root(1, ProblemKind::Generator(error.to_string()))
+            CompileError::Generator { block, failure, .. } => {
+                Self::of_block(root, source, &block, failure, files)
             }
+            CompileError::CannotCompile(reasons) => in_root(1, ProblemKind::CannotCompile(reasons)),
+            CompileError::IncludeResolverRequired => in_root(1, ProblemKind::IncludesNotLoaded),
         }
     }
+}
+
+impl Problem {
+    /// At the block, in `root` or in what it includes.
+    pub(crate) fn of_block(
+        root: &Path,
+        source: &[u8],
+        block: &HssId,
+        failure: GeneratorFailure,
+        files: &SourceFiles<'_>,
+    ) -> Self {
+        let in_root = block_line(source, block).map(|line| (root.to_path_buf(), line));
+        let in_included = || {
+            files.loaded().into_iter().find_map(|path| {
+                let line = block_line(&files.load(&path).ok()?, block)?;
+                Some((root.with_file_name(path), line))
+            })
+        };
+        let (file, line) = in_root
+            .or_else(in_included)
+            .unwrap_or_else(|| (root.to_path_buf(), 1));
+        Self {
+            file,
+            line,
+            column: 1,
+            kind: ProblemKind::Generator(failure),
+        }
+    }
+}
+
+/// The text line of the block with `id`.
+fn block_line(source: &[u8], id: &HssId) -> Option<usize> {
+    let source = String::from_utf8_lossy(source);
+    let names_id = |line: &str| {
+        let head = line.strip_prefix('[').and_then(|line| line.split_once(']'));
+        head.is_some_and(|(head, _)| head.split_whitespace().any(|word| word == id.as_str()))
+    };
+    source.lines().position(names_id).map(|at| at + 1)
 }
 
 /// The text line of the `key` field that names `path`, or of the first one with that key.
