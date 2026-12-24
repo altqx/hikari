@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use futures::channel::oneshot;
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Task, Window};
-use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
+use hikari_document::{BackgroundLoadOptions, DocumentId, LineId, Selection};
 use hikari_i18n::FluentArgs;
 use hikari_package_info::{PackageKind, detect_current_package_kind};
 use hikari_panel_explorer::{EXPLORER_PANEL_NAME, reveal_in_explorer};
@@ -19,7 +19,8 @@ use hikari_shell::{
     LocaleChanged, LogNoticeRequest, LogSeverity, OpenFileRequest, PanelAction,
     PanelRegistrationStore, ProjectChanged, ProjectsHandle, SettingRowExtra, SettingsChanged,
     SettingsHandle, SettingsPageRegistry, WorkspaceHandle, apply_unapplied_work, command_window,
-    commit_pending_edits, post_notice, register_setting_row_extra, request_panel_in, status_bar_in,
+    commit_pending_edits, post_notice, register_setting_row_extra, request_panel_in,
+    show_line_in_grid, status_bar_in,
 };
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::hosts::sign_in::HostSignIns;
@@ -116,6 +117,7 @@ impl SourceControlApp for AppAround {
     fn open_file(&self, path: &Path, window: &mut Window, cx: &mut App) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let command = match classify(&name) {
+            FileKind::Subtitles if show_open_tab(path, None, window, cx) => return,
             FileKind::Subtitles => "GLOBAL_OPEN_SUBS",
             FileKind::Video => "GLOBAL_OPEN_VIDEO",
             FileKind::Audio => "GLOBAL_OPEN_AUDIO",
@@ -132,6 +134,9 @@ impl SourceControlApp for AppAround {
     }
 
     fn open_at_line(&self, path: &Path, index: usize, window: &mut Window, cx: &mut App) {
+        if show_open_tab(path, Some(index), window, cx) {
+            return;
+        }
         let args = json!({ "file": path, "row": index });
         let _ = CommandRegistry::dispatch_global("GLOBAL_OPEN_SUBS", &args, Some(window), cx);
     }
@@ -248,6 +253,37 @@ fn verbatim(folder: &Path) -> String {
     }
 }
 
+fn show_open_tab(path: &Path, row: Option<usize>, window: &Window, cx: &mut App) -> bool {
+    let shell = command_window(Some(window), cx);
+    let source_control = cx.try_global::<SourceControlHandle>();
+    let workspace = cx.try_global::<WorkspaceHandle>().map(|it| it.0.clone());
+    let document = source_control
+        .zip(shell)
+        .and_then(|(it, shell)| it.0.read(cx).document_at(shell, path));
+    let (Some(document), Some(workspace)) = (document, workspace) else {
+        return false;
+    };
+    let session = workspace.read(cx).session_entity(document);
+    let line = session.zip(row).and_then(|(session, row)| {
+        let line = session.read(cx).document().lines().nth(row)?.id;
+        Some((session, line))
+    });
+    if let Some((session, line)) = &line {
+        session.update(cx, |session, cx| {
+            session.set_selection(Selection::single(*line), cx);
+        });
+    }
+    workspace.update(cx, |workspace, cx| workspace.set_active(document, cx));
+    let shown_in = workspace.read(cx).window_of(document);
+    if let Some(other) = shown_in.filter(|_| shown_in != shell) {
+        projects::activate(other, cx);
+    }
+    if let Some((_, line)) = line {
+        show_line_in_grid(document, line, cx);
+    }
+    true
+}
+
 fn git_path(cx: &App) -> Option<PathBuf> {
     let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
     let path = settings.text(ids::SCM_GIT_PATH, ANY_WINDOW);
@@ -298,6 +334,12 @@ fn show_status(source_control: &Entity<SourceControl>, cx: &mut App) {
                 dock.set_badge(PANEL_PULL_REQUESTS, waiting, cx);
             });
         }
+    }
+}
+
+pub(crate) fn follow_files(cx: &mut App) {
+    if let Some(source_control) = cx.try_global::<SourceControlHandle>().cloned() {
+        source_control.0.update(cx, |it, cx| it.begin_use(cx));
     }
 }
 

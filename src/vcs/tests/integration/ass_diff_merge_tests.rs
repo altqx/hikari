@@ -74,6 +74,7 @@ Title: Episode 01 Rev 2
 PlayResX: 1920
 PlayResY: 1080
 WrapStyle: 2
+Active Line: 5
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
@@ -100,6 +101,7 @@ Dialogue: 0,0:00:07.00,0:00:09.00,Sign,,0,0,0,,Keep this line.
             .iter()
             .any(|p| p.key == "WrapStyle" && p.kind == ChangeKind::Added)
     );
+    assert_eq!(diff.properties.len(), 2);
 
     assert_eq!(diff.styles.len(), 1);
     assert_eq!(diff.styles[0].name, "Default");

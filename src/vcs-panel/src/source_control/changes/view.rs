@@ -350,7 +350,7 @@ impl ChangesView {
         self.act(window, cx, |it, window, cx| match part.of.compared {
             Compared::WorkingTree => it.stage_part(part, window, cx),
             Compared::Staged => it.unstage_part(part, window, cx),
-            Compared::Commit(_) | Compared::Between { .. } => {}
+            Compared::Unmerged | Compared::Commit(_) | Compared::Between { .. } => {}
         });
     }
 
@@ -533,6 +533,7 @@ impl ChangesView {
         match &self.file.compared {
             Compared::WorkingTree => tr(cx, "source-control-disk-and-staged"),
             Compared::Staged => tr(cx, "source-control-staged-and-commit"),
+            Compared::Unmerged => tr(cx, "source-control-disk-and-before-merge"),
             Compared::Commit(_) if self.file.is_stashed => {
                 tr(cx, "source-control-stashed-and-before")
             }

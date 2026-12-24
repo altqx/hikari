@@ -513,8 +513,21 @@ impl SourceControlPanelView {
         .on_click(cx.listener(|this, _, window, cx| {
             this.actions().start_repository(window, cx);
         }));
+        let folder = self.source_control.read(cx).folder(self.shell);
+        let trust = folder.filter(|_| !can_start).map(|folder| {
+            let folder = folder.to_path_buf();
+            Button::new("trust-folder", tr(cx, "project-trust-folder-ask")).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.source_control
+                        .update(cx, |it, cx| it.ask_to_trust(&folder, cx));
+                },
+            ))
+        });
         let title = tr(cx, "source-control-folder-has-no-repository");
-        let start = empty_state(title).with_button(start).with_button(clone);
+        let start = empty_state(title)
+            .with_button(start)
+            .when_some(trust, EmptyStateView::with_button)
+            .with_button(clone);
         column()
             .flex_1()
             .min_h_0()
