@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+
 use gpui::{AnyElement, App, Context, IntoElement as _, Window};
 use hikari_settings::{
-    CATALOGUE_SECTIONS, CatalogueSearchResult, WindowId, ids, section_shows_in_yours,
+    CATALOGUE_ROWS, CATALOGUE_SECTIONS, CatalogueSearchResult, WindowId, ids,
+    section_shows_in_yours,
 };
 use hikari_shell::{SettingsPageRegistry, SettingsTab};
 
@@ -23,6 +26,20 @@ const OWN_SECTIONS: &[&str] = &[
     "updates.installing",
     "spelling.ruleGroups",
 ];
+
+fn take_hits(found: &mut CatalogueSearchResult, section: &str, hits: usize) {
+    let take = |counts: &mut BTreeMap<String, usize>, id: &str| {
+        if let Some(count) = counts.get_mut(id) {
+            *count = count.saturating_sub(hits);
+            if *count == 0 {
+                counts.remove(id);
+            }
+        }
+    };
+    take(&mut found.sections, section);
+    take(&mut found.pages, parent_page_of(section));
+    found.count = found.count.saturating_sub(hits);
+}
 
 const AI_SWITCH_SECTION: &str = "ai.aiFeatures";
 
@@ -98,8 +115,13 @@ impl SettingsPanelView {
         settings.boolean(ids::AI_OFF, WindowId::YOURS)
     }
 
-    /// Takes the hidden sections out of `found`. What was found in the sections of AI that is off leads to its switch.
+    /// Takes the hidden rows and sections out of `found`. What was found in the sections of AI that is off leads to its switch.
     pub(crate) fn leave_out_hidden(&self, found: &mut CatalogueSearchResult, cx: &App) {
+        for row in CATALOGUE_ROWS {
+            if !self.row_offered(row.setting, cx) && found.settings.remove(row.setting) {
+                take_hits(found, row.section, 1);
+            }
+        }
         let hidden: Vec<String> = found
             .sections
             .keys()
@@ -107,15 +129,8 @@ impl SettingsPanelView {
             .cloned()
             .collect();
         for section in &hidden {
-            let hits = found.sections.remove(section).unwrap_or(0);
-            found.count = found.count.saturating_sub(hits);
-            let page = parent_page_of(section);
-            if let Some(of_page) = found.pages.get_mut(page) {
-                *of_page = of_page.saturating_sub(hits);
-                if *of_page == 0 {
-                    found.pages.remove(page);
-                }
-            }
+            let hits = found.sections.get(section).copied().unwrap_or(0);
+            take_hits(found, section, hits);
         }
         let needs_ai = hidden.iter().any(|section| parent_page_of(section) == "ai");
         if needs_ai && !found.modified && !found.sections.contains_key(AI_SWITCH_SECTION) {
@@ -195,6 +210,9 @@ mod tests {
         let (appearance, _) = listed("appearance", "", cx);
         assert!(has(&appearance, "appearance.theme"));
         assert!(!has(&appearance, "appearance.icons"));
+
+        let (_, count) = listed("video", "subtitles provider", cx);
+        assert_eq!(count, Some(0), "one renderer leaves no choice");
 
         let page = "ai".to_owned();
         for (off, found) in [(true, "ai.aiFeatures"), (false, "ai.providers")] {
