@@ -405,8 +405,6 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
 
 /// Icon role `qt-final` shows beside a menu row, keyed by command id or submenu Fluent id.
 pub fn menu_icon_role(key: &str) -> Option<&'static str> {
-    MENU_ICON_ROLES
-        .binary_search_by(|(k, _)| (*k).cmp(key))
-        .ok()
-        .map(|i| MENU_ICON_ROLES[i].1)
+    let mut roles = MENU_ICON_ROLES.iter();
+    roles.find(|(held, _)| *held == key).map(|(_, role)| *role)
 }
