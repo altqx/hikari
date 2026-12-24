@@ -412,6 +412,7 @@ fn apply(import: &Import, loaded: MatroskaLoaded, cx: &mut App) {
             return;
         };
         ws.suggest_path(new, path, cx);
+        ws.set_track_of(new, import.mkv.clone(), cx);
         let Some(entity) = ws.session_entity(new) else {
             return;
         };

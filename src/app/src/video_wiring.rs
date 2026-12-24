@@ -331,15 +331,24 @@ fn follow_document(session: Option<Entity<DocumentSessionEntity>>, cx: &mut App)
     crate::video_follow::follow_line_change(cx);
 }
 
-/// Tells the font catalogues which video each tab has, so its subtitles can use the video's fonts.
+/// Tells the font catalogues which videos have the fonts of each tab's subtitles: the tab's own, and the one that
+/// they are a track of.
 fn share_tab_videos(cx: &mut App) {
     let catalogs = cx.try_global::<FontCatalogsHandle>().map(|h| h.0.clone());
     let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone());
     let (Some(catalogs), Some(workspace)) = (catalogs, workspace) else {
         return;
     };
-    let shown = workspace.read(cx).active_document();
-    let videos = tab_videos(cx);
+    let workspace = workspace.read(cx);
+    let shown = workspace.active_document();
+    let mut of_tabs = tab_videos(cx);
+    let mut videos = HashMap::new();
+    for id in workspace.documents() {
+        let track_of = workspace.track_of(id).map(Path::to_path_buf);
+        let mut of_document: Vec<_> = of_tabs.remove(&id).into_iter().chain(track_of).collect();
+        of_document.dedup();
+        videos.insert(id, of_document);
+    }
     catalogs.update(cx, |catalogs, cx| catalogs.set_videos(videos, shown, cx));
 }
 
@@ -1264,7 +1273,7 @@ mod tests {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
         let video = fixtures.join("matroska-muxed/multi.mkv");
         let tab = workspace.update(cx, |workspace, cx| workspace.create_new(cx));
-        cx.update(|cx| crate::media_tabs::give_tab_video(tab, video, cx));
+        cx.update(|cx| crate::media_tabs::give_tab_video(tab, video.clone(), cx));
         cx.run_until_parked();
         let of_the_video = fonts();
         assert!(of_the_video.contains(&"a.ttf".to_owned()));
@@ -1276,6 +1285,13 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(fonts(), of_the_video);
+
+        workspace.update(cx, |workspace, cx| {
+            let tab = workspace.create_new(cx);
+            workspace.set_track_of(tab, video, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(fonts(), of_the_video, "a track whose video isn't open");
     }
 
     struct AskingFactory;

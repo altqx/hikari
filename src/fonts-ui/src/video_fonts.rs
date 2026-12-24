@@ -11,11 +11,11 @@ use hikari_seams::{MemoryFont, MemoryFontSource};
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VideoFontsChanged;
 
-/// The video of each open document and the fonts attached to it, if it is an MKV. They are read when the
+/// The videos of each open document and the fonts attached to those that are MKVs. They are read when the
 /// document is first shown and kept until no document has that video.
 #[derive(Default)]
 pub(crate) struct VideoFontsEntity {
-    videos: HashMap<DocumentId, PathBuf>,
+    videos: HashMap<DocumentId, Vec<PathBuf>>,
     fonts: HashMap<PathBuf, Arc<[MemoryFont]>>,
     reading: HashMap<PathBuf, Task<()>>,
 }
@@ -24,41 +24,51 @@ impl EventEmitter<VideoFontsChanged> for VideoFontsEntity {}
 
 impl VideoFontsEntity {
     pub(crate) fn for_document(&self, document: DocumentId) -> Arc<[MemoryFont]> {
-        self.videos
-            .get(&document)
-            .and_then(|video| self.fonts.get(video))
-            .map(Arc::clone)
-            .unwrap_or_default()
+        let videos = self.videos(document).iter();
+        let fonts = videos.filter_map(|video| self.fonts.get(video));
+        let fonts: Vec<_> = fonts.filter(|fonts| !fonts.is_empty()).collect();
+        match fonts[..] {
+            [] => Arc::default(),
+            [fonts] => Arc::clone(fonts),
+            _ => {
+                let all = fonts.iter().flat_map(|fonts| fonts.iter());
+                all.cloned().collect()
+            }
+        }
     }
 
-    pub(crate) fn video(&self, document: DocumentId) -> Option<&PathBuf> {
-        self.videos.get(&document)
+    pub(crate) fn videos(&self, document: DocumentId) -> &[PathBuf] {
+        self.videos.get(&document).map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn set_videos(
         &mut self,
-        videos: HashMap<DocumentId, PathBuf>,
+        videos: HashMap<DocumentId, Vec<PathBuf>>,
         shown: Option<DocumentId>,
         cx: &mut Context<Self>,
     ) {
         if self.videos != videos {
             let before = std::mem::replace(&mut self.videos, videos);
-            let used: HashSet<&PathBuf> = self.videos.values().collect();
+            let used: HashSet<&PathBuf> = self.videos.values().flatten().collect();
             self.reading.retain(|video, _| used.contains(video));
             self.fonts.retain(|video, _| used.contains(video));
             let has_fonts =
                 |video: &PathBuf| self.fonts.get(video).is_some_and(|fonts| !fonts.is_empty());
             let mut now = self.videos.iter();
-            if now.any(|(id, video)| before.get(id) != Some(video) && has_fonts(video)) {
+            let has_others =
+                now.any(|(id, now)| before.get(id) != Some(now) && now.iter().any(has_fonts));
+            if has_others {
                 cx.emit(VideoFontsChanged);
             }
         }
-        if let Some(video) = shown.and_then(|document| self.videos.get(&document))
-            && is_mkv_extension(&video.to_string_lossy())
-            && !self.fonts.contains_key(video)
-            && !self.reading.contains_key(video)
-        {
-            let video = video.clone();
+        let shown = shown.map_or(&[][..], |document| self.videos(document));
+        let is_new = |video: &&PathBuf| {
+            is_mkv_extension(&video.to_string_lossy())
+                && !self.fonts.contains_key(*video)
+                && !self.reading.contains_key(*video)
+        };
+        let new: Vec<PathBuf> = shown.iter().filter(is_new).cloned().collect();
+        for video in new {
             self.read(video, cx);
         }
     }
@@ -117,7 +127,9 @@ mod tests {
         let [first, second, third] = [1, 2, 3].map(DocumentId);
         let fonts = cx.new(|_| VideoFontsEntity::default());
         let show = |videos: &[(DocumentId, &Path)], shown, cx: &mut TestAppContext| {
-            let videos = videos.iter().map(|&(id, video)| (id, video.to_path_buf()));
+            let videos = videos
+                .iter()
+                .map(|&(id, video)| (id, vec![video.to_path_buf()]));
             fonts.update(cx, |f, cx| f.set_videos(videos.collect(), Some(shown), cx));
             cx.run_until_parked();
             fonts.read_with(cx, |f, _| {

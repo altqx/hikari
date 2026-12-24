@@ -823,10 +823,10 @@ impl FontCatalogsEntity {
         &self.project_fonts
     }
 
-    /// Follows the video of every open document; `shown` is the one whose fonts are needed now.
+    /// Follows the videos that have fonts for each open document; `shown` is the one whose fonts are needed now.
     pub fn set_videos(
         &mut self,
-        videos: HashMap<DocumentId, PathBuf>,
+        videos: HashMap<DocumentId, Vec<PathBuf>>,
         shown: Option<DocumentId>,
         cx: &mut Context<Self>,
     ) {
@@ -835,8 +835,8 @@ impl FontCatalogsEntity {
         self.sync_video_fonts(cx);
     }
 
-    pub(crate) fn video(&self, document: DocumentId, cx: &App) -> Option<PathBuf> {
-        self.video_fonts.read(cx).video(document).cloned()
+    pub(crate) fn videos(&self, document: DocumentId, cx: &App) -> Vec<PathBuf> {
+        self.video_fonts.read(cx).videos(document).to_vec()
     }
 
     /// The fonts `window` draws `document` with besides those attached to it: its video's first,
