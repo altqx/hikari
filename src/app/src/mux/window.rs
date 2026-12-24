@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
-    IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, prelude::*,
-    px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
+    ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::InputState;
 use hikari_fonts::FontServicePort;
 use hikari_fonts_ui::FontServiceGlobal;
 use hikari_hss_generate::Stop;
+use hikari_matroska::mux::languages::canonical_language_tag;
 use hikari_matroska::mux::mtxcfg::NotImported;
 use hikari_matroska::mux::picks::{
     AttachedFile, PicksLeftOut, free_name, mime_type_of, named_file,
@@ -29,15 +29,12 @@ use hikari_matroska::mux::{
     MuxSource, MuxTrackPlan, OutputTokens, TrackType, TypedName,
 };
 use hikari_settings::WindowId;
-use hikari_shell::controls::{
-    ComboBox, EditableComboBox, FooterRole, ProgressBar, RadioButton, TextField,
-};
+use hikari_shell::controls::{ComboBox, FooterRole, ProgressBar, RadioButton, TextField};
 use hikari_shell::{
     CommandRegistry, DocumentSessionEntity, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, LogSeverity, OpenFileRequest, SaveFileRequest, WorkspaceHandle,
     active_settings_window, ask_before_close, dialog_text_size, log_notice, video_filters,
 };
-use hikari_tools_ui::is_valid_language_tag;
 use serde_json::Value;
 
 use super::advanced::{Advanced, View};
@@ -48,6 +45,7 @@ use super::fonts::{
 use super::hashes::input_hash;
 use super::hss::chapter_count;
 use super::in_place_view::EditQuestion;
+use super::languages::language_box_with_recent;
 use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
 use super::presets::{NotSaved, PresetList};
 use super::queue::{self, NewJob};
@@ -68,33 +66,6 @@ use crate::lifecycle::dialog_window::{
 use crate::line_generators::{MuxedVideo, SavedFileGenerators};
 
 pub(super) const MUX_WINDOW: &str = "muxToMkv";
-
-const COMMON_LANGUAGES: [(&str, &str); 24] = [
-    ("ar", "matroska-mux-language-ar"),
-    ("de", "matroska-mux-language-de"),
-    ("en", "matroska-mux-language-en"),
-    ("es", "matroska-mux-language-es"),
-    ("es-419", "matroska-mux-language-es-419"),
-    ("fr", "matroska-mux-language-fr"),
-    ("hi", "matroska-mux-language-hi"),
-    ("id", "matroska-mux-language-id"),
-    ("it", "matroska-mux-language-it"),
-    ("ja", "matroska-mux-language-ja"),
-    ("ko", "matroska-mux-language-ko"),
-    ("ms", "matroska-mux-language-ms"),
-    ("nl", "matroska-mux-language-nl"),
-    ("pl", "matroska-mux-language-pl"),
-    ("pt", "matroska-mux-language-pt"),
-    ("pt-BR", "matroska-mux-language-pt-br"),
-    ("ru", "matroska-mux-language-ru"),
-    ("ta", "matroska-mux-language-ta"),
-    ("th", "matroska-mux-language-th"),
-    ("tr", "matroska-mux-language-tr"),
-    ("uk", "matroska-mux-language-uk"),
-    ("vi", "matroska-mux-language-vi"),
-    ("zh-Hans", "matroska-mux-language-zh-hans"),
-    ("zh-Hant", "matroska-mux-language-zh-hant"),
-];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -261,36 +232,6 @@ pub(super) struct MuxWindow {
     pub(super) problem: Option<MuxError>,
     chooser_failure: Option<String>,
     not_added: Option<SharedString>,
-}
-
-/// A field for a language tag, with the common ones in a list.
-pub(crate) fn language_box(
-    id: impl Into<ElementId>,
-    field: &Entity<InputState>,
-    cx: &App,
-) -> EditableComboBox {
-    let languages = COMMON_LANGUAGES
-        .iter()
-        .map(|(tag, name)| SharedString::from(format!("{tag} · {}", tr(cx, name))));
-    let tags = COMMON_LANGUAGES.map(|(tag, _)| tag.into()).to_vec();
-    let picks = field.clone();
-    EditableComboBox::new(id, field, languages.collect::<Vec<_>>())
-        .values(tags)
-        .aria_label(tr(cx, "matroska-mux-field-language"))
-        .on_select(move |picked, window, cx| pick_language(&picks, picked, window, cx))
-}
-
-pub(crate) fn pick_language(
-    field: &Entity<InputState>,
-    picked: usize,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    field.update(cx, |field, cx| {
-        field.set_value(COMMON_LANGUAGES[picked].0, window, cx);
-        // gpui-component's `set_value` emits no `Change`.
-        cx.emit(InputEvent::Change);
-    });
 }
 
 impl MuxWindow {
@@ -1001,13 +942,35 @@ impl MuxWindow {
         }
     }
 
+    pub(super) fn project_languages(&self) -> Vec<String> {
+        let mut langs = Vec::new();
+        let mut push = |raw: &str| {
+            if let Some(tag) = canonical_language_tag(raw)
+                && tag != "und"
+                && !langs.contains(&tag)
+            {
+                langs.push(tag);
+            }
+        };
+        if let Some(hss) = &self.script.hss {
+            push(&hss.language);
+        }
+        for track in &self.plan.tracks {
+            if let Some(lang) = &track.language {
+                push(lang);
+            }
+        }
+        langs
+    }
+
     /// The plan with what the fields hold now.
     pub(super) fn current_plan(&self, cx: &App) -> MuxPlan {
         let text = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
         let mut plan = self.plan.clone();
         for (track, fields) in plan.tracks.iter_mut().zip(&self.fields) {
             track.name = Some(text(&fields.name));
-            track.language = Some(text(&fields.language));
+            let lang = text(&fields.language);
+            track.language = Some(canonical_language_tag(&lang).unwrap_or(lang));
         }
         if let Some(fonts) = self.fonts.check() {
             fonts.apply(&self.font_ticks, &mut plan);
@@ -1033,9 +996,11 @@ impl MuxWindow {
         };
         let bad_language = |of_step: &dyn Fn(TrackType) -> bool| {
             let bad = plan.tracks.iter().find(|track| {
+                let tag = track.language.as_deref().unwrap_or_default().trim();
                 track.keep
                     && of_step(track.track_type)
-                    && !is_valid_language_tag(track.language.as_deref().unwrap_or_default())
+                    && !tag.is_empty()
+                    && canonical_language_tag(tag).is_none()
             })?;
             Some(tr_args(
                 cx,
@@ -1889,8 +1854,10 @@ impl MuxWindow {
         let keep = check_box(("mux-keep", index), track.keep, label, move |_, cx| {
             let _ = weak.update(cx, |this, cx| this.toggle_track(index, cx));
         });
+        let recent = self.project_languages();
         let picker =
-            language_box(("mux-language", index), &fields.language, cx).disabled(!track.keep);
+            language_box_with_recent(("mux-language", index), &fields.language, &recent, cx)
+                .disabled(!track.keep);
         div()
             .flex()
             .items_center()

@@ -7,6 +7,7 @@ mod find;
 pub mod identify;
 pub mod in_place;
 mod input_hash;
+pub mod languages;
 pub mod mtxcfg;
 mod output;
 pub mod picks;
