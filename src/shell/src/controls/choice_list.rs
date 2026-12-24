@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::input::{Enter, Escape, InputEvent, InputState, MoveDown, MoveUp};
 
 use super::field::{ComboBox, DismissHandler, SelectHandler, TextField};
+use super::quick_frame::announce;
 use super::style::{CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, offset_shadow, over, rgba};
 use super::tooltip::with_tooltip_content;
 
@@ -240,7 +241,16 @@ impl RenderOnce for ChoiceList {
 
         let above = choice_after(&rows, highlighted, true);
         let below = choice_after(&rows, highlighted, false);
-        let (up, down) = (highlight.clone(), highlight);
+        let reach = {
+            let labels = self.labels.clone();
+            move |index: Option<usize>, cx: &mut App| {
+                highlight(index, true, cx);
+                if let Some(label) = index.and_then(|index| labels.get(index)) {
+                    announce(label.clone(), false, cx);
+                }
+            }
+        };
+        let (up, down) = (reach.clone(), reach);
         let (escape, outside) = (Rc::clone(&self.on_dismiss), self.on_dismiss);
         let field_id = ElementId::from((self.id.clone(), "search"));
         let popup = div()
@@ -256,11 +266,11 @@ impl RenderOnce for ChoiceList {
             .flex()
             .flex_col()
             .capture_action(move |_: &MoveUp, _, cx| {
-                up(above, true, cx);
+                up(above, cx);
                 cx.stop_propagation();
             })
             .capture_action(move |_: &MoveDown, _, cx| {
-                down(below, true, cx);
+                down(below, cx);
                 cx.stop_propagation();
             })
             .capture_action(move |_: &Enter, window, cx| {

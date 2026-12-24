@@ -524,7 +524,10 @@ impl DatePicker {
                             move |_, window, cx| entity.update(cx, |p, cx| p.take(day, window, cx))
                         });
                     if chosen {
-                        cell = cell.bg(rgba(c.accent)).font_weight(FontWeight::SEMIBOLD);
+                        cell = cell
+                            .aria_active_descendant()
+                            .bg(rgba(c.accent))
+                            .font_weight(FontWeight::SEMIBOLD);
                     }
                     if day == today {
                         cell = cell.border_1().border_color(rgba(c.line));
