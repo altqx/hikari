@@ -8,7 +8,7 @@ use gpui::{
     UniformListScrollHandle, Window, accesskit, anchored, canvas, deferred, div, point,
     prelude::FluentBuilder as _, px, uniform_list,
 };
-use gpui_component::input::{Escape, InputEvent, InputState, MoveDown, MoveUp};
+use gpui_component::input::{Enter, Escape, InputEvent, InputState, MoveDown, MoveUp};
 use hikari_fonts::FontFamilyFilter;
 use hikari_theme::IconBridge;
 
@@ -254,11 +254,7 @@ impl FontFamilyBoxView {
                 self.state.edited(&text);
                 self.scroll.scroll_to_item(0, ScrollStrategy::Top);
             }
-            InputEvent::PressEnter { .. } => {
-                let family = self.state.chosen();
-                self.pick(&family, window, cx);
-            }
-            InputEvent::Focus => {}
+            InputEvent::Focus | InputEvent::PressEnter { .. } => {}
             InputEvent::Blur => {
                 if let Some(family) = self.state.left() {
                     self.pick(&family, window, cx);
@@ -484,6 +480,11 @@ impl Render for FontFamilyBoxView {
             })
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(-1, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(1, cx)))
+            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                let family = this.state.chosen();
+                this.pick(&family, window, cx);
+                cx.stop_propagation();
+            }))
             .capture_action(cx.listener(|this, _: &Escape, _, cx| {
                 if this.state.popup_open {
                     this.state.close();
@@ -505,7 +506,54 @@ impl Render for FontFamilyBoxView {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
+
     use super::*;
+
+    struct Dialog {
+        family: Entity<FontFamilyBoxView>,
+        accepted: bool,
+    }
+
+    impl Render for Dialog {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, _| {
+                    this.accepted |= event.keystroke.key == "enter";
+                }))
+                .child(self.family.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn enter_takes_the_highlighted_family_and_leaves_the_dialog_open(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::install_shell_globals(cx);
+        });
+        let (dialog, cx) = cx.add_window_view(|window, cx| {
+            let families = ["Arial", "DejaVu Math", "DejaVu Sans"].map(str::to_owned);
+            Dialog {
+                family: cx.new(|cx| FontFamilyBoxView::new(families.to_vec(), window, cx)),
+                accepted: false,
+            }
+        });
+        let family = dialog.read_with(cx, |dialog, _| dialog.family.clone());
+        family.update_in(cx, |family, window, cx| {
+            window.focus(&family.focus_handle(cx), cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_input("DejaVu");
+        cx.simulate_keystrokes("down enter");
+
+        family.read_with(cx, |family, cx| {
+            assert_eq!(family.state().text(), "DejaVu Sans");
+            assert_eq!(family.input.read(cx).value(), "DejaVu Sans");
+            assert!(!family.state().popup_open());
+        });
+        assert!(!dialog.read_with(cx, |dialog, _| dialog.accepted));
+    }
 
     #[test]
     fn typed_text_becomes_a_family_only_when_it_names_an_installed_one() {
