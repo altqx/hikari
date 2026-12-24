@@ -1955,9 +1955,14 @@ impl VideoPanelView {
         self.active_source(cx).is_some_and(|s| s.is_seeking())
     }
 
-    /// Collects the picture of a seek while no playback does, also when the panel is not drawn.
+    fn awaits_picture(&self, cx: &App) -> bool {
+        let source = self.active_source(cx);
+        source.is_some_and(|s| s.is_seeking() || s.is_drawing_subtitles())
+    }
+
+    /// Collects the picture of a seek or an edit while no playback does, also when the panel is not drawn.
     fn await_picture(&mut self, cx: &mut Context<Self>) {
-        if self.picture_wait.is_some() || self.playing || !self.is_seeking(cx) {
+        if self.picture_wait.is_some() || self.playing || !self.awaits_picture(cx) {
             return;
         }
         let mut last_picture = self.active_source(cx).and_then(|s| s.presented_frame());
@@ -1968,13 +1973,14 @@ impl VideoPanelView {
                 let now = cx.background_executor().now();
                 let waiting = this.update(cx, |view, cx| {
                     view.poll_vsync_now(cx);
-                    let waiting = !view.playing && view.is_seeking(cx);
+                    let waiting = !view.playing && view.awaits_picture(cx);
                     let picture = view.active_source(cx).and_then(|s| s.presented_frame());
                     if last_picture != picture {
                         last_picture = picture;
                         last_picture_at = now;
                     }
-                    let slow = waiting && now - last_picture_at >= SLOW_SEEK;
+                    let is_late = now - last_picture_at >= SLOW_SEEK;
+                    let slow = waiting && is_late && view.is_seeking(cx);
                     if view.seek_is_slow != slow {
                         view.seek_is_slow = slow;
                         cx.notify();

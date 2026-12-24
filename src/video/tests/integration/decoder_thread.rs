@@ -1,7 +1,9 @@
 use hikari_seams::{Timecodes, VideoMetadata};
 use hikari_video::frame::{FramePool, VideoDecodeError, VideoDecoder, VideoFrame};
+use hikari_video::overlay::{OverlayFrame, RenderError, RenderSnapshot};
 use hikari_video::playback::VideoSession;
 use hikari_video::sources::DummyVideoDecoder;
+use hikari_video::subtitle_render::SubtitleRendererPort;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -242,4 +244,151 @@ fn closing_does_not_wait_for_a_running_decode_or_lose_an_ordered_picture() {
     assert_eq!(ordered.wait().expect("picture").bgra[0], 5);
     video.receive().expect("nothing to show");
     assert_eq!(on_screen(&video), Some(0));
+}
+
+/// Draws a picture only once the test allows it. Its `generation` tells the frame and the script.
+struct GatedRenderer {
+    script: u64,
+    started: Sender<u64>,
+    allowed: Receiver<()>,
+}
+
+struct DrawGate {
+    started: Receiver<u64>,
+    allow: Sender<()>,
+}
+
+impl DrawGate {
+    fn finish_one(&self) -> u64 {
+        let drawing = self.started.recv().expect("a drawing starts");
+        self.allow.send(()).expect("the renderer waits");
+        drawing
+    }
+}
+
+fn picture_of(script: u64, frame: i64) -> u64 {
+    script * 1000 + frame as u64
+}
+
+impl SubtitleRendererPort for GatedRenderer {
+    fn prepare(&mut self, snapshot: RenderSnapshot) -> Result<u64, RenderError> {
+        self.script = snapshot.script.len() as u64;
+        (self.script < 9)
+            .then_some(self.script)
+            .ok_or(RenderError::InvalidInput)
+    }
+
+    fn render(&mut self, time_us: i64, _: i32, _: i32) -> Result<OverlayFrame, RenderError> {
+        let generation = picture_of(self.script, time_us / 40_000);
+        let _ = self.started.send(generation);
+        let _ = self.allowed.recv();
+        Ok(OverlayFrame {
+            generation,
+            ..OverlayFrame::default()
+        })
+    }
+}
+
+fn opened_with_slow_subtitles(t0: Instant) -> (VideoSession, Receiver<i64>, DrawGate) {
+    let (mut video, frames) = opened(None, t0);
+    let decoded = frames.open();
+    let (started, starts) = channel();
+    let (allow, allowed) = channel();
+    video.set_renderer(Box::new(GatedRenderer {
+        script: 0,
+        started,
+        allowed,
+    }));
+    video.set_subtitles(b"1".to_vec()).expect("no wait for it");
+    let gate = DrawGate {
+        started: starts,
+        allow,
+    };
+    assert_eq!(gate.finish_one(), picture_of(1, 0));
+    finish_drawing(&mut video);
+    (video, decoded, gate)
+}
+
+fn finish_drawing(video: &mut VideoSession) {
+    while video.is_seeking() || video.is_drawing_subtitles() {
+        video.receive().expect("no decode fails");
+        std::thread::yield_now();
+    }
+}
+
+fn subtitles_on_screen(video: &VideoSession) -> Option<u64> {
+    let shown = video.current_presented()?;
+    shown.overlay.as_ref().map(|overlay| overlay.generation)
+}
+
+#[test]
+fn slow_subtitles_cost_frames_and_each_frame_keeps_its_own() {
+    let t0 = Instant::now();
+    let (mut video, decoded, gate) = opened_with_slow_subtitles(t0);
+
+    assert!(video.play(t0));
+    let drawing = loop {
+        video.on_vsync(t0 + frame_time(1)).expect("vsync");
+        if let Ok(drawing) = gate.started.try_recv() {
+            break drawing;
+        }
+    };
+    assert_eq!(drawing, picture_of(1, 1));
+    let due = t0 + frame_time(20);
+    while decoded.try_recv() != Ok(22) {
+        video.on_vsync(due).expect("vsync");
+        assert_eq!(on_screen(&video), Some(0), "nothing without its subtitles");
+    }
+    video.on_vsync(due).expect("vsync");
+    gate.allow.send(()).unwrap();
+    assert_eq!(
+        gate.finish_one(),
+        picture_of(1, 20),
+        "late frames aren't drawn"
+    );
+    while on_screen(&video) != Some(20) {
+        video.on_vsync(due).expect("vsync");
+        let shown = on_screen(&video).unwrap();
+        assert_eq!(subtitles_on_screen(&video), Some(picture_of(1, shown)));
+    }
+
+    video.set_subtitles(b"22".to_vec()).expect("no wait for it");
+    video.pause(due);
+    drop(gate.allow);
+    finish_drawing(&mut video);
+    assert_eq!(subtitles_on_screen(&video), Some(picture_of(2, 20)));
+}
+
+#[test]
+fn an_edit_and_a_seek_never_wait_for_a_slow_drawing_and_the_newest_wins() {
+    let t0 = Instant::now();
+    let (mut video, _decoded, gate) = opened_with_slow_subtitles(t0);
+
+    video.set_subtitles(b"22".to_vec()).expect("no wait for it");
+    assert_eq!(gate.started.recv(), Ok(picture_of(2, 0)));
+    for script in ["333", "4444", "55555"] {
+        video.set_subtitles(script.into()).expect("no wait for it");
+    }
+    assert!(video.is_drawing_subtitles());
+    assert_eq!(subtitles_on_screen(&video), Some(picture_of(1, 0)));
+    gate.allow.send(()).unwrap();
+    assert_eq!(gate.finish_one(), picture_of(5, 0));
+    finish_drawing(&mut video);
+    assert_eq!(subtitles_on_screen(&video), Some(picture_of(5, 0)));
+
+    for frame in [10, 20, 30] {
+        video.seek_frame(frame, t0).expect("seek");
+    }
+    drop(gate.allow);
+    finish_drawing(&mut video);
+    assert_eq!(on_screen(&video), Some(30));
+    assert_eq!(subtitles_on_screen(&video), Some(picture_of(5, 30)));
+
+    let _ = video.set_subtitles(b"refused script".to_vec());
+    while subtitles_on_screen(&video).is_some() {
+        video.receive().expect("nothing to decode");
+    }
+    video.set_subtitles(b"1".to_vec()).expect("read again");
+    finish_drawing(&mut video);
+    assert_eq!(subtitles_on_screen(&video), Some(picture_of(1, 30)));
 }
