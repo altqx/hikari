@@ -96,6 +96,7 @@ fn open(
         let default = cx.focus_handle().tab_stop(true);
         let mut spec = DialogWindowSpec::new("", message.title.clone());
         spec.modality = Modality::Window;
+        spec.spoken_message = Some(spoken_message(&message.text, &message.detail));
         spec.default_button = Some(default.clone());
         let view = cx.new(|_| MessageView {
             message,
@@ -136,6 +137,11 @@ impl MessageView {
     }
 }
 
+pub(super) fn spoken_message(text: &SharedString, detail: &[SharedString]) -> SharedString {
+    let lines = iter::once(text).chain(detail).map(SharedString::as_ref);
+    lines.collect::<Vec<_>>().join("\n").into()
+}
+
 pub(super) fn message_body(
     severity: Severity,
     text: SharedString,
@@ -144,8 +150,7 @@ pub(super) fn message_body(
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let p = palette(cx);
-    let spoken = iter::once(&text).chain(&detail).map(SharedString::as_ref);
-    let spoken = spoken.collect::<Vec<_>>().join("\n");
+    let spoken = spoken_message(&text, &detail);
     let (role, colour, accent) = match severity {
         Severity::Info => ("notice-info", p.raw_text, p.raw_accent),
         Severity::Warning => ("notice-warning", p.raw_warning, p.raw_warning),
