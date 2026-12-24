@@ -478,6 +478,13 @@ node-effects-chosen-line-s-weren-t =
        *[other] { $count } chosen lines weren’t found
     }
 
+# Chosen Lines that a gradient, layers, frames or motion of the .hss already makes Lines from
+node-effects-chosen-lines-with-an-effect =
+    { $count ->
+        [one] { $count } chosen line has an effect or motion, so the graph skips it
+       *[other] { $count } chosen lines have an effect or motion, so the graph skips them
+    }
+
 node-effects-text-actor-or-time = Text, actor or time
 
 node-effects-chosen = Chosen
