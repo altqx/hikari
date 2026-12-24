@@ -2,8 +2,8 @@ use hikari_ass::load_ass;
 use hikari_document::{
     ACTIVE_LINE_KEY, ChangeState, Command, CommandRefusal, DocumentSession, DocumentStore,
     DocumentTime, DraftChange, DraftProblem, InvalidCommitPolicy, LineId, LoadCompletion,
-    LoadError, SaveError, SaveRefusal, Selection, SharedLine, SubtitleDocument, WriteOutcome,
-    load_ass_file_sync,
+    LoadError, SaveError, SaveRefusal, Selection, SessionEvent, SharedLine, SubtitleDocument,
+    WriteOutcome, load_ass_file_sync,
 };
 use hikari_subtitle::{Arranged, Line};
 use hikari_task_pool::TaskPool;
@@ -275,6 +275,30 @@ fn session_undo_restores_content_and_selection() {
     assert_eq!(session.selection(), &Selection::single(l2));
     assert!(session.redo());
     assert_eq!(text_of(&session, l2), b"changed");
+}
+
+#[test]
+fn undoing_a_removal_again_tells_that_its_line_is_selected() {
+    let (mut session, _, l2, _) = session_three();
+    session.set_selection(Selection::single(l2));
+    let revision = session.revision();
+    let remove = Command::new(
+        "Remove",
+        revision,
+        BTreeSet::from([l2]),
+        false,
+        |document| document.remove_line(l2),
+    );
+    assert!(session.run(remove).is_ok());
+    assert!(session.undo());
+    assert!(session.redo());
+    assert_eq!(session.selection(), &Selection::default());
+
+    session.drain_events();
+    assert!(session.undo());
+    assert_eq!(session.selection(), &Selection::single(l2));
+    let is_told = |event: &SessionEvent| matches!(event, SessionEvent::SelectionChanged { active, .. } if *active == Some(l2));
+    assert!(session.drain_events().iter().any(is_told));
 }
 
 #[test]

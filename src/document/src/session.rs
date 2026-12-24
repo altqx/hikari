@@ -1507,6 +1507,18 @@ impl DocumentSession {
         }
     }
 
+    fn without_gone_lines(&self, mut selection: Selection) -> Selection {
+        let document = self.document();
+        let is_here = |line: &LineId| document.line(*line).is_some();
+        selection.selected.retain(is_here);
+        Selection {
+            active: selection.active.filter(is_here),
+            selected: selection.selected,
+            anchor: selection.anchor.filter(is_here),
+            extent: selection.extent.filter(is_here),
+        }
+    }
+
     fn apply_jump(&mut self, jump: Jump) -> bool {
         match jump {
             Jump::Refused => false,
@@ -1525,7 +1537,9 @@ impl DocumentSession {
                     content_id: self.content_id(),
                     generation: doc_gen,
                 });
-                self.set_selection(Selection::from_step_selection(selection));
+                let selection = Selection::from_step_selection(selection);
+                let shown = self.without_gone_lines(selection);
+                self.set_selection(shown);
                 if was_dirty != self.is_dirty() {
                     self.notify_save_state(None);
                 }
