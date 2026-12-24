@@ -1,13 +1,14 @@
 use hikari_ass::load_ass;
 use hikari_hss::{
-    AttachmentKind, CompileError, CompileOptions, CompiledAssReadBack, EFFECT_FROM_KEY,
-    EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorProvider, GraphBlock, HssBlock,
-    HssDiagnosticKind, HssId, ImportOptions, IncludeError, IncludeResolver, KaraokeBlock,
-    KaraokeTag, MotionBlock, NoopGeneratorProvider, NoteKind, SOURCE_STAMP_KEY, TemplateBlock,
-    TemplaterKind, ass_uu_decode, ass_uu_encode, compile_to_ass, derive_line_seed, encode_hss,
-    import_ass, lua_seed_53, parse_hss, verify_compiled_ass,
+    AssExtraDataEntry, AttachmentKind, CompileError, CompileOptions, CompiledAssReadBack,
+    EFFECT_FROM_KEY, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorProvider,
+    GraphBlock, HssBlock, HssDiagnosticKind, HssId, ImportOptions, IncludeError, IncludeResolver,
+    KaraokeBlock, KaraokeTag, MotionBlock, NoopGeneratorProvider, NoteKind, SOURCE_STAMP_KEY,
+    TemplateBlock, TemplaterKind, ass_uu_decode, ass_uu_encode, compile_to_ass, derive_line_seed,
+    encode_hss, has_changed_generated_lines, import_ass, lua_seed_53, parse_hss,
+    verify_compiled_ass,
 };
-use hikari_subtitle::{DocumentTime, Line, LineFields, Record, SectionKind};
+use hikari_subtitle::{DocumentTime, Extradata, Line, LineFields, Record, SectionKind};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -912,4 +913,40 @@ fn an_edited_template_line_changes_only_what_the_user_changed_in_its_block() {
     assert_eq!(body.body, ["{\\an7}", "", "$x"]);
     let unfinished = edited(0, |line| line.effect.extend_from_slice(b" fx"));
     assert_eq!(unfinished.extra.as_deref(), Some("fx"));
+}
+
+#[test]
+fn a_kept_generated_line_is_an_ordinary_one_and_the_compiled_ass_is_not_called_edited() {
+    let ass = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
+        Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, \
+        Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+        Style: Song,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+        [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,fx,{=1=2}Kept\n\n\
+        [Aegisub Extradata]\nData: 1,_hikari_kara_from,e1;s2d4n2ce\nData: 2,mine,ekept\n";
+    let imported = import_ass(ass.as_bytes(), &ImportOptions::default()).unwrap();
+    let imported = imported.document;
+    let link = Extradata {
+        key: b"_hikari_from".to_vec(),
+        value: b"1;s2d4n2ce".to_vec(),
+    };
+    let mut from_an_open_ass = imported.clone();
+    let own = from_an_open_ass
+        .blocks
+        .iter_mut()
+        .find_map(|block| match block {
+            HssBlock::Ass(ass) => Some(&mut ass.data),
+            _ => None,
+        });
+    let own = own.unwrap();
+    own.push(AssExtraDataEntry::encode(own[0].line_id.clone(), &link));
+    for document in [imported, from_an_open_ass] {
+        let options = CompileOptions::default();
+        let made = compile_to_ass(&document, None, &NoopGeneratorProvider, &options).unwrap();
+        let text = String::from_utf8_lossy(&made.ass_bytes);
+        assert!(text.contains("Kept") && text.contains(",mine,"), "{text}");
+        assert!(!text.contains("_from,"), "{text}");
+        assert!(!has_changed_generated_lines(&made.ass_bytes));
+    }
 }

@@ -185,10 +185,17 @@ impl MuxSource {
     }
 
     pub fn video_height(&self) -> Option<u32> {
-        self.tracks
-            .iter()
-            .find(|t| t.track_type == TrackType::Video)
-            .and_then(|t| t.pixel_height)
+        self.video_track()?.pixel_height
+    }
+
+    pub fn video_size(&self) -> Option<(u32, u32)> {
+        let track = self.video_track()?;
+        Some((track.pixel_width?, track.pixel_height?))
+    }
+
+    fn video_track(&self) -> Option<&SourceTrack> {
+        let mut tracks = self.tracks.iter();
+        tracks.find(|track| track.track_type == TrackType::Video)
     }
 }
 

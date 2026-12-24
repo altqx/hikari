@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf, absolute};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, mpsc};
 
 use async_signal::{Signal, Signals};
 use futures::StreamExt as _;
@@ -33,6 +33,7 @@ use super::presets::PresetList;
 use super::recipe::{Chosen, Export, Part, import_as_recipe};
 use super::{chosen_folder, find_tools, text};
 use crate::lifecycle::dialog_window::{tr, tr_args, tr_count};
+use crate::line_generators::{SavedFileGenerators, install_for_command};
 use crate::projects;
 
 const USAGE: &str = "\
@@ -58,6 +59,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     let ending = Rc::clone(&ended);
     gpui_platform::headless().run(move |cx: &mut App| {
         let unread = install(cx);
+        install_for_command(UserFolder::current().cache(), cx);
         ending.set(match (MuxCli::parse(&args), unread) {
             (Err(why), _) => {
                 eprintln!("{}\n{USAGE}", text::error(&why, cx));
@@ -75,7 +77,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
 }
 
 /// Set when the user or the system ends the command. A mux then removes its unfinished file.
-static STOPPED: AtomicBool = AtomicBool::new(false);
+static STOPPED: LazyLock<Arc<AtomicBool>> = LazyLock::new(Arc::default);
 
 /// The first signal stops the muxes, the second one ends the process at once. A terminal that
 /// closes can send its hang-up twice.
@@ -185,11 +187,14 @@ fn batch_for(cli: &MuxCli, root: PathBuf, cx: &App) -> Result<Batch, Ended> {
     let tools = find_tools(chosen_folder(cx).as_deref());
     let tools = tools.map_err(|why| fail(&project.root, text::error(&why, cx)))?;
     let fonts = fonts_of(Some(&project.root), project.trusted, cx);
+    let lines = SavedFileGenerators::for_command(cli.trust, Arc::clone(&STOPPED).into(), cx);
+    let lines = lines.with_fonts(fonts.clone());
     Ok(Batch {
         project,
         preset,
         tools,
         fonts: Some((Arc::new(LibassFontService::new()), fonts)),
+        lines,
         force: cli.force,
         made_twice: Vec::new(),
     })
