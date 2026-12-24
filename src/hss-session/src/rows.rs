@@ -10,7 +10,6 @@ use hikari_hss::{
 };
 use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId, LockReason};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
 
 /// Generated Lines by the id of their source, as a compile or a read-back gives them.
 pub type GeneratedLines = BTreeMap<HssId, Vec<GeneratedAssLine>>;
@@ -102,7 +101,6 @@ impl RowFacts {
 
 /// Finds what makes the Lines of a source.
 struct Makers<'a> {
-    binding: &'a HssBinding,
     sources: HashMap<&'a HssId, &'a HssBlock>,
     by_source: HashMap<&'a HssId, Generator>,
     templates: Vec<&'a TemplateBlock>,
@@ -112,7 +110,6 @@ struct Makers<'a> {
 impl<'a> Makers<'a> {
     fn of(binding: &'a HssBinding) -> Self {
         let mut makers = Self {
-            binding,
             sources: HashMap::new(),
             by_source: HashMap::new(),
             templates: Vec::new(),
@@ -154,11 +151,10 @@ impl<'a> Makers<'a> {
         if let Some(generator) = self.by_source.get(source) {
             return generator.clone();
         }
-        let karaoke = self.binding.karaoke.blocks.get(source).map(Arc::as_ref);
-        let karaoke = karaoke.or_else(|| match self.sources.get(source) {
+        let karaoke = match self.sources.get(source) {
             Some(HssBlock::Karaoke(karaoke)) => Some(karaoke),
             _ => None,
-        });
+        };
         let mut templates = self.templates.iter();
         if let Some(style) = karaoke.map(|karaoke| &karaoke.style)
             && let Some(template) = templates.find(|template| template.selects(style))
