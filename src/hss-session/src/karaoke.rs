@@ -136,6 +136,14 @@ impl HssBinding {
         }
     }
 
+    pub(crate) fn kanji_spans(&self, line: LineId) -> Vec<usize> {
+        let is_kanji = self.origin(line).is_some_and(|origin| {
+            matches!(origin.kind, OriginKind::KaraokePart(KaraokePart::Kanji))
+        });
+        let block = self.karaoke_block(line).filter(|_| is_kanji);
+        block.map_or_else(Vec::new, KaraokeBlock::kanji_tag_spans)
+    }
+
     pub(crate) fn shows_karaoke(&self) -> bool {
         self.origins().any(|(_, origin)| {
             matches!(

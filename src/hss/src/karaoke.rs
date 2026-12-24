@@ -15,6 +15,12 @@ pub fn has_karaoke_marks(text: &str) -> bool {
     text.contains([READING_MARKS, HIGHLIGHT_MARKS].as_flattened()) || text.contains("\\-")
 }
 
+/// Whether an `.ass` Line with this karaoke text shows readings or `#` marks, which a block doesn't draw.
+pub fn draws_karaoke_marks(text: &str) -> bool {
+    let mut pieces = read_karaoke_text(text).pieces.into_iter();
+    pieces.any(|piece| split_reading(&piece.text).1.is_some() || is_highlight(&piece.text))
+}
+
 impl KaraokeSyllable {
     pub fn new(offset_cs: u64, text: impl Into<String>) -> Self {
         Self {
@@ -117,6 +123,23 @@ impl KaraokeBlock {
             }
             out.push_str(text);
         }
+        out
+    }
+
+    /// For each `\k` tag of [`Self::kanji_source_text`], how many `\k` tags of [`Self::source_text`] it spans.
+    pub fn kanji_tag_spans(&self) -> Vec<usize> {
+        let mut out = Vec::with_capacity(self.kanji.len() + 1);
+        let timed = || self.kanji.iter().filter(|group| group.syllable_count > 0);
+        if self.boundary_cs(0) > 0 && !self.syllables.is_empty() && timed().next().is_some() {
+            out.push(1);
+        }
+        let mut syllables = self.syllables.iter();
+        out.extend(timed().map(|group| {
+            let spanned = syllables.by_ref().take(group.syllable_count as usize);
+            spanned
+                .map(|syllable| 1 + syllable.highlights.len())
+                .sum::<usize>()
+        }));
         out
     }
 
