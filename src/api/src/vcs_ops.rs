@@ -45,6 +45,7 @@ pub fn git_failure(failure: VcsFailure) -> Box<ApiError> {
         VcsProblem::UnsavedEdits => (errors::REFUSED, "unsaved_edits"),
         VcsProblem::SignInNeeded => (errors::REFUSED, "sign_in_needed"),
         VcsProblem::NoCommitter => (errors::REFUSED, "no_committer"),
+        VcsProblem::NoCredentialStore => (errors::UNAVAILABLE, "no_credential_store"),
         VcsProblem::Unreachable => (errors::UNAVAILABLE, "unreachable"),
         VcsProblem::PushRejected => (errors::REFUSED, "push_rejected"),
         VcsProblem::HostNotTrusted => (errors::REFUSED, "host_not_trusted"),

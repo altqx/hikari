@@ -22,6 +22,8 @@ pub enum VcsProblem {
     SignInNeeded,
     /// Git has no name or e-mail to write into a commit.
     NoCommitter,
+    /// The system's credential store can't be read or written.
+    NoCredentialStore,
     /// The network or the site is down.
     Unreachable,
     /// The site wants to be asked less often.

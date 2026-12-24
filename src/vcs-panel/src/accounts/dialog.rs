@@ -20,7 +20,7 @@ use hikari_vcs::hosts::{HostInstance, HostKind, SignInMethod};
 use hikari_vcs::{VcsFailure, VcsProblem};
 
 use super::{Accounts, accounts};
-use crate::source_control::{close_dialog, direction, tr, tr_args, tr_name};
+use crate::source_control::{close_dialog, direction, reason_of, tr, tr_args, tr_name};
 
 const DIALOG: &str = "hostSignIn";
 const WIDTH: f32 = 360.0;
@@ -276,7 +276,7 @@ impl SignInBody {
                 tr_name(cx, "source-control-site-unreachable", host)
             }
             VcsProblem::SignInNeeded => tr_name(cx, "source-control-token-refused", host),
-            _ => failure.message.clone().into(),
+            _ => reason_of(failure, cx),
         }
     }
 }

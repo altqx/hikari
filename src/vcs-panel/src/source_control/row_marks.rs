@@ -420,7 +420,11 @@ fn versions(repo: &Repository, commits: &[VcsCommit], cx: &App) -> Vec<QuickPick
         let name = format!("{} · {}", it.summary, short_name(&it.commit));
         (it.commit.clone(), name)
     });
-    group("source-control-recent-commits", "commit", commits.collect());
+    group(
+        "source-control-recent-commits",
+        "git-commit",
+        commits.collect(),
+    );
     items
 }
 
