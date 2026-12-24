@@ -24,7 +24,7 @@ mod gallery_cards;
 mod generated_lines;
 mod help_dialogs;
 pub(crate) mod hss;
-mod hss_bars;
+pub(crate) mod hss_bars;
 mod hss_convert;
 pub(crate) mod hss_finished;
 pub(crate) mod hss_lua_bar;
