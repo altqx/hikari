@@ -325,7 +325,7 @@ hikarisub mux --import-mtxcfg <file.mtxcfg> -o <recipe.mux.hss> [--force]
 ```
 
 - It runs without a window or a display, and uses the same plan, check and queue rules (Q925, Q938). It reads the saved files, and the settings of the app: the MKVToolNix folder, the font folder, the trusted folders and the language of its messages.
-- The video is the one that the file's choices name, or `--video`. `--preset` takes a Project preset by its name, or else a personal one.
+- The video is `--video`, or the one that the file's choices name, or the `video:` of a `.hss` header. When `--all` or `--changed` finds nothing to mux, it says why. `--preset` takes a Project preset by its name, or else a personal one.
 - `--all` and `--changed` run the [queue](#the-queue)'s list in the folder (the current one by default), one job at a time unless `--jobs <1–4>` is given.
 - An output that exists is refused without `--force`. A subtitle file, and a file the mux is made from, is never replaced. With `--all` and `--changed`, an earlier mux of HikariSub's is replaced, and `--force` also replaces files it didn't make. An up-to-date output is always skipped.
 - `--dry-run` prints the output, the tracks and the mkvmerge command line, and says when the output exists already. It muxes nothing.

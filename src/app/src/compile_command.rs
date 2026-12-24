@@ -425,6 +425,7 @@ style: Default
 
 [effect eeeeeeee] frames
 source: aaaaaaaa
+animations: bake
 ";
 
     #[gpui::test]
