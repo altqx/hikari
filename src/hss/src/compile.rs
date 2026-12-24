@@ -770,7 +770,7 @@ impl<'a> Plan<'a> {
     ) -> Result<(), CompileError> {
         append_matching_graphs(
             source,
-            &self.graphs,
+            self.graphs_on(source),
             first_event,
             generators,
             &self.style_dirs,
@@ -784,15 +784,23 @@ impl<'a> Plan<'a> {
         )
     }
 
+    /// The graphs that make Lines of `block`. A Line with an effect or motion has its one maker already.
+    fn graphs_on<'b>(&'b self, block: &'b HssBlock) -> impl Iterator<Item = &'b PlacedGraph<'a>> {
+        let is_taken = matches!(block, HssBlock::Line(line) if self.has_effect_or_motion(&line.id));
+        let graphs = self.graphs.iter().filter(move |_| !is_taken);
+        graphs.filter(|graph| graph.scope.runs_on(block))
+    }
+
+    fn has_effect_or_motion(&self, source: &HssId) -> bool {
+        self.effect_by_source.contains_key(source) || self.motion_by_source.contains_key(source)
+    }
+
     /// Whether a template, graph, effect or motion block makes Lines of `block`.
     fn takes(&self, block: &HssBlock) -> bool {
-        let has_graph = || self.graphs.iter().any(|graph| graph.scope.runs_on(block));
+        let has_graph = || self.graphs_on(block).next().is_some();
         match block {
             HssBlock::Line(line) => {
-                !line.comment
-                    && (self.effect_by_source.contains_key(&line.id)
-                        || self.motion_by_source.contains_key(&line.id)
-                        || has_graph())
+                !line.comment && (self.has_effect_or_motion(&line.id) || has_graph())
             }
             HssBlock::Karaoke(karaoke) => {
                 !karaoke.comment && (self.uses_templates(karaoke) || has_graph())
@@ -864,7 +872,6 @@ impl<'a> Plan<'a> {
                                 events.extend(mapped);
                             }
                         }
-                        self.run_graphs(block, first_event, generators, events, not_run, laying)?;
                         return Ok(());
                     }
                     not_run.insert(effect.id.clone());
@@ -1186,8 +1193,7 @@ impl<'a> LineMaker<'a> {
     }
 
     fn has_graph(&self, source: &LiveSource<'_>) -> bool {
-        let mut graphs = self.plan.graphs.iter();
-        graphs.any(|graph| graph.scope.runs_on(source.block))
+        self.plan.graphs_on(source.block).next().is_some()
     }
 
     /// Whether some of the source's Lines come from one run for the whole file, not from its own.
@@ -1910,9 +1916,9 @@ struct PlacedGraph<'a> {
 /// Runs the graphs on `source`, whose own events start at `first_event`. What a graph made Lines from no longer
 /// shows, as after Apply in an `.ass`: a Line turns into a comment, and karaoke Lines aren't written.
 #[allow(clippy::too_many_arguments)]
-fn append_matching_graphs<'a>(
+fn append_matching_graphs<'a, 'g>(
     source: &HssBlock,
-    graphs: &[PlacedGraph<'_>],
+    graphs: impl Iterator<Item = &'g PlacedGraph<'g>>,
     first_event: usize,
     generators: &dyn GeneratorProvider,
     style_dirs: &HashMap<&str, TextDirection>,
@@ -1927,9 +1933,6 @@ fn append_matching_graphs<'a>(
     let mut made = Vec::new();
     let mut effective = Vec::new();
     for PlacedGraph { graph, scope } in graphs {
-        if !scope.runs_on(source) {
-            continue;
-        }
         match generators.run_graph(graph, source, &context(graph, source_id))? {
             Some(lines) if lines.is_empty() => {}
             Some(lines) => {

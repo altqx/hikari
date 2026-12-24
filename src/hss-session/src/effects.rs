@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 pub enum EffectRefusal {
     /// It is karaoke, from an included file, or the name of a group.
     NotALine(LineId),
-    /// Another effect or motion makes Lines from it, see [`generator_of`].
+    /// Another effect or motion, see [`generator_of`], or a graph makes Lines from it.
     OtherGenerator(LineId),
     Id(IdError),
 }
@@ -104,6 +104,7 @@ pub fn check_effect(
     let Some(binding) = HssBinding::of(document) else {
         return Ok(());
     };
+    let chosen = binding.hss.lines_chosen_by_graphs();
     for &line in lines {
         let names_group = document
             .line(line)
@@ -112,10 +113,15 @@ pub fn check_effect(
         if names_group || !matches!(origin, None | Some(OriginKind::Own { .. })) {
             return Err(EffectRefusal::NotALine(line));
         }
-        let made_by = binding.hss_id(line);
-        let made_by = made_by.and_then(|id| generator_of(&binding.hss, &id));
+        let id = binding.hss_id(line);
+        let made_by = id.as_ref();
+        let made_by = made_by.and_then(|id| generator_of(&binding.hss, id));
         let same = |made_by: &HssBlock| matches!(made_by, HssBlock::Effect(e) if e.kind == *kind);
-        if made_by.is_some_and(|made_by| !same(made_by)) {
+        let by_other = match made_by {
+            Some(made_by) => !same(made_by),
+            None => id.is_some_and(|id| chosen.contains(&id)),
+        };
+        if by_other {
             return Err(EffectRefusal::OtherGenerator(line));
         }
     }

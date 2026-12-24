@@ -4627,6 +4627,7 @@ dependencies = [
  "hikari-automation",
  "hikari-dock",
  "hikari-document",
+ "hikari-hss-generate",
  "hikari-hss-session",
  "hikari-i18n",
  "hikari-node-effects",
