@@ -18,9 +18,9 @@ use hikari_shell::controls::{
     icon_element, rgba, with_tooltip,
 };
 use hikari_shell::{
-    ContextMenuSpec, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _, MenuItem,
-    PanelDescriptor, PanelRegistration, active_theme, panel_padding_px, shell_window_of,
-    show_context_menu,
+    ContextMenuSpec, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, MenuItem, PanelDescriptor, PanelRegistration, active_theme,
+    panel_padding_px, shell_window_of, show_context_menu,
 };
 use hikari_theme::{Colour, ThemeMetrics};
 use hikari_vcs::hosts::overview::{PullRequestRow, ReviewState};
@@ -33,8 +33,8 @@ use super::service::{PullRequests, PullRequestsHandle, Whereabouts};
 use super::tab::open_pull_request;
 use crate::accounts::{connect_host, sign_in_to};
 use crate::source_control::{
-    Actions, GitState, ListFocus, SourceControl, age, buttons, card, column, direction, git_card,
-    measured, one_line, tr, tr_args, tr_name,
+    Actions, GitState, ListFocus, SourceControl, age, buttons, column, direction, filling,
+    measured, needs_git, one_line, tr, tr_args, tr_name,
 };
 
 pub const PANEL_PULL_REQUESTS: &str = "PullRequests";
@@ -306,16 +306,16 @@ impl Render for PullRequestsPanelView {
         let source_control = self.source_control.read(cx);
         match source_control.git() {
             GitState::Checking => return panel,
-            GitState::Missing => return panel.child(git_card(&self.source_control, None, cx)),
+            GitState::Missing => return panel.child(needs_git(&self.source_control, None, cx)),
             GitState::TooOld(version) => {
                 let version = version.to_string();
-                return panel.child(git_card(&self.source_control, Some(&version), cx));
+                return panel.child(needs_git(&self.source_control, Some(&version), cx));
             }
             GitState::Ready(_) => {}
         }
         let Some(root) = self.root(cx) else {
             let title = tr(cx, "source-control-no-repository");
-            return panel.child(card(title, None, cx));
+            return panel.child(filling(empty_state(title)));
         };
         let whereabouts = self.pull_requests.read(cx).whereabouts(&root, cx);
         let picker = self.repository_picker(cx);
@@ -323,9 +323,7 @@ impl Render for PullRequestsPanelView {
             Some(Whereabouts::At(at)) => at.user,
             Some(other) => {
                 let picker = picker.map(|it| div().p(panel_padding_px()).child(it));
-                return panel
-                    .children(picker)
-                    .children(self.not_there_card(other, cx));
+                return panel.children(picker).children(self.not_there(other, cx));
             }
             None => return panel,
         };
@@ -342,6 +340,10 @@ impl Render for PullRequestsPanelView {
             );
         panel.child(top).child(self.list(window, cx))
     }
+}
+
+fn empty_state(title: SharedString) -> EmptyStateView {
+    EmptyStateView::new(title).with_icon("pull-request")
 }
 
 impl PullRequestsPanelView {
@@ -365,8 +367,8 @@ impl PullRequestsPanelView {
         Some(picker)
     }
 
-    fn not_there_card(&self, whereabouts: Whereabouts, cx: &mut Context<Self>) -> Option<Div> {
-        Some(match whereabouts {
+    fn not_there(&self, whereabouts: Whereabouts, cx: &mut Context<Self>) -> Option<Div> {
+        Some(filling(match whereabouts {
             Whereabouts::Asking | Whereabouts::At(_) => return None,
             Whereabouts::NoRemote => {
                 let publish = Button::new("publish", tr(cx, "source-control-publish"))
@@ -376,15 +378,15 @@ impl PullRequestsPanelView {
                         this.actions().publish(window, cx);
                     }));
                 let title = tr(cx, "source-control-pr-no-remote");
-                card(title, None, cx).child(buttons(cx).child(publish))
+                empty_state(title).with_button(publish)
             }
-            Whereabouts::NotAtSite => card(tr(cx, "source-control-pr-not-at-site"), None, cx),
+            Whereabouts::NotAtSite => empty_state(tr(cx, "source-control-pr-not-at-site")),
             Whereabouts::UnknownSite(host) => {
                 let title = tr_name(cx, "source-control-pr-unknown-site", &host);
                 let connect = Button::new("connect", tr(cx, "source-control-connect-host"))
                     .primary()
                     .on_click(move |_, window, cx| connect_host(Some(&host), window, cx));
-                card(title, None, cx).child(buttons(cx).child(connect))
+                empty_state(title).with_button(connect)
             }
             Whereabouts::SignedOut(instance) => {
                 let title = tr(cx, "source-control-pr-signed-out");
@@ -395,9 +397,9 @@ impl PullRequestsPanelView {
                         .on_click(move |_, window, cx| {
                             sign_in_to(instance.clone(), window, cx, |_, _| {});
                         });
-                card(title, None, cx).child(buttons(cx).child(sign_in))
+                empty_state(title).with_button(sign_in)
             }
-        })
+        }))
     }
 
     fn account_row(&self, user: String, window: &Window, cx: &mut Context<Self>) -> Div {

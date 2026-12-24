@@ -71,7 +71,7 @@ pub struct Marketplace {
     media_queue: VecDeque<(String, MediaKind)>,
     media_fetching: usize,
     offers: BTreeMap<String, Offer>,
-    updates: usize,
+    updates: BTreeSet<String>,
     update_queue: VecDeque<String>,
     updating: Option<String>,
     tried: BTreeSet<(String, String)>,
@@ -206,7 +206,7 @@ impl Marketplace {
             media_queue: VecDeque::new(),
             media_fetching: 0,
             offers: BTreeMap::new(),
-            updates: 0,
+            updates: BTreeSet::new(),
             update_queue: VecDeque::new(),
             updating: None,
             tried: BTreeSet::new(),
@@ -306,7 +306,7 @@ impl Marketplace {
         );
         let installed = installed_plugins(cx);
         self.offers = self.controller.offers(&installed);
-        self.updates = self.controller.available_update_count(&installed);
+        self.updates = self.controller.waiting_updates(&installed);
         let locale = locale(cx);
         let controller = &self.controller;
         let listings = text(cx, |i18n| {
@@ -329,7 +329,11 @@ impl Marketplace {
 
     /// How many updates wait for the user.
     pub fn updates(&self) -> usize {
-        self.updates
+        self.updates.len()
+    }
+
+    pub fn has_waiting_update(&self, id: &str) -> bool {
+        self.updates.contains(id)
     }
 
     /// Checks for updates now and once a day, while the setting is on.

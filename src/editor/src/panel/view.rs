@@ -15,8 +15,9 @@ use hikari_shell::controls::{
     ComboPopupList, ControlColours, focus_outline, forget_tab_focus, tab_focused, with_tooltip,
 };
 use hikari_shell::{
-    HotkeyWindow, KeymapHandle, LocaleDirectionExt as _, TypeRole, UiFont, UiFontStyled as _,
-    active_theme, colour_to_rgba, open_button_shortcut_gesture, program_direction,
+    HotkeyWindow, KeymapHandle, LocaleDirectionExt as _, PANEL_CONTENT_PADDING, TypeRole, UiFont,
+    UiFontStyled as _, active_theme, colour_to_rgba, open_button_shortcut_gesture,
+    program_direction,
 };
 use hikari_theme::{Colour, IconBridge, IconColours, ResolvedTheme, ThemeMetrics};
 
@@ -36,7 +37,7 @@ use crate::fields::{
 use crate::tag_buttons::visual_button_indices;
 use crate::tag_popup::LINES_PER_NOTCH;
 
-pub(super) const COLUMN_MARGIN_X: f32 = 8.0;
+pub(super) const COLUMN_MARGIN_X: f32 = PANEL_CONTENT_PADDING;
 const STRIP_SPACING: f32 = 2.0;
 const STRIP_GAP: f32 = 8.0;
 const TOOL: f32 = 24.0;

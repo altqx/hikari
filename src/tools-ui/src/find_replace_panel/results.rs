@@ -8,7 +8,10 @@ use gpui::{
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::controls::{Button, CheckBox, ScrollBar, ToolButton};
-use hikari_shell::{LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction};
+use hikari_shell::{
+    LocaleDirectionExt as _, PANEL_CONTENT_PADDING, active_theme, colour_to_rgba, panel_padding_px,
+    program_direction,
+};
 use hikari_tools::find_replace::FindResult;
 
 use super::FindReplacePanelView;
@@ -183,7 +186,8 @@ impl FindReplacePanelView {
             .flex()
             .flex_row_for(dir)
             .items_center()
-            .m(px(6.0))
+            .mx(panel_padding_px())
+            .my(px(6.0))
             .gap(px(5.0))
             .child(
                 div()
@@ -208,7 +212,8 @@ impl FindReplacePanelView {
             .flex()
             .flex_row_for(dir)
             .items_center()
-            .m(px(6.0))
+            .mx(panel_padding_px())
+            .my(px(6.0))
             .gap(px(5.0))
             .child(
                 Button::new("findCheckAll", tr("search-check-all"))
@@ -314,7 +319,7 @@ impl FindReplacePanelView {
                 }
             });
         let dir = program_direction(cx);
-        let indent = px(if result.header { 2.0 } else { 18.0 });
+        let indent = px(PANEL_CONTENT_PADDING + if result.header { 0.0 } else { 16.0 });
         let line = div()
             .id(("findResult", row))
             .role(gpui::accesskit::Role::ListItem)
@@ -323,6 +328,7 @@ impl FindReplacePanelView {
             .flex()
             .flex_row_for(dir)
             .ps_for(dir, indent)
+            .pe_for(dir, panel_padding_px())
             .items_center()
             .gap(px(4.0))
             .whitespace_nowrap();

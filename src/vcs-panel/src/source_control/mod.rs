@@ -34,7 +34,7 @@ pub(crate) use changes::{ChangesView, NEXT_CHANGE, PREVIOUS_CHANGE, Remark, Rema
 pub(crate) use commands::in_window;
 pub(crate) use flow::{Action, Flow, Stop, Where, ask, show_failure};
 pub(crate) use panel::{
-    ListFocus, age, buttons, card, column, direction, file_icon, git_card, measured, one_line,
+    ListFocus, age, buttons, column, direction, file_icon, filling, measured, needs_git, one_line,
 };
 pub(crate) use questions::{GO, button, danger, labelled};
 pub(crate) use sign_in::close_dialog;

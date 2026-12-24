@@ -22,13 +22,13 @@ use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
     BODY_TEXT, Button, ButtonKind, ControlColours, ToolButton, ToolFill, focus_outline,
-    tab_focused, theme_icon, with_tooltip,
+    tab_focused, with_tooltip,
 };
 use hikari_shell::{
-    CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
-    I18nHandle, LastDirMemory, LocaleChanged, LocaleDirectionExt as _, PanelDescriptor,
-    PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle, TextMenu, ToastHandle,
-    ToastLevel, active_theme, colour_to_rgba, program_direction,
+    CommandRegistry, EmptyStateView, FileDialogOutcome, FileDialogRole, FileDialogService,
+    FileFilter, I18nEntity, I18nHandle, LastDirMemory, LocaleChanged, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle, TextMenu,
+    ToastHandle, ToastLevel, active_theme, colour_to_rgba, panel_padding_px, program_direction,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
 use serde_json::Value;
@@ -805,7 +805,7 @@ impl Render for AgentPanelView {
         let roles = theme.roles;
 
         if !self.on() {
-            return render_ai_off_card(window, cx).into_any_element();
+            return render_ai_off(cx).into_any_element();
         }
         self.refresh_placeholders(window, cx);
         let ready = self.controller.ready();
@@ -837,7 +837,7 @@ impl Render for AgentPanelView {
             .h(px(AGENT_HEADER_HEIGHT_PX))
             .items_center()
             .gap(px(4.0))
-            .px(px(4.0))
+            .px(panel_padding_px())
             .when(ready && in_sub_agent && !self.threads_list_open, |d| {
                 d.child(self.render_parent_button(cx))
             })
@@ -900,7 +900,7 @@ impl Render for AgentPanelView {
             }));
 
         let body = if !ready {
-            self.render_no_provider(window, cx)
+            self.render_no_provider(cx)
         } else if self.threads_list_open {
             self.render_threads_view(cx)
         } else {
@@ -1153,7 +1153,7 @@ impl Render for AgentPanelView {
             .flex_col()
             .gap(px(4.0))
             .p(px(8.0))
-            .m(px(8.0))
+            .m(panel_padding_px())
             .rounded(px(AGENT_COMPOSER_RADIUS_PX))
             .bg(colour_to_rgba(roles.field()))
             .border_1()
@@ -1243,8 +1243,7 @@ fn clear(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
     field.update(cx, |field, cx| field.set_value("", window, cx));
 }
 
-fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl IntoElement {
-    let roles = active_theme(cx).roles;
+fn render_ai_off(cx: &App) -> EmptyStateView {
     let turn_on = Button::new("agentTurnOnAi", tr_cx(cx, "agent-turn-on-ai-9c04d45d"))
         .kind(ButtonKind::Highlighted)
         .on_click(|_, _window, cx| {
@@ -1254,43 +1253,8 @@ fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl
                 });
             }
         });
-    div()
-        .id("agentPanelOff")
-        .size_full()
-        .p(px(12.0))
-        .type_role(TypeRole::BODY, cx)
-        .text_align_for(program_direction(cx))
-        .child(
-            div()
-                .id("agentAiOffCard")
-                .w_full()
-                .px(px(12.0))
-                .py(px(8.0))
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                .bg(colour_to_rgba(roles.panel()))
-                .border_1()
-                .border_color(colour_to_rgba(roles.line()))
-                .child(
-                    flow_row(cx)
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(theme_icon("ai-assistant", 14.0, true, window, cx))
-                        .child(
-                            div()
-                                .flex_1()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(tr_cx(cx, "agent-ai-is-off")),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .text_color(colour_to_rgba(roles.muted()))
-                        .child(tr_cx(cx, "agent-turn-it-on-to-use")),
-                )
-                .child(flow_row(cx).child(turn_on)),
-        )
+    EmptyStateView::new(tr_cx(cx, "agent-ai-is-off"))
+        .with_detail(tr_cx(cx, "agent-turn-it-on-to-use"))
+        .with_icon("ai-assistant")
+        .with_button(turn_on)
 }

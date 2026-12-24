@@ -1,13 +1,10 @@
-use std::sync::Arc;
-
 use gpui::{
-    App, IntoElement, MouseButton, MouseDownEvent, Pixels, RenderOnce, SharedString, Window, div,
+    AnyElement, App, ElementId, IntoElement, Pixels, RenderOnce, SharedString, Window, div,
     prelude::*, px,
 };
-use hikari_a11y::ControlA11yExt;
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled, bundled_icon_svg};
 
-use crate::controls::Button;
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 use crate::widgets::icon_shape;
 
@@ -16,6 +13,8 @@ pub const PANEL_CONTENT_PADDING: f32 = ThemeMetrics::SPACING[2];
 
 /// Standard empty-state SVG icon size in logical pixels (#1663, #1579).
 pub const EMPTY_STATE_ICON_SIZE: f32 = 32.0;
+
+const EMPTY_STATE_MAX_WIDTH: f32 = 360.0;
 
 pub fn panel_padding_px() -> Pixels {
     px(PANEL_CONTENT_PADDING)
@@ -32,33 +31,28 @@ fn empty_state_icon_role(icon: &str) -> Option<&str> {
     bundled_icon_svg(role).map(|_| role)
 }
 
-pub type EmptyStateAction = Arc<dyn Fn(&mut App) + Send + Sync>;
-
-/// Reusable centred empty-state view with muted typography and optional action button (#1663).
+/// The centred, muted text of a panel that has nothing to show, with what the user can do about it (#1663).
 #[derive(IntoElement)]
 pub struct EmptyStateView {
     title: SharedString,
-    detail: Option<SharedString>,
+    details: Vec<SharedString>,
     icon: Option<SharedString>,
-    action_label: Option<SharedString>,
-    action: Option<EmptyStateAction>,
-    button: Option<Button>,
+    actions: Vec<AnyElement>,
 }
 
 impl EmptyStateView {
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
-            detail: None,
+            details: Vec::new(),
             icon: None,
-            action_label: None,
-            action: None,
-            button: None,
+            actions: Vec::new(),
         }
     }
 
+    /// Adds a paragraph under the title.
     pub fn with_detail(mut self, detail: impl Into<SharedString>) -> Self {
-        self.detail = Some(detail.into());
+        self.details.push(detail.into());
         self
     }
 
@@ -67,100 +61,64 @@ impl EmptyStateView {
         self
     }
 
-    pub fn with_action(
-        mut self,
-        label: impl Into<SharedString>,
-        action: impl Fn(&mut App) + Send + Sync + 'static,
-    ) -> Self {
-        self.action_label = Some(label.into());
-        self.action = Some(Arc::new(action));
+    /// Adds a button, or another control, to the row under the text.
+    pub fn with_button(mut self, button: impl IntoElement) -> Self {
+        self.actions.push(button.into_any_element());
         self
-    }
-
-    pub fn with_button(mut self, button: Button) -> Self {
-        self.button = Some(button);
-        self
-    }
-
-    pub fn title(&self) -> &SharedString {
-        &self.title
-    }
-
-    pub fn detail(&self) -> Option<&SharedString> {
-        self.detail.as_ref()
-    }
-
-    pub fn icon(&self) -> Option<&SharedString> {
-        self.icon.as_ref()
     }
 }
 
 impl RenderOnce for EmptyStateView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-
-        let mut column = div()
+        let icon = self
+            .icon
+            .as_deref()
+            .and_then(empty_state_icon_role)
+            .map(|role| {
+                icon_shape(role, EMPTY_STATE_ICON_SIZE, cx)
+                    .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
+            });
+        let has_actions = !self.actions.is_empty();
+        let actions = div()
+            .w_full()
+            .mt(px(ThemeMetrics::SPACING[0]))
+            .flex()
+            .flex_row_for(program_direction(cx))
+            .flex_wrap()
+            .items_center()
+            .justify_center()
+            .gap(px(ThemeMetrics::SPACING[1]))
+            .children(self.actions);
+        let id = ElementId::Name(self.title.clone());
+        let column = div()
+            .my_auto()
+            .flex_none()
+            .w_full()
+            .max_w(px(EMPTY_STATE_MAX_WIDTH))
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
             .text_center()
             .gap(px(ThemeMetrics::SPACING[1]))
-            .w_full()
-            .max_w(px(360.0))
-            .type_role(TypeRole::BODY, cx);
-
-        if let Some(icon) = self.icon {
-            if let Some(role) = empty_state_icon_role(icon.as_ref()) {
-                column =
-                    column.child(icon_shape(role, EMPTY_STATE_ICON_SIZE, cx).text_color(muted));
-            } else {
-                column = column.child(div().text_color(muted).child(icon));
-            }
-        }
-
-        column = column.child(div().max_w_full().text_color(text).child(self.title));
-
-        if let Some(detail) = self.detail {
-            column = column.child(div().max_w_full().text_color(muted).child(detail));
-        }
-
-        if let (Some(label), Some(callback)) = (self.action_label, self.action) {
-            column = column.child(
-                div()
-                    .id("hikari-empty-state-action")
-                    .a11y_button(label.clone())
-                    .mt(px(ThemeMetrics::SPACING[1]))
-                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                    .px(px(ThemeMetrics::SPACING[2]))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(accent)
-                    .text_color(on_accent)
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _window, cx| {
-                        callback(cx);
-                    })
-                    .child(label),
-            );
-        }
-
-        if let Some(button) = self.button {
-            column = column.child(div().mt(px(ThemeMetrics::SPACING[1])).child(button));
-        }
+            .children(icon)
+            .child(div().w_full().child(self.title))
+            .children(
+                self.details
+                    .into_iter()
+                    .map(|detail| div().w_full().child(detail)),
+            )
+            .when(has_actions, |column| column.child(actions));
 
         div()
+            .id(id)
             .size_full()
+            .overflow_y_scroll()
             .p(panel_padding_px())
             .flex()
+            .flex_col()
             .items_center()
-            .justify_center()
+            .type_role(TypeRole::BODY, cx)
+            .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
             .child(column)
     }
 }
