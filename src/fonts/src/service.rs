@@ -1,8 +1,11 @@
 use std::fmt;
+use std::io::Read;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::subset::SubsetNames;
+use crate::text_outline::FaceBytes;
 
 /// Error returned by a [`FontServicePort`] implementation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +146,54 @@ impl FontReport {
     pub fn complete(&self) -> bool {
         self.requests.iter().all(RequestReport::captured)
     }
+}
+
+/// The faces that the renderer falls back to for each of `characters` when it draws `family`.
+/// `read` loads the bytes of a face.
+pub fn fallback_faces(
+    service: &dyn FontServicePort,
+    environment: &FontServiceEnvironment,
+    (family, bold, italic): (&str, bool, bool),
+    characters: &str,
+    read: impl Fn(&ResolvedFace) -> Option<FaceBytes>,
+) -> Vec<(char, FaceBytes)> {
+    let request = FontRequest {
+        family: family.to_owned(),
+        bold,
+        italic,
+        text: characters.to_owned(),
+    };
+    let Ok(report) = service.resolve(environment, &[request]) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(char, FaceBytes)> = Vec::new();
+    let drawn = report.requests.first().map(|request| &request.faces);
+    for face in drawn
+        .into_iter()
+        .flatten()
+        .filter_map(|&at| report.faces.get(at))
+    {
+        let character = char::from_u32(face.code).filter(|&ch| ch != '\0');
+        if let Some(character) = character
+            && found.iter().all(|(known, _)| *known != character)
+            && let Some(bytes) = read(face)
+        {
+            found.push((character, bytes));
+        }
+    }
+    found
+}
+
+pub const MAX_FONT_FILE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Reads a font file, unless it is larger than any font the renderer is given.
+pub fn read_font_file(path: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    file.take(MAX_FONT_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() <= MAX_FONT_FILE_BYTES).then_some(bytes)
 }
 
 /// Face discovered from the host font provider or an external font file.
