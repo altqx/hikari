@@ -6,8 +6,9 @@ use hikari_audio_core::{
     kanji_output, kanji_syllables, kanji_text, snap_to_onset, suggest_groups, suggest_readings,
 };
 use hikari_automation::{
-    SharedLuaTrust, apply_macro_result, is_builtin_script, is_karaoke_line, karaoke_syllables,
-    macro_snapshot_of, template_preview_lines, template_preview_snapshot,
+    BUILTIN_KARAOKE_TEMPLATER, SharedLuaTrust, apply_macro_result, is_karaoke_line,
+    karaoke_syllables, macro_snapshot_of, script_file_name, template_preview_lines,
+    template_preview_snapshot,
 };
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_subtitle::{Line, LineId};
@@ -104,7 +105,7 @@ fn check_templater_may_run(
 
 /// The built-in templater is also a macro, so running it as one follows the same rule.
 pub(crate) fn check_macro_may_run(host: &ApiHost<'_>, file: &str) -> Result<(), Box<ApiError>> {
-    if !is_builtin_script(file) {
+    if script_file_name(file) != script_file_name(BUILTIN_KARAOKE_TEMPLATER) {
         return Ok(());
     }
     let target = host

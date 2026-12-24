@@ -11,7 +11,7 @@ use hikari_api::{
     VideoFrameRequest, WorkspaceDocument, errors,
 };
 use hikari_ass::load_ass;
-use hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
+use hikari_automation::{BUILTIN_KARAOKE_TEMPLATER, script_file_name};
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_hotkeys::hotkey_actions;
 use hikari_subtitle::LineId;
@@ -573,16 +573,17 @@ fn only_a_plugin_with_vcs_write_runs_a_command_that_changes_the_repository() {
 #[test]
 fn no_caller_runs_the_templater_on_lua_the_user_has_not_trusted() {
     let mut f = Fixture::new();
+    let file = script_file_name(BUILTIN_KARAOKE_TEMPLATER);
     f.automation.list = vec![MacroInfo {
-        file: BUILTIN_KARAOKE_TEMPLATER.to_owned(),
+        file: file.to_owned(),
         enabled: true,
         ..f.automation.list[0].clone()
     }];
-    let command = format!("macro:{BUILTIN_KARAOKE_TEMPLATER}:0");
+    let command = format!("macro:{file}:0");
     let calls = [
         (
             "automation.run_macro",
-            json!({ "file": BUILTIN_KARAOKE_TEMPLATER, "macro": "Apply karaoke template" }),
+            json!({ "file": file, "macro": "Apply karaoke template" }),
         ),
         ("commands.run", json!({ "command": command })),
     ];
