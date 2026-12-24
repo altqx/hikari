@@ -8,7 +8,7 @@ use hikari_fonts::{FontAttachment, is_mkv_extension, memory_fonts, usable_matros
 use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader};
 use hikari_seams::{MemoryFont, MemoryFontSource};
 
-/// Emitted when a video's fonts have been read and aren't the ones known before.
+/// Emitted when a document has other fonts from its video than before.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VideoFontsChanged;
 
@@ -43,10 +43,16 @@ impl VideoFontsEntity {
         cx: &mut Context<Self>,
     ) {
         if self.videos != videos {
-            self.videos = videos;
+            let before = std::mem::replace(&mut self.videos, videos);
             let used: HashSet<&PathBuf> = self.videos.values().collect();
             self.reading.retain(|video, _| used.contains(video));
             self.fonts.retain(|video, _| used.contains(video));
+            let has_fonts =
+                |video: &PathBuf| self.fonts.get(video).is_some_and(|fonts| !fonts.is_empty());
+            let mut now = self.videos.iter();
+            if now.any(|(id, video)| before.get(id) != Some(video) && has_fonts(video)) {
+                cx.emit(VideoFontsChanged);
+            }
         }
         if let Some(video) = shown.and_then(|document| self.videos.get(&document))
             && is_mkv_extension(&video.to_string_lossy())
