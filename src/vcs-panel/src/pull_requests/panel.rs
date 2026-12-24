@@ -34,7 +34,7 @@ use super::tab::open_pull_request;
 use crate::accounts::{connect_host, sign_in_to};
 use crate::source_control::{
     Actions, GitState, ListFocus, SourceControl, age, buttons, column, direction, filling,
-    measured, needs_git, one_line, tr, tr_args, tr_name,
+    measured, needs_git, one_line, reason_of, tr, tr_args, tr_name,
 };
 
 pub const PANEL_PULL_REQUESTS: &str = "PullRequests";
@@ -594,7 +594,7 @@ pub(crate) fn explain(problem: &VcsFailure, host: &str, cx: &App) -> SharedStrin
         }
         VcsProblem::SignInNeeded => tr(cx, "source-control-not-signed-in"),
         VcsProblem::TooManyRequests => tr_name(cx, "source-control-site-asked-too-much", host),
-        _ => problem.message.clone().into(),
+        _ => reason_of(problem, cx),
     }
 }
 
