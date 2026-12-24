@@ -4,12 +4,13 @@ use crate::media::{Media, PROJECT_GARBAGE, stray_text, unheld_sections};
 use crate::reconcile::text;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    AssBlock, BlockMeta, HssBlock, HssDocument, HssId, IdError, encode_hss,
-    extract_episode_from_filename, qc_note_of, section_body, unmarked_script_paths,
+    AssBlock, BlockMeta, HssBlock, HssDocument, HssId, IdError, KaraokeSources,
+    draws_karaoke_marks, encode_hss, extract_episode_from_filename, qc_note_of, section_body,
+    unmarked_script_paths,
 };
 use hikari_subtitle::{
-    AttachedFile, GroupMarker, LineFields, NativeSource, SectionKind, StyleRecord, SubtitleFormat,
-    attached_files,
+    AttachedFile, GroupMarker, LineFields, LineView, NativeSource, SectionKind, StyleRecord,
+    SubtitleFormat, attached_files,
 };
 use std::collections::HashSet;
 use std::path::Path;
@@ -74,6 +75,8 @@ pub struct Conversion {
     pub not_carried: Vec<NotCarried>,
     pub notes: usize,
     pub groups: usize,
+    /// Karaoke Lines whose readings the `.ass` draws as they are written and a block doesn't.
+    pub undrawn_readings: usize,
     /// Scripts that the `.ass` named without saying where they are, taken as beside the file from now on.
     pub scripts: Vec<String>,
 }
@@ -248,7 +251,19 @@ pub fn convert_to_hss(
         .project_garbage(SCRIPTS_KEY)
         .map(|value| unmarked_script_paths(&text(&value)))
         .unwrap_or_default();
+    let sources = KaraokeSources::of(document.lines().map(|line| line.view()));
+    let loses_readings = |line: &LineView<'_>| {
+        !line.comment
+            && sources.has(line)
+            && !sources.selects(line)
+            && draws_karaoke_marks(&text(line.text))
+    };
+    let undrawn_readings = document
+        .lines()
+        .filter(|line| loses_readings(&line.view()))
+        .count();
     Ok(Conversion {
+        undrawn_readings,
         not_carried,
         notes,
         groups: document

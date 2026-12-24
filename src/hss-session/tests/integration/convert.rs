@@ -266,7 +266,12 @@ Dialogue: 1,0:00:03.00,0:00:04.00,Song,,0,0,0,,{\\k30}hi {\\kf70}ka
         blocks.collect()
     };
     for (ass, stays_a_comment) in [(ass, true), (&without_made, false)] {
-        let (mut document, _) = converted(ass.as_bytes(), Path::new("song.ass"));
+        let (mut document, conversion) = converted(ass.as_bytes(), Path::new("song.ass"));
+        assert_eq!(conversion.undrawn_readings, 0);
+        let mut with_readings = ass.replace("hi {", "hi|\u{3072} {");
+        with_readings += "Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,{\\k30}C#{\\k50}#\n";
+        let (_, conversion) = converted(with_readings.as_bytes(), Path::new("song.ass"));
+        assert_eq!(conversion.undrawn_readings, 2);
         assert_eq!(karaoke_to_blocks(&mut document), 3);
         let file = String::from_utf8(saved(&document)).unwrap();
         assert!(file.contains("style: Sign\nlayer: 1\n> {\\k30}hi {\\kf70}ka\n"));
@@ -325,11 +330,17 @@ Dialogue: 0,0:00:05.00,0:00:06.00,Song,,0,0,0,karaoke,{\\k30}hi
     let conversion = convert_to_hss(session.document(), Path::new("song.ass")).unwrap();
     session.set_native(Some(&conversion.native));
     let before = session.document().clone();
+    let ids: Vec<_> = before.lines().map(|line| line.id).collect();
     run(&mut session, &|doc| {
         karaoke_to_blocks(doc) == 2 && templates_to_blocks(doc, TemplaterKind::Karaok) == 2
     });
     assert_eq!(session.document().lines().count(), 3);
     let blocks = BeforeBlocks::new(before, session.document().clone());
+    let kept = |line: usize| blocks.line_for(ids[line]);
+    assert_eq!(
+        [0, 1, 2, 3].map(kept),
+        [1, 1, 3, 3].map(|line| Some(ids[line]))
+    );
     run(&mut session, &|doc| {
         retype(doc, 0, "{\\kf40}ze") && retype(doc, 1, "Three")
     });

@@ -1152,10 +1152,15 @@ impl KaraokeSources {
         line.comment && self.has_made_lines
     }
 
+    /// Whether a template or graph selects the style of `line`.
+    pub fn selects(&self, line: &LineView<'_>) -> bool {
+        self.all_styles || self.styles.contains(line.style)
+    }
+
     pub fn has(&self, line: &LineView<'_>) -> bool {
         let effect = line.effect.trim_ascii();
         let is_named = effect.eq_ignore_ascii_case(b"karaoke");
-        let is_selected = self.all_styles || self.styles.contains(line.style);
+        let is_selected = self.selects(line);
         if line.comment {
             return is_named && is_selected;
         }
