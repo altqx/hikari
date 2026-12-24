@@ -198,6 +198,7 @@ pub fn check_external_change(cx: &mut App) {
     let Some((id, path)) = shown_in(active_shell_window(cx), cx) else {
         return;
     };
+    crate::lifecycle::hss_bars::check_changed_includes(id, cx);
     let Some(&known) = cx.global::<FileBars>().read_at.get(&id) else {
         return;
     };
@@ -654,6 +655,7 @@ pub fn saved(id: DocumentId, written_at: Option<SystemTime>, cx: &mut App) {
     if cx.has_global::<FileBars>() {
         record_time(id, written_at, cx);
     }
+    crate::lifecycle::hss_bars::refresh_includes_after_save(id, cx);
 }
 
 /// Qt's `changedOnDisk[id]`: another program changed the file since the tab read or saved it.
