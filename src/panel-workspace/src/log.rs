@@ -528,7 +528,7 @@ fn pop_notice(request: &LogNoticeRequest, entry: Option<i32>, cx: &mut App) {
     let details = entry.filter(|_| !request.details.is_empty());
     let actions = request
         .action
-        .as_ref()
+        .as_deref()
         .map(|action| {
             let command = action.command;
             let args = action.args.clone();
