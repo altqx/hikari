@@ -454,6 +454,10 @@ impl GridView {
         self.model
             .set_tags_mode(self.prefs.tags_mode, self.prefs.tags_swap_character.clone());
         self.model.set_reading_limits(self.prefs.reading_limits());
+        self.model.set_count_spaces_and_punctuation(
+            self.prefs.calc_spaces_and_punctuation_for_cps,
+            self.prefs.calc_spaces_and_punctuation_for_wraps,
+        );
     }
 
     fn sync_i18n_headers(&mut self, cx: &App) {

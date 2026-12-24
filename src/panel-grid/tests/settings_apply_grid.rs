@@ -84,6 +84,12 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
         (settings, grid)
     });
 
+    cx.read(|cx| {
+        let g = grid.read(cx);
+        assert_eq!(g.model.display_text(0, GridColumn::Cps), "4");
+        assert_eq!(g.model.display_text(0, GridColumn::Wraps), "9");
+    });
+
     cx.update(|cx| {
         settings.update(cx, |s, cx| {
             s.set(ids::GRID_TAGS_MODE, 1i64, cx).unwrap();
@@ -174,6 +180,9 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
             }
         );
         assert!(g.model.lines_on_frame().is_empty());
+
+        assert_eq!(g.model.display_text(0, GridColumn::Cps), "5");
+        assert_eq!(g.model.display_text(0, GridColumn::Wraps), "10");
 
         let prefs = g.preferences();
         assert!(!prefs.mark_current_frame);
@@ -376,6 +385,8 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
         assert_eq!(g.model.hidden_columns(), 0);
         assert!(g.model.auto_hide_columns());
         assert_eq!(g.model.reading_limits(), ReadingLimits::default());
+        assert_eq!(g.model.display_text(0, GridColumn::Cps), "5");
+        assert_eq!(g.model.display_text(0, GridColumn::Wraps), "5");
         assert!(g.preferences().mark_current_frame);
         assert!(g.preferences().change_active_on_selection);
         assert!(g.preferences().split_frames_bake_animations);

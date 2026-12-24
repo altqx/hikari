@@ -596,6 +596,8 @@ pub struct LineTableModel {
     profile_limits: ReadingLimits,
     script_limits: ScriptReadingLimits,
     limits: ReadingLimits,
+    all_chars_for_cps: bool,
+    all_chars_for_wraps: bool,
     translation_mode: bool,
     translated_lines: usize,
     translatable_lines: usize,
@@ -660,6 +662,8 @@ impl LineTableModel {
             profile_limits: ReadingLimits::default(),
             script_limits: ScriptReadingLimits::default(),
             limits: ReadingLimits::default(),
+            all_chars_for_cps: false,
+            all_chars_for_wraps: false,
             translation_mode: false,
             translated_lines: 0,
             translatable_lines: 0,
@@ -859,6 +863,16 @@ impl LineTableModel {
 
     pub fn reading_limits(&self) -> ReadingLimits {
         self.limits
+    }
+
+    pub fn set_count_spaces_and_punctuation(&mut self, cps: bool, wraps: bool) -> bool {
+        if self.all_chars_for_cps == cps && self.all_chars_for_wraps == wraps {
+            return false;
+        }
+        self.all_chars_for_cps = cps;
+        self.all_chars_for_wraps = wraps;
+        self.measures_gen += 1;
+        true
     }
 
     pub fn set_hidden_columns(&mut self, mask: u32) -> bool {
@@ -2008,9 +2022,10 @@ impl LineTableModel {
                 &text,
                 self.format,
                 MeasureOptions {
+                    all_chars_for_cps: self.all_chars_for_cps,
+                    all_chars_for_wraps: self.all_chars_for_wraps,
                     line_length: self.limits.line_length,
                     max_lines: self.limits.max_lines,
-                    ..MeasureOptions::default()
                 },
             );
             if self.format != SubtitleFormat::TmPlayer {
