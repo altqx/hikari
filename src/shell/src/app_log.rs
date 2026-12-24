@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use gpui::{App, Global};
 use hikari_settings::WindowId as SettingsWindowId;
+use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(usize)]
@@ -9,6 +10,24 @@ pub enum LogSeverity {
     Info = 0,
     Warning = 1,
     Error = 2,
+}
+
+/// One button on a notice's toast that runs a global command when pressed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogNoticeAction {
+    pub label_ftl: &'static str,
+    pub command: &'static str,
+    pub args: Value,
+}
+
+impl LogNoticeAction {
+    pub fn new(label_ftl: &'static str, command: &'static str, args: Value) -> Self {
+        Self {
+            label_ftl,
+            command,
+            args,
+        }
+    }
 }
 
 /// One message for the application Log, as qt-final's `LogController::notice` takes it.
@@ -20,6 +39,7 @@ pub struct LogNoticeRequest {
     pub details: String,
     /// The shell window whose tab the notice is about; `None` for the active window.
     pub window: Option<SettingsWindowId>,
+    pub action: Option<LogNoticeAction>,
 }
 
 impl LogNoticeRequest {
@@ -30,6 +50,7 @@ impl LogNoticeRequest {
             text: text.into(),
             details: String::new(),
             window: None,
+            action: None,
         }
     }
 
@@ -40,6 +61,11 @@ impl LogNoticeRequest {
 
     pub fn window(mut self, window: SettingsWindowId) -> Self {
         self.window = Some(window);
+        self
+    }
+
+    pub fn action(mut self, label_ftl: &'static str, command: &'static str, args: Value) -> Self {
+        self.action = Some(LogNoticeAction::new(label_ftl, command, args));
         self
     }
 }

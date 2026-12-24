@@ -627,6 +627,7 @@ fn report_renderer_not_loaded(reason: &str, cx: &mut App) {
             text,
             details: reason.to_owned(),
             window: None,
+            action: None,
         },
     );
 }

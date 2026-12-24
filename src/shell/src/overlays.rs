@@ -2369,6 +2369,7 @@ impl ToastHost {
         text: impl Into<SharedString>,
         details: Option<i32>,
         window: Option<SettingsWindowId>,
+        actions: Vec<ToastButton>,
         cx: &mut Context<Self>,
     ) -> u64 {
         self.push_item(
@@ -2380,7 +2381,7 @@ impl ToastHost {
                 persistent: false,
                 ttl: None,
                 logged: Logged::Yes { details },
-                actions: Vec::new(),
+                actions,
                 window,
             },
             cx,

@@ -30,6 +30,7 @@ pub(crate) fn report_settings_files(cx: &mut App) {
                 text: problem_text(problem, cx),
                 details: problem_details(problem, cx),
                 window: None,
+                action: None,
             })
             .collect();
         let ignored: Vec<String> = store
