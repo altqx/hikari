@@ -12,15 +12,15 @@ use hikari_ass::ass_time_text;
 use hikari_document::DocumentId;
 use hikari_hss::{GeneratedAssLine, HssId, parse_hss_time};
 use hikari_hss_session::{
-    EditableLine, GeneratedEditError, GeneratedView, HssBinding, change_generated_line,
-    editable_line, remove_changes, remove_generated_line,
+    EditableLine, GeneratedEditError, GeneratedView, HssBinding, SourceState,
+    change_generated_line, editable_line, remove_changes, remove_generated_line,
 };
 use hikari_panel_grid::context_menu::UNDO_GENERATED_CHANGES as UNDO_CHANGES;
 use hikari_shell::controls::{EditableComboBox, FooterRole, TextArea, TextField};
 use hikari_shell::{
-    CommandError, CommandRegistry, DialogContent, DialogWindowSpec, GeneratedLinesReady,
-    GeneratedLinesStore, LogNoticeRequest, LogSeverity, Modality, current_generated_lines,
-    generated_lines, post_notice,
+    CommandError, CommandRegistry, DialogContent, DialogWindowSpec, GeneratedLinesChanged,
+    GeneratedLinesReady, GeneratedLinesStore, LogNoticeRequest, LogSeverity, Modality,
+    current_generated_lines, generated_lines, post_notice,
 };
 use hikari_subtitle::{DocumentTime, LineId, Record, SectionKind};
 use serde_json::{Value, json};
@@ -142,10 +142,11 @@ fn undo_changes_of_active(open: &Open, cx: &mut App) {
     });
 }
 
-/// Waits for the Lines a change was asked for, while they are made with their places.
+/// A change that was asked for while the Lines of the last edit were still being made.
 #[derive(Default)]
 struct Waiting {
-    _for_lines: Option<Subscription>,
+    asked: Option<Asked>,
+    _until_made: Vec<Subscription>,
 }
 
 impl Global for Waiting {}
@@ -162,38 +163,33 @@ pub(super) fn offered_after(asked: &Value) -> (&'static str, &'static str) {
 
 type Act = fn(&Open, Place, EditableLine, &mut App);
 
-/// What was asked for a generated Line, with the Line as the user saw it then.
-#[derive(Clone)]
+/// What was asked for a generated Line, with the Lines as the user saw them then.
 struct Asked {
     place: Place,
-    seen: Option<GeneratedAssLine>,
+    seen: GeneratedView,
     act: Act,
 }
 
 impl Asked {
-    /// Whether its place still has the Line that the user saw, when the Lines may have been made again since.
-    fn is_same(&self, now: Option<&GeneratedAssLine>) -> bool {
-        self.seen
-            .as_ref()
-            .zip(now)
-            .is_some_and(|(seen, now)| match &seen.place {
-                Some(place) => now.place.as_ref() == Some(place),
-                None => (&seen.text, seen.layer) == (&now.text, now.layer),
-            })
-    }
-
     fn act(self, open: &Open, cx: &mut App) {
-        let place = self.place;
-        match line_at(open, place, cx) {
-            Ok(line) => {
-                let shown = shown_line(open, place, cx);
-                match self.is_same(shown.as_ref()) {
-                    true => (self.act)(open, place, line, cx),
-                    false => tell_text(open, "hss-change-moved", cx),
-                }
-            }
+        let (now, place) = (view_now(open, cx), self.place);
+        let document = open.session.read(cx).document();
+        let source = HssBinding::of(document).and_then(|binding| binding.hss_id(place.source));
+        let is_ready = |source: &HssId| now.sources.get(source) == Some(&SourceState::Ready);
+        let index = match source.filter(is_ready) {
+            Some(source) => self.seen.index_in(&now, &source, place.index),
+            None => Some(place.index),
+        };
+        let Some(index) = index else {
+            return tell_text(open, "hss-change-moved", cx);
+        };
+        let place = Place { index, ..place };
+        match editable_line(document, &now, place.source, index) {
+            Ok(line) => (self.act)(open, place, line, cx),
             Err(GeneratedEditError::NotMade(source)) => {
-                if !self.will_act_when_made(open, &source, cx) {
+                if are_to_come(open.id, &source, cx) {
+                    self.wait(open.id, cx);
+                } else {
                     tell(open, &GeneratedEditError::NotMade(source), cx);
                 }
             }
@@ -201,36 +197,42 @@ impl Asked {
         }
     }
 
-    /// `false` when no Lines are to come that could be changed.
-    fn will_act_when_made(self, open: &Open, source: &HssId, cx: &mut App) -> bool {
-        let id = open.id;
-        let is_to_come = match current_generated_lines(id, cx) {
-            Some(_) => make_to_change(id, source.clone(), cx),
-            None => is_being_made(id, cx),
-        };
-        if !is_to_come {
-            return false;
-        }
+    fn wait(self, id: DocumentId, cx: &mut App) {
         let store = GeneratedLinesStore::global(cx);
-        let source = source.clone();
-        let waiting = cx.subscribe(&store, move |_, ready: &GeneratedLinesReady, cx| {
-            if ready.document != id {
-                return;
+        let ready = cx.subscribe(&store, move |_, ready: &GeneratedLinesReady, cx| {
+            if ready.document == id {
+                act_after_waiting(id, cx);
             }
-            cx.set_global(Waiting::default());
-            let Some(open) = Open::of(id, cx) else {
-                return;
-            };
-            if self.place.revision == revision_of(&open, cx) {
-                self.clone().act(&open, cx);
-            } else {
-                tell(&open, &GeneratedEditError::NotMade(source.clone()), cx);
+        });
+        let changed = cx.subscribe(&store, move |_, changed: &GeneratedLinesChanged, cx| {
+            if changed.document == id && !is_being_made(id, cx) {
+                act_after_waiting(id, cx);
             }
         });
         cx.set_global(Waiting {
-            _for_lines: Some(waiting),
+            asked: Some(self),
+            _until_made: vec![ready, changed],
         });
-        true
+    }
+}
+
+fn act_after_waiting(id: DocumentId, cx: &mut App) {
+    let asked = std::mem::take(cx.default_global::<Waiting>()).asked;
+    let (Some(asked), Some(open)) = (asked, Open::of(id, cx)) else {
+        return;
+    };
+    if asked.place.revision == revision_of(&open, cx) {
+        asked.act(&open, cx);
+    } else {
+        tell_text(&open, "hss-change-not-ready", cx);
+    }
+}
+
+/// Whether Lines of `source` that can be changed are being made, or are now asked for.
+fn are_to_come(id: DocumentId, source: &HssId, cx: &mut App) -> bool {
+    match current_generated_lines(id, cx) {
+        Some(_) => make_to_change(id, source.clone(), cx),
+        None => is_being_made(id, cx),
     }
 }
 
@@ -245,16 +247,19 @@ fn line_at(open: &Open, place: Place, cx: &App) -> Result<EditableLine, Generate
     editable_line(document, &view, place.source, place.index)
 }
 
-/// The Line at `place` as the Grid and the picture show it, which an edit may have made old.
-fn shown_line(open: &Open, place: Place, cx: &App) -> Option<GeneratedAssLine> {
-    let source = HssBinding::of(open.session.read(cx).document())?.hss_id(place.source)?;
-    let view = generated_lines(open.id, cx)?;
-    view.lines.get(&source)?.get(place.index).cloned()
-}
-
+/// Does `act` with the Line at `place`. What was typed before is an edit of its own, as when the user leaves the Line.
 fn act_on(open: &Open, place: Place, act: Act, cx: &mut App) {
-    let seen = shown_line(open, place, cx);
-    Asked { place, seen, act }.act(open, cx);
+    let seen = generated_lines(open.id, cx).unwrap_or_default();
+    open.session.update(cx, |session, cx| {
+        session.commit_pending_edits(cx);
+        session.commit_draft(cx);
+    });
+    let place = Place {
+        revision: revision_of(open, cx),
+        ..place
+    };
+    let open = open.clone();
+    cx.defer(move |cx| Asked { place, seen, act }.act(&open, cx));
 }
 
 fn show_window(open: &Open, place: Place, line: EditableLine, cx: &mut App) {
@@ -559,4 +564,79 @@ pub(super) fn register(registry: &mut CommandRegistry) {
         act_on(&open, place, undo, cx);
         Ok(Value::Null)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::Duration;
+
+    use gpui::TestAppContext;
+    use hikari_shell::allow_hss_lua;
+
+    use super::*;
+    use crate::background_save::tests::Desk;
+
+    const SONG: &str = "HikariSub Source 1\n\n[style Song]\nfont: 40 Arial\n\n\
+        [karaoke kkkkkkkk] 0:01 0:03\nstyle: Song\n~ 0 hi\n~ 50 ka\n\n\
+        [template tttttttt]\ntemplater: aegisub\nclass: syl\nstyle: Song\nbody:\n  {\\frz!syl.i!}\n";
+
+    fn left_out(open: &Open, cx: &App) -> Vec<String> {
+        let document = open.session.read(cx).document();
+        let changes = HssBinding::of(document).unwrap().changes();
+        let place = |place: &hikari_hss::ChangePlace| {
+            let parts: Vec<String> = place.parts.iter().map(ToString::to_string).collect();
+            format!("{} {}", parts.join(" "), place.unit.as_deref().unwrap())
+        };
+        changes.map(|change| place(&change.place)).collect()
+    }
+
+    #[gpui::test]
+    fn a_line_asked_for_while_typing_is_the_one_the_user_saw(cx: &mut TestAppContext) {
+        let settle = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.run_until_parked();
+        };
+        let (_desk, open) = cx.update(|cx| {
+            let desk = Desk::new("change-after-typing", cx);
+            crate::generated_lines::install(cx);
+            let file = desk.folder.join("song.hss");
+            fs::write(&file, SONG).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let open = Open::of(desk.workspace.read(cx).active_document().unwrap(), cx).unwrap();
+            allow_hss_lua(open.id, cx);
+            (desk, open)
+        });
+        settle(cx);
+        let (line, sung) = cx.update(|cx| {
+            let line = open.session.read(cx).document().lines().next().unwrap();
+            (line.id, line.text.to_vec())
+        });
+        let typed_and_deleted = [[&sung[..], b"x"].concat(), sung.clone()];
+        let typed_before = [[b"{\\k20}fu", &sung[..]].concat()];
+        for (typed, left) in [
+            (&typed_and_deleted[..], "syl 2 ka"),
+            (&typed_before, "syl 3 ka"),
+        ] {
+            cx.update(|cx| {
+                let view = generated_lines(open.id, cx).unwrap();
+                let lines = view.lines.values().next().unwrap();
+                let index = lines.iter().position(|line| line.text.ends_with("ka"));
+                open.session.update(cx, |session, cx| {
+                    for text in typed {
+                        session.edit_draft_text(line, text.clone(), cx);
+                    }
+                });
+                let args = json!({ "line": line.0, "index": index.unwrap() });
+                CommandRegistry::dispatch_global(LEAVE_OUT, &args, None, cx).unwrap();
+            });
+            settle(cx);
+            cx.update(|cx| {
+                assert_eq!(left_out(&open, cx), [left]);
+                open.session.update(cx, |session, cx| session.undo(cx));
+            });
+            settle(cx);
+        }
+    }
 }
