@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use gpui::{
     App, IntoElement, MouseButton, MouseDownEvent, Pixels, RenderOnce, SharedString, Window, div,
-    prelude::*, px, svg,
+    prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_theme::{IconManifest, ThemeMetrics, TypeRole, UiFontStyled, bundled_icon_svg};
+use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled, bundled_icon_svg};
 
 use crate::controls::Button;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
+use crate::widgets::icon_shape;
 
 /// Standard inner content padding shared by dockable panel bodies (#1663).
 pub const PANEL_CONTENT_PADDING: f32 = ThemeMetrics::SPACING[2];
@@ -20,19 +21,15 @@ pub fn panel_padding_px() -> Pixels {
     px(PANEL_CONTENT_PADDING)
 }
 
-/// Resolves an icon role or bundled icon path to its `HikariAssets` SVG path when bundled.
-pub fn empty_state_icon_asset_path(icon: &str) -> Option<String> {
-    let trimmed = icon.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let role = trimmed
+/// The icon role `icon` names, by itself or as a bundled path, if HikariSub has it.
+fn empty_state_icon_role(icon: &str) -> Option<&str> {
+    let icon = icon.trim();
+    let role = icon
         .strip_prefix("hikari/icons/")
-        .or_else(|| trimmed.strip_prefix("icons/"))
-        .unwrap_or(trimmed);
+        .or_else(|| icon.strip_prefix("icons/"))
+        .unwrap_or(icon);
     let role = role.strip_suffix(".svg").unwrap_or(role);
-    let role = IconManifest::global().drawing(role, EMPTY_STATE_ICON_SIZE);
-    bundled_icon_svg(role).map(|_| format!("hikari/icons/{role}.svg"))
+    bundled_icon_svg(role).map(|_| role)
 }
 
 pub type EmptyStateAction = Arc<dyn Fn(&mut App) + Send + Sync>;
@@ -119,13 +116,9 @@ impl RenderOnce for EmptyStateView {
             .type_role(TypeRole::BODY, cx);
 
         if let Some(icon) = self.icon {
-            if let Some(asset_path) = empty_state_icon_asset_path(icon.as_ref()) {
-                column = column.child(
-                    svg()
-                        .path(asset_path)
-                        .size(px(EMPTY_STATE_ICON_SIZE))
-                        .text_color(muted),
-                );
+            if let Some(role) = empty_state_icon_role(icon.as_ref()) {
+                column =
+                    column.child(icon_shape(role, EMPTY_STATE_ICON_SIZE, cx).text_color(muted));
             } else {
                 column = column.child(div().text_color(muted).child(icon));
             }
@@ -181,23 +174,14 @@ mod tests {
         assert_eq!(PANEL_CONTENT_PADDING, ThemeMetrics::SPACING[2]);
         assert_eq!(panel_padding_px(), px(ThemeMetrics::SPACING[2]));
         assert_eq!(EMPTY_STATE_ICON_SIZE, 32.0);
-        assert_eq!(
-            empty_state_icon_asset_path("qc-notes").as_deref(),
-            Some("hikari/icons/32/qc-notes.svg")
-        );
-        assert_eq!(
-            empty_state_icon_asset_path("hikari/icons/reference.svg").as_deref(),
-            Some("hikari/icons/32/reference.svg")
-        );
-        assert_eq!(
-            empty_state_icon_asset_path("icons/automation.svg").as_deref(),
-            Some("hikari/icons/32/automation.svg")
-        );
-        assert_eq!(
-            empty_state_icon_asset_path("undo").as_deref(),
-            Some("hikari/icons/undo.svg")
-        );
-        assert_eq!(empty_state_icon_asset_path("nonexistent-icon-role"), None);
-        assert_eq!(empty_state_icon_asset_path(""), None);
+        for (icon, role) in [
+            ("qc-notes", Some("qc-notes")),
+            ("hikari/icons/reference.svg", Some("reference")),
+            ("icons/automation.svg", Some("automation")),
+            ("nonexistent-icon-role", None),
+            ("", None),
+        ] {
+            assert_eq!(empty_state_icon_role(icon), role);
+        }
     }
 }

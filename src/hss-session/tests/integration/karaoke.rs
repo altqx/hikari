@@ -1,4 +1,5 @@
 use crate::{MemoryIncludes, encode, line_of, open};
+use hikari_ass::{SaveOptions, load_ass};
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, DraftChange, Selection, SubtitleDocument,
 };
@@ -6,8 +7,11 @@ use hikari_editor_core::{
     EditorProblem, EditorTextRole, LineEditorState, SplitTimeMode, TimeFieldRole,
 };
 use hikari_grid_core::duplicate_lines;
-use hikari_hss::{GeneratedAssLine, HssId, MadePlace};
-use hikari_hss_session::{GeneratedView, edit_karaoke, with_generated_lines};
+use hikari_hss::{
+    CompileOptions, GeneratedAssLine, HssId, MadePlace, NoopGeneratorProvider, compile_to_ass,
+    parse_hss,
+};
+use hikari_hss_session::{GeneratedView, ShownScript, edit_karaoke, with_generated_lines};
 use hikari_subtitle::{DocumentTime, Line, LineId, SharedLine};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -295,6 +299,48 @@ fn the_line_editor_types_into_a_karaoke_block_and_splits_it_before_a_syllable() 
 }
 
 #[test]
+fn the_picture_shows_karaoke_as_a_compile_writes_it() {
+    let texts = |script: &[u8]| -> Vec<String> {
+        let document = load_ass(script).document;
+        let lines = document.lines().filter(|line| !line.comment);
+        lines
+            .map(|line| String::from_utf8(line.text.clone()).unwrap())
+            .collect()
+    };
+    let file = FILE.replace("  2 明日\n", "  1 明日|あした\n  1 #|た\n");
+    let mut session = session(&file);
+    let picture = |document: &SubtitleDocument| {
+        let options = SaveOptions::default();
+        texts(&ShownScript::default().write(document, None, &BTreeSet::new(), options))
+    };
+    let compiled = |file: &str| {
+        let hss = parse_hss(file.as_bytes()).document;
+        let options = CompileOptions::default();
+        let compiled = compile_to_ass(&hss, None, &NoopGeneratorProvider, &options);
+        texts(&compiled.unwrap().ass_bytes)
+    };
+    let shown = picture(session.document());
+    assert_eq!(shown[0], "{\\kf20}{\\kf60}a{\\kf20}ta {\\kf100}no");
+    assert_eq!(shown, compiled(&file));
+    let view = GeneratedView::default();
+    let on_video = with_generated_lines(session.document(), &view, &BTreeSet::new());
+    assert_eq!(on_video.lines().next().unwrap().text, shown[0].as_bytes());
+
+    let [main, ..] = ids(&session);
+    let typed = "{\\kf80\\-paint}ka|か{\\kf20}ta {\\kf100}no";
+    let mut draft = session.document().clone();
+    changed(&mut draft, main, |line| {
+        line.text = typed.as_bytes().to_vec()
+    });
+    let shown = picture(&draft);
+    assert_eq!(shown[0], "{\\kf80}ka{\\kf20}ta {\\kf100}no");
+    assert!(session.edit_draft_text(main, typed.as_bytes().to_vec()));
+    assert!(session.commit_draft());
+    assert_eq!(picture(session.document())[0], shown[0]);
+    assert_eq!(picture(session.document()), compiled(&saved(&session)));
+}
+
+#[test]
 fn a_generated_line_names_the_line_of_its_own_part() {
     let session = session(FILE);
     let id = |id| HssId::parse(id).unwrap();
@@ -400,6 +446,34 @@ fn a_split_in_the_line_editor_leaves_both_parts_their_syllables_and_times() {
         assert_eq!(saved(&session), FILE);
         editor.reload_from_session(&session);
     }
+}
+
+#[test]
+fn an_edit_of_a_block_that_is_selected_whole_stays_in_its_line() {
+    let (mut session, mut editor) = edit(FILE, 0);
+    let [main, kanji, translation] = ids(&session);
+    let next = line_of(session.document(), "k3m5x2qa", 0).id;
+    let select = |session: &mut DocumentSession, active| {
+        session.set_selection(Selection {
+            selected: BTreeSet::from([main, kanji, translation]),
+            ..Selection::single(active)
+        });
+    };
+    select(&mut session, main);
+    editor.reload_from_session(&session);
+    retype(&mut session, &mut editor, "a[あ]|ta_|na");
+    assert!(editor.choose_style(&mut session, "Kanji"));
+    let sung = FILE.replace("~ 100 no", "~ 100 na");
+    let sung = sung.replacen("] 5 7\nstyle: Romaji", "] 5 7\nstyle: Kanji", 1);
+    assert_eq!(saved(&session), sung);
+    assert!(editor.next_line(&mut session, true));
+    assert_eq!(session.selection().active, Some(next));
+
+    select(&mut session, kanji);
+    editor.reload_from_session(&session);
+    retype(&mut session, &mut editor, "{\\kf20}{\\kf80}今日{\\kf100}の");
+    assert!(editor.commit(&mut session));
+    assert_eq!(saved(&session), sung.replace("明日", "今日"));
 }
 
 #[test]

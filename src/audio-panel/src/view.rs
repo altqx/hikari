@@ -1868,7 +1868,7 @@ impl AudioPanelView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tap_key_down(event, cx) {
+        if self.is_typing_in_a_field() || self.tap_key_down(event, cx) {
             return;
         }
         let Some(action) = self.key_action(&event.keystroke, cx) else {
