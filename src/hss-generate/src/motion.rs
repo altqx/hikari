@@ -4,8 +4,9 @@ use hikari_hss::{
     BlockMeta, GeneratorContext, GeneratorFailure, HssBlock, HssId, MadePlace, MotionBlock,
     MotionFrame, parse_hss_number,
 };
-use hikari_motion_data::{FrameTimes, MotionFollow, MotionOptions, Track, follow_track};
+use hikari_motion_data::{FrameTimes, MotionFollow, MotionOptions, Track, follow_track, shift_at};
 use hikari_subtitle::{DocumentTime, Line};
+use std::borrow::Cow;
 
 const VERSION: u32 = 1;
 const NOT_COVERED: &str = "tracking-the-data-doesn-t-cover";
@@ -191,6 +192,10 @@ pub(crate) fn frame_times(
         let of_video = inputs.frame_times.clone();
         return of_video.ok_or(GeneratorFailure::NoFrameTimes);
     }
+    own_frame_times(motion)
+}
+
+fn own_frame_times(motion: &MotionBlock) -> Result<FrameTimes, GeneratorFailure> {
     let fixed = motion.frame_times.as_deref().unwrap_or_default();
     fixed
         .strip_prefix("fps ")
@@ -223,6 +228,24 @@ pub(crate) fn covers(
     let track = track_of(motion, &motion.track).ok()?;
     let options = options_of(motion).ok()?;
     Some(follow_track(document, line, first, &times, &track, &options, "").is_some())
+}
+
+/// How far the block moves `line` at `ms` of a video with `video` times, in script pixels.
+pub(crate) fn shift(
+    motion: &MotionBlock,
+    document: &SubtitleDocument,
+    line: &Line,
+    video: &FrameTimes,
+    ms: i64,
+) -> Option<[f64; 2]> {
+    let times = match takes_video_frame_times(motion) {
+        true => Cow::Borrowed(video),
+        false => Cow::Owned(own_frame_times(motion).ok()?),
+    };
+    let (first, _) = motion.frames?;
+    let track = track_of(motion, &motion.track).ok()?;
+    let options = options_of(motion).ok()?;
+    shift_at(document, line, first, &times, &track, &options, ms)
 }
 
 fn moved(time: DocumentTime, by: i64) -> DocumentTime {

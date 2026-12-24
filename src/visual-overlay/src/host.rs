@@ -5,23 +5,26 @@ use std::sync::Arc;
 
 use gpui::{App, Entity};
 use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection};
-use hikari_hss_generate::{kept_gradients, set_gradient};
+use hikari_hss_generate::{kept_gradients, motion_shift, set_gradient};
 use hikari_hss_session::HssBinding;
+use hikari_motion_data::FrameTimes;
 use hikari_seams::{FontEnvironment, TextMeasurePort};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, LineSpan, LineText, LogSeverity, PreviewSource, ServiceRegistryGlobal,
-    SettingsHandle, VideoChange, WorkspaceHandle, active_theme, hide_from_video, line_selection,
-    log_notice, media_session_in, select_in_line, show_on_video,
+    SettingsHandle, VideoChange, WorkspaceHandle, active_theme, generated_lines, hide_from_video,
+    line_selection, log_notice, media_session_in, picture_shows_generated_lines, select_in_line,
+    show_on_video, unseen_generated_sources,
 };
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
     AllTagsSetting, BatchPicker, Family, Gesture, GradientRefusal, GradientSpec, HandleColours,
-    KeptGradient, LegacyTimebase, PointerShape, PreviewLines, ShapePreset, ToolNotice, VideoView,
-    VisualHost, VisualTool as LogicVisualTool, family_info,
+    KeptGradient, LegacyTimebase, PointF, PointerShape, PreviewLines, ShapePreset, ToolNotice,
+    VideoView, VisualHost, VisualTool as LogicVisualTool, family_info,
 };
 
 use crate::grid_lines::{ShownLines, filter_ignored_in_actions};
+use crate::motion_window::motion_times;
 use crate::paint::LabelFont;
 use crate::preset_lists::PresetList;
 use crate::views::{family_tooltip_ftl, notice_text, translate};
@@ -42,7 +45,10 @@ pub(crate) fn line_texts(texts: Vec<(LineId, Vec<u8>)>) -> VideoChange {
 
 pub(crate) struct VisualHostState {
     pub shell: WindowId,
+    pub family: Family,
     pub view: VideoView,
+    /// How far the picture shows the active Line from its own place, in script pixels. A gesture keeps it.
+    pub motion: PointF,
     pub gesture: Option<Gesture>,
     pub committed_revision: Option<u64>,
     pub picker: BatchPicker,
@@ -50,6 +56,7 @@ pub(crate) struct VisualHostState {
     pub handle_colours: HandleColours,
     pub timebase: LegacyTimebase,
     pub timeline_generation: u64,
+    frame_times: OnceCell<Option<FrameTimes>>,
     pub video_time_ms: i64,
     pub has_video: bool,
     pub playing: bool,
@@ -73,7 +80,9 @@ impl VisualHostState {
     pub fn new(shell: WindowId) -> Self {
         Self {
             shell,
+            family: Family::Crosshair,
             view: VideoView::default(),
+            motion: PointF::default(),
             gesture: None,
             committed_revision: None,
             picker: BatchPicker::default(),
@@ -81,6 +90,7 @@ impl VisualHostState {
             handle_colours: HandleColours::default(),
             timebase: LegacyTimebase::default(),
             timeline_generation: 0,
+            frame_times: OnceCell::new(),
             video_time_ms: 0,
             has_video: false,
             playing: false,
@@ -165,6 +175,7 @@ impl VisualHostState {
             if generation != self.timeline_generation {
                 self.timebase = LegacyTimebase::from_timecodes(media.timeline().timecodes());
                 self.timeline_generation = generation;
+                self.frame_times.take();
             }
             if self.fonts.generation != media.font_environment().generation {
                 self.fonts = media.font_environment().clone();
@@ -189,6 +200,40 @@ impl VisualHostState {
                     .clamp(0, 100) as i32,
             );
         }
+
+        if self.gesture.is_none() {
+            let active = session_entity(self.shell, cx)
+                .and_then(|session| session.read(cx).session().selection().active);
+            self.motion = active.map_or_else(PointF::default, |line| self.motion_of(line, cx));
+        }
+    }
+
+    fn motion_of(&self, line: LineId, cx: &App) -> PointF {
+        let motion = || {
+            let turns = matches!(self.family, Family::RotationZ | Family::RotationXY);
+            if !turns && !matches!(self.family, Family::Position | Family::Move | Family::Scale) {
+                return None;
+            }
+            let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+            let id = workspace.active_in(self.shell)?;
+            let made = generated_lines(id, cx).filter(|_| picture_shows_generated_lines(id, cx))?;
+            let session = workspace.session(id, cx)?;
+            let document = session.document();
+            let source = HssBinding::of(document)?.hss_id(line)?;
+            if !made.is_replaced(&source) || unseen_generated_sources(id, cx).contains(&source) {
+                return None;
+            }
+            let draft = session.draft_record().filter(|draft| draft.id == line);
+            let line = draft.as_ref().or(document.line(line).map(|line| &**line))?;
+            if turns && line.text.windows(5).any(|tag| tag == b"\\org(") {
+                return None;
+            }
+            let times = self
+                .frame_times
+                .get_or_init(|| motion_times(self.shell, cx));
+            motion_shift(document, line, times.as_ref()?, self.video_time_ms)
+        };
+        motion().map_or_else(PointF::default, |[x, y]| PointF::new(x as f32, y as f32))
     }
 }
 
@@ -202,6 +247,7 @@ pub(crate) fn smoothing_setting_id(family: Family) -> Option<&'static str> {
 
 pub(crate) struct VisualHostBridge<'a> {
     pub state: &'a mut VisualHostState,
+    view: VideoView,
     session_entity: Option<Entity<DocumentSessionEntity>>,
     text_measure: Option<Arc<dyn TextMeasurePort>>,
     shown: OnceCell<ShownLines>,
@@ -217,6 +263,7 @@ impl<'a> VisualHostBridge<'a> {
             .map(|reg| Arc::clone(reg.text_measure()))
             .filter(|tm| !tm.is_noop());
         Self {
+            view: state.view.moved_by(state.motion),
             state,
             session_entity,
             text_measure,
@@ -288,7 +335,7 @@ impl<'a> VisualHostBridge<'a> {
 
 impl VisualHost for VisualHostBridge<'_> {
     fn view(&self) -> &VideoView {
-        &self.state.view
+        &self.view
     }
 
     fn session(&self) -> Option<&DocumentSession> {
@@ -495,6 +542,14 @@ impl VisualHost for VisualHostBridge<'_> {
         self.state.video_time_ms
     }
 
+    fn shown_beside(&self, line: LineId) -> PointF {
+        if self.active_line() == Some(line) {
+            return PointF::default();
+        }
+        let (of_line, of_view) = (self.state.motion_of(line, self.cx), self.state.motion);
+        PointF::new(of_line.x - of_view.x, of_line.y - of_view.y)
+    }
+
     fn timebase(&self) -> LegacyTimebase {
         self.state.timebase.clone()
     }
@@ -586,15 +641,20 @@ impl VisualHost for VisualHostBridge<'_> {
 #[cfg(test)]
 mod tests {
     use crate::window_tools::visual_tools;
-    use gpui::{App, AppContext as _, Entity};
+    use gpui::{App, AppContext as _, Entity, Modifiers, MouseButton};
     use hikari_document::{Selection, SubtitleDocument};
-    use hikari_hss_session::{HssBinding, open_hss};
+    use hikari_hss::HssId;
+    use hikari_hss_session::{GeneratedView, HssBinding, open_hss};
+    use hikari_seams::{Point2D, Rect2D, Timecodes, VideoMetadata, VideoViewport};
     use hikari_settings::WindowId;
     use hikari_shell::{
-        DocumentSessionEntity, MediaSessionEntity, MediaSessionHandle, WorkspaceEntity,
-        WorkspaceHandle, install_shell_globals,
+        DocumentSessionEntity, GeneratedLinesStore, MediaSessionEntity, MediaSessionHandle,
+        VideoPointerEvent, VideoPointerKind, WorkspaceEntity, WorkspaceHandle,
+        install_shell_globals,
     };
     use hikari_visual_tools::{Family, Key, keys};
+    use std::sync::Arc;
+    use std::time::Instant;
 
     const HEAD: &str = "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 640 360\n\n[style Default]\nfont: 40 Arial\n\n";
     const LINES: &str =
@@ -698,6 +758,116 @@ mod tests {
             assert_eq!(accel(cx), shown);
             session.update(cx, |s, cx| s.undo(cx));
             assert_eq!(saved(&session, cx), before);
+        });
+    }
+
+    #[test]
+    fn the_handle_stands_on_the_text_that_a_motion_moves_and_drags_its_source() {
+        const VIDEO: Rect2D = Rect2D::new(0.0, 0.0, 640.0, 360.0);
+        let viewport = VideoViewport {
+            script_width: 640.0,
+            script_height: 360.0,
+            video_width: 640,
+            video_height: 360,
+            stage_rect: VIDEO,
+            image_rect: VIDEO,
+            ..VideoViewport::default()
+        };
+        let lines = "@aaaaaaaa 1 1.4\nstyle: Default\n> {\\pos(200,100)}Sign\n\n@bbbbbbbb 1 1.4\nstyle: Default\n> {\\pos(50,60)}Post\n";
+        let motion = "\n[motion cccccccc]\nsource: aaaaaaaa\nfps: 10\nsize: 640 360\nframes: 10 13\nplayres: 640 360\ngenerator: 1\ntrack:\n  100 100 100 100 0\n  110 100 100 100 0\n  120 105 100 100 0\n  130 100 100 100 0\n";
+        with_open_file(format!("{HEAD}{lines}{motion}"), move |session, cx| {
+            let before = saved(&session, cx);
+            let workspace = cx.global::<WorkspaceHandle>().0.clone();
+            let id = workspace.read(cx).active_document().expect("open");
+            let media = cx.global::<MediaSessionHandle>().0.clone();
+            media.update(cx, |media, cx| {
+                let size = VideoMetadata {
+                    width: 640,
+                    height: 360,
+                    frame_count: 100,
+                    duration_ms: 10_000,
+                    ..VideoMetadata::default()
+                };
+                media.set_video(None, size, Timecodes::cfr(10, 1, 100), Vec::new(), cx);
+                media.seek_ms(1_200, Instant::now(), cx);
+            });
+            let store = GeneratedLinesStore::global(cx);
+            let sign = HssId::parse("aaaaaaaa").expect("an id");
+            let made = GeneratedView {
+                lines: Arc::new([(sign, Vec::new())].into()),
+                ..GeneratedView::default()
+            };
+            store.update(cx, |store, cx| store.set(id, Some(made), cx));
+            let lines: Vec<_> = session.read(cx).document().lines().map(|l| l.id).collect();
+            session.update(cx, |s, cx| s.set_selection(Selection::single(lines[0]), cx));
+
+            let tools = visual_tools(WindowId(0), cx);
+            let handles = |family: Family, cx: &mut App| {
+                tools.update(cx, |tools, cx| {
+                    if tools.active_family() != family {
+                        tools.select_family(family, cx);
+                    }
+                    let named = &tools.active_overlay(&viewport, cx).named;
+                    let places = named.iter().map(|handle| handle.path[0]);
+                    places.map(|at| (at.x, at.y)).collect::<Vec<_>>()
+                })
+            };
+            let pointer = |kind, button, (x, y), cx: &mut App| {
+                let event = VideoPointerEvent {
+                    kind,
+                    position: Point2D::new(x, y),
+                    button: Some(button),
+                    modifiers: Modifiers::none(),
+                };
+                tools.update(cx, |tools, cx| tools.handle_pointer(&event, &viewport, cx));
+            };
+            let has = |text: &str, cx: &App| {
+                let file = saved(&session, cx);
+                assert!(file.contains(text), "{file}");
+            };
+
+            assert_eq!(handles(Family::Position, cx), [(220.0, 105.0)]);
+            pointer(
+                VideoPointerKind::Down,
+                MouseButton::Left,
+                (220.0, 105.0),
+                cx,
+            );
+            pointer(
+                VideoPointerKind::Move,
+                MouseButton::Left,
+                (250.0, 125.0),
+                cx,
+            );
+            assert_eq!(handles(Family::Position, cx), [(250.0, 125.0)]);
+            pointer(VideoPointerKind::Up, MouseButton::Left, (250.0, 125.0), cx);
+            has("{\\pos(230,120)}Sign", cx);
+            assert_eq!(handles(Family::Position, cx), [(250.0, 125.0)]);
+            session.update(cx, |s, cx| s.undo(cx));
+            assert_eq!(saved(&session, cx), before);
+
+            pointer(
+                VideoPointerKind::Down,
+                MouseButton::Right,
+                (320.0, 205.0),
+                cx,
+            );
+            pointer(VideoPointerKind::Up, MouseButton::Right, (320.0, 205.0), cx);
+            has("{\\pos(300,200)}Sign", cx);
+            assert_eq!(handles(Family::Scale, cx)[0], (320.0, 205.0));
+
+            media.update(cx, |media, cx| media.seek_ms(1_300, Instant::now(), cx));
+            assert_eq!(handles(Family::Scale, cx)[0], (330.0, 200.0));
+            tools.update(cx, |tools, cx| tools.pick_lines(lines.clone(), cx));
+            assert_eq!(
+                handles(Family::Position, cx),
+                [(330.0, 200.0), (50.0, 60.0)]
+            );
+            store.update(cx, |store, cx| store.set_shown(id, false, cx));
+            assert_eq!(
+                handles(Family::Position, cx),
+                [(300.0, 200.0), (50.0, 60.0)]
+            );
         });
     }
 

@@ -43,7 +43,7 @@ pub use lua_code::{
 pub use media_reads::reads_frame_times;
 pub use motion_edit::{
     MotionExtension, MotionRefusal, SelectedMotion, check_extend_motion, extend_motion,
-    remove_motion, selected_motion, set_motion,
+    motion_shift, remove_motion, selected_motion, set_motion,
 };
 pub use quicker::quicker_blocks;
 pub use scratch::{WholeFile, generated_line, source_document};
