@@ -411,6 +411,7 @@ pub(super) fn accept_on_enter<V: EventEmitter<Accepted> + 'static>(
 
 pub(super) struct BranchName {
     field: Entity<InputState>,
+    old_name: SharedString,
     branches: Vec<LocalBranch>,
 }
 
@@ -421,8 +422,18 @@ impl BranchName {
         self.field.read(cx).value().trim().to_owned()
     }
 
+    fn is_new(&self, cx: &App) -> bool {
+        *self.text(cx) != *self.old_name
+    }
+
     fn problem(&self, cx: &App) -> Option<BranchNameProblem> {
-        branch_name_problem(&self.text(cx), &self.branches)
+        let is_new = self.is_new(cx);
+        let problem = || branch_name_problem(&self.text(cx), &self.branches);
+        is_new.then(problem).flatten()
+    }
+
+    fn can_accept(&self, cx: &App) -> bool {
+        self.is_new(cx) && self.problem(cx).is_none()
     }
 }
 
@@ -463,7 +474,7 @@ pub(super) fn branch_name(
 ) -> (DialogSpec, Entity<BranchName>) {
     let name = SharedString::from(name.to_owned());
     let body = cx.new(|cx| {
-        let field = cx.new(|cx| InputState::new(window, cx).default_value(name));
+        let field = cx.new(|cx| InputState::new(window, cx).default_value(name.clone()));
         cx.subscribe(
             &field,
             |this: &mut BranchName, _, event: &InputEvent, cx| match event {
@@ -471,12 +482,16 @@ pub(super) fn branch_name(
                     cx.notify();
                     cx.refresh_windows();
                 }
-                InputEvent::PressEnter { .. } if this.problem(cx).is_none() => cx.emit(Accepted),
+                InputEvent::PressEnter { .. } if this.can_accept(cx) => cx.emit(Accepted),
                 _ => {}
             },
         )
         .detach();
-        BranchName { field, branches }
+        BranchName {
+            field,
+            old_name: name,
+            branches,
+        }
     });
     let field = body.read(cx).field.clone();
     field.update(cx, |field, cx| {
@@ -493,7 +508,7 @@ pub(super) fn branch_name(
         .button_state(move |id, cx| {
             (id == GO).then(|| DialogButtonLook {
                 label: None,
-                enabled: state.read(cx).problem(cx).is_none(),
+                enabled: state.read(cx).can_accept(cx),
             })
         })
         .default_button(GO)
