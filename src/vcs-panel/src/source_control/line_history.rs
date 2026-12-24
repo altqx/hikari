@@ -100,7 +100,7 @@ fn pick_version(
     let entries = history.entries.iter().enumerate();
     let mut items: Vec<QuickPickItem> = entries
         .map(|(index, entry)| QuickPickItem {
-            icon: "commit".to_owned(),
+            icon: "git-commit".to_owned(),
             description: who_and_when(&entry.commit, cx),
             detail: what_changed(entry, cx),
             ..QuickPickItem::new(index.to_string(), entry.commit.summary.clone())

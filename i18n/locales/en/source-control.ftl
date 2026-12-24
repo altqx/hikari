@@ -111,6 +111,10 @@ source-control-and-more = … and { $count } more
 source-control-untrusted-banner = Commit, pull and push in { $name } wait for trust
 source-control-trust-first = Trust this folder first
 source-control-needs-repository = Open a file or folder in a Git repository first
+source-control-publish-git-is-busy = Git is working in this repository. Wait until it is done.
+source-control-publish-needs-commit = Make a first commit, then you can publish it
+source-control-publish-needs-branch = Switch to a branch first
+source-control-publish-has-remote = This repository already has a remote. Push sends your commits there.
 source-control-trust-to-commit = Trust this folder to commit
 source-control-merge-in-progress =
     { $conflicts ->
@@ -364,6 +368,7 @@ source-control-touch-key = Touch your security key to go on
 source-control-new-host-title = Unknown server
 source-control-new-host-question = SSH connects to { $name } for the first time. Trust it only if this is the key the server’s owner gives:
 source-control-trust-host = Trust this host
+source-control-no-password-store = Your system’s password store can’t be used now
 source-control-not-signed-in = The sign-in is missing, or the site refused it
 source-control-server-not-trusted = SSH doesn’t trust the server’s key. The details say why.
 

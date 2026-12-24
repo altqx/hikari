@@ -86,13 +86,14 @@ pub(super) fn say(cx: &mut AsyncWindowContext, severity: LogSeverity, id: &'stat
     });
 }
 
-pub(super) fn reason_of(failure: &VcsFailure, cx: &App) -> SharedString {
+pub(crate) fn reason_of(failure: &VcsFailure, cx: &App) -> SharedString {
     match failure.problem {
         VcsProblem::Conflict => tr(cx, "source-control-has-conflicts"),
         VcsProblem::TimedOut => tr(cx, "source-control-took-too-long"),
         VcsProblem::Untrusted => tr(cx, "source-control-trust-first"),
         VcsProblem::PushRejected => tr(cx, "source-control-pull-first"),
         VcsProblem::SignInNeeded => tr(cx, "source-control-not-signed-in"),
+        VcsProblem::NoCredentialStore => tr(cx, "source-control-no-password-store"),
         VcsProblem::NoCommitter => tr(cx, "source-control-no-committer"),
         VcsProblem::HostNotTrusted => tr(cx, "source-control-server-not-trusted"),
         VcsProblem::ChangedMeanwhile => tr(cx, "source-control-changed-meanwhile"),

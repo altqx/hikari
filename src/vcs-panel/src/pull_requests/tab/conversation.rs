@@ -172,7 +172,7 @@ impl PullRequestView {
                         .children(icon_element("verified", ICON, good, false, window, cx))
                         .child(tr(cx, "source-control-pr-verified"))
                 });
-                line("commit", c.muted, summary.clone().into())
+                line("git-commit", c.muted, summary.clone().into())
                     .child(
                         div()
                             .flex_shrink_0()

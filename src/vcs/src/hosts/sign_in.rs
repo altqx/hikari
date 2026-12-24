@@ -260,7 +260,7 @@ fn sign_in_again() -> VcsFailure {
 
 fn store_failure(what: &str) -> VcsFailure {
     VcsFailure::new(
-        VcsProblem::Failed,
+        VcsProblem::NoCredentialStore,
         format!("The sign-in can't be {what} in the system's credential store."),
     )
 }
