@@ -1,5 +1,5 @@
 use hikari_document::{DocumentId, DocumentSession, LineId, SubtitleDocument};
-use hikari_tools::reference_navigation::{LinkedMatch, Occurrence, seek_occurrences_for_line};
+use hikari_tools::reference_navigation::{LinkedMatch, Occurrence, seek_occurrences};
 
 use crate::comparison::ReferenceComparison;
 
@@ -123,7 +123,7 @@ impl ReferenceNavigation {
                     return NavigationStep::default();
                 };
                 self.linked_match
-                    .set(&seek_occurrences_for_line(reference_document, line));
+                    .set(&seek_occurrences(reference_document, document, line));
             }
         }
         NavigationStep {
@@ -177,9 +177,10 @@ impl ReferenceNavigation {
 
 #[cfg(test)]
 mod tests {
-    use hikari_ass::load_ass;
+    use hikari_ass::{load_ass, load_srt};
     use hikari_document::Selection;
     use hikari_grid_core::LineComparison;
+    use hikari_hss_session::open_hss;
 
     use super::*;
 
@@ -196,6 +197,48 @@ mod tests {
     fn select_row(session: &mut DocumentSession, row: usize) {
         let line = session.document().lines().nth(row).unwrap().id;
         session.set_selection(Selection::single(line));
+    }
+
+    #[test]
+    fn lines_that_touch_match_at_the_coarser_precision_of_the_two_files() {
+        let ass = |cut: &str| session(&[("0:01:12.00", cut), (cut, "0:01:16.00")]);
+        let srt = |cut: &str| {
+            let text = format!(
+                "1\n00:01:12,000 --> 00:01:{cut}\na\n\n2\n00:01:{cut} --> 00:01:16,000\nb\n"
+            );
+            DocumentSession::from_loaded(load_srt(text.as_bytes()))
+        };
+        let hss = |cut: &str| {
+            let text = format!(
+                "HikariSub Source 1\nseed: q4m7d2xa\n\n[style Default]\nfont: 48 Arial\n\n\
+                 @k3m5x2qa 72 {cut}\nstyle: Default\n> a\n\n@k3m5x2qb {cut} 76\nstyle: Default\n> b\n"
+            );
+            DocumentSession::from_loaded(open_hss(text.as_bytes(), None))
+        };
+        for (case, reference, mut editing, row, matched) in [
+            (".ass cut", srt("14,417"), ass("0:01:14.41"), 1, (1, 1)),
+            (".ass rounded", srt("14,417"), ass("0:01:14.42"), 0, (0, 1)),
+            (".srt edited", ass("0:01:14.42"), srt("14,417"), 1, (1, 1)),
+            (".hss, .ass", hss("74.417"), ass("0:01:14.41"), 1, (1, 1)),
+            (".hss, .srt", srt("14,420"), hss("74.417"), 1, (0, 2)),
+        ] {
+            select_row(&mut editing, row);
+            let mut navigation = ReferenceNavigation::default();
+            navigation.set_linked(
+                true,
+                &LinkedSource {
+                    target: Some((DocumentId(1), &editing)),
+                    reference: Some((DocumentId(2), reference.document())),
+                    comparison: None,
+                },
+            );
+            let (row, length) = matched;
+            assert_eq!(
+                navigation.linked_match().candidates(),
+                [Occurrence { row, length }],
+                "{case}"
+            );
+        }
     }
 
     struct Paired(Vec<LineComparison>);
