@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use hikari_ass::{ass_line_text, load_ass};
+use hikari_hss::is_view_state_key;
 use hikari_subtitle::{DocumentParts, LineFields, Record, SectionKind, SharedLine, SourceSpan};
 use serde::{Deserialize, Serialize};
 
@@ -363,6 +364,9 @@ fn extract_parsed_ass(doc: &DocumentParts<SharedLine>, eol: &'static str) -> Par
                 for rec in section.records.iter() {
                     if let Record::Property(prop) = rec {
                         let k = String::from_utf8_lossy(&prop.key).trim().to_owned();
+                        if section.kind == SectionKind::ScriptInfo && is_view_state_key(&k) {
+                            continue;
+                        }
                         let v = String::from_utf8_lossy(&prop.value).trim().to_owned();
                         let raw = raw_span_string(&doc.source, prop.span.offset, prop.span.length);
                         entries.push((k, v, raw));

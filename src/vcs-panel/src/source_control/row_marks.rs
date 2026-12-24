@@ -13,7 +13,7 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, HotkeyWindow, I18nHandle, LocaleChanged, PickRequest, ProblemsHandle,
-    QuickPickItem, SettingsChanged, SettingsHandle, WorkspaceHandle, pick_from,
+    QuickPickItem, SettingsChanged, SettingsHandle, WorkspaceHandle, pick_from, show_line_in_grid,
 };
 use hikari_vcs::{
     FileVersion, GitEngine, LineField, RowChange, RowChangeKind, VCS_ROW_MARKS_SOURCE, VcsCommit,
@@ -294,15 +294,15 @@ impl RowMarks {
     }
 
     fn go_to_change(&self, is_next: bool, cx: &mut Context<Self>) {
-        let Some((_, session)) = Self::active_session(cx) else {
+        let Some((document, session)) = Self::active_session(cx) else {
             return;
         };
         let shown = self.source_control.read(cx).app().shown_lines(cx);
         let found = {
             let session = session.read(cx);
             let active = session.selection().active;
-            let document = session.document();
-            let rows: HashMap<LineId, usize> = document
+            let rows: HashMap<LineId, usize> = session
+                .document()
                 .lines()
                 .enumerate()
                 .map(|(row, line)| (line.id, row))
@@ -322,6 +322,7 @@ impl RowMarks {
                     session.set_selection(Selection::single(line), cx);
                 }
             });
+            show_line_in_grid(document, line, cx);
         }
     }
 

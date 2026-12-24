@@ -24,6 +24,8 @@ pub enum Compared {
     WorkingTree,
     /// The last commit, and what is staged.
     Staged,
+    /// A file in conflict before the merge, and on disk with its conflict markers.
+    Unmerged,
     /// A commit's first parent, and the commit.
     Commit(String),
     Between {
@@ -89,6 +91,12 @@ impl GitEngine {
             Compared::WorkingTree => {
                 let [stored] = self.find_stored(repo, [format!(":0:{was_at}")])?;
                 let old = self.stored_as_on_disk(repo, was_at, stored)?;
+                (old, self.on_disk(repo, path)?)
+            }
+            Compared::Unmerged => {
+                let names = [format!(":2:{was_at}"), format!(":0:{was_at}")];
+                let [before, staged] = self.find_stored(repo, names)?;
+                let old = self.stored_as_on_disk(repo, was_at, before.or(staged))?;
                 (old, self.on_disk(repo, path)?)
             }
             Compared::Staged => {

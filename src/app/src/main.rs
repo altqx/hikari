@@ -1860,6 +1860,7 @@ fn run() -> ExitCode {
                             if !quit_after_first {
                                 let_plugins_start(cx);
                                 start_marketplace(cx);
+                                source_control::follow_files(cx);
                             }
 
                             if quit_after_first && idle_ms == 0 {

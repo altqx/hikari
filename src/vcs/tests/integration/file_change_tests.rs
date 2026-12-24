@@ -308,6 +308,13 @@ fn a_finished_merge_is_staged_and_on_disk_unless_the_file_changed() {
     assert_eq!((merge.conflicts.len(), merge.merged_alone), (1, 1));
     let result = merge.result(&[MergeAnswer::Theirs]).unwrap();
     let with_markers = fs::read(folder.join("[v2] ep01.ass")).unwrap();
+    let shown = repo.change("[v2] ep01.ass", Compared::Unmerged);
+    let yours = EPISODE.replace("First", "Yours");
+    assert_eq!(texts(&shown), (yours.as_bytes(), &*with_markers));
+    let hunks = diff_text(yours.as_bytes(), &with_markers);
+    let part = ChangedPart::Hunks(&hunks);
+    engine.stage_part(folder, &shown, part).unwrap_err();
+    assert!(engine.looks_unmerged(folder, "[v2] ep01.ass"));
     repo.write("[v2] ep01.ass", "written by hand");
     let refused = engine.finish_merge(folder, &merge, &result).unwrap_err();
     assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile);
