@@ -245,7 +245,7 @@ Q929, Q946. **Export recipe…** (the window's footer) writes, side by side, wit
 
 **Copy command** puts the command line on the clipboard once its files are written.
 
-The recipe has every choice that differs from a mux without a preset, so it needs no preset either, and names files from its own folder. The JSON and the command line use the paths of this run, and the compiled ASS and the fonts in a folder beside them (`<name>.mux-files/`), so they run without HikariSub and make the same file.
+The recipe has every choice that differs from a mux without a preset, so it needs no preset either, and names files from its own folder. Its output and title keep their name parts (`{episode}`), so the next episode can include it. The JSON and the command line use the paths of this run, and the compiled ASS and the fonts in a folder beside them (`<name>.mux-files/`), so they run without HikariSub and make the same file.
 
 A file that is there already is never replaced, except when the user agrees to it, or gives `--force`. The file dialog asks only about the file chosen there, so the window asks about the others.
 

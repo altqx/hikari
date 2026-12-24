@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::mux::error::refuse_redirected_messages;
-use crate::mux::presets::{Expand, pattern_for, stays_inside};
+use crate::mux::presets::{Expand, NamePatterns, stays_inside};
 use crate::mux::recipes::{TRACK_PROPERTIES, bad_recipe, join_shell_options, split_shell_options};
 use crate::mux::{
     AddedFile, ChapterSourceChoice, MuxAttachmentPlan, MuxError, MuxPlan, MuxSource, MuxTrackPlan,
@@ -622,6 +622,7 @@ pub struct PicksBefore<'a> {
     /// `without` with `own` applied.
     pub with: &'a MuxPlan,
     pub own: &'a MuxPicks,
+    pub names: &'a NamePatterns,
     /// The fonts that the font check found, by name, and whether the user keeps one or leaves it
     /// out against the check.
     pub fonts: &'a [(String, Option<bool>)],
@@ -637,7 +638,11 @@ pub fn changed_picks(
     relative: impl Fn(&Path) -> Option<String>,
 ) -> Result<MuxPicks, MuxError> {
     let PicksBefore {
-        without, with, own, ..
+        without,
+        with,
+        own,
+        names,
+        ..
     } = before;
     fn pick<T: PartialEq, P: Clone>(
         [now, with, without]: [&T; 3],
@@ -658,7 +663,7 @@ pub fn changed_picks(
     } else if plan.output_path == without.output_path {
         None
     } else {
-        relative(&plan.output_path).and_then(|output| pattern_for(&output, place.tokens))
+        relative(&plan.output_path).and_then(|output| names.of_output(&output, place.tokens))
     };
     let options = [
         &plan.additional_options,
@@ -717,13 +722,13 @@ pub fn changed_picks(
         [&plan.title, &with.title, &without.title],
         &own.title,
         |title| match title.as_deref().unwrap_or_default() {
-            title if title.contains(['{', '}']) => Err(MuxError::UnknownNamePart {
-                part: title.to_owned(),
-            }),
             "" => Ok(String::new()),
-            title => pattern_for(title, place.tokens).ok_or_else(|| MuxError::UnknownNamePart {
-                part: title.to_owned(),
-            }),
+            title => {
+                let pattern = names.of_title(title, place.tokens);
+                pattern.ok_or_else(|| MuxError::UnknownNamePart {
+                    part: title.to_owned(),
+                })
+            }
         },
     )?;
     picks.chapters = pick(
@@ -897,6 +902,7 @@ fn changed_attachments(
         with,
         own,
         fonts,
+        ..
     } = before;
     let mut picks = own.attachment.clone();
     let added = |plan: &'_ MuxPlan| {
@@ -1187,6 +1193,7 @@ mod tests {
             without: &without,
             with: &with,
             own: &own,
+            names: &NamePatterns::default(),
             fonts: &[],
         };
         assert_eq!(changed_picks(&with, before, place, in_show).unwrap(), own);
@@ -1220,6 +1227,7 @@ mod tests {
             without: &without,
             with: &without,
             own: &MuxPicks::default(),
+            names: &NamePatterns::default(),
             fonts: &[],
         };
         let none = changed_picks(&without, unchanged, place, in_show).unwrap();
@@ -1263,6 +1271,7 @@ mod tests {
             without: &without,
             with: &with,
             own: &read,
+            names: &NamePatterns::default(),
             fonts: &[],
         };
         let picks = changed_picks(&plan, before, place, in_show).unwrap();
@@ -1283,6 +1292,7 @@ mod tests {
             without: &with_series,
             with: &with_series,
             own: &MuxPicks::default(),
+            names: &NamePatterns::default(),
             fonts: &[],
         };
         let mut plan = with_series.clone();
@@ -1325,6 +1335,7 @@ mod tests {
             without: &without,
             with: &without,
             own: &own,
+            names: &NamePatterns::default(),
             fonts: &[],
         };
         let changed = |plan: &MuxPlan| changed_picks(plan, before, place, relative).unwrap();

@@ -298,6 +298,7 @@ fn export_recipe(
         plan: &ready.plan,
         video: &ready.video,
         script: &ready.script,
+        names: &ready.names,
         fonts: &ready.chosen_fonts,
     };
     let beside = || file.with_extension("");
