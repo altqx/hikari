@@ -37,3 +37,5 @@ project-ask-before-changing-them-on = Pytaj przed ich zmianą przy zapisie
 project-this-project-has-its-own-7bac3c1b = Ten projekt ma własne skrypty lub ustawienia wtyczek. Zaufaj “{ $arg1 }”, aby je uruchomić.
 
 project-trust-folder = Zaufaj folderowi
+
+project-trust-folder-ask = Zaufaj folderowi…

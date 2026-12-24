@@ -37,3 +37,5 @@ project-ask-before-changing-them-on = ถามก่อนเปลี่ยน
 project-this-project-has-its-own-7bac3c1b = โปรเจกต์นี้มีสคริปต์หรือการตั้งค่าปลั๊กอินของตัวเอง เชื่อถือ “{ $arg1 }” เพื่อเรียกใช้
 
 project-trust-folder = เชื่อถือโฟลเดอร์
+
+project-trust-folder-ask = เชื่อถือโฟลเดอร์…

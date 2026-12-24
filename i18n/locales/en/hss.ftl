@@ -204,12 +204,6 @@ hss-bar-run-templates = Run templates
 
 hss-bar-run-graphs = Run graphs
 
-hss-bar-trust-folder = Trust this folder…
-
-hss-trust-folder-title = Trust this folder?
-
-hss-trust-folder-text = The Lua code of templates and graphs in { $folder } then runs without asking. You can change this in Settings › General › Trusted folders.
-
 hss-run-lua-title = Run this file’s Lua code?
 
 hss-run-lua-text = Run it only if you trust where the file comes from.

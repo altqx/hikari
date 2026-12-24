@@ -432,3 +432,31 @@ fn a_change_of_a_generated_line_merges_by_what_it_changes() {
     let merged = merge(&timed("5", "8", "0.5"), &ours, &timed("5", "9", "0.5"));
     assert_eq!(merged, clean(ours));
 }
+
+#[test]
+fn a_changed_karaoke_line_names_only_the_syllables_that_differ() {
+    let shown = |changes: &[(&str, &str)]| {
+        let rows = diff_hss(BASE.as_bytes(), edit(changes).as_bytes())
+            .unwrap()
+            .rows;
+        let [row] = &rows[..] else {
+            panic!("{rows:?}");
+        };
+        let [field] = &row.fields[..] else {
+            panic!("{:?}", row.fields);
+        };
+        assert_eq!(field.name, "syllables");
+        let side = |side: &Option<String>| side.clone().unwrap_or_default();
+        (side(&field.old), side(&field.new))
+    };
+    let pair = |old: &str, new: &str| (old.to_owned(), new.to_owned());
+    assert_eq!(
+        shown(&[("~ 40 ka", "~ 40 kaa")]),
+        pair("~ 40 ka", "~ 40 kaa")
+    );
+    assert_eq!(shown(&[("~ 40 ka\n", "")]), pair("~ 40 ka", ""));
+    assert_eq!(
+        shown(&[("~ 0 hi", "~ 0 HI"), ("~ 90 ri", "~ 95 ri")]),
+        pair("~ 0 hi\n~ 90 ri", "~ 0 HI\n~ 95 ri")
+    );
+}

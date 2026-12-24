@@ -73,7 +73,10 @@ pub struct UnsavedDocument {
 /// What source control needs from the app around it.
 pub trait SourceControlApp {
     fn is_trusted(&self, folder: &Path, cx: &App) -> bool;
-    fn trust_folder(&self, folder: &Path, window: &mut Window, cx: &mut App);
+    /// Asks the user, and trusts the folder when they say so.
+    fn ask_to_trust(&self, folder: &Path, cx: &mut App);
+    /// The user has said so already.
+    fn trust_folder(&self, folder: &Path, cx: &mut App);
 
     fn is_unsaved(&self, id: DocumentId, cx: &App) -> bool;
     fn finish_edits(&self, cx: &mut App);

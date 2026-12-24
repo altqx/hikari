@@ -114,18 +114,6 @@ pub(super) fn loose_commits(count: usize, cx: &App) -> DialogSpec {
     ])
 }
 
-pub(super) fn trust_wide(root: &Path, cx: &App) -> DialogSpec {
-    danger(
-        "source-control-trust-wide-title",
-        tr_name(
-            cx,
-            "source-control-trust-wide-question",
-            &root.to_string_lossy(),
-        ),
-        "source-control-trust-wide-now",
-    )
-}
-
 pub(super) fn abort(is_merge: bool, cx: &App) -> DialogSpec {
     let (title, question, go_on) = if is_merge {
         (
