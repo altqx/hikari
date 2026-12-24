@@ -19,7 +19,7 @@ pub struct WhatsNewItem {
 }
 
 /// Every caption, name and text of the bundled what's-new files.
-const WHATS_NEW_IDS: [&str; 17] = [
+const WHATS_NEW_IDS: [&str; 18] = [
     "whats-new-hikarisub-s-new-look",
     "whats-new-a-quieter-look",
     "whats-new-calmer-colours-document-tabs-in",
@@ -29,6 +29,7 @@ const WHATS_NEW_IDS: [&str; 17] = [
     "whats-new-search-finds-any-setting-and",
     "whats-new-more-from-plugins",
     "whats-new-plugins-can-add-formats-themes",
+    "whats-new-a-source-line-and-the",
     "whats-new-faster-and-lighter-on-memory",
     "whats-new-hikarisub-is-rebuilt-from-the",
     "whats-new-source-control",
@@ -36,7 +37,7 @@ const WHATS_NEW_IDS: [&str; 17] = [
     "whats-new-mux-to-mkv",
     "whats-new-put-the-video-subtitles-chapters",
     "whats-new-hikarisub-source-files",
-    "whats-new-an-hss-file-keeps-your",
+    "whats-new-an-hss-file-keeps-karaoke",
 ];
 
 struct BundledRelease {
@@ -54,7 +55,7 @@ const BUNDLED_RELEASES: [BundledRelease; 2] = [
     BundledRelease {
         version: "0.1.0-beta.8",
         text: include_str!("../../../assets/whats-new/0.1.0-beta.8.toml"),
-        picture: None,
+        picture: Some(include_bytes!("../../../assets/whats-new/0.1.0-beta.8.jpg")),
     },
 ];
 

@@ -1,3 +1,7 @@
+caption = "A source line and the lines it makes"
+picture = "0.1.0-beta.8.jpg"
+credit = "Sprite Fright © Blender Foundation | studio.blender.org, CC BY 4.0"
+
 [[item]]
 icon = "playback-speed"
 name = "Faster, and lighter on memory"
@@ -16,4 +20,4 @@ text = "Put the video, subtitles, chapters and the fonts they use into one MKV w
 [[item]]
 icon = "convert-to-hss"
 name = "HikariSub source files"
-text = "An .hss file keeps your lines, karaoke, templates and nodes in plain text that is easy to compare, and compiles to ASS."
+text = "An .hss file keeps karaoke, templates and nodes in plain text, makes the finished lines as you type, and compiles to ASS."
