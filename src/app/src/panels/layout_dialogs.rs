@@ -839,7 +839,7 @@ impl ManageLayoutsBody {
 }
 
 impl Render for ManageLayoutsBody {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (rows, has_project) = saved_layout_rows(self.shell, cx);
         let grouped = has_project || rows.iter().any(|row| row.tier().is_none());
         let c = ControlColours::active(cx);
@@ -956,7 +956,10 @@ impl Render for ManageLayoutsBody {
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
-                .when(selected, |d| d.aria_active_descendant().bg(rgba(c.select)))
+                .when(selected && self.list_focus.is_focused(window), |d| {
+                    d.aria_active_descendant()
+                })
+                .when(selected, |d| d.bg(rgba(c.select)))
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         this.select(index, cx);

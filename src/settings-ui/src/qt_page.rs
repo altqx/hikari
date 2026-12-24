@@ -474,6 +474,7 @@ impl SettingsPanelView {
             .overflow_y_scroll()
             .track_scroll(&self.tree_scroll);
         self.keep_current_node_in_view(&entries);
+        let focused = self.focus_handle.is_focused(window);
         for (idx, entry) in entries.into_iter().enumerate() {
             let selected = self.is_current_node(&entry.kind);
             let kind = entry.kind.clone();
@@ -495,7 +496,7 @@ impl SettingsPanelView {
                 .aria_label(entry.label.clone())
                 .aria_level(usize::from(entry.depth) + 1)
                 .aria_selected(selected)
-                .when(selected, |el| el.aria_active_descendant())
+                .when(selected && focused, |el| el.aria_active_descendant())
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(cx.listener(move |this, _, _, cx| this.open_node(&kind, cx)));
             match &entry.kind {
