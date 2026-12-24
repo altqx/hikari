@@ -1025,3 +1025,45 @@ pub fn open_script_properties_window(
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use hikari_document::{DocumentSession, SubtitleDocument};
+    use hikari_hss_session::{HssBinding, open_hss};
+
+    use super::*;
+
+    #[test]
+    fn a_hss_file_gets_only_the_properties_that_were_changed() {
+        const FILE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+> Hello
+";
+        let document = SubtitleDocument::new(open_hss(FILE.as_bytes(), None).document);
+        let mut session = DocumentSession::new(document, false);
+        let written = |session: &DocumentSession| {
+            let document = session.document();
+            let saved = HssBinding::of(document).unwrap().encode(document).unwrap();
+            String::from_utf8(saved.bytes).unwrap()
+        };
+        let mut values = script_properties(session.document());
+        let untouched = ScriptPropertiesEdits::default();
+        apply_script_properties(&mut session, &values, untouched, false).unwrap();
+        assert_eq!(written(&session), FILE);
+
+        values.play_res_x = 1920;
+        let edits = ScriptPropertiesEdits {
+            play_res_x: true,
+            ..untouched
+        };
+        apply_script_properties(&mut session, &values, edits, false).unwrap();
+        let file = written(&session);
+        assert_eq!(file.replace("playres: 1920 1080\n", ""), FILE);
+    }
+}

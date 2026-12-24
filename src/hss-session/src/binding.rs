@@ -105,7 +105,9 @@ pub struct HssBinding {
     baseline_media: Media,
     attachments: Arc<Attachments>,
     include_problems: Vec<IncludeProblem>,
+    /// Those of the file itself, then those of its included files.
     diagnostics: Vec<HssDiagnostic>,
+    own_diagnostics: usize,
     new_ids: Arc<Mutex<NewIds>>,
     folder: Option<PathBuf>,
     converted: Option<Arc<Converted>>,
@@ -392,6 +394,7 @@ impl HssBinding {
         include_problems: Vec<IncludeProblem>,
         mut diagnostics: Vec<HssDiagnostic>,
     ) -> Self {
+        let own_diagnostics = diagnostics.len();
         if let Some(included) = &included {
             diagnostics.extend(included.diagnostics.iter().cloned());
         }
@@ -408,6 +411,7 @@ impl HssBinding {
             left_out: None,
             include_problems,
             diagnostics,
+            own_diagnostics,
             new_ids: Arc::default(),
             folder: None,
             converted: None,
@@ -520,7 +524,12 @@ impl HssBinding {
         include_problems: Vec<IncludeProblem>,
     ) -> Self {
         let styles = effective_styles(&hss, included.as_ref());
+        let mut diagnostics = self.diagnostics[..self.own_diagnostics].to_vec();
+        if let Some(included) = &included {
+            diagnostics.extend(included.diagnostics.iter().cloned());
+        }
         Self {
+            diagnostics,
             baseline_info: info_pairs(&hss, &styles).into(),
             baseline_styles: style_records(&styles).into(),
             hss: Arc::new(hss),

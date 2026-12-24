@@ -2,7 +2,7 @@ use crate::attachments::MissingFile;
 use crate::binding::{HssBinding, IncludeProblem};
 use crate::project::OriginKind;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{HssBlock, HssDiagnosticKind, HssId, HssPosition, HssSeverity};
+use hikari_hss::{HssBlock, HssDiagnostic, HssDiagnosticKind, HssId, HssPosition, HssSeverity};
 use hikari_subtitle::LineId;
 use std::ops::Range;
 use std::sync::Arc;
@@ -60,6 +60,7 @@ pub struct FileProblems {
     lines: Vec<(Range<usize>, LineId)>,
     source: Arc<[u8]>,
     includes: Vec<IncludeProblem>,
+    diagnostics: Vec<HssDiagnostic>,
 }
 
 impl FileProblems {
@@ -77,6 +78,7 @@ impl FileProblems {
             lines,
             source: Arc::clone(&binding.hss.source),
             includes: binding.include_problems().to_vec(),
+            diagnostics: binding.diagnostics().to_vec(),
         })
     }
 
@@ -85,6 +87,7 @@ impl FileProblems {
         HssBinding::of(document).is_some_and(|binding| {
             Arc::ptr_eq(&binding.hss.source, &self.source)
                 && binding.include_problems() == self.includes
+                && binding.diagnostics() == self.diagnostics
         })
     }
 
@@ -120,7 +123,10 @@ impl FileProblems {
     /// The file's rows from `reach` above `row` to `reach` below it, each with its number from 1.
     pub fn rows_around(&self, row: usize, reach: usize) -> Vec<(usize, String)> {
         let first = row.saturating_sub(reach).max(1);
-        self.source
+        let source = &*self.source;
+        source
+            .strip_prefix("\u{feff}".as_bytes())
+            .unwrap_or(source)
             .split(|byte| *byte == b'\n')
             .enumerate()
             .skip(first - 1)
