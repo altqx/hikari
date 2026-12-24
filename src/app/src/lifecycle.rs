@@ -29,6 +29,7 @@ mod hss_convert;
 pub(crate) mod hss_finished;
 pub(crate) mod hss_lua_bar;
 pub(crate) mod hss_saved;
+pub(crate) mod hss_video;
 mod line_groups;
 mod local_time;
 mod message_box;

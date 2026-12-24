@@ -156,6 +156,12 @@ impl FormSection {
         self
     }
 
+    pub fn children(mut self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        let children = children.into_iter().map(IntoElement::into_any_element);
+        self.body.extend(children);
+        self
+    }
+
     pub fn render(self, cx: &App) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
         let dir = program_direction(cx);

@@ -27,13 +27,12 @@ pub struct VisualToolAdapter {
 impl VisualToolAdapter {
     pub const ID: &str = "visual.tools";
 
-    fn tools_at(
-        pos: Point2D,
+    fn tools_on(
         viewport: &VideoViewport,
         window: &Window,
         cx: &App,
     ) -> Option<Entity<VisualToolsController>> {
-        (viewport.is_valid() && viewport.contains_video(pos)).then(|| tools_of(window, cx))?
+        viewport.is_valid().then(|| tools_of(window, cx))?
     }
 }
 
@@ -118,19 +117,18 @@ impl VideoOverlay for VisualToolAdapter {
     }
 
     fn hit_test(&self, pos: Point2D, viewport: &VideoViewport) -> bool {
-        viewport.is_valid() && viewport.contains_video(pos)
+        viewport.is_valid() && viewport.stage_rect.contains(pos)
     }
 
     fn takes_wheel(
         &self,
         viewport: &VideoViewport,
-        pos: Point2D,
+        _pos: Point2D,
         mods: Modifiers,
         window: &Window,
         cx: &App,
     ) -> bool {
-        Self::tools_at(pos, viewport, window, cx)
-            .is_some_and(|tools| tools.read(cx).takes_wheel(mods))
+        Self::tools_on(viewport, window, cx).is_some_and(|tools| tools.read(cx).takes_wheel(mods))
     }
 
     fn handle_wheel(
@@ -140,7 +138,7 @@ impl VideoOverlay for VisualToolAdapter {
         window: &mut Window,
         cx: &mut App,
     ) -> VideoOverlayOutcome {
-        match Self::tools_at(event.position, viewport, window, cx) {
+        match Self::tools_on(viewport, window, cx) {
             Some(tools) => tools.update(cx, |tools, cx| tools.handle_wheel(event, viewport, cx)),
             None => VideoOverlayOutcome::Ignored,
         }
@@ -193,8 +191,11 @@ impl VideoOverlay for VisualToolAdapter {
                 }
             }
             let outcome = tools.handle_pointer(event, viewport, cx);
+            let is_press = !matches!(event.kind, VideoPointerKind::Move | VideoPointerKind::Leave);
             if tools.active_family() == Family::Crosshair {
                 outcome.unclaimed()
+            } else if is_press && !outcome.is_consumed() {
+                VideoOverlayOutcome::Consumed
             } else {
                 outcome
             }
@@ -218,23 +219,23 @@ impl ShellVisualTool for VisualToolAdapter {
 
     fn cursor(
         &self,
-        pos: Point2D,
+        _pos: Point2D,
         viewport: &VideoViewport,
         window: &Window,
         cx: &App,
     ) -> CursorStyle {
-        Self::tools_at(pos, viewport, window, cx)
+        Self::tools_on(viewport, window, cx)
             .map_or(CursorStyle::Arrow, |tools| tools.read(cx).cursor())
     }
 
     fn hides_cursor(
         &self,
-        pos: Point2D,
+        _pos: Point2D,
         viewport: &VideoViewport,
         window: &Window,
         cx: &App,
     ) -> bool {
-        Self::tools_at(pos, viewport, window, cx).is_some_and(|tools| tools.read(cx).hide_cursor())
+        Self::tools_on(viewport, window, cx).is_some_and(|tools| tools.read(cx).hide_cursor())
     }
 
     fn handle_key_down(

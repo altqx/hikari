@@ -11,13 +11,14 @@ use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    BODY_TEXT, Button, ControlColours, FieldInput, Segment, SegmentedButtons, TextField, TierChip,
-    TierTransfer, ToolButton, padded_text_area, rgba,
+    Button, ControlColours, FieldInput, Segment, SegmentedButtons, TextField, TierChip,
+    TierTransfer, ToolButton, body_text, padded_text_area, rgba,
 };
 use hikari_shell::{
     CommandRegistry, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
     LocaleDirectionExt as _, Modality, TextMenu, colour_to_rgba, open_dialog_window,
 };
+use hikari_theme::{TypeRole, UiFont};
 use hikari_visual_tools::{
     ClashChoice, ShapeNameCheck, ShapePreset, ShapesEdition, Tier, default_shape_presets,
     script::line_text,
@@ -1143,7 +1144,10 @@ impl ShapesWindow {
             } else if own {
                 row = row.child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(
+                            UiFont::current(cx)
+                                .role_size(TypeRole::pixel_factor(0.85, gpui::FontWeight::NORMAL)),
+                        )
                         .text_color(p.muted)
                         .child(yours.clone()),
                 );
@@ -1269,7 +1273,7 @@ impl ShapesWindow {
             .disabled(read_only)
             .dims_disabled(false)
             .selection_colors(rgba(colours.accent), rgba(colours.on_accent))
-            .text_size(px(BODY_TEXT))
+            .text_size(body_text(cx))
             .text_color(if read_only { p.disabled } else { p.text })
             .font_family("monospace")
             .aria_label(translate(cx, "visual-tools-drawing"))

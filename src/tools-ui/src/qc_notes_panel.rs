@@ -12,10 +12,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use hikari_document::{DocumentId, LineId, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession, LineId, SessionSerial, SubtitleDocument};
+use hikari_hss::NoteKind;
 use hikari_shell::controls::{
-    Button, CONTROL_HEIGHT, CheckBox, ControlColours, EditableComboBox, LinkButton, TextArea,
-    TextField, label_height, over, rgba,
+    Button, CONTROL_HEIGHT, CheckBox, ControlColours, EditableComboBox, LinkButton, Segment,
+    SegmentedButtons, TextArea, TextField, label_height, over, rgba,
 };
 use hikari_shell::{
     FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, LastDirMemory,
@@ -82,6 +83,24 @@ pub(crate) struct QcRow {
     pub row: usize,
 }
 
+/// What a list was read from. A reload keeps the id and counts the revisions from the start again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadKey {
+    document: DocumentId,
+    session: SessionSerial,
+    revision: u64,
+}
+
+impl ReadKey {
+    pub fn of(document: DocumentId, session: &DocumentSession) -> Self {
+        Self {
+            document,
+            session: session.serial(),
+            revision: session.revision(),
+        }
+    }
+}
+
 /// The note state qt-final's `QcNotesController` keeps for the editing document.
 #[derive(Default)]
 pub(crate) struct QcModel {
@@ -90,22 +109,22 @@ pub(crate) struct QcModel {
     find_lines: QcNoteLines,
     current: Option<QcNote>,
     pub section: String,
-    read_from: Option<(DocumentId, u64)>,
+    read_from: Option<ReadKey>,
 }
 
 impl QcModel {
-    pub fn read(&mut self, target: Option<(DocumentId, u64, &SubtitleDocument)>) {
-        let key = target.map(|(id, revision, _)| (id, revision));
+    pub fn read(&mut self, target: Option<(ReadKey, &SubtitleDocument)>) {
+        let key = target.map(|(key, _)| key);
         if key.is_some() && key == self.read_from {
             return;
         }
-        if key.map(|k| k.0) != self.read_from.map(|k| k.0) {
+        if key.map(|k| k.document) != self.read_from.map(|k| k.document) {
             self.current = None;
         }
         self.read_from = key;
         self.notes.clear();
         self.lines.clear();
-        let Some((_, _, document)) = target else {
+        let Some((_, document)) = target else {
             return;
         };
         self.notes = document_qc_notes(document);
@@ -137,7 +156,7 @@ impl QcModel {
         marks
     }
 
-    pub fn read_from(&self) -> Option<(DocumentId, u64)> {
+    pub fn read_from(&self) -> Option<ReadKey> {
         self.read_from
     }
 
@@ -258,6 +277,25 @@ pub(crate) enum QcEditing {
     None,
     New,
     Note(usize),
+    /// One of [`FileNotes`](crate::problems_panel::FileNotes), by its place there.
+    FileNote(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoteAbout {
+    Line,
+    Time,
+    WholeFile,
+}
+
+/// What the editor also asks for in a `.hss`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NoteChoice {
+    pub kind: NoteKind,
+    pub about: NoteAbout,
+    pub line: Option<LineId>,
+    /// The row of `line`, counted from 1.
+    pub row: usize,
 }
 
 pub(crate) enum QcEditorEvent {
@@ -266,6 +304,7 @@ pub(crate) enum QcEditorEvent {
         section: String,
         text: String,
         done: bool,
+        choice: Option<NoteChoice>,
     },
     Cancel,
     Remove,
@@ -282,6 +321,7 @@ pub(crate) struct QcNoteEditor {
     sections: Vec<SharedString>,
     video_ms: Option<i64>,
     line_ms: Option<i64>,
+    choice: Option<NoteChoice>,
     tr: QcEditorText,
     hint_room: Rc<Cell<Pixels>>,
     _subs: Vec<Subscription>,
@@ -303,6 +343,12 @@ pub(crate) struct QcEditorText {
     pub cancel_tip: SharedString,
     pub add_tip: SharedString,
     pub save_tip: SharedString,
+    pub kind: SharedString,
+    pub kind_note: SharedString,
+    pub kind_qc: SharedString,
+    pub about: SharedString,
+    pub about_time: SharedString,
+    pub whole_file: SharedString,
 }
 
 impl EventEmitter<QcEditorEvent> for QcNoteEditor {}
@@ -336,6 +382,7 @@ impl QcNoteEditor {
             sections: Vec::new(),
             video_ms: None,
             line_ms: None,
+            choice: None,
             tr,
             hint_room: Rc::default(),
             _subs: subs,
@@ -352,11 +399,13 @@ impl QcNoteEditor {
         sections: Vec<String>,
         line_ms: Option<i64>,
         video_ms: Option<i64>,
+        choice: Option<NoteChoice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.video_ms = video_ms;
         self.line_ms = line_ms;
+        self.choice = choice;
         let mut names = sections;
         if !names.iter().any(|n| n == section) {
             names.push(section.to_owned());
@@ -376,23 +425,86 @@ impl QcNoteEditor {
         cx.notify();
     }
 
+    fn asks_time(&self) -> bool {
+        let choice = self.choice.as_ref();
+        choice.is_none_or(|choice| choice.about == NoteAbout::Time)
+    }
+
+    fn asks_section(&self) -> bool {
+        let choice = self.choice.as_ref();
+        choice.is_none_or(|choice| choice.kind == NoteKind::Qc)
+    }
+
+    fn choose_kind(&mut self, kind: NoteKind, cx: &mut Context<Self>) {
+        if let Some(choice) = &mut self.choice
+            && choice.kind != kind
+        {
+            choice.kind = kind;
+            choice.about = match (kind, choice.line) {
+                (NoteKind::Qc, _) => NoteAbout::Time,
+                (_, Some(_)) => NoteAbout::Line,
+                (_, None) => choice.about,
+            };
+            cx.notify();
+        }
+    }
+
+    fn kind_buttons(&self, choice: &NoteChoice, cx: &mut Context<Self>) -> SegmentedButtons {
+        const KINDS: [NoteKind; 2] = [NoteKind::Note, NoteKind::Qc];
+        let names = [&self.tr.kind_note, &self.tr.kind_qc];
+        let segments = names.map(|name| Segment::new(name.clone())).to_vec();
+        let current = usize::from(choice.kind == NoteKind::Qc);
+        let editor = cx.weak_entity();
+        SegmentedButtons::new("noteKind", segments, current)
+            .aria_label(self.tr.kind.clone())
+            .on_activate(move |index, _, cx| {
+                let _ = editor.update(cx, |this, cx| this.choose_kind(KINDS[index], cx));
+            })
+    }
+
+    fn about_buttons(&self, choice: &NoteChoice, cx: &mut Context<Self>) -> SegmentedButtons {
+        const PLACES: [NoteAbout; 3] = [NoteAbout::Line, NoteAbout::Time, NoteAbout::WholeFile];
+        let line = line_choice(choice.row, cx);
+        let segments = vec![
+            Segment::new(line).enabled(choice.line.is_some()),
+            Segment::new(self.tr.about_time.clone()),
+            Segment::new(self.tr.whole_file.clone()),
+        ];
+        let current = PLACES.iter().position(|about| *about == choice.about);
+        let editor = cx.weak_entity();
+        SegmentedButtons::new("noteAbout", segments, current.unwrap_or(0))
+            .aria_label(self.tr.about.clone())
+            .shortens()
+            .on_activate(move |index, _, cx| {
+                let _ = editor.update(cx, |this, cx| {
+                    if let Some(choice) = &mut this.choice {
+                        choice.about = PLACES[index];
+                        cx.notify();
+                    }
+                });
+            })
+    }
+
     fn ms(&self, cx: &App) -> Option<i64> {
         parse_qc_time(&self.time.read(cx).value())
     }
 
     fn can_save(&self, cx: &App) -> bool {
-        self.ms(cx).is_some() && !self.note.read(cx).value().trim().is_empty()
+        let has_place = !self.asks_time() || self.ms(cx).is_some();
+        has_place && !self.note.read(cx).value().trim().is_empty()
     }
 
     fn try_save(&mut self, cx: &mut Context<Self>) {
-        let Some(ms) = self.ms(cx).filter(|_| self.can_save(cx)) else {
+        if !self.can_save(cx) {
             return;
-        };
+        }
+        let ms = self.ms(cx).unwrap_or_default();
         cx.emit(QcEditorEvent::Save {
             ms,
             section: self.section.read(cx).value().to_string(),
             text: self.note.read(cx).value().to_string(),
             done: self.done,
+            choice: self.choice.clone(),
         });
     }
 
@@ -400,6 +512,17 @@ impl QcNoteEditor {
         let text = qc_time_text(ms);
         self.time.update(cx, |s, cx| s.set_value(text, window, cx));
     }
+}
+
+fn line_choice(row: usize, cx: &App) -> String {
+    let mut args = hikari_i18n::FluentArgs::new();
+    args.set("line", hikari_i18n::FluentValue::from(row as i64));
+    let key = if row == 0 {
+        "qc-notes-for-no-line"
+    } else {
+        "qc-notes-for-line"
+    };
+    crate::with_app_i18n(cx, |i18n| i18n.format(key, &args))
 }
 
 fn caption(text: SharedString, c: &ControlColours, cx: &App) -> Div {
@@ -581,17 +704,33 @@ impl Render for QcNoteEditor {
                     .grid()
                     .grid_cols_max_content(2)
                     .gap(px(8.0))
-                    .child(caption(tr.time.clone(), &c, cx).self_center())
-                    .child(time_row)
-                    .child(caption(tr.section.clone(), &c, cx).self_center())
-                    .child(
-                        EditableComboBox::new(
-                            "qcNoteSection",
-                            &self.section,
-                            self.sections.clone(),
-                        )
-                        .aria_label(tr.section.clone()),
-                    )
+                    .when_some(self.choice.clone(), |fields, choice| {
+                        fields
+                            .when(choice.kind != NoteKind::Review, |fields| {
+                                fields
+                                    .child(caption(tr.kind.clone(), &c, cx).self_center())
+                                    .child(self.kind_buttons(&choice, cx))
+                            })
+                            .child(caption(tr.about.clone(), &c, cx).self_center())
+                            .child(self.about_buttons(&choice, cx))
+                    })
+                    .when(self.asks_time(), |fields| {
+                        fields
+                            .child(caption(tr.time.clone(), &c, cx).self_center())
+                            .child(time_row)
+                    })
+                    .when(self.asks_section(), |fields| {
+                        fields
+                            .child(caption(tr.section.clone(), &c, cx).self_center())
+                            .child(
+                                EditableComboBox::new(
+                                    "qcNoteSection",
+                                    &self.section,
+                                    self.sections.clone(),
+                                )
+                                .aria_label(tr.section.clone()),
+                            )
+                    })
                     .child(caption(tr.note.clone(), &c, cx).pt(px(6.0)))
                     .child(note_box)
                     .child(div())

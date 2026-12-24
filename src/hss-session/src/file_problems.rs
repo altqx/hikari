@@ -2,7 +2,7 @@ use crate::attachments::MissingFile;
 use crate::binding::{HssBinding, IncludeProblem};
 use crate::project::OriginKind;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{HssBlock, HssDiagnosticKind, HssPosition, HssSeverity};
+use hikari_hss::{HssBlock, HssDiagnosticKind, HssId, HssPosition, HssSeverity};
 use hikari_subtitle::LineId;
 use std::ops::Range;
 use std::sync::Arc;
@@ -33,6 +33,8 @@ pub struct FileProblem {
     pub cause: FileProblemCause,
     /// `None` for a problem of the whole file.
     pub place: Option<FilePlace>,
+    /// The Line that the problem names, which may be far from its place.
+    pub about: Option<LineId>,
 }
 
 /// The Line that is nearest to a place in the file.
@@ -57,6 +59,7 @@ pub struct FileProblems {
     list: Vec<FileProblem>,
     lines: Vec<(Range<usize>, LineId)>,
     source: Arc<[u8]>,
+    includes: Vec<IncludeProblem>,
 }
 
 impl FileProblems {
@@ -73,27 +76,33 @@ impl FileProblems {
             list,
             lines,
             source: Arc::clone(&binding.hss.source),
+            includes: binding.include_problems().to_vec(),
         })
     }
 
-    /// Whether these are the problems of the file `document` was read from.
+    /// Whether these are still the problems of `document`.
     pub fn is_of(&self, document: &SubtitleDocument) -> bool {
-        HssBinding::of(document)
-            .is_some_and(|binding| Arc::ptr_eq(&binding.hss.source, &self.source))
+        HssBinding::of(document).is_some_and(|binding| {
+            Arc::ptr_eq(&binding.hss.source, &self.source)
+                && binding.include_problems() == self.includes
+        })
     }
 
     pub fn list(&self) -> &[FileProblem] {
         &self.list
     }
 
-    /// The nearest Line that `document` still has.
+    /// The Line that the problem names, else the nearest one that `document` still has.
     pub fn nearest_line(
         &self,
         problem: &FileProblem,
         document: &SubtitleDocument,
     ) -> Option<NearestLine> {
-        let place = problem.place.as_ref()?.offset;
         let exists = |line: &LineId| document.line(*line).is_some();
+        if let Some(line) = problem.about.filter(exists) {
+            return Some(NearestLine::At(line));
+        }
+        let place = problem.place.as_ref()?.offset;
         let from = self.lines.partition_point(|(span, _)| span.end <= place);
         let (before, after) = self.lines.split_at(from);
         let next = after.iter().find(|(_, line)| exists(line));
@@ -129,11 +138,18 @@ fn problems_of(binding: &HssBinding) -> Vec<FileProblem> {
         severity: HssSeverity::Warning,
         cause,
         place: None,
+        about: None,
     };
     let source = binding.diagnostics().iter().map(|found| FileProblem {
         severity: found.severity,
         cause: FileProblemCause::Source(found.kind.clone()),
-        place: place_of(&binding.hss.source, found.pos, wrong_text(&found.kind)),
+        place: place_of(&binding.hss.source, found.pos, &found.kind),
+        about: match &found.kind {
+            HssDiagnosticKind::DuplicateGeneratorForLine { line_id } => {
+                binding.line_with_id(line_id)
+            }
+            _ => None,
+        },
     });
     let includes = binding.include_problems().iter().cloned();
     let includes = includes.map(|problem| whole_file(FileProblemCause::Include(problem)));
@@ -158,14 +174,50 @@ fn wrong_text(kind: &HssDiagnosticKind) -> &str {
         HssDiagnosticKind::UnknownField { key }
         | HssDiagnosticKind::UnknownFlag { flag: key }
         | HssDiagnosticKind::RepeatedKey { key } => key,
+        HssDiagnosticKind::DanglingReference { target, .. } => target.as_str(),
         _ => "",
     }
 }
 
-fn place_of(source: &[u8], pos: HssPosition, wrong: &str) -> Option<FilePlace> {
+/// The row of the block at `pos` whose field names `target`.
+fn row_that_names(
+    source: &[u8],
+    pos: HssPosition,
+    field: &str,
+    target: &HssId,
+) -> Option<HssPosition> {
+    let mut offset = pos.byte_offset.saturating_sub(pos.column.max(1) - 1);
+    let rows = source.get(offset..)?.split(|byte| *byte == b'\n');
+    for (below, row) in rows.enumerate() {
+        let text = String::from_utf8_lossy(row);
+        if below > 0 && (text.trim().is_empty() || text.starts_with('>')) {
+            return None;
+        }
+        let value = text.strip_prefix(field).and_then(|it| it.strip_prefix(':'));
+        if value.is_some_and(|value| value.contains(target.as_str())) {
+            return Some(HssPosition {
+                line: pos.line + below,
+                column: 1,
+                byte_offset: offset,
+            });
+        }
+        offset += row.len() + 1;
+    }
+    None
+}
+
+fn place_of(source: &[u8], pos: HssPosition, kind: &HssDiagnosticKind) -> Option<FilePlace> {
     if pos.line == 0 {
         return None;
     }
+    let named = match kind {
+        HssDiagnosticKind::DanglingReference { field, target } => {
+            row_that_names(source, pos, field, target)
+        }
+        _ => None,
+    };
+    let pos = named.unwrap_or(pos);
+    let wrong = wrong_text(kind);
     let start = pos.byte_offset.saturating_sub(pos.column.max(1) - 1);
     let row = source.get(start..).unwrap_or_default();
     let row = row.split(|byte| *byte == b'\n').next().unwrap_or_default();

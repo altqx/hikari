@@ -4,6 +4,7 @@ use crate::binding::{
 use crate::project::{
     IncludedContent, Origin, OriginKind, effective_styles, info_pairs, project, style_records,
 };
+use crate::reconcile::same_locked_line;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{HssDocument, HssId, IncludeSpec};
 use hikari_subtitle::{Arranged, Line, LineId, NativeSource, SharedLine, StyleSlot};
@@ -144,7 +145,13 @@ fn arrange_lines(
     }
     let mut order: Vec<Arranged<SharedLine>> = Vec::new();
     for (line, origin) in &wanted {
-        let kept = had.get_mut(&origin.id).filter(|lines| !lines.is_empty());
+        let is_as_shown = |held: &LineId| {
+            let held = document.line(*held);
+            held.is_some_and(|held| same_locked_line(held, line))
+        };
+        let kept = had
+            .get_mut(&origin.id)
+            .filter(|lines| lines.first().is_some_and(is_as_shown));
         order.push(match kept {
             Some(lines) => Arranged::Keep(lines.remove(0)),
             None => Arranged::New(SharedLine::new((*line).clone())),

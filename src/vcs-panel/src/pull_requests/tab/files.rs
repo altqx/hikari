@@ -482,7 +482,7 @@ impl PullRequestView {
     fn trust_card(&self, cx: &mut Context<Self>) -> Div {
         let title = tr(cx, "source-control-pr-trust-to-fetch");
         let trust = Button::new("trust-folder", tr(cx, "project-trust-folder-ask")).on_click(
-            cx.listener(|this, _, window, cx| {
+            cx.listener(|this, _, _, cx| {
                 let (source_control, root) = (this.source_control.clone(), this.root.clone());
                 source_control.update(cx, |it, cx| it.ask_to_trust(&root, cx));
             }),

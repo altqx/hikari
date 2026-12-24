@@ -30,7 +30,7 @@ Three rules hold for every screen:
 
 - **File › Convert to .hss…**, after Export as…. In a `.hss` it is greyed, with "This file is a .hss already" under it, as other greyed items give their reason.
 - **The offer** is the last [bar](#the-bars-3), on an `.ass`: "A HikariSub Source file (.hss) keeps karaoke, effects, notes and groups as they are, and works well with Git." **Convert to .hss…** · **Not now** · ×. It shows once for each user: after any of the three it never comes back, and the command stays in the File menu.
-- **The dialog** says "This makes **ep04.hss** beside ep04.ass and opens it. The subtitles look the same." Then:
+- **The dialog** says "This makes **ep04.hss** beside ep04.ass and opens it. The subtitles look the same." When karaoke Lines without a template have readings, it ends with "except for the readings below" and the list says how many Lines that concerns. Then:
   - **What changes:** one row for each kind the file has, with its count (QC notes, groups; later karaoke and templates). Until karaoke and templates can be edited as `.hss` data, their Lines stay ordinary Lines, here and in the first save of a new document, and the dialog has no row for them. The picture shows the later state.
   - **What isn't carried over:** remarks at the top of the file, an earlier style with the name of a later one (players use the later one), fonts that can't be read, full paths and paths that no relative path reaches from the folder of the `.hss`, and any other row the reader couldn't place, each with its text. With nothing to list, one row: "Everything is carried over."
   - **Scripts that can load when you open the .hss again**, only when there are any: scripts the `.ass` named without saying where they are, so HikariSub didn't find them. Each with its path, and the note "HikariSub asks before it runs one, unless you already allowed it."
@@ -54,7 +54,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 | 3 | Errors in the file | ep04.hss has 3 errors, so it is open read-only. | Show problems · Save a copy… |
 | 4 | Missing include | op.hss can't be found, so its lines and styles are missing here. | Find file… · Remove from this file · × |
 | 5 | Finished `.ass` edited by hand | ep04.ass was changed in another program. Making its lines again would lose those changes. | Bake the edits · Make them again… · × |
-| 6 | Templates not run | This file has 3 templates that haven't run on this computer, so their lines are missing. | Run templates · Trust folder… · × |
+| 6 | Templates not run | This file has 3 templates that haven't run on this computer, so their lines are missing. While their lines are there from an earlier run: This file has 3 templates that need your permission to run. | Run templates · Trust folder… · × |
 | 7 | Another video | This video has 34,567 frames. The subtitles were timed to one with 34,519. | Use this video · Open another video… · × |
 | 8 | Path outside the project | ep04.mkv is outside the project folder. HikariSub remembers it on this computer only, not in the file. | Choose another video… · × |
 | 9 | The offer, on an `.ass` | [Above](#convert-to-hss-2) | Convert to .hss… · Not now · × |

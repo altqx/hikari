@@ -567,6 +567,15 @@ impl MadePlace {
         self.part(word, None, Covers::Nothing)
     }
 
+    pub fn unit_text(&self) -> Option<&str> {
+        self.unit.as_deref()
+    }
+
+    /// Whether `other` is this place, whatever the text of its unit is.
+    pub fn is_at(&self, other: &Self) -> bool {
+        (&self.by, &self.node, &self.parts) == (&other.by, &other.node, &other.parts)
+    }
+
     pub fn has_word(&self, word: &str) -> bool {
         let covers_nothing = |part: &&MadePart| part.covers == Covers::Nothing;
         let mut words = self.parts.iter().filter(covers_nothing);

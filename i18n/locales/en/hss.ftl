@@ -74,9 +74,15 @@ hss-ass-not-made = The file has a problem in line { $line } of { $file }.
 
 hss-convert-title = Convert to .hss
 
-hss-convert-makes-beside = This makes { $hss } beside { $ass } and opens it. The subtitles look the same.
+hss-convert-makes-beside = This makes { $hss } beside { $ass } and opens it.
 
-hss-convert-makes = This makes { $hss } and opens it. The subtitles look the same.
+hss-convert-makes = This makes { $hss } and opens it.
+
+# Follows hss-convert-makes or hss-convert-makes-beside.
+hss-convert-looks-same = The subtitles look the same.
+
+# Follows hss-convert-makes or hss-convert-makes-beside. The list under it has hss-convert-readings.
+hss-convert-looks-same-otherwise = The subtitles look the same, except for the readings below.
 
 hss-convert-changes = What changes
 
@@ -88,6 +94,12 @@ hss-convert-notes = { $count ->
 hss-convert-groups = { $count ->
     [one] { $count } group gets its own place in the file
    *[other] { $count } groups get their own place in the file
+}
+
+# Readings are the small text over karaoke syllables. An .ass file writes them after |, and # for one more highlight.
+hss-convert-readings = { $count ->
+    [one] { $count } karaoke line no longer shows its readings (|) and highlight marks (#) as text on the video
+   *[other] { $count } karaoke lines no longer show their readings (|) and highlight marks (#) as text on the video
 }
 
 hss-convert-left-behind = What isn’t carried over
@@ -178,6 +190,16 @@ hss-bar-graphs = { $count ->
    *[other] This file has { $count } graphs with Lua code that haven’t run on this computer, so their lines are missing.
 }
 
+hss-bar-templates-waiting = { $count ->
+    [one] This file has { $count } template that needs your permission to run.
+   *[other] This file has { $count } templates that need your permission to run.
+}
+
+hss-bar-graphs-waiting = { $count ->
+    [one] This file has { $count } graph with Lua code that needs your permission to run.
+   *[other] This file has { $count } graphs with Lua code that need your permission to run.
+}
+
 hss-bar-run-templates = Run templates
 
 hss-bar-run-graphs = Run graphs
@@ -239,6 +261,8 @@ hss-problem-same-plugin = The plugin { $name } has two blocks.
 hss-problem-default-editions = Only one edition can be the default.
 
 hss-problem-two-effects = Another block already makes lines from the line { $id }, so this one doesn’t. Bake that one first to use both.
+
+hss-problem-two-effects-on-line = Another block already makes lines from line { $line }, so this one doesn’t. Bake that one first to use both.
 
 hss-problem-chapter-parent = This chapter can’t be in the chapter that it names.
 
@@ -388,7 +412,9 @@ hss-gallery-not-deleted = It couldn’t be deleted.
 
 hss-gallery-holds-lua = This one holds Lua code from someone else, so it hasn’t run yet.
 
-hss-gallery-run = Run and show…
+hss-gallery-run-ask = Run and show…
+
+hss-gallery-run = Run and show
 
 hss-gallery-run-title = Run this template’s Lua code?
 
@@ -558,6 +584,20 @@ hss-problem-not-a-file = { $file } isn’t a file.
 hss-problem-includes-too-large = The included files are too many or too large.
 
 hss-problem-id-in-two-files = { $first } and { $second } both have the id { $id }.
+
+hss-bar-other-frames = This video has { $now } frames. The subtitles were timed to one with { $was }.
+
+hss-bar-other-rate = This video has { $now } frames per second. The subtitles were timed to one with { $was }.
+
+hss-bar-other-length = This video is { $now } long. The subtitles were timed to one of { $was }.
+
+hss-bar-use-this-video = Use this video
+
+hss-bar-open-another-video = Open another video…
+
+hss-bar-local-video = { $file } is outside the project folder. HikariSub remembers it on this computer only, not in the file.
+
+hss-bar-choose-another-video = Choose another video…
 
 hss-compile-warning = Warning: { $text }
 
