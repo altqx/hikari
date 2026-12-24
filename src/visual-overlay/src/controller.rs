@@ -134,6 +134,7 @@ pub struct VisualToolsController {
     left_down: bool,
     right_down: bool,
     middle_down: bool,
+    pointer_on_stage: bool,
     pointer_in_picture: bool,
     last_pointer: Option<(i32, i32)>,
     last_copied_coords: Option<String>,
@@ -163,6 +164,7 @@ impl VisualToolsController {
             left_down: false,
             right_down: false,
             middle_down: false,
+            pointer_on_stage: false,
             pointer_in_picture: false,
             last_pointer: None,
             last_copied_coords: None,
@@ -303,7 +305,7 @@ impl VisualToolsController {
     }
 
     pub fn cursor(&self) -> CursorStyle {
-        if !self.pointer_in_picture && !self.gesture_active() {
+        if !self.pointer_on_stage && !self.gesture_active() {
             return CursorStyle::Arrow;
         }
         pointer_shape_to_cursor(self.host.pointer_shape)
@@ -372,7 +374,7 @@ impl VisualToolsController {
 
     /// The named handle under the pointer and the pointer's logical stage position, for the handle tip.
     pub fn hovered_handle(&self) -> Option<(i32, f32, f32)> {
-        if self.gesture_active() || !self.pointer_in_picture {
+        if self.gesture_active() || !self.pointer_on_stage {
             return None;
         }
         let (x, y) = self.last_pointer?;
@@ -1128,39 +1130,15 @@ impl VisualToolsController {
             self.left_down = false;
             self.right_down = false;
             self.middle_down = false;
+            self.pointer_on_stage = false;
             self.pointer_in_picture = false;
             self.cached_overlay = Overlay::default();
             return VideoOverlayOutcome::Ignored;
         }
 
-        let was_in_picture = self.pointer_in_picture;
-        let in_picture = viewport.contains_video(event.position);
-        let dragging =
-            self.left_down || self.right_down || self.middle_down || self.gesture_active();
-
-        if !in_picture && !dragging {
-            if self.pointer_in_picture {
-                self.pointer_in_picture = false;
-                self.last_pointer = None;
-                self.host.pointer_shape = PointerShape::Arrow;
-                let leave = Pointer {
-                    kind: PointerKind::Leave,
-                    ..Pointer::default()
-                };
-                let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-                self.tool.pointer(&leave, &mut bridge);
-                bridge.flush_preview(Some(self.tool.as_ref()));
-                self.host.dirty_overlay = true;
-                let bridge = VisualHostBridge::new(&mut self.host, cx);
-                self.cached_overlay = self.tool.overlay(&bridge);
-                self.host.dirty_overlay = false;
-                cx.emit(VisualToolsChanged {
-                    family: self.family,
-                });
-                cx.notify();
-            }
-            return VideoOverlayOutcome::Ignored;
-        }
+        let entered = !self.pointer_on_stage && event.kind != VideoPointerKind::Leave;
+        self.pointer_on_stage = event.kind != VideoPointerKind::Leave;
+        self.pointer_in_picture = self.pointer_on_stage && viewport.contains_video(event.position);
 
         let (dev_x, dev_y) = device_point(event.position, viewport);
 
@@ -1172,7 +1150,6 @@ impl VisualToolsController {
         };
         let kind = match event.kind {
             VideoPointerKind::Down => {
-                self.pointer_in_picture = in_picture;
                 match button {
                     PointerButton::Left => self.left_down = true,
                     PointerButton::Right => self.right_down = true,
@@ -1188,15 +1165,10 @@ impl VisualToolsController {
                     PointerButton::Middle => self.middle_down = false,
                     PointerButton::None => {}
                 }
-                self.pointer_in_picture = in_picture;
                 PointerKind::Release
             }
-            VideoPointerKind::Move => {
-                self.pointer_in_picture = in_picture;
-                PointerKind::Move
-            }
+            VideoPointerKind::Move => PointerKind::Move,
             VideoPointerKind::Leave => {
-                self.pointer_in_picture = false;
                 self.left_down = false;
                 self.right_down = false;
                 self.middle_down = false;
@@ -1204,10 +1176,7 @@ impl VisualToolsController {
                 self.host.pointer_shape = PointerShape::Arrow;
                 PointerKind::Leave
             }
-            VideoPointerKind::DoubleClick => {
-                self.pointer_in_picture = in_picture;
-                PointerKind::DoubleClick
-            }
+            VideoPointerKind::DoubleClick => PointerKind::DoubleClick,
         };
 
         if kind != PointerKind::Leave {
@@ -1254,7 +1223,7 @@ impl VisualToolsController {
         }
 
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        if !was_in_picture && in_picture && kind != PointerKind::Leave {
+        if entered {
             let enter = Pointer {
                 kind: PointerKind::Enter,
                 x: dev_x,

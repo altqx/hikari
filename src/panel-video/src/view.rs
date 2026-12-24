@@ -60,7 +60,7 @@ use crate::commands::video_panel_in;
 use crate::context_menu::{
     FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR, FULLSCREEN_SETTINGS,
     VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, build_video_context_menu,
-    video_panel_menu,
+    fullscreen_bar_rows, video_panel_menu,
 };
 use crate::fit::{
     VideoResizeSink, VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
@@ -91,6 +91,7 @@ mod zoom;
 
 pub use chapter_marks::{ChapterMark, mark_chapters};
 use fullscreen_overlays::FullscreenHint;
+pub use fullscreen_strip::OUTPUT_MENU_COMMAND;
 use jump_to::{JumpToField, TIME_TEXT_SIZE, TypesettingTime, time_line_height};
 use typesetting_regions::TypesettingRegions;
 
@@ -346,6 +347,7 @@ pub struct VideoPanelView {
     local_resize_sink: Option<Arc<dyn VideoResizeSink>>,
     reported_min_body_width: Rc<Cell<f32>>,
     association_offer: Option<AssociationOfferPrompt>,
+    has_audio_tracks: bool,
     indexing: Option<VideoIndexing>,
     unavailable: Option<&'static str>,
     offer_apply_to_all: bool,
@@ -579,6 +581,7 @@ impl VideoPanelView {
             local_resize_sink: None,
             reported_min_body_width: Rc::default(),
             association_offer: None,
+            has_audio_tracks: false,
             indexing: None,
             unavailable: None,
             offer_apply_to_all: false,
@@ -1073,6 +1076,7 @@ impl VideoPanelView {
         build_video_context_menu(VideoContextMenuInputs {
             opened: self.context_menu_open,
             has_video: self.active_meta(cx).is_some(),
+            has_audio_tracks: self.has_audio_tracks,
             has_chapters: media_session_in(self.shell, cx)
                 .is_some_and(|media| !media.read(cx).timeline().chapters().is_empty()),
             is_playing: self.playing,
@@ -1280,6 +1284,11 @@ impl VideoPanelView {
             self.indexing = indexing;
             cx.notify();
         }
+    }
+
+    /// Whether the video's menu lists the audio tracks of the shown video.
+    pub fn set_has_audio_tracks(&mut self, has_audio_tracks: bool) {
+        self.has_audio_tracks = has_audio_tracks;
     }
 
     /// Says in the empty panel why a video didn't open, given the reason's text id.
@@ -1830,6 +1839,9 @@ impl VideoPanelView {
         if let Some(source) = self.active_source(cx) {
             source.on_stop_requested();
         }
+        self.held_back_steps = 0;
+        self.current_frame = 0;
+        self.pts_ms = self.frame_pts_ms(0, cx).unwrap_or_default();
         cx.notify();
     }
 
@@ -1871,14 +1883,9 @@ impl VideoPanelView {
     }
 
     pub fn seek_delta_ms(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
-        let fps = self
-            .active_meta(cx)
-            .filter(|m| m.fps.is_finite() && m.fps > 0.0)
-            .map_or(24_000.0 / 1_001.0, |m| m.fps);
-        let delta_frames = ((delta_ms as f64) * fps / 1_000.0).round() as i64;
-        self.pts_ms = self.pts_ms.saturating_add(delta_ms).max(0);
-        let target_frame = self.current_frame.saturating_add(delta_frames);
-        self.seek_to_frame(target_frame, cx);
+        if let Some(from) = self.frame_pts_ms(self.current_frame, cx) {
+            self.seek_to_ms(from.saturating_add(delta_ms), cx);
+        }
     }
 
     pub fn execute_video_action(
@@ -1955,9 +1962,14 @@ impl VideoPanelView {
         self.active_source(cx).is_some_and(|s| s.is_seeking())
     }
 
-    /// Collects the picture of a seek while no playback does, also when the panel is not drawn.
+    fn awaits_picture(&self, cx: &App) -> bool {
+        let source = self.active_source(cx);
+        source.is_some_and(|s| s.is_seeking() || s.is_drawing_subtitles())
+    }
+
+    /// Collects the picture of a seek or an edit while no playback does, also when the panel is not drawn.
     fn await_picture(&mut self, cx: &mut Context<Self>) {
-        if self.picture_wait.is_some() || self.playing || !self.is_seeking(cx) {
+        if self.picture_wait.is_some() || self.playing || !self.awaits_picture(cx) {
             return;
         }
         let mut last_picture = self.active_source(cx).and_then(|s| s.presented_frame());
@@ -1968,13 +1980,14 @@ impl VideoPanelView {
                 let now = cx.background_executor().now();
                 let waiting = this.update(cx, |view, cx| {
                     view.poll_vsync_now(cx);
-                    let waiting = !view.playing && view.is_seeking(cx);
+                    let waiting = !view.playing && view.awaits_picture(cx);
                     let picture = view.active_source(cx).and_then(|s| s.presented_frame());
                     if last_picture != picture {
                         last_picture = picture;
                         last_picture_at = now;
                     }
-                    let slow = waiting && now - last_picture_at >= SLOW_SEEK;
+                    let is_late = now - last_picture_at >= SLOW_SEEK;
+                    let slow = waiting && is_late && view.is_seeking(cx);
                     if view.seek_is_slow != slow {
                         view.seek_is_slow = slow;
                         cx.notify();
@@ -2577,6 +2590,29 @@ impl VideoPanelView {
     ) {
         let model = self.context_menu_model(cx);
         let items = video_panel_menu(&model, anchor, self.i18n.read(cx).runtime());
+        self.open_menu_rows(anchor, items, window, cx);
+    }
+
+    /// Opens the menu of the full screen bar's own settings.
+    fn show_fullscreen_bar_menu(
+        &mut self,
+        anchor: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = &self.fullscreen_settings;
+        let bar = (settings.bar_position, settings.bar_mode);
+        let items = fullscreen_bar_rows(bar, self.i18n.read(cx).runtime());
+        self.open_menu_rows(anchor, items, window, cx);
+    }
+
+    fn open_menu_rows(
+        &mut self,
+        anchor: gpui::Point<gpui::Pixels>,
+        items: Vec<hikari_shell::MenuItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let weak = cx.entity().downgrade();
         let spec = hikari_shell::ContextMenuSpec::new(anchor, items).on_activate(
             move |id, args, window, cx| {
@@ -3844,6 +3880,7 @@ mod tests {
         play_toggles: Mutex<usize>,
         failed: Mutex<Option<i64>>,
         picture: Mutex<Option<SlowPicture>>,
+        slow_from: Option<i64>,
     }
 
     #[derive(Clone, Copy)]
@@ -3864,6 +3901,7 @@ mod tests {
                 play_toggles: Mutex::new(0),
                 failed: Mutex::new(None),
                 picture: Mutex::new(None),
+                slow_from: None,
             }
         }
 
@@ -3892,6 +3930,11 @@ mod tests {
 
         fn failed_frame(&self) -> Option<i64> {
             *self.failed.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        fn frame_time_ms(&self, frame: i64) -> Option<i64> {
+            let slow_from = self.slow_from?;
+            Some(frame * 40 + (frame - slow_from).max(0) * 40)
         }
 
         fn poll_vsync(&self, _now: Instant, _pts_us: i64, _playing: bool) -> bool {
@@ -3943,6 +3986,31 @@ mod tests {
         let (view, vcx) =
             cx.add_window_view(|_window, cx| VideoPanelView::new(WindowId(0), i18n, cx));
         (settings, view, vcx)
+    }
+
+    #[gpui::test]
+    fn seconds_keys_count_time_where_the_frame_rate_changes_and_stop_goes_to_the_start(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        let source = RecordingSource {
+            slow_from: Some(100),
+            ..RecordingSource::new()
+        };
+        view.update(vcx, |v, cx| v.set_frame_source(Some(Arc::new(source)), cx));
+        let mut press = |action: &str| {
+            view.update_in(vcx, |v, window, cx| {
+                v.execute_video_action(action, Some(window), cx);
+                v.current_frame()
+            })
+        };
+        assert_eq!(press("VIDEO_5_SECONDS_FORWARD"), 113);
+        assert_eq!(press("VIDEO_MINUTE_FORWARD"), 863);
+        assert_eq!(press("VIDEO_MINUTE_FORWARD"), 999);
+        assert_eq!(press("VIDEO_MINUTE_BACKWARD"), 249);
+        assert_eq!(press("VIDEO_MINUTE_BACKWARD"), 0);
+        assert_eq!(press("VIDEO_5_SECONDS_FORWARD"), 113);
+        assert_eq!(press("VIDEO_STOP"), 0);
     }
 
     #[gpui::test]

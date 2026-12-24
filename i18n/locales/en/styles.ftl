@@ -470,3 +470,13 @@ styles-enter-applies-to-line = Enter applies “{ $arg1 }” to line { $arg2 }.
 styles-choose-a-style = Choose a style
 
 styles-styles = Styles
+
+styles-text-direction = Text direction
+
+styles-direction-automatic = Automatic
+
+styles-direction-left-to-right = Left to right
+
+styles-direction-right-to-left = Right to left
+
+styles-vertical-text = Vertical text

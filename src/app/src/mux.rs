@@ -22,15 +22,15 @@ use hikari_matroska::mux::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandError, CommandRegistry, FileDialogOutcome, LogNoticeRequest, LogSeverity, Need,
-    SettingsHandle, WorkspaceHandle, command_window, waiting_hss_lua, window_project,
+    CommandError, CommandRegistry, FileDialogOutcome, Need, SettingsHandle, WorkspaceHandle,
+    command_window, waiting_hss_lua, window_project,
 };
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
 use crate::lifecycle::hss_lua_bar::ask_before_compile;
-use crate::line_generators::LineGenerators;
+use crate::line_generators::{LineGenerators, MuxedVideo, SavedFileGenerators};
 use crate::video_wiring::live_video;
 use crate::window_media::for_window;
 
@@ -41,6 +41,7 @@ mod fonts;
 mod hashes;
 mod hss;
 mod in_place_view;
+mod opening;
 mod picks;
 mod presets;
 mod queue;
@@ -55,6 +56,7 @@ mod window;
 pub(crate) use in_place_view::after_edits;
 
 use hss::FromHss;
+use opening::ActiveDocument;
 use picks::FilePicks;
 use presets::{AllowedPreset, PresetList};
 use window::{MuxWindow, Start};
@@ -81,9 +83,9 @@ pub(crate) fn register(cx: &mut App) {
             if exported.is_none() && asks_about_lua(args, window.as_deref(), cx) {
                 return Ok(json!({ "opened": false }));
             }
-            let script = match exported {
-                Some(exported) => Script::of_file(Path::new(exported))?,
-                None => Script::of_active_document(window.as_deref(), cx)?,
+            let active = match exported {
+                Some(_) => None,
+                None => Some(ActiveDocument::of(window.as_deref(), cx)?),
             };
             let shell_window = command_window(window.as_deref(), cx);
             let video = shell_window
@@ -98,6 +100,10 @@ pub(crate) fn register(cx: &mut App) {
                 video,
                 settings: settings.map(PathBuf::from),
             };
+            if let Some(active) = active {
+                return active.open_window(presets, start, cx);
+            }
+            let script = Script::of_file(Path::new(exported.unwrap_or_default()))?;
             MuxWindow::open(script, presets, start, cx);
             Ok(json!({ "opened": true }))
         });
@@ -179,47 +185,6 @@ struct Script {
 }
 
 impl Script {
-    fn of_active_document(window: Option<&Window>, cx: &mut App) -> Result<Self, CommandError> {
-        let refused = |why: &str| CommandError::Execution(why.to_owned());
-        let workspace = cx
-            .try_global::<WorkspaceHandle>()
-            .map(|handle| handle.0.clone())
-            .ok_or_else(|| refused("WorkspaceHandle is not installed"))?;
-        let shell_window = command_window(window, cx)
-            .ok_or_else(|| refused("the command came from no shell window"))?;
-        let workspace = workspace.read(cx);
-        let id = workspace
-            .active_in(shell_window)
-            .ok_or_else(|| refused("no active document"))?;
-        let session = workspace
-            .session(id, cx)
-            .ok_or_else(|| refused("the document has no session"))?;
-        let open = session.document().clone();
-        let document = workspace.destination(id).map(Path::to_path_buf);
-        let title = document
-            .as_deref()
-            .and_then(Path::file_name)
-            .map(|name| name.to_string_lossy().into_owned())
-            .or_else(|| workspace.title(id).map(str::to_owned))
-            .unwrap_or_default();
-        let copied = if hss::is_hss(&open) {
-            let generators = LineGenerators::of(id, cx);
-            Self::of_hss(&open, title.clone(), document, &generators)
-        } else {
-            let subtitles = Document::new(open.parts().clone());
-            Self::write(subtitles, title.clone(), document).map_err(NotCopied::Io)
-        };
-        copied.map_err(|why| {
-            let text = match why {
-                NotCopied::Io(error) => {
-                    text::error(&not_writable(&std::env::temp_dir())(error), cx)
-                }
-                NotCopied::Hss(why) => text::not_compiled(&why, &title, cx),
-            };
-            CommandError::Failed(LogNoticeRequest::new(LogSeverity::Error, title, text))
-        })
-    }
-
     fn of_hss(
         open: &SubtitleDocument,
         title: String,
@@ -247,7 +212,12 @@ impl Script {
     }
 
     /// Reads a file whose tracks a mux adds to the ones of the video, and the fonts it has.
-    fn add(&self, tools: &MkvToolNixTools, file: &Path) -> Result<Added, NotAdded> {
+    fn add(
+        &self,
+        tools: &MkvToolNixTools,
+        file: &Path,
+        generators: &LineGenerators,
+    ) -> Result<Added, NotAdded> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let folder = self
             .folder
@@ -266,10 +236,8 @@ impl Script {
         if !is_apart_already && (is_hss || ending == "ass" || ending == "ssa") {
             let mut bytes = fs::read(file).map_err(unreadable(file))?;
             if is_hss {
-                let generators = LineGenerators::default();
-                let (ass, from_hss) =
-                    hss::compile(&open_saved_hss(&bytes, file), file, &generators)
-                        .map_err(NotAdded::Hss)?;
+                let (ass, from_hss) = hss::compile(&open_saved_hss(&bytes, file), file, generators)
+                    .map_err(NotAdded::Hss)?;
                 added.language = Some(from_hss.language).filter(|language| !language.is_empty());
                 bytes = ass;
             }
@@ -396,7 +364,7 @@ fn not_writable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
     }
 }
 
-fn open_saved_hss(bytes: &[u8], file: &Path) -> SubtitleDocument {
+pub(crate) fn open_saved_hss(bytes: &[u8], file: &Path) -> SubtitleDocument {
     let root = nearest_project_root(file);
     SubtitleDocument::new(open_hss_file(bytes, file, root.as_deref()).document)
 }
@@ -537,8 +505,22 @@ fn read_video(
     file: PathBuf,
     other: OtherFiles,
     script: &Script,
+    lines: &SavedFileGenerators,
 ) -> Result<Video, MuxError> {
     let source = read_source(tools, &file, None)?;
+    video_of(tools, file, source, other, script, lines)
+}
+
+/// The video whose `source` was read already, with the `other` files that can be read.
+fn video_of(
+    tools: &MkvToolNixTools,
+    file: PathBuf,
+    source: MuxSource,
+    other: OtherFiles,
+    script: &Script,
+    lines: &SavedFileGenerators,
+) -> Result<Video, MuxError> {
+    let video_size = source.video_size();
     let hss = script.hss.as_ref();
     let tokens = OutputTokens {
         video: stem_of(&file),
@@ -563,8 +545,13 @@ fn read_video(
         attached: attached.filter_map(Result::ok).collect(),
         hss_chapters: script.write_chapters(tools.version)?,
     };
+    let muxed = video.file.clone();
+    let muxed = MuxedVideo {
+        file: &muxed,
+        size: video_size,
+    };
     for file in other.tracks {
-        match script.add(tools, &file) {
+        match script.add(tools, &file, &lines.of(&file, Some(muxed))) {
             Ok(added) => video.push(added),
             Err(why) => video.not_added.push((file, why)),
         }
@@ -696,6 +683,7 @@ fn plan_with(
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_document::DocumentSession;
+    use hikari_hss_compile::ProblemKind;
     use hikari_matroska::mux::MuxTrackPlan;
     use hikari_matroska::mux::chapters::{ChapterAtom, parse_chapters_xml};
     use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
@@ -797,10 +785,11 @@ mod tests {
             Some(file.clone()),
             &LineGenerators::default(),
         );
-        assert!(matches!(
-            refused,
-            Err(NotCopied::Hss(hss::NotCompiled::Error { line: 5, .. }))
-        ));
+        let problem_of = |refused: Result<Script, NotCopied>| match refused {
+            Err(NotCopied::Hss(hss::NotCompiled::Refused(problem))) => (problem.line, problem.kind),
+            _ => panic!("it isn't refused for a problem"),
+        };
+        assert!(matches!(problem_of(refused), (5, ProblemKind::Source(_))));
 
         fs::remove_file(folder.join("signs.hss")).unwrap();
         let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
@@ -810,10 +799,7 @@ mod tests {
             Some(file.clone()),
             &LineGenerators::default(),
         );
-        assert!(matches!(
-            refused,
-            Err(NotCopied::Hss(hss::NotCompiled::NamedFile { line: 6, .. }))
-        ));
+        assert!(matches!(problem_of(refused), (6, ProblemKind::File(_))));
         fs::remove_dir_all(folder).unwrap();
     }
 

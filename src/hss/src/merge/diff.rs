@@ -1,6 +1,6 @@
 use crate::merge::order::{Weave, moved_keys};
 use crate::merge::side::Side;
-use crate::merge::units::{HEAD, Unit, changed_keys};
+use crate::merge::units::{HEAD, SYLLABLES, Unit, changed_keys, changed_syllables};
 use crate::merge::{BlockKey, HssMergeRefusal};
 use std::collections::HashSet;
 
@@ -202,10 +202,13 @@ fn field_changes(old: &[Unit], new: &[Unit]) -> Vec<HssFieldChange> {
     let value = |units: &[Unit], key: &str| units.iter().find(|u| u.key == key).map(Unit::value);
     changed_keys(old, new)
         .into_iter()
-        .map(|name| HssFieldChange {
-            old: value(old, &name),
-            new: value(new, &name),
-            name,
+        .map(|name| {
+            let (old, new) = (value(old, &name), value(new, &name));
+            let (old, new) = match (old, new) {
+                (Some(old), Some(new)) if name == SYLLABLES => changed_syllables(&old, &new),
+                both => both,
+            };
+            HssFieldChange { name, old, new }
         })
         .collect()
 }

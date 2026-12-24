@@ -32,7 +32,8 @@ impl SourceControlApp for TestApp {
     fn is_trusted(&self, _: &Path, _: &App) -> bool {
         true
     }
-    fn trust_folder(&self, _: &Path, _: &mut Window, _: &mut App) {}
+    fn ask_to_trust(&self, _: &Path, _: &mut App) {}
+    fn trust_folder(&self, _: &Path, _: &mut App) {}
     fn is_unsaved(&self, _: DocumentId, _: &App) -> bool {
         false
     }

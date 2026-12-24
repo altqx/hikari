@@ -40,8 +40,14 @@ fn said(i18n: &I18n, id: &str, args: Args<'_>) -> String {
     i18n.format(id, &fluent)
 }
 
-pub(crate) fn sentence(problem: &FileProblem, i18n: &I18n) -> String {
+/// `row` is that of the Line the problem names, counted from 1.
+pub(crate) fn sentence(problem: &FileProblem, row: Option<usize>, i18n: &I18n) -> String {
+    use HssDiagnosticKind::DuplicateGeneratorForLine;
     let (id, args) = match &problem.cause {
+        FileProblemCause::Source(DuplicateGeneratorForLine { .. }) if row.is_some() => {
+            let line = FluentValue::from(row.unwrap_or_default() as i64);
+            ("hss-problem-two-effects-on-line", vec![("line", line)])
+        }
         FileProblemCause::Source(kind) => source_sentence(kind),
         FileProblemCause::Include(file) => file_sentence(&file.path, &file.error),
         FileProblemCause::MissingFile(file) => file_sentence(&file.path, &file.error),

@@ -187,6 +187,12 @@ pub trait VideoFrameSource: Send + Sync + 'static {
         false
     }
 
+    /// Whether the picture that stands still waits for its newest subtitles, which
+    /// [`Self::poll_vsync`] brings.
+    fn is_drawing_subtitles(&self) -> bool {
+        false
+    }
+
     /// The frame's start time in ms on the source's own timeline.
     fn frame_time_ms(&self, _frame: i64) -> Option<i64> {
         None

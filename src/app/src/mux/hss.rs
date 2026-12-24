@@ -31,15 +31,10 @@ pub(super) struct FromHss {
 /// Why a `.hss` can't be muxed as it is.
 #[derive(Debug, PartialEq)]
 pub(super) enum NotCompiled {
-    Error {
-        file: PathBuf,
-        line: usize,
-    },
-    /// This place names an include, a font or a graphic that can't be used.
-    NamedFile {
-        file: PathBuf,
-        line: usize,
-    },
+    /// The first thing that is wrong in it.
+    Refused(Box<Problem>),
+    /// The user or the end of the app stopped it.
+    Stopped,
     /// It opened read-only without an error, as a file from a newer version does.
     ReadOnly,
     /// Saving it says why.
@@ -78,6 +73,9 @@ pub(super) fn compile(
         };
         compile_document(document, &job)
     });
+    if generators.inputs.stop.is_stopped() {
+        return Err(NotCompiled::Stopped);
+    }
     let compiled = compiled.map_err(not_compiled)?;
     let saved = HssBinding::of(document)
         .and_then(|binding| binding.encode(document).ok())
@@ -114,28 +112,24 @@ fn read_only(document: &SubtitleDocument, file: &Path) -> Option<NotCompiled> {
     let binding = HssBinding::of(document).filter(|binding| !binding.read_only().is_empty())?;
     let mut diagnostics = binding.diagnostics().iter();
     let error = diagnostics.find(|diagnostic| diagnostic.severity == HssSeverity::Error);
-    Some(
-        error.map_or(NotCompiled::ReadOnly, |error| NotCompiled::Error {
+    Some(error.map_or(NotCompiled::ReadOnly, |error| {
+        NotCompiled::Refused(Box::new(Problem {
             file: file.to_path_buf(),
             line: error.pos.line.max(1),
-        }),
-    )
+            column: error.pos.column.max(1),
+            kind: ProblemKind::Source(error.kind.clone()),
+        }))
+    }))
 }
 
 fn not_compiled(failure: CompileFailure) -> NotCompiled {
     let CompileFailure::Refused { problems, .. } = failure else {
         return NotCompiled::NotSaveable;
     };
-    match problems.into_iter().next() {
-        Some(Problem {
-            file,
-            line,
-            kind: ProblemKind::File(_) | ProblemKind::FileChanged(_),
-            ..
-        }) => NotCompiled::NamedFile { file, line },
-        Some(Problem { file, line, .. }) => NotCompiled::Error { file, line },
-        None => NotCompiled::NotSaveable,
-    }
+    let first = problems.into_iter().next();
+    first.map_or(NotCompiled::NotSaveable, |problem| {
+        NotCompiled::Refused(Box::new(problem))
+    })
 }
 
 fn sort_by_start(chapters: &mut [ChapterAtom]) {

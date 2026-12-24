@@ -950,6 +950,7 @@ impl StyleManagerView {
                 .original
                 .as_ref()
                 .is_none_or(|orig| *orig != self.editor.draft || self.changed_fields() != 0)
+            || self.editor.active && self.editor.direction.is_some()
     }
 
     /// The `style_field` bits that Apply writes to the edited styles.
@@ -964,7 +965,7 @@ impl StyleManagerView {
         self.editor.mixed & field != 0
     }
 
-    fn edited(&mut self, field: u32, cx: &mut Context<Self>) {
+    pub(crate) fn edited(&mut self, field: u32, cx: &mut Context<Self>) {
         self.editor.mixed &= !field;
         self.ui.problem = None;
         cx.notify();
@@ -1039,6 +1040,7 @@ impl StyleManagerView {
 
     fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ui.problem = None;
+        self.editor.direction = None;
         match self.editor.original.clone() {
             Some(original) => {
                 self.editor.draft = original;
@@ -2312,6 +2314,20 @@ impl StyleManagerView {
                     },
                 ),
             ]));
+        if let Some(shown) = self.shown_direction(cx) {
+            form = form
+                .child(
+                    grid.row(vec![(4, lbl(self, "styles-text-direction", 0, cx))])
+                        .mt(px(12.0)),
+                )
+                .child(
+                    grid.row(vec![
+                        (2, self.direction_box(shown, cx).into_any_element()),
+                        (2, self.vertical_box(cx).into_any_element()),
+                    ])
+                    .items_center(),
+                );
+        }
         div()
             .flex_1()
             .min_h(px(120.0))

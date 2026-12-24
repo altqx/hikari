@@ -6,7 +6,7 @@ use std::time::{Instant, SystemTime};
 
 use gpui::{
     App, BorrowAppContext, Context, Entity, Global, KeyDownEvent, WeakEntity, Window,
-    WindowId as GpuiWindowId,
+    WindowId as GpuiWindowId, point, px,
 };
 use hikari_audio_core::{
     AudioBox, AudioCacheSettings, DisplayAudio, PlayMode, SharedAudioPeaks, SourceError,
@@ -18,7 +18,7 @@ use hikari_audio_panel::{
 use hikari_dock::DockWorkspace;
 use hikari_document::DocumentTime;
 use hikari_ffms2::IndexFileOf;
-use hikari_panel_video::{VideoPanelView, video_panel_in};
+use hikari_panel_video::{OUTPUT_MENU_COMMAND, VideoPanelView, video_panel_in};
 use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaIndex, MediaTimeline};
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -523,8 +523,28 @@ pub(crate) fn reload_audio_in_background(path: PathBuf, cx: &mut App) {
     let track = open
         .and_then(|audio| audio.track)
         .filter(|&track| track >= 0);
+    read_in_place(path, chosen(track), from_video, cx);
+}
+
+/// Switches the sound to another audio track of the shown video.
+pub(crate) fn open_audio_track_of_video(video: PathBuf, track: i32, cx: &mut App) {
+    read_in_place(video, TrackToOpen::Chosen(track), true, cx);
+}
+
+/// The audio track of `video` that is open or being read, if the open audio is this video's.
+pub(crate) fn track_of_video_audio(video: &Path, cx: &App) -> Option<i32> {
+    let audio = window_state::<AppAudioHandle>(cx)?;
+    let is_of_video = match audio.path.as_deref() {
+        Some(open) => open == video,
+        None => audio.from_video,
+    };
+    audio.track.filter(|_| is_of_video)
+}
+
+/// Reads audio again and keeps the Audio panel where it is.
+fn read_in_place(path: PathBuf, track: TrackToOpen, from_video: bool, cx: &mut App) {
     let place = window_audio_panel(cx).map(|panel| panel.read(cx).view_state().position_sample());
-    show_when_read(path, chosen(track), None, from_video, |_| {}, cx);
+    show_when_read(path, track, None, from_video, |_| {}, cx);
     if let Some((panel, sample)) = window_audio_panel(cx).zip(place) {
         panel.update(cx, |panel, _| panel.start_next_audio_at(sample, true));
     }
@@ -615,6 +635,9 @@ fn show_when_read(
     if let Some(handle) = window_state_mut::<AppAudioHandle>(cx) {
         handle.opening = Some(opening);
         handle.from_video = from_video;
+        if let TrackToOpen::Chosen(track) = track {
+            handle.track = Some(track);
+        }
     }
 }
 
@@ -738,6 +761,15 @@ pub fn register_app_audio_commands(cx: &mut App) {
                 "sample_count": meta.sample_count,
                 "duration_ms": meta.duration_ms,
             }))
+        });
+
+        reg.register_handler(OUTPUT_MENU_COMMAND, |args, window, cx| {
+            let at = |axis| args.get(axis).and_then(Value::as_f64).unwrap_or_default() as f32;
+            let anchor = point(px(at("x")), px(at("y")));
+            if let Some((panel, window)) = window_audio_panel(cx).zip(window) {
+                panel.update(cx, |panel, cx| panel.open_output_menu(anchor, window, cx));
+            }
+            Ok(Value::Null)
         });
 
         reg.register_handler("audio.info", |_args, _window, cx| {

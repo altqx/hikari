@@ -790,7 +790,12 @@ impl TemplateEditorView {
                     .into()
             })
             .collect();
-        let note = cx.new(|_| MenuNote("template-editor-the-new-line-goes-above"));
+        let where_it_goes = if self.editor.read(cx).makes_lines_live() {
+            "template-editor-the-new-template-goes-last"
+        } else {
+            "template-editor-the-new-line-goes-above"
+        };
+        let note = cx.new(|_| MenuNote(where_it_goes));
         rows.push(MenuItem::Separator);
         rows.extend(self.gallery_args(cx).map(|args| {
             MenuItem::literal(GALLERY, tr(cx, "hss-gallery-open"))
@@ -1113,7 +1118,14 @@ impl TemplateEditorView {
             )
             .child(
                 paragraph(
-                    tr(cx, "template-editor-templates-turn-karaoke-lines-into"),
+                    tr(
+                        cx,
+                        if self.editor.read(cx).makes_lines_live() {
+                            "template-editor-templates-make-effect-lines-live"
+                        } else {
+                            "template-editor-templates-turn-karaoke-lines-into"
+                        },
+                    ),
                     c.muted,
                 )
                 .max_w(px(380.0))

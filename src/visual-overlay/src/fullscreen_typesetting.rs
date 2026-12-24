@@ -9,7 +9,7 @@ use gpui::{
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_shell::controls::{Segment, SegmentedButtons};
+use hikari_shell::controls::{Segment, SegmentedButtons, body_text};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuSpec, FullscreenTypesettingChrome, I18nHandle,
     LocaleDirectionExt as _, MenuItem, VideoFullscreenControl, VideoFullscreenRequest,
@@ -268,7 +268,7 @@ impl Render for InspectorHost {
             .h_full()
             .bg(p.panel)
             .text_color(p.text)
-            .text_size(px(13.0))
+            .text_size(body_text(cx))
             .flex()
             .flex_col()
             .child(header)
@@ -577,7 +577,7 @@ impl Render for TopBar {
             .gap(px(12.0))
             .bg(background(cx))
             .text_color(p.text)
-            .text_size(px(13.0))
+            .text_size(body_text(cx))
             .child(mode)
             .child(
                 div()
@@ -692,7 +692,7 @@ impl Render for NamedRail {
             .overflow_y_scroll()
             .bg(p.panel)
             .text_color(p.text)
-            .text_size(px(13.0))
+            .text_size(body_text(cx))
             .flex()
             .flex_col();
         for (g, group) in RAIL_GROUPS.iter().enumerate() {
@@ -873,7 +873,7 @@ impl Render for StatusRow {
             .gap(px(2.0))
             .bg(background(cx))
             .text_color(p.text)
-            .text_size(px(13.0))
+            .text_size(body_text(cx))
             .child(prev)
             .child(play)
             .child(next)

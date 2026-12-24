@@ -17,7 +17,6 @@ source-control-stashes = Stashes
 source-control-stage-all = Stage all
 source-control-unstage-all = Unstage all
 source-control-discard-all = Discard all…
-source-control-trust-folder = Trust folder
 source-control-pr-filter-placeholder = Filter by title, author or #
 source-control-pr-this-branch = This branch
 source-control-pr-waiting-review = Waiting for your review
@@ -110,9 +109,6 @@ source-control-cancel = Cancel
 source-control-and-more = … and { $count } more
 
 source-control-untrusted-banner = Commit, pull and push in { $name } wait for trust
-source-control-trust-wide-title = Trust a folder with many others?
-source-control-trust-wide-question = { $name } holds many folders. If you trust it, everything in them is trusted too, also what you add later: Git runs their hooks and filters.
-source-control-trust-wide-now = Trust all of it
 source-control-trust-first = Trust this folder first
 source-control-needs-repository = Open a file or folder in a Git repository first
 source-control-trust-to-commit = Trust this folder to commit

@@ -15,7 +15,7 @@ use hikari_automation::karaoke_templates::{Mode, decided_mode};
 use hikari_document::document_files::{
     ProjectGarbageEdit, apply_project_garbage_edits, edited_keys,
 };
-use hikari_document::{Command, DocumentId, SubtitleDocument, WriteOutcome};
+use hikari_document::{Command, DocumentId, Selection, SubtitleDocument, WriteOutcome};
 use hikari_hss::{SOURCE_STAMP_KEY, TemplaterKind};
 use hikari_hss_session::{
     BeforeBlocks, Conversion, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, NameOnDisk,
@@ -360,9 +360,15 @@ impl Shown {
         let counts = [
             ("hss-convert-notes", plan.conversion.notes),
             ("hss-convert-groups", plan.conversion.groups),
+            ("hss-convert-readings", plan.conversion.undrawn_readings),
         ];
+        let looks = if plan.conversion.undrawn_readings == 0 {
+            "hss-convert-looks-same"
+        } else {
+            "hss-convert-looks-same-otherwise"
+        };
         Self {
-            intro: tr_args(cx, intro, &names),
+            intro: format!("{} {}", tr_args(cx, intro, &names), tr(cx, looks)).into(),
             changes: counts
                 .into_iter()
                 .filter(|(_, count)| *count > 0)
@@ -704,6 +710,7 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
         session.set_native(Some(&plan.conversion.native), cx);
         session.update_session(cx, |session| {
             let before = session.document().clone();
+            let chosen = session.selection().active;
             let command = Command::new(
                 "Convert to .hss",
                 session.revision(),
@@ -713,6 +720,12 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
             );
             session.run(command).ok()?;
             let blocks = BeforeBlocks::new(before, session.document().clone());
+            let line = chosen.and_then(|line| blocks.line_for(line));
+            if line != chosen
+                && let Some(line) = line
+            {
+                session.set_selection(Selection::single(line));
+            }
             Some((session.revision(), blocks))
         })
     });

@@ -7,7 +7,7 @@ use crate::generated::{BlockLines, GeneratedView, MadeLines, SourceState};
 use crate::project::{OriginKind, shown_style_name};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    BlockMeta, ChangeBlock, GeneratedAssLine, HssBlock, HssDocument, HssId, LineChange,
+    BlockMeta, ChangeBlock, GeneratedAssLine, HssBlock, HssDocument, HssId, LineChange, MadePlace,
     SourceTimes, change_place,
 };
 use hikari_subtitle::LineId;
@@ -64,7 +64,39 @@ pub(crate) fn changes_in_lines(
         .collect()
 }
 
+/// The only one of `lines` that is made for the unit with this text.
+fn only_line_of(unit: &str, lines: &[GeneratedAssLine]) -> Option<usize> {
+    let is_of_unit = |line: &GeneratedAssLine| {
+        let place = line.place.as_ref();
+        place.and_then(MadePlace::unit_text) == Some(unit)
+    };
+    let mut found = (0..lines.len()).filter(|at| is_of_unit(&lines[*at]));
+    found.next().filter(|_| found.next().is_none())
+}
+
 impl GeneratedView {
+    /// Which Line of `source` in `now`, made after an edit, is the one that has `index` here. `None` when it is gone or
+    /// can't be told from others.
+    pub fn index_in(&self, now: &Self, source: &HssId, index: usize) -> Option<usize> {
+        let (before, now) = (self.lines.get(source)?, now.lines.get(source)?);
+        let line = before.get(index)?;
+        let same_row = now.get(index);
+        let Some(place) = &line.place else {
+            let is_same =
+                same_row.is_some_and(|now| (&now.text, now.layer) == (&line.text, line.layer));
+            return is_same.then_some(index);
+        };
+        let same_row = same_row.and_then(|now| now.place.as_ref());
+        if same_row == Some(place) {
+            return Some(index);
+        }
+        let unit = place.unit_text();
+        let moved = unit.filter(|unit| only_line_of(unit, before).is_some());
+        let moved = moved.and_then(|unit| only_line_of(unit, now));
+        let is_renamed = before.len() == now.len() && same_row.is_some_and(|now| now.is_at(place));
+        moved.or(is_renamed.then_some(index))
+    }
+
     /// The change that is laid over the generated Line `index` of `source`.
     pub fn change_of(&self, source: &HssId, index: usize) -> Option<&HssId> {
         self.made.get(source)?.origins.get(index)?.change.as_ref()

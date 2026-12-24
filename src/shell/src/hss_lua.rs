@@ -81,14 +81,25 @@ fn entry(code: &LuaCodeId, file: &Path) -> String {
     format!("{} {}", code.as_str(), file.to_string_lossy())
 }
 
-fn remembered(file: &Path, cx: &App) -> impl Iterator<Item = LuaCodeId> {
-    let settings = cx.try_global::<SettingsHandle>();
-    let entries = settings.map(|s| s.0.read(cx).list(ids::TRUST_HSS_LUA, MAIN));
-    let file = file.to_string_lossy().into_owned();
-    entries.into_iter().flatten().filter_map(move |entry| {
-        let (code, of) = entry.split_once(' ')?;
-        (of == file).then(|| LuaCodeId::parse(code)).flatten()
-    })
+/// The Lua that the user allowed in saved files, as the settings have it now.
+#[derive(Debug, Clone, Default)]
+pub struct RememberedLua(Vec<String>);
+
+impl RememberedLua {
+    pub fn of(cx: &App) -> Self {
+        let settings = cx.try_global::<SettingsHandle>();
+        let entries = settings.map(|s| s.0.read(cx).list(ids::TRUST_HSS_LUA, MAIN));
+        Self(entries.unwrap_or_default())
+    }
+
+    pub fn in_file(&self, file: &Path) -> BTreeSet<LuaCodeId> {
+        let file = file.to_string_lossy();
+        let codes = self.0.iter().filter_map(|entry| {
+            let (code, of) = entry.split_once(' ')?;
+            (of == file).then(|| LuaCodeId::parse(code)).flatten()
+        });
+        codes.collect()
+    }
 }
 
 /// Which of `document`'s Lua may run. Changed code isn't in it, and code that was undone back is.
@@ -115,7 +126,8 @@ fn codes_with_a_yes(document: DocumentId, file: Option<&Path>, cx: &App) -> BTre
         .and_then(|state| state.allowed.get(&document))
         .cloned()
         .unwrap_or_default();
-    codes.extend(file.into_iter().flat_map(|file| remembered(file, cx)));
+    let remembered = file.map(|file| RememberedLua::of(cx).in_file(file));
+    codes.extend(remembered.into_iter().flatten());
     codes
 }
 
@@ -160,16 +172,6 @@ pub fn allow_hss_lua_codes(document: DocumentId, codes: BTreeSet<LuaCodeId>, cx:
     });
 }
 
-/// Runs `edit`, the user's own change of the code. A file whose Lua may run keeps that.
-pub fn edit_hss_lua<R>(document: DocumentId, cx: &mut App, edit: impl FnOnce(&mut App) -> R) -> R {
-    let may_run = waiting_hss_lua(document, cx).is_none();
-    let result = edit(cx);
-    if may_run && waiting_hss_lua(document, cx).is_some() {
-        allow_hss_lua(document, cx);
-    }
-    result
-}
-
 /// After a save: the file under its name now may run what the user said yes to. What runs because
 /// of its folder isn't remembered.
 pub fn hss_lua_saved(document: DocumentId, cx: &mut App) {
@@ -190,7 +192,7 @@ fn remember(document: DocumentId, codes: &BTreeSet<LuaCodeId>, cx: &mut App) {
 
 /// Whether the user said yes to `code` in `file`, which doesn't have to be open.
 pub fn is_hss_lua_remembered(file: &Path, code: &LuaCodeId, cx: &App) -> bool {
-    remembered(file, cx).any(|known| known == *code)
+    RememberedLua::of(cx).in_file(file).contains(code)
 }
 
 /// The user said yes to `codes` in `file`, which doesn't have to be open.

@@ -4,6 +4,7 @@ pub mod attachments_window;
 pub mod dialog_window;
 pub mod export_dialog;
 pub mod external_problems;
+mod file_data_form;
 mod file_problems;
 mod find_files;
 mod find_questions;
@@ -26,6 +27,7 @@ mod shift_times_state;
 mod style_catalogue_actions;
 mod style_catalogues;
 mod style_choice;
+mod style_direction;
 mod style_edit_request;
 mod style_following;
 mod style_list_actions;
@@ -119,9 +121,10 @@ pub use problems_panel::{
     QC_IMPORT_CLIPBOARD_COMMAND_ID, QC_IMPORT_COMMAND_ID, QC_MARK_ALL_NOT_DONE_COMMAND_ID,
     QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, READING_SOURCE, ReadingProblemsSettings,
     ReadingProblemsSource, SHOW_PROBLEMS_COMMAND_ID, SeverityCountChip, SourceCountChip,
-    apply_problem_fix, compute_graph_line_problems, compute_graph_line_problems_with,
-    compute_reading_problems, compute_reading_problems_with, problem_markers, qc_notes_menu_rows,
-    qc_notes_panel, quick_fixes_at_caret, seam_severity, severity_from_id, severity_id,
+    TURN_INTO_NOTE_COMMAND_ID, apply_problem_fix, compute_graph_line_problems,
+    compute_graph_line_problems_with, compute_reading_problems, compute_reading_problems_with,
+    problem_markers, qc_notes_menu_rows, qc_notes_panel, quick_fixes_at_caret, seam_severity,
+    severity_from_id, severity_id,
 };
 pub use resample_dialog::{
     Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, ResampleVideoMatrix,
@@ -759,6 +762,17 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 });
                 Ok(json!({ "panel": PROBLEMS_PANEL_NAME }))
             });
+            reg.register(CommandDescriptor::custom(
+                TURN_INTO_NOTE_COMMAND_ID,
+                HotkeyWindow::Global,
+            ));
+            reg.register_handler(TURN_INTO_NOTE_COMMAND_ID, |_args, _window, cx| {
+                Ok(json!({ "turned": problems_panel::turn_comment_into_note(cx) }))
+            });
+            reg.set_availability(
+                TURN_INTO_NOTE_COMMAND_ID,
+                problems_panel::turn_into_note_availability,
+            );
             for (cmd, forward) in [
                 (problems_panel::NEXT_QC_NOTE_COMMAND_ID, true),
                 (problems_panel::PREVIOUS_QC_NOTE_COMMAND_ID, false),

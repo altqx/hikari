@@ -81,3 +81,49 @@ script-properties-saving-changes-these-script-properties = Saving “{ $arg1 }�
 script-properties-ok = OK
 
 script-properties-skip = Skip
+
+script-properties-episode-and-languages = Episode and languages
+
+script-properties-episode = Episode
+
+script-properties-language = Language
+
+script-properties-source-language = Source language
+
+script-properties-included-files = Included files
+
+script-properties-no-included-files = No other file is included.
+
+script-properties-save-before-including = Save this file first. Then it can include other files.
+
+script-properties-start-later-by = Start later by
+
+script-properties-add-file = Add file…
+
+script-properties-add-file-title = Add file
+
+script-properties-remove = Remove
+
+script-properties-move-up = Move up
+
+script-properties-move-down = Move down
+
+script-properties-open-file = Open { $file }
+
+script-properties-included-in-project-folder = Included files must be in the project folder.
+
+script-properties-copy-it-here = Copy it here
+
+script-properties-not-copied = { $file } couldn’t be copied: { $reason }
+
+script-properties-lines-in-file =
+    { $count ->
+        [one] { $count } line
+       *[other] { $count } lines
+    }
+
+script-properties-styles-in-file =
+    { $count ->
+        [one] { $count } style
+       *[other] { $count } styles
+    }

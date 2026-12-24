@@ -308,6 +308,7 @@ fn in_place_of(line: Line, source: &Line) -> SharedLine {
     SharedLine::new(Line {
         group: source.group,
         outer_groups: source.outer_groups.clone(),
+        details: source.details.clone(),
         visibility: if source.is_in_closed_group() {
             LineVisibility::Hidden
         } else {
@@ -557,7 +558,9 @@ impl HssBinding {
         });
         let styles = included.chain(own);
         let styles = styles.map(|style| (shown_style_name(&style.name), style.direction));
-        styles.collect()
+        let chosen = self.directions.iter();
+        let chosen = chosen.map(|(name, direction)| (name.clone(), *direction));
+        styles.chain(chosen).collect()
     }
 
     /// The template, graph, effect and motion blocks of the file itself that make Lines from `source`.

@@ -1,4 +1,4 @@
-use hikari_subtitle::{DocumentTime, Extradata, Line};
+use hikari_subtitle::{DetailsChange, DocumentTime, Extradata, Line};
 
 pub const MARGIN_MAX: i64 = 9999;
 
@@ -35,6 +35,7 @@ pub struct DraftChange {
     pub start_frame: Option<Option<i64>>,
     pub end_frame: Option<Option<i64>>,
     pub extra: Option<Vec<Extradata>>,
+    pub details: DetailsChange,
     pub translation_carried: bool,
     pub restores_provenance: bool,
 }
@@ -76,6 +77,7 @@ pub fn same_line_fields(a: &Line, b: &Line) -> bool {
         && a.start_frame == b.start_frame
         && a.end_frame == b.end_frame
         && a.extra == b.extra
+        && a.details == b.details
 }
 
 pub(crate) fn merge(into: &mut DraftChange, change: &DraftChange) {
@@ -129,6 +131,7 @@ pub(crate) fn merge(into: &mut DraftChange, change: &DraftChange) {
     if let Some(ref v) = change.extra {
         into.extra = Some(v.clone());
     }
+    into.details.merge(&change.details);
 }
 
 pub(crate) fn unmark(own: &mut DraftChange, change: &DraftChange, before: &DraftChange) {
@@ -177,6 +180,7 @@ pub(crate) fn unmark(own: &mut DraftChange, change: &DraftChange, before: &Draft
     if change.extra.is_some() && change.extra != before.extra {
         own.extra = None;
     }
+    own.details = own.details.without(&change.details);
 }
 
 pub(crate) fn apply(line: &mut Line, change: &DraftChange) {
@@ -225,6 +229,7 @@ pub(crate) fn apply(line: &mut Line, change: &DraftChange) {
     if let Some(ref v) = change.extra {
         line.extra = v.clone();
     }
+    change.details.apply(&mut line.details);
 }
 
 pub(crate) fn apply_owned(line: &mut Line, change: DraftChange) {
@@ -273,6 +278,7 @@ pub(crate) fn apply_owned(line: &mut Line, change: DraftChange) {
     if let Some(v) = change.extra {
         line.extra = v;
     }
+    change.details.apply(&mut line.details);
 }
 
 pub(crate) fn problem_of(line: &Line) -> Option<DraftProblem> {

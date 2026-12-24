@@ -190,7 +190,7 @@ pub use hotkey_capture::{
     HotkeyClearCallback, HotkeyConflictCallback, split_key_parts,
 };
 pub use hss_lua::{
-    HssLua, WaitingLua, allow_hss_lua, allow_hss_lua_codes, close_hss_lua_bar, edit_hss_lua,
+    HssLua, RememberedLua, WaitingLua, allow_hss_lua, allow_hss_lua_codes, close_hss_lua_bar,
     hss_lua_codes, hss_lua_permission, hss_lua_saved, install_hss_lua, is_hss_lua_bar_closed,
     is_hss_lua_remembered, remember_hss_lua, waiting_hss_lua,
 };

@@ -25,6 +25,7 @@ use hikari_visual_tools::{
 
 use crate::grid_lines::{ShownLines, filter_ignored_in_actions};
 use crate::motion_window::motion_times;
+use crate::paint::LabelFont;
 use crate::preset_lists::PresetList;
 use crate::views::{family_tooltip_ftl, notice_text, translate};
 
@@ -503,11 +504,9 @@ impl VisualHost for VisualHostBridge<'_> {
 
     fn measure_label(&self, text: &str) -> (i32, i32) {
         let unit = self.state.view.device_pixel_ratio().max(1.0);
-        let cols = text.chars().count() as f64;
-        (
-            (cols * 7.0 * unit).ceil() as i32,
-            (16.0 * unit).ceil() as i32,
-        )
+        let size = LabelFont::current(self.cx).measure(text, self.cx);
+        let pixels = |length: gpui::Pixels| (f64::from(length) * unit).round() as i32;
+        (pixels(size.width), pixels(size.height))
     }
 
     fn tool_changed(&mut self) {

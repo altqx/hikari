@@ -37,3 +37,5 @@ project-ask-before-changing-them-on = 저장할 때 바꾸기 전에 묻기
 project-this-project-has-its-own-7bac3c1b = 이 프로젝트에는 자체 스크립트나 플러그인 설정이 있습니다. 실행하려면 “{ $arg1 }”을(를) 신뢰하세요.
 
 project-trust-folder = 폴더 신뢰
+
+project-trust-folder-ask = 폴더 신뢰…

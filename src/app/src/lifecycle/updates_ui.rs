@@ -594,17 +594,20 @@ impl UpdatesUi {
         cx.notify();
     }
 
-    /// Hands the verified update to the installer at quit; blocks for the hand-off like Qt's `installAtExit`.
-    pub(crate) fn install_at_exit(&self) -> ExitAction {
-        if let Some(done) = &self.exit_action {
-            return done.clone();
-        }
-        let (tx, rx) = mpsc::channel();
-        if self.requests.send(Request::InstallAtExit(tx)).is_err() {
-            return ExitAction::default();
-        }
-        rx.recv_timeout(Duration::from_secs(120))
+    /// The step that hands the verified update to the installer once the app has closed.
+    /// It blocks for the hand-off like Qt's `installAtExit`.
+    pub(crate) fn install_at_exit(&self) -> impl FnOnce() -> ExitAction + Send + 'static {
+        let done = self.exit_action.clone();
+        let is_ready = self.installer.state == InstallerState::Ready;
+        let requests = is_ready.then(|| self.requests.clone());
+        move || {
+            done.or_else(|| {
+                let (tx, rx) = mpsc::channel();
+                requests?.send(Request::InstallAtExit(tx)).ok()?;
+                rx.recv_timeout(Duration::from_secs(120)).ok()
+            })
             .unwrap_or_default()
+        }
     }
 
     fn installs_with_busy_window(&self) -> bool {
