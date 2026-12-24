@@ -2,11 +2,24 @@ use super::*;
 
 /// qt-final `ProjectWindows::keepTabs`: writes `window`'s tabs to `file`, for its project at `root`.
 pub(crate) fn keep(window: WindowId, root: &str, file: &Path, cx: &mut App) {
+    if let Some(session) = tabs_in(window, root, cx) {
+        write_session(file, &session);
+    }
+}
+
+/// [`keep`] for an app that closes.
+pub(crate) fn keep_before_exit(window: WindowId, root: &str, file: PathBuf, cx: &mut App) {
+    if let Some(session) = tabs_in(window, root, cx) {
+        crate::last_writes::write(move || {
+            write_session(&file, &session);
+        });
+    }
+}
+
+fn tabs_in(window: WindowId, root: &str, cx: &mut App) -> Option<SessionJson> {
     let documents = session_documents(cx);
     let mut session = current_session(cx);
-    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
-        return;
-    };
+    let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let shown = ws.last_document_in(window);
     session.tabs = documents
         .into_iter()
@@ -19,10 +32,10 @@ pub(crate) fn keep(window: WindowId, root: &str, file: &Path, cx: &mut App) {
         })
         .collect();
     if session.tabs.is_empty() {
-        return;
+        return None;
     }
     session.windows = vec![json!({ "project": root })];
-    write_session(file, &session);
+    Some(session)
 }
 
 fn read(root: &str, file: &Path, cx: &App) -> Option<SessionJson> {

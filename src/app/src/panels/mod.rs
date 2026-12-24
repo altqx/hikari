@@ -2620,9 +2620,9 @@ fn save_for_quit(cx: &mut App) {
         return;
     };
     if in_node_effects(shell, cx) {
-        write_node_effects_layout(shell, When::Now, cx);
+        write_node_effects_layout(shell, When::BeforeExit, cx);
     }
-    write_layout(shell, When::Now, cx);
+    write_layout(shell, When::BeforeExit, cx);
     for window in open {
         write_side_bars(window, cx);
     }
@@ -2654,7 +2654,7 @@ fn write_side_bars(shell: WindowId, cx: &mut App) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum When {
-    Now,
+    BeforeExit,
     InBackground,
 }
 
@@ -2664,8 +2664,10 @@ fn run_save(
     done: impl FnOnce(bool, &mut App) + 'static,
     cx: &mut App,
 ) {
-    if when == When::Now {
-        done(save.run(), cx);
+    if when == When::BeforeExit {
+        crate::last_writes::write(move || {
+            save.run();
+        });
         return;
     }
     let written = cx.background_spawn(async move { save.run() });
@@ -3258,6 +3260,7 @@ mod tests {
             assert_eq!(asked(), [None, None], "another file is shown");
 
             session.update(save_for_quit);
+            crate::last_writes::finish();
             let written = fs::read_to_string(user_folder.join(LAYOUT_FILE)).unwrap();
             let written: Value = serde_json::from_str(&written).unwrap();
             assert_eq!(written["preset"], "Timing", "the window used last is saved");
