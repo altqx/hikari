@@ -30,6 +30,7 @@ mod rows;
 mod save_as;
 mod shown_script;
 mod slow;
+mod split_groups;
 mod styles;
 mod take_back;
 mod template_sets;
@@ -88,6 +89,7 @@ pub use rows::{
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
 pub use shown_script::ShownScript;
 pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};
+pub use split_groups::{SplitGroup, is_split_group, move_together, split_groups};
 pub use styles::set_style_direction;
 pub use take_back::BeforeBlocks;
 pub use template_sets::{
