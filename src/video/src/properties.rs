@@ -1,6 +1,8 @@
 pub use hikari_document::SubtitleDocument;
 use hikari_document::{Command, CommandRefusal, DocumentSession};
-use hikari_subtitle::{Line, LineId, Record, SectionKind, SharedLine, SubtitleFormat};
+use hikari_subtitle::{
+    Colour, Line, LineId, SharedLine, SubtitleFormat, decode_styles, style_raw_fields,
+};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -352,43 +354,19 @@ fn format_bgr_hex(c: RgbaColour) -> [u8; 6] {
     ]
 }
 
-fn convert_style_colour_field(field: &[u8], conversion: &MatrixConversion) -> Option<Vec<u8>> {
-    let trimmed = field.trim_ascii();
-    let hex_part = trimmed
-        .strip_prefix(b"&H")
-        .or_else(|| trimmed.strip_prefix(b"&h"))
-        .unwrap_or(trimmed);
-    let hex_str = std::str::from_utf8(hex_part).ok()?;
-    if hex_str.is_empty() || hex_str.len() > 8 || !hex_str.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
+fn convert_style_colour(colour: Colour, conversion: &MatrixConversion) -> Colour {
+    let next = conversion.convert(RgbaColour {
+        r: colour.r.clamp(0, 255) as u8,
+        g: colour.g.clamp(0, 255) as u8,
+        b: colour.b.clamp(0, 255) as u8,
+        a: colour.a.clamp(0, 255) as u8,
+    });
+    Colour {
+        r: i64::from(next.r),
+        g: i64::from(next.g),
+        b: i64::from(next.b),
+        a: colour.a,
     }
-    let val = u32::from_str_radix(hex_str, 16).ok()?;
-    let c = RgbaColour {
-        r: (val & 0xff) as u8,
-        g: ((val >> 8) & 0xff) as u8,
-        b: ((val >> 16) & 0xff) as u8,
-        a: ((val >> 24) & 0xff) as u8,
-    };
-    let next = conversion.convert(c);
-    if next == c {
-        return None;
-    }
-    let bgr = format_bgr_hex(next);
-    let prefix_len = if trimmed.starts_with(b"&H") || trimmed.starts_with(b"&h") {
-        2
-    } else {
-        0
-    };
-    let mut out = Vec::with_capacity(field.len().max(10));
-    out.extend_from_slice(&trimmed[..prefix_len]);
-    if hex_str.len() > 6 {
-        let kept = hex_str.len() - 6;
-        out.extend_from_slice(&hex_part[..kept]);
-    } else if hex_str.len() == 8 {
-        out.extend_from_slice(&hex_part[..2]);
-    }
-    out.extend_from_slice(&bgr);
-    Some(out)
 }
 
 pub fn convert_colour_tags(text: &[u8], conversion: &MatrixConversion) -> Option<Vec<u8>> {
@@ -449,58 +427,20 @@ pub fn convert_colour_tags(text: &[u8], conversion: &MatrixConversion) -> Option
 }
 
 pub fn convert_colours(document: &mut SubtitleDocument, conversion: &MatrixConversion) {
-    let mut style_edits: Vec<(usize, Vec<Vec<u8>>)> = Vec::new();
-    let mut style_index = 0usize;
-    for section in document.parts().sections.iter() {
-        if section.kind != SectionKind::Styles {
-            continue;
+    let styles = decode_styles(document);
+    for (idx, original) in styles.iter().enumerate() {
+        let mut s = original.clone();
+        s.primary = convert_style_colour(s.primary, conversion);
+        s.secondary = convert_style_colour(s.secondary, conversion);
+        s.outline = convert_style_colour(s.outline, conversion);
+        s.back = convert_style_colour(s.back, conversion);
+        if s.primary != original.primary
+            || s.secondary != original.secondary
+            || s.outline != original.outline
+            || s.back != original.back
+        {
+            document.edit_style(idx, style_raw_fields(&s));
         }
-        let mut colour_cols: Vec<usize> = vec![3, 4, 5, 6];
-        for rec in section.records.iter() {
-            match rec {
-                Record::Format(fmt) => {
-                    let cols: Vec<usize> = fmt
-                        .fields
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(idx, f)| {
-                            let name = f.trim_ascii();
-                            matches!(
-                                name,
-                                b"PrimaryColour"
-                                    | b"SecondaryColour"
-                                    | b"OutlineColour"
-                                    | b"BackColour"
-                            )
-                            .then_some(idx)
-                        })
-                        .collect();
-                    if !cols.is_empty() {
-                        colour_cols = cols;
-                    }
-                }
-                Record::Style(st) => {
-                    let mut fields = st.fields.clone();
-                    let mut changed = false;
-                    for &col in &colour_cols {
-                        if let Some(raw) = fields.get(col)
-                            && let Some(updated) = convert_style_colour_field(raw, conversion)
-                        {
-                            fields[col] = updated;
-                            changed = true;
-                        }
-                    }
-                    if changed {
-                        style_edits.push((style_index, fields));
-                    }
-                    style_index += 1;
-                }
-                _ => {}
-            }
-        }
-    }
-    for (idx, fields) in style_edits {
-        document.edit_style(idx, fields);
     }
 
     document.update_lines(|line: &SharedLine| {
@@ -1188,5 +1128,51 @@ mod open_policy_tests {
                 aspect_changed: false,
             }]
         );
+    }
+
+    #[test]
+    fn convert_matrix_writes_single_space_after_style_prefix() {
+        let raw = concat!(
+            "[Script Info]\nScriptType: v4.00+\nYCbCr Matrix: TV.601\n\n",
+            "[V4+ Styles]\n",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+            "Style: Default,Arial,48,&H008040C0,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
+            "Style: Plain,Arial,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+            "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,Hello\n",
+        );
+        let mut session = DocumentSession::from_loaded(hikari_ass::load_ass(raw.as_bytes()));
+        convert_matrix(&mut session, "TV.709").expect("convert to TV.709");
+
+        let saved = String::from_utf8(hikari_ass::encode_ass(
+            session.document().parts(),
+            hikari_ass::SaveOptions::default(),
+        ))
+        .expect("utf-8");
+        assert!(saved.contains("Style: Default,Arial,48,"), "{saved}");
+        assert!(
+            saved.contains("Style: Plain,Arial,48,&H00FFFFFF,"),
+            "{saved}"
+        );
+        assert!(!saved.contains("Style:  "), "{saved}");
+        assert!(!saved.contains("&H008040C0"), "{saved}");
+
+        let styles = decode_styles(session.document());
+        assert_eq!(styles[0].name, b"Default");
+        assert_eq!(styles[1].name, b"Plain");
+
+        let mut reloaded = DocumentSession::from_loaded(hikari_ass::load_ass(saved.as_bytes()));
+        convert_matrix(&mut reloaded, "TV.601").expect("convert back to TV.601");
+        let saved_back = String::from_utf8(hikari_ass::encode_ass(
+            reloaded.document().parts(),
+            hikari_ass::SaveOptions::default(),
+        ))
+        .expect("utf-8");
+        assert!(
+            saved_back.contains("Style: Default,Arial,48,"),
+            "{saved_back}"
+        );
+        assert!(!saved_back.contains("Style:  "), "{saved_back}");
+        assert_eq!(decode_styles(reloaded.document())[0].name, b"Default");
     }
 }
