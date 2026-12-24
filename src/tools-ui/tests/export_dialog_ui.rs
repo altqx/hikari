@@ -780,6 +780,7 @@ sound
     run(&dialog, cx);
     let problem = dialog.read_with(cx, |d, _| d.problem().to_owned());
     assert!(problem.contains("w.forced.srt"), "{problem}");
+    assert!(!dialog.read_with(cx, |d, _| d.show_problems_visible()));
     assert!(!dir.join("w.srt").exists());
     fs::remove_dir(&blocked).expect("free the name");
     std::os::unix::fs::symlink(dir.join("gone/w.srt"), &blocked).expect("link to nothing");
@@ -823,6 +824,10 @@ sound
     });
     run(&dialog, cx);
     let problem = dialog.read_with(cx, |d, _| d.problem().to_owned());
-    assert!(problem.contains("line 22 of graph.hss"), "{problem}");
+    assert!(
+        problem.contains("Row 22 of graph.hss: ") && !problem.ends_with("graph.hss: "),
+        "{problem}"
+    );
+    assert!(dialog.read_with(cx, |d, _| d.show_problems_visible()));
     assert!(!unmade.exists());
 }

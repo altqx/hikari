@@ -11,6 +11,7 @@ use hikari_matroska::mux::runner::MuxRunOutcome;
 use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, TrackType};
 use hikari_mkv_panel::chapter_time;
 use hikari_mkv_panel::chapters::nearest_ms;
+use hikari_tools_ui::problem_text;
 
 use super::batch::NotQueued;
 use super::fonts::{FontCheck, FontCheckError, FontTicks};
@@ -19,7 +20,6 @@ use super::presets::PresetUnread;
 use super::template::preset_name;
 use super::{LeftOut, NotAdded};
 use crate::lifecycle::dialog_window::{tr, tr_args, tr_count};
-use crate::problem_text::problem_text;
 
 pub(super) fn name(file: &Path) -> String {
     file.file_name()
@@ -52,7 +52,7 @@ fn refused(problem: &Problem, cx: &App) -> SharedString {
     };
     let args = [
         ("file", name(&problem.file)),
-        ("line", problem.line.to_string()),
+        ("row", problem.line.to_string()),
         ("why", problem_text(&problem.kind, cx).to_string()),
     ];
     tr_args(cx, id, &args)

@@ -486,7 +486,7 @@ export-open = Open
 
 export-saved-file = Saved { $arg1 }.
 
-export-hss-has-a-problem = Not exported: there is a problem in line { $line } of { $file }.
+export-hss-has-a-problem = Not exported. Row { $row } of { $file }: { $why }
 
 export-hss-misses-a-file = Not exported: { $file } can’t be found, so its lines would be missing.
 
