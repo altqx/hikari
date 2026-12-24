@@ -5,6 +5,7 @@ use gpui::{
     SharedString, Subscription, Window, anchored, deferred, div, point, prelude::*, px,
 };
 use hikari_settings::WindowId;
+use hikari_shell::controls::body_text;
 use hikari_shell::{
     LocaleDirectionExt as _, VideoToolChrome, VideoToolChromeFactory, type_role_size,
 };

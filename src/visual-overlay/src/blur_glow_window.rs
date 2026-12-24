@@ -1128,18 +1128,9 @@ impl Render for BlurGlowWindow {
         let p = Palette::of(cx);
         let status = self.status(cx);
         let t = |cx: &App, id: &'static str| translate(cx, id);
-        let label = |text: SharedString| {
-            div()
-                .text_size(dialog_text_size(12.0, cx))
-                .text_color(p.muted)
-                .child(text)
-        };
-        let hint = |text: SharedString| {
-            div()
-                .text_size(dialog_text_size(12.0, cx))
-                .text_color(p.muted)
-                .child(text)
-        };
+        let small = dialog_text_size(12.0, cx);
+        let label = |text: SharedString| div().text_size(small).text_color(p.muted).child(text);
+        let hint = |text: SharedString| div().text_size(small).text_color(p.muted).child(text);
         let rule = || div().h(px(1.0)).w_full().bg(p.line);
         let chevron = |window: &mut Window, cx: &App| {
             icon("chevron-right", 12.0, p.roles.muted(), window, cx)
