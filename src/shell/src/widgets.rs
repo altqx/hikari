@@ -1,8 +1,8 @@
 use gpui::{
     AnyView, App, AppContext as _, Context, Div, FontWeight, Img, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Svg, Window, accesskit, div,
+    prelude::FluentBuilder as _, px, svg,
 };
 use hikari_theme::{Colour, IconBridge, ResolvedTheme, ThemeMetrics, TypeRole, UiFont};
 
@@ -43,6 +43,16 @@ pub fn icon(
 fn row_direction(cx: &App) -> crate::LayoutDirection {
     cx.try_global::<I18nHandle>()
         .map_or(crate::LayoutDirection::Ltr, |h| h.0.read(cx).direction())
+}
+
+/// The theme icon `role` as a shape filled with its element's text colour.
+pub(crate) fn icon_shape(role: &str, size: f32, cx: &App) -> Svg {
+    let drawing = IconBridge::try_global(cx).and_then(|icons| icons.resolve_svg_at(role, size));
+    let shape = svg().size(px(size)).flex_none();
+    match drawing {
+        Some(drawing) => shape.data(&drawing),
+        None => shape.path(format!("hikari/icons/{role}.svg")),
+    }
 }
 
 pub fn normal_icon(role: &str, size: f32, window: &Window, cx: &App) -> Option<Img> {
