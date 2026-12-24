@@ -222,7 +222,7 @@ mod tests {
     use hikari_document::{Command, SubtitleDocument};
     use hikari_hss_session::edit_hss;
     use hikari_settings::Defaults;
-    use hikari_shell::{SettingsEntity, edit_hss_lua, hss_lua_saved};
+    use hikari_shell::{SettingsEntity, hss_lua_saved};
     use serde_json::json;
     use std::cell::Cell;
     use std::rc::Rc;
@@ -280,8 +280,6 @@ mod tests {
             assert!(asks(id, cx), "the code changed");
             set_body(&desk, id, "{\\frz!syl.i!}", cx);
             assert!(!asks(id, cx), "it is the allowed code again");
-            edit_hss_lua(id, cx, |cx| set_body(&desk, id, "{\\frz!syl.i * 2!}", cx));
-            assert!(!asks(id, cx), "the user wrote it in the editor");
 
             let copy = open(&desk, "copy.hss", cx);
             assert!(asks(copy, cx), "a yes is for one file");

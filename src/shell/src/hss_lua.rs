@@ -160,16 +160,6 @@ pub fn allow_hss_lua_codes(document: DocumentId, codes: BTreeSet<LuaCodeId>, cx:
     });
 }
 
-/// Runs `edit`, the user's own change of the code. A file whose Lua may run keeps that.
-pub fn edit_hss_lua<R>(document: DocumentId, cx: &mut App, edit: impl FnOnce(&mut App) -> R) -> R {
-    let may_run = waiting_hss_lua(document, cx).is_none();
-    let result = edit(cx);
-    if may_run && waiting_hss_lua(document, cx).is_some() {
-        allow_hss_lua(document, cx);
-    }
-    result
-}
-
 /// After a save: the file under its name now may run what the user said yes to. What runs because
 /// of its folder isn't remembered.
 pub fn hss_lua_saved(document: DocumentId, cx: &mut App) {

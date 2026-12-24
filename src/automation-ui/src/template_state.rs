@@ -18,7 +18,7 @@ use hikari_automation::{
 };
 use hikari_document::{CommandRefusal, DocumentId, DocumentSession, SessionSerial};
 use hikari_hss::HssId;
-use hikari_hss_generate::{lua_codes, permission_to_try};
+use hikari_hss_generate::{LuaPermission, lua_codes, permission_to_try};
 use hikari_hss_session::HssBinding;
 use hikari_lua_protocol::MacroSnapshot;
 use hikari_settings::{WindowId, ids};
@@ -468,7 +468,8 @@ impl TemplateEditor {
         };
         cx.defer(move |cx| {
             let permission = hss_lua_permission(document, cx);
-            if permission_to_try(&permission, before.blocks(), after.blocks()).is_some() {
+            let own = permission_to_try(&permission, before.blocks(), after.blocks());
+            if matches!(own, Some(LuaPermission::Only(_))) {
                 allow_hss_lua_codes(document, lua_codes(after.blocks()), cx);
             }
         });
