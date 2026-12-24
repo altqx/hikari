@@ -17,7 +17,7 @@ use hikari_shell::{LocaleDirectionExt as _, program_direction};
 
 use super::{PluginsPanelView, set_enabled};
 use crate::controller::SelectedPluginTarget;
-use crate::installed_icon::{InstalledIcon, InstalledIcons};
+use crate::installed_icon::InstalledIcon;
 use crate::installing::ask_uninstall;
 use crate::manifest_text::say;
 use crate::market_view::{Colours, badge, chosen_mark, icon, list_bar, plugin_picture, t};
@@ -374,10 +374,7 @@ impl PluginsPanelView {
         ];
         let description = description.into_iter().flatten().collect::<Vec<_>>();
         let target = row.target.clone();
-        let picture = row
-            .icon
-            .as_ref()
-            .and_then(|icon| window.use_asset::<InstalledIcons>(icon, cx)?);
+        let picture = row.icon.as_ref().and_then(|icon| icon.picture(window, cx));
         div()
             .id(("pluginRow", index))
             .role(Role::ListItem)

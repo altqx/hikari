@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use gpui::{App, Global, Img, Pixels, RenderImage, Styled, Window, img, swap_rgba_pa_to_bgra};
-use hikari_icon_cache::{CacheStats, DEFAULT_MAX_BYTES, KeyParams, MAX_ICON_SIDE, rasterize_svg};
+use hikari_icon_cache::{
+    CacheStats, DEFAULT_MAX_BYTES, KeyParams, MAX_ICON_SIDE, rasterize_svg, tint_svg,
+};
 use image::{Frame, ImageBuffer, Rgba};
 use smallvec::SmallVec;
 
@@ -26,7 +28,7 @@ pub struct PluginIconTheme {
 }
 
 /// Icon tint colours derived from a [`ResolvedTheme`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IconColours {
     pub normal: Colour,
     pub accent: Colour,
@@ -40,6 +42,11 @@ impl IconColours {
             accent: resolved.roles.accent(),
             disabled: resolved.roles.disabled(),
         }
+    }
+
+    /// Draws `currentColor` and the accent layer of `svg` in these colours.
+    pub fn tint(&self, svg: &[u8]) -> Vec<u8> {
+        tint_svg(svg, self.normal.to_icon_rgb(), self.accent.to_icon_rgb())
     }
 }
 
