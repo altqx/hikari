@@ -146,15 +146,11 @@ plugins-it-has-saved-data-in = ปลั๊กอินนี้มีข้อ�
 
 plugins-plugin-not-uninstalled = ไม่ได้ถอนการติดตั้งปลั๊กอิน
 
-plugins-installed-e9d64b25 = ติดตั้งแล้ว { $arg1 }
-
 plugins-installed-4005b21d = ติดตั้งแล้ว
 
 plugins-marketplace = มาร์เก็ตเพลส
 
 plugins-check-for-updates = ตรวจหาอัปเดต
-
-plugins-plugin-updates = อัปเดตปลั๊กอิน
 
 plugins-filter = ตัวกรอง
 

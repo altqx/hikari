@@ -13,10 +13,10 @@ use hikari_minisign::parse_public_key;
 use hikari_plugin_protocol::manifest::TrustTier;
 use hikari_plugin_runtime::process::ProcessState;
 use hikari_shell::controls::{ScrollBar, TextField, with_tooltip};
-use hikari_shell::{LocaleDirectionExt as _, program_direction};
+use hikari_shell::{EmptyStateView, LocaleDirectionExt as _, program_direction};
 
 use super::{PluginsPanelView, set_enabled};
-use crate::controller::SelectedPluginTarget;
+use crate::controller::{PluginsTab, SelectedPluginTarget};
 use crate::installed_icon::{InstalledIcon, InstalledIcons};
 use crate::installing::ask_uninstall;
 use crate::manifest_text::say;
@@ -127,6 +127,8 @@ fn matches_filter(plugin: &ManagedPluginSnapshot, words: &str) -> bool {
 
 fn list_rows(
     state: &PluginRuntimeState,
+    view: PluginsTab,
+    in_view: impl Fn(&ManagedPluginSnapshot) -> bool,
     filter: &str,
     locked: Option<&WindowProject>,
     process: impl Fn(&str) -> Option<ProcessState>,
@@ -136,7 +138,7 @@ fn list_rows(
     let installed = state
         .listed_plugins()
         .into_values()
-        .filter(|plugin| matches_filter(plugin, &words))
+        .filter(|plugin| in_view(plugin) && matches_filter(plugin, &words))
         .map(|plugin| ListRow {
             target: SelectedPluginTarget::Installed(plugin.id.clone()),
             title: format!("{} {}", plugin.name, plugin.version).into(),
@@ -151,6 +153,7 @@ fn list_rows(
     let built_in = state
         .retired_built_ins
         .iter()
+        .filter(|_| view == PluginsTab::Installed)
         .filter(|retired| retired.name.to_lowercase().contains(&words))
         .map(|retired| ListRow {
             target: SelectedPluginTarget::RetiredBuiltIn(retired.id.clone()),
@@ -205,6 +208,8 @@ impl InstalledList {
     pub(super) fn shown(
         &self,
         state: &PluginRuntimeState,
+        view: PluginsTab,
+        in_view: impl Fn(&ManagedPluginSnapshot) -> bool,
         locked: Option<&WindowProject>,
         i18n: &I18n,
         cx: &App,
@@ -212,6 +217,8 @@ impl InstalledList {
         let filter = self.filter.read(cx).value();
         list_rows(
             state,
+            view,
+            in_view,
             &filter,
             locked,
             |id| plugin_process_state(id, cx),
@@ -235,7 +242,7 @@ impl InstalledList {
     pub(super) fn list(
         &self,
         shown: Rc<Vec<ListRow>>,
-        nothing_installed: bool,
+        empty: Option<EmptyStateView>,
         cx: &mut Context<PluginsPanelView>,
     ) -> AnyElement {
         let c = Colours::active(cx);
@@ -253,20 +260,9 @@ impl InstalledList {
             .border_1()
             .border_color(c.line);
         if shown.is_empty() {
-            let why = if nothing_installed {
-                "plugins-no-plugins-installed-install-one"
-            } else {
-                "plugins-no-plugin-matches-the-filter"
-            };
-            let empty = div()
-                .size_full()
-                .px(px(16.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_center()
-                .text_color(c.muted)
-                .child(t(cx, why, &[]));
+            let empty = empty.unwrap_or_else(|| {
+                EmptyStateView::new(t(cx, "plugins-no-plugin-matches-the-filter", &[]))
+            });
             return frame.child(empty).into_any_element();
         }
         let rows = uniform_list(

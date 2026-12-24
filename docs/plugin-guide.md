@@ -291,7 +291,7 @@ See [AI tools and MCP servers](plugins.md#ai-tools-and-mcp-servers).
 
 Packing a zip after every change is slow. Instead, build and copy the component as in step 1, and load `package` as a dev plugin:
 
-1. In the plugin manager, choose **Install dev plugin…** and pick the `package` folder.
+1. In the plugin manager's ⋯ menu, choose **Install dev plugin…** and pick the `package` folder.
 2. Answer the install question. The plugin runs from the folder, with a **Dev** badge.
 3. Change the code, then build and copy the component again. HikariSub reloads the plugin within a second. If the new files break a rule, it keeps the last good ones running and shows why in the plugin's details and the Log panel. If they ask for more permissions, the change waits until you choose **Review…**.
 

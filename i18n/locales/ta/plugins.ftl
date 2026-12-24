@@ -146,15 +146,11 @@ plugins-it-has-saved-data-in = பயனர் கோப்புறையில
 
 plugins-plugin-not-uninstalled = செருகுநிரலின் நிறுவல் நீக்கப்படவில்லை
 
-plugins-installed-e9d64b25 = நிறுவப்பட்டவை { $arg1 }
-
 plugins-installed-4005b21d = நிறுவப்பட்டது
 
 plugins-marketplace = சந்தை
 
 plugins-check-for-updates = புதுப்பிப்புகளைச் சரிபார்
-
-plugins-plugin-updates = செருகுநிரல் புதுப்பிப்புகள்
 
 plugins-filter = வடிகட்டி
 
