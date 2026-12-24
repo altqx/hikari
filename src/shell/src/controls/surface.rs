@@ -2,13 +2,15 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, Entity, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, RenderOnce, SharedString, Size, Window, WindowControlArea, accesskit,
-    div, prelude::*, px, size,
+    ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString, Size, Window, WindowControlArea,
+    accesskit, div, prelude::*, px, size,
 };
 
 use super::button::{ClickHandler, icon_element};
+use super::range::ScrollBar;
 use super::style::{ControlColours, POPUP_RADIUS, RADIUS, over, popover_shadow, rgba};
 use super::tooltip::with_tooltip;
+use crate::dialog_frame::DIALOG_MARGIN_PX;
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::window_frame::FrameMode;
 
@@ -223,6 +225,7 @@ pub struct DialogCard {
     custom_frame: bool,
     windowed: bool,
     grows: bool,
+    fits_screen: bool,
     flush: bool,
     whole_body: bool,
 }
@@ -246,6 +249,7 @@ impl DialogCard {
             custom_frame: true,
             windowed: false,
             grows: false,
+            fits_screen: false,
             flush: false,
             whole_body: false,
         }
@@ -255,6 +259,12 @@ impl DialogCard {
     /// and `minimumHeight` follow the content.
     pub fn grows(mut self, grows: bool) -> Self {
         self.grows = grows;
+        self
+    }
+
+    /// Keeps a fixed-size window no taller than its screen: the body scrolls, the footer stays.
+    pub fn fits_screen(mut self, fits_screen: bool) -> Self {
+        self.fits_screen = fits_screen;
         self
     }
 
@@ -432,7 +442,7 @@ fn grow_to_fit(
         (now.height + missing.height).min(largest.height.max(now.height)),
     );
     if next != now {
-        window.resize(next);
+        hikari_dock::resize_on_screen(window, next, cx);
     }
 }
 
@@ -449,6 +459,37 @@ fn footer_group(dir: LayoutDirection, buttons: Vec<AnyElement>) -> Div {
         .flex_row_for(dir)
         .gap(px(8.0))
         .children(buttons)
+}
+
+#[derive(Default)]
+struct BodyScroll {
+    needed: bool,
+    handle: ScrollHandle,
+}
+
+fn scrolling_body(body: Div, handle: &ScrollHandle, dir: LayoutDirection) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_grow_1()
+        .min_h_0()
+        .child(
+            div()
+                .id("dialog-body")
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(handle)
+                .child(body),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .end_for(dir, px(0.0))
+                .h_full()
+                .child(ScrollBar::vertical("dialog-body-bar", handle)),
+        )
 }
 
 struct TitleButton {
@@ -562,6 +603,48 @@ impl RenderOnce for DialogCard {
             cx,
             |_, _| Growth::default(),
         );
+        let scroll = window.use_keyed_state(
+            gpui::ElementId::from((self.id.clone(), "scroll")),
+            cx,
+            |_, _| BodyScroll::default(),
+        );
+        let BodyScroll { needed, handle } = scroll.read(cx);
+        let handle = needed.then(|| handle.clone());
+        let tallest = (self.fits_screen.then(|| window.display(cx)).flatten()).map(|display| {
+            display.visible_bounds().size.height - px(2.0 * DIALOG_MARGIN_PX as f32)
+        });
+        let side = px(if self.flush { 0.0 } else { 24.0 });
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .when(!self.flush, |body| {
+                body.px(side)
+                    .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))
+            });
+        if self.grows {
+            body = body
+                .child(div().absolute().inset_0())
+                .on_children_prepainted(move |children, window, cx| {
+                    grow_to_fit(&children, side, &growth, window, cx)
+                });
+        } else if tallest.is_some() && handle.is_none() {
+            body = body
+                .child(div().absolute().inset_0())
+                .on_children_prepainted(move |children, _, cx| {
+                    if missing_room(&children, side).is_some_and(|room| room.height > px(0.0)) {
+                        scroll.update(cx, |scroll, cx| {
+                            scroll.needed = true;
+                            cx.notify();
+                        });
+                    }
+                });
+        }
+        let body = body.children(self.body);
+        let body = match handle {
+            Some(handle) => scrolling_body(body, &handle, dir),
+            None => body.when(self.windowed, |body| body.flex_grow_1().min_h_0()),
+        };
         let mut card = div()
             .id(self.id)
             .flex()
@@ -572,30 +655,13 @@ impl RenderOnce for DialogCard {
             })
             .when(!self.windowed, |card| card.shadow(popover_shadow()))
             .when(self.windowed, |card| card.size_full())
+            .when_some(tallest, |card, tallest| card.max_h(tallest))
             .text_color(rgba(c.text))
             .when(self.custom_frame, |card| card.child(bar))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .when(self.windowed, |body| body.flex_grow_1().min_h_0())
-                    .when(!self.flush, |body| {
-                        body.px(px(24.0))
-                            .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))
-                    })
-                    .when(self.grows, |body| {
-                        let side = px(if self.flush { 0.0 } else { 24.0 });
-                        body.child(div().absolute().inset_0())
-                            .on_children_prepainted(move |children, window, cx| {
-                                grow_to_fit(&children, side, &growth, window, cx)
-                            })
-                    })
-                    .children(self.body),
-            );
+            .child(body);
         if has_footer {
             if self.footer_rule {
-                card = card.child(div().h(px(1.0)).bg(rgba(c.line)));
+                card = card.child(div().flex_none().h(px(1.0)).bg(rgba(c.line)));
             }
             let margin = self
                 .footer_margin
@@ -604,6 +670,7 @@ impl RenderOnce for DialogCard {
                 div()
                     .flex()
                     .flex_row_for(dir)
+                    .flex_none()
                     .items_center()
                     .gap(px(8.0))
                     .px(px(24.0))
@@ -662,6 +729,39 @@ mod tests {
                 .windowed(FrameMode::Custom)
                 .grows(true)
                 .body((self.0)())
+        }
+    }
+
+    struct FixedCard(f32);
+
+    impl gpui::Render for FixedCard {
+        fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let card = DialogCard::new("card", "Title")
+                .windowed(FrameMode::Custom)
+                .fits_screen(true)
+                .body(div().flex_none().h(px(self.0)))
+                .button(div().size(px(20.0)).debug_selector(|| "footer".into()));
+            crate::overlays::dialog_window_root(Some(card.into_any_element()), true, cx)
+        }
+    }
+
+    #[gpui::test]
+    fn a_dialog_taller_than_its_screen_keeps_its_buttons_on_it(cx: &mut gpui::TestAppContext) {
+        for (body, fits) in [(200.0, true), (3000.0, false)] {
+            let (_, cx) = cx.add_window_view(|_, _| FixedCard(body));
+            cx.simulate_resize(size(px(400.0), px(300.0)));
+            for _ in 0..4 {
+                cx.run_until_parked();
+                let asked = cx.update(|window, _| window.bounds().size);
+                cx.simulate_resize(asked);
+            }
+            let (height, screen) = cx.update(|window, cx| {
+                let screen = window.display(cx).unwrap().visible_bounds().size.height;
+                (window.viewport_size().height, screen)
+            });
+            let footer = cx.debug_bounds("footer").unwrap();
+            assert!(footer.bottom() <= height, "{footer:?} in {height}");
+            assert_eq!(height == screen - px(40.0), !fits, "{height}");
         }
     }
 

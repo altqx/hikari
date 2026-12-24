@@ -1272,6 +1272,7 @@ impl DialogHost {
         .windowed(frame)
         .direction(self.i18n.read(cx).direction())
         .grows(facts.resizable && facts.smallest_height.is_none())
+        .fits_screen(!facts.resizable)
         .flush(facts.flush)
         .footer_rule(facts.footer_rule)
         .footer_margin(facts.footer_margin);
@@ -1703,10 +1704,11 @@ pub(crate) fn dialog_window_root(
 ) -> gpui::Div {
     let c = ControlColours::active(cx);
     let fit = canvas(
-        move |bounds, window, _| {
+        move |bounds, window, cx| {
             let viewport = window.viewport_size();
             if follow_height && (bounds.size.height - viewport.height).abs() >= px(1.0) {
-                window.resize(size(viewport.width, bounds.size.height));
+                let wanted = size(viewport.width, bounds.size.height);
+                hikari_dock::resize_on_screen(window, wanted, cx);
             }
         },
         |_, _, _, _| {},

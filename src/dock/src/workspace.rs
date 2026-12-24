@@ -1606,9 +1606,14 @@ impl DockWorkspace {
         let Some(overlay) = &self.center_overlay else {
             return false;
         };
-        let stays = self.beside_overlay.as_deref() == Some(panel_name)
-            || (overlay.beside == Some(panel_name) && self.overlay_inset(cx).is_some());
-        !stays && self.docked_group(panel_name, cx).is_some()
+        let is_docked = self.sidebars.contains_panel(panel_name).is_none()
+            && self.catalog.get(panel_name).is_some_and(|entry| {
+                find_panel_placement(self.dock_area.read(cx), entry.panel_id(cx)).is_some()
+            });
+        let has_room = self.beside_overlay.as_deref() == Some(panel_name)
+            && self.docked_group(panel_name, cx).is_some();
+        let is_beside = overlay.beside == Some(panel_name) && self.overlay_inset(cx).is_some();
+        is_docked && !has_room && !is_beside
     }
 
     /// Makes the overlay leave room for `panel_name` until the panel closes or the overlay changes.
@@ -2497,7 +2502,7 @@ fn holds(outer: &Bounds<Pixels>, inner: &Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
-fn whole_on(frame: Bounds<Pixels>, target: Bounds<Pixels>) -> Bounds<Pixels> {
+pub(crate) fn whole_on(frame: Bounds<Pixels>, target: Bounds<Pixels>) -> Bounds<Pixels> {
     let outer = Size {
         width: frame.size.width.min(target.size.width),
         height: frame.size.height.min(target.size.height),
@@ -3153,7 +3158,12 @@ pub(crate) mod tests {
             ws.update(cx, |ws, cx| ws.hide_panel("Grid", window, cx).unwrap());
         });
         assert_eq!(state(vcx), (false, None));
+        vcx.update(|window, cx| {
+            let grid = ws.read(cx).catalog.get("Grid").unwrap();
+            DockWorkspace::dock_in_place(&ws, &grid, window, cx);
+        });
         ask(vcx);
+        assert!(state(vcx).1.is_some());
         cover(vcx);
         assert_eq!(state(vcx), (true, None));
     }

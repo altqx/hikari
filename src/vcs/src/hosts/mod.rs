@@ -1,6 +1,7 @@
 pub mod accounts;
 mod checks;
 pub mod client;
+mod committer;
 pub mod discussion;
 pub mod flows;
 pub mod overview;

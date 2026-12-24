@@ -1121,6 +1121,14 @@ impl LiveVideoFrameSource {
         });
     }
 
+    /// Starts the sound of the playing video again, where the video is now.
+    pub(crate) fn play_audio_again(&self) {
+        let mut output = self.audio_output.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(output) = output.as_mut() {
+            output.played = Weak::new();
+        }
+    }
+
     fn follow_with_audio(&self, playing_from: Option<(i64, f64)>) {
         let mut output = self.audio_output.lock().unwrap_or_else(|e| e.into_inner());
         let Some(output) = output.as_mut() else {

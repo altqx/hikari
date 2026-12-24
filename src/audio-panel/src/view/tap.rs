@@ -19,7 +19,7 @@ use hikari_shell::{TapTimingOn, active_theme, shown_session};
 use hikari_theme::{Colour, ThemeRole, TypeRole, UiFont, UiFontStyled};
 
 use super::tap_calibration::TapCalibrationWindow;
-use super::{AudioPanelView, TIMELINE_HEIGHT};
+use super::{AudioPanelView, PlayedBy, TIMELINE_HEIGHT};
 use crate::buttons;
 
 const TAP_BAR_HEIGHT: f32 = 30.0;
@@ -377,7 +377,7 @@ impl AudioPanelView {
         if let Some(audio) = audio {
             let range = legacy_play_range(audio.sample_rate(), audio.sample_count(), from_ms, -1);
             self.last_play_range = Some(range);
-            self.play_through_output(range, cx);
+            self.play_through_output(PlayedBy::User, range, cx);
             let start = i64::from(from_ms.max(0));
             let now = Instant::now();
             if let Ok(mut clock) = self.shared.clock.lock() {

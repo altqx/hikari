@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Device, ErrorKind, Host, HostId, SampleFormat, Stream, StreamConfig};
+use cpal::{
+    Device, ErrorKind, Host, HostId, SampleFormat, Stream, StreamConfig, SupportedStreamConfigRange,
+};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler};
 
@@ -568,50 +570,46 @@ fn negotiate_format(
         rate => rate,
     };
 
-    if let Ok(ranges) = dev.supported_output_configs() {
-        let f32_matching: Vec<_> = ranges
-            .filter(|r| r.sample_format() == SampleFormat::F32 && r.channels() == req_ch)
-            .collect();
-        let rate_ranges: Vec<RateRange> = f32_matching
-            .iter()
-            .map(|r| RateRange {
-                min: r.min_sample_rate(),
-                max: r.max_sample_rate(),
-            })
-            .collect();
-        let (index, rate) = pick_stream_rate(&rate_ranges, req_rate, fallback_rate)
-            .ok_or(OutputError::InvalidFormat)?;
-        let cfg = f32_matching[index].with_sample_rate(rate);
-        let latency = 256.0 / f64::from(rate.max(1));
-        return Ok((
-            cfg.config(),
-            OutputFormat {
-                sample_rate: rate as i32,
-                channels: requested.channels,
-            },
-            latency.max(0.005),
-        ));
-    }
-
-    let chosen_rate = if (8_000..=384_000).contains(&req_rate) {
-        req_rate
-    } else {
-        fallback_rate
-    };
-    let sc = StreamConfig {
-        channels: req_ch,
-        sample_rate: chosen_rate,
-        buffer_size: cpal::BufferSize::Default,
-    };
-    let latency = (256.0 / f64::from(chosen_rate.max(1))).max(0.005);
+    let offered: Vec<_> = dev
+        .supported_output_configs()
+        .map(Iterator::collect)
+        .unwrap_or_default();
+    let rate = stream_rate(&offered, req_ch, req_rate, fallback_rate);
+    let latency = (256.0 / f64::from(rate.max(1))).max(0.005);
     Ok((
-        sc,
+        StreamConfig {
+            channels: req_ch,
+            sample_rate: rate,
+            buffer_size: cpal::BufferSize::Default,
+        },
         OutputFormat {
-            sample_rate: chosen_rate as i32,
+            sample_rate: rate as i32,
             channels: requested.channels,
         },
         latency,
     ))
+}
+
+/// WASAPI offers only the output's own channel count, yet plays every other one.
+fn stream_rate(
+    offered: &[SupportedStreamConfigRange],
+    channels: u16,
+    requested: u32,
+    preferred: u32,
+) -> u32 {
+    let ranges: Vec<RateRange> = offered
+        .iter()
+        .filter(|r| r.sample_format() == SampleFormat::F32 && r.channels() == channels)
+        .map(|r| RateRange {
+            min: r.min_sample_rate(),
+            max: r.max_sample_rate(),
+        })
+        .collect();
+    match pick_stream_rate(&ranges, requested, preferred) {
+        Some((_, rate)) => rate,
+        None if (8_000..=384_000).contains(&requested) => requested,
+        None => preferred,
+    }
 }
 
 #[cfg(test)]
@@ -1045,5 +1043,22 @@ mod tests {
             "got {out_frames} frames"
         );
         pipe.reset();
+    }
+
+    #[test]
+    fn a_file_opens_with_channels_the_output_does_not_offer() {
+        let stereo = |rate| {
+            SupportedStreamConfigRange::new(
+                2,
+                rate,
+                rate,
+                cpal::SupportedBufferSize::Unknown,
+                SampleFormat::F32,
+            )
+        };
+        let offered = [stereo(44_100), stereo(48_000)];
+        assert_eq!(stream_rate(&offered, 1, 44_100, 48_000), 44_100);
+        assert_eq!(stream_rate(&offered, 6, 0, 48_000), 48_000);
+        assert_eq!(stream_rate(&offered, 2, 96_000, 48_000), 48_000);
     }
 }

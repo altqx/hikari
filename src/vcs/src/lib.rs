@@ -8,6 +8,7 @@ pub mod ass_diff;
 pub mod ass_merge;
 mod ass_rows;
 pub mod attributes;
+mod committer;
 pub mod drivers;
 pub mod engine;
 pub mod env;
@@ -54,6 +55,7 @@ pub use ass_merge::{
     merge_ass_three_way,
 };
 pub use attributes::{LeftBecause, LeftFile, LineEndsKept};
+pub use committer::Committer;
 pub use drivers::{
     AttributesCommit, DriverSetupStatus, DriversInstalled, check_driver_setup,
     format_ass_diff_for_terminal, install_gitattributes_and_drivers, install_local_drivers,

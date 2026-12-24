@@ -1538,9 +1538,10 @@ impl StyleManagerView {
         let row = self.catalogue_row_width(window, cx);
         let width = (row + px(2.0 * SIDEBAR_MARGIN)).max(px(SIDEBAR_WIDTH));
         if width > shown {
-            window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |window, cx| {
                 let size = window.viewport_size();
-                window.resize(gpui::size(size.width + width - shown, size.height));
+                let wanted = gpui::size(size.width + width - shown, size.height);
+                hikari_dock::resize_on_screen(window, wanted, cx);
             });
         }
         self.ui.sidebar_width = width.max(shown);

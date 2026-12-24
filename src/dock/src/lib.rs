@@ -44,7 +44,7 @@ pub use error::DockError;
 pub use floating::{
     FLOATING_SHADOW_PX, FLOATING_TITLE_GAP_PX, FloatingChromeState, FloatingEntry, FloatingHost,
     FloatingKeyHandler, FloatingOverlay, FloatingWindowConfig, FloatingWindowRecord, SystemFrame,
-    clamp_window_to_available, frame_size, resize_frame, server_side_frame,
+    clamp_window_to_available, frame_size, resize_frame, resize_on_screen, server_side_frame,
 };
 pub use focus::{
     ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, focus_is_in_dock, focused_panel_in,

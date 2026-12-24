@@ -13,6 +13,7 @@ use hikari_vcs::{
 use super::app::UnsavedDocument;
 use super::changes::{ShownFile, show_changes};
 use super::clone::clone_repository;
+use super::committer::name_committer;
 use super::flow::{Action, Flow, Stop, Where, ask, say, show_failure};
 use super::merge::{open_first_conflict, open_merge};
 use super::questions::{self, LargeFileWays};
@@ -44,7 +45,7 @@ const DISCARD: Action = Action {
     failed: "source-control-discard-failed",
     reaches_server: false,
 };
-const COMMIT: Action = Action {
+pub(super) const COMMIT: Action = Action {
     doing: "source-control-committing",
     failed: "source-control-commit-failed",
     reaches_server: false,
@@ -340,12 +341,14 @@ impl<'a> Actions<'a> {
         let message = repo.message.clone();
         if button.action == CommitAction::ContinueRebase {
             Flow::start(self.within(), REBASE, window, cx, async |flow, cx| {
+                name_committer(flow, cx).await?;
                 flow.job(cx, GitEngine::continue_rebase).await
             });
             return;
         }
         let stage_first = button.action == CommitAction::CommitAll;
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+            name_committer(flow, cx).await?;
             if stage_first {
                 save_unsaved(flow, cx, Unsaved::All).await?;
                 stage_all(flow, cx).await?;
@@ -377,6 +380,7 @@ impl<'a> Actions<'a> {
                     |_: &mut Window, cx: &mut App| questions::amend_published(&upstream, cx);
                 ask(cx, question).await?;
             }
+            name_committer(flow, cx).await?;
             commit_staged(flow, cx, message, true).await
         };
         Flow::start(self.within(), COMMIT, window, cx, work);
@@ -629,6 +633,7 @@ impl<'a> Actions<'a> {
         };
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             ask(cx, |_, cx| questions::merge(from.name(), &into, cx)).await?;
+            name_committer(flow, cx).await?;
             change_files(flow, cx, move |git, root| git.merge(root, from.for_git())).await
         };
         Flow::start(self.within(), MERGE, window, cx, work);

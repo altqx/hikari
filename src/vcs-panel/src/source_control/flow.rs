@@ -93,6 +93,7 @@ pub(super) fn reason_of(failure: &VcsFailure, cx: &App) -> SharedString {
         VcsProblem::Untrusted => tr(cx, "source-control-trust-first"),
         VcsProblem::PushRejected => tr(cx, "source-control-pull-first"),
         VcsProblem::SignInNeeded => tr(cx, "source-control-not-signed-in"),
+        VcsProblem::NoCommitter => tr(cx, "source-control-no-committer"),
         VcsProblem::HostNotTrusted => tr(cx, "source-control-server-not-trusted"),
         VcsProblem::ChangedMeanwhile => tr(cx, "source-control-changed-meanwhile"),
         _ => failure
