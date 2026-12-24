@@ -22,8 +22,9 @@ pub fn record_of_minidump(dump: &[u8], stack: &[u64], version: &str) -> CrashRec
                 .checked_sub(module.base)
                 .is_some_and(|offset| offset < *size)
         };
-        let module = modules.iter().find(inside).map(|(module, _)| module);
-        folders.frame(*address, module)
+        let module = modules.iter().find(inside);
+        let whole = module.map(|(piece, _)| from_the_start_of_its_file(piece, &modules));
+        folders.frame(*address, whole.as_ref())
     };
     let crashed_at = dump.crashed_at().filter(|address| *address != 0);
     let from_crash = match crashed_at {
@@ -47,6 +48,14 @@ pub fn record_of_minidump(dump: &[u8], stack: &[u64], version: &str) -> CrashRec
         frames: frames.into_iter().take(STRICT_MAX_FRAMES).collect(),
         ..CrashRecord::default()
     }
+}
+
+/// A Linux dump lists a file in pieces when an unmapped page lies between its headers and its code.
+fn from_the_start_of_its_file(piece: &Module, modules: &[(Module, u64)]) -> Module {
+    let pieces = modules.iter().map(|(module, _)| module);
+    let of_file = pieces.filter(|m| m.file == piece.file && m.debug_id == piece.debug_id);
+    let start = of_file.min_by_key(|module| module.base);
+    start.unwrap_or(piece).clone()
 }
 
 fn signal_name(signal: Option<u32>) -> &'static str {
@@ -180,5 +189,68 @@ impl Dump<'_> {
             b"LEpB" if !id.is_empty() => Some(debug_id(id, 0)),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const APP: &str = "/opt/hikarisub/hikarisub";
+    const OTHER: &str = "/opt/hikarisub/lib/other.so";
+
+    fn dump_with_modules(modules: &[(&str, u64, u32)]) -> Vec<u8> {
+        let list_at = 32 + 12;
+        let mut tail_at = list_at + 4 + modules.len() * MODULE_SIZE;
+        let mut dump = vec![0; tail_at];
+        dump[..4].copy_from_slice(b"MDMP");
+        let put = |dump: &mut Vec<u8>, at: usize, value: u32| {
+            dump[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        let list_size = tail_at - list_at;
+        for (at, value) in [
+            (8, 1),
+            (12, 32),
+            (32, MODULE_LIST),
+            (36, list_size as u32),
+            (40, list_at as u32),
+            (list_at, modules.len() as u32),
+        ] {
+            put(&mut dump, at, value);
+        }
+        for (index, (file, base, size)) in modules.iter().enumerate() {
+            let at = list_at + 4 + index * MODULE_SIZE;
+            let name: Vec<u8> = file.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let id = [b"LEpB".as_slice(), file.as_bytes()].concat();
+            dump[at..at + 8].copy_from_slice(&base.to_le_bytes());
+            put(&mut dump, at + 8, *size);
+            put(&mut dump, at + 20, tail_at as u32);
+            put(&mut dump, at + 76, id.len() as u32);
+            put(&mut dump, at + 80, (tail_at + 4 + name.len()) as u32);
+            dump.extend((name.len() as u32).to_le_bytes());
+            dump.extend(name);
+            dump.extend(id);
+            tail_at = dump.len();
+        }
+        dump
+    }
+
+    #[test]
+    fn a_program_listed_in_pieces_is_measured_from_its_first() {
+        let dump = dump_with_modules(&[
+            (APP, 0x10_0000, 0x1000),
+            (APP, 0x10_2000, 0x5000),
+            (OTHER, 0x20_0000, 0x1000),
+        ]);
+        let record = record_of_minidump(&dump, &[0x10_2345, 0x20_0010, 0x10_1800], "0.1.0");
+        let frames: Vec<_> = record
+            .frames
+            .iter()
+            .map(|frame| (frame.module.as_str(), frame.offset))
+            .collect();
+        assert_eq!(
+            frames,
+            [("hikarisub", 0x2345), ("other.so", 0x10), ("other", 0)]
+        );
     }
 }
