@@ -13,14 +13,13 @@ use hikari_shell::controls::{
 use hikari_theme::{IconColours, UiFont};
 
 use super::parts::{
-    BOX_RADIUS, Tone, download_notice, failure_text, form_row, indented, megabytes, muted_text,
-    row, status_dot, tr_arg, tr_count,
+    BOX_RADIUS, Tone, download_notice, failure_text, form_row, megabytes, muted_text, row,
+    status_dot, tr_arg, tr_count,
 };
 use super::providers::preset_name;
 use crate::component_section::busy_icon;
 use crate::tr_cx;
 
-const NOTE_INDENT: f32 = 182.0;
 const MONO_TEXT: f32 = 13.0;
 
 pub(super) struct ProviderFormClosed;
@@ -284,7 +283,7 @@ impl ProviderFormView {
         let icons = IconColours::from_theme(&hikari_shell::active_theme(cx));
         let open = self.controller.clone();
         let cancel = self.controller.clone();
-        indented(NOTE_INDENT, cx).child(
+        div().w_full().child(
             row(cx)
                 .id("aiOpenRouterWaiting")
                 .px(px(10.0))
@@ -347,7 +346,7 @@ impl ProviderFormView {
                 ),
             )
             .children(words(after));
-        muted_text(NOTE_INDENT, line, cx)
+        muted_text(0.0, line, cx)
     }
 
     fn status_row(&self, draft: &DraftState, busy: bool, cx: &mut Context<Self>) -> gpui::Div {
@@ -489,7 +488,7 @@ impl Render for ProviderFormView {
         if self.preset == "gemini" {
             form = form
                 .child(
-                    indented(NOTE_INDENT, cx).child(
+                    div().w_full().child(
                         row(cx).child(
                             LinkButton::new(
                                 "aiGeminiKeys",
@@ -501,7 +500,7 @@ impl Render for ProviderFormView {
                     ),
                 )
                 .child(muted_text(
-                    NOTE_INDENT,
+                    0.0,
                     tr_cx(cx, "options-a-key-from-google-ai"),
                     cx,
                 ));
@@ -510,7 +509,7 @@ impl Render for ProviderFormView {
             form = form.child(self.sign_out_note(cx));
         } else if self.preset == "openrouter" {
             form = form.child(muted_text(
-                NOTE_INDENT,
+                0.0,
                 tr_cx(cx, "options-sign-in-opens-openrouter-ai"),
                 cx,
             ));
@@ -520,7 +519,7 @@ impl Render for ProviderFormView {
         }
         if custom {
             form = form.child(muted_text(
-                NOTE_INDENT,
+                0.0,
                 tr_cx(cx, "options-a-local-server-such-as"),
                 cx,
             ));

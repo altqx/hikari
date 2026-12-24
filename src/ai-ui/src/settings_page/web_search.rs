@@ -20,8 +20,6 @@ use super::parts::{
 use crate::tr_cx;
 
 const SERVICES: [&str; 5] = ["", "brave", "tavily", "exa", "firecrawl"];
-const KEY_NOTE_INSET: f32 = 208.0;
-const KEY_LINK_INSET: f32 = 206.0;
 
 fn service_name(service: &str, cx: &App) -> SharedString {
     match service {
@@ -367,7 +365,7 @@ impl AiSettingsPageView {
             return rows;
         };
         rows.child(
-            indented(KEY_LINK_INSET, cx).child(
+            div().w_full().child(
                 row(cx).child(
                     LinkButton::new("aiSearchKeys", tr_arg(cx, "options-get-a-key", &name))
                         .icon("open-link")
@@ -477,5 +475,5 @@ impl AiSettingsPageView {
 }
 
 fn key_note(text: SharedString, cx: &App) -> Div {
-    muted_text(KEY_NOTE_INSET, text, cx).mt(px(-2.0))
+    muted_text(0.0, text, cx).mt(px(-2.0))
 }
