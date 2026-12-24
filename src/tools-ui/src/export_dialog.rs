@@ -228,6 +228,9 @@ pub struct ExportFormatMeta {
     pub display_name: &'static str,
 }
 
+/// Where the choice for other files keeps the format last used for a `.hss`, apart from `format` of all other files.
+const FORMAT_OF_HSS: &str = "hssFormat";
+
 pub const EXPORT_FORMATS: [ExportFormatMeta; 11] = [
     ExportFormatMeta {
         id: "ass",
@@ -1180,7 +1183,10 @@ impl ExportDialogView {
         self.formats = formats_for(session_entity.read(cx).document().parts().format);
 
         let remembered = self.load_remembered_choice(&doc_key, cx);
-        self.format = ExportFormat::Srt;
+        self.format = match self.is_hss {
+            true => ExportFormat::Ass,
+            false => ExportFormat::Srt,
+        };
         self.plugin_format = None;
         if let Some(obj) = remembered.as_object() {
             self.hss_choices = HssChoices::remembered(obj);
@@ -1304,10 +1310,14 @@ impl ExportDialogView {
         let rows = settings.list("export.choices", WindowId(0));
         let user_format = users_own_format(settings);
         let mut base = remembered_row(&rows, "").unwrap_or_else(|| json!({}));
-        if !user_format.is_empty()
-            && let Some(obj) = base.as_object_mut()
-        {
-            obj.insert("format".to_owned(), Value::String(user_format));
+        if let Some(obj) = base.as_object_mut() {
+            if self.is_hss {
+                let last = obj.remove(FORMAT_OF_HSS).unwrap_or_default();
+                obj.insert("format".to_owned(), last);
+            }
+            if !user_format.is_empty() {
+                obj.insert("format".to_owned(), Value::String(user_format));
+            }
         }
         let project = project_export_choice(Path::new(key));
         let exact = (!key.is_empty())
@@ -1349,9 +1359,16 @@ impl ExportDialogView {
             choice["language"] = json!(self.language_text);
         }
         self.hss_choices.remember_in(&mut choice);
-        let for_other_files = choice.to_string();
-        self.hss_choices.remember_versions_in(&mut choice);
         let rows = self.settings.read(cx).list("export.choices", WindowId(0));
+        let last = remembered_row(&rows, "").unwrap_or_default();
+        let mut for_other_files = choice.clone();
+        if self.is_hss {
+            for_other_files[FORMAT_OF_HSS] = choice["format"].clone();
+            for_other_files["format"] = last["format"].clone();
+        } else {
+            for_other_files[FORMAT_OF_HSS] = last[FORMAT_OF_HSS].clone();
+        }
+        self.hss_choices.remember_versions_in(&mut choice);
         let mut out = Vec::new();
         if !self.document_key.is_empty() {
             out.push(format!("{}\t{choice}", self.document_key));
