@@ -315,6 +315,9 @@ hss-reroll-choose = Choose the look you like best. Escape keeps the one you have
 
 hss-reroll-try = Try { $number }
 
+# In the place of a picture that isn’t there yet
+hss-reroll-making = Making…
+
 hss-reroll-six-more = Six more
 
 hss-reroll-also-changes = { $count ->
