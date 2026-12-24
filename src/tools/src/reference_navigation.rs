@@ -2,8 +2,8 @@ use hikari_document::SubtitleDocument;
 use hikari_subtitle::{Line, LineVisibility, SubtitleFormat, TimeField};
 
 /// Timing granularity used when matching lines across subtitle formats.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum TimePrecision {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TimePrecision {
     Millisecond = 1,
     Centisecond = 10,
     Decisecond = 100,
@@ -11,24 +11,17 @@ pub enum TimePrecision {
 }
 
 impl TimePrecision {
-    pub const fn milliseconds(self) -> i64 {
-        self as i64
-    }
-
-    pub const fn for_format(format: SubtitleFormat) -> Self {
-        match format {
+    fn of(document: &SubtitleDocument) -> Self {
+        let parts = document.parts();
+        let is_hss = parts.native.is_some();
+        if is_hss {
+            return Self::Millisecond;
+        }
+        match parts.format {
             SubtitleFormat::Srt | SubtitleFormat::MicroDvd => Self::Millisecond,
             SubtitleFormat::Ass | SubtitleFormat::PlainText => Self::Centisecond,
             SubtitleFormat::Mpl2 => Self::Decisecond,
             SubtitleFormat::TmPlayer => Self::Second,
-        }
-    }
-
-    pub const fn coarser(self, other: Self) -> Self {
-        if self.milliseconds() >= other.milliseconds() {
-            self
-        } else {
-            other
         }
     }
 }
@@ -40,67 +33,20 @@ pub struct Occurrence {
     pub length: usize,
 }
 
-pub fn legacy_milliseconds(time: &TimeField) -> i64 {
+fn legacy_milliseconds(time: &TimeField) -> i64 {
     time.value.microseconds() / 1000
 }
 
-pub fn seek_occurrences_for_line(reference: &SubtitleDocument, editing: &Line) -> Vec<Occurrence> {
-    seek_occurrences(
-        reference,
-        legacy_milliseconds(&editing.start),
-        legacy_milliseconds(&editing.end),
-    )
-}
-
-/// Matches `editing` against `reference` at the coarser timing precision of their two formats.
-pub fn seek_occurrences_for_documents(
-    reference: &SubtitleDocument,
-    editing_format: SubtitleFormat,
-    editing: &Line,
-) -> Vec<Occurrence> {
-    seek_occurrences_for_precisions(
-        reference,
-        TimePrecision::for_format(reference.parts().format),
-        TimePrecision::for_format(editing_format),
-        editing,
-    )
-}
-
-/// Matches `editing` against `reference` at the coarser of `reference_precision` and `editing_precision`.
-pub fn seek_occurrences_for_precisions(
-    reference: &SubtitleDocument,
-    reference_precision: TimePrecision,
-    editing_precision: TimePrecision,
-    editing: &Line,
-) -> Vec<Occurrence> {
-    seek_occurrences_with_precision(
-        reference,
-        legacy_milliseconds(&editing.start),
-        legacy_milliseconds(&editing.end),
-        reference_precision.coarser(editing_precision),
-    )
-}
-
+/// The Lines of `reference` shown together with `line` of `document`, compared at the coarser
+/// timing precision of the two files.
 pub fn seek_occurrences(
     reference: &SubtitleDocument,
-    start_time: i64,
-    end_time: i64,
+    document: &SubtitleDocument,
+    line: &Line,
 ) -> Vec<Occurrence> {
-    seek_occurrences_with_precision(
-        reference,
-        start_time,
-        end_time,
-        TimePrecision::for_format(reference.parts().format),
-    )
-}
-
-pub fn seek_occurrences_with_precision(
-    reference: &SubtitleDocument,
-    start_time: i64,
-    end_time: i64,
-    precision: TimePrecision,
-) -> Vec<Occurrence> {
-    let step = precision.milliseconds();
+    let step = TimePrecision::of(reference).max(TimePrecision::of(document)) as i64;
+    let start_time = legacy_milliseconds(&line.start);
+    let end_time = legacy_milliseconds(&line.end);
     let mut preview_data: Vec<Occurrence> = Vec::new();
     let mut any_lines = false;
     let mut last_line = -2_i64;

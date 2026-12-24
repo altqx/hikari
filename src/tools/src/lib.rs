@@ -69,11 +69,7 @@ pub use reading_limits::{
     ReadingLimits, ScriptInfoWrite, ScriptReadingLimits, apply_reading_limits, cps_severity,
     profile_reading_limits, reading_limits, reading_limits_info, script_reading_limits,
 };
-pub use reference_navigation::{
-    LinkedMatch, Occurrence, TimePrecision, legacy_milliseconds, seek_occurrences,
-    seek_occurrences_for_documents, seek_occurrences_for_line, seek_occurrences_for_precisions,
-    seek_occurrences_with_precision,
-};
+pub use reference_navigation::{LinkedMatch, Occurrence, seek_occurrences};
 pub use select_lines::{
     SelectAction, SelectField, SelectLinesResult, SelectLinesSettings, SelectMatch, SelectMode,
     add_recent_selection, select_lines, select_lines_from_options, select_lines_options,
