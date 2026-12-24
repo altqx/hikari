@@ -54,7 +54,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 | 3 | Errors in the file | ep04.hss has 3 errors, so it is open read-only. | Show problems · Save a copy… |
 | 4 | Missing include | op.hss can't be found, so its lines and styles are missing here. | Find file… · Remove from this file · × |
 | 5 | Finished `.ass` edited by hand | ep04.ass was changed in another program. Making its lines again would lose those changes. | Bake the edits · Make them again… · × |
-| 6 | Templates not run | This file has 3 templates that haven't run on this computer, so their lines are missing. While their lines are there from an earlier run: This file has 3 templates that need your permission to run. | Run templates · Trust folder… · × |
+| 6 | Templates not run | This file has 3 templates that haven't run on this computer, so their lines are missing. While their lines are there from an earlier run: This file has 3 templates that need your permission to run. With graphs that hold Lua as well: This file has templates and graphs with Lua code that need your permission to run. | Run templates, Run graphs or Run templates and graphs · Trust folder… · × |
 | 7 | Another video | This video has 34,567 frames. The subtitles were timed to one with 34,519. | Use this video · Open another video… · × |
 | 8 | Path outside the project | ep04.mkv is outside the project folder. HikariSub remembers it on this computer only, not in the file. | Choose another video… · × |
 | 9 | The offer, on an `.ass` | [Above](#convert-to-hss-2) | Convert to .hss… · Not now · × |

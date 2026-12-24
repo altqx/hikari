@@ -16,7 +16,7 @@ use std::sync::Arc;
 /// The karaoke blocks and their Lines that differ from the opened file.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KaraokeEdits {
-    pub blocks: HashMap<HssId, Arc<KaraokeBlock>>,
+    pub blocks: HashMap<HssId, Arc<HssBlock>>,
     /// `None` for a Line its block doesn't show any more.
     pub origins: HashMap<LineId, Option<Origin>>,
 }
@@ -96,7 +96,7 @@ pub fn edit_karaoke(
 }
 
 /// A karaoke block's id, and the block that an edit replaced when it wasn't the opened one.
-type Replaced = (HssId, Option<Arc<KaraokeBlock>>);
+type Replaced = (HssId, Option<Arc<HssBlock>>);
 
 impl HssBinding {
     pub(crate) fn is_own_karaoke(&self, line: LineId) -> bool {
@@ -119,18 +119,12 @@ impl HssBinding {
         if !self.is_own_karaoke(line) {
             return None;
         }
-        if let Some(edited) = self.karaoke.blocks.get(&origin.id) {
-            return Some(edited);
-        }
-        let read = match origin.kind {
+        let edited = self.karaoke.blocks.get(&origin.id).map(Arc::as_ref);
+        let block = edited.or_else(|| match origin.kind {
             OriginKind::Karaoke { block } => self.hss.blocks.get(block?),
-            _ => self
-                .hss
-                .blocks
-                .iter()
-                .find(|block| block.id() == Some(&origin.id)),
-        };
-        match read? {
+            _ => self.hss.block_by_id(&origin.id),
+        });
+        match block? {
             HssBlock::Karaoke(block) => Some(block),
             _ => None,
         }
@@ -199,12 +193,31 @@ impl HssBinding {
         })
     }
 
+    /// The opened file's karaoke blocks whose Line was removed.
+    pub(crate) fn removed_karaoke(&self) -> HashSet<&HssId> {
+        let edits = self.karaoke.origins.iter();
+        let removed = edits.filter(|(_, origin)| origin.is_none());
+        let opened = removed.filter_map(|(line, _)| self.opened_origins().get(line));
+        opened
+            .filter(|origin| !matches!(origin.kind, OriginKind::KaraokePart(_)))
+            .map(|origin| &origin.id)
+            .collect()
+    }
+
+    /// The karaoke blocks of Lines that aren't in the opened file.
+    pub(crate) fn added_karaoke(&self) -> impl Iterator<Item = &HssBlock> {
+        let origins = self.karaoke.origins.values().flatten();
+        let added =
+            origins.filter(|origin| matches!(origin.kind, OriginKind::Karaoke { block: None }));
+        added.filter_map(|origin| self.karaoke.blocks.get(&origin.id).map(Arc::as_ref))
+    }
+
     /// The opened file with its karaoke blocks as they are now.
     pub(crate) fn with_edited_karaoke(&self) -> HssDocument {
         let mut hss = HssDocument::clone(&self.hss);
         for block in &mut hss.blocks {
             if let Some(edited) = block.id().and_then(|id| self.karaoke.blocks.get(id)) {
-                *block = HssBlock::Karaoke(KaraokeBlock::clone(edited));
+                *block = HssBlock::clone(edited);
             }
         }
         hss
@@ -309,7 +322,8 @@ impl HssBinding {
                 edits.origins.insert(id, Some(origin));
             }
         }
-        let before = edits.blocks.insert(origin.id.clone(), Arc::new(block));
+        let block = Arc::new(HssBlock::Karaoke(block));
+        let before = edits.blocks.insert(origin.id.clone(), block);
         Some((origin.id, before))
     }
 
@@ -320,14 +334,13 @@ impl HssBinding {
             if !changed.contains(&id) {
                 continue;
             }
-            let read = || match self.hss.block_by_id(&id)? {
-                HssBlock::Karaoke(read) => Some(Arc::new(read.clone())),
-                _ => None,
-            };
+            let read = || self.hss.block_by_id(&id).cloned().map(Arc::new);
             let known = before.or_else(read).zip(self.karaoke.blocks.get(&id));
-            if let Some((before, after)) = known {
+            if let Some((before, after)) = known
+                && let (HssBlock::Karaoke(before), HssBlock::Karaoke(after)) = (&*before, &**after)
+            {
                 let hss = Arc::make_mut(&mut self.hss);
-                let (before, after) = (Counted::Karaoke(&before), Counted::Karaoke(after));
+                let (before, after) = (Counted::Karaoke(before), Counted::Karaoke(after));
                 follow_source(hss, &id, &before, &after);
             }
         }

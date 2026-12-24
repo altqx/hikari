@@ -121,7 +121,7 @@ pub fn edit_hss<E>(
         {
             let known = &mut Arc::make_mut(&mut changed.karaoke).blocks;
             let known = known.entry(before.id.clone());
-            known.or_insert_with(|| Arc::new(before.clone()));
+            known.or_insert_with(|| Arc::new(HssBlock::Karaoke(before.clone())));
             karaoke.push(after.clone());
         }
     }

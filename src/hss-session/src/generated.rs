@@ -107,16 +107,31 @@ impl GeneratedView {
 }
 
 impl HssBinding {
-    /// The included blocks, then the file's own, as a compile takes them.
+    /// The included blocks, then the file's own, with karaoke blocks as a save writes them now. Other Lines are as they
+    /// were read.
     pub fn blocks(&self) -> impl Iterator<Item = &HssBlock> {
+        let removed = self.removed_karaoke();
+        let own = self.hss.blocks.iter();
+        let own = own.filter_map(move |block| match block.id() {
+            Some(id) if removed.contains(id) => None,
+            Some(id) => Some(self.karaoke.blocks.get(id).map_or(block, Arc::as_ref)),
+            None => Some(block),
+        });
+        self.included_blocks()
+            .chain(own)
+            .chain(self.added_karaoke())
+    }
+
+    fn included_blocks(&self) -> impl Iterator<Item = &HssBlock> {
         let included = self.included.iter().flat_map(|included| &included.blocks);
-        let included = included.map(|(block, _)| block);
-        included.chain(&self.hss.blocks)
+        included.map(|(block, _)| block)
     }
 
     /// Whether the file has a block that makes Lines.
     pub fn makes_lines(&self) -> bool {
-        self.blocks().any(is_generator)
+        self.included_blocks()
+            .chain(&self.hss.blocks)
+            .any(is_generator)
     }
 }
 
@@ -156,8 +171,7 @@ impl HssBinding {
                 HssBlock::Template(_) | HssBlock::Graph(_) | HssBlock::Ass(_)
             )
         };
-        let included = self.included.iter().flat_map(|included| &included.blocks);
-        let blocks = included.map(|(block, _)| block).chain(&self.hss.blocks);
+        let blocks = self.included_blocks().chain(&self.hss.blocks);
         let styles = effective_styles(&self.hss, self.included.as_deref());
         let styles = styles.into_iter().map(HssBlock::Style);
         let mut header = self.hss.header.clone();
