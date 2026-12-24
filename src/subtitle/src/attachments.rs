@@ -32,12 +32,6 @@ pub struct AttachedFont {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct AttachedFontsKey {
-    pub records: usize,
-    pub bytes: usize,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachmentInfo {
     pub kind: AttachmentKind,
@@ -255,15 +249,6 @@ fn record_text<'a, L: LineFields + Clone>(
         .unwrap_or(&[])
 }
 
-fn record_length<L: LineFields + Clone>(record: &Record<L>) -> usize {
-    if let Record::Opaque(opaque) = record
-        && let Some(inserted) = opaque.inserted.as_deref()
-    {
-        return inserted.len();
-    }
-    record_span(record).length
-}
-
 fn trim_attachment_line(mut s: &[u8]) -> &[u8] {
     while let [first, rest @ ..] = s {
         if !matches!(first, b' ' | b'\t' | b'\r' | b'\n') {
@@ -281,7 +266,7 @@ fn trim_attachment_line(mut s: &[u8]) -> &[u8] {
 }
 
 enum EmbeddedEvent<'a> {
-    Line(AttachmentKind, &'a [u8], usize),
+    Line(AttachmentKind, &'a [u8]),
     End,
 }
 
@@ -299,10 +284,7 @@ fn embedded_lines<L: LineFields + Clone>(
             }
             current = Some(kind);
         } else if let Some(in_kind) = current.filter(|_| section.continues_attachment()) {
-            let len = section
-                .header_span
-                .map_or(section.header.len(), |s| s.length);
-            on_event(EmbeddedEvent::Line(in_kind, &section.header, len));
+            on_event(EmbeddedEvent::Line(in_kind, &section.header));
         } else {
             if current.is_some() {
                 on_event(EmbeddedEvent::End);
@@ -312,11 +294,7 @@ fn embedded_lines<L: LineFields + Clone>(
         }
         if let Some(in_kind) = current {
             for record in section.records.iter() {
-                on_event(EmbeddedEvent::Line(
-                    in_kind,
-                    record_text(document, record),
-                    record_length(record),
-                ));
+                on_event(EmbeddedEvent::Line(in_kind, record_text(document, record)));
             }
         }
     }
@@ -340,7 +318,7 @@ fn each_attachment<L: LineFields + Clone>(
         data.clear();
     };
     embedded_lines(document, true, |event| match event {
-        EmbeddedEvent::Line(in_kind, text, _) => {
+        EmbeddedEvent::Line(in_kind, text) => {
             let line = trim_attachment_line(text);
             if line.is_empty() {
                 return;
@@ -386,7 +364,7 @@ pub fn attached_fonts<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec
         data.clear();
     };
     embedded_lines(document, false, |event| match event {
-        EmbeddedEvent::Line(_, text, _) => {
+        EmbeddedEvent::Line(_, text) => {
             let line = trim_attachment_line(text);
             if line.is_empty() {
                 return;
@@ -402,17 +380,6 @@ pub fn attached_fonts<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec
         EmbeddedEvent::End => finish(&mut in_font, &mut name, &mut data),
     });
     fonts
-}
-
-pub fn attached_fonts_key<L: LineFields + Clone>(document: &DocumentParts<L>) -> AttachedFontsKey {
-    let mut key = AttachedFontsKey::default();
-    embedded_lines(document, false, |event| {
-        if let EmbeddedEvent::Line(_, _, length) = event {
-            key.records += 1;
-            key.bytes += length;
-        }
-    });
-    key
 }
 
 pub fn attachments<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<AttachmentInfo> {

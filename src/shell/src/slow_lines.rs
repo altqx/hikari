@@ -101,15 +101,21 @@ pub fn tried_lines(document: DocumentId, cx: &App) -> Option<GeneratedView> {
     store.0.read(cx).tried.get(&document).cloned()
 }
 
-/// What the source `line` is slow with, if it is.
+/// What the source `line` is slow with, if it is. Ways that were tried before the last edit aren't
+/// in it: they are being tried again.
 pub fn slow_line(document: DocumentId, line: LineId, cx: &App) -> Option<SlowSource> {
     let slow = slow_sources(document, cx);
     if slow.is_empty() {
         return None;
     }
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let binding = HssBinding::of(workspace.session(document, cx)?.document())?;
-    slow.get(&binding.hss_id(line)?).cloned()
+    let session = workspace.session(document, cx)?;
+    let binding = HssBinding::of(session.document())?;
+    let mut slow = slow.get(&binding.hss_id(line)?)?.clone();
+    let tried = slow.ways.len();
+    slow.ways.retain(|way| way.made_from == session.revision());
+    slow.is_trying |= slow.ways.len() < tried;
+    Some(slow)
 }
 
 /// "Slow to play: 2,400 lines"
@@ -177,15 +183,34 @@ fn way_text(slow: &SlowSource, way: &QuickerWay, cx: &App) -> String {
 }
 
 /// The rows for a slow source, or none: each change with the time it saves, and a way to be rid
-/// of the warning. For the Grid's menu and for a click on the warning.
+/// of the warning. For the Grid's menu.
 pub fn slow_line_menu(document: DocumentId, line: LineId, cx: &App) -> Vec<MenuItem> {
     let Some(slow) = slow_line(document, line, cx) else {
         return Vec::new();
     };
+    let menu = MenuItem::submenu("hss-slow-lines", "hss-slow-menu", choices(&slow, line, cx));
+    vec![
+        menu.submenu_detail(slow_line_detail(&slow, cx)),
+        MenuItem::Separator,
+    ]
+}
+
+/// The rows of that submenu as a menu of their own, below the measured time.
+pub fn slow_line_choices(document: DocumentId, line: LineId, cx: &App) -> Vec<MenuItem> {
+    let Some(slow) = slow_line(document, line, cx) else {
+        return Vec::new();
+    };
+    let time = LiteralMenuItem::new(TRY_QUICKER_LINES, slow_line_detail(&slow, cx));
+    let mut rows = vec![time.enabled(false).into(), MenuItem::Separator];
+    rows.extend(choices(&slow, line, cx));
+    rows
+}
+
+fn choices(slow: &SlowSource, line: LineId, cx: &App) -> Vec<MenuItem> {
     let text = |id: &str| with_i18n(cx, |i18n| i18n.get(id).into_owned());
     let mut rows: Vec<MenuItem> = Vec::new();
     for (at, way) in slow.ways.iter().enumerate() {
-        let row = LiteralMenuItem::new(TRY_QUICKER_LINES, way_text(&slow, way, cx));
+        let row = LiteralMenuItem::new(TRY_QUICKER_LINES, way_text(slow, way, cx));
         let args = json!({ "line": line.0, "way": at });
         rows.push(row.args(args).enabled(true).into());
     }
@@ -201,11 +226,7 @@ pub fn slow_line_menu(document: DocumentId, line: LineId, cx: &App) -> Vec<MenuI
     let ignore = LiteralMenuItem::new(IGNORE_SLOW_LINES, text("hss-slow-ignore"));
     rows.push(MenuItem::Separator);
     rows.push(ignore.args(json!({ "line": line.0 })).enabled(true).into());
-    let menu = MenuItem::submenu("hss-slow-lines", "hss-slow-menu", rows);
-    vec![
-        menu.submenu_detail(slow_line_detail(&slow, cx)),
-        MenuItem::Separator,
-    ]
+    rows
 }
 
 fn slow_line_detail(slow: &SlowSource, cx: &App) -> String {

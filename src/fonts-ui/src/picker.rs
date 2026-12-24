@@ -1037,7 +1037,15 @@ impl FontPickerView {
                         .map(|index| {
                             let name = shown[index].clone();
                             let on = current == Some(index);
-                            let note = catalogs.read(cx).catalogs_of(&name).join(", ");
+                            let catalogs = catalogs.read(cx);
+                            let mut notes = catalogs.catalogs_of(&name);
+                            if catalogs.is_from_video(&name) {
+                                notes.insert(
+                                    0,
+                                    crate::collector_view::tr(cx, "fonts-from-the-video"),
+                                );
+                            }
+                            let note = notes.join(", ");
                             let picked = name.clone();
                             div()
                                 .id(("font-picker-row", index))

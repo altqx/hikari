@@ -4,15 +4,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    App, BorrowAppContext as _, Entity, FocusHandle, Global, Keystroke, SharedString, Window,
+    App, BorrowAppContext as _, Entity, FocusHandle, Global, Keystroke, SharedString, Subscription,
+    Window,
 };
 use hikari_document::{Command, CommandRefusal, DocumentId, Selection, SubtitleDocument};
 use hikari_editor::{EDITOR_PANEL_NAME, EditorFocusField};
+use hikari_editor_core::{EditorTextRole, LineEditorState};
 use hikari_hss::{CURRENT_ENGINE, HssBlock};
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{
-    Baked, GeneratedEditError, GeneratedView, HssBinding, bake, bake_all, remove_effects, reroll,
-    reroll_all, update_rules,
+    Baked, GeneratedEditError, GeneratedView, HssBinding, SourceState, bake, bake_all,
+    remove_effects, reroll, reroll_all, syllable_of_line, update_rules,
 };
 use hikari_panel_grid::context_menu::{
     BAKE_GENERATED as BAKE, EDIT_EFFECT as EDIT, GeneratorKind, REMOVE_EFFECT as REMOVE,
@@ -21,8 +23,9 @@ use hikari_panel_grid::context_menu::{
 use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity,
-    InlineBarAction, InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, PanelAction,
-    PushButtonKind, ToastButton, ToastHandle, ToastLevel, WorkspaceHandle, command_window,
+    GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, InlineBarAction,
+    InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, PanelAction, PushButtonKind,
+    ToastButton, ToastHandle, ToastLevel, WorkspaceHandle, command_window, current_generated_lines,
     escape_is_free, generated_lines, inline_bar_order, post_notice, register_inline_bar_source,
     request_panel, shell_window_of,
 };
@@ -30,6 +33,7 @@ use hikari_subtitle::LineId;
 use serde_json::{Value, json};
 
 use crate::assistant_wiring::line_editor;
+use crate::generated_lines::{is_being_made, typed_source};
 
 use super::change_generated::CHANGE_LINE;
 use super::dialog_window::{tr, tr_args, tr_count};
@@ -66,6 +70,7 @@ struct BakeBars(HashMap<WindowId, Asked>);
 
 impl Global for BakeBars {}
 
+#[derive(Clone)]
 pub(super) struct Open {
     pub id: DocumentId,
     pub session: Entity<DocumentSessionEntity>,
@@ -89,34 +94,45 @@ pub(super) fn open_in(window: Option<&Window>, cx: &mut App) -> Result<Open, Com
     open.ok_or_else(|| CommandError::Execution("no active document".into()))
 }
 
-fn sources_in(open: &Open, cx: &App) -> Vec<LineId> {
+/// The first `most` chosen sources, those with a block that `wanted` takes.
+fn find_sources(
+    open: &Open,
+    cx: &App,
+    most: usize,
+    wanted: Option<fn(&HssBlock) -> bool>,
+) -> Vec<LineId> {
     let session = open.session.read(cx);
-    let Some(binding) = HssBinding::of(session.document()) else {
+    let binding = HssBinding::of(session.document()).filter(|binding| binding.makes_lines());
+    let Some(binding) = binding else {
         return Vec::new();
     };
     let view = generated_lines(open.id, cx).unwrap_or_default();
-    let is_source = |line: &LineId| {
-        binding
-            .hss_id(*line)
-            .is_some_and(|id| view.sources.contains_key(&id))
-            || !binding.generator_blocks(*line).is_empty()
+    let makers = binding.line_makers(session.document());
+    let is_source = |line: &LineId| match wanted {
+        Some(wanted) => makers.of(*line).into_iter().any(wanted),
+        None => {
+            let id = binding.hss_id(*line);
+            id.is_some_and(|id| view.sources.contains_key(&id)) || !makers.of(*line).is_empty()
+        }
     };
     let selection = session.selection();
     let active = selection
         .active
         .filter(|line| !selection.selected.contains(line));
     let lines = selection.selected.iter().copied().chain(active);
-    lines.filter(is_source).collect()
+    lines.filter(is_source).take(most).collect()
 }
 
-/// The sources with a block that `wanted` takes.
-fn sources_with(open: &Open, cx: &App, wanted: impl Fn(&HssBlock) -> bool) -> Vec<LineId> {
-    let mut sources = sources_in(open, cx);
-    if let Some(binding) = HssBinding::of(open.session.read(cx).document()) {
-        let has = |line: &LineId| binding.generator_blocks(*line).into_iter().any(&wanted);
-        sources.retain(has);
-    }
-    sources
+fn sources_in(open: &Open, cx: &App) -> Vec<LineId> {
+    find_sources(open, cx, usize::MAX, None)
+}
+
+fn sources_with(open: &Open, cx: &App, wanted: fn(&HssBlock) -> bool) -> Vec<LineId> {
+    find_sources(open, cx, usize::MAX, Some(wanted))
+}
+
+fn has_source(open: &Open, cx: &App, wanted: Option<fn(&HssBlock) -> bool>) -> bool {
+    !find_sources(open, cx, 1, wanted).is_empty()
 }
 
 fn is_effect(block: &HssBlock) -> bool {
@@ -127,7 +143,8 @@ fn is_effect(block: &HssBlock) -> bool {
 fn editor_of(open: &Open, cx: &App) -> Option<(&'static str, Value)> {
     let session = open.session.read(cx);
     let binding = HssBinding::of(session.document())?;
-    let blocks = binding.generator_blocks(session.selection().active?);
+    let makers = binding.line_makers(session.document());
+    let blocks = makers.of(session.selection().active?);
     let kind = blocks.into_iter().find_map(GeneratorKind::of)?;
     match kind {
         GeneratorKind::Gradient => Some(("VIDEO_TOOL_GRADIENT", Value::Null)),
@@ -195,6 +212,7 @@ pub(super) fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) 
         GeneratedEditError::NothingGenerated(line) => {
             tr_args(cx, "hss-generated-nothing", &row(*line, cx))
         }
+        GeneratedEditError::NothingToBake => tr(cx, "hss-generated-nothing-to-bake"),
         GeneratedEditError::NotMade(_) => tr(cx, "hss-generated-not-ready"),
         GeneratedEditError::ReadOnly | GeneratedEditError::NotHss => {
             tr(cx, "hss-generated-read-only")
@@ -202,43 +220,127 @@ pub(super) fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) 
         GeneratedEditError::Id(_) => tr(cx, "hss-generated-no-seed"),
         GeneratedEditError::NoPlace(_) => tr(cx, "hss-change-no-place"),
     };
+    tell(open, text, cx);
+}
+
+fn tell(open: &Open, text: gpui::SharedString, cx: &mut App) {
     let title = tr(cx, "hss-generated-lines");
     let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
     notice.window = crate::document_commands::window_of(open.id, cx);
     post_notice(cx, notice);
 }
 
+pub(super) fn revision_of(open: &Open, cx: &App) -> u64 {
+    open.session.read(cx).session().revision()
+}
+
 fn view_of(open: &Open, cx: &App) -> GeneratedView {
-    generated_lines(open.id, cx).unwrap_or_default()
+    let mut view = generated_lines(open.id, cx).unwrap_or_default();
+    if let Some(typed) = typed_source(open.id, cx) {
+        let making = SourceState::Making { expected: None };
+        Arc::make_mut(&mut view.sources).insert(typed, making);
+    }
+    view
+}
+
+fn view_to_bake(open: &Open, cx: &App) -> GeneratedView {
+    let is_typed_in = open.session.read(cx).session().draft_line().is_some();
+    let current = current_generated_lines(open.id, cx).filter(|_| !is_typed_in);
+    current.unwrap_or_else(|| view_of(open, cx).outdated())
+}
+
+type Bake = Box<dyn FnOnce(&Open, &mut App) -> usize>;
+
+/// A bake that was asked for while the Lines of the last edit were still being made.
+#[derive(Default)]
+struct WaitingBake {
+    bake: Option<Bake>,
+    _until_made: Vec<Subscription>,
+}
+
+impl Global for WaitingBake {}
+
+/// Bakes once the generated Lines are those of the document as it is now.
+fn bake_when_made(open: &Open, bake: Bake, cx: &mut App) -> Value {
+    open.session.update(cx, |session, cx| {
+        session.commit_pending_edits(cx);
+        session.commit_draft(cx);
+    });
+    if is_being_made(open.id, cx) {
+        wait_to_bake(open, bake, cx);
+    } else if current_generated_lines(open.id, cx).is_some() {
+        return json!({ "baked": bake(open, cx) });
+    } else {
+        let open = open.clone();
+        cx.defer(move |cx| {
+            if is_being_made(open.id, cx) {
+                wait_to_bake(&open, bake, cx);
+            } else {
+                bake(&open, cx);
+            }
+        });
+    }
+    json!({ "waiting": true })
+}
+
+fn wait_to_bake(open: &Open, bake: Bake, cx: &mut App) {
+    let (document, revision) = (open.id, revision_of(open, cx));
+    let store = GeneratedLinesStore::global(cx);
+    let ready = cx.subscribe(&store, move |_, event: &GeneratedLinesReady, cx| {
+        if event.document == document {
+            stop_waiting(document, revision, cx);
+        }
+    });
+    let changed = cx.subscribe(&store, move |_, event: &GeneratedLinesChanged, cx| {
+        if event.document == document && !is_being_made(document, cx) {
+            stop_waiting(document, revision, cx);
+        }
+    });
+    cx.set_global(WaitingBake {
+        bake: Some(bake),
+        _until_made: vec![ready, changed],
+    });
+}
+
+fn stop_waiting(document: DocumentId, revision: u64, cx: &mut App) {
+    let waiting = std::mem::take(cx.default_global::<WaitingBake>());
+    let (Some(bake), Some(open)) = (waiting.bake, Open::of(document, cx)) else {
+        return;
+    };
+    if revision_of(&open, cx) == revision {
+        bake(&open, cx);
+    } else {
+        tell(&open, tr(cx, "hss-generated-not-ready"), cx);
+    }
 }
 
 fn bake_lines(open: &Open, sources: &[LineId], cx: &mut App) -> Option<Baked> {
-    let view = view_of(open, cx);
+    let view = view_to_bake(open, cx);
     change(open, "hss-generated-bake", cx, |doc| {
         bake(doc, &view, sources)
     })
 }
 
 fn bake_every_line(open: &Open, cx: &mut App) -> usize {
-    let view = view_of(open, cx);
+    let view = view_to_bake(open, cx);
     let baked = change(open, "hss-generated-bake-all", cx, |doc| {
         bake_all(doc, &view)
     });
     let Some(baked) = baked else {
         return 0;
     };
-    tell_baked(open, &baked, cx);
+    let left = (baked.left > 0).then(|| tr_count(cx, "hss-baked-left", counted(baked.left), &[]));
+    tell_baked(open, &baked, left, cx);
     baked.line_count()
 }
 
-fn tell_baked(open: &Open, baked: &Baked, cx: &mut App) {
-    let counted = |count: usize| i64::try_from(count).unwrap_or(i64::MAX);
+pub(super) fn counted(count: usize) -> i64 {
+    i64::try_from(count).unwrap_or(i64::MAX)
+}
+
+pub(super) fn tell_baked(open: &Open, baked: &Baked, left: Option<SharedString>, cx: &mut App) {
     let title = tr_count(cx, "hss-baked-lines", counted(baked.line_count()), &[]);
-    let text = match baked.left {
-        0 => SharedString::default(),
-        left => tr_count(cx, "hss-baked-left", counted(left), &[]),
-    };
-    tell_with_undo(open, title, text, cx);
+    tell_with_undo(open, title, left.unwrap_or_default(), cx);
 }
 
 /// Says that the last undo step was done, with a button that takes it back.
@@ -357,12 +459,34 @@ fn then_of(args: &Value, cx: &App) -> Then {
     }
 }
 
+pub(super) fn index_in(args: &Value) -> Option<usize> {
+    let index = args.get("index").and_then(Value::as_u64)?;
+    usize::try_from(index).ok()
+}
+
 pub(super) fn line_in(args: &Value) -> Result<LineId, CommandError> {
     let line = args.get("line").and_then(Value::as_u64).map(LineId);
     line.ok_or_else(|| CommandError::Execution("no line".into()))
 }
 
-/// Makes the source of a generated Line the active Line, ready to type in.
+/// The text of the karaoke that a generated Line is made from, and where its syllable starts in it.
+fn syllable_in(open: &Open, source: LineId, index: usize, cx: &App) -> Option<(String, usize)> {
+    let view = view_of(open, cx);
+    let document = open.session.read(cx).document();
+    let syllable = syllable_of_line(document, &view, source, index)?;
+    let karaoke = HssBinding::of(document)?.karaoke_block(source)?;
+    let (text, starts) = karaoke.source_text_and_starts();
+    Some((text, *starts.get(syllable)?))
+}
+
+/// Where the Line editor shows a place in `text`, in UTF-16, while it still has that text.
+fn shown_caret(editor: &LineEditorState, (text, at): &(String, usize)) -> Option<usize> {
+    let role = EditorTextRole::Original;
+    (editor.stored_text(role) == text).then(|| editor.shown_place(role, &text[..*at]))
+}
+
+/// Makes the source of a generated Line the active Line, ready to type in. For karaoke the caret goes to the syllable
+/// that the Line is made for.
 fn edit_source(
     args: &Value,
     window: Option<&mut Window>,
@@ -370,6 +494,7 @@ fn edit_source(
 ) -> Result<Value, CommandError> {
     let open = open_in(window.as_deref(), cx)?;
     let source = line_in(args)?;
+    let syllable = index_in(args).and_then(|index| syllable_in(&open, source, index, cx));
     let shell = command_window(window.as_deref(), cx);
     open.session.update(cx, |session, cx| {
         session.set_selection(Selection::single(source), cx);
@@ -384,6 +509,12 @@ fn edit_source(
         window.defer(cx, move |window, cx| {
             editor.update(cx, |editor, cx| {
                 editor.focus_field(EditorFocusField::LineText, Some(window), cx);
+                let place = syllable.and_then(|place| shown_caret(editor.state(), &place));
+                if let Some(caret) = place {
+                    editor.original_input().clone().update(cx, |input, cx| {
+                        input.select_utf16(caret, caret, Some(window), cx);
+                    });
+                }
             });
         });
     }
@@ -406,10 +537,7 @@ fn ask_bake(
     let asked = Asked {
         document: open.id,
         source,
-        index: args
-            .get("index")
-            .and_then(Value::as_u64)
-            .and_then(|index| usize::try_from(index).ok()),
+        index: index_in(args),
         then: then_of(args, cx),
         args: args.clone(),
         focus: window.and_then(|window| window.focused(cx)),
@@ -440,30 +568,41 @@ fn bake_asked(window: Option<&mut Window>, cx: &mut App) -> Result<Value, Comman
     if asked.document != open.id {
         return Ok(json!({ "baked": 0 }));
     }
-    let Some(baked) = bake_lines(&open, &[asked.source], cx) else {
-        return Ok(json!({ "baked": 0 }));
-    };
-    let lines = baked.lines_of(asked.source);
-    if let Some(&line) = lines.get(asked.index.unwrap_or(0)) {
-        open.session.update(cx, |session, cx| {
-            session.set_selection(Selection::single(line), cx);
-        });
-    }
-    if let Some(window) = window {
-        if let Some(focus) = &asked.focus {
-            window.focus(focus, cx);
+    let window = window.map(|window| window.window_handle());
+    let bake = move |open: &Open, cx: &mut App| {
+        let Some(baked) = bake_lines(open, &[asked.source], cx) else {
+            return 0;
+        };
+        let lines = baked.lines_of(asked.source);
+        if let Some(&line) = lines.get(asked.index.unwrap_or(0)) {
+            open.session.update(cx, |session, cx| {
+                session.set_selection(Selection::single(line), cx);
+            });
         }
-        window.defer(cx, move |window, cx| match asked.then {
-            Then::Run(command) => {
-                let _ = CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx);
-            }
-            Then::Press(key) => {
-                window.dispatch_keystroke(key, cx);
-            }
-            Then::Nothing => {}
-        });
+        if let Some(window) = window {
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| go_on(asked, window, cx));
+            });
+        }
+        baked.line_count()
+    };
+    Ok(bake_when_made(&open, Box::new(bake), cx))
+}
+
+/// Does what the user was doing when the bar asked.
+fn go_on(asked: Asked, window: &mut Window, cx: &mut App) {
+    if let Some(focus) = &asked.focus {
+        window.focus(focus, cx);
     }
-    Ok(json!({ "baked": baked.line_count() }))
+    window.defer(cx, move |window, cx| match asked.then {
+        Then::Run(command) => {
+            let _ = CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx);
+        }
+        Then::Press(key) => {
+            window.dispatch_keystroke(key, cx);
+        }
+        Then::Nothing => {}
+    });
 }
 
 fn close_bar_on_escape(cx: &mut App) {
@@ -546,8 +685,11 @@ pub(super) fn register(cx: &mut App) {
         reg.register_handler(BAKE, |_, window, cx| {
             let open = open_in(window.as_deref(), cx)?;
             let sources = sources_in(&open, cx);
-            let baked = bake_lines(&open, &sources, cx);
-            Ok(json!({ "baked": baked.map_or(0, |baked| baked.line_count()) }))
+            let bake = move |open: &Open, cx: &mut App| {
+                let baked = bake_lines(open, &sources, cx);
+                baked.map_or(0, |baked| baked.line_count())
+            };
+            Ok(bake_when_made(&open, Box::new(bake), cx))
         });
         reg.register_handler(REROLL, |_, window, cx| {
             let open = open_in(window.as_deref(), cx)?;
@@ -574,7 +716,7 @@ pub(super) fn register(cx: &mut App) {
         });
         reg.register_handler(BAKE_ALL, |_, window, cx| {
             let open = open_in(window.as_deref(), cx)?;
-            Ok(json!({ "baked": bake_every_line(&open, cx) }))
+            Ok(bake_when_made(&open, Box::new(bake_every_line), cx))
         });
         reg.register_handler(REROLL_ALL, |_, window, cx| {
             let open = open_in(window.as_deref(), cx)?;
@@ -594,14 +736,12 @@ pub(super) fn register(cx: &mut App) {
             close_bar_in(window.as_deref(), cx);
             Ok(Value::Null)
         });
-        reg.set_availability(BAKE, |cx| {
-            on_sources(cx, |open| !sources_in(open, cx).is_empty())
-        });
+        reg.set_availability(BAKE, |cx| on_sources(cx, |open| has_source(open, cx, None)));
         reg.set_availability(REROLL, |cx| {
-            on_sources(cx, |open| !sources_with(open, cx, uses_chance).is_empty())
+            on_sources(cx, |open| has_source(open, cx, Some(uses_chance)))
         });
         reg.set_availability(REMOVE, |cx| {
-            on_sources(cx, |open| !sources_with(open, cx, is_effect).is_empty())
+            on_sources(cx, |open| has_source(open, cx, Some(is_effect)))
         });
         reg.set_availability(EDIT, |cx| {
             on_sources(cx, |open| editor_of(open, cx).is_some())
@@ -619,11 +759,11 @@ pub(super) fn register(cx: &mut App) {
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
+    use std::time::Duration;
 
     use gpui::TestAppContext;
     use hikari_hss::GeneratedAssLine;
-    use hikari_hss_session::SourceState;
-    use hikari_shell::{GeneratedLinesStore, inline_bars};
+    use hikari_shell::inline_bars;
 
     use super::*;
     use crate::background_save::tests::Desk;
@@ -653,6 +793,130 @@ mod tests {
         CommandRegistry::dispatch_global(command, &args, None, cx).unwrap()
     }
 
+    fn open_file(desk: &Desk, name: &str, text: &str, cx: &mut App) -> Open {
+        let file = desk.folder.join(name);
+        fs::write(&file, text).unwrap();
+        run("document.open_sync", json!({ "file": file }), cx);
+        active_open(cx).unwrap()
+    }
+
+    fn choose_all(open: &Open, cx: &mut App) {
+        open.session.update(cx, |session, cx| {
+            let lines = session.document().lines().map(|line| line.id);
+            let selected = lines.collect();
+            let active = session.document().lines().next().map(|line| line.id);
+            session.set_selection(
+                Selection {
+                    selected,
+                    active,
+                    ..Selection::default()
+                },
+                cx,
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_bake_right_after_an_edit_waits_for_the_new_lines(cx: &mut TestAppContext) {
+        const TWO: &str = "HikariSub Source 1\n\n[style Sign]\nfont: 50 Arial\n\n\
+            @aaaaaaaa 0:01.000 0:02.000\nstyle: Sign\n> old\n\n\
+            @cccccccc 0:03.000 0:04.000\nstyle: Sign\n> Plain\n\n\
+            [effect bbbbbbbb] gradient\nsource: aaaaaaaa\nmode: by-char\n\
+            tag: 1c &H000000FF &H00FF0000\n";
+        let settle = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.run_until_parked();
+        };
+        let (_desk, open) = cx.update(|cx| {
+            let desk = Desk::new("bake-waits", cx);
+            crate::generated_lines::install(cx);
+            let open = open_file(&desk, "ep.hss", TWO, cx);
+            choose_all(&open, cx);
+            (desk, open)
+        });
+        settle(cx);
+        let asked = cx.update(|cx| {
+            assert!(current_generated_lines(open.id, cx).is_some());
+            open.session.update(cx, |session, cx| {
+                let line = session.document().lines().next().unwrap().id;
+                session.edit_draft_text(line, b"new".to_vec(), cx);
+            });
+            run(BAKE, Value::Null, cx)
+        });
+        assert_eq!(asked, json!({ "waiting": true }));
+        settle(cx);
+        cx.update(|cx| {
+            let document = open.session.read(cx).document();
+            let texts = document.lines().map(|line| {
+                let text = String::from_utf8_lossy(&line.text);
+                (
+                    line.comment,
+                    text.replace(|it: char| !it.is_alphabetic(), ""),
+                )
+            });
+            let texts: Vec<_> = texts.collect();
+            assert_eq!(texts[0], (true, "new".to_owned()));
+            assert!(texts.len() > 2, "{texts:?}");
+            assert!(texts.iter().all(|(_, text)| !text.contains("old")));
+        });
+    }
+
+    #[gpui::test]
+    fn only_a_file_whose_blocks_make_lines_offers_bake(cx: &mut TestAppContext) {
+        const PLAIN: &str = "HikariSub Source 1\n\n@aaaaaaaa 0:01.000 0:02.000\nstyle: Default\n> a\n\n\
+            @cccccccc 0:03.000 0:04.000\nstyle: Default\n> b\n";
+        cx.update(|cx| {
+            let desk = Desk::new("bake-offers", cx);
+            for (name, blocks, sources) in [
+                ("plain.hss", "", 0),
+                (
+                    "one.hss",
+                    "\n[effect bbbbbbbb] gradient\nsource: cccccccc\n",
+                    1,
+                ),
+                ("all.hss", "\n[graph dddddddd] Glow\nbody:\n  {}\n", 2),
+            ] {
+                let open = open_file(&desk, name, &format!("{PLAIN}{blocks}"), cx);
+                choose_all(&open, cx);
+                assert_eq!(sources_in(&open, cx).len(), sources, "{name}");
+                let offered = cx.global::<CommandRegistry>().availability(BAKE, cx);
+                assert_eq!(
+                    offered == CommandAvailability::Enabled,
+                    sources > 0,
+                    "{name}"
+                );
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn the_caret_goes_to_the_syllable_as_the_line_editor_shows_it(cx: &mut TestAppContext) {
+        const SONG: &str = "HikariSub Source 1\n\n[karaoke kkkkkkkk] 0:07 0:10\nstyle: Default\n\
+            ~ 0 hi\n~ 80 ka\n~ 160 ri\n\n[graph gggggggg] Turn\nstyle: Default\nbody:\n  {}\n";
+        cx.update(|cx| {
+            let desk = Desk::new("syllable-caret", cx);
+            let open = open_file(&desk, "ep.hss", SONG, cx);
+            choose_all(&open, cx);
+            let session = open.session.read(cx).session();
+            let song = session.document().lines().next().unwrap().id;
+            let binding = HssBinding::of(session.document()).unwrap();
+            let (text, starts) = binding
+                .karaoke_block(song)
+                .unwrap()
+                .source_text_and_starts();
+            for show_tags in [true, false] {
+                let mut editor = LineEditorState::new();
+                editor.reload_from_session(session);
+                editor.set_show_tags(show_tags, session);
+                assert_eq!(editor.text(), "hi|ka|ri");
+                let carets = starts
+                    .iter()
+                    .map(|at| shown_caret(&editor, &(text.clone(), *at)));
+                assert_eq!(carets.collect::<Vec<_>>(), [Some(0), Some(3), Some(6)]);
+            }
+        });
+    }
+
     fn shown_bars(cx: &App) -> Vec<String> {
         let bars = inline_bars(WindowId(0), cx).into_iter();
         bars.map(|bar| bar.key).collect()
@@ -662,10 +926,7 @@ mod tests {
     fn the_bake_bar_bakes_the_source_and_makes_the_asked_line_active(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let desk = Desk::new("bake-bar", cx);
-            let file = desk.folder.join("ep.hss");
-            fs::write(&file, SOURCE).unwrap();
-            run("document.open_sync", json!({ "file": file }), cx);
-            let open = active_open(cx).unwrap();
+            let open = open_file(&desk, "ep.hss", SOURCE, cx);
             let source = open.session.read(cx).document().lines().next().unwrap().id;
             let id = {
                 let binding = HssBinding::of(open.session.read(cx).document()).unwrap();
@@ -677,7 +938,10 @@ mod tests {
                 ..GeneratedView::default()
             };
             let store = GeneratedLinesStore::global(cx);
-            store.update(cx, |store, cx| store.set(open.id, Some(view), cx));
+            let revision = revision_of(&open, cx);
+            store.update(cx, |store, cx| {
+                store.finish(open.id, view.clone(), revision, cx);
+            });
             open.session.update(cx, |session, cx| {
                 session.set_selection(Selection::single(source), cx);
             });

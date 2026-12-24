@@ -264,9 +264,16 @@ impl NodeEffects {
     /// Lets the Lua that was written here make the file's Lines too.
     fn keep_written_lua(&mut self, cx: &mut Context<Self>) {
         let codes = self.controller.take_written_lua();
-        if let Some(document) = self.session_document(cx).filter(|_| !codes.is_empty()) {
-            cx.defer(move |cx| allow_hss_lua_codes(document, codes, cx));
-        }
+        let Some(session) = self.session.clone().filter(|_| !codes.is_empty()) else {
+            return;
+        };
+        cx.defer(move |cx| {
+            let workspace = cx.try_global::<WorkspaceHandle>();
+            let document = workspace.and_then(|w| w.0.read(cx).document_of(&session));
+            if let Some(document) = document {
+                allow_hss_lua_codes(document, codes, cx);
+            }
+        });
     }
 
     fn follow_plugin_graphs(&mut self, cx: &mut Context<Self>) {
@@ -1433,10 +1440,12 @@ mod tests {
             assert!(e.controller().has_pending_edit());
         });
 
-        let saved = session
-            .update(cx, |s, cx| s.prepare_save_with_flush(cx))
+        let saved = workspace
+            .update(cx, |w, cx| {
+                w.prepare_save(document, Some("graph.ass".into()), None, cx)
+            })
             .expect("saves");
-        let file = encode_ass(&saved.parts, SaveOptions::default());
+        let file = encode_ass(&saved.snapshot.parts, SaveOptions::default());
         assert!(String::from_utf8_lossy(&file).contains("\"seed\":4711"));
         assert!(!effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
 

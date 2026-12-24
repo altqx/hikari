@@ -585,9 +585,10 @@ fn available(need: Need, cx: &App) -> CommandAvailability {
 }
 
 /// On a generated Line these ask to bake it first.
-const CHANGES_CHOSEN_LINES: [&str; 10] = [
+const CHANGES_CHOSEN_LINES: [&str; 11] = [
     "GRID_CUT",
     "GRID_PASTE",
+    "GRID_PASTE_COLUMNS",
     "GRID_DUPLICATE_LINES",
     "GRID_SWAP_LINES",
     "GRID_JOIN_LINES",
@@ -604,16 +605,7 @@ fn register(
     need: Need,
     run: impl Fn(&mut App) -> Result<Value, CommandError> + Send + Sync + 'static,
 ) {
-    reg.register_handler(id, move |_args, window, cx| {
-        if CHANGES_CHOSEN_LINES.contains(&id)
-            && let Some(window) = window
-            && let Some(grid) = active_grid(cx)
-            && asks_to_bake(&grid, BakeFor::Command(id), window, cx)
-        {
-            return Ok(json!({ "applied": false }));
-        }
-        run(cx)
-    });
+    reg.register_handler(id, move |_args, _window, cx| run(cx));
     reg.set_availability(id, move |cx| available(need, cx));
 }
 
@@ -762,6 +754,12 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
     register_panel_menu(cx, PANEL_GRID, grid_panel_menu_items);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         use Need::{Selection, Session, Video};
+        for id in CHANGES_CHOSEN_LINES {
+            reg.set_ask_first(id, move |window, cx| {
+                active_grid(cx)
+                    .is_some_and(|grid| asks_to_bake(&grid, BakeFor::Command(id), window, cx))
+            });
+        }
         register(
             reg,
             "GRID_INSERT_BEFORE",

@@ -4,7 +4,7 @@ use gpui::{
     App, Div, FontWeight, HighlightStyle, Hsla, ParentElement as _, SharedString, Stateful,
     StrikethroughStyle, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
-use hikari_shell::controls::{ControlColours, ICON, icon_element, rgba};
+use hikari_shell::controls::{BODY_TEXT, ControlColours, ICON, body_text, icon_element, rgba};
 use hikari_shell::{LocaleDirectionExt as _, UiFont, active_theme, colour_to_rgba};
 use hikari_theme::Colour;
 use hikari_vcs::{
@@ -115,10 +115,12 @@ fn time(us: i64) -> String {
     )
 }
 
-fn cell(width: f32) -> Div {
+/// `width` is for the program font at its first size. A larger font makes the cell wider.
+fn cell(width: f32, cx: &App) -> Div {
+    let larger = (f32::from(body_text(cx)) / BODY_TEXT).max(1.0);
     div()
         .flex_shrink_0()
-        .w(px(width))
+        .w(px((width * larger).ceil()))
         .py(px(PADDING))
         .overflow_hidden()
         .whitespace_nowrap()
@@ -133,7 +135,7 @@ pub(in super::super) fn header(columns: &[Column], cx: &App) -> Div {
     let c = ControlColours::active(cx);
     let titles = columns
         .iter()
-        .map(|column| cell(column.width()).child(tr(cx, column.title())));
+        .map(|column| cell(column.width(), cx).child(tr(cx, column.title())));
     div()
         .flex()
         .flex_row_for(direction(cx))
@@ -143,8 +145,8 @@ pub(in super::super) fn header(columns: &[Column], cx: &App) -> Div {
         .border_b_1()
         .border_color(rgba(c.line))
         .text_color(rgba(c.muted))
-        .child(cell(GLYPH_WIDTH))
-        .child(cell(NUMBER_WIDTH).child("#"))
+        .child(cell(GLYPH_WIDTH, cx))
+        .child(cell(NUMBER_WIDTH, cx).child("#"))
         .children(titles)
         .child(text_cell().child(tr(cx, "source-control-column-text")))
 }
@@ -179,8 +181,13 @@ fn struck(value: impl Into<SharedString>, cx: &App) -> Div {
         .child(value.into())
 }
 
-fn glyph(sign: &'static str, colour: Colour) -> Div {
-    cell(GLYPH_WIDTH)
+fn old_value(value: &Option<String>, cx: &App) -> Option<Div> {
+    let value = value.as_ref().filter(|value| !value.is_empty());
+    value.map(|value| struck(value.clone(), cx))
+}
+
+fn glyph(sign: &'static str, colour: Colour, cx: &App) -> Div {
+    cell(GLYPH_WIDTH, cx)
         .font_weight(FontWeight::BOLD)
         .text_color(rgba(colour))
         .child(sign)
@@ -189,9 +196,9 @@ fn glyph(sign: &'static str, colour: Colour) -> Div {
 fn change_glyph(kind: ChangeKind, cx: &App) -> Div {
     let roles = active_theme(cx).roles;
     match kind {
-        ChangeKind::Added => glyph("+", roles.success()),
-        ChangeKind::Removed => glyph("−", roles.danger()),
-        ChangeKind::Changed => glyph("~", roles.accent()),
+        ChangeKind::Added => glyph("+", roles.success(), cx),
+        ChangeKind::Removed => glyph("−", roles.danger(), cx),
+        ChangeKind::Changed => glyph("~", roles.accent(), cx),
     }
 }
 
@@ -201,10 +208,10 @@ pub(in super::super) fn property(
     cx: &App,
 ) -> Stateful<Div> {
     base.child(change_glyph(diff.kind, cx))
-        .child(cell(160.0).child(diff.key.clone()))
+        .child(cell(160.0, cx).child(diff.key.clone()))
         .child(
             text_cell()
-                .children(diff.old_value.clone().map(|old| struck(old, cx)))
+                .children(old_value(&diff.old_value, cx))
                 .children(diff.new_value.clone().map(|new| div().child(new))),
         )
 }
@@ -229,7 +236,7 @@ pub(in super::super) fn style(base: Stateful<Div>, diff: &StyleDiff, cx: &App) -
             .children(fields)
     });
     base.child(change_glyph(diff.kind, cx))
-        .child(cell(160.0).child(diff.name.clone()))
+        .child(cell(160.0, cx).child(diff.name.clone()))
         .child(text_cell().children(fields))
 }
 
@@ -251,11 +258,11 @@ pub(in super::super) fn line(
         .filter(|_| diff.kind == LineDiffKind::Changed);
     let is_moved = diff.changed_fields.is_empty() && others.is_empty();
     let sign = match diff.kind {
-        LineDiffKind::Unchanged => cell(GLYPH_WIDTH),
-        LineDiffKind::Added => glyph("+", roles.success()),
-        LineDiffKind::Removed => glyph("−", roles.danger()),
-        LineDiffKind::Changed if is_moved => glyph("↕", roles.accent()),
-        LineDiffKind::Changed => glyph("~", roles.accent()),
+        LineDiffKind::Unchanged => cell(GLYPH_WIDTH, cx),
+        LineDiffKind::Added => glyph("+", roles.success(), cx),
+        LineDiffKind::Removed => glyph("−", roles.danger(), cx),
+        LineDiffKind::Changed if is_moved => glyph("↕", roles.accent(), cx),
+        LineDiffKind::Changed => glyph("~", roles.accent(), cx),
     };
     let number = match (diff.old_index, diff.new_index) {
         (Some(old), Some(new)) if old != new => format!("{} → {}", old + 1, new + 1),
@@ -266,8 +273,8 @@ pub(in super::super) fn line(
     let values = columns.iter().map(|&column| {
         let value = column.value(current);
         let old = was.map(|was| column.value(was)).filter(|old| *old != value);
-        cell(column.width())
-            .children(old.map(|old| struck(old, cx)))
+        cell(column.width(), cx)
+            .children(old_value(&old, cx))
             .child(div().overflow_hidden().text_ellipsis().child(value))
     });
     let became = diff
@@ -280,7 +287,11 @@ pub(in super::super) fn line(
     };
     let is_quiet = current.comment || diff.kind == LineDiffKind::Unchanged;
     base.child(sign)
-        .child(cell(NUMBER_WIDTH).text_color(rgba(c.muted)).child(number))
+        .child(
+            cell(NUMBER_WIDTH, cx)
+                .text_color(rgba(c.muted))
+                .child(number),
+        )
         .children(values)
         .child(
             text_cell()
@@ -352,7 +363,7 @@ fn field_change(field: &HssFieldChange, cx: &App) -> Div {
         .flex_wrap()
         .gap_x(px(PADDING))
         .child(div().text_color(rgba(c.muted)).child(field.name.clone()))
-        .children(field.old.clone().map(|old| struck(old, cx)))
+        .children(old_value(&field.old, cx))
         .children(field.new.clone().map(|new| div().child(new)))
 }
 
@@ -396,7 +407,7 @@ pub(in super::super) fn text(
     let theme = active_theme(cx);
     let number = |side: Option<usize>| {
         let number = side.map(|line| (line + 1).to_string());
-        cell(TEXT_NUMBER_WIDTH)
+        cell(TEXT_NUMBER_WIDTH, cx)
             .text_color(rgba(c.muted))
             .children(number)
     };

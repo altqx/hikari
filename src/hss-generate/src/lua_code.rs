@@ -1,5 +1,5 @@
 use hikari_automation::{lua_of_graph, template_holds_lua};
-use hikari_hss::{GraphBlock, HssBlock, KaraokeBlock, TemplateBlock};
+use hikari_hss::{GraphBlock, HssBlock, KaraokeBlock, TemplateBlock, TemplateKind};
 use hikari_node_effects::{holds_lua, parse_graph};
 use hikari_subtitle::Line;
 use sha2::{Digest as _, Sha256};
@@ -58,15 +58,32 @@ impl LuaPermission {
     }
 }
 
-/// `$style` and `$actor` are filled in before a template's `!code!` is looked for.
-pub(crate) fn filled_into_code(karaoke: &KaraokeBlock) -> impl Iterator<Item = &[u8]> {
-    let other = [&karaoke.kanji_style, &karaoke.translation_style];
-    let other = other.into_iter().flatten();
-    [&karaoke.style, &karaoke.actor]
-        .into_iter()
-        .chain(other)
-        .filter(|field| field.contains('!'))
-        .map(String::as_bytes)
+/// The Lines of `template` as the templater runs them.
+pub(crate) fn lines_to_run(template: &TemplateBlock) -> Vec<Line> {
+    let mut lines = template.aegisub_lines();
+    if template.kind == TemplateKind::Code {
+        for line in &mut lines {
+            line.text = template.body.join("\n").into_bytes();
+        }
+    }
+    lines
+}
+
+fn fills_in_names(line: &Line) -> bool {
+    let text = line.text.to_ascii_lowercase();
+    let has = |name: &[u8]| text.windows(name.len()).any(|part| part == name);
+    has(b"$style") || has(b"$actor")
+}
+
+/// The texts that `$style` and `$actor` stand for. They are filled in before a template's `!code!`
+/// is looked for, so they can be a part of it.
+pub(crate) fn names_of(karaoke: &KaraokeBlock) -> [&str; 4] {
+    [
+        &karaoke.style,
+        &karaoke.actor,
+        karaoke.kanji_style.as_deref().unwrap_or_default(),
+        karaoke.translation_style.as_deref().unwrap_or_default(),
+    ]
 }
 
 /// The Lua that a file's templates run together, `None` when they hold none.
@@ -78,21 +95,27 @@ pub fn templates_code(
         .iter()
         .flat_map(|t| {
             let templater = t.templater.as_str();
-            t.aegisub_lines()
+            lines_to_run(t)
                 .into_iter()
                 .map(move |line| (templater, line))
         })
         .collect();
-    let fields: BTreeSet<&[u8]> = karaoke.iter().flat_map(|k| filled_into_code(k)).collect();
-    if lines.is_empty()
-        || (fields.is_empty() && !lines.iter().any(|(_, line)| template_holds_lua(line)))
-    {
+    let holds_lua = lines.iter().any(|(_, line)| template_holds_lua(line));
+    let is_filled_in = holds_lua && lines.iter().any(|(_, line)| fills_in_names(line));
+    let names: BTreeSet<[&str; 4]> = karaoke
+        .iter()
+        .map(|karaoke| names_of(karaoke))
+        .filter(|names| is_filled_in || names.iter().any(|name| name.contains('!')))
+        .collect();
+    if lines.is_empty() || (names.is_empty() && !holds_lua) {
         return None;
     }
     let code = lines.iter().flat_map(|(templater, line)| {
         [templater.as_bytes(), &line.style, &line.effect, &line.text]
     });
-    Some(LuaCodeId::of(code.chain(fields)))
+    Some(LuaCodeId::of(
+        code.chain(names.iter().flatten().map(|name| name.as_bytes())),
+    ))
 }
 
 /// The Lua that a graph's nodes run, `None` when it has none.

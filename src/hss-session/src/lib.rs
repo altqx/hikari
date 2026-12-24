@@ -36,7 +36,8 @@ mod under_pointer;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
 pub use bake::{
-    Baked, GeneratedEditError, bake, bake_all, remove_effects, reroll, reroll_all, update_rules,
+    Baked, GeneratedEditError, LineMakers, bake, bake_all, remove_effects, reroll, reroll_all,
+    update_rules,
 };
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
@@ -58,7 +59,8 @@ pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, 
 pub use follow::{copied_effects, give_copy, paste_effects};
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{
-    BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, with_generated_lines,
+    BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, compiled_line_counts,
+    with_generated_lines,
 };
 pub use hikari_subtitle::LockReason;
 pub use includes::ChangedIncludes;

@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{
     App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FontWeight, Global, MouseButton,
     MouseDownEvent, Pixels, Render, SharedString, Subscription, Task, Window, accesskit, canvas,
-    div, prelude::*, px, svg,
+    div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
@@ -26,6 +26,7 @@ use crate::overlays::ContextMenuSpec;
 use crate::shell_windows::active_shell_window;
 use crate::status_actions::{StatusAction, status_action};
 use crate::theme_bridge::{active_theme, colour_to_rgba};
+use crate::widgets::icon_shape;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StatusAlignment {
@@ -1567,12 +1568,7 @@ impl Render for StatusBarHost {
                 .items_center()
                 .gap(px(4.0));
             if seg.warning {
-                item = item.child(
-                    svg()
-                        .path("hikari/icons/notice-warning.svg")
-                        .size(px(14.0))
-                        .text_color(warning),
-                );
+                item = item.child(icon_shape("notice-warning", 14.0, cx).text_color(warning));
             }
             item = match labelled_parts(runtime, &seg.id, &seg.text) {
                 Some((prefix, value, suffix)) => item

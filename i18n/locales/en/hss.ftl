@@ -283,6 +283,10 @@ hss-failure-too-many-lines = Makes too many lines. Lower its loop, or use it on 
 
 hss-failure-field = “{ $key }” is missing or can’t be used
 
+hss-failure-too-many-frames = Too many frames for one line, or it ends too late
+
+hss-failure-gradient-points = Needs “from” and “to” at two different points
+
 hss-generated-lines = Generated lines
 
 # { $line } is the number of the source line
@@ -310,6 +314,9 @@ hss-reroll-title = Reroll
 hss-reroll-choose = Choose the look you like best. Escape keeps the one you have.
 
 hss-reroll-try = Try { $number }
+
+# In the place of a picture that isn’t there yet
+hss-reroll-making = Making…
 
 hss-reroll-six-more = Six more
 
@@ -408,6 +415,14 @@ hss-baked-left = { $count ->
    *[other] The lines of { $count } sources stay generated: they aren’t made yet, or an included file has the source.
 }
 
+# Shown under “Baked 97 lines” after “Bake the edits”. { $ass } is the .ass file that was edited
+hss-edits-left-in-includes = { $count ->
+    [one] The lines of { $count } source weren’t baked, because an included file has it. If you changed them in { $ass }, those changes are lost when { $ass } is written again.
+   *[other] The lines of { $count } sources weren’t baked, because included files have them. If you changed them in { $ass }, those changes are lost when { $ass } is written again.
+}
+
+hss-hide-in-the-preview = Hide in the preview
+
 hss-update-rules = Update rules
 
 hss-update-rules-title = Update the rules?
@@ -417,6 +432,8 @@ hss-update-rules-text = Generated lines may look a little different. You can und
 hss-generated-included = Not baked: line { $line } comes from an included file. Bake it in that file.
 
 hss-generated-nothing = Nothing changed: line { $line } has no generated lines.
+
+hss-generated-nothing-to-bake = Nothing changed: this file has no generated lines.
 
 hss-generated-not-ready = Not baked: some of the generated lines aren’t made yet. Nothing was changed.
 
@@ -490,6 +507,8 @@ hss-problem-bad-field = The “{ $field }” of this block is missing or can’t
 hss-problem-script = This block’s script failed: { $text }
 
 hss-problem-file-changed = { $file } isn’t the file that this .hss was saved with.
+
+hss-problem-font-not-found = The font “{ $name }” isn’t in this file or on this computer, so its text was measured with another font.
 
 hss-effect-not-split = Not split into frames
 

@@ -1,11 +1,14 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, AsyncApp, BorrowAppContext, Entity, Global, Subscription, Task};
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_export::ExportOptions;
+use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
 use hikari_hss::HssId;
 use hikari_hss_compile::{CompileJob, LiveLines, Target};
 use hikari_hss_generate::{AudioPeaks, Inputs, LuaPermission, Services, Stop};
@@ -25,11 +28,12 @@ use hikari_subtitle::LineId;
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
+use crate::file_fonts::FileFonts;
 use crate::lifecycle::change_generated::tell_left_out_changes;
 use crate::lifecycle::dialog_window::tr_count;
 use crate::lifecycle::hss_finished::{finished_files, set_found};
 use crate::line_generators::LineGenerators;
-use crate::video_wiring::{forget_script, live_video};
+use crate::video_wiring::{forget_script, live_video, shows_typing, typed_document};
 use crate::window_media::media_window;
 
 const TYPING: Duration = Duration::from_millis(150);
@@ -54,6 +58,8 @@ struct Run {
     number: u64,
     stop: Stop,
     so_far: SoFar,
+    of_draft: bool,
+    typed_since: bool,
     toast: Option<u64>,
     _work: Task<()>,
     _progress: Task<()>,
@@ -69,6 +75,8 @@ struct Runs {
     looked_for_finished: HashSet<DocumentId>,
     lua: HashMap<DocumentId, LuaPermission>,
     changed_sources: HashMap<DocumentId, HssId>,
+    fonts: HashMap<DocumentId, Arc<FileFonts>>,
+    shows_draft: HashSet<DocumentId>,
     sessions: HashMap<DocumentId, Subscription>,
     _followed: Vec<Subscription>,
 }
@@ -84,7 +92,18 @@ pub(crate) fn install(cx: &mut App) {
         follow_documents(&workspace, cx);
         follow_lua(cx);
     });
-    let mut followed = vec![changes, cx.observe_global::<HssLua>(follow_lua)];
+    let font_changes: Rc<RefCell<Option<Subscription>>> = Rc::default();
+    let catalogs = cx.observe_global::<FontCatalogsHandle>(move |cx| {
+        let catalogs = cx.global::<FontCatalogsHandle>().0.clone();
+        let changes = cx.subscribe(&catalogs, |_, event: &FontCatalogsEvent, cx| {
+            if matches!(event, FontCatalogsEvent::FontsChanged(_)) {
+                follow_fonts(cx);
+            }
+        });
+        *font_changes.borrow_mut() = Some(changes);
+    });
+    let lua = cx.observe_global::<HssLua>(follow_lua);
+    let mut followed = vec![changes, catalogs, lua];
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         followed.push(cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
             if event.full_reload || event.changed_ids.contains(&ids::TRUST_FOLDERS) {
@@ -178,6 +197,8 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         runs.looked_for_finished.remove(&id);
         runs.lua.remove(&id);
         runs.changed_sources.remove(&id);
+        runs.fonts.remove(&id);
+        runs.shows_draft.remove(&id);
         forget_script(id, cx);
         GeneratedLinesStore::global(cx).update(cx, |store, cx| store.close(id, cx));
     }
@@ -189,6 +210,8 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
             if event.diff.document {
                 tell_left_out_changes(id, cx);
                 make_again(id, cx);
+            } else if event.diff.draft {
+                follow_draft(id, cx);
             }
         });
         let runs = cx.default_global::<Runs>();
@@ -196,6 +219,44 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         runs.graph_caches.insert(id, Arc::default());
         make_again(id, cx);
     }
+}
+
+/// Runs the blocks again that measured text with other fonts.
+fn follow_fonts(cx: &mut App) {
+    let runs = cx.default_global::<Runs>();
+    let made: Vec<DocumentId> = runs.fonts.keys().copied().collect();
+    for id in made {
+        if take_new_fonts(id, cx) {
+            make_again(id, cx);
+        }
+    }
+}
+
+/// Whether text is measured with other fonts than before, so that every block has to run again.
+fn take_new_fonts(id: DocumentId, cx: &mut App) -> bool {
+    let before = fonts(id, cx);
+    let now = FileFonts::of(id, before.as_ref(), cx);
+    let (Some(now), runs) = (now, cx.default_global::<Runs>()) else {
+        return false;
+    };
+    if before.is_some_and(|before| Arc::ptr_eq(&before, &now)) {
+        return false;
+    }
+    let is_first = runs.fonts.insert(id, now).is_none();
+    if is_first {
+        return false;
+    }
+    runs.graph_caches.insert(id, Arc::default());
+    end_run(id, cx);
+    if let Some(made) = cx.default_global::<Runs>().made.get_mut(&id) {
+        *made = made.to_make_again();
+    }
+    true
+}
+
+/// The fonts that the blocks of the document measure text with.
+pub(crate) fn fonts(document: DocumentId, cx: &App) -> Option<Arc<FileFonts>> {
+    cx.try_global::<Runs>()?.fonts.get(&document).cloned()
 }
 
 /// Runs the blocks again whose Lua may run now.
@@ -456,18 +517,59 @@ pub(crate) fn make_to_change(id: DocumentId, source: HssId, cx: &mut App) -> boo
     true
 }
 
+/// The source that is being typed in, when the picture follows the typing.
+pub(crate) fn typed_source(id: DocumentId, cx: &App) -> Option<HssId> {
+    let session = cx
+        .try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .session(id, cx)?;
+    let line = session.draft_line().filter(|_| shows_typing(cx))?;
+    let source = HssBinding::of(session.document())?.hss_id(line)?;
+    let view = generated_lines(id, cx)?;
+    view.sources.contains_key(&source).then_some(source)
+}
+
+/// Makes the Lines of the source that is being typed in, one run after the other, so that the
+/// picture doesn't wait for a pause in the typing.
+fn follow_draft(id: DocumentId, cx: &mut App) {
+    let is_typed = typed_source(id, cx).is_some();
+    let runs = cx.default_global::<Runs>();
+    if !is_typed && !runs.shows_draft.contains(&id) {
+        return;
+    }
+    if is_typed && let Some(run) = runs.running.get_mut(&id).filter(|run| run.of_draft) {
+        run.typed_since = true;
+        return;
+    }
+    start_run(id, Duration::ZERO, cx);
+}
+
 /// Makes the Lines of the blocks that changed. The Lines made before stay until the new ones are
 /// there.
 pub(crate) fn make_again(id: DocumentId, cx: &mut App) {
+    start_run(id, TYPING, cx);
+}
+
+fn start_run(id: DocumentId, wait: Duration, cx: &mut App) {
     end_run(id, cx);
     if shown_document(id, cx).is_none() {
         cx.default_global::<Runs>().made.remove(&id);
         show(id, None, cx);
         return;
     }
+    take_new_fonts(id, cx);
+    let of_draft = typed_source(id, cx).is_some();
+    if of_draft {
+        GeneratedLinesStore::global(cx).update(cx, |store, _| store.set_from_draft(id));
+    }
     let stop = Stop::default();
     let number = {
         let runs = cx.default_global::<Runs>();
+        match of_draft {
+            true => runs.shows_draft.insert(id),
+            false => runs.shows_draft.remove(&id),
+        };
         runs.last += 1;
         runs.last
     };
@@ -476,9 +578,11 @@ pub(crate) fn make_again(id: DocumentId, cx: &mut App) {
         number,
         stop: stop.clone(),
         so_far: Arc::clone(&so_far),
+        of_draft,
+        typed_since: false,
         toast: None,
-        _work: work(id, number, stop, Arc::clone(&so_far), cx),
-        _progress: progress(id, number, so_far, cx),
+        _work: work(id, number, wait, stop, Arc::clone(&so_far), cx),
+        _progress: progress(id, number, wait, so_far, cx),
     };
     cx.default_global::<Runs>().running.insert(id, run);
 }
@@ -496,11 +600,32 @@ fn is_running(id: DocumentId, number: u64, cx: &App) -> bool {
         .is_some_and(|run| run.number == number)
 }
 
-fn work(id: DocumentId, number: u64, stop: Stop, so_far: SoFar, cx: &mut App) -> Task<()> {
+fn is_of_draft(id: DocumentId, number: u64, cx: &App) -> bool {
+    cx.try_global::<Runs>()
+        .and_then(|runs| runs.running.get(&id))
+        .is_some_and(|run| run.number == number && run.of_draft)
+}
+
+fn work(
+    id: DocumentId,
+    number: u64,
+    wait: Duration,
+    stop: Stop,
+    so_far: SoFar,
+    cx: &mut App,
+) -> Task<()> {
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(TYPING).await;
+        cx.background_executor().timer(wait).await;
         look_for_finished_lines(id, cx).await;
-        let Some(work) = cx.update(|cx| Work::of(id, stop, cx)) else {
+        let work = cx.update(|cx| {
+            let mut work = Work::of(id, stop, cx)?;
+            if is_of_draft(id, number, cx) {
+                let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+                work.document = typed_document(workspace.session(id, cx)?, cx);
+            }
+            Some(work)
+        });
+        let Some(work) = work else {
             return;
         };
         let revision = work.revision;
@@ -509,15 +634,26 @@ fn work(id: DocumentId, number: u64, stop: Stop, so_far: SoFar, cx: &mut App) ->
             if !is_running(id, number, cx) {
                 return;
             }
+            let of_draft = is_of_draft(id, number, cx);
+            let runs = cx.default_global::<Runs>();
+            let typed_since = runs.running.get(&id).is_some_and(|run| run.typed_since);
             end_run(id, cx);
-            let Some(made) = made else {
-                show_as_stopped(id, cx);
-                return;
-            };
-            let view = made.view.clone();
-            cx.default_global::<Runs>().made.insert(id, made);
-            GeneratedLinesStore::global(cx)
-                .update(cx, |store, cx| store.finish(id, view, revision, cx));
+            match made {
+                Some(made) => {
+                    let view = made.view.clone();
+                    cx.default_global::<Runs>().made.insert(id, made);
+                    if of_draft {
+                        show(id, Some(view), cx);
+                    } else {
+                        GeneratedLinesStore::global(cx)
+                            .update(cx, |store, cx| store.finish(id, view, revision, cx));
+                    }
+                }
+                None => show_as_stopped(id, cx),
+            }
+            if typed_since || (!of_draft && typed_source(id, cx).is_some()) {
+                start_run(id, Duration::ZERO, cx);
+            }
         });
     })
 }
@@ -558,10 +694,10 @@ fn show_as_stopped(id: DocumentId, cx: &mut App) {
     show(id, Some(view), cx);
 }
 
-fn progress(id: DocumentId, number: u64, so_far: SoFar, cx: &mut App) -> Task<()> {
+fn progress(id: DocumentId, number: u64, wait: Duration, so_far: SoFar, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         cx.background_executor()
-            .timer(TYPING + BEFORE_MAKING_SHOWS)
+            .timer(wait + BEFORE_MAKING_SHOWS)
             .await;
         let mut waited = Duration::ZERO;
         let mut is_told = false;
@@ -574,7 +710,7 @@ fn progress(id: DocumentId, number: u64, so_far: SoFar, cx: &mut App) -> Task<()
                 let Some(view) = view else {
                     return true;
                 };
-                if waited >= BEFORE_TOAST && !is_told {
+                if waited >= BEFORE_TOAST && !is_told && !is_of_draft(id, number, cx) {
                     is_told = true;
                     tell_making(id, lines_to_come(&view), cx);
                 }
@@ -738,5 +874,65 @@ source: aaaaaaaa
         });
         cx.run_until_parked();
         cx.update(|cx| assert_eq!(generated_lines(id, cx), None));
+    }
+
+    const FADED: &str = "HikariSub Source 1
+
+[style Sign]
+font: 50 Arial
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Sign
+> Sign
+
+[effect eeeeeeee] gradient
+source: aaaaaaaa
+mode: by-char
+tag: 1c &H000000FF &H00FF0000
+";
+
+    #[gpui::test]
+    fn the_generated_lines_follow_the_typing_and_go_back_with_it(cx: &mut TestAppContext) {
+        let (desk, id) = cx.update(|cx| {
+            let desk = Desk::new("generated-typed", cx);
+            install(cx);
+            let file = desk.folder.join("ep.hss");
+            fs::write(&file, FADED).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            (desk, id)
+        });
+        let source = HssId::parse("aaaaaaaa").unwrap();
+        let ends_with = |text: &str, cx: &App| {
+            let view = generated_lines(id, cx).unwrap();
+            view.lines[&source]
+                .iter()
+                .all(|line| line.text.ends_with(text))
+        };
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        let session = cx.update(|cx| {
+            assert!(ends_with("n", cx));
+            desk.workspace.read(cx).session_entity(id).unwrap()
+        });
+        let line = session.read_with(cx, |s, _| s.document().lines().next().unwrap().id);
+        for text in ["Signs", "Signal"] {
+            session.update(cx, |session, cx| {
+                session.edit_draft_text(line, text.into(), cx);
+            });
+        }
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(ends_with("l", cx));
+            assert!(ready_generated_lines(id, cx).is_empty(), "only typed");
+        });
+        session.update(cx, |session, cx| session.discard_draft(cx));
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(ends_with("n", cx));
+            assert_eq!(ready_generated_lines(id, cx).len(), 1);
+        });
     }
 }

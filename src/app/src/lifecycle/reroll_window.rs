@@ -19,10 +19,12 @@ use hikari_panel_grid::context_menu::REROLL_WITH_PREVIEWS as COMMAND;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{ControlColours, FooterRole, focus_outline, tab_focused};
 use hikari_shell::{
-    CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality, WorkspaceHandle,
-    command_window, dialog_text_size,
+    CommandError, CommandRegistry, DialogContent, DialogWindowSpec, LayoutDirection,
+    LocaleDirectionExt as _, Modality, WorkspaceHandle, command_window, dialog_text_size,
+    program_direction,
 };
 use hikari_tools::resample::script_resolution;
+use hikari_tools_ui::generator_text;
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
@@ -30,7 +32,6 @@ use super::dialog_window::{
     accept, body_text, close, footer, open_hosted, palette, plain_button, tr, tr_args, tr_count,
 };
 use super::generated_lines::{Open, change, on_sources, open_in};
-use super::hss_problem_text::generator_text;
 use crate::line_generators::LineGenerators;
 use crate::line_pictures::{LinePicture, LinePictures, MakeScene, Scene, Stage};
 
@@ -220,9 +221,13 @@ impl RerollWindow {
         if event.keystroke.modifiers.modified() {
             return;
         }
+        let (back, forward) = match program_direction(cx) {
+            LayoutDirection::Ltr => ("left", "right"),
+            LayoutDirection::Rtl => ("right", "left"),
+        };
         let to = match event.keystroke.key.as_str() {
-            "left" => at.checked_sub(1),
-            "right" => Some(at + 1),
+            key if key == back => at.checked_sub(1),
+            key if key == forward => Some(at + 1),
             "up" => at.checked_sub(COLUMNS),
             "down" => Some(at + COLUMNS),
             _ => return,
@@ -241,7 +246,17 @@ impl RerollWindow {
         let ring = tab_focused(focus, window, cx)
             .then(|| focus_outline(6.0, 1.0, &ControlColours::active(cx)));
         let shown = match self.pictures.read(cx).picture(at) {
-            LinePicture::Waiting => None,
+            LinePicture::Waiting => Some(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(dialog_text_size(12.0, cx))
+                    .text_color(p.muted)
+                    .child(tr(cx, "hss-reroll-making"))
+                    .into_any_element(),
+            ),
             LinePicture::Still(image) | LinePicture::Moving(image) => Some(
                 img(image)
                     .id(("reroll-picture", at))
@@ -249,14 +264,7 @@ impl RerollWindow {
                     .object_fit(ObjectFit::Fill)
                     .into_any_element(),
             ),
-            LinePicture::Failed(failure) => Some(
-                div()
-                    .p(px(8.0))
-                    .text_size(dialog_text_size(12.0, cx))
-                    .text_color(p.muted)
-                    .child(generator_text(&failure, cx))
-                    .into_any_element(),
-            ),
+            LinePicture::Failed(_) => None,
         };
         div()
             .id(("reroll-try", at))
@@ -301,13 +309,22 @@ impl Render for RerollWindow {
             .map(|at| self.render_card(at, window, cx))
             .collect();
         let shared = i64::try_from(self.recipe.reroll.shared_with).unwrap_or(i64::MAX);
-        let note = if self.pictures.read(cx).all_alike() {
+        let pictures = self.pictures.read(cx);
+        let failure = (0..TRIES).find_map(|at| match pictures.picture(at) {
+            LinePicture::Failed(failure) => Some(failure),
+            _ => None,
+        });
+        let note = if let Some(failure) = &failure {
+            generator_text(failure, cx)
+        } else if pictures.all_alike() {
             tr(cx, "hss-reroll-all-alike")
         } else if shared > 0 {
             tr_count(cx, "hss-reroll-also-changes", shared, &[])
         } else {
             SharedString::default()
         };
+        let note_colour = if failure.is_some() { p.text } else { p.muted };
+        let dir = program_direction(cx);
         let row = COLUMNS as f32;
         body_text(
             div()
@@ -315,10 +332,12 @@ impl Render for RerollWindow {
                 .flex()
                 .flex_col()
                 .gap(px(GAP))
+                .text_align_for(dir)
                 .child(tr(cx, "hss-reroll-choose"))
                 .child(
                     div()
                         .flex()
+                        .flex_row_for(dir)
                         .flex_wrap()
                         .gap(px(GAP))
                         .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
@@ -330,7 +349,7 @@ impl Render for RerollWindow {
                     div()
                         .min_h(px(18.0))
                         .text_size(dialog_text_size(12.0, cx))
-                        .text_color(p.muted)
+                        .text_color(note_colour)
                         .child(note),
                 ),
         )

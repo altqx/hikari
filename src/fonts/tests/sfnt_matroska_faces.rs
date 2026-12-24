@@ -12,14 +12,14 @@ use hikari_fonts::{
     FontPreviewSource, FontReport, FontRequest, FontServiceEnvironment, FontServicePort,
     MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus, ReimportCheck,
     SessionFonts, SystemFace, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension,
-    matroska_fonts, memory_fonts, read_matroska_font_tabs, reload_subtitle_fonts,
-    save_matroska_fonts, sha256_bytes, usable_matroska_fonts,
+    matroska_fonts, memory_fonts, outline_face_text, read_matroska_font_tabs,
+    reload_subtitle_fonts, save_matroska_fonts, sha256_bytes, usable_matroska_fonts,
 };
 use hikari_matroska::{
     AttachmentBlob, AttachmentMeta, AttachmentReadLimits, AttachmentReader, MatroskaError,
     MatroskaFailure,
 };
-use hikari_seams::{MemoryFont, MemoryFontSource, TextMeasurePort, TextMeasureStyle};
+use hikari_seams::{GlyphStyle, MemoryFont, MemoryFontSource, TextMeasurePort, TextMeasureStyle};
 
 use common::{fixture_base_ttf, fixture_collection_ttc, fixture_refresh_ttf, repo_root};
 
@@ -555,6 +555,8 @@ fn text_measure_caches_across_ports_and_invalidates_on_reload() {
     let spaced_cold = first.measure(&spaced, "Spacing").expect("spaced cold");
     let spaced_hot = second.measure(&spaced, "Spacing").expect("spaced hot");
     assert_eq!(spaced_hot.width, spaced_cold.width);
+    let unspaced = first.measure(&style, "Spacing").expect("unspaced");
+    assert!((spaced_cold.width - unspaced.width - 7.0 * 2.5).abs() < 1e-3);
 
     let batch = [
         "Karaoke syllable",
@@ -614,21 +616,56 @@ fn text_measure_caches_across_ports_and_invalidates_on_reload() {
 }
 
 #[test]
-fn glyph_outline_port_traces_ass_drawing_commands() {
-    use hikari_fonts::SfntGlyphOutlinePort;
-    use hikari_seams::{GlyphOutlinePort, GlyphStyle};
-
-    let bytes: Arc<[u8]> = Arc::from(fixture_base_ttf());
-    let port = SfntGlyphOutlinePort::new(move |_| Some((Arc::clone(&bytes), 0)));
-    let style = GlyphStyle {
-        family: "HikariProbeBase".to_owned(),
+fn text_outlines_have_the_size_kerning_and_synthetic_styles_of_freetype() {
+    let font = repo_root().join("assets/fonts/dejavu/DejaVuSans.ttf");
+    let face = (std::fs::read(font).expect("font").into(), 0);
+    let plain = GlyphStyle {
         size: 40.0,
         ..GlyphStyle::default()
     };
-    let outline = port.outline(&style, "AB").expect("outline");
-    assert!(outline.width > 0.0);
-    assert!(outline.height > 0.0);
-    assert!(outline.ascent > 0.0);
-    assert!(outline.drawing.contains("m "));
-    assert!(outline.drawing.contains("l "));
+    let styled = GlyphStyle {
+        bold: true,
+        italic: true,
+        underline: true,
+        strike_out: true,
+        scale_x: 120.0,
+        scale_y: 80.0,
+        spacing: 2.5,
+        ..plain.clone()
+    };
+    let words = |drawing: &str| drawing.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    for (style, width, height, wanted) in [
+        (
+            plain,
+            44.815186,
+            40.0,
+            "m 11.745 10.185 l 7.148 22.651 l 16.359 22.651 l 11.745 10.185 m 9.832 6.846 l \
+             13.675 6.846 l 23.221 31.896 l 19.698 31.896 l 17.416 25.47 l 6.124 25.47 l 3.842 \
+             31.896 l 0.269 31.896 l 9.832 6.846 m 31.141 31.896 l 21.577 6.846 l 25.117 6.846 l \
+             33.053 27.936 l 41.007 6.846 l 44.53 6.846 l 34.983 31.896 l 31.141 31.896",
+        ),
+        (
+            styled,
+            59.778223,
+            32.0,
+            "m 23.064 8.552 l 13.35 17.692 l 23.479 17.692 l 23.064 8.552 m 22.334 5.047 l 27.388 \
+             5.047 l 28.655 25.517 l 23.732 25.517 l 23.614 20.376 l 10.519 20.376 l 5.16 25.517 \
+             l 0.177 25.517 l 22.334 5.047 m 40.469 25.517 l 39.182 5.047 l 44.121 5.047 l 45.021 \
+             21.525 l 62.742 5.047 l 67.66 5.047 l 45.524 25.517 l 40.469 25.517 m 0 26.658 l \
+             59.778 26.658 59.778 27.866 0 27.866 m 0 17.718 l 59.778 17.718 59.778 19.087 0 \
+             19.087",
+        ),
+    ] {
+        let outline = outline_face_text(&face, &HashMap::new(), &style, "AV").expect("outline");
+        assert!((outline.width - width).abs() < 0.01, "{}", outline.width);
+        assert!((outline.height - height).abs() < 0.01, "{}", outline.height);
+        let (drawn, wanted) = (words(&outline.drawing), words(wanted));
+        assert_eq!(drawn.len(), wanted.len(), "{}", outline.drawing);
+        for (drawn, wanted) in drawn.iter().zip(&wanted) {
+            match (drawn.parse::<f64>(), wanted.parse::<f64>()) {
+                (Ok(drawn), Ok(wanted)) => assert!((drawn - wanted).abs() < 0.01),
+                _ => assert_eq!(drawn, wanted),
+            }
+        }
+    }
 }

@@ -217,7 +217,7 @@ impl OneChunk {
         let mut own = Vec::new();
         for piece in pieces {
             match piece {
-                Piece::Own(record) => own.push(record.clone()),
+                Piece::Own(record) => own.push(record.into_owned()),
                 Piece::Made(source, side, lines, _) => {
                     if !own.is_empty() {
                         script.extend(self.write(std::mem::take(&mut own)));

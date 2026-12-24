@@ -181,6 +181,33 @@ Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,{\\k20}la{\\k30}la\n";
 }
 
 #[test]
+fn the_generators_of_an_included_file_make_lines_of_the_open_one() {
+    let (episode, template) = EPISODE.split_at(EPISODE.find("[template").unwrap());
+    let motion = "[motion m2k7d4qa]\nsource: b2b3c4d5\ntrack:\n  1 2 100 100 0\n";
+    let op = format!("{OP}\n{motion}\n{template}");
+    let includes = MemoryIncludes(HashMap::from([("songs/op.hss", &*op.leak())]));
+    let doc = open(episode, &includes);
+    let binding = HssBinding::of(&doc).unwrap();
+    assert!(binding.makes_lines());
+    let id = |id| HssId::parse(id).unwrap();
+    let output: GeneratedLines = [
+        (id("b2b3c4d5"), vec![generated(1_000_000)]),
+        (id("r6m2q4za"), vec![generated(5_000_000)]),
+    ]
+    .into();
+    let rows = binding.rows(&doc, Some(&output));
+    let made_by: Vec<_> = rows
+        .into_iter()
+        .filter_map(|row| Some(row.run?.generator))
+        .collect();
+    let template = Generator::Template {
+        class: TemplateClass::Syl,
+        style: "Default".to_owned(),
+    };
+    assert_eq!(made_by, [Generator::Motion { frames: 1 }, template]);
+}
+
+#[test]
 fn line_details_cover_own_and_included_lines() {
     let op = OP.replace("> La la", "speaker: Choir\nsound\n> La la");
     let episode = EPISODE.replace("> Hello", "status: edited\nforced\n> Hello");

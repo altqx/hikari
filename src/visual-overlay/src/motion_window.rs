@@ -826,7 +826,7 @@ impl MotionDataWindow {
         });
         if let Err(refusal) = result {
             let why = match refusal {
-                MotionRefusal::HasEffect => "tracking-a-selected-line-has-an-effect",
+                MotionRefusal::OtherGenerator => "hss-effect-other-generator",
                 MotionRefusal::Command(_) => "tracking-the-data-doesn-t-cover",
             };
             self.failure = translate(cx, why).to_string();

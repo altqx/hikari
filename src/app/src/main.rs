@@ -37,6 +37,7 @@ mod document_commands;
 mod drive;
 mod earlier_folders;
 mod file_bars;
+mod file_fonts;
 mod file_io;
 mod freed_memory;
 mod generated_lines;
