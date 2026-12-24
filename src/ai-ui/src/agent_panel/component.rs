@@ -2,7 +2,7 @@ use gpui::{App, Context, IntoElement, SharedString, Window, div, prelude::*, px}
 use hikari_ai::features::AiFeatures;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, theme_icon};
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{active_theme, colour_to_rgba, panel_padding_px};
 
 use super::AgentPanelView;
 use crate::direction::flow_row;
@@ -120,7 +120,7 @@ pub(super) fn notice_strip(
     flow_row(cx)
         .id(id)
         .flex_none()
-        .m(px(8.0))
+        .m(panel_padding_px())
         .items_center()
         .gap(px(8.0))
         .child(theme_icon(icon, 14.0, true, window, cx))

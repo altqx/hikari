@@ -12,9 +12,9 @@ use hikari_shell::controls::{
     focus_outline, rgba, tab_focused,
 };
 use hikari_shell::{
-    ContextMenuSpec, I18nEntity, LocaleChanged, LocaleDirectionExt as _, MenuItem, MessageBoxSpec,
-    MessageChoice, MessageChoiceRole, NoticeSeverity, ask_message, program_direction,
-    show_context_menu,
+    ContextMenuSpec, EmptyStateView, I18nEntity, LocaleChanged, LocaleDirectionExt as _, MenuItem,
+    MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, ask_message,
+    panel_padding_px, program_direction, show_context_menu,
 };
 use serde_json::Value;
 
@@ -472,7 +472,7 @@ impl RecommendedView {
             .flex_col()
             .gap(px(1.0))
             .ps_for(dir, px(20.0))
-            .pe_for(dir, px(8.0))
+            .pe_for(dir, panel_padding_px())
             .pt(px(6.0))
             .pb(px(7.0))
             .map(|row| {
@@ -610,14 +610,9 @@ impl Render for RecommendedView {
         let dir = program_direction(cx);
         let rows = self.rows(cx);
         let list = if rows.is_empty() {
-            div()
-                .flex_1()
-                .p(px(12.0))
-                .flex()
-                .justify_center()
-                .text_color(rgba(c.muted))
-                .child(self.tr("automation-no-scripts-match", cx))
-                .into_any_element()
+            let empty = EmptyStateView::new(self.tr("automation-no-scripts-match", cx))
+                .with_icon("automation");
+            div().flex_1().min_h_0().child(empty).into_any_element()
         } else {
             self.render_list(rows, window, cx)
         };
@@ -635,7 +630,7 @@ impl Render for RecommendedView {
             .flex_col()
             .child(
                 div()
-                    .px(px(8.0))
+                    .px(panel_padding_px())
                     .pt(px(8.0))
                     .pb(px(4.0))
                     .capture_key_down(to_list)
@@ -643,7 +638,7 @@ impl Render for RecommendedView {
             )
             .child(
                 div()
-                    .px(px(10.0))
+                    .px(panel_padding_px())
                     .pb(px(2.0))
                     .text_size(small_px(window, 1.0))
                     .text_color(rgba(c.muted))

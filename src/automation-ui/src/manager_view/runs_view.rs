@@ -16,9 +16,9 @@ use hikari_shell::controls::{
     ToolButton, focus_outline, rgba, tab_focused,
 };
 use hikari_shell::{
-    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity, LastDirMemory,
-    LocaleChanged, LocaleDirectionExt as _, SaveFileRequest, SettingsChanged, SettingsHandle,
-    ToastHandle, ToastLevel, all_files_filter, program_direction,
+    EmptyStateView, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
+    LastDirMemory, LocaleChanged, LocaleDirectionExt as _, SaveFileRequest, SettingsChanged,
+    SettingsHandle, ToastHandle, ToastLevel, all_files_filter, panel_padding_px, program_direction,
 };
 
 use crate::run_log::run_log_line;
@@ -559,11 +559,7 @@ impl RunsView {
                 "automation-nothing-logged-fd0c978b"
             };
             return frame
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(rgba(c.muted))
-                .child(self.tr(text, cx))
+                .child(EmptyStateView::new(self.tr(text, cx)))
                 .into_any_element();
         }
         let line = cx.processor(|this: &mut Self, row: usize, window, cx| {
@@ -620,21 +616,16 @@ impl RunsView {
 impl Render for RunsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.shown == 0 {
-            let c = ControlColours::active(cx);
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(rgba(c.muted))
-                .child(self.tr("automation-no-macro-has-run-yet", cx));
+            let empty = EmptyStateView::new(self.tr("automation-no-macro-has-run-yet", cx))
+                .with_icon("automation");
+            return div().size_full().child(empty);
         }
         div()
             .size_full()
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .p(px(8.0))
+            .p(panel_padding_px())
             .child(self.render_runs(window, cx))
             .child(self.render_tools(window, cx))
             .child(self.render_log(window, cx))

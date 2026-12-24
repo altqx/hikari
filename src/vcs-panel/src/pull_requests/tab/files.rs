@@ -9,7 +9,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use hikari_shell::controls::{Button, ControlColours, ICON, ScrollBar, icon_element, rgba};
-use hikari_shell::{LocaleDirectionExt as _, panel_padding_px};
+use hikari_shell::{EmptyStateView, LocaleDirectionExt as _};
 use hikari_vcs::hosts::HostKind;
 use hikari_vcs::hosts::discussion::{TextLine, Thread};
 use hikari_vcs::{
@@ -20,8 +20,8 @@ use hikari_vcs::{
 use super::remark::{draft_id, thread_id};
 use super::view::{PullRequestView, Section};
 use crate::source_control::{
-    Action, ChangesView, Flow, Remark, Remarks, ShownFile, Stop, Where, buttons, card, column,
-    direction, file_icon, one_line, tr, tr_args,
+    Action, ChangesView, Flow, Remark, Remarks, ShownFile, Stop, Where, column, direction,
+    file_icon, filling, one_line, tr, tr_args,
 };
 
 const GAP: f32 = 8.0;
@@ -345,20 +345,13 @@ impl PullRequestView {
 
     pub(super) fn files(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
-        let note = |id| {
-            div()
-                .flex_1()
-                .p(panel_padding_px())
-                .text_color(rgba(c.muted))
-                .child(tr(cx, id))
-                .into_any_element()
-        };
+        let note = |id| filling(EmptyStateView::new(tr(cx, id))).into_any_element();
         let count = match &self.files.changes {
             Changes::Unread | Changes::Reading => return note("source-control-pr-reading-files"),
-            Changes::Untrusted => return self.trust_card(cx).into_any_element(),
+            Changes::Untrusted => return self.asks_for_trust(cx).into_any_element(),
             Changes::Failed(reason) => {
                 let reason = reason.clone();
-                return self.failed_card(reason, cx).into_any_element();
+                return self.not_fetched(reason, cx).into_any_element();
             }
             Changes::Read(changes) if changes.files.is_empty() => {
                 return note("source-control-no-differences");
@@ -479,7 +472,7 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    fn trust_card(&self, cx: &mut Context<Self>) -> Div {
+    fn asks_for_trust(&self, cx: &mut Context<Self>) -> Div {
         let title = tr(cx, "source-control-pr-trust-to-fetch");
         let trust = Button::new("trust-folder", tr(cx, "project-trust-folder-ask")).on_click(
             cx.listener(|this, _, _, cx| {
@@ -487,12 +480,14 @@ impl PullRequestView {
                 source_control.update(cx, |it, cx| it.ask_to_trust(&root, cx));
             }),
         );
-        card(title, None, cx)
-            .flex_1()
-            .child(buttons(cx).child(trust))
+        filling(
+            EmptyStateView::new(title)
+                .with_icon("pull-request")
+                .with_button(trust),
+        )
     }
 
-    fn failed_card(&self, reason: SharedString, cx: &mut Context<Self>) -> Div {
+    fn not_fetched(&self, reason: SharedString, cx: &mut Context<Self>) -> Div {
         let title = tr(cx, "source-control-pr-not-fetched");
         let again = Button::new("fetch-again", tr(cx, "source-control-pr-try-again")).on_click(
             cx.listener(|this, _, _, cx| {
@@ -500,9 +495,12 @@ impl PullRequestView {
                 cx.notify();
             }),
         );
-        card(title, Some(reason), cx)
-            .flex_1()
-            .child(buttons(cx).child(again))
+        filling(
+            EmptyStateView::new(title)
+                .with_icon("notice-error")
+                .with_detail(reason)
+                .with_button(again),
+        )
     }
 }
 

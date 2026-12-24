@@ -4,36 +4,30 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Pixels, Render, ScrollHandle, SharedString, WeakEntity, Window, canvas, div,
-    prelude::*, px, size,
+    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
+    Render, ScrollHandle, SharedString, Window, div, prelude::*, px, size,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::I18n;
 use hikari_plugin_protocol::DEFAULT_PANEL_ICON;
-use hikari_settings::{SettingValue, ids};
-use hikari_shell::controls::{
-    CheckBox, LinkButton, Popover, Segment, SegmentedButtons, ToolButton,
-};
+use hikari_settings::SettingValue;
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, EmptyStateView, I18nEntity, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, SettingsHandle, active_theme, colour_to_rgba,
-    panel_padding_px, panel_window, program_direction,
+    CommandRegistry, I18nEntity, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration,
+    SettingsHandle, active_theme, colour_to_rgba, panel_padding_px, panel_window,
+    program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use serde_json::{Value, json};
 
 use crate::controller::{PluginsPanelController, PluginsTab, SelectedPluginTarget};
 use crate::installing::tell;
-use crate::market::{MarketStatus, MarketplaceHandle, setting};
-use crate::market_view::{MarketView, t, text_padding};
-use crate::runtime::PluginRuntimeGlobal;
-use crate::wiring::{
-    COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE, COMMAND_SAVE_THEME_COPY, PluginsPanelRequest,
-    set_plugin_enabled,
-};
+use crate::market::MarketplaceHandle;
+use crate::market_view::MarketView;
+use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal};
+use crate::wiring::{PluginsPanelRequest, set_plugin_enabled};
 
 mod details;
+mod header;
 mod installed_list;
 mod program_rows;
 mod project_rows;
@@ -92,8 +86,7 @@ pub struct PluginsPanelView {
     installed: Option<InstalledList>,
     details: ScrollHandle,
     not_now: BTreeSet<String>,
-    updates_open: bool,
-    updates_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
+    menu_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     focus_handle: FocusHandle,
 }
 
@@ -112,8 +105,7 @@ impl PluginsPanelView {
             installed: None,
             details: ScrollHandle::new(),
             not_now: BTreeSet::new(),
-            updates_open: false,
-            updates_anchor: Rc::default(),
+            menu_anchor: Rc::default(),
             focus_handle: cx.focus_handle(),
         }
     }
@@ -165,7 +157,7 @@ impl PluginsPanelView {
                 }
             }
             PluginsPanelRequest::Choose(plugin) => {
-                if self.controller.tab == PluginsTab::Installed {
+                if self.controller.tab != PluginsTab::Marketplace {
                     self.controller
                         .select(Some(SelectedPluginTarget::Installed(plugin)));
                 }
@@ -183,66 +175,6 @@ impl PluginsPanelView {
                 }
             }
         }
-    }
-
-    fn updates_popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.updates_open {
-            return None;
-        }
-        let checks = setting(ids::PLUGINS_CHECK_UPDATES, cx);
-        let switch = |button: &'static str, label: &str, id: &'static str| {
-            CheckBox::new(button, t(cx, label, &[]))
-                .checked(setting(id, cx))
-                .on_toggle(move |on, _, cx| set_setting(id, on, cx))
-        };
-        let note = |id: &str| {
-            text_padding(div(), 22.0, 0.0, program_direction(cx))
-                .max_w(px(300.0))
-                .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
-                .child(t(cx, id, &[]))
-        };
-        let close = |this: WeakEntity<Self>| {
-            move |_: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    this.updates_open = false;
-                    cx.notify();
-                });
-            }
-        };
-        let this = cx.entity().downgrade();
-        let settings = close(this.clone());
-        let title = t(cx, "plugins-plugin-updates", &[]);
-        let popover = Popover::new("pluginUpdatesPopover", self.updates_anchor.get(), title)
-            .show_title(true)
-            .on_keep(close(this.clone()))
-            .on_revert(close(this))
-            .child(switch(
-                "pluginCheckUpdatesSetting",
-                "plugins-check-for-plugin-updates",
-                ids::PLUGINS_CHECK_UPDATES,
-            ))
-            .child(note("plugins-at-start-and-once-a"))
-            .child(
-                switch(
-                    "pluginAutoUpdateSetting",
-                    "plugins-install-updates-automatically",
-                    ids::PLUGINS_AUTO_UPDATE,
-                )
-                .disabled(!checks),
-            )
-            .child(note("plugins-only-for-marketplace-plugins-once"))
-            .child(
-                LinkButton::new(
-                    "pluginUpdatesInSettings",
-                    t(cx, "plugins-also-in-settings-updates-and", &[]),
-                )
-                .icon("settings")
-                .on_click(move |_, window, cx| {
-                    settings(window, cx);
-                    open_setting("hikarisub://settings/plugins.checkUpdates", window, cx);
-                }),
-            );
-        Some(popover.into_any_element())
     }
 }
 
@@ -291,126 +223,7 @@ impl Render for PluginsPanelView {
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.panel());
         let text = colour_to_rgba(roles.text());
-        let line = colour_to_rgba(roles.line());
         let pad = panel_padding_px();
-
-        let updates = cx
-            .try_global::<MarketplaceHandle>()
-            .map_or(0, |market| market.0.read(cx).updates());
-        let installed_tab_label = if updates > 0 {
-            t(cx, "plugins-installed-e9d64b25", &[&updates.to_string()])
-        } else {
-            tr(&self.i18n, cx, "plugins-installed-4005b21d")
-        };
-        let marketplace_tab_label = tr(&self.i18n, cx, "plugins-marketplace");
-
-        let can_install = cx.try_global::<CommandRegistry>().is_some_and(|commands| {
-            matches!(
-                commands.availability(COMMAND_INSTALL_FILE, cx),
-                CommandAvailability::Enabled
-            )
-        });
-        let market = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone());
-        let update_options = market.is_some().then(|| {
-            let anchor = Rc::clone(&self.updates_anchor);
-            div()
-                .relative()
-                .child(
-                    ToolButton::new(
-                        "pluginUpdateOptions",
-                        "plugin-update",
-                        t(cx, "plugins-plugin-updates", &[]),
-                    )
-                    .checked(self.updates_open)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.updates_open = !this.updates_open;
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    canvas(
-                        move |bounds, _, _| anchor.set(Some(bounds)),
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
-                )
-                .children(self.updates_popover(cx))
-        });
-        let views = market.is_some().then(|| {
-            SegmentedButtons::new(
-                "pluginManagerView",
-                vec![
-                    Segment::new(installed_tab_label).icon("plugins"),
-                    Segment::new(marketplace_tab_label).icon("marketplace"),
-                ],
-                usize::from(self.controller.tab == PluginsTab::Marketplace),
-            )
-            .shortens()
-            .aria_label(self.title.clone())
-            .on_activate(cx.processor(|this, index, window, cx| {
-                if index == 0 {
-                    this.controller.set_tab(PluginsTab::Installed);
-                    if let Some(list) = &this.installed {
-                        window.focus(&list.focus, cx);
-                    }
-                } else if let Some(market) = this.market_view(window, cx) {
-                    this.controller.set_tab(PluginsTab::Marketplace);
-                    market.update(cx, |market, cx| market.open(window, cx));
-                }
-                cx.notify();
-            }))
-        });
-        let tab_bar = div()
-            .id("plugins-panel-tabs")
-            .flex()
-            .flex_row_for(program_direction(cx))
-            .flex_wrap()
-            .items_center()
-            .gap(px(ThemeMetrics::SPACING[1]))
-            .pb(px(ThemeMetrics::SPACING[1]))
-            .border_b_1()
-            .border_color(line)
-            .children(views)
-            .child(div().flex_1())
-            .child(
-                ToolButton::new(
-                    "pluginInstallFromFile",
-                    "plugin-install",
-                    tr(&self.i18n, cx, "plugins-install-from-file"),
-                )
-                .disabled(!can_install)
-                .on_click(|_, window, cx| run_command(COMMAND_INSTALL_FILE, window, cx)),
-            )
-            .child(
-                ToolButton::new(
-                    "pluginInstallDev",
-                    "folder-open",
-                    tr(&self.i18n, cx, "plugins-install-dev-plugin"),
-                )
-                .disabled(!can_install)
-                .on_click(|_, window, cx| run_command(COMMAND_INSTALL_DEV, window, cx)),
-            )
-            .child(
-                ToolButton::new(
-                    "pluginSaveThemeCopy",
-                    "theme",
-                    tr(&self.i18n, cx, "plugins-save-a-copy-as-a"),
-                )
-                .disabled(!can_install)
-                .on_click(|_, window, cx| run_command(COMMAND_SAVE_THEME_COPY, window, cx)),
-            )
-            .children(market.map(|market| {
-                let loading = *market.read(cx).status() == MarketStatus::Loading;
-                ToolButton::new(
-                    "pluginCheckUpdates",
-                    "check-updates",
-                    tr(&self.i18n, cx, "plugins-check-for-updates"),
-                )
-                .disabled(loading)
-                .on_click(move |_, _, cx| market.update(cx, |market, cx| market.refresh(cx)))
-            }))
-            .children(update_options);
 
         let runtime = cx.try_global::<PluginRuntimeGlobal>().cloned();
         let mut root = div()
@@ -424,13 +237,18 @@ impl Render for PluginsPanelView {
             .text_align_for(program_direction(cx))
             .p(pad)
             .track_focus(&self.focus_handle)
-            .child(tab_bar);
+            .child(self.title_row(cx));
+
+        let turned_off = runtime.as_ref().map_or(0, |rt| {
+            rt.with_state(|st| {
+                let plugins = st.listed_plugins();
+                plugins.values().filter(|plugin| !plugin.enabled).count()
+            })
+        });
+        root = root.child(self.view_row(turned_off, cx));
 
         let Some(rt) = runtime else {
-            let empty_msg = tr(&self.i18n, cx, "plugins-no-plugins-installed-install-one");
-            return root
-                .child(EmptyStateView::new(empty_msg))
-                .into_any_element();
+            return root.child(self.nothing_installed(cx)).into_any_element();
         };
 
         if self.controller.tab == PluginsTab::Marketplace {
@@ -443,9 +261,18 @@ impl Render for PluginsPanelView {
             .installed
             .get_or_insert_with(|| InstalledList::new(window, cx));
         let shell = panel_window(window, cx);
-        let (needs, shown, nothing_installed, chosen) = with_i18n(&self.i18n, cx, |i18n| {
+        let view = self.controller.tab;
+        let market = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone());
+        let in_view = |plugin: &ManagedPluginSnapshot| match view {
+            PluginsTab::Updates => market
+                .as_ref()
+                .is_some_and(|market| market.read(cx).has_waiting_update(&plugin.id)),
+            PluginsTab::Disabled => !plugin.enabled,
+            PluginsTab::Installed | PluginsTab::Marketplace => true,
+        };
+        let (needs, shown, is_empty, chosen) = with_i18n(&self.i18n, cx, |i18n| {
             rt.with_state(|st| {
-                self.controller.choose_a_plugin(st);
+                self.controller.choose_a_plugin(st, in_view);
                 let locked = st.window_project(shell).filter(|p| p.is_locked());
                 let needs = ProjectNeeds {
                     is_locked: locked.is_some(),
@@ -453,16 +280,20 @@ impl Render for PluginsPanelView {
                 };
                 (
                     needs,
-                    Rc::new(list.shown(st, locked, i18n, cx)),
-                    st.listed_plugins().is_empty() && st.retired_built_ins.is_empty(),
+                    Rc::new(list.shown(st, view, in_view, locked, i18n, cx)),
+                    !st.listed_plugins().into_values().any(in_view)
+                        && (view != PluginsTab::Installed || st.retired_built_ins.is_empty()),
                     self.controller.chosen(st),
                 )
             })
         });
         root = root
             .child(list.filter_field(cx))
-            .children(project_rows(&needs, window, cx))
-            .child(list.list(shown, nothing_installed, cx));
+            .children(project_rows(&needs, window, cx));
+        let empty = is_empty.then(|| self.empty_view(cx));
+        if let Some(list) = &self.installed {
+            root = root.child(list.list(shown, empty, cx));
+        }
 
         if let Some(chosen) = chosen {
             root = root.child(self.details(&chosen, window, cx));

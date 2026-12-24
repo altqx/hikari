@@ -169,7 +169,6 @@ impl Render for PluginWidgetPanelView {
                 &self.spec.plugin_id,
                 &self.plugin_name,
                 &self.spec.title,
-                window,
                 cx,
             ));
         }

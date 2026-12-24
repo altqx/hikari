@@ -146,15 +146,11 @@ plugins-it-has-saved-data-in = Wtyczka ma zapisane dane w folderze użytkownika.
 
 plugins-plugin-not-uninstalled = Nie odinstalowano wtyczki
 
-plugins-installed-e9d64b25 = Zainstalowane { $arg1 }
-
 plugins-installed-4005b21d = Zainstalowane
 
 plugins-marketplace = Katalog wtyczek
 
 plugins-check-for-updates = Sprawdź aktualizacje
-
-plugins-plugin-updates = Aktualizacje wtyczek
 
 plugins-filter = Filtr
 

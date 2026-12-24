@@ -1058,7 +1058,7 @@ impl Render for LogPanelView {
             div()
                 .id("logEntries")
                 .size_full()
-                .child(EmptyStateView::new(empty))
+                .child(EmptyStateView::new(empty).with_icon("log"))
                 .into_any_element()
         } else {
             LazyRows::new(

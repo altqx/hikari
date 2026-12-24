@@ -1,8 +1,8 @@
 use gpui::{App, Context, IntoElement, SharedString, Window, div, prelude::*, px};
 use hikari_ai::agent_controller::{ChildThreadMeta, OpenThreadView};
 use hikari_i18n::FluentArgs;
-use hikari_shell::active_theme;
 use hikari_shell::controls::{Button, ToolButton};
+use hikari_shell::{active_theme, panel_padding_px};
 
 use super::AgentPanelView;
 use super::component::notice_strip;
@@ -77,7 +77,7 @@ impl AgentPanelView {
         flow_row(cx)
             .id("agentChildFooter")
             .flex_none()
-            .m(px(8.0))
+            .m(panel_padding_px())
             .flex_wrap()
             .items_center()
             .gap(px(8.0))

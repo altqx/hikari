@@ -184,15 +184,15 @@ plugins-it-has-saved-data-in = It has saved data in the user folder. Keep it to 
 
 plugins-plugin-not-uninstalled = Plugin not uninstalled
 
-plugins-installed-e9d64b25 = Installed { $arg1 }
+plugins-updates = Updates
+
+plugins-disabled = Disabled
 
 plugins-installed-4005b21d = Installed
 
 plugins-marketplace = Marketplace
 
 plugins-check-for-updates = Check for updates
-
-plugins-plugin-updates = Plugin updates
 
 plugins-filter = Filter
 
@@ -201,6 +201,14 @@ plugins-filter-plugins = Filter plugins
 plugins-no-plugins-installed-install-one = No plugins installed. Install one from a .hikariplugin file.
 
 plugins-no-plugin-matches-the-filter = No plugin matches the filter.
+
+plugins-no-plugin-is-disabled = No plugin is disabled.
+
+plugins-every-plugin-is-up-to = Every plugin is up to date.
+
+plugins-checking-for-updates = Checking for updates…
+
+plugins-no-check-for-updates-yet = HikariSub hasn’t checked for updates yet.
 
 plugins-installed-plugins = Installed plugins
 
@@ -350,6 +358,8 @@ plugins-open-in-settings = Open in Settings…
 plugins-update-from-file = Update from file…
 
 plugins-open-data-folder = Open data folder
+
+plugins-open-plugins-folder = Open plugins folder
 
 plugins-uninstall-3361dfee = Uninstall…
 

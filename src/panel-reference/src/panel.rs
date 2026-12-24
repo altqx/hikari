@@ -6,14 +6,13 @@ use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
     CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle, ShellPreferences, active_theme,
-    colour_to_rgba,
+    colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
 pub const PANEL_REFERENCE: &str = "Reference";
 
-const FOOTER_PADDING: f32 = 8.0;
 const FOOTER_TEXT_SIZE: f32 = 12.0;
 pub const MIN_BODY_WIDTH: f32 = 240.0;
 pub const MIN_BODY_ROWS: usize = 3;
@@ -165,7 +164,7 @@ impl Render for ReferencePanel {
                     .a11y_static_text(footer.clone())
                     .flex_none()
                     .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
-                    .px(px(FOOTER_PADDING))
+                    .px(panel_padding_px())
                     .flex()
                     .items_center()
                     .text_size(px(FOOTER_TEXT_SIZE))

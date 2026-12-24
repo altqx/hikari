@@ -37,13 +37,14 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
-    DocumentSessionEntity, EditedCaret, EditorFocusEntity, GeneratedLinesChanged,
+    DocumentSessionEntity, EditedCaret, EditorFocusEntity, EmptyStateView, GeneratedLinesChanged,
     GeneratedLinesStore, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
     LogNoticeRequest, LogSeverity, MediaSessionHandle, MenuItem, MessageBoxSpec, MessageChoice,
     MessageChoiceRole, MessageHost, NoticeSeverity, PanelDescriptor, PanelHost, PanelRegistration,
     ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
     WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_shell_window, edited_caret,
-    file_drop_area, panel_statuses, post_notice, show_context_menu, show_line_in_grid, show_panel,
+    file_drop_area, panel_padding_px, panel_statuses, post_notice, show_context_menu,
+    show_line_in_grid, show_panel,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, TypeRole, UiFontStyled as _};
@@ -3258,97 +3259,42 @@ impl ProblemsPanelView {
         has_document: bool,
         can_keep: bool,
         editable: bool,
-        c: &ControlColours,
         cx: &mut Context<Self>,
     ) -> Div {
-        let ready = has_document && can_keep;
-        let dir = self.i18n.read(cx).direction();
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .justify_center()
-            .items_center()
-            .gap(px(8.0))
-            .when(!has_document || can_keep, |d| {
-                d.child(
-                    div()
-                        .w_full()
-                        .text_center()
-                        .type_role(TypeRole::BODY_STRONG, cx)
-                        .child(self.tr(
-                            if has_document {
-                                "qc-notes-drop-a-notes-file-here"
-                            } else {
-                                "qc-notes-open-a-subtitle-file-to"
-                            },
-                            cx,
-                        )),
-                )
-            })
-            .when(has_document && !can_keep, |d| {
-                d.child(
-                    div()
-                        .id("qcNotesEmptyReason")
-                        .w_full()
-                        .text_center()
-                        .child(self.tr("qc-notes-only-ass-and-ssa-files", cx)),
-                )
-            })
-            .when(ready, |d| {
-                d.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_row_for(dir)
-                        .flex_wrap()
-                        .justify_center()
-                        .gap(px(8.0))
-                        .child(
-                            Button::new(
-                                "qcNotesEmptyImport",
-                                self.tr("qc-notes-import-notes-file-8c5135f4", cx),
-                            )
-                            .elide()
-                            .disabled(!editable)
-                            .on_click(cx.listener(|this, _, _, cx| this.open_qc_import(cx))),
-                        )
-                        .child(
-                            Button::new(
-                                "qcNotesEmptyPaste",
-                                self.tr("qc-notes-import-from-the-clipboard", cx),
-                            )
-                            .elide()
-                            .disabled(!editable || !Self::clipboard_has_notes(cx))
-                            .on_click(cx.listener(|this, _, _, cx| this.import_qc_clipboard(cx))),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .type_role(TypeRole::SMALL, cx)
-                        .text_color(rgba(c.muted))
-                        .text_center()
-                        .child(self.tr("qc-notes-notes-start-with-a-time", cx)),
-                )
-            })
+        let text = match (has_document, can_keep) {
+            (false, _) => "qc-notes-open-a-subtitle-file-to",
+            (true, false) => "qc-notes-only-ass-and-ssa-files",
+            (true, true) => "qc-notes-drop-a-notes-file-here",
+        };
+        let empty = EmptyStateView::new(self.tr(text, cx)).with_icon("qc-notes");
+        let empty = if has_document && can_keep {
+            let import = Button::new(
+                "qcNotesEmptyImport",
+                self.tr("qc-notes-import-notes-file-8c5135f4", cx),
+            )
+            .elide()
+            .disabled(!editable)
+            .on_click(cx.listener(|this, _, _, cx| this.open_qc_import(cx)));
+            let paste = Button::new(
+                "qcNotesEmptyPaste",
+                self.tr("qc-notes-import-from-the-clipboard", cx),
+            )
+            .elide()
+            .disabled(!editable || !Self::clipboard_has_notes(cx))
+            .on_click(cx.listener(|this, _, _, cx| this.import_qc_clipboard(cx)));
+            empty
+                .with_detail(self.tr("qc-notes-notes-start-with-a-time", cx))
+                .with_button(import)
+                .with_button(paste)
+        } else {
+            empty
+        };
+        div().flex_1().min_h_0().child(empty)
     }
 
     fn no_problems(&self, cx: &App) -> Div {
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .justify_center()
-            .child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .type_role(TypeRole::BODY_STRONG, cx)
-                    .child(self.tr("qc-notes-no-problems", cx)),
-            )
+        let empty = EmptyStateView::new(self.tr("qc-notes-no-problems", cx)).with_icon("qc-notes");
+        div().flex_1().min_h_0().child(empty)
     }
 
     fn page_tabs(&self, page: Page, cx: &mut Context<Self>) -> TabBar {
@@ -3602,7 +3548,7 @@ impl Render for ProblemsPanelView {
             .size_full()
             .flex()
             .flex_col()
-            .p(px(8.0))
+            .p(panel_padding_px())
             .gap(px(8.0))
             .text_color(rgba(c.text))
             .text_align_for(dir)
@@ -3718,7 +3664,7 @@ impl Render for ProblemsPanelView {
         } else if !shows_notes {
             root = root.child(self.no_problems(cx));
         } else if self.qc_editing != QcEditing::New {
-            root = root.child(self.empty_state(has_document, can_keep, editable, &c, cx));
+            root = root.child(self.empty_state(has_document, can_keep, editable, cx));
         }
 
         if !shows_notes {
