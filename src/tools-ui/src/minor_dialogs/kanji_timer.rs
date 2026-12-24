@@ -1469,12 +1469,12 @@ fn dictionary_note(text: SharedString, small: bool, p: &Palette, window: &Window
 /// Widens the window when a pair appears whose buttons need more room, as Qt's layout does.
 fn grow_window_to_fit(room: Rc<Cell<Pixels>>) -> impl IntoElement {
     canvas(
-        move |bounds, window, _| {
+        move |bounds, window, cx| {
             let missing = bounds.size.width - room.get();
             if missing >= px(1.0) {
                 let mut size = window.viewport_size();
                 size.width += missing.ceil();
-                window.resize(size);
+                hikari_dock::resize_on_screen(window, size, cx);
             }
         },
         |_, _, _, _| {},

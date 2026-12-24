@@ -40,6 +40,7 @@ use crate::panel_drag::{
 };
 use crate::pointer::report_moved_focus;
 use crate::separator::border_layer;
+use crate::workspace::whole_on;
 
 /// Callback invoked when an unhandled key event reaches a floating panel window's root.
 ///
@@ -80,6 +81,39 @@ pub fn frame_size(window: &Window) -> Size<Pixels> {
 pub fn resize_frame(window: &mut Window, frame: Size<Pixels>) {
     let outer = with_shadow(Bounds::new(Point::default(), frame), window);
     window.resize(outer.size);
+}
+
+/// Resizes `window` and moves it so that it reaches no further off its screen than before.
+pub fn resize_on_screen(window: &mut Window, content: Size<Pixels>, cx: &App) {
+    let before = window.bounds();
+    let margins = window.frame_margins();
+    let screen = window.display(cx).map(|display| display.visible_bounds());
+    window.resize(content);
+    let Some(screen) = screen else {
+        return;
+    };
+    let origin = grown_origin(before, content, margins, screen);
+    if origin != before.origin {
+        window.set_position(origin);
+    }
+}
+
+fn grown_origin(
+    before: Bounds<Pixels>,
+    content: Size<Pixels>,
+    margins: Edges<Pixels>,
+    screen: Bounds<Pixels>,
+) -> Point<Pixels> {
+    let framed = |content: Size<Pixels>| {
+        let frame = Bounds::new(before.origin, content);
+        Bounds::from_corners(
+            frame.origin - point(margins.left, margins.top),
+            frame.bottom_right() + point(margins.right, margins.bottom),
+        )
+    };
+    let room = screen.union(&framed(before.size));
+    let grown = framed(content);
+    before.origin + (whole_on(grown, room).origin - grown.origin)
 }
 
 fn saved_frame(window: &Window, cx: &App) -> SavedWindowBounds {
@@ -2112,6 +2146,28 @@ mod tests {
 
     use super::*;
     use crate::panel::{DockPanelMeta, register_catalog_panels};
+
+    #[test]
+    fn a_growing_window_moves_only_as_far_as_its_screen_needs() {
+        let rect = |x, y, w, h| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        let screen = rect(0.0, 0.0, 1280.0, 752.0);
+        let margins = Edges {
+            top: px(31.0),
+            right: px(8.0),
+            bottom: px(8.0),
+            left: px(8.0),
+        };
+        let grown = |before, content: (f32, f32)| {
+            let origin = grown_origin(before, size(px(content.0), px(content.1)), margins, screen);
+            (f32::from(origin.x), f32::from(origin.y))
+        };
+        let low = rect(252.0, 353.0, 760.0, 300.0);
+        assert_eq!(grown(low, (760.0, 340.0)), (252.0, 353.0));
+        assert_eq!(grown(low, (760.0, 484.0)), (252.0, 260.0));
+        assert_eq!(grown(low, (760.0, 900.0)), (252.0, 31.0));
+        let half_off = rect(1000.0, 500.0, 760.0, 300.0);
+        assert_eq!(grown(half_off, (760.0, 400.0)), (1000.0, 400.0));
+    }
 
     struct BlankView;
 

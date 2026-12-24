@@ -432,7 +432,7 @@ fn grow_to_fit(
         (now.height + missing.height).min(largest.height.max(now.height)),
     );
     if next != now {
-        window.resize(next);
+        hikari_dock::resize_on_screen(window, next, cx);
     }
 }
 
