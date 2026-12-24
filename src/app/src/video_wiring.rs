@@ -33,7 +33,7 @@ use hikari_shell::{
     SettingsChanged, SettingsHandle, SlowLinesStore, TriedLinesChanged, WindowDocumentChanged,
     WorkspaceHandle, active_shell_window, document_on_video, document_on_video_without_makers,
     generated_lines, log_line, maker_is_on_video, picture_shows_generated_lines, post_notice,
-    shell_window_of, tried_lines, unseen_generated_sources, window_value,
+    shell_window_of, tried_lines, typed_document, unseen_generated_sources, window_value,
 };
 use hikari_subtitle::{AttachedFontSections, DocumentParts, LineFields, attached_fonts};
 use hikari_telemetry::FrameCounter;
@@ -183,20 +183,6 @@ pub(crate) fn renderer_options(cx: &App) -> SaveOptions {
         hide_original_on_video: setting(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, cx),
         renderer: true,
     }
-}
-
-pub(crate) fn shows_typing(cx: &App) -> bool {
-    !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx)
-}
-
-pub(crate) fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
-    let mut document = session.document().clone();
-    if shows_typing(cx)
-        && let Some(draft) = session.draft_record()
-    {
-        let _ = document.replace_line(SharedLine::from(draft));
-    }
-    document
 }
 
 /// As [`renderer_script`], with the line being typed as it is now and what the open tools and
