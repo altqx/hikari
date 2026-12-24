@@ -19,9 +19,7 @@ use hikari_a11y::{
     attach_virtual_table_a11y,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockToolbarRoom, Panel, PanelEvent};
-use hikari_document::{
-    ChangeState, CommandRefusal, DocumentId, DocumentSession, Selection, SubtitleDocument,
-};
+use hikari_document::{CommandRefusal, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{
     ComparisonKind, CurrentMisspell, FilterPredicate, FoldState as GridFoldState, GridColumn,
     GridSelection, GridTagsMode, HiddenBlockKind, LineComparison, LineFilterModel, LineTableModel,
@@ -4140,20 +4138,6 @@ fn utf16_to_utf8_offset(text: &str, u16_target: usize) -> usize {
     text.len()
 }
 
-fn change_states(session: &DocumentSession) -> hikari_grid_core::ChangeStateFn {
-    let saved: HashSet<u64> = session
-        .document()
-        .lines()
-        .filter(|l| session.change_state(l) == ChangeState::Saved)
-        .map(|l| l.change_version)
-        .collect();
-    Box::new(move |line| match line.change_version {
-        0 => 0,
-        v if saved.contains(&v) => 2,
-        _ => 1,
-    })
-}
-
 pub(crate) fn has_aegisub_folds(session: &Entity<DocumentSessionEntity>, cx: &App) -> bool {
     hikari_grid_core::fold_conversion(session.read(cx).session().document()).converted > 0
 }
@@ -4467,13 +4451,13 @@ impl GridPanelView {
 
         match session {
             Some(entity) => {
-                let (doc, sel, draft, states) = {
+                let (doc, sel, draft, saved) = {
                     let s = entity.read(cx);
                     (
                         s.document().clone(),
                         s.selection().clone(),
                         s.draft_record(),
-                        change_states(s.session()),
+                        s.session().saved_versions().clone(),
                     )
                 };
                 self.shown_document = document;
@@ -4482,7 +4466,7 @@ impl GridPanelView {
                 let comparison = self.comparison_table(cx);
                 self.comparison = comparison.clone();
                 self.grid.update(cx, |g, cx| {
-                    g.model.set_change_state(states);
+                    g.model.set_saved_versions(&saved);
                     g.start_document();
                     g.set_document(doc, comparison.as_deref(), cx);
                     g.set_selection(sel, None, cx);
@@ -4604,13 +4588,13 @@ impl GridPanelView {
         cx: &mut Context<Self>,
     ) {
         let refresh = ev.diff.document || ev.diff.save;
-        let (doc, sel, draft, states) = {
+        let (doc, sel, draft, saved) = {
             let s = entity.read(cx);
             (
                 refresh.then(|| s.document().clone()),
                 ev.diff.selection.then(|| s.selection().clone()),
                 (refresh || ev.diff.draft).then(|| s.draft_record()),
-                refresh.then(|| change_states(s.session())),
+                refresh.then(|| s.session().saved_versions().clone()),
             )
         };
         let loaded = doc.clone().filter(|_| self.scroll_restore_pending);
@@ -4619,8 +4603,8 @@ impl GridPanelView {
             self.comparison = comparison.clone();
         }
         self.grid.update(cx, |g, cx| {
-            if let Some(states) = states {
-                g.model.set_change_state(states);
+            if let Some(saved) = saved {
+                g.model.set_saved_versions(&saved);
             }
             if let Some(doc) = doc {
                 g.set_document(doc, comparison.as_deref(), cx);

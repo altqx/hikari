@@ -11,6 +11,8 @@ use crate::context_menu::escape_key_text;
 
 pub(super) const STRIP_INK: Colour = Colour(0xFFEE_F0F2);
 pub(super) const STRIP_INK_MUTED: Colour = Colour(0x9EEE_F0F2);
+/// Opens the menu of volume, speed and output device at `x` and `y` of the window.
+pub const OUTPUT_MENU_COMMAND: &str = "AUDIO_OUTPUT_MENU";
 const STRIP_HOVER: u32 = 0xFFFF_FF1F;
 const STRIP_MIN_HEIGHT: f32 = 112.0;
 const STRIP_MARGIN_X: f32 = 16.0;
@@ -56,6 +58,14 @@ impl VideoPanelView {
                 this.set_fullscreen_pointer_over_bar(*hovered, cx);
             }))
             .on_scroll(cx.listener(Self::handle_controls_wheel))
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.show_fullscreen_bar_menu(ev.position, window, cx);
+                }),
+            )
             .child(times)
             .child(controls);
         strip = if over_video {
@@ -395,6 +405,20 @@ impl VideoPanelView {
                     cx.stop_propagation();
                     this.toggle_mute(cx);
                 }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                |ev: &MouseUpEvent, window: &mut Window, cx: &mut App| {
+                    cx.stop_propagation();
+                    let at =
+                        json!({ "x": f32::from(ev.position.x), "y": f32::from(ev.position.y) });
+                    let _ = CommandRegistry::dispatch_global(
+                        OUTPUT_MENU_COMMAND,
+                        &at,
+                        Some(window),
+                        cx,
+                    );
+                },
             )
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _window, cx| {
                 cx.stop_propagation();
