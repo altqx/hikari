@@ -34,7 +34,7 @@ pub use generated_change::{
     PlacePart, SourceTimes, change_place, lay_changes,
 };
 pub use graph_scope::GraphScope;
-pub use hikari_subtitle::AttachmentKind;
+pub use hikari_subtitle::{AttachmentKind, LineStatus};
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{
     ImportError, ImportOptions, ImportedAttachment, ImportedHss, KaraokeSources, attachment_file,
@@ -53,10 +53,10 @@ pub use model::{
     AssBlock, AssExtraDataEntry, BlockMeta, CURRENT_ENGINE, CURRENT_VERSION, ChapterBlock,
     Collisions, EditionBlock, EffectBlock, EffectKind, ExtraItem, GraphBlock, GroupBlock,
     HashedFile, HssBlock, HssDocument, HssHeader, IncludeSpec, KanjiGroup, KaraokeBlock,
-    KaraokeHighlight, KaraokeSyllable, KaraokeTag, LineBlock, LineOrigin, LineStatus, MotionBlock,
-    MotionFrame, MuxAttachmentBlock, MuxBlock, MuxChaptersSource, MuxTrackBlock, NoteBlock,
-    NoteKind, ParsedHss, PluginBlock, StandaloneComment, StyleBlock, TemplateBlock, TemplateClass,
-    TemplateKind, TemplateLoop, TemplaterKind, TextDirection, UnknownBlock, VideoCheck,
+    KaraokeHighlight, KaraokeSyllable, KaraokeTag, LineBlock, LineOrigin, MotionBlock, MotionFrame,
+    MuxAttachmentBlock, MuxBlock, MuxChaptersSource, MuxTrackBlock, NoteBlock, NoteKind, ParsedHss,
+    PluginBlock, StandaloneComment, StyleBlock, TemplateBlock, TemplateClass, TemplateKind,
+    TemplateLoop, TemplaterKind, TextDirection, UnknownBlock, VideoCheck,
 };
 pub use parser::{ParseLimits, parse_hss, parse_hss_with_limits};
 pub use script_paths::{

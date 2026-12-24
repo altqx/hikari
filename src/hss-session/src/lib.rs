@@ -70,10 +70,9 @@ pub use generated::{
     BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, compiled_line_counts,
     with_generated_lines,
 };
-pub use hikari_subtitle::LockReason;
+pub use hikari_subtitle::{LineDetails, LockReason};
 pub use includes::ChangedIncludes;
 pub use karaoke::{KaraokeEditError, edit_karaoke, karaoke_to_blocks};
-pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};
 pub use media::LocalPath;
 pub use new_file::{is_new_hss, new_hss};

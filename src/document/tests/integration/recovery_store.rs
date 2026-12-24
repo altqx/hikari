@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hikari_document::{DocumentTime, DraftChange, RecoveryContent, RecoveryStore};
+use hikari_subtitle::DetailsChange;
 
 struct TempDir(PathBuf);
 
@@ -185,9 +186,16 @@ fn drafts_and_text_survive_exactly() {
 fn metadata_draft_fields_survive_exactly() {
     let dir = TempDir::new("meta");
     let store = RecoveryStore::new(dir.path().to_path_buf(), "first".into(), 3);
+    let details = DetailsChange {
+        speaker: Some(Some("Nadja, off".to_owned())),
+        status: Some(None),
+        forced: Some(true),
+        sound: None,
+    };
     let mut c = content("[Events]\n", 1_000);
     c.draft_row = Some(0);
     c.draft = Some(DraftChange {
+        details: details.clone(),
         comment: Some(true),
         layer: Some(-3),
         style: Some(b"Sign, top".to_vec()),
@@ -212,6 +220,7 @@ fn metadata_draft_fields_survive_exactly() {
     assert_eq!(draft.start_frame, Some(Some(42)));
     assert_eq!(draft.end_frame, Some(None));
     assert_eq!(draft.margin_left, None);
+    assert_eq!(draft.details, details);
 }
 
 #[test]

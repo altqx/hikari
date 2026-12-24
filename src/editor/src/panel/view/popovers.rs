@@ -45,6 +45,8 @@ impl EditorPanel {
         let anchor = match field {
             EditorFocusField::StyleChoice => self.anchors.style.get(),
             EditorFocusField::Actor => self.anchors.actor.get(),
+            EditorFocusField::Speaker => self.anchors.speaker.get(),
+            EditorFocusField::Status => self.anchors.status.get(),
             _ => self.anchors.effect.get(),
         }?;
         let items: Vec<SharedString> = self
