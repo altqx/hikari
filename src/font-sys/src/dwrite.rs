@@ -300,7 +300,7 @@ pub fn fill_system_coverage(faces: &[SystemFace], characters: &[char], out: &mut
         }
     }
     for (path, indices) in by_path {
-        let Some(bytes) = crate::read_bounded_font_file(Path::new(path)) else {
+        let Some(bytes) = hikari_fonts::read_font_file(Path::new(path)) else {
             continue;
         };
         for idx in indices {
