@@ -15,8 +15,8 @@ use hikari_shell::controls::{
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, FramedWindowSpec, I18nHandle,
     LocaleChanged, LocaleDirectionExt as _, active_theme, dialog_text_size, dialog_top_margin,
-    framed_dialog_size, is_user_guide_key, new_dialog_size, open_dialog_window, open_framed_window,
-    program_direction, set_window_title,
+    framed_dialog_size, new_dialog_size, open_dialog_window, open_framed_window, program_direction,
+    set_window_title,
 };
 use hikari_theme::{Colour, IconBridge, UiFont};
 
@@ -638,11 +638,6 @@ pub(crate) fn dialog_chrome(
         .track_focus(focus)
         .key_context("HikariDialog")
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            if is_user_guide_key(&event.keystroke, window, cx) {
-                super::open_user_guide(Some(&*window), cx);
-                cx.stop_propagation();
-                return;
-            }
             if event.keystroke.modifiers.modified() {
                 return;
             }

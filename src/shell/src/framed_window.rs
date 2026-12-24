@@ -2,15 +2,16 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Global, IntoElement, Pixels,
-    Render, Result, SharedString, Size, Task, TitlebarOptions, WeakEntity, Window, WindowHandle,
-    WindowId, WindowOptions, div, prelude::*, px, size,
+    AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Global, IntoElement, KeyDownEvent,
+    Pixels, Render, Result, SharedString, Size, Task, TitlebarOptions, WeakEntity, Window,
+    WindowHandle, WindowId, WindowOptions, div, prelude::*, px, size,
 };
 use hikari_theme::UiFontStyled as _;
 
 use crate::controls::DialogCard;
 use crate::guide::{GuideSurface, has_guide_page, open_guide};
 use crate::i18n_layout::program_direction;
+use crate::key_router::is_user_guide_key;
 use crate::seams_adapters::I18nHandle;
 use crate::window_frame::{FrameMode, frame_mode, granted_frame, resize_edges};
 
@@ -96,6 +97,12 @@ impl Render for WindowFrame {
             .relative()
             .size_full()
             .ui_font(cx)
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if is_user_guide_key(&event.keystroke, window, cx) {
+                    open_guide(GuideSurface::Window, id, cx);
+                    cx.stop_propagation();
+                }
+            })
             .child(card)
             .when(self.spec.resizable, |root| {
                 root.children(resize_edges(window, cx))

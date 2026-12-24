@@ -1324,7 +1324,7 @@ impl UpdateInstallingWindow {
 }
 
 impl Render for UpdateInstallingWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let text = if self.version.is_empty() {
             tr(cx, "main-window-installing-update")

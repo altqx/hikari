@@ -511,6 +511,7 @@ impl RenderOnce for DialogCard {
             .flex()
             .flex_row_for(dir)
             .items_center()
+            .flex_none()
             .h(px(Self::TITLE_BAR_HEIGHT))
             .map(|bar| pad_start(bar, dir))
             .child(
