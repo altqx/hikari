@@ -6,9 +6,10 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use gpui::{App, BorrowAppContext as _, Window};
+use gpui::{App, BorrowAppContext as _, SharedString, Window};
 use hikari_ass::{SaveOptions, encode_subtitle};
-use hikari_document::{Command, DocumentId, DocumentSession, LineId};
+use hikari_document::{Command, DocumentId, DocumentSession, LineId, SaveRefusal};
+use hikari_editor::draft_problem_key;
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -124,8 +125,8 @@ pub(crate) fn tell_not_written(document: DocumentId, destination: &Path, why: &s
 
 #[derive(Clone)]
 pub(crate) enum SaveFailure {
-    /// Nothing was written, and the user doesn't know yet.
-    Refused(CommandError),
+    /// Nothing was written, and the user doesn't know yet why.
+    Refused(SharedString),
     /// The document couldn't become ASS, and the user has been told why.
     NotConverted(CommandError),
     /// The file is as it was, and the user has been told why.
@@ -137,9 +138,8 @@ pub(crate) enum SaveFailure {
 impl From<SaveFailure> for CommandError {
     fn from(failure: SaveFailure) -> Self {
         match failure {
-            SaveFailure::Refused(err)
-            | SaveFailure::NotConverted(err)
-            | SaveFailure::NotWritten(err) => err,
+            SaveFailure::Refused(why) => CommandError::Execution(why.to_string()),
+            SaveFailure::NotConverted(err) | SaveFailure::NotWritten(err) => err,
             SaveFailure::GivenUp => CommandError::Execution("the save was still running".into()),
         }
     }
@@ -166,8 +166,8 @@ pub(crate) fn save_and_tell(
     let answer = Rc::new(Cell::new(None));
     let saved = Rc::clone(&answer);
     let done = move |result: Result<Value, SaveFailure>, cx: &mut App| {
-        if let Err(SaveFailure::Refused(_)) = result {
-            tell_refused(id, cx);
+        if let Err(SaveFailure::Refused(why)) = &result {
+            tell_refused(id, why, cx);
         }
         saved.set(Some(result.map_err(CommandError::from)));
     };
@@ -175,13 +175,25 @@ pub(crate) fn save_and_tell(
     answer
 }
 
-pub(crate) fn tell_refused(id: DocumentId, cx: &mut App) {
-    let name = tab_title(id, cx);
-    let text = tr_args(
-        cx,
-        "documents-could-not-be-saved-d32f0e79",
-        &[("arg1", name)],
-    );
+pub(crate) fn refused(id: DocumentId, refusal: SaveRefusal, cx: &App) -> SaveFailure {
+    let ws = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx));
+    let is_loading = ws.is_some_and(|ws| ws.is_loading(id));
+    let draft_problem = || ws?.session_entity(id)?.read(cx).draft_problem();
+    let why = match refusal {
+        SaveRefusal::UnknownDocument | SaveRefusal::NoDestination if !is_loading => {
+            "editor-this-document-can-t-be"
+        }
+        SaveRefusal::InvalidDraft => {
+            draft_problem().map_or("editor-the-document-can-t-be", draft_problem_key)
+        }
+        _ => "editor-the-document-can-t-be",
+    };
+    SaveFailure::Refused(tr(cx, why))
+}
+
+pub(crate) fn tell_refused(id: DocumentId, why: &str, cx: &mut App) {
+    let args = [("arg1", tab_title(id, cx)), ("arg2", why.to_owned())];
+    let text = tr_args(cx, "documents-could-not-be-saved-4243307c", &args);
     let mut notice =
         LogNoticeRequest::new(LogSeverity::Error, tr(cx, "documents-save-b54d7141"), text);
     notice.window = window_of(id, cx);
@@ -346,7 +358,7 @@ fn write_plugin_save(save: StartedSave, content: Content, done: Saved, cx: &mut 
         return;
     };
     let refused = workspace_entity(cx)
-        .map_err(SaveFailure::Refused)
+        .map_err(|_| refused(save.plan.document, SaveRefusal::UnknownDocument, cx))
         .and_then(|ws| refuse_unsafe_write(save.plan.document, &save.plan.destination, &ws, cx));
     match refused {
         Ok(()) => write_in_background(save, content, done, cx),
@@ -376,14 +388,13 @@ fn start_save(
     save_as: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<StartedSave, SaveFailure> {
-    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    let ws = workspace_entity(cx).map_err(|_| refused(id, SaveRefusal::UnknownDocument, cx))?;
     let tab_file = destination_of(id, None, cx);
     if let Some(destination) = destination_of(id, save_as.as_deref(), cx) {
         refuse_unsafe_write(id, &destination, &ws, cx)?;
         settle_new_format(id, &destination, cx).map_err(|err| {
-            SaveFailure::Refused(CommandError::Execution(format!(
-                "cannot make a .hss: {err:?}"
-            )))
+            eprintln!("saving {}: {err}", destination.display());
+            SaveFailure::Refused(tr(cx, "editor-the-document-can-t-be"))
         })?;
         crate::lifecycle::convert_for_save(id, &destination, cx)?;
     }
@@ -391,11 +402,7 @@ fn start_save(
     let layout = crate::panels::tab_layouts::layout_for_file(id, cx);
     let mut plan = ws
         .update(cx, |w, cx| w.prepare_save(id, save_as, layout, cx))
-        .map_err(|err| {
-            SaveFailure::Refused(CommandError::Execution(format!(
-                "cannot save document: {err:?}"
-            )))
-        })?;
+        .map_err(|refusal| refused(id, refusal, cx))?;
     crate::project_garbage::keep_to_project(&mut plan, cx);
     let number = NEXT_SAVE.fetch_add(1, Ordering::Relaxed);
     let target = target_of(&plan.destination, cx);

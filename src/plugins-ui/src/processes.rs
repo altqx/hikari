@@ -13,7 +13,7 @@ use hikari_plugin_runtime::process::{
 };
 use hikari_plugin_runtime::programs::ProgramEvent;
 use hikari_settings::WindowId;
-use hikari_shell::{I18nHandle, ToastLevel, active_settings_window};
+use hikari_shell::{I18nHandle, LogSeverity, ToastLevel, active_settings_window, log_line};
 use serde_json::{Map, Value};
 
 use crate::dialogs::close_dialogs_of;
@@ -25,7 +25,7 @@ use crate::panels::announce_shown_panels;
 use crate::quick_input::forget_popups;
 use crate::runtime::PluginRuntimeGlobal;
 use crate::status_items::{hide_status_items, show_status_items};
-use crate::wiring::{PluginApiFallback, notice, report_sandbox_refusal, serve, tr};
+use crate::wiring::{PluginApiFallback, notice, plugin_name, report_sandbox_refusal, serve, tr};
 
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 
@@ -568,7 +568,9 @@ fn on_notice(plugin: &str, event: Notice, cx: &mut App) {
             command_ended(plugin, ticket, Err(message), cx);
         }
         Notice::EventFailed { event, message } => {
-            eprintln!("plugin {plugin}: its {event} handler failed: {message}");
+            let args = [("arg1", event), ("arg2", message)];
+            let text = tr(cx, "plugins-its-handler-failed", &args);
+            log_line(cx, LogSeverity::Error, plugin_name(plugin, cx), text);
         }
         Notice::UnitEnded => {
             release_edit_turn(plugin, cx);
