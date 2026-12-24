@@ -208,6 +208,7 @@ pub struct GridPreferences {
     pub line_length: usize,
     pub max_lines: usize,
     pub show_original: bool,
+    pub show_frames: bool,
     pub mark_current_frame: bool,
     pub filter_inverted: bool,
     pub add_to_filter: bool,
@@ -251,6 +252,7 @@ impl Default for GridPreferences {
             line_length: limits.line_length,
             max_lines: limits.max_lines,
             show_original: false,
+            show_frames: false,
             mark_current_frame: true,
             filter_inverted: false,
             add_to_filter: false,
@@ -330,6 +332,7 @@ impl GridPreferences {
             line_length: settings.integer(ids::GRID_LINE_LENGTH, window).max(1) as usize,
             max_lines: settings.integer(ids::GRID_MAX_LINES, window).max(1) as usize,
             show_original: settings.boolean(ids::TRANSLATION_SHOW_ORIGINAL, window),
+            show_frames: settings.boolean(ids::EDITOR_TIMES_TO_FRAMES_SWITCH, window),
             mark_current_frame: settings.boolean(ids::GRID_MARK_CURRENT_FRAME, window),
             filter_inverted: settings.boolean(ids::GRID_FILTER_INVERTED, window),
             add_to_filter: settings.boolean(ids::GRID_ADD_TO_FILTER, window),
@@ -428,6 +431,7 @@ impl GridPreferences {
             || self.line_length != other.line_length
             || self.max_lines != other.max_lines
             || self.show_original != other.show_original
+            || self.show_frames != other.show_frames
             || self.mark_current_frame != other.mark_current_frame
             || self.calc_spaces_and_punctuation_for_cps != other.calc_spaces_and_punctuation_for_cps
             || self.calc_spaces_and_punctuation_for_wraps

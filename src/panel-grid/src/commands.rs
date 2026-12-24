@@ -410,10 +410,14 @@ pub(crate) fn timebase(cx: &App) -> LegacyTimebase {
         Timecodes::Vfr {
             pts_ms,
             default_frame_ms,
-        } => LegacyTimebase::new(
-            pts_ms.iter().map(|&m| clamp(m)).collect(),
-            1000.0 / default_frame_ms,
-        ),
+        } => {
+            let fps = if *default_frame_ms > 0.0 {
+                1000.0 / *default_frame_ms
+            } else {
+                0.0
+            };
+            LegacyTimebase::new(pts_ms.iter().map(|&m| clamp(m)).collect(), fps)
+        }
     }
 }
 
