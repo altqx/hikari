@@ -789,7 +789,12 @@ impl TemplateEditorView {
                     .into()
             })
             .collect();
-        let note = cx.new(|_| MenuNote("template-editor-the-new-line-goes-above"));
+        let where_it_goes = if self.editor.read(cx).makes_lines_live() {
+            "template-editor-the-new-template-goes-last"
+        } else {
+            "template-editor-the-new-line-goes-above"
+        };
+        let note = cx.new(|_| MenuNote(where_it_goes));
         rows.extend([
             MenuItem::Separator,
             MenuItem::Submenu {

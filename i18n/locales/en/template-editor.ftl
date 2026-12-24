@@ -184,6 +184,8 @@ template-editor-nothing-runs-until-you-trust = Nothing runs until you trust the 
 
 template-editor-the-new-line-goes-above = The new line goes above the first karaoke line, with that line’s style.
 
+template-editor-the-new-template-goes-last = The new template goes after the others, with the style of the first karaoke line.
+
 template-editor-once = Once
 
 template-editor-line-15bb50bf = Line
