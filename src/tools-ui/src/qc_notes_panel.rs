@@ -12,7 +12,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use hikari_document::{DocumentId, LineId, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession, LineId, SessionSerial, SubtitleDocument};
 use hikari_hss::NoteKind;
 use hikari_shell::controls::{
     Button, CONTROL_HEIGHT, CheckBox, ControlColours, EditableComboBox, LinkButton, Segment,
@@ -83,6 +83,24 @@ pub(crate) struct QcRow {
     pub row: usize,
 }
 
+/// What a list was read from. A reload keeps the id and counts the revisions from the start again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadKey {
+    document: DocumentId,
+    session: SessionSerial,
+    revision: u64,
+}
+
+impl ReadKey {
+    pub fn of(document: DocumentId, session: &DocumentSession) -> Self {
+        Self {
+            document,
+            session: session.serial(),
+            revision: session.revision(),
+        }
+    }
+}
+
 /// The note state qt-final's `QcNotesController` keeps for the editing document.
 #[derive(Default)]
 pub(crate) struct QcModel {
@@ -91,22 +109,22 @@ pub(crate) struct QcModel {
     find_lines: QcNoteLines,
     current: Option<QcNote>,
     pub section: String,
-    read_from: Option<(DocumentId, u64)>,
+    read_from: Option<ReadKey>,
 }
 
 impl QcModel {
-    pub fn read(&mut self, target: Option<(DocumentId, u64, &SubtitleDocument)>) {
-        let key = target.map(|(id, revision, _)| (id, revision));
+    pub fn read(&mut self, target: Option<(ReadKey, &SubtitleDocument)>) {
+        let key = target.map(|(key, _)| key);
         if key.is_some() && key == self.read_from {
             return;
         }
-        if key.map(|k| k.0) != self.read_from.map(|k| k.0) {
+        if key.map(|k| k.document) != self.read_from.map(|k| k.document) {
             self.current = None;
         }
         self.read_from = key;
         self.notes.clear();
         self.lines.clear();
-        let Some((_, _, document)) = target else {
+        let Some((_, document)) = target else {
             return;
         };
         self.notes = document_qc_notes(document);
@@ -138,7 +156,7 @@ impl QcModel {
         marks
     }
 
-    pub fn read_from(&self) -> Option<(DocumentId, u64)> {
+    pub fn read_from(&self) -> Option<ReadKey> {
         self.read_from
     }
 

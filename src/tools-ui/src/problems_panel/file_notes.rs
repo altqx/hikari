@@ -20,7 +20,7 @@ pub(crate) struct FileNotes {
     /// The Line that each note marks, with its row.
     lines: Vec<Option<(LineId, usize)>>,
     find_lines: QcNoteLines,
-    read_from: Option<(DocumentId, u64)>,
+    read_from: Option<ReadKey>,
 }
 
 fn ms_of(note: &FileNote) -> Option<i64> {
@@ -31,15 +31,15 @@ fn ms_of(note: &FileNote) -> Option<i64> {
 }
 
 impl FileNotes {
-    pub(super) fn read(&mut self, target: Option<(DocumentId, u64, &SubtitleDocument)>) {
-        let key = target.map(|(id, revision, _)| (id, revision));
+    pub(super) fn read(&mut self, target: Option<(ReadKey, &SubtitleDocument)>) {
+        let key = target.map(|(key, _)| key);
         if key.is_some() && key == self.read_from {
             return;
         }
         self.read_from = key;
         self.list.clear();
         self.lines.clear();
-        let Some((_, _, document)) = target else {
+        let Some((_, document)) = target else {
             return;
         };
         let Some(binding) = HssBinding::of(document) else {

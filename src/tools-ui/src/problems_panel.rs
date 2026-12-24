@@ -63,8 +63,8 @@ use crate::file_problems::{
     FILE_SOURCE, open_in_text_editor, place_text, rows_view, sentence, severity_of,
 };
 use crate::qc_notes_panel::{
-    QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, QcRow, choose_notes_file,
-    filter_chip, save_notes_file, tnum, toggle_listener,
+    QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, QcRow, ReadKey,
+    choose_notes_file, filter_chip, save_notes_file, tnum, toggle_listener,
 };
 
 mod file_notes;
@@ -372,7 +372,7 @@ fn reading_problems_of<'a>(
 
 #[derive(Default)]
 struct ReadingSeen {
-    revision: Option<u64>,
+    read_from: Option<ReadKey>,
     measured_with: Option<(SubtitleFormat, ReadingLimits)>,
     runs: RunCache<Vec<Problem>>,
     problems: Vec<Problem>,
@@ -404,7 +404,7 @@ impl ReadingProblemsSource {
 
     pub fn invalidate_cache(&mut self) {
         for entry in self.seen.values_mut() {
-            entry.revision = None;
+            entry.read_from = None;
             entry.runs.clear();
         }
     }
@@ -427,10 +427,11 @@ impl ReadingProblemsSource {
         let source_name = i18n.get("qc-notes-reading");
         for &(doc_id, session) in open {
             let entry = self.seen.entry(doc_id.0).or_default();
-            if entry.revision == Some(session.revision()) {
+            let key = Some(ReadKey::of(doc_id, session));
+            if entry.read_from == key {
                 continue;
             }
-            entry.revision = Some(session.revision());
+            entry.read_from = key;
             let doc = session.document();
             let format = doc.parts().format;
             let limits = reading_limits(doc, self.settings.profile);
@@ -561,7 +562,7 @@ struct EffectsLineCache {
 
 #[derive(Default)]
 struct EffectsSeen {
-    revision: Option<u64>,
+    read_from: Option<ReadKey>,
     graphs: RunCache<Vec<LineId>>,
     lines: BTreeMap<u64, EffectsLineCache>,
     problems: Vec<Problem>,
@@ -580,7 +581,7 @@ impl EffectsProblemsSource {
 
     pub fn invalidate_cache(&mut self) {
         for entry in self.seen.values_mut() {
-            entry.revision = None;
+            entry.read_from = None;
             entry.lines.clear();
         }
     }
@@ -600,10 +601,11 @@ impl EffectsProblemsSource {
         let source_name = i18n.get("node-effects-node-effects");
         for &(doc_id, session) in open {
             let entry = self.seen.entry(doc_id.0).or_default();
-            if entry.revision == Some(session.revision()) {
+            let key = Some(ReadKey::of(doc_id, session));
+            if entry.read_from == key {
                 continue;
             }
-            entry.revision = Some(session.revision());
+            entry.read_from = key;
             let mut next_lines = BTreeMap::new();
             let mut all = Vec::new();
             let document = session.document();
@@ -938,8 +940,8 @@ pub struct SeverityCountChip {
 #[derive(PartialEq)]
 struct ListedFrom {
     page: Option<Page>,
-    document: Option<(DocumentId, u64)>,
-    notes: Option<(DocumentId, u64)>,
+    document: Option<ReadKey>,
+    notes: Option<ReadKey>,
     problems: u64,
     kind: Option<NoteKind>,
     section: String,
@@ -1063,7 +1065,7 @@ pub struct ProblemsPanelView {
     qc_row_editor: Option<Entity<QcNoteEditor>>,
     qc_editor_subs: Vec<Subscription>,
     qc_messages: Entity<MessageHost>,
-    synced_documents: (Option<DocumentId>, Vec<(DocumentId, u64)>),
+    synced_documents: (Option<DocumentId>, Vec<ReadKey>),
     shown_markers: Vec<ProblemMarker>,
     follow_queued: bool,
     session_subs: HashMap<DocumentId, Subscription>,
@@ -1295,12 +1297,12 @@ impl ProblemsPanelView {
 
     fn sync_when_documents_change(&mut self, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
-        let open: Vec<(DocumentId, u64)> = ws
+        let open: Vec<ReadKey> = ws
             .open_documents()
             .iter()
             .filter_map(|id| {
                 ws.session_entity(*id)
-                    .map(|s| (*id, s.read(cx).session().revision()))
+                    .map(|s| ReadKey::of(*id, s.read(cx).session()))
             })
             .collect();
         let now = (ws.active_document(), open);
@@ -1485,7 +1487,7 @@ impl ProblemsPanelView {
             page: self.page(),
             document: self
                 .active_document(cx)
-                .map(|(id, session)| (id, session.read(cx).session().revision())),
+                .map(|(id, session)| ReadKey::of(id, session.read(cx).session())),
             notes: self.qc.read_from(),
             problems: self.store.generation(),
             kind: self.note_kind,
@@ -1889,7 +1891,7 @@ impl ProblemsPanelView {
         let session = target
             .as_ref()
             .map(|(id, ent)| (*id, ent.read(cx).session()));
-        let target = session.map(|(id, s)| (id, s.revision(), s.document()));
+        let target = session.map(|(id, s)| (ReadKey::of(id, s), s.document()));
         self.qc.read(target);
         self.file_notes.read(target);
         if let QcEditing::Note(index) = self.qc_editing
@@ -4072,6 +4074,17 @@ section: Timing
             let session = session.read(cx).session();
             let active = session.selection().active.unwrap();
             assert_eq!(session.document().row(active), Some(1));
+        });
+
+        let repaired = open_hss(FILE.replace("1:99.2", "1:59.2").as_bytes(), None);
+        let session = workspace.read_with(cx, |ws, _| ws.active_session_entity().unwrap());
+        session.update(cx, |session, cx| {
+            let document = SubtitleDocument::new(repaired.document);
+            session.replace_session(DocumentSession::new(document, false), cx);
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, cx| {
+            assert!(panel.listed(cx).entries.is_empty());
         });
     }
 
