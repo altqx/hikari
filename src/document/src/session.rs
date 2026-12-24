@@ -1346,6 +1346,52 @@ impl DocumentSession {
         });
     }
 
+    /// Changes every undo step's Document in place, without adding a step or changing the unsaved mark.
+    pub fn amend_documents(
+        &mut self,
+        mut amend: impl FnMut(&mut SubtitleDocument) -> bool,
+    ) -> bool {
+        let mut is_changed = false;
+        self.history.amend_documents(|document| {
+            if amend(document) {
+                is_changed = true;
+            }
+        });
+        if !is_changed {
+            return false;
+        }
+        let mut selection = self.selection().clone();
+        let kept = |id: &LineId| self.document().line(*id).is_some();
+        selection.selected.retain(kept);
+        selection.active = selection
+            .active
+            .filter(kept)
+            .or_else(|| selection.selected.iter().next().copied())
+            .or_else(|| self.document().lines().next().map(|line| line.id));
+        if let Some(active) = selection.active {
+            selection.selected.insert(active);
+        }
+        selection.anchor = selection.anchor.filter(kept).or(selection.active);
+        selection.extent = selection.extent.filter(kept);
+        self.set_selection(selection);
+        if self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| self.document().line(draft.line).is_none())
+        {
+            self.discard_draft();
+        }
+        self.revision += 1;
+        self.version += 1;
+        let doc_gen = self.shared.bump_document();
+        self.push_event(SessionEvent::DocumentChanged {
+            revision: self.revision,
+            content_id: self.content_id(),
+            generation: doc_gen,
+        });
+        true
+    }
+
     pub fn amend_script_info(&mut self, key: &[u8], value: Vec<u8>) -> bool {
         let changed = self.history.document_mut().set_script_info(key, value);
         if changed {
