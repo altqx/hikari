@@ -418,8 +418,8 @@ const COMMANDS: &[AegisubCommand] = &[
     cmd("video/stop", "VIDEO_STOP", ""),
     cmd(
         "video/subtitles_provider/cycle",
+        "GLOBAL_NEXT_SUBTITLE_RENDERER",
         "",
-        "the renderer is chosen in Settings › Video",
     ),
     cmd("video/tool/clip", "VIDEO_TOOL_RECTANGLE_CLIP", ""),
     cmd("video/tool/cross", "VIDEO_TOOL_CROSSHAIR", ""),

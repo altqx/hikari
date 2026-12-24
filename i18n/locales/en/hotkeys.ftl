@@ -462,6 +462,9 @@ hotkeys-hide-tags-in-the-line = Hide tags in the line editor
 
 hotkeys-render-cost = Render cost
 
+# Goes to the next installed subtitle renderer (libass, vsfiltermod_textsub), and after the last one to the first
+hotkeys-next-subtitle-renderer = Next subtitle renderer
+
 hotkeys-tap-to-time = Tap to time
 
 hotkeys-slower = Slower

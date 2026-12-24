@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Instant;
 
@@ -55,6 +56,7 @@ struct SubtitlePoolState {
     last_config: Option<SubtitleRenderConfig>,
     count_cost: bool,
     frame_times: FrameTimes,
+    newest_overlay: Arc<AtomicU64>,
 }
 
 pub(crate) type FrameTimes = Arc<OnceLock<FrameCounter>>;
@@ -74,6 +76,7 @@ impl SubtitlePoolState {
             last_config: self.last_config.clone(),
             count_cost: self.count_cost,
             frame_times: Arc::clone(&self.frame_times),
+            newest_overlay: Arc::clone(&self.newest_overlay),
             ..Self::default()
         }
     }
@@ -179,6 +182,10 @@ impl GpuiPlanePool {
     }
 }
 
+fn next_generation(newest: &AtomicU64) -> u64 {
+    newest.fetch_add(1, Relaxed) + 1
+}
+
 struct SeamSubtitlePort {
     renderer: Box<dyn SubtitleRenderer>,
     pool: Arc<Mutex<SubtitlePoolState>>,
@@ -190,6 +197,7 @@ struct SeamSubtitlePort {
     default_family: Option<String>,
     count_cost: bool,
     frame_times: FrameTimes,
+    newest_overlay: Arc<AtomicU64>,
     generation: u64,
 }
 
@@ -203,12 +211,13 @@ pub(crate) fn separate_renderer(
 
 impl SeamSubtitlePort {
     fn new(mut renderer: Box<dyn SubtitleRenderer>, pool: Arc<Mutex<SubtitlePoolState>>) -> Self {
-        let (last_config, count_cost, frame_times) = {
+        let (last_config, count_cost, frame_times, newest_overlay) = {
             let pool = pool.lock().unwrap_or_else(|e| e.into_inner());
             (
                 pool.last_config.clone(),
                 pool.count_cost,
                 Arc::clone(&pool.frame_times),
+                Arc::clone(&pool.newest_overlay),
             )
         };
         if let Some(cfg) = &last_config {
@@ -225,6 +234,7 @@ impl SeamSubtitlePort {
             default_family: last_config.and_then(|c| c.default_family),
             count_cost,
             frame_times,
+            newest_overlay,
             generation: 0,
         }
     }
@@ -308,7 +318,7 @@ impl SeamSubtitlePort {
                 pool.last_overlay = None;
                 pool.last_drawn_bounds = None;
                 drop(pool);
-                self.generation = self.generation.saturating_add(1);
+                self.generation = next_generation(&self.newest_overlay);
                 Ok(OverlayFrame {
                     width,
                     height,
@@ -364,7 +374,7 @@ impl SeamSubtitlePort {
                 };
                 pool.last_drawn_bounds = Some(drawn_bounds);
                 pool.return_surface(Arc::clone(&arc), Some(drawn_bounds));
-                self.generation = self.generation.saturating_add(1);
+                self.generation = next_generation(&self.newest_overlay);
                 let bounds_rect = dirty_to_pixel_rect(drawn_bounds);
                 let upload_pixel_rect = dirty_to_pixel_rect(effective_upload);
                 let frame = OverlayFrame {
@@ -404,7 +414,7 @@ impl SubtitleRendererPort for SeamSubtitlePort {
         self.pool.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.width = 0;
         self.height = 0;
-        self.generation = self.generation.saturating_add(1);
+        self.generation = next_generation(&self.newest_overlay);
         Ok(self.generation)
     }
 
@@ -2184,7 +2194,10 @@ mod tests {
             _prev_dirty: Option<SubtitleDirtyRect>,
             surface: &mut SubtitleSurface<'_>,
         ) -> Result<SubtitleRenderStatus, ServiceError> {
-            self.renders.fetch_add(1, Ordering::Relaxed);
+            let render = self.renders.fetch_add(1, Ordering::Relaxed) + 1;
+            if let Some(last) = surface.rgba8_premul.last_mut() {
+                *last = render as u8;
+            }
             if !self.script_loaded || pts_ms >= 200 {
                 return Ok(SubtitleRenderStatus::Empty { cleared_rect: None });
             }
@@ -2325,6 +2338,51 @@ mod tests {
             assert!(source.select_subtitle_provider(name));
             assert_eq!(renders.load(Ordering::Relaxed), rendered + 1, "{name}");
             assert!(drawn() > picture, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_paused_video_shows_what_the_renderer_chosen_last_drew_on_its_thread() {
+        let [libass, other] = [0, 100].map(|n| Arc::new(AtomicUsize::new(n)));
+        let factory = |renders: &Arc<AtomicUsize>| {
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::clone(renders),
+            })
+        };
+        let source = LiveVideoFrameSource::new(Arc::new(UnusedDecoderFactory), factory(&libass));
+        let now = Instant::now();
+        source
+            .show_opened(
+                Path::new("paused.mkv"),
+                Box::new(FakeDecoder::new(20, false)),
+                now,
+            )
+            .expect("open");
+        source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
+        source.add_subtitle_provider("other", factory(&other));
+        let settle = || {
+            while source.is_seeking() || source.is_drawing_subtitles() {
+                source.poll_vsync(now, 0, false);
+                std::thread::yield_now();
+            }
+            source.poll_vsync(now, 0, false);
+        };
+        settle();
+
+        for (name, renders) in [
+            ("other", &other),
+            (LIBASS_PROVIDER, &libass),
+            ("other", &other),
+        ] {
+            assert!(source.select_subtitle_provider(name));
+            settle();
+            let overlay = source.current_subtitle_overlay().expect("overlay");
+            let shown = overlay.planes[0].as_ref().and_then(|p| p.bytes.last());
+            assert_eq!(
+                shown,
+                Some(&(renders.load(Ordering::Relaxed) as u8)),
+                "{name}"
+            );
         }
     }
 

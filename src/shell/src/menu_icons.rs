@@ -107,6 +107,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("GLOBAL_NEXT_AI_CHANGE", "chevron-down"),
     ("GLOBAL_NEXT_FRAME", "frame-next"),
     ("GLOBAL_NEXT_SUBTITLE_BOUNDARY", "video-to-end-time"),
+    ("GLOBAL_NEXT_SUBTITLE_RENDERER", "video-filters"),
     ("GLOBAL_NODE_EFFECTS", "node-editor"),
     ("GLOBAL_OPEN_ASS_PROPERTIES", "script-properties"),
     ("GLOBAL_OPEN_ATTACHMENTS", "attach"),
