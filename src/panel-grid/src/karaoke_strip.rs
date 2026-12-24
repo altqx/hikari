@@ -171,6 +171,17 @@ impl KaraokeStrip {
 
 pub(crate) const KARAOKE_ICON: &str = "karaoke";
 
+pub(crate) fn source_glyph_box(cell: Bounds<Pixels>, right_inset: f32) -> Bounds<Pixels> {
+    let side = px(12.0);
+    Bounds::new(
+        point(
+            cell.right() - px(right_inset) - side,
+            cell.origin.y + ((cell.size.height - side) / 2.0).round(),
+        ),
+        size(side, side),
+    )
+}
+
 pub(crate) fn paint_source_glyph(
     window: &mut Window,
     cell: Bounds<Pixels>,
@@ -179,14 +190,8 @@ pub(crate) fn paint_source_glyph(
     ink: Colour,
     cx: &App,
 ) {
-    let side = px(12.0);
-    let bounds = Bounds::new(
-        point(
-            cell.right() - px(right_inset) - side,
-            cell.origin.y + ((cell.size.height - side) / 2.0).round(),
-        ),
-        size(side, side),
-    );
+    let bounds = source_glyph_box(cell, right_inset);
+    let side = bounds.size.width;
     let icon = IconBridge::try_global(cx)
         .and_then(|icons| icons.render_image_for_window(role, side, ink, ink, false, window));
     if let Some(icon) = icon {
