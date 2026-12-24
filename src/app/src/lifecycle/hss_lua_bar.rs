@@ -144,7 +144,7 @@ pub(crate) fn ask_before_compile(id: DocumentId, then: Answered, cx: &mut App) {
         id: "hssRunLua",
         severity: Severity::Warning,
         title: tr(cx, "hss-run-lua-title"),
-        text: format!("{} {}", text(waiting, cx), tr(cx, "hss-run-lua-text")).into(),
+        text: format!("{} {}", text(id, waiting, cx), tr(cx, "hss-run-lua-text")).into(),
         detail: Vec::new(),
         accept: tr(cx, run_label(waiting)),
         reject: Some(tr(cx, "documents-cancel")),
