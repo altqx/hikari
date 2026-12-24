@@ -9,6 +9,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_matroska::mux::chapters::{ChapterDisplay, ChapterSet};
+use hikari_matroska::mux::languages::canonical_language_tag;
 use hikari_mkv_panel::chapter_draft::{
     ChapterDraft, DraftFault, DraftRow, Place, from_ms, parse_time,
 };
@@ -23,7 +24,6 @@ use hikari_shell::{
     UnappliedWork, WorkspaceChanged, WorkspaceHandle, active_theme, ask_before_close,
     media_session_in, program_direction, set_window_title,
 };
-use hikari_tools_ui::is_valid_language_tag;
 
 use super::import::{counted, nearest_end, nearest_start, video_timeline_in};
 use super::tr;
@@ -403,10 +403,15 @@ impl ChapterEditor {
             .fields
             .names
             .iter()
-            .map(|name| ChapterDisplay {
-                title: name.title.read(cx).value().to_string(),
-                language_bcp47: name.language.read(cx).value().trim().to_owned(),
-                language_legacy: None,
+            .map(|name| {
+                let raw = name.language.read(cx).value();
+                let tag = raw.trim();
+                let language_bcp47 = canonical_language_tag(tag).unwrap_or_else(|| tag.to_owned());
+                ChapterDisplay {
+                    title: name.title.read(cx).value().to_string(),
+                    language_bcp47,
+                    language_legacy: None,
+                }
             })
             .collect();
         self.draft.names_mut(self.selected, |kept| *kept = names);
@@ -442,7 +447,7 @@ impl ChapterEditor {
         }
         let bad_tag = |name: &NameFields| {
             let tag = name.language.read(cx).value();
-            tag.trim().is_empty() || !is_valid_language_tag(tag.trim())
+            canonical_language_tag(tag.trim()).is_none()
         };
         let bad = self.fields.names.iter().any(bad_tag);
         bad.then_some("matroska-chapter-language-not-read")

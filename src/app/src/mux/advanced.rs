@@ -22,8 +22,9 @@ use hikari_shell::{
     framed_dialog_size, program_direction, video_filters,
 };
 
+use super::languages::language_box_with_recent;
 use super::text;
-use super::window::{MuxWindow, dialogs, language_box};
+use super::window::{MuxWindow, dialogs};
 use crate::lifecycle::dialog_window::{
     check_box, icon, icon_text_button, palette, row, scroll_list, section_label, tr, tr_args,
 };
@@ -1023,7 +1024,9 @@ impl MuxWindow {
                 let name_field = TextField::new("mux-track-name", &shown.name)
                     .aria_label(tr(cx, name))
                     .disabled(!track.keep);
-                let picker = language_box("mux-track-language", &shown.language, cx);
+                let recent = self.project_languages();
+                let picker =
+                    language_box_with_recent("mux-track-language", &shown.language, &recent, cx);
                 section = section
                     .child(
                         Self::labelled(name, cx).child(div().w(px(FIELD_WIDTH)).child(name_field)),

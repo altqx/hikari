@@ -572,6 +572,11 @@ matroska-mux-check-attachment-not-left-out = The attachment { $name } should hav
 matroska-mux-check-edition = Chapter edition { $number } has other names, times or titles than planned.
 matroska-mux-check-input-hash = The mark that tells whether the inputs changed is missing.
 
+matroska-mux-language-search = Search languages…
+matroska-mux-language-no-matches = No matching languages
+matroska-mux-language-group-recent = Recent
+matroska-mux-language-group-common = Common
+matroska-mux-language-group-all = All languages
 matroska-mux-language-ar = Arabic
 matroska-mux-language-de = German
 matroska-mux-language-en = English
