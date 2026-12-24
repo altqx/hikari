@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
@@ -32,6 +33,15 @@ pub(crate) struct RowData {
     pub style: StyleValues,
     pub lines: Option<usize>,
     pub missing: Option<String>,
+    pub included_from: Option<String>,
+}
+
+pub(crate) fn included_file_label(rel_path: &str) -> String {
+    Path::new(rel_path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| rel_path.to_owned())
 }
 
 pub(crate) struct StyleRowOptions<'a> {
@@ -193,6 +203,10 @@ pub(crate) fn style_row(
         _ => format!("{family} · {size}"),
     };
     let mut a11y_name = format!("{name}, {family} {size}");
+    if let Some(included_from) = &row.included_from {
+        a11y_name.push_str(", ");
+        a11y_name.push_str(included_from);
+    }
     if let Some(lines_text) = &lines_text {
         a11y_name.push_str(", ");
         a11y_name.push_str(lines_text);
@@ -235,9 +249,22 @@ pub(crate) fn style_row(
                 .when(marked, |d| {
                     d.child(
                         div()
+                            .flex_none()
                             .size(px(6.0))
                             .rounded(px(3.0))
                             .bg(colour_to_rgba(roles.accent())),
+                    )
+                })
+                .when_some(row.included_from.clone(), |d, file| {
+                    d.child(
+                        div()
+                            .min_w(px(0.0))
+                            .text_size(role_px(TypeRole::SMALL, cx))
+                            .text_color(muted)
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(file),
                     )
                 }),
         )

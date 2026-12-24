@@ -14,6 +14,7 @@ use gpui::{
     size,
 };
 use hikari_a11y::ControlA11yExt as _;
+use hikari_hss_session::HssBinding;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::font_scan::{FontScan, FontScanHandle};
@@ -40,9 +41,11 @@ pub use crate::style_catalogue_actions::CopyTarget;
 use crate::style_catalogue_actions::{CatalogueUi, ListsKey};
 use crate::style_choice::ListCursor;
 use crate::style_following::SeenBesideStyles;
+use crate::style_included::{AfterIncludedEdit, PendingIncludedEdit};
 use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
 use crate::style_row::{
-    RowData, RowMarks, StyleRowOptions, missing_font, missing_font_text, rgb, style_row,
+    RowData, RowMarks, StyleRowOptions, included_file_label, missing_font, missing_font_text, rgb,
+    style_row,
 };
 use crate::style_rows::StyleRows;
 use crate::style_use::StyleUse;
@@ -281,11 +284,12 @@ pub(crate) struct WindowUi {
     pub(crate) still: crate::style_still::PreviewStill,
     picks_mixed_colour: bool,
     swatch_bounds: [Rc<Cell<Bounds<Pixels>>>; 4],
-    problem: Option<String>,
-    messages: Option<Entity<DialogHost>>,
+    pub(crate) problem: Option<String>,
+    pub(crate) messages: Option<Entity<DialogHost>>,
     context_menu: Option<Entity<ContextMenuHost>>,
     unsaved_step: Option<(StyleStep, ListsKey)>,
-    rename_lines: bool,
+    pub(crate) pending_included: Option<PendingIncludedEdit>,
+    pub(crate) rename_lines: bool,
     loading: bool,
     editor_scroll: gpui::ScrollHandle,
     font_catalog_bar: Option<hikari_shell::FontCatalogBarHandle>,
@@ -658,15 +662,29 @@ impl StyleManagerView {
         cx.notify();
     }
 
-    fn document_rows(&self, cx: &mut App) -> Option<Vec<RowData>> {
+    pub(crate) fn document_rows(&self, cx: &mut App) -> Option<Vec<RowData>> {
         let session = self.active_session(cx)?;
-        let styles = document_styles(session.read(cx).session())?;
+        let (styles, included_files) = {
+            let session = session.read(cx).session();
+            let styles = document_styles(session)?;
+            let mut included_files = std::collections::HashMap::new();
+            if let Some(binding) = HssBinding::of(session.document()) {
+                for style in &styles {
+                    if let Some(file) = binding.included_style_file(session.document(), &style.name)
+                    {
+                        included_files.insert(style.name.clone(), included_file_label(file));
+                    }
+                }
+            }
+            (styles, included_files)
+        };
         Some(
             styles
                 .into_iter()
                 .map(|style| RowData {
                     lines: Some(self.ui.style_use.lines(&style.name)),
                     missing: missing_font(&style, cx),
+                    included_from: included_files.get(&style.name).cloned(),
                     style,
                 })
                 .collect(),
@@ -681,6 +699,7 @@ impl StyleManagerView {
             .map(|style| RowData {
                 lines: None,
                 missing: missing_font(&style, cx),
+                included_from: None,
                 style,
             })
             .collect()
@@ -728,7 +747,7 @@ impl StyleManagerView {
 
     /// Takes `step` now, or once the user has answered what happens to a changed style.
     pub fn leave_for(&mut self, step: StyleStep, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ui.unsaved_step.is_some() {
+        if self.ui.unsaved_step.is_some() || self.ui.pending_included.is_some() {
             return;
         }
         self.finish_colour_pick(window, cx);
@@ -760,6 +779,15 @@ impl StyleManagerView {
         let names_old_rows = step != StyleStep::FollowDocument && self.lists_key(cx) != since;
         match answer {
             _ if names_old_rows => {}
+            Some("apply")
+                if self.ask_if_included(
+                    AfterIncludedEdit::Step(step.clone(), since.clone()),
+                    window,
+                    cx,
+                ) =>
+            {
+                return;
+            }
             Some("apply") if self.apply_edit(window, cx) => self.take_step(step, window, cx),
             Some("apply") if step == StyleStep::FollowDocument => {
                 let reason = self.name_problem(cx).unwrap_or_default();
@@ -781,7 +809,10 @@ impl StyleManagerView {
     /// Shows the active document's styles once the edit in the earlier one is settled.
     pub fn follow_active_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.workspace.read(cx);
-        if self.document == workspace.active_document() || self.ui.unsaved_step.is_some() {
+        if self.document == workspace.active_document()
+            || self.ui.unsaved_step.is_some()
+            || self.ui.pending_included.is_some()
+        {
             return;
         }
         let closed = self
@@ -795,7 +826,12 @@ impl StyleManagerView {
         self.leave_for(StyleStep::FollowDocument, window, cx);
     }
 
-    fn take_step(&mut self, step: StyleStep, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn take_step(
+        &mut self,
+        step: StyleStep,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match step {
             StyleStep::Choose {
                 store,
@@ -969,7 +1005,7 @@ impl StyleManagerView {
         cx.notify();
     }
 
-    fn name_problem(&self, cx: &App) -> Option<String> {
+    pub(crate) fn name_problem(&self, cx: &App) -> Option<String> {
         if !self.editor.active {
             return None;
         }
@@ -998,7 +1034,15 @@ impl StyleManagerView {
             })
     }
 
-    fn commit(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn commit(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let after = if close {
+            AfterIncludedEdit::Close
+        } else {
+            AfterIncludedEdit::Stay
+        };
+        if self.ask_if_included(after, window, cx) {
+            return;
+        }
         if self.apply_edit(window, cx) && close {
             window.remove_window();
         }
@@ -1477,6 +1521,7 @@ impl StyleManagerView {
                 data: RowData {
                     lines: (!store).then_some(0),
                     missing: missing_font(&style, cx),
+                    included_from: None,
                     style,
                 },
                 marks: RowMarks {

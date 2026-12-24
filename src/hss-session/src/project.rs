@@ -65,6 +65,7 @@ pub(crate) enum OriginKind {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct IncludedContent {
     pub styles: Vec<StyleBlock>,
+    pub style_files: HashMap<String, String>,
     pub blocks: Vec<(HssBlock, String)>,
     pub diagnostics: Vec<HssDiagnostic>,
 }
