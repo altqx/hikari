@@ -632,7 +632,7 @@ fn each_chapter_of_an_ordered_edition_needs_an_end() {
         })
         .collect();
     assert_eq!(without_end, ["c3a3b4c5", "c4a3b4c5"]);
-    assert!(parsed.read_only.is_empty());
+    assert!(!parsed.document.is_read_only());
 }
 
 #[test]
