@@ -23,7 +23,9 @@ use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
 use crate::envelope::{FloatingPanelState, FloatingWindowState, SavedWindowBounds};
 use crate::error::DockError;
 use crate::focus::panel_initial_focus;
-use crate::geometry::{ResizeEdges, ScreenRect, reachable_on_screens, resized_from};
+use crate::geometry::{
+    ResizeEdges, ScreenRect, reachable_on_screens, resized_from, whole_on_screens,
+};
 use crate::group_header::{
     FloatToggler, HeaderState, MenuRequester, TITLE_X, activates_control, header_text_size,
     window_move_strip,
@@ -2111,6 +2113,16 @@ fn screens(
         .map(rect)
         .or_else(|| screens.first().copied())?;
     Some((screens, fallback))
+}
+
+/// Moves the bounds a window is about to open at whole onto the screen it is mostly on.
+pub fn opened_on_screen(bounds: Bounds<Pixels>, cx: &App) -> Bounds<Pixels> {
+    match screens(None, cx) {
+        Some((screens, fallback)) => {
+            whole_on_screens(ScreenRect::from_gpui(bounds), &screens, fallback).to_gpui()
+        }
+        None => bounds,
+    }
 }
 
 /// Ensures a main window's initial bounds fit inside `available` so its title bar is never clipped off-screen.

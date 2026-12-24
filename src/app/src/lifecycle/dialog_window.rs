@@ -262,7 +262,9 @@ pub(crate) fn open_dialog<V: Render + 'static>(
     dialogs.opening.insert(spec.id);
 
     let bounds = match dialogs.main_bounds {
-        Some(owner) => Bounds::centered_at(owner.center(), dialog_size),
+        Some(owner) => {
+            hikari_dock::opened_on_screen(Bounds::centered_at(owner.center(), dialog_size), cx)
+        }
         None => Bounds::centered(None, dialog_size, cx),
     };
     super::telemetry::dialog_opened(spec.id, cx);
@@ -273,7 +275,7 @@ pub(crate) fn open_dialog<V: Render + 'static>(
         kind: WindowKind::Floating,
         is_movable: true,
         is_minimizable: false,
-        window_min_size: Some(dialog_size),
+        window_min_size: Some(bounds.size),
         ..Default::default()
     };
     let id = spec.id;
