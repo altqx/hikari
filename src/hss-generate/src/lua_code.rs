@@ -146,3 +146,75 @@ pub fn lua_codes<'a>(blocks: impl IntoIterator<Item = &'a HssBlock>) -> BTreeSet
     codes.extend(templates_code(&templates, &karaoke));
     codes
 }
+
+/// Which Lua may run to show `after`: the file `before` as the user changes it, with code they trust. `None` when
+/// some of the file's own Lua still waits for their yes.
+pub fn permission_to_try<'a>(
+    permission: &LuaPermission,
+    before: impl IntoIterator<Item = &'a HssBlock>,
+    after: impl IntoIterator<Item = &'a HssBlock>,
+) -> Option<LuaPermission> {
+    let LuaPermission::Only(allowed) = permission else {
+        return (*permission == LuaPermission::Allowed).then_some(LuaPermission::Allowed);
+    };
+    let before: Vec<&HssBlock> = before.into_iter().collect();
+    let has_templates = before.iter().any(|b| matches!(b, HssBlock::Template(_)));
+    let holds_code = |block: &&HssBlock| match block {
+        HssBlock::Karaoke(karaoke) => {
+            !karaoke.comment && filled_into_code(karaoke).next().is_some()
+        }
+        _ => false,
+    };
+    let waits = !has_templates && before.iter().any(holds_code);
+    let all_allowed = lua_codes(before).iter().all(|code| allowed.contains(code));
+    (all_allowed && !waits).then(|| LuaPermission::Only(Arc::new(&**allowed | &lua_codes(after))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_hss::{HssDocument, parse_hss};
+
+    fn file(actor: &str, templates: &[&str]) -> HssDocument {
+        let templates = templates.iter().zip('a'..).map(|(body, id)| {
+            let id = String::from(id).repeat(8);
+            format!("\n[template {id}]\nstyle: Romaji\nbody:\n  {body}\n")
+        });
+        let text = format!(
+            "HikariSub Source 1\nseed: a2b3c4d5\n\n[style Romaji]\nfont: 40 Arial\n\n\
+             [karaoke k7d4n2ce] 0:01 0:03\nstyle: Romaji\n{actor}~ 0 hi\n{}",
+            templates.collect::<String>()
+        );
+        parse_hss(text.as_bytes()).document
+    }
+
+    #[test]
+    fn a_try_runs_no_lua_that_waits_for_the_users_yes() {
+        let new = "{\\frz!syl.i!}";
+        let others = "{\\frz!os.time()!}";
+        let none = LuaPermission::Only(Arc::default());
+        let permission = |allowed: &LuaPermission, before: &HssDocument, after: &HssDocument| {
+            permission_to_try(allowed, &before.blocks, &after.blocks)
+        };
+        let codes = |file: &HssDocument| LuaPermission::Only(Arc::new(lua_codes(&file.blocks)));
+
+        let shown = file("", &[new]);
+        assert_eq!(
+            permission(&none, &file("", &[]), &shown),
+            Some(codes(&shown))
+        );
+        assert_eq!(
+            permission(&LuaPermission::Denied, &file("", &[]), &shown),
+            None
+        );
+
+        let (waiting, both) = (file("", &[others]), file("", &[others, new]));
+        assert_eq!(permission(&none, &waiting, &both), None);
+        assert!(permission(&codes(&waiting), &waiting, &both).is_some());
+
+        let actor = "actor: !os.time()!\n";
+        let (bare, filled_in) = (file(actor, &[]), file(actor, &[new]));
+        assert!(lua_codes(&bare.blocks).is_empty());
+        assert_eq!(permission(&none, &bare, &filled_in), None);
+    }
+}

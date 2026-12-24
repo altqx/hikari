@@ -91,7 +91,25 @@ impl LinePicture {
 struct Ordered {
     stop: Stop,
     picture: LinePicture,
+    /// Kept beside a moving picture that goes back to it.
+    still: Option<Arc<RenderImage>>,
     scene: Option<Arc<Scene>>,
+}
+
+/// Which pictures move. Every moving one takes about 10 MB.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Moves {
+    All,
+    Only(Option<usize>),
+}
+
+impl Moves {
+    fn takes(self, key: usize) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(moving) => moving == Some(key),
+        }
+    }
 }
 
 enum Job {
@@ -105,11 +123,21 @@ pub(crate) struct LinePictures {
     desk: Option<Desk>,
     ordered: BTreeMap<usize, Ordered>,
     waiting: VecDeque<(usize, Stop, Job)>,
+    moves: Moves,
 }
 
 impl LinePictures {
     /// `width` is in device pixels.
     pub(crate) fn new(stage: Stage, width: u32, cx: &mut App) -> Entity<Self> {
+        Self::with(stage, width, Moves::All, cx)
+    }
+
+    /// As [`Self::new`], for many pictures: only the one that [`Self::move_only`] names moves.
+    pub(crate) fn stills(stage: Stage, width: u32, cx: &mut App) -> Entity<Self> {
+        Self::with(stage, width, Moves::Only(None), cx)
+    }
+
+    fn with(stage: Stage, width: u32, moves: Moves, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             cx.on_release(|this: &mut Self, cx| this.stop_all(cx))
                 .detach();
@@ -117,6 +145,7 @@ impl LinePictures {
                 desk: Some(Desk::new(stage, width.max(1))),
                 ordered: BTreeMap::new(),
                 waiting: VecDeque::new(),
+                moves,
             }
         })
     }
@@ -144,6 +173,7 @@ impl LinePictures {
             Ordered {
                 stop: stop.clone(),
                 picture: LinePicture::Waiting,
+                still: None,
                 scene: None,
             },
         );
@@ -155,11 +185,44 @@ impl LinePictures {
         self.work(cx);
     }
 
+    /// Lets the picture `key` move and no other, and makes it before those that wait.
+    pub(crate) fn move_only(&mut self, key: usize, cx: &mut Context<Self>) {
+        if self.moves.takes(key) {
+            return;
+        }
+        if let Moves::Only(Some(before)) = self.moves
+            && let Some(ordered) = self.ordered.get_mut(&before)
+            && let Some(still) = &ordered.still
+        {
+            ordered.stop.stop();
+            ordered.stop = Stop::default();
+            let still = LinePicture::Still(Arc::clone(still));
+            let moving = std::mem::replace(&mut ordered.picture, still);
+            if matches!(moving, LinePicture::Moving(_)) {
+                drop_picture(&moving, cx);
+            }
+            self.waiting.retain(|(waiting, _, _)| *waiting != before);
+        }
+        self.moves = Moves::Only(Some(key));
+        if let Some(ordered) = self.ordered.get(&key)
+            && let Some(scene) = &ordered.scene
+        {
+            let job = Job::Moving(Arc::clone(scene));
+            self.waiting.push_front((key, ordered.stop.clone(), job));
+        } else if let Some(at) = self.waiting.iter().position(|(of, _, _)| *of == key)
+            && let Some(still) = self.waiting.remove(at)
+        {
+            self.waiting.push_front(still);
+        }
+        cx.notify();
+        self.work(cx);
+    }
+
     /// Stops the work on `key` and lets its picture go.
     pub(crate) fn forget(&mut self, key: usize, cx: &mut Context<Self>) {
         if let Some(ordered) = self.ordered.remove(&key) {
             ordered.stop.stop();
-            drop_picture(&ordered.picture, cx);
+            drop_ordered(&ordered, cx);
             cx.notify();
         }
         self.waiting.retain(|(waiting, _, _)| *waiting != key);
@@ -169,7 +232,7 @@ impl LinePictures {
         self.waiting.clear();
         for ordered in std::mem::take(&mut self.ordered).into_values() {
             ordered.stop.stop();
-            drop_picture(&ordered.picture, cx);
+            drop_ordered(&ordered, cx);
         }
     }
 
@@ -208,14 +271,35 @@ impl LinePictures {
         let picture = match done {
             Done::Still(scene, image) => {
                 ordered.scene = Some(Arc::clone(&scene));
-                self.waiting.push_back((key, stop, Job::Moving(scene)));
+                let moving = (key, stop, Job::Moving(scene));
+                match self.moves {
+                    Moves::All => self.waiting.push_back(moving),
+                    Moves::Only(_) => {
+                        ordered.still = Some(Arc::clone(&image));
+                        if self.moves.takes(key) {
+                            self.waiting.push_front(moving);
+                        }
+                    }
+                }
                 LinePicture::Still(image)
             }
             Done::Moving(image) => LinePicture::Moving(image),
             Done::Failed(failure) => LinePicture::Failed(failure),
         };
-        drop_picture(&std::mem::replace(&mut ordered.picture, picture), cx);
+        let before = std::mem::replace(&mut ordered.picture, picture);
+        if ordered.still.is_none() {
+            drop_picture(&before, cx);
+        }
         cx.notify();
+    }
+}
+
+fn drop_ordered(ordered: &Ordered, cx: &mut App) {
+    drop_picture(&ordered.picture, cx);
+    if let Some(still) = &ordered.still
+        && matches!(ordered.picture, LinePicture::Moving(_))
+    {
+        cx.drop_image(Arc::clone(still), None);
     }
 }
 
