@@ -10,7 +10,8 @@ use hikari_hotkeys::{
 };
 use hikari_minisign::parse_public_key;
 use hikari_plugin_protocol::manifest::{
-    DEFAULT_PANEL_ICON, Manifest, Panel, PanelArea, PanelIcon, TrustTier, WebViewPanelSpec,
+    DEFAULT_PANEL_ICON, Manifest, MinHikariVersion, Panel, PanelArea, PanelIcon, TrustTier,
+    WebViewPanelSpec,
 };
 use hikari_plugin_protocol::project_plugins::{
     ProjectPlugins, missing_plugins, plugin_on, plugin_runs_anywhere,
@@ -97,6 +98,8 @@ pub struct ManagedPluginSnapshot {
     pub enabled: bool,
     /// Whether it stays stopped until the user reviewed what its changed files ask for.
     pub waits_for_review: bool,
+    /// The HikariSub version it needs when this one is older. It stays stopped until then.
+    pub needed_hikari: Option<MinHikariVersion>,
     pub is_dev: bool,
     pub official: bool,
     pub revoked_reason: Option<String>,
@@ -130,11 +133,11 @@ impl ManagedPluginSnapshot {
 
     /// Whether its switch shows as on.
     pub fn is_switched_on(&self) -> bool {
-        self.enabled && !self.waits_for_review
+        self.enabled && !self.waits_for_review && self.needed_hikari.is_none()
     }
 
     fn may_run(&self) -> bool {
-        self.revoked_reason.is_none() && !self.waits_for_review
+        self.revoked_reason.is_none() && !self.waits_for_review && self.needed_hikari.is_none()
     }
 
     fn keeps_its_key(&self) -> bool {
@@ -622,6 +625,7 @@ impl PluginRuntimeState {
             tier: manifest.tier,
             enabled: installed.enabled,
             waits_for_review: false,
+            needed_hikari: None,
             is_dev: installed.source == Source::Dev,
             official: OfficialAuthor::hikarisub().owns(
                 plugin_id,
