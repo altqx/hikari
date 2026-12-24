@@ -36,8 +36,8 @@ use hikari_dock::{
     DockWorkspace, DockWorkspaceEvent, FloatingHost, FloatingOverlay, FloatingWindowConfig,
     InsertTarget, MenuTrigger, NodeId, PaneTree, PanelCatalog, PanelHeaderDescriptor, PanelId,
     Placement, RestoreOutcome, SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState,
-    SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness, layout_least,
-    shown_sizes,
+    SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness, is_plugin_panel,
+    layout_least, shown_sizes,
 };
 use hikari_node_panel::NodeEffects;
 use hikari_panel_video::active_video_panel;
@@ -945,10 +945,6 @@ fn place_panel(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx
             .clone()
             .update(cx, |host, cx| host.keep_on_screen(cx));
     });
-}
-
-fn is_plugin_panel(name: &str) -> bool {
-    name.starts_with("plugin:")
 }
 
 /// The side bar a plugin's panel first opens in; one that belongs at the bottom opens in no side bar.

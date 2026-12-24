@@ -32,7 +32,7 @@ actions!(
     ]
 );
 
-pub use chrome::{DockLabels, DockPalette, create_dock_area};
+pub use chrome::{DockLabels, DockPalette, create_dock_area, is_plugin_panel};
 pub use drag::{
     FLOATING_RESIZE_GRIPS, FloatingResizeGrip, FloatingWindowMenuAction, ScaleSizeGuard,
 };
