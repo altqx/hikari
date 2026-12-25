@@ -1,12 +1,16 @@
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
 
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
+use hikari_api::{AI_EXCLUDE_DEFAULTS, excluded_path};
 use hikari_thread_store::QueuedAttachment;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const MAX_DROPPED_FILE_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_SERIALIZED_CHARS: usize = 32_000;
+pub const MAX_DROPPED_FILE_BYTES: u64 = 4 * 1024 * 1024;
+pub const MAX_SERIALIZED_CHARS: usize = 32_000;
 const SYSTEM_TOOLS_BASELINE_TOKENS: u64 = 4_000;
 const BUDGET_WARNING_RATIO: f32 = 0.70;
 const BUDGET_CRITICAL_RATIO: f32 = 0.90;
@@ -162,9 +166,25 @@ pub fn parse_mention_trigger(text: &str, cursor_byte: usize) -> Option<MentionTr
     })
 }
 
+pub fn snap_char_boundary_down(text: &str, index: usize) -> usize {
+    let mut i = index.min(text.len());
+    while i > 0 && !text.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+pub fn snap_char_boundary_up(text: &str, index: usize) -> usize {
+    let mut i = index.min(text.len());
+    while i < text.len() && !text.is_char_boundary(i) {
+        i += 1;
+    }
+    i
+}
+
 pub fn strip_mention_trigger(text: &str, trigger: &MentionTrigger) -> String {
-    let start = trigger.start_byte.min(text.len());
-    let end = trigger.end_byte.min(text.len());
+    let start = snap_char_boundary_down(text, trigger.start_byte);
+    let end = snap_char_boundary_up(text, trigger.end_byte).max(start);
     let mut out = String::with_capacity(text.len());
     out.push_str(&text[..start]);
     out.push_str(&text[end..]);
@@ -500,6 +520,24 @@ pub struct ContextAttachment {
     pub payload: ContextPayload,
 }
 
+fn escape_xml_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn escape_xml_body(value: &str) -> String {
+    value.replace("</context>", "&lt;/context&gt;")
+}
+
 impl ContextAttachment {
     pub fn to_queued_attachment(&self) -> QueuedAttachment {
         QueuedAttachment {
@@ -543,6 +581,7 @@ impl ContextAttachment {
                 height,
                 base64,
             } => {
+                let name = escape_xml_attr(name);
                 let mut parts = vec![json!({
                     "type": "text",
                     "text": format!("<context kind=\"image\" name=\"{name}\" size=\"{width}x{height}\" />"),
@@ -566,6 +605,7 @@ impl ContextAttachment {
                 base64,
             } => {
                 let ms_attr = time_ms.map(|m| m.to_string()).unwrap_or_default();
+                let timecode = escape_xml_attr(timecode);
                 let mut parts = vec![json!({
                     "type": "text",
                     "text": format!(
@@ -588,110 +628,147 @@ impl ContextAttachment {
                 range,
                 line_ids,
                 serialized,
-            } => vec![json!({
-                "type": "text",
-                "text": format!(
-                    "<context kind=\"lines\" document=\"{}\" range=\"{range}\" count=\"{}\">\n{serialized}\n</context>",
-                    document_id.map(|d| d.to_string()).unwrap_or_default(),
-                    line_ids.len(),
-                ),
-            })],
+            } => {
+                let range = escape_xml_attr(range);
+                let body = escape_xml_body(serialized);
+                vec![json!({
+                    "type": "text",
+                    "text": format!(
+                        "<context kind=\"lines\" document=\"{}\" range=\"{range}\" count=\"{}\">\n{body}\n</context>",
+                        document_id.map(|d| d.to_string()).unwrap_or_default(),
+                        line_ids.len(),
+                    ),
+                })]
+            }
             ContextPayload::Selection {
                 document_id,
                 line_ids,
                 serialized,
-            } => vec![json!({
-                "type": "text",
-                "text": format!(
-                    "<context kind=\"selection\" document=\"{}\" count=\"{}\">\n{serialized}\n</context>",
-                    document_id.map(|d| d.to_string()).unwrap_or_default(),
-                    line_ids.len(),
-                ),
-            })],
+            } => {
+                let body = escape_xml_body(serialized);
+                vec![json!({
+                    "type": "text",
+                    "text": format!(
+                        "<context kind=\"selection\" document=\"{}\" count=\"{}\">\n{body}\n</context>",
+                        document_id.map(|d| d.to_string()).unwrap_or_default(),
+                        line_ids.len(),
+                    ),
+                })]
+            }
             ContextPayload::Style {
                 document_id,
                 style_name,
                 serialized,
-            } => vec![json!({
-                "type": "text",
-                "text": format!(
-                    "<context kind=\"style\" document=\"{}\" name=\"{style_name}\">\n{serialized}\n</context>",
-                    document_id.map(|d| d.to_string()).unwrap_or_default(),
-                ),
-            })],
+            } => {
+                let style_name = escape_xml_attr(style_name);
+                let body = escape_xml_body(serialized);
+                vec![json!({
+                    "type": "text",
+                    "text": format!(
+                        "<context kind=\"style\" document=\"{}\" name=\"{style_name}\">\n{body}\n</context>",
+                        document_id.map(|d| d.to_string()).unwrap_or_default(),
+                    ),
+                })]
+            }
             ContextPayload::Hss {
                 path,
                 name,
                 serialized,
-            } => vec![json!({
-                "type": "text",
-                "text": format!(
-                    "<context kind=\"hss\" name=\"{name}\" path=\"{}\">\n{serialized}\n</context>",
-                    path.as_deref().unwrap_or(""),
-                ),
-            })],
+            } => {
+                let name = escape_xml_attr(name);
+                let path = escape_xml_attr(path.as_deref().unwrap_or(""));
+                let body = escape_xml_body(serialized);
+                vec![json!({
+                    "type": "text",
+                    "text": format!(
+                        "<context kind=\"hss\" name=\"{name}\" path=\"{path}\">\n{body}\n</context>"
+                    ),
+                })]
+            }
             ContextPayload::VideoClip {
                 start_ms,
                 end_ms,
                 range,
                 path,
                 keyframe_fallback,
-            } => vec![json!({
-                "type": "text",
-                "text": format!(
-                    "<context kind=\"video\" range=\"{range}\" startMs=\"{}\" endMs=\"{}\" path=\"{}\" keyframeFallback=\"{keyframe_fallback}\" />",
-                    start_ms.map(|m| m.to_string()).unwrap_or_default(),
-                    end_ms.map(|m| m.to_string()).unwrap_or_default(),
-                    path.as_deref().unwrap_or(""),
-                ),
-            })],
+            } => {
+                let range = escape_xml_attr(range);
+                let path = escape_xml_attr(path.as_deref().unwrap_or(""));
+                vec![json!({
+                    "type": "text",
+                    "text": format!(
+                        "<context kind=\"video\" range=\"{range}\" startMs=\"{}\" endMs=\"{}\" path=\"{path}\" keyframeFallback=\"{keyframe_fallback}\" />",
+                        start_ms.map(|m| m.to_string()).unwrap_or_default(),
+                        end_ms.map(|m| m.to_string()).unwrap_or_default(),
+                    ),
+                })]
+            }
             ContextPayload::AudioSlice {
                 start_ms,
                 end_ms,
                 range,
                 path,
-            } => vec![json!({
-                "type": "text",
-                "text": format!(
-                    "<context kind=\"audio\" range=\"{range}\" startMs=\"{}\" endMs=\"{}\" path=\"{}\" />",
-                    start_ms.map(|m| m.to_string()).unwrap_or_default(),
-                    end_ms.map(|m| m.to_string()).unwrap_or_default(),
-                    path.as_deref().unwrap_or(""),
-                ),
-            })],
+            } => {
+                let range = escape_xml_attr(range);
+                let path = escape_xml_attr(path.as_deref().unwrap_or(""));
+                vec![json!({
+                    "type": "text",
+                    "text": format!(
+                        "<context kind=\"audio\" range=\"{range}\" startMs=\"{}\" endMs=\"{}\" path=\"{path}\" />",
+                        start_ms.map(|m| m.to_string()).unwrap_or_default(),
+                        end_ms.map(|m| m.to_string()).unwrap_or_default(),
+                    ),
+                })]
+            }
             ContextPayload::Glossary {
                 project,
                 locked_terms,
                 serialized,
-            } => vec![json!({
-                "type": "text",
-                "text": format!(
-                    "<context kind=\"glossary\" project=\"{project}\" lockedTerms=\"{locked_terms}\">\n{serialized}\n</context>"
-                ),
-            })],
-            ContextPayload::Skill { name, path, body } => vec![json!({
-                "type": "text",
-                "text": format!(
-                    "<context kind=\"skill\" name=\"{name}\" path=\"{}\">\n{body}\n</context>",
-                    path.as_deref().unwrap_or(""),
-                ),
-            })],
+            } => {
+                let project = escape_xml_attr(project);
+                let body = escape_xml_body(serialized);
+                vec![json!({
+                    "type": "text",
+                    "text": format!(
+                        "<context kind=\"glossary\" project=\"{project}\" lockedTerms=\"{locked_terms}\">\n{body}\n</context>"
+                    ),
+                })]
+            }
+            ContextPayload::Skill { name, path, body } => {
+                let name = escape_xml_attr(name);
+                let path = escape_xml_attr(path.as_deref().unwrap_or(""));
+                let body = escape_xml_body(body);
+                vec![json!({
+                    "type": "text",
+                    "text": format!(
+                        "<context kind=\"skill\" name=\"{name}\" path=\"{path}\">\n{body}\n</context>"
+                    ),
+                })]
+            }
             ContextPayload::ThreadRef {
                 thread_id,
                 title,
                 summary,
-            } => vec![json!({
-                "type": "text",
-                "text": format!(
-                    "<context kind=\"thread\" id=\"{thread_id}\" title=\"{title}\">\n{summary}\n</context>"
-                ),
-            })],
-            ContextPayload::Tab { document_id, title } => vec![json!({
-                "type": "text",
-                "text": format!(
-                    "<context kind=\"tab\" document=\"{document_id}\" title=\"{title}\" />"
-                ),
-            })],
+            } => {
+                let thread_id = escape_xml_attr(thread_id);
+                let title = escape_xml_attr(title);
+                let body = escape_xml_body(summary);
+                vec![json!({
+                    "type": "text",
+                    "text": format!(
+                        "<context kind=\"thread\" id=\"{thread_id}\" title=\"{title}\">\n{body}\n</context>"
+                    ),
+                })]
+            }
+            ContextPayload::Tab { document_id, title } => {
+                let title = escape_xml_attr(title);
+                vec![json!({
+                    "type": "text",
+                    "text": format!(
+                        "<context kind=\"tab\" document=\"{document_id}\" title=\"{title}\" />"
+                    ),
+                })]
+            }
         }
     }
 }
@@ -784,9 +861,14 @@ pub fn parse_timecode_ms(spec: &str) -> Option<i64> {
         return None;
     }
     let parts: Vec<&str> = clean.split(':').collect();
+    let parse_u = |s: &str| -> Option<i64> {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<i64>().ok())
+            .flatten()
+    };
     let (hours, mins, sec_part) = match parts.as_slice() {
-        [m, s] => (0i64, m.parse::<i64>().ok()?, *s),
-        [h, m, s] => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?, *s),
+        [m, s] => (0i64, parse_u(m)?, *s),
+        [h, m, s] => (parse_u(h)?, parse_u(m)?, *s),
         _ => return None,
     };
     if hours < 0 || !(0..60).contains(&mins) {
@@ -794,23 +876,32 @@ pub fn parse_timecode_ms(spec: &str) -> Option<i64> {
     }
     let (secs, ms) = match sec_part.split_once('.') {
         Some((s, frac)) => {
-            let s = s.parse::<i64>().ok()?;
-            let digits: String = frac.chars().take(3).collect();
+            if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let s = parse_u(s)?;
+            let digits = &frac[..frac.len().min(3)];
             let frac_val = digits.parse::<i64>().ok()?;
             let ms = match digits.len() {
                 1 => frac_val * 100,
                 2 => frac_val * 10,
                 3 => frac_val,
-                _ => 0,
+                _ => return None,
             };
             (s, ms)
         }
-        None => (sec_part.parse::<i64>().ok()?, 0),
+        None => (parse_u(sec_part)?, 0),
     };
     if !(0..60).contains(&secs) {
         return None;
     }
-    Some(((hours * 60 + mins) * 60 + secs) * 1_000 + ms)
+    hours
+        .checked_mul(60)?
+        .checked_add(mins)?
+        .checked_mul(60)?
+        .checked_add(secs)?
+        .checked_mul(1_000)?
+        .checked_add(ms)
 }
 
 pub fn parse_time_range_ms(spec: &str) -> Option<(i64, i64)> {
@@ -837,15 +928,185 @@ pub fn format_timecode_ms(ms: i64) -> String {
     }
 }
 
-fn clipped_text(text: &str) -> String {
+pub fn clipped_text(text: &str) -> String {
     if text.len() <= MAX_SERIALIZED_CHARS {
         return text.to_owned();
     }
-    let mut end = MAX_SERIALIZED_CHARS;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = snap_char_boundary_down(text, MAX_SERIALIZED_CHARS);
     text[..end].to_owned()
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PathAccessPolicy<'a> {
+    pub project_root: Option<&'a Path>,
+    pub extra_excludes: &'a [String],
+    pub confine_to_project: bool,
+}
+
+fn normalized_slash_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn build_exclude_globs(extra: &[String]) -> Vec<String> {
+    let mut globs: Vec<String> = AI_EXCLUDE_DEFAULTS
+        .iter()
+        .map(|g| (*g).to_owned())
+        .collect();
+    globs.extend(extra.iter().cloned());
+    globs
+}
+
+pub fn is_path_excluded(
+    path: &Path,
+    project_root: Option<&Path>,
+    extra_excludes: &[String],
+) -> bool {
+    let globs = build_exclude_globs(extra_excludes);
+    if let Some(root) = project_root {
+        let root_canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        for base in [root, root_canon.as_path()] {
+            if let Ok(rel) = path.strip_prefix(base) {
+                let rel_str = normalized_slash_path(rel);
+                if !rel_str.is_empty() && excluded_path(&rel_str, false, &globs) {
+                    return true;
+                }
+            }
+        }
+    }
+    let full = normalized_slash_path(path);
+    let parts: Vec<&str> = full.split('/').filter(|s| !s.is_empty()).collect();
+    for start in 0..parts.len() {
+        let suffix = parts[start..].join("/");
+        if excluded_path(&suffix, false, &globs) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validates symlink confinement, `ai.exclude` globs, and regular-file metadata for `path`.
+pub fn resolve_safe_regular_file(path: &Path, policy: &PathAccessPolicy<'_>) -> Option<PathBuf> {
+    let link_meta = fs::symlink_metadata(path).ok()?;
+    if is_path_excluded(path, policy.project_root, policy.extra_excludes) {
+        return None;
+    }
+    let canonical = fs::canonicalize(path).ok()?;
+    let target_meta = fs::metadata(&canonical).ok()?;
+    if !target_meta.is_file() {
+        return None;
+    }
+    if is_path_excluded(&canonical, policy.project_root, policy.extra_excludes) {
+        return None;
+    }
+    let canon_root = policy.project_root.and_then(|r| fs::canonicalize(r).ok());
+    if policy.confine_to_project {
+        let root = canon_root.as_ref()?;
+        if !canonical.starts_with(root) {
+            return None;
+        }
+    }
+    if link_meta.file_type().is_symlink() {
+        let link_parent = path.parent().and_then(|p| fs::canonicalize(p).ok())?;
+        let allowed_base = match &canon_root {
+            Some(root) if link_parent.starts_with(root) => root,
+            _ => &link_parent,
+        };
+        if !canonical.starts_with(allowed_base) {
+            return None;
+        }
+    }
+    Some(canonical)
+}
+
+/// Safely reads a regular file bounded by `max_bytes`, rejecting excluded, symlink-escaping, or oversized files.
+pub fn read_safe_regular_file(
+    path: &Path,
+    policy: &PathAccessPolicy<'_>,
+    max_bytes: u64,
+) -> Option<(PathBuf, Vec<u8>)> {
+    let canonical = resolve_safe_regular_file(path, policy)?;
+    let meta = fs::metadata(&canonical).ok()?;
+    if !meta.is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    let file = File::open(&canonical).ok()?;
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(64 * 1024));
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if (bytes.len() as u64) > max_bytes {
+        return None;
+    }
+    Some((canonical, bytes))
+}
+
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let crc_start = out.len();
+    out.extend_from_slice(chunk_type);
+    out.extend_from_slice(data);
+    let crc = crc32_ieee(&out[crc_start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+/// Encodes base64-packed BGRA pixels (`video.frame` wire format) into base64 PNG bounded by `MAX_DROPPED_FILE_BYTES`.
+pub fn encode_bgra_base64_as_png_base64(bgra_b64: &str, width: u32, height: u32) -> Option<String> {
+    if width == 0 || height == 0 || bgra_b64.is_empty() {
+        return None;
+    }
+    let expected = usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?
+        .checked_mul(4)?;
+    if expected > 64 * 1024 * 1024 {
+        return None;
+    }
+    let bgra = hikari_base64::decode(bgra_b64.as_bytes())?;
+    if bgra.len() != expected {
+        return None;
+    }
+    let row_bytes = (width as usize) * 4;
+    let mut raw = Vec::with_capacity((row_bytes + 1) * (height as usize));
+    for y in 0..(height as usize) {
+        raw.push(0);
+        let row = &bgra[y * row_bytes..(y + 1) * row_bytes];
+        for px in row.as_chunks::<4>().0 {
+            raw.push(px[2]);
+            raw.push(px[1]);
+            raw.push(px[0]);
+            raw.push(px[3]);
+        }
+    }
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&raw).ok()?;
+    let compressed = encoder.finish().ok()?;
+
+    let mut png = Vec::with_capacity(64 + compressed.len());
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    push_png_chunk(&mut png, b"IHDR", &ihdr);
+    push_png_chunk(&mut png, b"IDAT", &compressed);
+    push_png_chunk(&mut png, b"IEND", &[]);
+    if (png.len() as u64) > MAX_DROPPED_FILE_BYTES {
+        return None;
+    }
+    Some(hikari_base64::encode(&png))
 }
 
 pub fn attachment_from_clipboard_image(
@@ -854,7 +1115,10 @@ pub fn attachment_from_clipboard_image(
     bytes: &[u8],
     width: u32,
     height: u32,
-) -> ContextAttachment {
+) -> Option<ContextAttachment> {
+    if bytes.is_empty() || (bytes.len() as u64) > MAX_DROPPED_FILE_BYTES {
+        return None;
+    }
     let base64 = hikari_base64::encode(bytes);
     let estimated_tokens = estimate_image_tokens(width, height);
     let name = match media_type {
@@ -863,7 +1127,7 @@ pub fn attachment_from_clipboard_image(
         _ => "clipboard.png",
     }
     .to_owned();
-    ContextAttachment {
+    Some(ContextAttachment {
         id,
         kind: MentionKind::Image,
         label: format!("@image {name}"),
@@ -875,16 +1139,23 @@ pub fn attachment_from_clipboard_image(
             height,
             base64,
         },
-    }
+    })
 }
 
 pub fn classify_dropped_path(id: u64, path: &Path) -> Option<ContextAttachment> {
+    classify_dropped_path_with_policy(id, path, &PathAccessPolicy::default())
+}
+
+pub fn classify_dropped_path_with_policy(
+    id: u64,
+    path: &Path,
+    policy: &PathAccessPolicy<'_>,
+) -> Option<ContextAttachment> {
     let file_name = path.file_name()?.to_string_lossy().into_owned();
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    let path_str = path.to_string_lossy().into_owned();
 
     match ext.as_str() {
         "png" | "jpg" | "jpeg" | "webp" => {
@@ -893,16 +1164,11 @@ pub fn classify_dropped_path(id: u64, path: &Path) -> Option<ContextAttachment> 
                 "webp" => "image/webp",
                 _ => "image/png",
             };
-            let bytes = fs::metadata(path)
-                .ok()
-                .filter(|m| m.is_file() && m.len() <= MAX_DROPPED_FILE_BYTES)
-                .and_then(|_| fs::read(path).ok())
-                .unwrap_or_default();
-            let base64 = if bytes.is_empty() {
-                String::new()
-            } else {
-                hikari_base64::encode(&bytes)
-            };
+            let (_, bytes) = read_safe_regular_file(path, policy, MAX_DROPPED_FILE_BYTES)?;
+            if bytes.is_empty() {
+                return None;
+            }
+            let base64 = hikari_base64::encode(&bytes);
             Some(ContextAttachment {
                 id,
                 kind: MentionKind::Image,
@@ -918,12 +1184,8 @@ pub fn classify_dropped_path(id: u64, path: &Path) -> Option<ContextAttachment> 
             })
         }
         "hss" => {
-            let content = fs::metadata(path)
-                .ok()
-                .filter(|m| m.is_file() && m.len() <= MAX_DROPPED_FILE_BYTES)
-                .and_then(|_| fs::read_to_string(path).ok())
-                .map(|s| clipped_text(&s))
-                .unwrap_or_default();
+            let (canonical, bytes) = read_safe_regular_file(path, policy, MAX_DROPPED_FILE_BYTES)?;
+            let content = clipped_text(&String::from_utf8(bytes).ok()?);
             let estimated_tokens =
                 estimate_text_tokens(&content).max(MentionKind::Hss.default_estimated_tokens());
             Some(ContextAttachment {
@@ -932,45 +1194,48 @@ pub fn classify_dropped_path(id: u64, path: &Path) -> Option<ContextAttachment> 
                 label: format!("@hss {file_name}"),
                 estimated_tokens,
                 payload: ContextPayload::Hss {
-                    path: Some(path_str),
+                    path: Some(canonical.to_string_lossy().into_owned()),
                     name: file_name,
                     serialized: content,
                 },
             })
         }
-        "mkv" | "mp4" | "webm" | "mov" | "avi" => Some(ContextAttachment {
-            id,
-            kind: MentionKind::Video,
-            label: format!("@video {file_name}"),
-            estimated_tokens: MentionKind::Video.default_estimated_tokens(),
-            payload: ContextPayload::VideoClip {
-                start_ms: None,
-                end_ms: None,
-                range: String::new(),
-                path: Some(path_str),
-                keyframe_fallback: false,
-            },
-        }),
-        "wav" | "flac" | "mp3" | "opus" | "m4a" | "ogg" | "aac" => Some(ContextAttachment {
-            id,
-            kind: MentionKind::Audio,
-            label: format!("@audio {file_name}"),
-            estimated_tokens: MentionKind::Audio.default_estimated_tokens(),
-            payload: ContextPayload::AudioSlice {
-                start_ms: None,
-                end_ms: None,
-                range: String::new(),
-                path: Some(path_str),
-            },
-        }),
+        "mkv" | "mp4" | "webm" | "mov" | "avi" => {
+            let canonical = resolve_safe_regular_file(path, policy)?;
+            Some(ContextAttachment {
+                id,
+                kind: MentionKind::Video,
+                label: format!("@video {file_name}"),
+                estimated_tokens: MentionKind::Video.default_estimated_tokens(),
+                payload: ContextPayload::VideoClip {
+                    start_ms: None,
+                    end_ms: None,
+                    range: String::new(),
+                    path: Some(canonical.to_string_lossy().into_owned()),
+                    keyframe_fallback: false,
+                },
+            })
+        }
+        "wav" | "flac" | "mp3" | "opus" | "m4a" | "ogg" | "aac" => {
+            let canonical = resolve_safe_regular_file(path, policy)?;
+            Some(ContextAttachment {
+                id,
+                kind: MentionKind::Audio,
+                label: format!("@audio {file_name}"),
+                estimated_tokens: MentionKind::Audio.default_estimated_tokens(),
+                payload: ContextPayload::AudioSlice {
+                    start_ms: None,
+                    end_ms: None,
+                    range: String::new(),
+                    path: Some(canonical.to_string_lossy().into_owned()),
+                },
+            })
+        }
         "md" => {
             let upper = file_name.to_ascii_uppercase();
-            let content = fs::metadata(path)
-                .ok()
-                .filter(|m| m.is_file() && m.len() <= MAX_DROPPED_FILE_BYTES)
-                .and_then(|_| fs::read_to_string(path).ok())
-                .map(|s| clipped_text(&s))
-                .unwrap_or_default();
+            let (canonical, bytes) = read_safe_regular_file(path, policy, MAX_DROPPED_FILE_BYTES)?;
+            let content = clipped_text(&String::from_utf8(bytes).ok()?);
+            let path_str = canonical.to_string_lossy().into_owned();
             if upper.contains("SKILL") {
                 let stem = path
                     .parent()
@@ -1011,12 +1276,8 @@ pub fn classify_dropped_path(id: u64, path: &Path) -> Option<ContextAttachment> 
             }
         }
         "ass" | "ssa" | "srt" | "vtt" => {
-            let content = fs::metadata(path)
-                .ok()
-                .filter(|m| m.is_file() && m.len() <= MAX_DROPPED_FILE_BYTES)
-                .and_then(|_| fs::read_to_string(path).ok())
-                .map(|s| clipped_text(&s))
-                .unwrap_or_default();
+            let (_, bytes) = read_safe_regular_file(path, policy, MAX_DROPPED_FILE_BYTES)?;
+            let content = clipped_text(&String::from_utf8(bytes).ok()?);
             let line_count = content.lines().count();
             let estimated_tokens =
                 estimate_text_tokens(&content).max(MentionKind::Tab.default_estimated_tokens());
@@ -1296,6 +1557,110 @@ mod tests {
         let hss = classify_dropped_path(10, &hss_path).expect("hss chip");
         assert_eq!(hss.kind, MentionKind::Hss);
         assert_eq!(hss.label, "@hss neon.hss");
+        assert_eq!(parse_timecode_ms("9999999999999999:00:00"), None);
+        assert_eq!(parse_timecode_ms("00:12.-5"), None);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strip_mention_trigger_handles_cjk_and_unaligned_offsets_safely() {
+        let text = "翻訳を確認 @frame 04:12 ありがとう";
+        let trigger = parse_mention_trigger(text, text.find(" ありがとう").unwrap()).unwrap();
+        assert_eq!(
+            strip_mention_trigger(text, &trigger),
+            "翻訳を確認  ありがとう"
+        );
+
+        let unaligned = MentionTrigger {
+            start_byte: 1,
+            end_byte: text.len() - 1,
+            raw_query: String::new(),
+            kind_prefix: String::new(),
+            argument: String::new(),
+        };
+        let stripped = strip_mention_trigger(text, &unaligned);
+        assert!(stripped.is_empty());
+
+        let reversed = MentionTrigger {
+            start_byte: 10,
+            end_byte: 2,
+            raw_query: String::new(),
+            kind_prefix: String::new(),
+            argument: String::new(),
+        };
+        assert_eq!(strip_mention_trigger(text, &reversed), text);
+    }
+
+    #[test]
+    fn security_rejects_excluded_symlinks_non_regular_and_oversized_attachments() {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("hikari-mentions-sec-{}-{seq}", std::process::id()));
+        let project = root.join("project");
+        let outside = root.join("outside");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(project.join(".hikari")).expect("hikari dir");
+        fs::create_dir_all(&outside).expect("outside dir");
+
+        let creds = project.join(".hikari/credentials.toml");
+        fs::write(&creds, "token = \"secret\"").expect("creds");
+        let env_md = project.join(".env.md");
+        fs::write(&env_md, "API_KEY=secret").expect("env");
+        let custom_secret = project.join("private/notes.md");
+        fs::create_dir_all(custom_secret.parent().unwrap()).expect("private");
+        fs::write(&custom_secret, "secret note").expect("secret note");
+        let outside_secret = outside.join("id_rsa");
+        fs::write(&outside_secret, "PRIVATE KEY").expect("outside secret");
+
+        let oversized = project.join("huge.ass");
+        fs::write(
+            &oversized,
+            vec![b'a'; (MAX_DROPPED_FILE_BYTES as usize) + 16],
+        )
+        .expect("oversized");
+
+        let extra_excludes = vec!["private/**".to_owned()];
+        let policy = PathAccessPolicy {
+            project_root: Some(&project),
+            extra_excludes: &extra_excludes,
+            confine_to_project: false,
+        };
+
+        assert!(classify_dropped_path_with_policy(1, &env_md, &policy).is_none());
+        assert!(classify_dropped_path_with_policy(2, &custom_secret, &policy).is_none());
+        assert!(classify_dropped_path_with_policy(3, &oversized, &policy).is_none());
+        assert!(classify_dropped_path_with_policy(4, &project, &policy).is_none());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link_creds = project.join("notes.md");
+            symlink(&creds, &link_creds).expect("symlink creds");
+            assert!(
+                classify_dropped_path_with_policy(5, &link_creds, &policy).is_none(),
+                "symlink to .hikari/credentials.toml must be blocked"
+            );
+            let link_outside = project.join("escape.md");
+            symlink(&outside_secret, &link_outside).expect("symlink outside");
+            assert!(
+                classify_dropped_path_with_policy(6, &link_outside, &policy).is_none(),
+                "symlink escaping project root must be blocked"
+            );
+        }
+
+        let big_clipboard = vec![0u8; (MAX_DROPPED_FILE_BYTES as usize) + 1];
+        assert!(
+            attachment_from_clipboard_image(7, "image/png", &big_clipboard, 100, 100).is_none()
+        );
+        assert!(attachment_from_clipboard_image(8, "image/png", &[], 10, 10).is_none());
+        let ok_clipboard = attachment_from_clipboard_image(9, "image/png", &[1, 2, 3, 4], 2, 2);
+        assert!(ok_clipboard.is_some());
+
+        let bgra_2x1 = hikari_base64::encode(&[0, 0, 255, 255, 255, 0, 0, 255]);
+        let png_b64 = encode_bgra_base64_as_png_base64(&bgra_2x1, 2, 1).expect("png");
+        let png_bytes = hikari_base64::decode(png_b64.as_bytes()).expect("decode png");
+        assert_eq!(&png_bytes[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

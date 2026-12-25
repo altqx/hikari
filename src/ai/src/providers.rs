@@ -547,6 +547,11 @@ pub fn capabilities_of(provider: &Provider, model_id: &str) -> Capabilities {
 
 pub fn infer_capabilities_for_model(model_id: &str, base: Capabilities) -> Capabilities {
     let lower = model_id.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(['-', '_', '/', '.', ':'])
+        .filter(|t| !t.is_empty())
+        .collect();
+    let has_token = |needle: &str| tokens.contains(&needle);
     let is_gemini_mm =
         lower.contains("gemini-2") || lower.contains("gemini-3") || lower.contains("gemini-1.5");
     let is_vision_family = is_gemini_mm
@@ -558,22 +563,23 @@ pub fn infer_capabilities_for_model(model_id: &str, base: Capabilities) -> Capab
         || lower.contains("gpt-4o")
         || lower.contains("gpt-4.1")
         || lower.contains("gpt-5")
-        || lower.contains("vision")
-        || lower.contains("-vl");
-    let is_fast_family = lower.contains("flash")
-        || lower.contains("haiku")
-        || lower.contains("mini")
-        || lower.contains("nano")
-        || lower.contains("fast")
-        || lower.contains("lite");
-    let is_reasoning_family = lower.contains("o1")
-        || lower.contains("o3")
-        || lower.contains("o4")
-        || lower.contains("r1")
-        || lower.contains("reason")
-        || lower.contains("thinking")
+        || has_token("vision")
+        || has_token("vl");
+    let is_fast_family = has_token("flash")
+        || has_token("haiku")
+        || has_token("mini")
+        || has_token("nano")
+        || has_token("fast")
+        || has_token("lite");
+    let is_reasoning_family = has_token("o1")
+        || has_token("o3")
+        || has_token("o4")
+        || has_token("r1")
+        || has_token("reasoner")
+        || has_token("reasoning")
+        || has_token("thinking")
         || lower.contains("gpt-5")
-        || lower.contains("opus")
+        || has_token("opus")
         || lower.contains("sonnet-4")
         || lower.contains("sonnet-3-7")
         || lower.contains("3.7-sonnet")
@@ -583,7 +589,7 @@ pub fn infer_capabilities_for_model(model_id: &str, base: Capabilities) -> Capab
         tools: base.tools,
         vision: base.vision || is_vision_family,
         video: base.video || is_gemini_mm,
-        audio: base.audio || base.video || is_gemini_mm || lower.contains("audio"),
+        audio: base.audio || base.video || is_gemini_mm || has_token("audio"),
         reasoning: base.reasoning || is_reasoning_family,
         fast: base.fast || is_fast_family,
     }

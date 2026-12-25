@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -14,8 +15,8 @@ use gpui_component::input::{Textarea, TextareaState};
 use hikari_ai::agent_controller::{AgentController, OpenThreadView};
 use hikari_ai::mentions::{
     BudgetLevel, ContextAttachment, ContextBudget, ContextPayload, MentionCandidate, MentionKind,
-    MentionTrigger, attachment_from_clipboard_image, classify_dropped_path, compute_context_budget,
-    mention_suggestions, parse_mention_trigger, strip_mention_trigger,
+    MentionTrigger, attachment_from_clipboard_image, compute_context_budget, mention_suggestions,
+    parse_mention_trigger, snap_char_boundary_down, strip_mention_trigger,
 };
 use hikari_ai::thread::{QueuedMessage, QueuedMessageMode, WorkflowMode};
 use hikari_i18n::FluentArgs;
@@ -47,6 +48,25 @@ const MENTION_MAX_VISIBLE: usize = 8;
 const MENTION_HEADER_HEIGHT: f32 = 24.0;
 const MENTION_PADDING: f32 = 6.0;
 const MAX_VISIBLE_CONTEXT_CHIPS: usize = 6;
+
+pub(super) fn mention_window_range(
+    total: usize,
+    selected: usize,
+    max_visible: usize,
+) -> Range<usize> {
+    if total == 0 || max_visible == 0 {
+        return 0..0;
+    }
+    if total <= max_visible {
+        return 0..total;
+    }
+    let half = max_visible / 2;
+    let start = selected
+        .min(total - 1)
+        .saturating_sub(half)
+        .min(total - max_visible);
+    start..(start + max_visible)
+}
 
 #[derive(Debug, Clone)]
 struct MentionPopoverState {
@@ -170,23 +190,22 @@ impl ComposerView {
         out
     }
 
-    pub fn restore_attachments(
-        &mut self,
-        attachments: Vec<ContextAttachment>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_attachments(&mut self, attachments: Vec<ContextAttachment>, cx: &mut Context<Self>) {
+        self.attachments.clear();
         for mut att in attachments {
-            if att.id == 0
-                || self
-                    .attachments
-                    .iter()
-                    .any(|existing| existing.id == att.id)
-            {
-                att.id = self.alloc_attachment_id();
-            }
+            att.id = self.alloc_attachment_id();
             self.attachments.push(att);
         }
         self.notify_changed(cx);
+    }
+
+    pub fn clear_draft_state(&mut self, cx: &mut Context<Self>) {
+        let had_state = !self.attachments.is_empty() || self.mention_popover.is_some();
+        self.attachments.clear();
+        self.mention_popover = None;
+        if had_state {
+            self.notify_changed(cx);
+        }
     }
 
     pub fn remove_attachment(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -201,7 +220,7 @@ impl ComposerView {
         let mut added = 0;
         for path in paths {
             let id = self.alloc_attachment_id();
-            if let Some(att) = classify_dropped_path(id, path) {
+            if let Some(att) = self.controller.classify_dropped_path(id, path) {
                 self.attachments.push(att);
                 added += 1;
             }
@@ -221,20 +240,21 @@ impl ComposerView {
             match entry {
                 ClipboardEntry::Image(image) if !image.bytes().is_empty() => {
                     let id = self.alloc_attachment_id();
-                    let att = attachment_from_clipboard_image(
+                    if let Some(att) = attachment_from_clipboard_image(
                         id,
                         image_media_type(image.format()),
                         image.bytes(),
                         0,
                         0,
-                    );
-                    self.attachments.push(att);
-                    added = true;
+                    ) {
+                        self.attachments.push(att);
+                        added = true;
+                    }
                 }
                 ClipboardEntry::ExternalPaths(paths) => {
                     for path in paths.paths() {
                         let id = self.alloc_attachment_id();
-                        if let Some(att) = classify_dropped_path(id, path) {
+                        if let Some(att) = self.controller.classify_dropped_path(id, path) {
                             self.attachments.push(att);
                             added = true;
                         }
@@ -349,20 +369,28 @@ impl ComposerView {
         let candidate = popover.candidates.get(index)?.clone();
         let id = self.alloc_attachment_id();
         let attachment = self.controller.resolve_mention(&candidate, id);
-        let duplicate = self
-            .attachments
-            .iter()
-            .any(|existing| existing.kind == attachment.kind && existing.label == attachment.label);
+        let already_attached_tab = matches!(
+            attachment.payload,
+            ContextPayload::Tab { document_id, .. }
+                if self
+                    .controller
+                    .thread()
+                    .is_some_and(|t| t.attached.iter().any(|doc| doc.id == document_id))
+        );
+        let duplicate = already_attached_tab
+            || self.attachments.iter().any(|existing| {
+                existing.kind == attachment.kind && existing.label == attachment.label
+            });
         if !duplicate {
             self.attachments.push(attachment.clone());
         }
         if let Some(trigger) = popover.trigger {
             let current = self.composer.read(cx).value().to_string();
             let stripped = strip_mention_trigger(&current, &trigger);
+            let caret = snap_char_boundary_down(&stripped, trigger.start_byte);
             self.composer.update(cx, |composer, cx| {
-                let end = stripped.len();
                 composer.set_value(stripped, window, cx);
-                composer.set_selected_range(end..end, cx);
+                composer.set_selected_range(caret..caret, cx);
                 composer.focus(window, cx);
             });
         } else {
@@ -428,11 +456,15 @@ impl ComposerView {
                     .child(tr_cx(cx, "agent-mentions-empty")),
             );
         } else {
-            for (idx, candidate) in popover
-                .candidates
+            let range = mention_window_range(
+                popover.candidates.len(),
+                popover.selected,
+                MENTION_MAX_VISIBLE,
+            );
+            for (idx, candidate) in popover.candidates[range.clone()]
                 .iter()
-                .take(MENTION_MAX_VISIBLE)
                 .enumerate()
+                .map(|(offset, c)| (range.start + offset, c))
             {
                 let selected = idx == popover.selected;
                 let panel_click = panel_weak.clone();

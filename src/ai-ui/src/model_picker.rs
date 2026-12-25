@@ -410,12 +410,11 @@ impl ModelPickerView {
         let text = width - ROW - PADDING;
         let badge_row = (!badges.is_empty() && !unavailable).then(|| {
             let theme = active_theme(cx);
-            let mut row = flow_row(cx)
+            let mut row = padded(flow_row(cx), 0.0, 4.0, cx)
                 .flex_none()
                 .items_center()
-                .gap(px(3.0))
-                .pr(px(4.0));
-            for &badge in badges.iter().take(3) {
+                .gap(px(3.0));
+            for &badge in badges {
                 let (tint_colour, ink) = match badge {
                     ModelCapabilityBadge::VideoAudio => (c.accent, c.text),
                     ModelCapabilityBadge::Reasoning => (c.warning, c.text),

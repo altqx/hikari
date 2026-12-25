@@ -649,6 +649,8 @@ impl AgentPanelView {
     }
 
     pub(super) fn start_new_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer_view
+            .update(cx, |view, cx| view.clear_draft_state(cx));
         self.controller.new_thread();
         self.compact_drawer_open = false;
         self.sync_header(cx);
@@ -700,7 +702,7 @@ impl AgentPanelView {
                         .update(cx, |view, cx| view.close_mention_popover(cx));
                     self.open_slash_menu(window, cx);
                 } else {
-                    let cursor = typed.len();
+                    let cursor = composer.read(cx).selected_range().end;
                     self.composer_view.update(cx, |view, cx| {
                         view.sync_mention_trigger(&typed, cursor, cx);
                     });
@@ -713,14 +715,26 @@ impl AgentPanelView {
                 self.composer_view.update(cx, |_, cx| cx.notify());
             }
             InputEvent::PressEnter { shift: false, .. } => {
-                if self.composer_view.read(cx).is_mention_popover_open() {
+                let has_mention_choice = {
+                    let view = self.composer_view.read(cx);
+                    view.is_mention_popover_open() && !view.mention_candidates().is_empty()
+                };
+                if has_mention_choice {
                     self.composer_view
                         .update(cx, |view, cx| view.accept_selected_mention(window, cx));
                 } else {
+                    self.composer_view
+                        .update(cx, |view, cx| view.close_mention_popover(cx));
                     self.send_composer(window, cx);
                 }
             }
-            InputEvent::PressEnter { .. } | InputEvent::Blur => {
+            InputEvent::Blur => {
+                self.composer_view.update(cx, |view, cx| {
+                    view.close_mention_popover(cx);
+                    cx.notify();
+                });
+            }
+            InputEvent::PressEnter { .. } => {
                 self.composer_view.update(cx, |_, cx| cx.notify());
             }
         }
@@ -899,6 +913,7 @@ impl AgentPanelView {
     }
 
     pub(super) fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_mention_popover(cx);
         for agent in self.controller.agents() {
             self.controller.load_agent_models(&agent.agent);
         }
@@ -1098,10 +1113,8 @@ impl AgentPanelView {
             .iter()
             .filter_map(ContextAttachment::from_queued_attachment)
             .collect();
-        if !restored.is_empty() {
-            self.composer_view
-                .update(cx, |view, cx| view.restore_attachments(restored, cx));
-        }
+        self.composer_view
+            .update(cx, |view, cx| view.set_attachments(restored, cx));
         self.set_composer_text(msg.text, window, cx);
         self.focus_composer(window, cx);
     }
@@ -1268,18 +1281,28 @@ impl AgentPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.composer_focused(window, cx) {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         let mods = &event.keystroke.modifiers;
         let plain = !mods.modified();
-        if self.composer_view.read(cx).is_mention_popover_open() {
+        let (popover_open, has_candidates) = {
+            let view = self.composer_view.read(cx);
+            (
+                view.is_mention_popover_open(),
+                !view.mention_candidates().is_empty(),
+            )
+        };
+        if popover_open {
             let handled = match key {
-                "up" if plain => self
+                "up" if plain && has_candidates => self
                     .composer_view
                     .update(cx, |view, cx| view.move_mention_selection(-1, cx)),
-                "down" if plain => self
+                "down" if plain && has_candidates => self
                     .composer_view
                     .update(cx, |view, cx| view.move_mention_selection(1, cx)),
-                "enter" | "tab" if plain => {
+                "enter" | "tab" if plain && has_candidates => {
                     self.composer_view
                         .update(cx, |view, cx| view.accept_selected_mention(window, cx));
                     true
@@ -1295,33 +1318,31 @@ impl AgentPanelView {
                 return;
             }
         }
-        if self.composer_focused(window, cx) {
-            if key == "enter" && (mods.control || mods.platform) && !mods.alt && !mods.shift {
-                let mode = if self.controller.thread().is_some_and(|t| t.running) {
-                    QueuedMessageMode::Steer
-                } else {
-                    QueuedMessageMode::Queue
-                };
-                self.send_composer_with_mode(mode, window, cx);
-                cx.stop_propagation();
-                return;
-            }
-            if key == "tab" && mods.shift && !mods.control && !mods.alt && !mods.platform {
-                self.cycle_workflow_mode(window, cx);
-                cx.stop_propagation();
-                return;
-            }
-            if key.eq_ignore_ascii_case("v")
-                && (mods.control || mods.platform)
-                && !mods.alt
-                && !mods.shift
-                && self
-                    .composer_view
-                    .update(cx, |view, cx| view.paste_clipboard_attachments(cx))
-            {
-                cx.notify();
-                cx.stop_propagation();
-            }
+        if key == "enter" && (mods.control || mods.platform) && !mods.alt && !mods.shift {
+            let mode = if self.controller.thread().is_some_and(|t| t.running) {
+                QueuedMessageMode::Steer
+            } else {
+                QueuedMessageMode::Queue
+            };
+            self.send_composer_with_mode(mode, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key == "tab" && mods.shift && !mods.control && !mods.alt && !mods.platform {
+            self.cycle_workflow_mode(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key.eq_ignore_ascii_case("v")
+            && (mods.control || mods.platform)
+            && !mods.alt
+            && !mods.shift
+            && self
+                .composer_view
+                .update(cx, |view, cx| view.paste_clipboard_attachments(cx))
+        {
+            cx.notify();
+            cx.stop_propagation();
         }
     }
 
@@ -2845,5 +2866,20 @@ mod tests {
             "ComposerView must preserve #2690 height measurement caching"
         );
         engine.end_session_stream(&thread_id);
+
+        assert_eq!(composer::mention_window_range(11, 0, 8), 0..8);
+        assert_eq!(composer::mention_window_range(11, 10, 8), 3..11);
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.start_new_thread(window, cx));
+        });
+        assert!(
+            vcx.read(|cx| composer.read(cx).attachments().is_empty()),
+            "starting a new thread must clear staged composer attachments"
+        );
+        assert!(
+            !vcx.read(|cx| composer.read(cx).is_mention_popover_open()),
+            "starting a new thread must close the mention popover"
+        );
     }
 }
