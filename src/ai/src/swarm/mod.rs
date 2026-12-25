@@ -210,6 +210,43 @@ mod tests {
             .is_ok()
         );
 
+        assert!(
+            check_operation_in_scope(
+                &sign_a,
+                "hss.patch",
+                &json!({
+                    "document": 1,
+                    "edits": [
+                        { "op": "replace_block", "id": "sign-1", "source": "line sign-1 {}" },
+                        { "op": "upsert_block", "id": "sign-1", "source": "line sign-1 {}" },
+                        { "op": "delete_block", "id": "sign-1" }
+                    ]
+                }),
+                Some(DocumentId(1)),
+                &[],
+            )
+            .is_ok()
+        );
+        for bad_edit in [
+            json!({ "op": "replace_block", "id": "sign-2", "source": "line sign-2 {}" }),
+            json!({ "op": "upsert_block", "source": "line new {}" }),
+            json!({ "op": "delete_block", "id": "sign-2" }),
+            json!({ "op": "replace_lines", "startLine": 1, "endLine": 2, "text": "x" }),
+            json!({ "op": "replace_text", "search": "a", "replace": "b" }),
+            json!({ "op": "unknown_op" }),
+        ] {
+            assert!(
+                check_operation_in_scope(
+                    &sign_a,
+                    "hss.patch",
+                    &json!({ "document": 1, "edits": [bad_edit] }),
+                    Some(DocumentId(1)),
+                    &[],
+                )
+                .is_err()
+            );
+        }
+
         let root = std::env::temp_dir().join(format!("hikari-honya-op-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("honya dir");

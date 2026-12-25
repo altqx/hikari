@@ -399,6 +399,13 @@ export class SwarmRuntime {
             throw new Error(this.budgetExceededReason ?? "Swarm budget exceeded.");
         this.state = "running";
         this.emit({ event: "state_changed", swarmId: this.swarmId, state: this.state });
+        for (const worker of this.workers.values()) {
+            if (worker.pendingWake && worker.state === "waiting") {
+                worker.pendingWake = false;
+                if (!this.wakeQueue.includes(worker.name))
+                    this.wakeQueue.push(worker.name);
+            }
+        }
         this.drainWakeQueue();
     }
 
@@ -798,7 +805,7 @@ export class SwarmRuntime {
                     worker.state = this.state === "stopped" ? "stopped" : "waiting";
                     this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: this.workerSnapshot(worker) });
                 }
-                if (result.replyText && this.state === "running" && worker.state !== "killed") {
+                if (result.replyText && (this.state === "running" || this.state === "paused") && worker.state !== "killed") {
                     this.post({
                         from: worker.name,
                         channel: result.postChannel ?? worker.channels[0],
@@ -806,9 +813,13 @@ export class SwarmRuntime {
                         body: result.replyText,
                     });
                 }
-                if (worker.pendingWake && this.state === "running" && worker.state === "waiting" && !this.budgetExceeded) {
-                    worker.pendingWake = false;
-                    this.wakeWorker(worker);
+                if (worker.pendingWake && worker.state === "waiting" && !this.budgetExceeded) {
+                    if (this.state === "running") {
+                        worker.pendingWake = false;
+                        this.wakeWorker(worker);
+                    } else if (this.state === "paused") {
+                        this.queuePausedWake(worker);
+                    }
                 }
             })
             .catch((error: unknown) => {

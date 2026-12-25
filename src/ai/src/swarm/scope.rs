@@ -702,13 +702,68 @@ pub fn check_operation_in_scope_with_owned(
                     "Edit targets a document outside this worker's SignBlockScope.",
                 ));
             }
-            if let Some(block_id) = params.get("block").and_then(Value::as_str)
-                && !sb.allows_block(block_id)
-            {
-                return Err(ScopeViolation::new(
-                    "outside_block_slice",
-                    format!("Block \"{block_id}\" is outside this worker's SignBlockScope."),
-                ));
+            if operation == "hss.patch" {
+                let Some(edits) = params.get("edits").and_then(Value::as_array) else {
+                    return Err(ScopeViolation::new(
+                        "invalid_params",
+                        "hss.patch requires an edits array.",
+                    ));
+                };
+                if edits.is_empty() {
+                    return Err(ScopeViolation::new(
+                        "invalid_params",
+                        "hss.patch requires at least one edit.",
+                    ));
+                }
+                for edit in edits {
+                    let op = string_at(edit, "op");
+                    match op {
+                        "replace_block" | "delete_block" => {
+                            let id = string_at(edit, "id");
+                            if id.is_empty() {
+                                return Err(ScopeViolation::new(
+                                    "invalid_params",
+                                    format!("hss.patch \"{op}\" requires a block id."),
+                                ));
+                            }
+                            if !sb.allows_block(id) {
+                                return Err(ScopeViolation::new(
+                                    "outside_block_slice",
+                                    format!(
+                                        "Block \"{id}\" is outside this worker's SignBlockScope."
+                                    ),
+                                ));
+                            }
+                        }
+                        "upsert_block" => {
+                            let id = string_at(edit, "id");
+                            if !sb.blocks.is_empty() && (id.is_empty() || !sb.allows_block(id)) {
+                                return Err(ScopeViolation::new(
+                                    "outside_block_slice",
+                                    format!(
+                                        "upsert_block id \"{id}\" is outside this worker's SignBlockScope."
+                                    ),
+                                ));
+                            }
+                        }
+                        "replace_lines" | "replace_text" => {
+                            if !sb.blocks.is_empty() {
+                                return Err(ScopeViolation::new(
+                                    "outside_block_slice",
+                                    format!(
+                                        "hss.patch \"{op}\" is not permitted when SignBlockScope restricts blocks."
+                                    ),
+                                ));
+                            }
+                        }
+                        _ => {
+                            return Err(ScopeViolation::new(
+                                "outside_scope",
+                                format!("SignBlockScope does not allow hss.patch op \"{op}\"."),
+                            ));
+                        }
+                    }
+                }
             }
             if operation == "effects.save"
                 && let Some(style) = params.get("style").and_then(Value::as_str)

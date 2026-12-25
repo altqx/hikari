@@ -243,7 +243,7 @@ impl SwarmMerger {
         extra_excludes: &[String],
     ) -> Result<SwarmMergeOutcome, Box<MergeConflict>> {
         let current_revision = self.effective_revision(patch.document, session);
-        self.validate_patch_scope(patch, extra_excludes, current_revision)?;
+        self.validate_patch_scope(patch, session, extra_excludes, current_revision)?;
 
         if patch.base_revision > current_revision {
             return Err(Box::new(MergeConflict {
@@ -326,12 +326,28 @@ impl SwarmMerger {
                 .entry((patch.document, current_revision))
                 .or_insert_with(|| before.clone());
             let ops = patch.ops.clone();
+            let mut touches = BTreeSet::new();
+            for op in &ops {
+                match op {
+                    SwarmPatchOp::SetLineFields { line, .. }
+                    | SwarmPatchOp::DeleteLine { line } => {
+                        touches.insert(*line);
+                    }
+                    SwarmPatchOp::InsertLine {
+                        after: Some(after_id),
+                        ..
+                    } => {
+                        touches.insert(*after_id);
+                    }
+                    _ => {}
+                }
+            }
             let mut created_ids = Vec::new();
 
             let command = Command::new(
                 patch.name.clone().into_bytes(),
                 session.revision(),
-                BTreeSet::new(),
+                touches,
                 false,
                 |doc: &mut SubtitleDocument| {
                     let mut changed = false;
@@ -484,6 +500,7 @@ impl SwarmMerger {
     fn validate_patch_scope(
         &self,
         patch: &SwarmPatch,
+        session: &DocumentSession,
         extra_excludes: &[String],
         current_revision: u64,
     ) -> Result<(), Box<MergeConflict>> {
@@ -559,7 +576,7 @@ impl SwarmMerger {
                         ));
                     }
                 }
-                (SwarmScope::SignBlock(sb), SwarmPatchOp::SetLineFields { line, .. }) => {
+                (SwarmScope::SignBlock(sb), SwarmPatchOp::SetLineFields { line, fields }) => {
                     if sb.document_id() != patch.document {
                         return Err(violation(
                             "Patch document does not match SignBlockScope.".to_owned(),
@@ -574,6 +591,34 @@ impl SwarmMerger {
                             "SignBlockScope worker \"{}\" cannot modify unowned line {}.",
                             patch.worker_id, line.0
                         )));
+                    }
+                    if let Some(ref style_bytes) = fields.style {
+                        let style = String::from_utf8_lossy(style_bytes);
+                        if !sb.allows_style(&style) {
+                            return Err(violation(format!(
+                                "Updated style \"{style}\" is outside SignBlockScope."
+                            )));
+                        }
+                    }
+                    if sb.time_range.is_some() && (fields.start.is_some() || fields.end.is_some()) {
+                        let existing = session.document().line(*line);
+                        let start_ms = fields
+                            .start
+                            .or_else(|| existing.map(|l| l.start.value))
+                            .map(|t| t.microseconds() / 1000);
+                        let end_ms = fields
+                            .end
+                            .or_else(|| existing.map(|l| l.end.value))
+                            .map(|t| t.microseconds() / 1000);
+                        match (start_ms, end_ms) {
+                            (Some(s), Some(e)) if sb.allows_time(s, e) => {}
+                            _ => {
+                                return Err(violation(
+                                    "Updated line timing is outside SignBlockScope time range."
+                                        .to_owned(),
+                                ));
+                            }
+                        }
                     }
                 }
                 (SwarmScope::SignBlock(sb), SwarmPatchOp::SetHssBlock { block_id, .. }) => {
@@ -1620,5 +1665,124 @@ mod tests {
             .apply_patch(&mut session, &mut review, &cross_doc_delete, &[])
             .expect_err("DeleteLine on wrong document must fail scope check");
         assert_eq!(cross_err.code, "scope_violation");
+
+        let sign_lease = SwarmScope::SignBlock(SignBlockScope {
+            document: 1,
+            blocks: BTreeSet::from(["sign-own".to_owned()]),
+            allowed_styles: BTreeSet::from(["Sign".to_owned()]),
+            time_range: Some((10_000, 20_000)),
+            may_insert: true,
+            may_edit_own_lines: true,
+        });
+        let mut owned_sign = Line {
+            style: b"Sign".as_slice().into(),
+            text: b"OWN".to_vec(),
+            ..Line::default()
+        };
+        owned_sign.start.value = DocumentTime::from_milliseconds(11_000).expect("11s");
+        owned_sign.end.value = DocumentTime::from_milliseconds(15_000).expect("15s");
+        let rev = session.revision();
+        let inserted = merger
+            .apply_patch(
+                &mut session,
+                &mut review,
+                &SwarmPatch {
+                    worker_id: "ts-own".to_owned(),
+                    worker_label: "TS Own".to_owned(),
+                    lease: sign_lease.clone(),
+                    document: doc_id,
+                    base_revision: rev,
+                    name: "Insert owned sign".to_owned(),
+                    ops: vec![SwarmPatchOp::InsertLine {
+                        after: Some(line1),
+                        line: owned_sign,
+                    }],
+                },
+                &[],
+            )
+            .expect("insert owned sign");
+        let owned_id = inserted.inserted_lines[0];
+
+        let rev = session.revision();
+        let bad_style = merger
+            .apply_patch(
+                &mut session,
+                &mut review,
+                &SwarmPatch {
+                    worker_id: "ts-own".to_owned(),
+                    worker_label: "TS Own".to_owned(),
+                    lease: sign_lease.clone(),
+                    document: doc_id,
+                    base_revision: rev,
+                    name: "Escalate style".to_owned(),
+                    ops: vec![SwarmPatchOp::SetLineFields {
+                        line: owned_id,
+                        fields: LineFieldPatch {
+                            style: Some(b"Default".to_vec()),
+                            ..LineFieldPatch::default()
+                        },
+                    }],
+                },
+                &[],
+            )
+            .expect_err("owned line cannot switch to disallowed style");
+        assert_eq!(bad_style.code, "scope_violation");
+
+        let rev = session.revision();
+        let bad_time = merger
+            .apply_patch(
+                &mut session,
+                &mut review,
+                &SwarmPatch {
+                    worker_id: "ts-own".to_owned(),
+                    worker_label: "TS Own".to_owned(),
+                    lease: sign_lease.clone(),
+                    document: doc_id,
+                    base_revision: rev,
+                    name: "Escalate time".to_owned(),
+                    ops: vec![SwarmPatchOp::SetLineFields {
+                        line: owned_id,
+                        fields: LineFieldPatch {
+                            end: Some(DocumentTime::from_milliseconds(25_000).expect("25s")),
+                            ..LineFieldPatch::default()
+                        },
+                    }],
+                },
+                &[],
+            )
+            .expect_err("owned line cannot move outside time_range");
+        assert_eq!(bad_time.code, "scope_violation");
+
+        let invalid_draft = hikari_document::DraftChange {
+            start: Some(DocumentTime::from_milliseconds(19_000).expect("19s")),
+            end: Some(DocumentTime::from_milliseconds(12_000).expect("12s")),
+            ..hikari_document::DraftChange::default()
+        };
+        assert!(session.edit_draft(owned_id, &invalid_draft));
+        let rev = session.revision();
+        let draft_err = merger
+            .apply_patch(
+                &mut session,
+                &mut review,
+                &SwarmPatch {
+                    worker_id: "ts-own".to_owned(),
+                    worker_label: "TS Own".to_owned(),
+                    lease: sign_lease,
+                    document: doc_id,
+                    base_revision: rev,
+                    name: "Touch line with invalid draft".to_owned(),
+                    ops: vec![SwarmPatchOp::SetLineFields {
+                        line: owned_id,
+                        fields: LineFieldPatch {
+                            text: Some(b"Updated".to_vec()),
+                            ..LineFieldPatch::default()
+                        },
+                    }],
+                },
+                &[],
+            )
+            .expect_err("populated Command::touches must enforce active-draft guard");
+        assert_eq!(draft_err.code, "merge_conflict");
+        assert!(draft_err.message.contains("InvalidDraft"));
     }
 }

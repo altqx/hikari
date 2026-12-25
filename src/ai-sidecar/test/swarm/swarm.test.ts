@@ -694,4 +694,48 @@ describe("$swarm runtime", () => {
         expect(swarm.snapshot().qaTimeline[0]?.status).toBe("pending");
         expect(swarm.snapshot().qaTimeline[1]?.status).toBe("approved");
     });
+
+    test("turn completing while paused still posts its reply and wakes pendingWake on resumeAll", async () => {
+        const turn1Started = deferred<void>();
+        const turn1Gate = deferred<WorkerTurnResult>();
+        const turns: string[][] = [];
+
+        const swarm = new SwarmRuntime({
+            sessionId: "sess-paused-complete",
+            coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
+            coordinatorMode: "auto",
+            runWorkerTurn: async (ctx) => {
+                turns.push(ctx.unreadMessages.map((m) => m.body));
+                if (turns.length === 1) {
+                    turn1Started.resolve();
+                    return turn1Gate.promise;
+                }
+                return { replyText: "follow-up handled after resume" };
+            },
+        });
+
+        swarm.addWorkers({
+            name: "tl-1",
+            brief: "Initial slice",
+            scope: { kind: "lineField", document: 1, lineRange: [1, 10], fields: ["text"] },
+        });
+        await turn1Started.promise;
+
+        swarm.pauseAll();
+        swarm.post({ from: "coordinator", body: "@tl-1 fix honorific after resume" });
+
+        turn1Gate.resolve({ replyText: "initial slice finished while paused" });
+        await swarm.settle();
+
+        expect(swarm.board.allMessages().some((m) => m.body === "initial slice finished while paused")).toBe(true);
+        expect(turns).toHaveLength(1);
+        expect(swarm.snapshot().workers[0]?.state).toBe("waiting");
+
+        swarm.resumeAll();
+        await swarm.settle();
+
+        expect(turns).toHaveLength(2);
+        expect(turns[1]).toEqual(["@tl-1 fix honorific after resume"]);
+        expect(swarm.board.allMessages().some((m) => m.body === "follow-up handled after resume")).toBe(true);
+    });
 });
