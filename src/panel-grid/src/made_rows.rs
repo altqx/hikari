@@ -8,6 +8,7 @@ use gpui::{
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::{
     FoldState, GridColumn, MadeRow, MadeRun, ShownRow, SourceTool, clipboard_rows, line_state,
+    prefix_target_width,
 };
 use hikari_hss::{EffectKind, GeneratedAssLine, GeneratorFailure, HssId};
 use hikari_hss_session::{
@@ -31,6 +32,7 @@ use crate::geometry::{FOLD_INDENT, GROUP_INDENT};
 use crate::karaoke_strip::{paint_source_glyph, source_glyph_box};
 use crate::view::{
     CELL_PAD_X, GridActiveLineEvent, GridView, PreparedRow, elided, row_background, shape_one_line,
+    shape_prefix_for_room,
 };
 
 /// Asks to bake a generated Line, with `{"line": source, "index": Line}` and what to do afterwards:
@@ -823,7 +825,8 @@ impl GridView {
                 content_gen: self.made.generation,
                 theme_gen: look.theme_gen,
             };
-            let shaped = self.cache.get_or_shape(key, || {
+            let target_width = prefix_target_width(room, f32::from(look.font_size));
+            let shaped = self.cache.get_or_shape_for_width(key, target_width, || {
                 let mut text = if column == GridColumn::Number {
                     MADE_NUMBER.to_owned()
                 } else {
@@ -834,10 +837,14 @@ impl GridView {
                 if let Some((end, _)) = text.char_indices().nth(SHAPED_CHARS) {
                     text.truncate(end);
                 }
-                if text.is_empty() {
-                    return gpui::ShapedLine::default();
-                }
-                shape_one_line(look.text_system, &text, look.font, ink, look.font_size)
+                shape_prefix_for_room(
+                    look.text_system,
+                    &text,
+                    look.font,
+                    ink,
+                    look.font_size,
+                    target_width,
+                )
             });
             cells.push(self.fitted(key, shaped, room, look.font_size, ink, look));
         }

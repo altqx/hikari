@@ -30,6 +30,7 @@ const NO_SLOT: usize = usize::MAX;
 struct CacheEntry<K> {
     key: K,
     line: Arc<ShapedLine>,
+    truncated: bool,
     newer: usize,
     older: usize,
 }
@@ -79,17 +80,58 @@ impl<K: Copy + Eq + Hash> ShapeCache<K> {
     }
 
     pub fn get_or_shape(&mut self, key: K, shape: impl FnOnce() -> ShapedLine) -> Arc<ShapedLine> {
+        self.get_or_shape_for_width(key, f32::INFINITY, || (shape(), false))
+    }
+
+    /// Returns the cached line when it is complete or wider than `min_width`;
+    /// otherwise shapes a wider prefix (or full line) and updates the entry.
+    pub fn get_or_shape_for_width(
+        &mut self,
+        key: K,
+        min_width: f32,
+        shape: impl FnOnce() -> (ShapedLine, bool),
+    ) -> Arc<ShapedLine> {
         if let Some(&slot) = self.index.get(&key) {
-            self.hits += 1;
+            let entry = &self.entries[slot];
+            if !entry.truncated || f32::from(entry.line.width) > min_width {
+                self.hits += 1;
+                let line = Arc::clone(&entry.line);
+                self.unlink(slot);
+                self.link_newest(slot);
+                return line;
+            }
+            self.misses += 1;
+            let (shaped, truncated) = shape();
+            let line = Arc::new(shaped);
+            self.entries[slot].line = Arc::clone(&line);
+            self.entries[slot].truncated = truncated;
             self.unlink(slot);
             self.link_newest(slot);
-            return Arc::clone(&self.entries[slot].line);
+            return line;
         }
         self.misses += 1;
-        let line = Arc::new(shape());
+        let (shaped, truncated) = shape();
+        self.insert_new(key, Arc::new(shaped), truncated)
+    }
+
+    pub fn is_truncated(&self, key: &K) -> Option<bool> {
+        self.index
+            .get(key)
+            .map(|&slot| self.entries[slot].truncated)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn peek(&self, key: &K) -> Option<(&Arc<ShapedLine>, bool)> {
+        self.index
+            .get(key)
+            .map(|&slot| (&self.entries[slot].line, self.entries[slot].truncated))
+    }
+
+    fn insert_new(&mut self, key: K, line: Arc<ShapedLine>, truncated: bool) -> Arc<ShapedLine> {
         let entry = CacheEntry {
             key,
             line: Arc::clone(&line),
+            truncated,
             newer: NO_SLOT,
             older: NO_SLOT,
         };
@@ -169,5 +211,72 @@ mod tests {
             reshaped,
             "line 1 was the least recently used and must be evicted"
         );
+    }
+
+    #[test]
+    fn truncated_entry_hits_within_width_and_upgrades_in_place_when_widened() {
+        let platform = gpui_platform::current_platform(true);
+        let text_system =
+            gpui::WindowTextSystem::new(Arc::new(gpui::TextSystem::new(platform.text_system())));
+        let font = gpui::Font {
+            family: "Sans".into(),
+            ..Default::default()
+        };
+        let shape_n = |n: usize| {
+            let text = "a".repeat(n);
+            let run = gpui::TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: gpui::white(),
+                ..Default::default()
+            };
+            text_system.shape_line(text.into(), gpui::px(13.0), &[run], None)
+        };
+
+        let mut cache = ShapeCache::new(16);
+        let k = key(7);
+
+        let short_line = shape_n(40);
+        let short_w = f32::from(short_line.width);
+        let mid_line = shape_n(80);
+        let mid_w = f32::from(mid_line.width);
+        let full_line = shape_n(60);
+        let full_w = f32::from(full_line.width);
+        assert!(short_w < mid_w);
+
+        let first = cache.get_or_shape_for_width(k, short_w - 10.0, || (short_line.clone(), true));
+        assert_eq!(f32::from(first.width), short_w);
+        assert_eq!(cache.is_truncated(&k), Some(true));
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.misses, 1);
+
+        let hit =
+            cache.get_or_shape_for_width(k, short_w - 10.0, || panic!("wider entry must hit"));
+        assert!(Arc::ptr_eq(&first, &hit));
+        assert_eq!(cache.hits, 1);
+
+        let wider = cache.get_or_shape_for_width(k, short_w, || (mid_line.clone(), true));
+        assert_eq!(f32::from(wider.width), mid_w);
+        assert_eq!(cache.is_truncated(&k), Some(true));
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.misses, 2);
+
+        let full = cache.get_or_shape_for_width(k, mid_w + 20.0, || (full_line.clone(), false));
+        assert_eq!(f32::from(full.width), full_w);
+        assert_eq!(cache.is_truncated(&k), Some(false));
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.misses, 3);
+
+        let still_hit = cache.get_or_shape_for_width(k, 20_000.0, || {
+            panic!("complete entry must hit for any column width")
+        });
+        assert!(Arc::ptr_eq(&full, &still_hit));
+        assert_eq!(cache.hits, 2);
+
+        let k2 = key(8);
+        cache.get_or_shape_for_width(k2, short_w - 10.0, || (short_line.clone(), true));
+        let upgraded = cache.get_or_shape(k2, || full_line.clone());
+        assert_eq!(f32::from(upgraded.width), full_w);
+        assert_eq!(cache.is_truncated(&k2), Some(false));
     }
 }
