@@ -367,13 +367,21 @@ impl ClipStore {
         let canon_root = fs::canonicalize(&self.root)
             .map_err(|e| ClipStoreError::Io(format!("{}: {e}", self.root.display())))?;
         let meta_path = canon_root.join(format!("{clip_id}.meta.json"));
-        if let Ok(raw) = fs::read(&meta_path)
-            && let Ok(meta) = serde_json::from_slice::<ClipMetadata>(&raw)
-            && let Ok(ext) = validate_extension(&meta.extension)
-        {
-            let _ = fs::remove_file(canon_root.join(format!("{clip_id}.{ext}")));
+        if fs::symlink_metadata(&meta_path).is_ok() {
+            let canon_meta = Self::check_confined(&canon_root, &meta_path)?;
+            if let Ok(raw) = fs::read(&canon_meta)
+                && let Ok(meta) = serde_json::from_slice::<ClipMetadata>(&raw)
+                && meta.clip_id == clip_id
+                && let Ok(ext) = validate_extension(&meta.extension)
+            {
+                let data_path = canon_root.join(format!("{clip_id}.{ext}"));
+                if fs::symlink_metadata(&data_path).is_ok() {
+                    let canon_data = Self::check_confined(&canon_root, &data_path)?;
+                    let _ = fs::remove_file(canon_data);
+                }
+            }
+            let _ = fs::remove_file(canon_meta);
         }
-        let _ = fs::remove_file(meta_path);
         Ok(())
     }
 
@@ -406,12 +414,21 @@ impl ClipStore {
 }
 
 fn write_meta_atomic(canon_root: &Path, meta: &ClipMetadata) -> Result<(), ClipStoreError> {
+    static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
     let encoded = serde_json::to_vec_pretty(meta)
         .map_err(|e| ClipStoreError::Io(format!("encode metadata: {e}")))?;
-    let tmp = canon_root.join(format!(".{}.meta.tmp", meta.clip_id));
+    let tmp = canon_root.join(format!(
+        ".{}.{}.{seq}.meta.tmp",
+        meta.clip_id,
+        std::process::id()
+    ));
     let dest = canon_root.join(format!("{}.meta.json", meta.clip_id));
     fs::write(&tmp, &encoded).map_err(|e| ClipStoreError::Io(format!("{}: {e}", tmp.display())))?;
-    fs::rename(&tmp, &dest).map_err(|e| ClipStoreError::Io(format!("{}: {e}", dest.display())))?;
+    if let Err(e) = fs::rename(&tmp, &dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(ClipStoreError::Io(format!("{}: {e}", dest.display())));
+    }
     Ok(())
 }
 
@@ -524,6 +541,11 @@ mod tests {
             store.get(fake_id),
             Err(ClipStoreError::EscapedRoot(_))
         ));
+        assert!(matches!(
+            store.delete(fake_id),
+            Err(ClipStoreError::EscapedRoot(_))
+        ));
+        assert!(secret.exists());
         assert!(store.list().unwrap().is_empty());
 
         let _ = fs::remove_dir_all(&dir);

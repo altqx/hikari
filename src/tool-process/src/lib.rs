@@ -112,7 +112,7 @@ pub fn run_tool_streaming_stdin<E: Send>(
 
     thread::scope(|scope| {
         let feeder = scope.spawn(move || feed_stdin(stdin_pipe, &stop_for_feeder));
-        let end = drive_child(
+        let drive_res = drive_child(
             &mut child,
             stdout,
             stderr,
@@ -121,14 +121,18 @@ pub fn run_tool_streaming_stdin<E: Send>(
             limits,
             Some(&stop),
             on_output,
-        )?;
+        );
         stop.store(true, Ordering::SeqCst);
+        if drive_res.is_err() {
+            end_process_tree(&mut child);
+        }
         let feed_result = match feeder.join() {
             Ok(res) => res,
             Err(_) => {
                 return Err(io::Error::other("stdin feeder thread panicked"));
             }
         };
+        let end = drive_res?;
         Ok((end, feed_result))
     })
 }
@@ -468,6 +472,40 @@ mod tests {
         })
         .unwrap();
         assert_eq!(stalled, ToolEnd::TimedOut);
+    }
+
+    #[test]
+    fn streaming_stdin_unwinds_cleanly_when_cancelled_against_stalled_reader() {
+        let cancel = AtomicBool::new(false);
+        let limits = ToolLimits {
+            cancel: Some(&cancel),
+            ..ToolLimits::default()
+        };
+        let (end, feed_result) = run_tool_streaming_stdin(
+            shell("echo ready; exec sleep 60"),
+            limits,
+            |mut stdin, stop| -> Result<(), io::Error> {
+                let chunk = [0xABu8; 4096];
+                while !stop.load(Ordering::SeqCst) {
+                    if let Err(err) = stdin.write_all(&chunk) {
+                        if stop.load(Ordering::SeqCst) || err.kind() == io::ErrorKind::BrokenPipe {
+                            return Ok(());
+                        }
+                        return Err(err);
+                    }
+                }
+                Ok(())
+            },
+            |_, bytes| {
+                if bytes.windows(5).any(|w| w == b"ready") {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+                ControlFlow::Continue(())
+            },
+        )
+        .unwrap();
+        assert_eq!(end, ToolEnd::Cancelled);
+        assert!(feed_result.is_ok());
     }
 }
 

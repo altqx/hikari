@@ -157,6 +157,7 @@ pub struct ProbedStream {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub fps: Option<f64>,
+    pub nb_frames: Option<u64>,
     pub sample_rate: Option<u32>,
     pub channels: Option<u32>,
     pub bit_rate: Option<u64>,
@@ -175,6 +176,7 @@ pub struct ProbedChapter {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MediaProbe {
     pub format_name: String,
+    pub start_time_ms: Option<i64>,
     pub duration_ms: Option<i64>,
     pub size_bytes: Option<u64>,
     pub bit_rate: Option<u64>,
@@ -453,6 +455,12 @@ pub fn parse_ffprobe_json(bytes: &[u8]) -> Result<MediaProbe, FfmpegError> {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    let start_time_ms = format
+        .and_then(|f| f.get("start_time"))
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|d| d.is_finite())
+        .map(|s| (s * 1000.0).round() as i64);
     let duration_ms = format
         .and_then(|f| f.get("duration"))
         .and_then(Value::as_str)
@@ -523,6 +531,10 @@ pub fn parse_ffprobe_json(bytes: &[u8]) -> Result<MediaProbe, FfmpegError> {
                 .and_then(Value::as_u64)
                 .and_then(|v| u32::try_from(v).ok()),
             fps,
+            nb_frames: s
+                .get("nb_frames")
+                .and_then(Value::as_str)
+                .and_then(|v| v.parse::<u64>().ok()),
             sample_rate: s
                 .get("sample_rate")
                 .and_then(Value::as_str)
@@ -584,6 +596,7 @@ pub fn parse_ffprobe_json(bytes: &[u8]) -> Result<MediaProbe, FfmpegError> {
 
     Ok(MediaProbe {
         format_name,
+        start_time_ms,
         duration_ms,
         size_bytes,
         bit_rate,
@@ -862,26 +875,29 @@ pub fn build_fast_burn_args(
     let out_arg = safe_path_arg(staged_output)?;
     let start_ts = format_ms_timestamp(params.start_ms)?;
     let dur_ts = format_ms_timestamp(duration_ms)?;
+    let start_secs = format!("{}.{:03}", params.start_ms / 1000, params.start_ms % 1000);
 
-    let mut vf = String::from("ass=filename=sub.ass:fontsdir=fonts");
+    // Offset filtergraph PTS into episode timeline for `ass`, then zero-base output PTS.
+    let mut vf = format!(
+        "setpts=PTS+{start_secs}/TB,ass=filename=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS"
+    );
     if let Some(h) = max_h {
         vf.push_str(&format!(",scale=-2:'min(ih,{h})'"));
+    } else {
+        // yuv420p encoders require even dimensions.
+        vf.push_str(",scale=trunc(iw/2)*2:trunc(ih/2)*2");
     }
 
-    // `-copyts` before `-i` keeps original timeline PTS so `ass` matches episode timestamps;
-    // `-start_at_zero` normalizes output clip PTS back to 0.
     let mut args = vec![
         "-hide_banner".to_owned(),
         "-nostdin".to_owned(),
         "-y".to_owned(),
-        "-copyts".to_owned(),
         "-ss".to_owned(),
         start_ts,
-        "-i".to_owned(),
-        input_arg,
         "-t".to_owned(),
         dur_ts,
-        "-start_at_zero".to_owned(),
+        "-i".to_owned(),
+        input_arg,
         "-map".to_owned(),
         "0:v:0".to_owned(),
     ];
@@ -1388,7 +1404,16 @@ mod tests {
         let vf_pos = args.iter().position(|a| a == "-vf").unwrap();
         assert_eq!(
             args[vf_pos + 1],
-            "ass=filename=sub.ass:fontsdir=fonts,scale=-2:'min(ih,720)'"
+            "setpts=PTS+1.000/TB,ass=filename=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS,scale=-2:'min(ih,720)'"
+        );
+        assert!(!args.iter().any(|a| a == "-copyts" || a == "-start_at_zero"));
+        let mut unscaled = params;
+        unscaled.max_height = None;
+        let (unscaled_args, _) = build_fast_burn_args(&unscaled, &output).unwrap();
+        let unscaled_vf = unscaled_args.iter().position(|a| a == "-vf").unwrap();
+        assert_eq!(
+            unscaled_args[unscaled_vf + 1],
+            "setpts=PTS+1.000/TB,ass=filename=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2"
         );
         let safe_font = sanitize_ascii_filename("../evil:font;name.ttf", 0);
         assert_eq!(safe_font, "0_evilfontname.ttf");
@@ -1437,16 +1462,16 @@ mod tests {
             "MarginL, MarginR, MarginV, Encoding\n",
             "Style: Default,DejaVu Sans,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n",
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-            "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Test burn\n"
+            "Dialogue: 0,0:00:00.50,0:00:01.00,Default,,0,0,0,,{\\an7\\pos(0,0)\\p1}m 0 0 l 320 0 320 180 0 180{\\p0}\n"
         );
-        let fast_out = work.path.join("fast.mp4");
+        let fast_out = work.path.join("fast-offset.mp4");
         let fast = burn_clip_fast_ffmpeg(
             &tools,
             &FastBurnParams {
                 input: fixture.clone(),
                 output: fast_out.clone(),
-                start_ms: 0,
-                end_ms: 500,
+                start_ms: 500,
+                end_ms: 1000,
                 max_duration_ms: DEFAULT_BURN_CLIP_MAX_MS,
                 ass_bytes: ass.as_bytes().to_vec(),
                 fonts: Vec::new(),
@@ -1460,7 +1485,40 @@ mod tests {
         .unwrap();
         assert!(fast.bytes > 0);
         let fast_probe = probe_media(&tools, &fast_out, None).unwrap();
-        assert!(fast_probe.streams.iter().any(|s| s.codec_type == "video"));
+        let fast_video = fast_probe
+            .streams
+            .iter()
+            .find(|s| s.codec_type == "video")
+            .unwrap();
+        assert!(fast_video.nb_frames.unwrap_or(0) > 0);
+        assert!(fast_probe.streams.iter().any(|s| s.codec_type == "audio"));
+        assert!(fast_probe.duration_ms.unwrap_or(0) >= 350);
+        assert!(fast_probe.start_time_ms.unwrap_or(0).abs() <= 100);
+
+        let unburned_out = work.path.join("unburned-offset.mp4");
+        let unburned = burn_clip_fast_ffmpeg(
+            &tools,
+            &FastBurnParams {
+                input: fixture.clone(),
+                output: unburned_out.clone(),
+                start_ms: 500,
+                end_ms: 1000,
+                max_duration_ms: DEFAULT_BURN_CLIP_MAX_MS,
+                ass_bytes: b"[Script Info]\nScriptType: v4.00+\n[Events]\n".to_vec(),
+                fonts: Vec::new(),
+                format: VideoClipFormat::Mp4,
+                max_height: None,
+                include_audio: true,
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+        assert_ne!(
+            fs::read(&fast_out).unwrap(),
+            fs::read(&unburned_out).unwrap()
+        );
+        assert!(unburned.bytes > 0);
 
         let piped_out = work.path.join("piped.webm");
         let piped = burn_clip_piped_bgra(

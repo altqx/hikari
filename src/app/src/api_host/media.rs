@@ -7,7 +7,7 @@ use gpui::App;
 use hikari_api::{
     ApiError, ApiResult, AudioInfo, AudioPeaks, AudioPeaksError, BurnClipRequest, BurnModeChoice,
     BurnRendererChoice, CollectedMuxFont, CollectedMuxFonts, ExtractAudioRequest, KeyframesHost,
-    MediaHost, MediaInspectRequest, MediaMuxHost, MuxRunRequest, OverlayFrame, RenderHost,
+    MediaHost, MediaInspectRequest, MediaMuxHost, MuxJobSpec, OverlayFrame, RenderHost,
     SmallFrames, VideoFrameData, VideoFrameRequest, errors as api_errors,
     media_mux_ops::resolve_burn_backend,
 };
@@ -119,33 +119,31 @@ impl OpenVideo {
         }
     }
 
-    pub(super) fn frames_in_range(&self, start_ms: i64, end_ms: i64) -> Vec<(u64, i64)> {
+    pub(super) fn frames_in_range(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        fps_num: u32,
+        fps_den: u32,
+    ) -> Vec<(u64, i64)> {
         let Ok(total) = u64::try_from(self.meta.frame_count) else {
             return Vec::new();
         };
         if total == 0 {
             return Vec::new();
         }
-        let (mut low, mut high) = (0u64, total);
-        while low < high {
-            let mid = low + (high - low) / 2;
-            if self.start_ms(mid).unwrap_or(i64::MAX) < start_ms {
-                low = mid + 1;
-            } else {
-                high = mid;
+        sample_frame_grid(start_ms, end_ms, fps_num, fps_den, |pts_ms| {
+            let (mut low, mut high) = (0u64, total);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if self.start_ms(mid)? <= pts_ms {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
             }
-        }
-        let mut out = Vec::new();
-        for frame in low..total {
-            let Some(pts) = self.start_ms(frame) else {
-                break;
-            };
-            if pts >= end_ms && !out.is_empty() {
-                break;
-            }
-            out.push((frame, pts));
-        }
-        out
+            Some(low.saturating_sub(1))
+        })
     }
 
     fn start_ms(&self, frame: u64) -> Option<i64> {
@@ -583,12 +581,19 @@ impl MediaMuxHost for MediaMuxPort<'_> {
         }
     }
 
-    fn run_mux(&mut self, request: MuxRunRequest) -> Option<ApiResult> {
+    fn plan_mux(&mut self, spec: MuxJobSpec) -> Option<ApiResult> {
         match self
             .slow
             .borrow_mut()
-            .ask(Wanted::MuxRun(Box::new(request)))?
+            .ask(Wanted::MuxPlan(Box::new(spec)))?
         {
+            Done::MediaMux(res) => Some(res),
+            _ => None,
+        }
+    }
+
+    fn run_mux(&mut self, spec: MuxJobSpec) -> Option<ApiResult> {
+        match self.slow.borrow_mut().ask(Wanted::MuxRun(Box::new(spec)))? {
             Done::MediaMux(res) => Some(res),
             _ => None,
         }
@@ -611,7 +616,7 @@ impl MediaMuxHost for MediaMuxPort<'_> {
             let Some(video) = self
                 .video
                 .as_ref()
-                .filter(|v| v.path() == request.video_path)
+                .filter(|v| hikari_matroska::mux::is_same_file(v.path(), &request.video_path))
             else {
                 return Some(Err(Box::new(ApiError::new(
                     api_errors::UNAVAILABLE,
@@ -625,7 +630,7 @@ impl MediaMuxHost for MediaMuxPort<'_> {
                 ))));
             };
             let (fps_num, fps_den) = video.fps_fraction();
-            let frames = video.frames_in_range(request.start_ms, request.end_ms);
+            let frames = video.frames_in_range(request.start_ms, request.end_ms, fps_num, fps_den);
             if frames.is_empty() {
                 return Some(Err(Box::new(ApiError::new(
                     api_errors::INVALID_PARAMS,
@@ -657,5 +662,64 @@ impl MediaMuxHost for MediaMuxPort<'_> {
             Done::MediaMux(res) => Some(res),
             _ => None,
         }
+    }
+}
+
+fn sample_frame_grid(
+    start_ms: i64,
+    end_ms: i64,
+    fps_num: u32,
+    fps_den: u32,
+    mut frame_at_ms: impl FnMut(i64) -> Option<u64>,
+) -> Vec<(u64, i64)> {
+    if end_ms <= start_ms || fps_num == 0 || fps_den == 0 {
+        return Vec::new();
+    }
+    let num = i128::from(fps_num);
+    let den = i128::from(fps_den);
+    let mut out = Vec::new();
+    let mut i = 0i128;
+    loop {
+        let offset_ms = (i * 1000 * den + num / 2) / num;
+        let pts_ms = start_ms.saturating_add(i64::try_from(offset_ms).unwrap_or(i64::MAX));
+        if pts_ms >= end_ms && !out.is_empty() {
+            break;
+        }
+        let Some(frame) = frame_at_ms(pts_ms) else {
+            break;
+        };
+        out.push((frame, pts_ms));
+        i += 1;
+        if pts_ms >= end_ms {
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sample_frame_grid;
+
+    #[test]
+    fn sample_frame_grid_handles_vfr_still_cards_and_mid_frame_starts() {
+        let vfr_pts = [0i64, 5000, 5042];
+        let lookup = |ms: i64| -> Option<u64> {
+            let idx = vfr_pts.partition_point(|&t| t <= ms);
+            Some(idx.saturating_sub(1) as u64)
+        };
+        let still = sample_frame_grid(1000, 3000, 24, 1, lookup);
+        assert_eq!(still.len(), 48);
+        assert!(still.iter().all(|&(f, _)| f == 0));
+        assert_eq!(still.first().unwrap().1, 1000);
+        assert!(still.last().unwrap().1 < 3000);
+
+        let cfr_pts: Vec<i64> = (0..20).map(|k| (k * 1000 + 12) / 24).collect();
+        let cfr_lookup = |ms: i64| -> Option<u64> {
+            let idx = cfr_pts.partition_point(|&t| t <= ms);
+            Some(idx.saturating_sub(1) as u64)
+        };
+        let mid = sample_frame_grid(20, 100, 24, 1, cfr_lookup);
+        assert_eq!(mid, vec![(0, 20), (1, 62)]);
     }
 }

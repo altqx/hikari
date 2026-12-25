@@ -4,7 +4,7 @@ use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, Subtitl
 use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_hss_session::GeneratedView;
 use hikari_matroska::ffmpeg::{AudioClipFormat, FfmpegTools, VideoClipFormat, find_ffmpeg};
-use hikari_matroska::mux::{MkvToolNixTools, MuxPlan, find_mkvtoolnix};
+use hikari_matroska::mux::{ChapterSourceChoice, MkvToolNixTools, find_mkvtoolnix};
 use hikari_seams::RegexEngine;
 use hikari_tools::problems::Problems;
 use hikari_vcs::{AskedGit, VcsFailure, VcsPort};
@@ -677,14 +677,23 @@ pub struct ExtractAudioRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MuxRunRequest {
-    pub plan: MuxPlan,
-    pub overwrite: bool,
-    pub staged_subtitle_ass: Option<(PathBuf, Vec<u8>)>,
-    pub staged_fonts: Vec<CollectedMuxFont>,
+pub struct MuxJobSpec {
+    pub video_path: PathBuf,
+    pub output_path: PathBuf,
     pub display_output: String,
-    pub duration_ms: Option<i64>,
+    pub subtitle_ass: Option<Vec<u8>>,
+    pub subtitle_language: Option<String>,
+    pub subtitle_name: Option<String>,
+    pub title: Option<String>,
+    pub fonts: Vec<CollectedMuxFont>,
+    pub missing_fonts: Vec<String>,
+    pub warnings: Vec<String>,
+    pub chapters: ChapterSourceChoice,
     pub split: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub keep_source_subtitles: bool,
+    pub track_ids: Option<Vec<u64>>,
+    pub overwrite: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -750,7 +759,11 @@ pub trait MediaMuxHost {
         None
     }
     /// `None` while off-UI-thread work still runs; the host invokes the call again once done.
-    fn run_mux(&mut self, _request: MuxRunRequest) -> Option<ApiResult> {
+    fn plan_mux(&mut self, _spec: MuxJobSpec) -> Option<ApiResult> {
+        None
+    }
+    /// `None` while off-UI-thread work still runs; the host invokes the call again once done.
+    fn run_mux(&mut self, _spec: MuxJobSpec) -> Option<ApiResult> {
         None
     }
     /// `None` while off-UI-thread work still runs; the host invokes the call again once done.

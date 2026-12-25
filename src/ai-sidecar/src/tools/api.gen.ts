@@ -3198,10 +3198,8 @@ export type MuxPlanParams = {
     title?: string;
     /** Collect and attach fonts used by the subtitles (default true). */
     includeFonts?: boolean;
-    /** Subset collected fonts (default false). */
-    subsetFonts?: boolean;
     /** Chapter source selection. */
-    chapters?: "video" | "hss" | "none";
+    chapters?: "video" | "none";
     /** Optional cut start timestamp in milliseconds. */
     startMs?: number;
     /** Optional cut end timestamp in milliseconds. */
@@ -3266,10 +3264,8 @@ export type MuxCutParams = {
     title?: string;
     /** Collect and attach fonts used by the subtitles (default true). */
     includeFonts?: boolean;
-    /** Subset collected fonts (default false). */
-    subsetFonts?: boolean;
     /** Chapter source selection. */
-    chapters?: "video" | "hss" | "none";
+    chapters?: "video" | "none";
     /** Keep existing subtitle tracks from source video. */
     keepSourceSubtitles?: boolean;
     /** Explicit source track IDs to keep. */
@@ -3312,10 +3308,8 @@ export type MuxRunParams = {
     title?: string;
     /** Collect and attach fonts used by the subtitles (default true). */
     includeFonts?: boolean;
-    /** Subset collected fonts (default false). */
-    subsetFonts?: boolean;
     /** Chapter source selection. */
-    chapters?: "video" | "hss" | "none";
+    chapters?: "video" | "none";
     /** Optional cut start timestamp in milliseconds. */
     startMs?: number;
     /** Optional cut end timestamp in milliseconds. */

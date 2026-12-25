@@ -70,7 +70,7 @@ pub use host::{
     DialogAnswer, DialogControlInfo, DocumentHost, EffectsHost, ExtractAudioRequest, FileHost,
     FontHost, FormatInfo, GitHost, KaraokeHost, KaraokeTemplaterHost, KeyframesHost, LuaRun,
     LuaScript, LuaStart, MacroInfo, MacroRequest, MacroStart, MediaHost, MediaInspectRequest,
-    MediaMuxHost, MediaStreamInfo, MuxRunRequest, OperationDelegate, OverlayFrame, PanelHost,
+    MediaMuxHost, MediaStreamInfo, MuxJobSpec, OperationDelegate, OverlayFrame, PanelHost,
     PanelState, PixelRect, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun,
     PluginState, PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState,
     RenderHost, SettingInfo, SettingRefusal, SettingsHost, SmallFrames, StagedFile,

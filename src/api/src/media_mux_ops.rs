@@ -27,7 +27,7 @@ use crate::clip_store::{ClipCommit, ClipMetadata, ClipStore, ClipStoreError, is_
 use crate::file_ops::{resolve_confined_output, resolve_granted_media_input};
 use crate::host::{
     ApiHost, BurnClipRequest, BurnModeChoice, BurnRendererChoice, CollectedMuxFont,
-    ExtractAudioRequest, MediaInspectRequest, MuxRunRequest,
+    ExtractAudioRequest, MediaInspectRequest, MuxJobSpec,
 };
 use crate::media_ops::{no_line, with_only_line};
 use crate::operations::resolve_document;
@@ -517,19 +517,7 @@ pub(crate) fn op_media_extract_audio(
     }
 }
 
-struct PreparedMux {
-    plan: MuxPlan,
-    display_output: String,
-    staged_subtitle_ass: Option<(PathBuf, Vec<u8>)>,
-    staged_fonts: Vec<CollectedMuxFont>,
-    missing_fonts: Vec<String>,
-    warnings: Vec<String>,
-    duration_ms: Option<i64>,
-    split: Option<String>,
-    source: MuxSource,
-}
-
-fn prepare_mux(
+fn prepare_mux_spec(
     api: &mut Api,
     host: &mut ApiHost<'_>,
     caller: &Caller,
@@ -537,7 +525,7 @@ fn prepare_mux(
     require_output: bool,
     require_cut_range: bool,
     overwrite: bool,
-) -> Result<PreparedMux, Box<ApiError>> {
+) -> Result<MuxJobSpec, Box<ApiError>> {
     let (video_path, video_name, _) = resolve_media_source(
         api,
         host,
@@ -562,13 +550,6 @@ fn prepare_mux(
                     errors::REFUSED,
                     "Output path cannot overwrite the input video.",
                     json!({ "reason": "unsafe_output" }),
-                ));
-            }
-            if require_output && !overwrite && real.exists() {
-                return Err(err_with(
-                    errors::REFUSED,
-                    format!("\"{disp}\" already exists; pass overwrite: true to replace it."),
-                    json!({ "reason": "exists", "path": disp }),
                 ));
             }
             (real, disp)
@@ -640,71 +621,39 @@ fn prepare_mux(
         .get("subsetFonts")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    if subset_fonts {
+        return Err(err_with(
+            errors::INVALID_PARAMS,
+            "subsetFonts=true is not supported yet; pass subsetFonts=false to attach full collected fonts.",
+            json!({ "pointer": "/subsetFonts" }),
+        ));
+    }
     let keep_source_subtitles = params
         .get("keepSourceSubtitles")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let chapters_choice = match params.get("chapters").and_then(Value::as_str) {
+    let chapters = match params.get("chapters").and_then(Value::as_str) {
         None | Some("video") => ChapterSourceChoice::Video,
-        Some("hss") => ChapterSourceChoice::Hss,
         Some("none") => ChapterSourceChoice::None,
+        Some("hss") => {
+            return Err(err_with(
+                errors::INVALID_PARAMS,
+                "chapters=\"hss\" is not supported yet; use \"video\" or \"none\".",
+                json!({ "pointer": "/chapters" }),
+            ));
+        }
         Some(other) => {
             return Err(err_with(
                 errors::INVALID_PARAMS,
-                format!("Unknown chapters mode \"{other}\"; expected video, hss, or none."),
+                format!("Unknown chapters mode \"{other}\"; expected video or none."),
                 json!({ "pointer": "/chapters" }),
             ));
         }
     };
-    let explicit_track_ids: Option<BTreeSet<u64>> = params
+    let track_ids: Option<Vec<u64>> = params
         .get("trackIds")
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(Value::as_u64).collect());
-
-    let tools = host
-        .media_mux
-        .as_deref()
-        .ok_or_else(|| err(errors::UNAVAILABLE, "Muxing is not available on this host."))?
-        .mkvtoolnix()
-        .map_err(|msg| {
-            err_with(
-                errors::UNAVAILABLE,
-                msg,
-                json!({ "reason": "mkvmerge_missing" }),
-            )
-        })?;
-    let source = read_source(&tools, &video_path, None).map_err(map_mux_error)?;
-    if !source.has_video() {
-        return Err(err_with(
-            errors::REFUSED,
-            "Source file has no video track.",
-            json!({ "reason": "no_video" }),
-        ));
-    }
-
-    let mut tracks = Vec::new();
-    for track in &source.tracks {
-        let keep = if let Some(ref allowed) = explicit_track_ids {
-            allowed.contains(&track.id)
-        } else if track.track_type == TrackType::Subtitles {
-            keep_source_subtitles && !track.from_earlier_hikarisub_mux
-        } else {
-            true
-        };
-        let mut planned = MuxTrackPlan {
-            keep,
-            from_source: true,
-            name: track.name.clone(),
-            language: Some(track.effective_language().to_owned()),
-            flags: track.flags,
-            source_bytes: track.bytes,
-            ..MuxTrackPlan::new(&video_path, track.id, track.track_type, track.codec.clone())
-        };
-        if track.track_type == TrackType::Subtitles {
-            planned.flags.default = Some(false);
-        }
-        tracks.push(planned);
-    }
 
     let doc_choice = if params.get("document").is_some()
         || host
@@ -728,18 +677,98 @@ fn prepare_mux(
         None
     };
 
-    let mut staged_subtitle_ass = None;
-    let mut staged_fonts = Vec::new();
+    let mut subtitle_ass = None;
+    let mut fonts = Vec::new();
     let mut missing_fonts = Vec::new();
     let mut warnings = Vec::new();
-    let mut attachments = Vec::new();
 
     if let Some((doc_id, subtitle_doc)) = doc_choice {
-        let ass_bytes = encode_ass(subtitle_doc.parts(), SaveOptions::default());
+        subtitle_ass = Some(encode_ass(subtitle_doc.parts(), SaveOptions::default()));
+        if include_fonts && let Some(mm) = host.media_mux.as_deref_mut() {
+            let collected = mm.collect_fonts(doc_id, &subtitle_doc, Some(&video_path));
+            missing_fonts = collected.missing;
+            warnings.extend(collected.warnings);
+            fonts = collected.fonts;
+        }
+    }
+
+    Ok(MuxJobSpec {
+        video_path,
+        output_path,
+        display_output,
+        subtitle_ass,
+        subtitle_language,
+        subtitle_name,
+        title,
+        fonts,
+        missing_fonts,
+        warnings,
+        chapters,
+        split,
+        duration_ms,
+        keep_source_subtitles,
+        track_ids,
+        overwrite,
+    })
+}
+
+fn build_mux_plan_from_spec(
+    spec: &MuxJobSpec,
+    tools: &MkvToolNixTools,
+    cancel: Option<&AtomicBool>,
+) -> Result<(MuxPlan, MuxSource, Option<PathBuf>), Box<ApiError>> {
+    let source = read_source(tools, &spec.video_path, cancel).map_err(map_mux_error)?;
+    if !source.has_video() {
+        return Err(err_with(
+            errors::REFUSED,
+            "Source file has no video track.",
+            json!({ "reason": "no_video" }),
+        ));
+    }
+
+    let explicit_track_ids: Option<BTreeSet<u64>> = spec
+        .track_ids
+        .as_ref()
+        .map(|ids| ids.iter().copied().collect());
+    let mut tracks = Vec::new();
+    for track in &source.tracks {
+        let keep = if let Some(ref allowed) = explicit_track_ids {
+            allowed.contains(&track.id)
+        } else if track.track_type == TrackType::Subtitles {
+            spec.keep_source_subtitles && !track.from_earlier_hikarisub_mux
+        } else {
+            true
+        };
+        let mut planned = MuxTrackPlan {
+            keep,
+            from_source: true,
+            name: track.name.clone(),
+            language: Some(track.effective_language().to_owned()),
+            flags: track.flags,
+            source_bytes: track.bytes,
+            ..MuxTrackPlan::new(
+                &spec.video_path,
+                track.id,
+                track.track_type,
+                track.codec.clone(),
+            )
+        };
+        if track.track_type == TrackType::Subtitles {
+            planned.flags.default = Some(false);
+        }
+        tracks.push(planned);
+    }
+
+    let mut subtitle_placeholder = None;
+    if spec.subtitle_ass.is_some() {
         let placeholder = PathBuf::from("hikari-staged-subtitles.ass");
         tracks.push(MuxTrackPlan {
-            name: subtitle_name,
-            language: Some(subtitle_language.unwrap_or_else(|| "und".to_owned())),
+            name: spec.subtitle_name.clone(),
+            language: Some(
+                spec.subtitle_language
+                    .clone()
+                    .unwrap_or_else(|| "und".to_owned()),
+            ),
             flags: TrackFlags {
                 default: Some(true),
                 enabled: Some(true),
@@ -747,36 +776,30 @@ fn prepare_mux(
             },
             ..MuxTrackPlan::new(&placeholder, 0, TrackType::Subtitles, "SubStationAlpha")
         });
-        staged_subtitle_ass = Some((placeholder, ass_bytes));
-
-        if include_fonts && let Some(mm) = host.media_mux.as_deref_mut() {
-            let collected = mm.collect_fonts(doc_id, &subtitle_doc, Some(&video_path));
-            missing_fonts = collected.missing;
-            warnings.extend(collected.warnings);
-            for font in collected.fonts {
-                let mime = font_mime_type(&font.name, false).to_owned();
-                let path = font
-                    .path
-                    .clone()
-                    .unwrap_or_else(|| PathBuf::from(&font.name));
-                attachments.push(MuxAttachmentPlan {
-                    path,
-                    name: font.name.clone(),
-                    mime_type: mime,
-                    description: None,
-                    keep: true,
-                    is_font: true,
-                });
-                staged_fonts.push(font);
-            }
-        }
+        subtitle_placeholder = Some(placeholder);
     }
+
+    let attachments: Vec<MuxAttachmentPlan> = spec
+        .fonts
+        .iter()
+        .map(|font| MuxAttachmentPlan {
+            path: font
+                .path
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(&font.name)),
+            name: font.name.clone(),
+            mime_type: font_mime_type(&font.name, false).to_owned(),
+            description: None,
+            keep: true,
+            is_font: true,
+        })
+        .collect();
 
     let source_attachments = source
         .attachments
         .iter()
         .map(|a| SourceAttachmentPlan {
-            source_file: video_path.clone(),
+            source_file: spec.video_path.clone(),
             id: a.id,
             name: a.file_name.clone(),
             size: a.size,
@@ -784,35 +807,25 @@ fn prepare_mux(
         })
         .collect();
 
-    let webm_mode = output_path
+    let webm_mode = spec
+        .output_path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("webm"));
 
     let plan = MuxPlan {
-        output_path,
-        title: title.or_else(|| source.title.clone()),
+        output_path: spec.output_path.clone(),
+        title: spec.title.clone().or_else(|| source.title.clone()),
         tracks,
         source_attachments,
         attachments,
-        chapters_choice,
-        subset_fonts,
+        chapters_choice: spec.chapters,
+        subset_fonts: false,
         webm_mode,
-        split: split.clone(),
+        split: spec.split.clone(),
         ..MuxPlan::default()
     };
-
-    Ok(PreparedMux {
-        plan,
-        display_output,
-        staged_subtitle_ass,
-        staged_fonts,
-        missing_fonts,
-        warnings,
-        duration_ms,
-        split,
-        source,
-    })
+    Ok((plan, source, subtitle_placeholder))
 }
 
 fn effective_subtitle_document(
@@ -833,68 +846,17 @@ pub(crate) fn op_mux_plan(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let prepared = prepare_mux(api, host, caller, params, false, false, true)?;
-    let tools = host
-        .media_mux
-        .as_deref()
-        .ok_or_else(|| err(errors::UNAVAILABLE, "Muxing is not available on this host."))?
-        .mkvtoolnix()
-        .map_err(|msg| {
-            err_with(
-                errors::UNAVAILABLE,
-                msg,
-                json!({ "reason": "mkvmerge_missing" }),
-            )
-        })?;
-    let argv = build_mkvmerge_options(&prepared.plan, tools.version).map_err(map_mux_error)?;
-
-    let tracks: Vec<Value> = prepared
-        .plan
-        .tracks
-        .iter()
-        .map(|t| {
-            let mut obj = json!({
-                "sourceTrackId": t.source_track_id,
-                "type": t.track_type,
-                "codec": t.codec,
-                "keep": t.keep,
-                "fromSource": t.from_source,
-            });
-            if let Some(lang) = &t.language {
-                obj["language"] = json!(lang);
-            }
-            if let Some(name) = &t.name {
-                obj["name"] = json!(name);
-            }
-            obj
-        })
-        .collect();
-    let attachments: Vec<Value> = prepared
-        .plan
-        .attachments
-        .iter()
-        .map(|a| {
-            json!({
-                "name": a.name,
-                "mimeType": a.mime_type,
-                "isFont": a.is_font,
-                "keep": a.keep,
-            })
-        })
-        .collect();
-
-    Ok(json!({
-        "outputPath": prepared.display_output,
-        "container": if prepared.plan.webm_mode { "WebM" } else { "Matroska" },
-        "sourceContainer": prepared.source.container_type,
-        "isCut": prepared.split.is_some(),
-        "split": prepared.split,
-        "tracks": tracks,
-        "attachments": attachments,
-        "missingFonts": prepared.missing_fonts,
-        "warnings": prepared.warnings,
-        "argv": argv,
-    }))
+    if host.media_mux.is_none() {
+        return fail(errors::UNAVAILABLE, "Muxing is not available on this host.");
+    }
+    let spec = prepare_mux_spec(api, host, caller, params, false, false, true)?;
+    let Some(mm) = host.media_mux.as_deref_mut() else {
+        return fail(errors::UNAVAILABLE, "Muxing is not available on this host.");
+    };
+    match mm.plan_mux(spec) {
+        Some(res) => res,
+        None => fail(errors::BUSY, "Waiting for mux plan."),
+    }
 }
 
 pub(crate) fn op_mux_cut(
@@ -922,11 +884,14 @@ fn run_mux_operation(
     params: &Value,
     require_cut_range: bool,
 ) -> ApiResult {
+    if host.media_mux.is_none() {
+        return fail(errors::UNAVAILABLE, "Muxing is not available on this host.");
+    }
     let overwrite = params
         .get("overwrite")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let prepared = prepare_mux(
+    let spec = prepare_mux_spec(
         api,
         host,
         caller,
@@ -935,29 +900,10 @@ fn run_mux_operation(
         require_cut_range,
         overwrite,
     )?;
-    if !overwrite && prepared.plan.output_path.exists() {
-        return fail_with(
-            errors::REFUSED,
-            format!(
-                "\"{}\" already exists; pass overwrite: true to replace it.",
-                prepared.display_output
-            ),
-            json!({ "reason": "exists", "path": prepared.display_output }),
-        );
-    }
-    let request = MuxRunRequest {
-        plan: prepared.plan,
-        overwrite,
-        staged_subtitle_ass: prepared.staged_subtitle_ass,
-        staged_fonts: prepared.staged_fonts,
-        display_output: prepared.display_output,
-        duration_ms: prepared.duration_ms,
-        split: prepared.split,
-    };
     let Some(mm) = host.media_mux.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "Muxing is not available on this host.");
     };
-    match mm.run_mux(request) {
+    match mm.run_mux(spec) {
         Some(res) => res,
         None => fail(errors::BUSY, "Waiting for muxing."),
     }
@@ -1456,17 +1402,83 @@ impl Drop for MuxStagingDir {
     }
 }
 
+/// Dry-runs `mux.plan` off the UI thread (`mkvmerge -J` + argv generation).
+pub fn execute_mux_plan(
+    spec: &MuxJobSpec,
+    tools: &MkvToolNixTools,
+    cancel: Option<&AtomicBool>,
+) -> ApiResult {
+    let (plan, source, _) = build_mux_plan_from_spec(spec, tools, cancel)?;
+    let argv = build_mkvmerge_options(&plan, tools.version).map_err(map_mux_error)?;
+
+    let tracks: Vec<Value> = plan
+        .tracks
+        .iter()
+        .map(|t| {
+            let mut obj = json!({
+                "sourceTrackId": t.source_track_id,
+                "type": t.track_type,
+                "codec": t.codec,
+                "keep": t.keep,
+                "fromSource": t.from_source,
+            });
+            if let Some(lang) = &t.language {
+                obj["language"] = json!(lang);
+            }
+            if let Some(name) = &t.name {
+                obj["name"] = json!(name);
+            }
+            obj
+        })
+        .collect();
+    let attachments: Vec<Value> = plan
+        .attachments
+        .iter()
+        .map(|a| {
+            json!({
+                "name": a.name,
+                "mimeType": a.mime_type,
+                "isFont": a.is_font,
+                "keep": a.keep,
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "outputPath": spec.display_output,
+        "container": if plan.webm_mode { "WebM" } else { "Matroska" },
+        "sourceContainer": source.container_type,
+        "isCut": spec.split.is_some(),
+        "split": spec.split,
+        "tracks": tracks,
+        "attachments": attachments,
+        "missingFonts": spec.missing_fonts,
+        "warnings": spec.warnings,
+        "argv": argv,
+    }))
+}
+
 /// Executes `mux.cut` or `mux.run` off the UI thread using `run_mkvmerge` with atomic verification.
 pub fn execute_mux_run(
-    request: &MuxRunRequest,
+    spec: &MuxJobSpec,
     tools: &MkvToolNixTools,
     cancel: Option<&AtomicBool>,
     mut on_progress: impl FnMut(u8),
 ) -> ApiResult {
+    if !spec.overwrite && spec.output_path.exists() {
+        return fail_with(
+            errors::REFUSED,
+            format!(
+                "\"{}\" already exists; pass overwrite: true to replace it.",
+                spec.display_output
+            ),
+            json!({ "reason": "exists", "path": spec.display_output }),
+        );
+    }
+    let (mut plan, _, subtitle_placeholder) = build_mux_plan_from_spec(spec, tools, cancel)?;
     let stage = MuxStagingDir::create()?;
-    let mut plan = request.plan.clone();
 
-    if let Some((placeholder, ass_bytes)) = &request.staged_subtitle_ass {
+    if let (Some(placeholder), Some(ass_bytes)) = (&subtitle_placeholder, &spec.subtitle_ass) {
         let staged_ass = stage.path.join("subtitles.ass");
         fs::write(&staged_ass, ass_bytes).map_err(|e| {
             err(
@@ -1481,7 +1493,7 @@ pub fn execute_mux_run(
         }
     }
 
-    for (idx, font) in request.staged_fonts.iter().enumerate() {
+    for (idx, font) in spec.fonts.iter().enumerate() {
         if let Some(bytes) = &font.bytes {
             let safe_ext = Path::new(&font.name)
                 .extension()
@@ -1501,7 +1513,7 @@ pub fn execute_mux_run(
         }
     }
 
-    let may_replace = if request.overwrite {
+    let may_replace = if spec.overwrite {
         MayReplace::anything()
     } else {
         MayReplace::default()
@@ -1547,7 +1559,7 @@ pub fn execute_mux_run(
         .map(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or(&request.display_output)
+                .unwrap_or(&spec.display_output)
                 .to_owned()
         })
         .collect();
@@ -1556,7 +1568,7 @@ pub fn execute_mux_run(
         + plan.source_attachments.iter().filter(|a| a.keep).count();
 
     let mut out = json!({
-        "outputPath": request.display_output,
+        "outputPath": spec.display_output,
         "outputs": outputs,
         "bytes": bytes,
         "warnings": outcome.warnings,
@@ -1564,10 +1576,10 @@ pub fn execute_mux_run(
         "trackCount": track_count,
         "attachmentCount": attachment_count,
     });
-    if let Some(dur) = request.duration_ms {
+    if let Some(dur) = spec.duration_ms {
         out["durationMs"] = json!(dur);
     }
-    if let Some(split) = &request.split {
+    if let Some(split) = &spec.split {
         out["split"] = json!(split);
     }
     Ok(out)
@@ -1861,12 +1873,19 @@ mod tests {
             let store = ClipStore::new(self.clips_dir.clone());
             Some(execute_extract_audio(&request, &store, &ff, None, |_| {}))
         }
-        fn run_mux(&mut self, request: MuxRunRequest) -> Option<ApiResult> {
+        fn plan_mux(&mut self, spec: MuxJobSpec) -> Option<ApiResult> {
             let tools = match self.mkvtoolnix() {
                 Ok(t) => t,
                 Err(msg) => return Some(fail(errors::UNAVAILABLE, msg)),
             };
-            Some(execute_mux_run(&request, &tools, None, |_| {}))
+            Some(execute_mux_plan(&spec, &tools, None))
+        }
+        fn run_mux(&mut self, spec: MuxJobSpec) -> Option<ApiResult> {
+            let tools = match self.mkvtoolnix() {
+                Ok(t) => t,
+                Err(msg) => return Some(fail(errors::UNAVAILABLE, msg)),
+            };
+            Some(execute_mux_run(&spec, &tools, None, |_| {}))
         }
         fn burn_clip(&mut self, request: BurnClipRequest) -> Option<ApiResult> {
             let ff = match self.ffmpeg() {
@@ -1978,7 +1997,6 @@ mod tests {
             ..ApiHost::default()
         };
 
-        // Path traversal rejected on inspect and mux.cut
         let err_inspect = op_media_inspect(
             &mut api,
             &mut host,
@@ -1997,7 +2015,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(err_cut_trav.code, errors::NOT_GRANTED);
 
-        // Leading dash filename injection rejected
         let err_dash = op_mux_cut(
             &mut api,
             &mut host,
@@ -2007,7 +2024,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(err_dash.code, errors::INVALID_PARAMS);
 
-        // Subtitles output refused
         let err_sub = op_mux_cut(
             &mut api,
             &mut host,
@@ -2017,7 +2033,19 @@ mod tests {
         .unwrap_err();
         assert_eq!(err_sub.code, errors::INVALID_PARAMS);
 
-        // Overwrite protection refuses existing output when overwrite is false/omitted
+        let err_hss_ch =
+            op_mux_plan(&mut api, &mut host, &caller, &json!({ "chapters": "hss" })).unwrap_err();
+        assert_eq!(err_hss_ch.code, errors::INVALID_PARAMS);
+
+        let err_subset = op_mux_plan(
+            &mut api,
+            &mut host,
+            &caller,
+            &json!({ "subsetFonts": true }),
+        )
+        .unwrap_err();
+        assert_eq!(err_subset.code, errors::INVALID_PARAMS);
+
         let err_exists = op_mux_cut(
             &mut api,
             &mut host,
@@ -2029,7 +2057,6 @@ mod tests {
         assert_eq!(err_exists.data["reason"], "exists");
         assert_eq!(fs::read(&existing).unwrap(), b"keep-me");
 
-        // Audio extraction duration cap (> 20 min) rejected
         let err_audio_cap = op_media_extract_audio(
             &mut api,
             &mut host,
@@ -2039,7 +2066,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(err_audio_cap.code, errors::INVALID_PARAMS);
 
-        // Burn clip duration cap (> default 60 s and > hard 180 s) rejected
         let err_burn_cap = op_media_burn_clip(
             &mut api,
             &mut host,
@@ -2058,7 +2084,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(err_burn_hard.code, errors::INVALID_PARAMS);
 
-        // VSFilterMod + fast mode rejected explicitly (never silently falls back to libass)
         let err_vsf_fast = op_media_burn_clip(
             &mut api,
             &mut host,
@@ -2068,9 +2093,109 @@ mod tests {
         .unwrap_err();
         assert_eq!(err_vsf_fast.code, errors::INVALID_PARAMS);
 
-        // Invalid clip id rejected on clips.read
         let err_clip = op_clips_read(&host, &json!({ "clipId": "../secret" })).unwrap_err();
         assert_eq!(err_clip.code, errors::INVALID_PARAMS);
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    struct TwoPassSlowMuxHost {
+        active_video: PathBuf,
+        pending: Option<MuxJobSpec>,
+        done: Option<ApiResult>,
+    }
+
+    impl MediaMuxHost for TwoPassSlowMuxHost {
+        fn active_video_path(&self) -> Option<PathBuf> {
+            Some(self.active_video.clone())
+        }
+        fn run_mux(&mut self, spec: MuxJobSpec) -> Option<ApiResult> {
+            if let Some(res) = self.done.clone() {
+                return Some(res);
+            }
+            self.pending = Some(spec);
+            None
+        }
+    }
+
+    #[test]
+    fn mux_cut_two_pass_slow_work_replay_succeeds_with_overwrite_false() {
+        let Some(fixture) = fixture_webm() else {
+            return;
+        };
+        let Ok(mkv) = find_mkvtoolnix(None, None) else {
+            return;
+        };
+        let ws = temp_workspace("slow-replay");
+        let local_video = ws.join("sample.webm");
+        fs::copy(&fixture, &local_video).unwrap();
+
+        let mut api = Api::new();
+        let caller = Caller {
+            id: "ai:slow".to_owned(),
+            reviewed: true,
+            ..Caller::default()
+        };
+        let folder_handle = api.grant_folder(&caller.id, &ws.to_string_lossy(), true);
+        let mut docs = TestDocs::new();
+        let mut files = TestFiles {
+            places: AppPlaces::default(),
+        };
+        let mut mm = TwoPassSlowMuxHost {
+            active_video: local_video,
+            pending: None,
+            done: None,
+        };
+        let params = json!({
+            "folder": folder_handle,
+            "path": "replayed.mkv",
+            "startMs": 0,
+            "endMs": 500,
+        });
+
+        let pass1 = {
+            let mut host = ApiHost {
+                documents: Some(&mut docs),
+                files: Some(&mut files),
+                media_mux: Some(&mut mm),
+                ..ApiHost::default()
+            };
+            op_mux_cut(&mut api, &mut host, &caller, &params)
+        };
+        assert_eq!(pass1.unwrap_err().code, errors::BUSY);
+        let queued = mm.pending.take().unwrap();
+        let worker_result = execute_mux_run(&queued, &mkv, None, |_| {});
+        assert!(worker_result.is_ok());
+        assert!(ws.join("replayed.mkv").is_file());
+        mm.done = Some(worker_result);
+
+        let pass2 = {
+            let mut host = ApiHost {
+                documents: Some(&mut docs),
+                files: Some(&mut files),
+                media_mux: Some(&mut mm),
+                ..ApiHost::default()
+            };
+            op_mux_cut(&mut api, &mut host, &caller, &params)
+        }
+        .unwrap();
+        assert!(pass2["bytes"].as_u64().unwrap() > 0);
+
+        mm.done = None;
+        let pass3 = {
+            let mut host = ApiHost {
+                documents: Some(&mut docs),
+                files: Some(&mut files),
+                media_mux: Some(&mut mm),
+                ..ApiHost::default()
+            };
+            op_mux_cut(&mut api, &mut host, &caller, &params)
+        };
+        assert_eq!(pass3.unwrap_err().code, errors::BUSY);
+        let queued_again = mm.pending.take().unwrap();
+        let conflict = execute_mux_run(&queued_again, &mkv, None, |_| {}).unwrap_err();
+        assert_eq!(conflict.code, errors::REFUSED);
+        assert_eq!(conflict.data["reason"], "exists");
 
         let _ = fs::remove_dir_all(&ws);
     }
@@ -2117,12 +2242,10 @@ mod tests {
             ..ApiHost::default()
         };
 
-        // 1. media.inspect
         let inspected = op_media_inspect(&mut api, &mut host, &caller, &json!({})).unwrap();
         assert!(!inspected["tracks"].as_array().unwrap().is_empty());
         assert!(inspected["width"].as_u64().unwrap_or(0) > 0);
 
-        // 2. media.extract_audio + clips.read
         let extracted = op_media_extract_audio(
             &mut api,
             &mut host,
@@ -2139,7 +2262,6 @@ mod tests {
         let read_back = op_clips_read(&host, &json!({ "clipId": audio_clip_id })).unwrap();
         assert_eq!(read_back["mimeType"], "audio/wav");
 
-        // 3. mux.plan + mux.cut with attached font & active document
         let planned = op_mux_plan(
             &mut api,
             &mut host,
@@ -2197,7 +2319,6 @@ mod tests {
                 .any(|a| a.file_name == "TestFont.ttf")
         );
 
-        // 4. media.burn_clip exact (vsfiltermod) AND fast (ffmpeg-libass)
         let exact_clip = op_media_burn_clip(
             &mut api,
             &mut host,
@@ -2221,8 +2342,8 @@ mod tests {
             &mut host,
             &caller,
             &json!({
-                "startMs": 0,
-                "endMs": 500,
+                "startMs": 500,
+                "endMs": 1000,
                 "renderer": "ffmpeg-libass",
                 "mode": "fast",
                 "format": "webm",

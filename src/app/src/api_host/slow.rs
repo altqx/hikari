@@ -9,11 +9,11 @@ use hikari_ai::StillWaiting;
 use hikari_api::{
     AlignRequest, AlignResult, AlignedWord, ApiError, ApiResult, AskedGit, BurnClipRequest,
     BurnModeChoice, ClipStore, ExtractAudioRequest, LuaRun, LuaScript, LuaStart, MacroRequest,
-    MacroStart, MediaInspectRequest, MuxRunRequest, OverlayFrame, PixelRect, SmallFrames,
-    VcsFailure, VideoFrameData, VideoFrameRequest, composite_overlay, errors as api_errors,
+    MacroStart, MediaInspectRequest, MuxJobSpec, OverlayFrame, PixelRect, SmallFrames, VcsFailure,
+    VideoFrameData, VideoFrameRequest, composite_overlay, errors as api_errors,
     media_mux_ops::{
         execute_burn_clip_exact, execute_burn_clip_fast, execute_extract_audio,
-        execute_media_inspect, execute_mux_run,
+        execute_media_inspect, execute_mux_plan, execute_mux_run,
     },
 };
 use hikari_audio_core::{DisplayAudio, detect_vocal_onsets};
@@ -117,7 +117,8 @@ pub(super) enum Wanted {
         request: Box<ExtractAudioRequest>,
         clips_dir: PathBuf,
     },
-    MuxRun(Box<MuxRunRequest>),
+    MuxPlan(Box<MuxJobSpec>),
+    MuxRun(Box<MuxJobSpec>),
     BurnClip {
         request: Box<BurnClipRequest>,
         clips_dir: PathBuf,
@@ -140,6 +141,7 @@ impl Wanted {
             | (Self::Git(_), Self::Git(_))
             | (Self::MediaInspect { .. }, Self::MediaInspect { .. })
             | (Self::ExtractAudio { .. }, Self::ExtractAudio { .. })
+            | (Self::MuxPlan(_), Self::MuxPlan(_))
             | (Self::MuxRun(_), Self::MuxRun(_))
             | (Self::BurnClip { .. }, Self::BurnClip { .. }) => true,
             _ => false,
@@ -332,12 +334,26 @@ impl Studio {
                     Done::MediaMux(res)
                 });
             }
-            Wanted::MuxRun(request) => {
+            Wanted::MuxPlan(spec) => {
                 let quitting = Arc::clone(&self.quitting);
                 let waiting = Arc::clone(waiting);
                 self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
                     let res = match find_mkvtoolnix(None, None) {
-                        Ok(tools) => execute_mux_run(&request, &tools, Some(&cancel), |_| {}),
+                        Ok(tools) => execute_mux_plan(&spec, &tools, Some(&cancel)),
+                        Err(e) => Err(Box::new(ApiError::new(
+                            api_errors::UNAVAILABLE,
+                            format!("{e:?}"),
+                        ))),
+                    };
+                    Done::MediaMux(res)
+                });
+            }
+            Wanted::MuxRun(spec) => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                    let res = match find_mkvtoolnix(None, None) {
+                        Ok(tools) => execute_mux_run(&spec, &tools, Some(&cancel), |_| {}),
                         Err(e) => Err(Box::new(ApiError::new(
                             api_errors::UNAVAILABLE,
                             format!("{e:?}"),
@@ -718,13 +734,18 @@ impl Desk {
     }
 }
 
-fn packed(rows: Vec<u8>, width: u32, height: u32, stride: usize) -> Option<Vec<u8>> {
+fn packed(mut rows: Vec<u8>, width: u32, height: u32, stride: usize) -> Option<Vec<u8>> {
     let row = usize::try_from(width).ok()?.checked_mul(4)?;
     let height = usize::try_from(height).ok()?;
+    let total = row.checked_mul(height)?;
     if stride == row {
-        return (rows.len() >= row.checked_mul(height)?).then_some(rows);
+        if rows.len() < total {
+            return None;
+        }
+        rows.truncate(total);
+        return Some(rows);
     }
-    let mut out = Vec::with_capacity(row.checked_mul(height)?);
+    let mut out = Vec::with_capacity(total);
     for y in 0..height {
         let start = y.checked_mul(stride)?;
         out.extend_from_slice(rows.get(start..start.checked_add(row)?)?);
@@ -792,6 +813,7 @@ fn run_burn_clip_job(
     let mut rows = Vec::new();
     let mut overlay_pixels = vec![0u8; stride * (height as usize)];
     let mut last_overlay: Option<OverlayFrame> = None;
+    let mut cached_source: Option<(u64, u32, u32, Vec<u8>)> = None;
 
     execute_burn_clip_exact(
         request,
@@ -806,13 +828,25 @@ fn run_burn_clip_job(
             let Some(&(frame_no, pts_ms)) = frames.get(idx) else {
                 return Ok(false);
             };
-            rows.clear();
-            let (fw, fh, fstride) = decoder
-                .decode_bgra(i64::try_from(frame_no).unwrap_or(i64::MAX), &mut rows)
-                .map_err(|e| FfmpegError::InvalidInput(format!("Video decode failed: {e:?}")))?;
-            let mut bgra = packed(std::mem::take(&mut rows), fw, fh, fstride).ok_or_else(|| {
-                FfmpegError::InvalidInput("Decoded frame buffer malformed.".to_owned())
-            })?;
+            let (fw, fh, mut bgra) = match &cached_source {
+                Some((cached_no, cw, ch, bytes)) if *cached_no == frame_no => {
+                    (*cw, *ch, bytes.clone())
+                }
+                _ => {
+                    rows.clear();
+                    let (dw, dh, dstride) = decoder
+                        .decode_bgra(i64::try_from(frame_no).unwrap_or(i64::MAX), &mut rows)
+                        .map_err(|e| {
+                            FfmpegError::InvalidInput(format!("Video decode failed: {e:?}"))
+                        })?;
+                    let decoded =
+                        packed(std::mem::take(&mut rows), dw, dh, dstride).ok_or_else(|| {
+                            FfmpegError::InvalidInput("Decoded frame buffer malformed.".to_owned())
+                        })?;
+                    cached_source = Some((frame_no, dw, dh, decoded.clone()));
+                    (dw, dh, decoded)
+                }
+            };
 
             renderer
                 .configure(&SubtitleRenderConfig {
@@ -907,5 +941,14 @@ mod tests {
         assert!(matches!(slow.ask(wanted(500)), Some(Done::Align(_))));
         assert!(slow.take_missing().is_none());
         assert_eq!([7, 8].map(|now| slow.frame_shown(|| now)), [7, 7]);
+    }
+
+    #[test]
+    fn packed_truncates_slack_bytes_when_stride_matches_row() {
+        let mut raw = vec![0xAAu8; 4 * 2 * 4 + 16];
+        raw[0] = 0x11;
+        let out = packed(raw, 4, 2, 16).unwrap();
+        assert_eq!(out.len(), 32);
+        assert_eq!(out[0], 0x11);
     }
 }
