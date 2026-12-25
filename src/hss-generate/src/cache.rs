@@ -8,7 +8,9 @@ use hikari_hss::{
     MotionBlock, TemplateBlock, compile_to_ass, decode_generated, encode_block, encode_generated,
     encode_hss, include_offset_of, verify_compiled_ass,
 };
-use hikari_node_effects::{GraphTarget, parse_graph};
+use hikari_node_effects::{
+    GraphTarget, ImageSourcePort, graph_image_paths, hash_image_bytes, parse_graph,
+};
 use hikari_subtitle::{StyleRecord, TextEncoding};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -377,7 +379,13 @@ impl<'a> CachedGenerators<'a> {
                 HssBlock::Effect(effect) => {
                     key.parts(effect.sources.iter().filter_map(|id| own.get(id)))
                 }
-                HssBlock::Graph(graph) => key.part(read_by_graph(graph, file.blocks)),
+                HssBlock::Graph(graph) => {
+                    key.part(read_by_graph(graph, file.blocks))
+                        .part(images_of_graph(
+                            graph,
+                            self.setup.inputs.services.images.as_deref(),
+                        ))
+                }
                 HssBlock::Motion(_) => key,
                 _ => return None,
             };
@@ -583,6 +591,30 @@ fn read_by_graph(graph: &GraphBlock, blocks: &[HssBlock]) -> Digest32 {
         _ => None,
     });
     Hasher::default().parts(read).finish()
+}
+
+fn images_of_graph(graph: &GraphBlock, images: Option<&dyn ImageSourcePort>) -> Digest32 {
+    let mut hasher = Hasher::default();
+    let Ok(body) = parse_graph(&graph.body.join("\n")) else {
+        return hasher.finish();
+    };
+    for rel in graph_image_paths(&body) {
+        hasher = hasher.part(&rel);
+        match images {
+            Some(port) => match port.load_image(&rel) {
+                Ok(bytes) => {
+                    hasher = hasher.part("ok").part(hash_image_bytes(&bytes));
+                }
+                Err(err) => {
+                    hasher = hasher.part("err").part(err.to_string());
+                }
+            },
+            None => {
+                hasher = hasher.part("none");
+            }
+        }
+    }
+    hasher.finish()
 }
 
 #[derive(Clone, Copy)]
@@ -1535,5 +1567,66 @@ actor: by hand
             (1, 1),
             "an ASS has no places, so its source is made again"
         );
+    }
+
+    #[test]
+    fn cached_graph_reruns_when_referenced_image_changes_on_disk() {
+        use hikari_node_effects::{FsImageSource, hash_image_bytes};
+
+        let cache_dir = Folder::new();
+        let project_dir = Folder::new();
+        fs::create_dir_all(&project_dir.0).unwrap();
+        let img_path = project_dir.0.join("logo.png");
+        fs::write(&img_path, b"first-image-bytes").unwrap();
+        let digest = hash_image_bytes(b"first-image-bytes");
+        let source = format!(
+            "\
+HikariSub Source 1
+seed: a2b3c4d5
+playres: 1920 1080
+
+[style Default]
+font: 60 Arial
+
+[karaoke k3m5x2qa] 0:01 0:02
+style: Default
+~ 0 hi
+
+[graph g3m5x2qa] Logo
+style: Default
+body:
+  {{
+    \"format\": 1,
+    \"seed\": 0,
+    \"nodes\": [
+      {{\"id\": \"syl\", \"type\": \"units.for_each\"}},
+      {{\"id\": \"img\", \"type\": \"textures.image\", \"fields\": {{\"file\": \"logo.png {digest}\"}}}},
+      {{\"id\": \"lv\", \"type\": \"units.texture_levels\"}},
+      {{\"id\": \"emit\", \"type\": \"output.emit\"}}
+    ],
+    \"wires\": [
+      {{\"from\": \"syl.units\", \"to\": \"lv.units\"}},
+      {{\"from\": \"img.texture\", \"to\": \"lv.texture\"}},
+      {{\"from\": \"lv.units\", \"to\": \"emit.units\"}}
+    ]
+  }}
+"
+        );
+        let cache = GeneratedCache::new(cache_dir.0.clone());
+        let runs = Counting::default();
+        let mut inputs = Inputs::default();
+        inputs.services.images = Some(Arc::new(FsImageSource::new(
+            &project_dir.0,
+            Some(&project_dir.0),
+        )));
+
+        compiled(setup(&runs, &inputs, &cache), &source);
+        assert_eq!(runs.count(), 1);
+        compiled(setup(&runs, &inputs, &cache), &source);
+        assert_eq!(runs.count(), 0, "unchanged image hits disk cache");
+
+        fs::write(&img_path, b"edited-image-bytes").unwrap();
+        compiled(setup(&runs, &inputs, &cache), &source);
+        assert_eq!(runs.count(), 1, "edited image invalidates disk cache");
     }
 }

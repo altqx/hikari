@@ -254,6 +254,11 @@ const NODES_TEXT: &[NodeTextEntry] = &[
         source_key: "Adjust",
         summary: "A texture’s values with low mapped to 0 and high to 1, clamped, and inverted if asked.",
     },
+    NodeTextEntry {
+        node_type: "textures.image",
+        source_key: "Image",
+        summary: "An image file beside the script, sampled from 0 to 1 for tracing into vector drawings. Cannot export to template lines.",
+    },
 ];
 
 const FIELDS_TEXT: &[FieldTextEntry] = &[
@@ -1106,6 +1111,36 @@ const FIELDS_TEXT: &[FieldTextEntry] = &[
         node_type: "textures.adjust",
         field: "invert",
         summary: "Turn 0 into 1 and 1 into 0.",
+    },
+    FieldTextEntry {
+        node_type: "textures.image",
+        field: "file",
+        summary: "Relative path to an image file beside the script.",
+    },
+    FieldTextEntry {
+        node_type: "textures.image",
+        field: "offset",
+        summary: "Moves the pattern by this many pixels before sampling.",
+    },
+    FieldTextEntry {
+        node_type: "textures.image",
+        field: "scale",
+        summary: "Image size as a percentage of its pixels.",
+    },
+    FieldTextEntry {
+        node_type: "textures.image",
+        field: "channel",
+        summary: "Which channel of the image to sample.",
+    },
+    FieldTextEntry {
+        node_type: "textures.image",
+        field: "repeat",
+        summary: "Place the image once or tile it in both directions.",
+    },
+    FieldTextEntry {
+        node_type: "textures.image",
+        field: "space",
+        summary: "Sample at script pixels, so the pattern stays put, or from the unit’s top left, so it travels with the unit.",
     },
 ];
 

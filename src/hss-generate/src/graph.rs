@@ -139,6 +139,7 @@ fn run(
             identity: audio.identity.clone(),
         }),
         glyphs: services.glyphs.as_deref(),
+        images: services.images.as_deref(),
         video: inputs.video_size.and_then(|(width, height)| {
             Some(Resolution {
                 width: width.try_into().ok()?,

@@ -8,6 +8,7 @@ pub mod eval;
 pub mod export;
 pub mod graph;
 mod graph_blocks;
+pub mod image_source;
 pub mod karaoke_layout;
 pub mod library;
 pub mod math_ops;
@@ -56,6 +57,12 @@ pub use graph::{
 pub use graph_blocks::{
     BlockSeeds, FileRun, GraphLines, file_run, graph_block_line, graph_source, is_same_source,
     line_ref_in, lines_with_a_maker, runs_its_own_graphs,
+};
+pub use image_source::{
+    DecodedImage, FsImageSource, ImageLoadError, ImageSourcePort, MAX_IMAGE_DIMENSION,
+    MAX_IMAGE_FILE_BYTES, MAX_IMAGE_PIXELS, decode_image_bytes, format_image_file_hss,
+    graph_image_paths, hash_image_bytes, parse_image_file_field, populate_graph_image_hashes,
+    strip_graph_image_hashes, strip_image_file_hash, validate_relative_image_path,
 };
 pub use library::{
     InsertOrigin, NODE_GRAPH_FOLDER, NodeGraphLibrary, plugin_graph_problem,

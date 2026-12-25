@@ -1,7 +1,9 @@
 use hikari_cmath_sys::ExactMaths;
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 use crate::eval::TextureLook;
+use crate::image_source::DecodedImage;
 use crate::random;
 
 pub(crate) const MAX_GENERATED_LINE_BYTES: usize = 256 * 1024;
@@ -83,6 +85,21 @@ pub(crate) enum MixOp {
     Maximum,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageChannel {
+    Luma,
+    Alpha,
+    Red,
+    Green,
+    Blue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageRepeat {
+    None,
+    Tile,
+}
+
 /// The fields of a texture source node, read once when the graph compiles.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextureFields {
@@ -111,6 +128,13 @@ pub(crate) enum TextureFields {
         output: CellsOutput,
         unit_space: bool,
     },
+    Image {
+        image: Arc<DecodedImage>,
+        scale: f64,
+        channel: ImageChannel,
+        repeat: ImageRepeat,
+        unit_space: bool,
+    },
 }
 
 impl TextureFields {
@@ -118,12 +142,13 @@ impl TextureFields {
         match self {
             Self::Noise { unit_space, .. }
             | Self::Pattern { unit_space, .. }
-            | Self::Cells { unit_space, .. } => *unit_space,
+            | Self::Cells { unit_space, .. }
+            | Self::Image { unit_space, .. } => *unit_space,
         }
     }
 
     pub(crate) fn seeded(&self) -> bool {
-        !matches!(self, Self::Pattern { .. })
+        !matches!(self, Self::Pattern { .. } | Self::Image { .. })
     }
 }
 
@@ -436,7 +461,7 @@ impl<'a> Sampler<'a> {
 }
 
 fn source_at(fields: &TextureFields, perm: &[u8; 256], time: f64, qx: f64, qy: f64) -> f64 {
-    match *fields {
+    match fields {
         TextureFields::Noise {
             kind,
             size,
@@ -446,14 +471,14 @@ fn source_at(fields: &TextureFields, perm: &[u8; 256], time: f64, qx: f64, qy: f
             period,
             ..
         } => {
-            let z = if period > 0.0 { time / period } else { 0.0 };
+            let z = if *period > 0.0 { time / *period } else { 0.0 };
             fbm(
                 perm,
-                kind,
-                (qx / size, qy / size, z),
-                octaves,
-                roughness,
-                detail,
+                *kind,
+                (qx / *size, qy / *size, z),
+                *octaves,
+                *roughness,
+                *detail,
             )
         }
         TextureFields::Pattern {
@@ -465,13 +490,100 @@ fn source_at(fields: &TextureFields, perm: &[u8; 256], time: f64, qx: f64, qy: f
             from,
             to,
             ..
-        } => pattern_at(shape, size, ratio, cos, sin, from, to, qx, qy),
+        } => pattern_at(*shape, *size, *ratio, *cos, *sin, *from, *to, qx, qy),
         TextureFields::Cells {
             size,
             jitter,
             output,
             ..
-        } => cells_at(perm, jitter, output, qx / size, qy / size),
+        } => cells_at(perm, *jitter, *output, qx / *size, qy / *size),
+        TextureFields::Image {
+            image,
+            scale,
+            channel,
+            repeat,
+            ..
+        } => image_at(image, *scale, *channel, *repeat, qx, qy),
+    }
+}
+
+fn image_pixel(image: &DecodedImage, x: u32, y: u32, channel: ImageChannel) -> f64 {
+    let idx = (y as usize * image.width as usize + x as usize) * 4;
+    let r = f64::from(image.rgba[idx]) / 255.0;
+    let g = f64::from(image.rgba[idx + 1]) / 255.0;
+    let b = f64::from(image.rgba[idx + 2]) / 255.0;
+    let a = f64::from(image.rgba[idx + 3]) / 255.0;
+    match channel {
+        ImageChannel::Luma => (0.2126 * r + 0.7152 * g + 0.0722 * b) * a,
+        ImageChannel::Alpha => a,
+        ImageChannel::Red => r * a,
+        ImageChannel::Green => g * a,
+        ImageChannel::Blue => b * a,
+    }
+}
+
+fn image_at(
+    image: &DecodedImage,
+    scale: f64,
+    channel: ImageChannel,
+    repeat: ImageRepeat,
+    qx: f64,
+    qy: f64,
+) -> f64 {
+    if image.width == 0 || image.height == 0 || scale <= 0.0 {
+        return 0.0;
+    }
+    let s = scale / 100.0;
+    let w = f64::from(image.width);
+    let h = f64::from(image.height);
+    let ix = qx / s;
+    let iy = qy / s;
+    match repeat {
+        ImageRepeat::None => {
+            if ix < 0.0 || ix >= w || iy < 0.0 || iy >= h {
+                return 0.0;
+            }
+            let fx = (ix - 0.5).clamp(0.0, w - 1.0);
+            let fy = (iy - 0.5).clamp(0.0, h - 1.0);
+            let x0 = fx.floor() as u32;
+            let y0 = fy.floor() as u32;
+            let x1 = (x0 + 1).min(image.width - 1);
+            let y1 = (y0 + 1).min(image.height - 1);
+            let tx = fx - f64::from(x0);
+            let ty = fy - f64::from(y0);
+            let top = lerp(
+                tx,
+                image_pixel(image, x0, y0, channel),
+                image_pixel(image, x1, y0, channel),
+            );
+            let bot = lerp(
+                tx,
+                image_pixel(image, x0, y1, channel),
+                image_pixel(image, x1, y1, channel),
+            );
+            lerp(ty, top, bot)
+        }
+        ImageRepeat::Tile => {
+            let fx = (ix - 0.5).rem_euclid(w);
+            let fy = (iy - 0.5).rem_euclid(h);
+            let x0 = (fx.floor() as u32) % image.width;
+            let y0 = (fy.floor() as u32) % image.height;
+            let x1 = (x0 + 1) % image.width;
+            let y1 = (y0 + 1) % image.height;
+            let tx = fx - fx.floor();
+            let ty = fy - fy.floor();
+            let top = lerp(
+                tx,
+                image_pixel(image, x0, y0, channel),
+                image_pixel(image, x1, y0, channel),
+            );
+            let bot = lerp(
+                tx,
+                image_pixel(image, x0, y1, channel),
+                image_pixel(image, x1, y1, channel),
+            );
+            lerp(ty, top, bot)
+        }
     }
 }
 
@@ -1051,10 +1163,12 @@ fn exact_loops(
             },
         origin: o,
         ..
-    } = *texture
+    } = texture
     else {
         return Ok(None);
     };
+    let (shape, size, ratio, cos, sin, from, to, o) =
+        (*shape, *size, *ratio, *cos, *sin, *from, *to, *o);
     if shape == PatternShape::Linear {
         return Ok(None);
     }

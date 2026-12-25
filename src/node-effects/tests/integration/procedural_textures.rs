@@ -442,3 +442,372 @@ fn texture_ports_take_only_textures_and_must_be_wired() {
         "{problems:?}"
     );
 }
+
+fn temp_dir(tag: &str) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir =
+        std::env::temp_dir().join(format!("hikari-img-trace-{tag}-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn encode_png(w: u32, h: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+    let mut img = image::RgbaImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            img.put_pixel(x, y, image::Rgba(pixel(x, y)));
+        }
+    }
+    let mut bytes = Vec::new();
+    img.write_to(
+        &mut std::io::Cursor::new(&mut bytes),
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    bytes
+}
+
+fn encode_jpeg(w: u32, h: u32, pixel: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
+    let mut img = image::RgbImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            img.put_pixel(x, y, image::Rgb(pixel(x, y)));
+        }
+    }
+    let mut bytes = Vec::new();
+    img.write_to(
+        &mut std::io::Cursor::new(&mut bytes),
+        image::ImageFormat::Jpeg,
+    )
+    .unwrap();
+    bytes
+}
+
+fn run_with_images(
+    graph_json: &str,
+    images: Option<&dyn hikari_node_effects::ImageSourcePort>,
+    cache: Option<&hikari_node_effects::NodeEffectCache>,
+    trace: Option<&mut NodeValueTrace>,
+) -> NodeEffectRun {
+    let doc = document_with(graph_json);
+    let line = document_graphs(&doc)
+        .into_iter()
+        .find(|g| g.name == "g")
+        .unwrap()
+        .line;
+    run_document_graph(
+        &doc,
+        line,
+        NodeEffectOptions {
+            measure: Some(&MEASURE),
+            images,
+            cache,
+            trace,
+            threads: 1,
+            ..NodeEffectOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn image_node_traces_synthetic_png_and_jpeg_into_valid_ass_drawings_and_clips() {
+    use hikari_node_effects::FsImageSource;
+
+    let root = temp_dir("formats");
+    fs::create_dir_all(root.join("art")).unwrap();
+    let logo_png = encode_png(48, 32, |x, y| {
+        if (8..40).contains(&x) && (6..26).contains(&y) {
+            [0, 0, 0, 255]
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+    let photo_jpg = encode_jpeg(64, 32, |x, _| {
+        let v = if x < 32 { 20 } else { 240 };
+        [v, v, v]
+    });
+    fs::write(root.join("art/logo.png"), &logo_png).unwrap();
+    fs::write(root.join("art/photo.jpg"), &photo_jpg).unwrap();
+    let port = FsImageSource::new(&root, Some(&root));
+
+    let alpha_graph = trace_graph(
+        r#""type": "textures.image", "fields": {"file": "art/logo.png", "channel": "alpha", "space": "unit"}"#,
+        "",
+        r#"{"threshold": 0.5, "region": "unit", "cell": 2, "tolerance": 1}"#,
+    );
+    let ran = run_with_images(&alpha_graph, Some(&port), None, None);
+    assert!(ran.problems.is_empty(), "{:?}", ran.problems);
+    let ass = lines_of(&ran);
+    assert!(!ass.is_empty());
+    assert!(
+        ass.iter()
+            .any(|l| l.contains("\\p1") && l.contains("m ") && l.contains(" l "))
+    );
+    assert!(ass.iter().any(|l| l.contains("\\clip(")));
+
+    let luma_of_black_logo = trace_graph(
+        r#""type": "textures.image", "fields": {"file": "art/logo.png", "channel": "luma", "space": "unit"}"#,
+        "",
+        r#"{"threshold": 0.5, "region": "unit", "cell": 2, "tolerance": 1}"#,
+    );
+    let dark = run_with_images(&luma_of_black_logo, Some(&port), None, None);
+    assert!(dark.problems.is_empty());
+    assert!(lines_of(&dark).iter().all(|l| !l.contains("\\p1}m ")));
+
+    let levels_graph = texture_graph(
+        r#""type": "textures.image", "fields": {"file": "art/photo.jpg", "repeat": "tile", "scale": 100}"#,
+        r##"{"levels": 3, "colours": ["#112233", "#DDEEFF"], "region": "line", "cell": 4, "mode": "smooth", "layers": "stacked"}"##,
+    );
+    let mut trace = NodeValueTrace::default();
+    let ran = run_with_images(&levels_graph, Some(&port), None, Some(&mut trace));
+    assert!(ran.problems.is_empty(), "{:?}", ran.problems);
+    assert!(
+        lines_of(&ran)
+            .iter()
+            .any(|l| l.contains("\\p1") && l.contains("m "))
+    );
+    assert!(lines_of(&ran).iter().any(|l| l.contains("\\clip(")));
+    let look = trace.textures.get("tex").expect("image swatch");
+    assert!(look.width > 0 && look.height > 0);
+    assert_eq!(look.rgb.len(), look.width * look.height);
+    let lv_look = trace.textures.get("lv").expect("levels look");
+    assert!(lv_look.drawing_bytes.is_some_and(|b| b > 0));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn image_node_enforces_path_confinement_size_and_dimension_bounds() {
+    use hikari_node_effects::{
+        FsImageSource, ImageLoadError, ImageSourcePort, MAX_IMAGE_DIMENSION, MAX_IMAGE_FILE_BYTES,
+        decode_image_bytes,
+    };
+
+    let root = temp_dir("confinement");
+    let project = root.join("project");
+    let episode = project.join("episodes");
+    let shared = project.join("shared");
+    fs::create_dir_all(&episode).unwrap();
+    fs::create_dir_all(&shared).unwrap();
+    let png = encode_png(8, 8, |_, _| [255, 255, 255, 255]);
+    fs::write(shared.join("ok.png"), &png).unwrap();
+    fs::write(root.join("outside.png"), &png).unwrap();
+
+    let confined = FsImageSource::new(&episode, Some(&project));
+    assert!(confined.load_image("../shared/ok.png").is_ok());
+    assert!(matches!(
+        confined.load_image("../../outside.png"),
+        Err(ImageLoadError::OutsideProject(_))
+    ));
+    assert!(matches!(
+        confined.load_image("/etc/passwd"),
+        Err(ImageLoadError::AbsolutePath(_))
+    ));
+    assert!(matches!(
+        confined.load_image("missing.png"),
+        Err(ImageLoadError::NotFound(_))
+    ));
+    assert!(matches!(
+        confined.load_image("../shared"),
+        Err(ImageLoadError::InvalidPath(_))
+    ));
+
+    let no_project = FsImageSource::new(&episode, None);
+    assert!(matches!(
+        no_project.load_image("../shared/ok.png"),
+        Err(ImageLoadError::OutsideProject(_))
+    ));
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("outside.png"), episode.join("escape.png")).unwrap();
+        assert!(matches!(
+            confined.load_image("escape.png"),
+            Err(ImageLoadError::OutsideProject(_))
+        ));
+    }
+
+    assert!(matches!(
+        decode_image_bytes(b"not an image"),
+        Err(ImageLoadError::Decode(_))
+    ));
+    let oversized_png = encode_png(MAX_IMAGE_DIMENSION + 1, 1, |_, _| [0, 0, 0, 255]);
+    assert!(matches!(
+        decode_image_bytes(&oversized_png),
+        Err(ImageLoadError::DimensionsExceeded { width, .. }) if width == MAX_IMAGE_DIMENSION + 1
+    ));
+    assert_eq!(MAX_IMAGE_FILE_BYTES, 64 * 1024 * 1024);
+
+    let bad_graph = texture_graph(
+        r#""type": "textures.image", "fields": {"file": "../../outside.png"}"#,
+        r##"{"levels": 2, "colours": ["#000000", "#FFFFFF"]}"##,
+    );
+    let ran = run_with_images(&bad_graph, Some(&confined), None, None);
+    assert!(!ran.problems.is_empty());
+    assert!(ran.lines.is_empty());
+
+    let no_source = run_with_images(
+        &texture_graph(
+            r#""type": "textures.image", "fields": {"file": "../shared/ok.png"}"#,
+            r##"{"levels": 2, "colours": ["#000000", "#FFFFFF"]}"##,
+        ),
+        None,
+        None,
+        None,
+    );
+    assert!(!no_source.problems.is_empty());
+    assert!(no_source.lines.is_empty());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn image_node_cache_invalidates_when_image_bytes_change_on_disk() {
+    use hikari_node_effects::{FsImageSource, NodeEffectCache};
+
+    let root = temp_dir("cache");
+    let img_path = root.join("tex.png");
+    let left_bright = encode_png(64, 32, |x, _| {
+        if x < 24 {
+            [255, 255, 255, 255]
+        } else {
+            [0, 0, 0, 255]
+        }
+    });
+    let right_bright = encode_png(64, 32, |x, _| {
+        if x >= 40 {
+            [255, 255, 255, 255]
+        } else {
+            [0, 0, 0, 255]
+        }
+    });
+    fs::write(&img_path, &left_bright).unwrap();
+    let port = FsImageSource::new(&root, Some(&root));
+    let cache = NodeEffectCache::new();
+    let graph = texture_graph(
+        r#""type": "textures.image", "fields": {"file": "tex.png", "repeat": "tile"}"#,
+        r##"{"levels": 2, "colours": ["#000000", "#FFFFFF"], "region": "line", "cell": 4}"##,
+    );
+
+    let first = lines_of(&run_with_images(&graph, Some(&port), Some(&cache), None));
+    let cached_entries = cache.len();
+    assert!(cached_entries > 0);
+    let second = lines_of(&run_with_images(&graph, Some(&port), Some(&cache), None));
+    assert_eq!(first, second);
+    assert_eq!(cache.len(), cached_entries);
+
+    fs::write(&img_path, &right_bright).unwrap();
+    let third = lines_of(&run_with_images(&graph, Some(&port), Some(&cache), None));
+    assert_ne!(
+        first, third,
+        "editing image bytes on disk must invalidate cache"
+    );
+    assert!(cache.len() > cached_entries);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn image_node_refuses_template_export_with_reason() {
+    use hikari_node_effects::{TemplateFormat, export_template_lines};
+
+    let graphs = [
+        texture_graph(
+            r#""type": "textures.image", "fields": {"file": "art/logo.png"}"#,
+            r##"{"levels": 3, "colours": ["#000000", "#FFFFFF"]}"##,
+        ),
+        trace_graph(
+            r#""type": "textures.image", "fields": {"file": "art/logo.png"}"#,
+            "",
+            r#"{"threshold": 0.5, "region": "line", "cell": 4}"#,
+        ),
+    ];
+    for graph_json in &graphs {
+        let graph = parse_graph(graph_json).unwrap();
+        for format in [TemplateFormat::Stock, TemplateFormat::KaraOK] {
+            let err = export_template_lines(&graph, "g", format, false)
+                .expect_err("textures.image must refuse template export");
+            assert!(
+                err.iter()
+                    .any(|p| p.node == "tex" && p.message.contains("image file")),
+                "{format:?}: {err:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn image_node_roundtrips_hss_hash_and_ass_relative_path() {
+    use hikari_hss::{
+        CompileOptions, NoopGeneratorProvider, compile_to_ass, encode_hss, parse_hss,
+    };
+    use hikari_hss_session::{HssBinding, convert_to_hss};
+    use hikari_node_effects::{
+        FsImageSource, GraphLines, hash_image_bytes, parse_image_file_field,
+    };
+
+    let root = temp_dir("hss-ass-roundtrip");
+    fs::create_dir_all(root.join("art")).unwrap();
+    let png = encode_png(16, 16, |_, _| [255, 255, 255, 255]);
+    let digest = hash_image_bytes(&png);
+    fs::write(root.join("art/logo.png"), &png).unwrap();
+    let port = FsImageSource::new(&root, Some(&root));
+
+    let ass_graph = texture_graph(
+        r#""type": "textures.image", "fields": {"file": "art/logo.png"}"#,
+        r##"{"levels": 2, "colours": ["#000000", "#FFFFFF"]}"##,
+    );
+    let mut doc = document_with(&ass_graph);
+    let graphs = GraphLines::of(&doc);
+    let converted = convert_to_hss(&doc, &root.join("ep.ass")).unwrap();
+    doc.set_native(Some(converted.native));
+    assert_eq!(graphs.into_blocks_with_images(&mut doc, Some(&port)), 1);
+
+    let binding = HssBinding::of(&doc).expect("converted to .hss");
+    let hss_bytes = encode_hss(binding.hss());
+    let reparsed = parse_hss(&hss_bytes).document;
+    let stored_graph = reparsed
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            hikari_hss::HssBlock::Graph(g) => Some(g),
+            _ => None,
+        })
+        .expect("graph block");
+    let parsed_hss_graph = parse_graph(&stored_graph.body.join("\n")).unwrap();
+    let img_node = parsed_hss_graph
+        .nodes
+        .iter()
+        .find(|n| n.id == "tex")
+        .unwrap();
+    let hss_file = img_node.fields["file"].as_str().unwrap();
+    assert_eq!(
+        parse_image_file_field(hss_file),
+        ("art/logo.png", Some(digest.as_str()))
+    );
+
+    let compiled = compile_to_ass(
+        &reparsed,
+        None,
+        &NoopGeneratorProvider,
+        &CompileOptions {
+            include_sources_for_aegisub: true,
+            ..CompileOptions::default()
+        },
+    )
+    .unwrap();
+    let ass_doc = SubtitleDocument::new(load_ass(&compiled.ass_bytes).document);
+    let ass_stored = document_graphs(&ass_doc)
+        .into_iter()
+        .find(|g| g.name == "g")
+        .unwrap()
+        .graph
+        .unwrap();
+    let ass_img = ass_stored.nodes.iter().find(|n| n.id == "tex").unwrap();
+    assert_eq!(ass_img.fields["file"].as_str(), Some("art/logo.png"));
+
+    let _ = fs::remove_dir_all(&root);
+}

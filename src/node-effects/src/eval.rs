@@ -33,6 +33,9 @@ use crate::graph::{
     resolve_line_refs_with,
 };
 use crate::graph_blocks::{block_id, lines_with_a_maker, runs_its_own_graphs};
+use crate::image_source::{
+    DecodedImage, ImageSourcePort, decode_image_bytes, parse_image_file_field,
+};
 use crate::karaoke_layout::{
     ExtentsCache, LaidLine, Layout, LineOptions, MacroDialogueLine, Resolution, StyleColour,
     StyleInfo, Unit, lacks_script_resolution, layout_resolution_doc, stamp_script_resolution,
@@ -48,8 +51,8 @@ use crate::tags::{
     format_tag_value, node_tag_default_value, node_tag_spec,
 };
 use crate::textures::{
-    self, CellsOutput, MAX_GENERATED_LINE_BYTES, MixOp, NoiseKind, PatternShape, Pt, Rect, Texture,
-    TextureFields, TextureRecipe, TraceOptions, TraceRefusal,
+    self, CellsOutput, ImageChannel, ImageRepeat, MAX_GENERATED_LINE_BYTES, MixOp, NoiseKind,
+    PatternShape, Pt, Rect, Texture, TextureFields, TextureRecipe, TraceOptions, TraceRefusal,
 };
 use crate::validation::{is_lua_node, parse_move_path, validate_graph};
 
@@ -216,6 +219,7 @@ pub struct NodeEffectOptions<'a> {
     pub lua: Option<&'a dyn LuaNodeExecutor>,
     pub audio: Option<AudioPeaksInput<'a>>,
     pub glyphs: Option<&'a dyn GlyphOutlinePort>,
+    pub images: Option<&'a dyn ImageSourcePort>,
     pub video: Option<Resolution>,
     pub sources: Option<BTreeSet<LineId>>,
     /// Further seeds for single source Lines.
@@ -239,6 +243,7 @@ impl Default for NodeEffectOptions<'_> {
             lua: None,
             audio: None,
             glyphs: None,
+            images: None,
             video: None,
             sources: None,
             line_seeds: BTreeMap::new(),
@@ -326,6 +331,7 @@ pub(crate) enum Kind {
     TextureCells,
     TextureMix,
     TextureAdjust,
+    TextureImage,
     Trace,
 }
 
@@ -423,6 +429,7 @@ fn kind_of(node_type: &str) -> Option<Kind> {
         "textures.cells" => Some(Kind::TextureCells),
         "textures.mix" => Some(Kind::TextureMix),
         "textures.adjust" => Some(Kind::TextureAdjust),
+        "textures.image" => Some(Kind::TextureImage),
         "drawings.trace" => Some(Kind::Trace),
         "units.highlights" => Some(Kind::Highlights),
         "units.inline_fx" => Some(Kind::InlineFx),
@@ -659,7 +666,7 @@ fn upstream_signature(c: &Compiled, node: usize, seen: &mut BTreeSet<usize>) -> 
     let n = &c.nodes[node];
     let fields_json = serde_json::to_string(&n.graph.fields).unwrap_or_default();
     let mut out = format!("{}|{}|{}|", n.graph.id, n.graph.node_type, fields_json);
-    if n.kind == Kind::Lua {
+    if n.kind == Kind::Lua || n.kind == Kind::TextureImage {
         out.push_str(&n.text);
         out.push('|');
     }
@@ -677,7 +684,12 @@ fn upstream_signature(c: &Compiled, node: usize, seen: &mut BTreeSet<usize>) -> 
     out
 }
 
-pub(crate) fn compile(flat: NodeGraph) -> Compiled {
+pub(crate) enum ImageLoading<'a> {
+    Skip,
+    Load(Option<&'a dyn ImageSourcePort>),
+}
+
+pub(crate) fn compile(flat: NodeGraph, images: ImageLoading<'_>) -> Compiled {
     let mut c = Compiled {
         flat: flat.clone(),
         nodes: Vec::new(),
@@ -693,6 +705,7 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
         problems: Vec::new(),
     };
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
+    let mut loaded_images: BTreeMap<String, Arc<DecodedImage>> = BTreeMap::new();
 
     for g in &flat.nodes {
         let plugin = plugin_node(&g.node_type);
@@ -913,6 +926,71 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
                     invert: bool_field("invert"),
                 });
             }
+            Kind::TextureImage => {
+                let scale = num_field("scale");
+                let channel = match text_field("channel").as_str() {
+                    "alpha" => ImageChannel::Alpha,
+                    "red" => ImageChannel::Red,
+                    "green" => ImageChannel::Green,
+                    "blue" => ImageChannel::Blue,
+                    _ => ImageChannel::Luma,
+                };
+                let repeat = match text_field("repeat").as_str() {
+                    "tile" => ImageRepeat::Tile,
+                    _ => ImageRepeat::None,
+                };
+                let unit_space = text_field("space") == "unit";
+                let decoded = match images {
+                    ImageLoading::Skip => Some(Arc::new(DecodedImage::empty())),
+                    ImageLoading::Load(None) => {
+                        c.problems.push(NodeEffectProblem {
+                            node: g.id.clone(),
+                            line: None,
+                            message: "save the file first so the image path can be resolved"
+                                .to_owned(),
+                            severity: ProblemSeverity::Error,
+                        });
+                        None
+                    }
+                    ImageLoading::Load(Some(port)) => {
+                        let raw = text_field("file");
+                        let (rel, _) = parse_image_file_field(&raw);
+                        if let Some(cached) = loaded_images.get(rel) {
+                            Some(Arc::clone(cached))
+                        } else {
+                            match port
+                                .load_image(rel)
+                                .and_then(|bytes| decode_image_bytes(&bytes))
+                            {
+                                Ok(img) => {
+                                    let img = Arc::new(img);
+                                    loaded_images.insert(rel.to_owned(), Arc::clone(&img));
+                                    Some(img)
+                                }
+                                Err(err) => {
+                                    c.problems.push(NodeEffectProblem {
+                                        node: g.id.clone(),
+                                        line: None,
+                                        message: err.to_string(),
+                                        severity: ProblemSeverity::Error,
+                                    });
+                                    None
+                                }
+                            }
+                        }
+                    }
+                };
+                if let Some(image) = decoded {
+                    n.text = image.sha256.clone();
+                    n.texture = Some(TextureRecipe::Source(TextureFields::Image {
+                        image,
+                        scale,
+                        channel,
+                        repeat,
+                        unit_space,
+                    }));
+                }
+            }
             Kind::Trace => {
                 n.mode = text_field("region");
                 n.number = num_field("padding");
@@ -1086,11 +1164,12 @@ pub(crate) fn compile(flat: NodeGraph) -> Compiled {
                 }
             }
             Kind::Join => l = Level::Line,
-            Kind::TextureNoise | Kind::TexturePattern | Kind::TextureCells => {
+            Kind::TextureNoise | Kind::TexturePattern | Kind::TextureCells | Kind::TextureImage => {
                 let unit_space =
                     matches!(&n.texture, Some(TextureRecipe::Source(f)) if f.unit_space());
-                let per_line =
-                    n.kind == Kind::TexturePattern || n.text == "graph" || n.text == "line";
+                let per_line = matches!(n.kind, Kind::TexturePattern | Kind::TextureImage)
+                    || n.text == "graph"
+                    || n.text == "line";
                 l = if unit_space || !per_line {
                     Level::Element
                 } else {
@@ -3038,6 +3117,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             Kind::TextureNoise
             | Kind::TexturePattern
             | Kind::TextureCells
+            | Kind::TextureImage
             | Kind::TextureMix
             | Kind::TextureAdjust => NodeValue::Number(0.0),
             Kind::Trace => NodeValue::Drawing(self.trace(node, e, memo)),
@@ -4300,7 +4380,7 @@ pub fn run_node_effect(
             return run;
         }
     };
-    let compiled = compile(flat);
+    let compiled = compile(flat, ImageLoading::Load(options.images));
     if !compiled.problems.is_empty() {
         run.problems = compiled.problems;
         run.seconds = began.elapsed().as_secs_f64();

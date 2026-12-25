@@ -10,6 +10,7 @@ use crate::graph::{
     GraphEnd, GraphNode, GraphProblem, GraphWire, MAX_GROUP_DEPTH, NODE_GRAPH_FORMAT, NodeGraph,
     NodePorts, flatten_graph, graph_from_json, is_node_id, node_field, node_ports,
 };
+use crate::image_source::{ImageLoadError, parse_image_file_field, validate_relative_image_path};
 use crate::tags::{is_hex_colour, is_whole_number, node_tag_spec, node_tag_value_problem};
 
 const LOOP_NODES: &[&str] = &[
@@ -310,6 +311,18 @@ fn check_level(
             && node_field(node, "code").as_str().unwrap_or("").is_empty()
         {
             problems.push(GraphProblem::new(&id, "code", "is empty"));
+        }
+        if node.node_type == "textures.image" {
+            let raw = node_field(node, "file");
+            let (rel, _) = parse_image_file_field(raw.as_str().unwrap_or(""));
+            if let Err(err) = validate_relative_image_path(rel) {
+                let msg = match err {
+                    ImageLoadError::Empty => "is empty",
+                    ImageLoadError::AbsolutePath(_) => "must be a relative path",
+                    _ => "is not a valid relative path",
+                };
+                problems.push(GraphProblem::new(&id, "file", msg));
+            }
         }
         if node.node_type == "tags.move" && node_field(node, "mode").as_str() == Some("pieces") {
             let expr = node_field(node, "path_expression");

@@ -2,7 +2,7 @@ use crate::diagnostics::{
     HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason,
 };
 use crate::generated_change::{ChangeBlock, MadePlace, SourceTimes, lay_changes};
-use crate::graph_scope::GraphScope;
+use crate::graph_scope::{GraphScope, graph_body_for_ass};
 use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
@@ -2223,13 +2223,7 @@ fn graph_as_comment_line(g: &GraphBlock) -> Line {
         end: time_field(DocumentTime::from_microseconds(0)),
         style: sanitize_ass_str(g.style.as_deref().unwrap_or("Default")),
         effect: sanitize_ass_str(&format!("graph {}", g.name)),
-        text: g
-            .body
-            .iter()
-            .map(|line| line.trim_start())
-            .collect::<Vec<_>>()
-            .join(" ")
-            .into_bytes(),
+        text: graph_body_for_ass(&g.body).into_bytes(),
         edited: true,
         inserted: true,
         ..Line::default()

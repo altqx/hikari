@@ -20,9 +20,9 @@ use hikari_shell::{
     MediaSessionEntity, MediaSessionHandle, PluginContent, PointPickCallback, PreviewSource,
     ProjectsHandle, ServiceRegistryGlobal, SettingsChanged, SettingsHandle, ToastAction,
     ToastButton, ToastHandle, ToastLevel, VideoChange, VideoOverlayRegistry, WindowDocumentChanged,
-    WorkspaceHandle, active_shell_window, allow_hss_lua_codes, command_window, document_project,
-    hide_from_video, hss_lua_permission, lua_trust, lua_trust_given, media_session_in,
-    plugin_content, register_panel_commands, shell_window_of, show_on_video,
+    WorkspaceChanged, WorkspaceHandle, active_shell_window, allow_hss_lua_codes, command_window,
+    document_project, hide_from_video, hss_lua_permission, lua_trust, lua_trust_given,
+    media_session_in, plugin_content, register_panel_commands, shell_window_of, show_on_video,
 };
 use hikari_subtitle::LineId;
 
@@ -329,8 +329,16 @@ impl NodeEffects {
         let project = self
             .document
             .and_then(|document| document_project(document, cx));
+        let file = self.document.and_then(|document| {
+            cx.try_global::<WorkspaceHandle>()?
+                .0
+                .read(cx)
+                .source_file(document)
+                .map(PathBuf::from)
+        });
         self.controller
             .set_project_folder(project.as_ref().map(|project| project.root.as_path()));
+        self.controller.set_document_path(file.as_deref());
         cx.emit(NodeEffectsEvent::Changed);
         cx.notify();
     }
@@ -367,6 +375,14 @@ impl NodeEffects {
                         this.document = event.current;
                         this.project_changed(cx);
                         this.bind_session(event.session.clone(), cx);
+                    }
+                },
+            ));
+            self._subscriptions.push(cx.subscribe(
+                &workspace,
+                |this, _, event: &WorkspaceChanged, cx| {
+                    if matches!(event, WorkspaceChanged::TabLabelsChanged) {
+                        this.project_changed(cx);
                     }
                 },
             ));

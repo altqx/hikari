@@ -444,3 +444,45 @@ fn is_kept(document: &HssDocument, blocks: &[HssBlock], picks: &MuxPicks) -> boo
             ..picks.clone()
         }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graph_image_assets_are_not_attached_by_mux() {
+        let hss = "\
+HikariSub Source 1
+seed: a2b3c4d5
+playres: 1920 1080
+
+[style Default]
+font: 60 Arial
+
+[graph h3m6k2qa] LogoFill
+style: Default
+body:
+  {
+    \"format\": 1,
+    \"seed\": 0,
+    \"nodes\": [
+      {\"id\": \"img\", \"type\": \"textures.image\", \"fields\": {\"file\": \"art/logo.png 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}},
+      {\"id\": \"syl\", \"type\": \"units.for_each\"},
+      {\"id\": \"lv\", \"type\": \"units.texture_levels\"},
+      {\"id\": \"emit\", \"type\": \"output.emit\"}
+    ],
+    \"wires\": [
+      {\"from\": \"syl.units\", \"to\": \"lv.units\"},
+      {\"from\": \"img.texture\", \"to\": \"lv.texture\"},
+      {\"from\": \"lv.units\", \"to\": \"emit.units\"}
+    ]
+  }
+";
+        let doc = parse_hss(hss.as_bytes()).document;
+        let picks = picks_of(&doc);
+        assert!(
+            picks.attachment.is_empty(),
+            "textures.image assets must not be attached by hss-mux"
+        );
+    }
+}

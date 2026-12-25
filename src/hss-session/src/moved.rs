@@ -3,7 +3,7 @@ use crate::info::InfoPair;
 use crate::media::{Media, is_absolute, is_dummy};
 use crate::reconcile::text;
 use hikari_document::document_files::relative_file_path;
-use hikari_hss::{HssBlock, script_path_fits_ass};
+use hikari_hss::{HssBlock, rewrite_graph_image_paths, script_path_fits_ass};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -93,6 +93,16 @@ impl Moved {
             hss.header = header;
         }
         for slot in &mut hss.blocks {
+            if let HssBlock::Graph(graph) = &**slot {
+                if let Some(updated) = rewrite_graph_image_paths(&graph.body, |path| self.fix(path))
+                {
+                    let mut graph = graph.clone();
+                    graph.body = updated;
+                    graph.meta.edited = true;
+                    *slot = HssBlock::Graph(graph).into();
+                }
+                continue;
+            }
             if !is_mux(slot) {
                 continue;
             }
@@ -147,4 +157,48 @@ fn is_mux(block: &HssBlock) -> bool {
         block,
         HssBlock::Mux(_) | HssBlock::MuxTrack(_) | HssBlock::MuxAttachment(_)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_hss::parse_hss;
+
+    #[test]
+    fn save_as_rewrites_graph_image_relative_paths_preserving_sha256() {
+        let sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let hss = format!(
+            "\
+HikariSub Source 1
+seed: a2b3c4d5
+
+[graph h3m6k2qa] Logo
+body:
+  {{
+    \"format\": 1,
+    \"nodes\": [
+      {{\"id\": \"img\", \"type\": \"textures.image\", \"fields\": {{\"file\": \"art/logo.png {sha}\"}}}}
+    ],
+    \"wires\": []
+  }}
+"
+        );
+        let parsed = parse_hss(hss.as_bytes()).document;
+        let mut draft = Draft::of(&parsed);
+        let mut moved = Moved::between(Path::new("/proj/ep"), Path::new("/proj/ep/sub")).unwrap();
+        moved.fix_file(&mut draft, |_| false);
+        let graph = draft
+            .blocks
+            .iter()
+            .find_map(|b| match &**b {
+                HssBlock::Graph(g) => Some(g),
+                _ => None,
+            })
+            .expect("graph block");
+        let joined = graph.body.join("\n");
+        assert!(
+            joined.contains(&format!("../art/logo.png {sha}")),
+            "expected rewritten path with hash, got:\n{joined}"
+        );
+    }
 }

@@ -408,7 +408,7 @@ fn shift_time(t: DocumentTime, offset: DocumentTime) -> DocumentTime {
     )
 }
 
-pub(crate) fn is_absolute_path(path: &str) -> bool {
+pub fn is_absolute_path(path: &str) -> bool {
     path.starts_with('/')
         || path.starts_with('\\')
         || (path.len() >= 2

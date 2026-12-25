@@ -871,3 +871,5 @@ node-effects-drawing-commands = Drawing commands
 node-effects-add-a-tag = Add a tag
 
 node-effects-lua-nodes-run-without-a-complete = Lua nodes run without a complete sandbox on this system: { $arg1 }
+
+node-effects-image-cannot-export = Cannot export to template lines: the templater can’t read image files.

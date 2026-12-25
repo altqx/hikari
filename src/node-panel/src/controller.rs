@@ -13,22 +13,23 @@ use hikari_hss_session::HssBinding;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
-    AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, FileRun, GraphEnd, GraphFrame, GraphNode,
-    GraphProblem, GraphTarget, GraphWire, InsertOrigin, NODE_GRAPH_FORMAT, NodeEffectCache,
-    NodeEffectOptions, NodeEffectProblem, NodeEffectProgress, NodeEffectRun, NodeGraph,
-    NodeGraphLibrary, NodeSpec, NodeValueTrace, PortSpec, PortType, ProblemSeverity, TagValueKind,
-    TemplateExportResult, TemplateFormat, TextureLook, WireRefusal, add_graph,
-    apply_node_effect_session, card_fields, copied_nodes, delete_graph, document_graphs,
+    AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, FileRun, FsImageSource, GraphEnd,
+    GraphFrame, GraphNode, GraphProblem, GraphTarget, GraphWire, ImageSourcePort, InsertOrigin,
+    NODE_GRAPH_FORMAT, NodeEffectCache, NodeEffectOptions, NodeEffectProblem, NodeEffectProgress,
+    NodeEffectRun, NodeGraph, NodeGraphLibrary, NodeSpec, NodeValueTrace, PortSpec, PortType,
+    ProblemSeverity, TagValueKind, TemplateExportResult, TemplateFormat, TextureLook, WireRefusal,
+    add_graph, apply_node_effect_session, card_fields, copied_nodes, delete_graph, document_graphs,
     edit_graph, export_template_lines_session, field_spec, file_run, flatten_graph,
-    folds_unwired_outputs, free_graph_name, free_node_id, graph_at, graph_candidates, graph_source,
-    graph_text, grouped_nodes, holds_lua, input_label, is_generated_by, is_graph_name, is_lua_node,
-    is_same_source, is_typesetting_source, laid_out_graph, line_ref_in, lines_with_a_maker,
-    node_catalogue, node_field, node_graph_presets, node_ports, node_spec, node_tag_names,
-    node_tag_spec, nodes_in_frame, parse_graph, plugin_nodes, plugin_of_node_type, port_type_name,
+    folds_unwired_outputs, format_image_file_hss, free_graph_name, free_node_id, graph_at,
+    graph_candidates, graph_source, graph_text, grouped_nodes, hash_image_bytes, holds_lua,
+    input_label, is_generated_by, is_graph_name, is_lua_node, is_same_source,
+    is_typesetting_source, laid_out_graph, line_ref_in, lines_with_a_maker, node_catalogue,
+    node_field, node_graph_presets, node_ports, node_spec, node_tag_names, node_tag_spec,
+    nodes_in_frame, parse_graph, plugin_nodes, plugin_of_node_type, port_type_name,
     port_type_named, port_types_connect, project_node_graph_folder, reads_input, rename_graph,
-    run_node_effect, runs_its_own_graphs, set_graph_style, stored_choice, typesetting_graphs,
-    validate_graph, wire_refusal, with_field_on_nodes, with_frame, with_frame_moved,
-    with_frame_renamed, with_frame_reshaped, with_graph_at, with_input_shown,
+    run_node_effect, runs_its_own_graphs, set_graph_style, stored_choice, strip_image_file_hash,
+    typesetting_graphs, validate_graph, wire_refusal, with_field_on_nodes, with_frame,
+    with_frame_moved, with_frame_renamed, with_frame_reshaped, with_graph_at, with_input_shown,
     with_node_disconnected, with_node_on_wire, with_node_renamed, with_nodes_bypassed,
     with_nodes_collapsed, with_nodes_moved, with_pasted, with_reroute, with_reroute_moved,
     with_snippet, with_wire, without_frame, without_node, without_reroute,
@@ -473,6 +474,7 @@ pub struct InspectorModel {
     pub node_type: String,
     pub title: String,
     pub summary: String,
+    pub export_note: Option<String>,
     pub known: bool,
     pub category: String,
     pub group: bool,
@@ -650,6 +652,7 @@ pub struct PreviewJob {
     source: LineId,
     measure: Option<Arc<dyn TextMeasurePort>>,
     glyphs: Option<Arc<dyn GlyphOutlinePort>>,
+    images: Option<Arc<dyn ImageSourcePort>>,
     lua: Option<Arc<dyn LuaNodeExecutor>>,
     trust_lua: bool,
     audio: Option<(Arc<dyn AudioPeaksPort>, String)>,
@@ -705,6 +708,7 @@ impl PreviewJob {
                 identity: identity.clone(),
             }),
             glyphs: self.glyphs.as_deref(),
+            images: self.images.as_deref(),
             video: self.video,
             sources: Some(BTreeSet::from([self.source])),
             line_seeds: file_run.map_or_else(BTreeMap::new, |run| run.line_seeds.clone()),
@@ -745,6 +749,8 @@ pub struct NodeEffectsController {
     trusted_copy: Option<String>,
     library_folder: Option<PathBuf>,
     project_folder: Option<PathBuf>,
+    project_root: Option<PathBuf>,
+    document_path: Option<PathBuf>,
     plugin_graphs: Vec<PluginContentGraph>,
     clipboard_text: String,
     video_fps: f64,
@@ -843,6 +849,8 @@ impl NodeEffectsController {
             trusted_copy: None,
             library_folder: None,
             project_folder: None,
+            project_root: None,
+            document_path: None,
             plugin_graphs: Vec::new(),
             clipboard_text: String::new(),
             video_fps: 0.0,
@@ -925,7 +933,31 @@ impl NodeEffectsController {
     }
 
     pub fn set_project_folder(&mut self, project: Option<&Path>) {
+        self.project_root = project.map(Path::to_path_buf);
         self.project_folder = project.map(project_node_graph_folder);
+    }
+
+    pub fn set_document_path(&mut self, path: Option<&Path>) {
+        let next = path.map(Path::to_path_buf);
+        if self.document_path == next {
+            return;
+        }
+        self.document_path = next;
+        if self.uses_images() {
+            self.schedule_preview();
+        }
+    }
+
+    fn image_source(&self) -> Option<Arc<dyn ImageSourcePort>> {
+        let folder = self
+            .document_path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|p| !p.as_os_str().is_empty())?;
+        Some(Arc::new(FsImageSource::new(
+            folder,
+            self.project_root.as_deref(),
+        )))
     }
 
     pub fn has_project_library(&self) -> bool {
@@ -1640,6 +1672,13 @@ impl NodeEffectsController {
             .is_some_and(|flat| flat.nodes.iter().any(|n| n.node_type == "audio.peaks"))
     }
 
+    fn uses_images(&self) -> bool {
+        self.graph
+            .as_ref()
+            .and_then(|g| flatten_graph(g).ok())
+            .is_some_and(|flat| flat.nodes.iter().any(|n| n.node_type == "textures.image"))
+    }
+
     pub fn trusted(&self) -> bool {
         !self.has_lua() || (!self.pending_asks && self.lua_trusted)
     }
@@ -2050,6 +2089,7 @@ impl NodeEffectsController {
             source,
             measure: self.measure.clone(),
             glyphs: self.draws_text().then(|| self.glyphs.clone()).flatten(),
+            images: self.image_source(),
             lua: self.ensure_lua_port(),
             trust_lua: self.trusted(),
             audio: self.audio_port.clone(),
@@ -2493,11 +2533,20 @@ impl NodeEffectsController {
             .map(|e| (Some(e.lines), Some(e.seconds * 1_000.0)))
             .unwrap_or((None, None));
 
+        let export_note = (n.node_type == "textures.image").then(|| {
+            let text = |i18n: &I18n| i18n.get("node-effects-image-cannot-export").into_owned();
+            match self.i18n.as_ref() {
+                Some(i18n) => text(i18n),
+                None => with_bundled_i18n(text),
+            }
+        });
+
         Some(InspectorModel {
             id: n.id.clone(),
             node_type: n.node_type.clone(),
             title: node_title(&n.node_type, self.i18n.as_ref()),
             summary: node_summary(&n.node_type, self.i18n.as_ref()),
+            export_note,
             known: spec.is_some(),
             category: spec
                 .as_ref()
@@ -3451,7 +3500,26 @@ impl NodeEffectsController {
         if let Some(n) = v.nodes.iter_mut().find(|n| n.id == node) {
             let spec = node_spec(&n.node_type);
             let f = spec.as_ref().and_then(|s| field_spec(s, field));
-            let j = field_json(f, value);
+            let mut j = field_json(f, value);
+            if n.node_type == "textures.image"
+                && field == "file"
+                && let Some(raw) = j.as_str()
+            {
+                let rel = strip_image_file_hash(raw).replace('\\', "/");
+                let normalized = if runs_its_own_graphs(session.document()) {
+                    if !rel.is_empty()
+                        && let Some(port) = self.image_source()
+                        && let Ok(bytes) = port.load_image(&rel)
+                    {
+                        format_image_file_hss(&rel, &hash_image_bytes(&bytes))
+                    } else {
+                        raw.to_owned()
+                    }
+                } else {
+                    rel
+                };
+                j = Value::String(normalized);
+            }
             if n.fields.get(field) == Some(&j) {
                 return;
             }
@@ -4518,6 +4586,7 @@ impl NodeEffectsController {
         } else {
             None
         };
+        let images = self.image_source();
         let lua_arc = self.ensure_lua_port();
         let audio_port = self.audio_port.clone();
         let typesetting = self.typesetting();
@@ -4537,6 +4606,7 @@ impl NodeEffectsController {
                     lua: lua_arc.as_deref(),
                     audio: make_audio(),
                     glyphs: glyphs.as_deref(),
+                    images: images.as_deref(),
                     video,
                     trust_lua,
                     new_document: new_doc,
@@ -4554,6 +4624,7 @@ impl NodeEffectsController {
                 lua: lua_arc.as_deref(),
                 audio: make_audio(),
                 glyphs: glyphs.as_deref(),
+                images: images.as_deref(),
                 video,
                 sources: (!every_line).then_some(lines_bg),
                 trust_lua,
@@ -5185,5 +5256,79 @@ mod tests {
         assert!(c.move_in_library("project", "lib"));
         assert!(!runs_when_added("user", "lib"));
         std::fs::remove_dir_all(&root).expect("removes");
+    }
+
+    #[test]
+    fn image_node_inspector_explains_export_refusal_and_formats_file_field_for_hss_and_ass() {
+        let root = std::env::temp_dir().join(format!("hikari-np-img-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("art")).unwrap();
+        let bytes = b"fake-png-bytes-for-hash";
+        std::fs::write(root.join("art/logo.png"), bytes).unwrap();
+        let digest = hash_image_bytes(bytes);
+
+        let mut c = NodeEffectsController::new();
+        c.set_editable(true);
+        c.set_project_folder(Some(&root));
+        c.set_document_path(Some(&root.join("ep.ass")));
+        let mut ass = DocumentSession::new_empty_ass();
+        c.refresh(&ass);
+        assert!(c.new_graph(&mut ass));
+        let img = c
+            .add_node("textures.image", 0.0, 0.0, None, None, &ass)
+            .expect("image node");
+        c.set_selection(vec![img.clone()]);
+        let insp = c.inspector(ass.document()).expect("inspector");
+        let note = insp
+            .export_note
+            .expect("textures.image explains why it cannot export");
+        assert!(
+            note.contains("template") || note.contains("templater"),
+            "{note}"
+        );
+
+        c.set_field(
+            &img,
+            "file",
+            &Value::String(format!("art/logo.png {digest}")),
+            &ass,
+        );
+        let ass_node = c
+            .view()
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|n| n.id == img)
+            .unwrap();
+        assert_eq!(ass_node.fields["file"].as_str(), Some("art/logo.png"));
+
+        let hss_source = "HikariSub Source 1\nseed: a2b3c4d5\n\n[style Default]\nfont: 60 Arial\n";
+        let opened = hikari_hss_session::open_hss(hss_source.as_bytes(), None).document;
+        let mut hss_session = DocumentSession::new(SubtitleDocument::new(opened), false);
+        c.set_document_path(Some(&root.join("ep.hss")));
+        c.refresh(&hss_session);
+        assert!(c.new_graph(&mut hss_session));
+        let hss_img = c
+            .add_node("textures.image", 0.0, 0.0, None, None, &hss_session)
+            .expect("hss image node");
+        c.set_field(
+            &hss_img,
+            "file",
+            &Value::String("art/logo.png".into()),
+            &hss_session,
+        );
+        let hss_node = c
+            .view()
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|n| n.id == hss_img)
+            .unwrap();
+        assert_eq!(
+            hss_node.fields["file"].as_str(),
+            Some(format!("art/logo.png {digest}").as_str())
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
