@@ -362,6 +362,25 @@ export class McpServer {
         this.connections.delete(connection);
     }
 
+    /** Cancels every active async MCP task and in-flight request across all connections. */
+    cancelAllTasks(): number {
+        let cancelled = 0;
+        for (const state of this.connections.values()) {
+            for (const task of state.tasks.list().tasks) {
+                if (task.status === "working" || task.status === "input_required") {
+                    try {
+                        state.tasks.cancel(task.taskId);
+                        cancelled++;
+                    } catch {
+                    }
+                }
+            }
+            for (const controller of state.running.values())
+                controller.abort(new Error("Emergency stop"));
+        }
+        return cancelled;
+    }
+
     private connection(name: string): Connection {
         let state = this.connections.get(name);
         if (!state) {

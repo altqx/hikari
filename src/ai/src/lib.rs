@@ -34,6 +34,8 @@ pub mod search_suggestions;
 pub mod settings_controller;
 pub mod sidecar_host;
 pub mod signin;
+pub mod swarm;
+pub mod swarm_merge;
 pub mod tasks;
 pub mod thread;
 pub mod tools;

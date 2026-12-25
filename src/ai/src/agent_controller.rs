@@ -34,6 +34,7 @@ use crate::providers::{
     context_window_of, effective_capabilities_of, external_agent_of, infer_capabilities_for_model,
     supports_reasoning_effort,
 };
+use crate::swarm::{SwarmCommand, SwarmEvent, SwarmProjection, SwarmSnapshot};
 use crate::tasks::{TaskScope, TaskStatus, task_status_id};
 use crate::thread::{
     AgentThread, EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode,
@@ -278,6 +279,7 @@ struct Callbacks {
     on_current_changed: Vec<VoidCb>,
     on_thread_changed: Vec<VoidCb>,
     on_stream_chunk: Vec<VoidCb>,
+    on_swarm_changed: Vec<VoidCb>,
     on_models_changed: Vec<VoidCb>,
     on_agent_models_changed: Vec<VoidCb>,
     on_settings_changed: Vec<VoidCb>,
@@ -293,6 +295,7 @@ struct ControllerState {
     current: String,
     items: Vec<Value>,
     streaming_tail: Option<StreamingTail>,
+    swarm_projection: SwarmProjection,
     busy_source_id: u64,
     callbacks: Callbacks,
 }
@@ -387,6 +390,7 @@ impl AgentController {
             current: String::new(),
             items: Vec::new(),
             streaming_tail: None,
+            swarm_projection: SwarmProjection::new(),
             busy_source_id: 0,
             callbacks: Callbacks::default(),
         }));
@@ -504,6 +508,15 @@ impl AgentController {
             .push(cb);
     }
 
+    pub fn on_swarm_changed(&self, cb: VoidCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_swarm_changed
+            .push(cb);
+    }
+
     pub fn on_models_changed(&self, cb: VoidCb) {
         self.state
             .lock()
@@ -593,6 +606,7 @@ impl AgentController {
                 st.current.clear();
                 st.items.clear();
                 st.streaming_tail = None;
+                st.swarm_projection.clear();
             } else {
                 let store = st.store_dir.as_ref().map(ThreadRepository::open);
                 let wiring = self.build_wiring();
@@ -665,6 +679,13 @@ impl AgentController {
                 threads.on_summarised(Arc::new(move |_old_id, new_id| {
                     if let Some(c) = ctrl_sum.upgrade() {
                         c.select(new_id.to_owned());
+                    }
+                }));
+
+                let ctrl_swarm = self.downgrade();
+                threads.on_swarm_event(Arc::new(move |params| {
+                    if let Some(c) = ctrl_swarm.upgrade() {
+                        c.handle_swarm_notification(params);
                     }
                 }));
 
@@ -3048,6 +3069,78 @@ impl AgentController {
         }
     }
 
+    pub fn swarm_snapshot(&self, swarm_id: &str) -> Option<SwarmSnapshot> {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .swarm_projection
+            .snapshot(swarm_id)
+            .cloned()
+    }
+
+    pub fn active_swarm_snapshot(&self) -> Option<SwarmSnapshot> {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .swarm_projection
+            .active_snapshot()
+            .cloned()
+    }
+
+    pub fn swarm_snapshots(&self) -> Vec<SwarmSnapshot> {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .swarm_projection
+            .snapshots()
+    }
+
+    pub fn set_active_swarm(&self, swarm_id: Option<String>) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .swarm_projection
+            .set_active_swarm(swarm_id);
+        self.emit_swarm_changed();
+    }
+
+    pub fn apply_swarm_event(&self, event: SwarmEvent) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .swarm_projection
+            .apply_event(event);
+        self.emit_swarm_changed();
+    }
+
+    pub fn handle_swarm_notification(&self, params: &Value) -> bool {
+        let Ok(event) = SwarmEvent::from_json(params) else {
+            return false;
+        };
+        self.apply_swarm_event(event);
+        true
+    }
+
+    pub fn send_swarm_command(&self, swarm_id: &str, command: SwarmCommand) -> Result<(), String> {
+        let Some(threads) = self.engine() else {
+            return Err("AI agent is turned off.".to_owned());
+        };
+        threads.send_swarm_command(swarm_id, &command)
+    }
+
+    fn emit_swarm_changed(&self) {
+        let cbs = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_swarm_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
     fn emit_settings_changed(&self) {
         let cbs = self
             .state
@@ -3919,5 +4012,64 @@ mod tests {
             }
             other => panic!("unexpected glossary payload: {other:?}"),
         }
+    }
+
+    #[test]
+    fn swarm_notifications_update_controller_snapshot_with_isolated_topic_callback() {
+        let temp = TempDir::new("swarm-topic");
+        let ctrl = controller_in(&temp.0);
+
+        let swarm_events = Arc::new(AtomicUsize::new(0));
+        let thread_events = Arc::new(AtomicUsize::new(0));
+        let threads_events = Arc::new(AtomicUsize::new(0));
+        let stream_events = Arc::new(AtomicUsize::new(0));
+
+        let sw = Arc::clone(&swarm_events);
+        ctrl.on_swarm_changed(Arc::new(move || {
+            sw.fetch_add(1, Ordering::Relaxed);
+        }));
+        let te = Arc::clone(&thread_events);
+        ctrl.on_thread_changed(Arc::new(move || {
+            te.fetch_add(1, Ordering::Relaxed);
+        }));
+        let tse = Arc::clone(&threads_events);
+        ctrl.on_threads_changed(Arc::new(move || {
+            tse.fetch_add(1, Ordering::Relaxed);
+        }));
+        let se = Arc::clone(&stream_events);
+        ctrl.on_stream_chunk(Arc::new(move || {
+            se.fetch_add(1, Ordering::Relaxed);
+        }));
+
+        let engine = ctrl.engine().expect("engine");
+        engine.handle_swarm_event(&json!({
+            "event": "title_updated",
+            "swarmId": "swarm-1",
+            "title": "Ep 04 Swarm",
+            "goal": { "title": "Ship Ep 04", "line": "TL + TS + QC" }
+        }));
+        engine.handle_swarm_event(&json!({
+            "event": "board_posted",
+            "swarmId": "swarm-1",
+            "message": {
+                "seq": 1,
+                "timestampMs": 42,
+                "from": "coordinator",
+                "channel": "#general",
+                "mentions": ["tl-1"],
+                "body": "@tl-1 translate Act 1"
+            }
+        }));
+
+        assert_eq!(swarm_events.load(Ordering::Relaxed), 2);
+        assert_eq!(thread_events.load(Ordering::Relaxed), 0);
+        assert_eq!(threads_events.load(Ordering::Relaxed), 0);
+        assert_eq!(stream_events.load(Ordering::Relaxed), 0);
+
+        let snap = ctrl.active_swarm_snapshot().expect("active swarm");
+        assert_eq!(snap.swarm_id, "swarm-1");
+        assert_eq!(snap.title, "Ep 04 Swarm");
+        assert_eq!(snap.board_head_seq, 1);
+        assert_eq!(snap.board.len(), 1);
     }
 }

@@ -76,6 +76,9 @@ export const Method = {
     taskStatus: "_hikari/task.status",
     taskWait: "_hikari/task.wait",
     taskCancel: "_hikari/task.cancel",
+    swarmEvent: "_hikari/swarm.event",
+    swarmCommand: "_hikari/swarm.command",
+    swarmSnapshot: "_hikari/swarm.snapshot",
 } as const;
 
 export interface InitializeParams {
@@ -138,6 +141,8 @@ export interface SessionNewParams {
     workflowMode?: string;
     /** Reasoning effort override for models that support configurable reasoning effort. */
     reasoningEffort?: "low" | "medium" | "high";
+    /** The thread's permission mode ceiling for delegated work and swarms. */
+    mode?: AgentModeId;
     /** The session is a sub-agent's. */
     task?: SessionTask;
 }
@@ -205,6 +210,8 @@ export interface SessionPromptParams {
     caching?: boolean;
     /** Switches web search for the session from this turn on. */
     webSearch?: boolean;
+    /** Updates the thread's permission mode ceiling from this turn on. */
+    mode?: AgentModeId;
     contextTokens?: number;
     autoCompact?: boolean;
     workflowMode?: string;
