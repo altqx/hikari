@@ -44,12 +44,12 @@ export const kCodeModeTools: ReadonlySet<string> = new Set([
 
 const kInstructions = "Tools, resources, prompts, and async tasks for the subtitle Documents open in HikariSub. "
     + "Core tools (documents_list, lines_find, lines_list, styles_list, info_list, document_apply) are offered up front; "
-    + "call search_tools to discover and activate specialized groups (typeset, translate, karaoke, automation, effects, "
+    + "call search_tools to discover and activate specialized groups (typeset, fonts, translate, karaoke, automation, effects, "
     + "plugins, git, app), which emits notifications/tools/list_changed. "
     + "Edits through document_apply land in HikariSub's review queue against the current revision. "
-    + "Read hikari://documents/<id>/lines, /styles, and /info resources for full document state; use prompts/list for "
-    + "guided workflows, read_skill (when offered) for domain guidance (grants no permission), and pass task:{} on "
-    + "tools/call for async io.modelcontextprotocol/tasks execution.";
+    + "Read hikari://documents/<id>/lines, /styles, /info, and hikari://fonts/active resources for live document and font state; "
+    + "use prompts/list for guided workflows, read_skill (when offered) for domain guidance (grants no permission), and pass "
+    + "task:{} on tools/call for async io.modelcontextprotocol/tasks execution.";
 
 /** The Streamable HTTP headers that must agree with the message. */
 export interface HttpHeaders {

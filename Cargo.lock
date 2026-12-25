@@ -3828,6 +3828,7 @@ dependencies = [
  "hikari-automation",
  "hikari-base64",
  "hikari-document",
+ "hikari-fonts",
  "hikari-hotkeys",
  "hikari-hss",
  "hikari-hss-session",

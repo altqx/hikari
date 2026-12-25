@@ -71,8 +71,8 @@ pub(crate) use plugin_git::call_slowly;
 use plugins::PluginsPort;
 pub(crate) use ports::project_list;
 use ports::{
-    AppCell, DocumentsPort, FilesPort, PresencePort, ProjectPort, ReviewPort, SettingsPort,
-    TranslationPort,
+    AppCell, DocumentsPort, FilesPort, FontsPort, PresencePort, ProjectPort, ReviewPort,
+    SettingsPort, TranslationPort,
 };
 use slow::{Done, SlowWork, Studio, Wanted};
 
@@ -312,6 +312,9 @@ fn with_plugin_reach<R>(
         .try_global::<MediaSessionHandle>()
         .map(|media| media.0.read(cx).font_environment().clone())
         .unwrap_or_default();
+    let font_service = cx
+        .try_global::<hikari_fonts_ui::FontServiceGlobal>()
+        .map(|global| Arc::clone(&global.0));
     let effects_port = EffectsPort::new(services, audio, fonts);
     let has_settings = cx.has_global::<SettingsHandle>();
     let has_automation = cx.has_global::<AutomationRuntimeHandle>();
@@ -322,6 +325,10 @@ fn with_plugin_reach<R>(
         let cx_cell = RefCell::new(&mut *cx);
         let app = AppCell::new(&cx_cell);
         let mut files_port = FilesPort(app);
+        let fonts_port = FontsPort {
+            cx: app,
+            service: font_service,
+        };
         let mut presence_port = has_presence.then_some(PresencePort(app));
         let project_port = ProjectPort(app);
         let translation_port = TranslationPort { cx: app, paths };
@@ -383,6 +390,7 @@ fn with_plugin_reach<R>(
             karaoke: Some(&mut karaoke_port),
             effects: Some(&effects_port),
             typeset: Some(&effects_port),
+            fonts: Some(&fonts_port),
             vcs: Some(&git),
             git: Some(&mut git_port),
             ..ApiHost::default()

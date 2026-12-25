@@ -30,6 +30,7 @@ pub enum ReviewItemTitle {
     NewLineAt(usize),
     Style(String),
     Info(String),
+    Attachment(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,6 +269,9 @@ fn item_title(item: &ReviewItem, row: Option<usize>) -> ReviewItemTitle {
         },
         ItemKind::Style => ReviewItemTitle::Style(String::from_utf8_lossy(&item.key).into_owned()),
         ItemKind::Info => ReviewItemTitle::Info(String::from_utf8_lossy(&item.key).into_owned()),
+        ItemKind::Attachment => {
+            ReviewItemTitle::Attachment(String::from_utf8_lossy(&item.key).into_owned())
+        }
     }
 }
 
@@ -289,6 +293,9 @@ fn item_detail(item: &ReviewItem) -> ReviewItemDetail {
             .map_or(ReviewItemDetail::Removed, |t| {
                 ReviewItemDetail::Text(short_text(t))
             }),
+        ItemKind::Attachment if item.attachment_after.is_none() => ReviewItemDetail::Removed,
+        ItemKind::Attachment if item.attachment_before.is_none() => ReviewItemDetail::New,
+        ItemKind::Attachment => ReviewItemDetail::None,
     }
 }
 

@@ -815,6 +815,7 @@ pub(crate) fn item_title_text(title: &ReviewItemTitle, cx: &App) -> SharedString
             args.set("arg1", key.as_str());
             tr_fmt_cx(cx, "review-script-info", &args)
         }
+        ReviewItemTitle::Attachment(key) => SharedString::from(key.clone()),
     }
 }
 

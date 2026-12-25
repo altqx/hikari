@@ -750,14 +750,55 @@ describe("McpServer resources", () => {
         const { send } = server({ "documents.list": documents });
         const { reply } = await send(request(1, "resources/list"));
         const uris = reply.result.resources.map((r: { uri: string }) => r.uri);
-        expect(uris).toEqual(["hikari://documents", "hikari://documents/1", "hikari://documents/1/lines",
-            "hikari://documents/1/styles", "hikari://documents/1/info", "hikari://documents/4",
-            "hikari://documents/4/lines", "hikari://documents/4/styles", "hikari://documents/4/info"]);
-        expect(reply.result.resources[2]).toMatchObject({ name: "document-1-lines", title: "ep01.ass: Lines",
+        expect(uris).toEqual(["hikari://documents", "hikari://fonts/active", "hikari://documents/1",
+            "hikari://documents/1/lines", "hikari://documents/1/styles", "hikari://documents/1/info",
+            "hikari://documents/4", "hikari://documents/4/lines", "hikari://documents/4/styles",
+            "hikari://documents/4/info"]);
+        expect(reply.result.resources[3]).toMatchObject({ name: "document-1-lines", title: "ep01.ass: Lines",
             mimeType: "application/json" });
         const templates = await send(request(2, "resources/templates/list"));
         expect(templates.reply.result.resourceTemplates.map((t: { uriTemplate: string }) => t.uriTemplate)).toContain(
             "hikari://documents/{document}/lines");
+    });
+
+    test("reads hikari://fonts/active and serves structured font tool results", async () => {
+        const audit = {
+            document: 1,
+            revision: 3,
+            ok: false,
+            summary: {
+                stylesCount: 2,
+                usedFamiliesCount: 2,
+                missingFamiliesCount: 1,
+                missingGlyphsCount: 1,
+                fauxStylesCount: 0,
+                attachedFontsCount: 1,
+                unusedAttachmentsCount: 1,
+            },
+            usedFonts: [],
+            missingFamilies: [{ family: "MissingSans", styles: ["Sign"], lineIds: [12], lineCount: 1 }],
+            missingGlyphs: [{ family: "Noto Sans", codepoint: "U+3053", char: "こ", lineIds: [5], count: 1 }],
+            fauxStyles: [],
+            attachedFonts: [{ name: "Unused.ttf", families: ["Unused"], size: 1024, used: false }],
+            unusedAttachments: [{ name: "Unused.ttf", families: ["Unused"], size: 1024 }],
+        };
+        const { send } = server({ "fonts.audit": audit });
+        const read = await send(request(1, "resources/read", { uri: "hikari://fonts/active" }), "http:f1",
+            http("resources/read", "hikari://fonts/active"));
+        const contents = read.reply.result.contents[0];
+        expect(contents.uri).toBe("hikari://fonts/active");
+        expect(contents.mimeType).toBe("application/json");
+        expect(JSON.parse(contents.text)).toEqual(audit);
+
+        const listed = await send(request(2, "tools/list"), "http:f2", http("tools/list"), { groups: ["fonts"] });
+        const auditTool = listed.reply.result.tools.find((t: { name: string }) => t.name === "fonts_audit");
+        expect(auditTool.annotations).toEqual({
+            readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+        });
+        const called = await send(request(3, "tools/call", { name: "fonts_audit", arguments: {} }), "http:f2",
+            http("tools/call", "fonts_audit"), { groups: ["fonts"] });
+        expect(called.reply.result.structuredContent).toEqual(audit);
+        expect(matchesOutputSchema(called.reply.result.structuredContent, auditTool.outputSchema)).toBe(true);
     });
 
     test("reads every Line of a Document page by page at one revision", async () => {

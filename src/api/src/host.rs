@@ -1,6 +1,7 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_hss_session::GeneratedView;
 use hikari_seams::RegexEngine;
 use hikari_tools::problems::Problems;
@@ -527,6 +528,21 @@ pub trait TypesetHost {
     fn measure(&self) -> hikari_visual_tools::PerspectiveTextMeasure<'_>;
 }
 
+/// Host-provided font discovery and confined project font directories for `fonts.*` operations.
+pub trait FontHost {
+    fn service(&self) -> Option<&dyn FontServicePort> {
+        None
+    }
+
+    fn project_font_folders(&self, _document: Option<DocumentId>) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    fn project_fonts(&self, _document: Option<DocumentId>) -> Vec<FontAttachment> {
+        Vec::new()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AlignRequest {
     pub program: String,
@@ -627,6 +643,7 @@ pub struct ApiHost<'a> {
     pub keyframes: Option<&'a mut dyn KeyframesHost>,
     pub effects: Option<&'a dyn EffectsHost>,
     pub typeset: Option<&'a dyn TypesetHost>,
+    pub fonts: Option<&'a dyn FontHost>,
     pub karaoke: Option<&'a mut dyn KaraokeHost>,
     pub problems: Option<&'a mut Problems>,
     pub marks: Option<&'a mut RowMarks>,

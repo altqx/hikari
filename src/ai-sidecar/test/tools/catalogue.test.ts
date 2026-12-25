@@ -158,6 +158,26 @@ describe("the tool catalogue", () => {
         expect(frame.additionalProperties).toBe(false);
     });
 
+    test("offers font management tools in fonts with 2026-07-28 annotations and outputSchema", () => {
+        const fonts = kOwn.entries.filter((e) => e.group === "fonts");
+        expect(fonts.map((e) => e.tool.name).sort()).toEqual([
+            "fonts_attach", "fonts_audit", "fonts_check_coverage", "fonts_collect", "fonts_list", "fonts_search",
+        ]);
+        const byName = new Map(fonts.map((e) => [e.tool.name, e.tool]));
+        for (const name of ["fonts_list", "fonts_audit", "fonts_check_coverage", "fonts_search"]) {
+            expect(byName.get(name)!.annotations).toEqual({
+                readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+            });
+            expect(byName.get(name)!.outputSchema?.type).toBe("object");
+        }
+        for (const name of ["fonts_collect", "fonts_attach"]) {
+            expect(byName.get(name)!.annotations).toEqual({
+                readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false,
+            });
+            expect(byName.get(name)!.outputSchema?.type).toBe("object");
+        }
+    });
+
     test("offers the macro list but no plugin-only operation and no raw frame batches", () => {
         const names = kOwn.entries.map((e) => e.tool.name);
         expect(kOwn.entries.find((e) => e.tool.name === "automation_macros")!.group).toBe("automation");

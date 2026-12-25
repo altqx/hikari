@@ -183,8 +183,11 @@ pub fn fallback_faces(
 
 pub const MAX_FONT_FILE_BYTES: usize = 64 * 1024 * 1024;
 
-/// Reads a font file, unless it is larger than any font the renderer is given.
+/// Reads a regular font file, unless it is larger than any font the renderer is given.
 pub fn read_font_file(path: &Path) -> Option<Vec<u8>> {
+    if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
     let mut bytes = Vec::new();
     let file = std::fs::File::open(path).ok()?;
     file.take(MAX_FONT_FILE_BYTES as u64 + 1)

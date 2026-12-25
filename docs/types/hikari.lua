@@ -1807,6 +1807,117 @@ function Change:set_info(key, value) end
 ---@field revision hikari.Revision
 ---@field changed boolean False when the file has them already.
 
+---The params of fonts.list.
+---@class hikari.FontsListParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field sources? ("system"|"project"|"attached")[] Filter by source tier; defaults to all tiers.
+---@field family? string Optional case-insensitive family substring filter.
+---@field offset? integer Defaults to 0.
+---@field limit? integer Defaults to 200.
+
+---The result of fonts.list.
+---@class hikari.FontsListResult
+---@field total integer
+---@field truncated boolean
+---@field projectFolders string[]
+---@field faces { family: string, families: string[], style: string, postscriptName: string, weight: integer, width: integer, italic: boolean, monospace: boolean, category: "serif"|"sans"|"monospace"|"display"|"script"|"unknown", source: "system"|"project"|"attached", file: string, faceIndex: integer, variableAxes: { tag: string, name: string, min: number, default: number, max: number }[], scripts: string[] }[]
+
+---The params of fonts.audit.
+---@class hikari.FontsAuditParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field includeUnusedStyles? boolean Also audit styles with no dialogue lines; defaults to true.
+---@field maxMissingGlyphs? integer Cap on missing glyph entries returned; defaults to 200.
+
+---The result of fonts.audit.
+---@class hikari.FontsAuditResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field ok boolean
+---@field summary { stylesCount: integer, usedFamiliesCount: integer, missingFamiliesCount: integer, missingGlyphsCount: integer, fauxStylesCount: integer, attachedFontsCount: integer, unusedAttachmentsCount: integer }
+---@field usedFonts { family: string, styles: string[], lineCount: integer, available: boolean, sources: string[], variants: { bold: integer, italic: boolean, lineCount: integer, fauxBold: boolean, fauxItalic: boolean }[] }[]
+---@field missingFamilies { family: string, styles: string[], lineIds: hikari.LineId[], lineCount: integer }[]
+---@field missingGlyphs { family: string, codepoint: string, char: string, lineIds: hikari.LineId[], count: integer }[]
+---@field fauxStyles { family: string, requestedWeight: integer, requestedItalic: boolean, fauxBold: boolean, fauxItalic: boolean, styles: string[], lineIds: hikari.LineId[] }[]
+---@field attachedFonts { name: string, families: string[], size: integer, used: boolean }[]
+---@field unusedAttachments { name: string, families: string[], size: integer }[]
+
+---The params of fonts.check_coverage.
+---@class hikari.FontsCheckCoverageParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field families string[] Candidate font family names to check.
+---@field text? string Text whose distinct characters to verify.
+---@field scripts? string[] Named Unicode scripts to verify (e.g. latin, vietnamese, cjk, thai, cyrillic, symbols).
+---@field bold? boolean Prefer a bold face when selecting among variants.
+---@field italic? boolean Prefer an italic face when selecting among variants.
+
+---The result of fonts.check_coverage.
+---@class hikari.FontsCheckCoverageResult
+---@field checkedCount integer
+---@field results { family: string, available: boolean, source?: "system"|"project"|"attached", coversAll: boolean, coverageRatio: number, coveredCount: integer, missingCount: integer, coveredCodepoints: { codepoint: string, char: string }[], missingCodepoints: { codepoint: string, char: string }[], scriptsCovered: string[], scriptsMissing: string[] }[]
+
+---The params of fonts.search.
+---@class hikari.FontsSearchParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field query? string Optional family or style substring query.
+---@field text? string Optional text that matching fonts should cover.
+---@field scripts? string[] Optional required script names (e.g. latin, cjk, thai, vietnamese, symbols).
+---@field sources? ("system"|"project"|"attached")[]
+---@field minWeight? integer
+---@field maxWeight? integer
+---@field italic? boolean
+---@field monospace? boolean
+---@field category? "serif"|"sans"|"monospace"|"display"|"script"
+---@field requireFullCoverage? boolean When true (default), exclude fonts missing any requested text or script character.
+---@field limit? integer Defaults to 25.
+
+---The result of fonts.search.
+---@class hikari.FontsSearchResult
+---@field total integer
+---@field truncated boolean
+---@field matches { family: string, families: string[], style: string, postscriptName: string, weight: integer, width: integer, italic: boolean, monospace: boolean, category: "serif"|"sans"|"monospace"|"display"|"script"|"unknown", source: "system"|"project"|"attached", file: string, faceIndex: integer, variableAxes: { tag: string, name: string, min: number, default: number, max: number }[], scripts: string[], score: integer, coverageRatio: number, missingCount: integer }[]
+
+---The params of fonts.collect.
+---@class hikari.FontsCollectParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field families? string[] Specific families to collect; defaults to all fonts used by the Document.
+---@field directory? string Relative directory inside the workspace project folder. Absolute paths and traversal are refused.
+---@field folder? string Granted folder handle; defaults to project.
+---@field overwrite? boolean Overwrite existing files with the same name; defaults to false.
+---@field dryRun? boolean Plan collection without writing or staging files; defaults to false.
+
+---The result of fonts.collect.
+---@class hikari.FontsCollectResult
+---@field directory string
+---@field staged boolean
+---@field dryRun boolean
+---@field collected { family: string, file: string, relativePath: string, source: "system"|"project"|"attached", size: integer, sha256: string, status: "written"|"staged"|"skipped_exists"|"planned" }[]
+---@field missingFamilies string[]
+---@field warnings string[]
+
+---The params of fonts.attach.
+---@class hikari.FontsAttachParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field revision? hikari.Revision Optional concurrency check against the current revision.
+---@field name? string History and AI review label for the undo step.
+---@field families? string[] Discovered project or system font families to attach.
+---@field attachUsed? boolean Attach all available families used by the Document; defaults to false.
+---@field files? string[] Relative font file paths inside the confined workspace folder. Traversal and non-font files are refused.
+---@field folder? string Granted folder handle for relative file entries; defaults to project.
+---@field pruneUnused? boolean Remove embedded font attachments whose families are not used by the Document; defaults to false.
+---@field remove? string[] Exact embedded font attachment names to remove.
+---@field replaceExisting? boolean Replace existing font attachments with the same name; defaults to false.
+
+---The result of fonts.attach.
+---@class hikari.FontsAttachResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field changed boolean
+---@field attached { name: string, family: string, source: "project"|"system"|"workspace", size: integer, sha256: string }[]
+---@field removed string[]
+---@field skipped { name: string, reason: string }[]
+---@field missingFamilies string[]
+---@field warnings string[]
+
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
 ---@field project hikari.Project
@@ -2380,6 +2491,12 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "generated.remove", params: hikari.GeneratedRemoveParams): hikari.GeneratedRemoveResult?, hikari.Error?
 ---@overload fun(operation: "generated.reroll", params?: hikari.GeneratedRerollParams): hikari.GeneratedRerollResult?, hikari.Error?
 ---@overload fun(operation: "generated.update_rules", params?: hikari.GeneratedUpdateRulesParams): hikari.GeneratedUpdateRulesResult?, hikari.Error?
+---@overload fun(operation: "fonts.list", params?: hikari.FontsListParams): hikari.FontsListResult?, hikari.Error?
+---@overload fun(operation: "fonts.audit", params?: hikari.FontsAuditParams): hikari.FontsAuditResult?, hikari.Error?
+---@overload fun(operation: "fonts.check_coverage", params: hikari.FontsCheckCoverageParams): hikari.FontsCheckCoverageResult?, hikari.Error?
+---@overload fun(operation: "fonts.search", params?: hikari.FontsSearchParams): hikari.FontsSearchResult?, hikari.Error?
+---@overload fun(operation: "fonts.collect", params?: hikari.FontsCollectParams): hikari.FontsCollectResult?, hikari.Error?
+---@overload fun(operation: "fonts.attach", params?: hikari.FontsAttachParams): hikari.FontsAttachResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result

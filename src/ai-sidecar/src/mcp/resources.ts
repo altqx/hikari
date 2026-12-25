@@ -30,6 +30,7 @@ type Part = "lines" | "styles" | "info";
 
 const kJson = "application/json";
 const kRoot = "hikari://documents";
+const kFontsActive = "hikari://fonts/active";
 const kPageSize = 5000;
 const kParts: { part: Part; title: string; description: string }[] = [
     { part: "lines", title: "Lines", description: "Every Line, with its id, row and fields." },
@@ -51,8 +52,13 @@ export class Resources {
 
     async list(): Promise<{ resources: Resource[] }> {
         const listed = await this.api.call("documents.list");
-        const resources: Resource[] = [{ uri: kRoot, name: "documents", title: "Open Documents",
-            description: "The Documents open in HikariSub.", mimeType: kJson }];
+        const resources: Resource[] = [
+            { uri: kRoot, name: "documents", title: "Open Documents",
+                description: "The Documents open in HikariSub.", mimeType: kJson },
+            { uri: kFontsActive, name: "fonts-active", title: "Active Document Fonts",
+                description: "Font usage, attached fonts, and missing-font/missing-glyph counts for the active Document.",
+                mimeType: kJson },
+        ];
         for (const document of listed.documents) {
             if (document.document === undefined)
                 continue;
@@ -80,6 +86,17 @@ export class Resources {
     }
 
     async read(uri: string): Promise<{ contents: ResourceContents[] }> {
+        if (uri === kFontsActive) {
+            try {
+                const value = await this.api.call("fonts.audit", {});
+                return { contents: [{ uri, mimeType: kJson, text: JSON.stringify(value) }] };
+            } catch (error) {
+                if (error instanceof RpcError && error.code === ErrorCode.hikariApi && isObject(error.data)
+                    && (error.data.code === "not_found" || error.data.code === "not_granted"))
+                    throw notFound(uri);
+                throw error;
+            }
+        }
         const match = /^hikari:\/\/documents(?:\/(\d{1,15})(?:\/(lines|styles|info))?)?$/.exec(uri);
         if (!match)
             throw notFound(uri);

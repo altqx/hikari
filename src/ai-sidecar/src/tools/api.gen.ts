@@ -2666,6 +2666,288 @@ export type GeneratedUpdateRulesResult = {
     changed: boolean;
 };
 
+/** Lists available system, project-folder, and document-attached font faces with style traits, variable axes, and script support. */
+export type FontsListParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Filter by source tier; defaults to all tiers. */
+    sources?: ("system" | "project" | "attached")[];
+    /** Optional case-insensitive family substring filter. */
+    family?: string;
+    /** Defaults to 0. */
+    offset?: number;
+    /** Defaults to 200. */
+    limit?: number;
+};
+
+export type FontsListResult = {
+    total: number;
+    truncated: boolean;
+    projectFolders: string[];
+    faces: ({
+        family: string;
+        families: string[];
+        style: string;
+        postscriptName: string;
+        weight: number;
+        width: number;
+        italic: boolean;
+        monospace: boolean;
+        category: "serif" | "sans" | "monospace" | "display" | "script" | "unknown";
+        source: "system" | "project" | "attached";
+        file: string;
+        faceIndex: number;
+        variableAxes: ({
+            tag: string;
+            name: string;
+            min: number;
+            default: number;
+            max: number;
+        })[];
+        scripts: string[];
+    })[];
+};
+
+/** Audits the active Document's styles and dialogue lines for missing font families, missing glyphs with affected Line ids, faux bold or italic mismatches, and unused attached fonts. */
+export type FontsAuditParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Also audit styles with no dialogue lines; defaults to true. */
+    includeUnusedStyles?: boolean;
+    /** Cap on missing glyph entries returned; defaults to 200. */
+    maxMissingGlyphs?: number;
+};
+
+export type FontsAuditResult = {
+    document: DocumentId;
+    revision: Revision;
+    ok: boolean;
+    summary: {
+        stylesCount: number;
+        usedFamiliesCount: number;
+        missingFamiliesCount: number;
+        missingGlyphsCount: number;
+        fauxStylesCount: number;
+        attachedFontsCount: number;
+        unusedAttachmentsCount: number;
+    };
+    usedFonts: ({
+        family: string;
+        styles: string[];
+        lineCount: number;
+        available: boolean;
+        sources: string[];
+        variants: ({
+            bold: number;
+            italic: boolean;
+            lineCount: number;
+            fauxBold: boolean;
+            fauxItalic: boolean;
+        })[];
+    })[];
+    missingFamilies: ({
+        family: string;
+        styles: string[];
+        lineIds: LineId[];
+        lineCount: number;
+    })[];
+    missingGlyphs: ({
+        family: string;
+        codepoint: string;
+        char: string;
+        lineIds: LineId[];
+        count: number;
+    })[];
+    fauxStyles: ({
+        family: string;
+        requestedWeight: number;
+        requestedItalic: boolean;
+        fauxBold: boolean;
+        fauxItalic: boolean;
+        styles: string[];
+        lineIds: LineId[];
+    })[];
+    attachedFonts: ({
+        name: string;
+        families: string[];
+        size: number;
+        used: boolean;
+    })[];
+    unusedAttachments: ({
+        name: string;
+        families: string[];
+        size: number;
+    })[];
+};
+
+/** Checks whether candidate font families cover a given text string or Unicode script, returning exact covered and missing codepoints. */
+export type FontsCheckCoverageParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Candidate font family names to check. */
+    families: string[];
+    /** Text whose distinct characters to verify. */
+    text?: string;
+    /** Named Unicode scripts to verify (e.g. latin, vietnamese, cjk, thai, cyrillic, symbols). */
+    scripts?: string[];
+    /** Prefer a bold face when selecting among variants. */
+    bold?: boolean;
+    /** Prefer an italic face when selecting among variants. */
+    italic?: boolean;
+};
+
+export type FontsCheckCoverageResult = {
+    checkedCount: number;
+    results: ({
+        family: string;
+        available: boolean;
+        source?: "system" | "project" | "attached";
+        coversAll: boolean;
+        coverageRatio: number;
+        coveredCount: number;
+        missingCount: number;
+        coveredCodepoints: ({
+            codepoint: string;
+            char: string;
+        })[];
+        missingCodepoints: ({
+            codepoint: string;
+            char: string;
+        })[];
+        scriptsCovered: string[];
+        scriptsMissing: string[];
+    })[];
+};
+
+/** Searches available system, project, and attached fonts by family substring, script or text coverage, weight, italic, and classification traits, returning bounded ranked results. */
+export type FontsSearchParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional family or style substring query. */
+    query?: string;
+    /** Optional text that matching fonts should cover. */
+    text?: string;
+    /** Optional required script names (e.g. latin, cjk, thai, vietnamese, symbols). */
+    scripts?: string[];
+    sources?: ("system" | "project" | "attached")[];
+    minWeight?: number;
+    maxWeight?: number;
+    italic?: boolean;
+    monospace?: boolean;
+    category?: "serif" | "sans" | "monospace" | "display" | "script";
+    /** When true (default), exclude fonts missing any requested text or script character. */
+    requireFullCoverage?: boolean;
+    /** Defaults to 25. */
+    limit?: number;
+};
+
+export type FontsSearchResult = {
+    total: number;
+    truncated: boolean;
+    matches: ({
+        family: string;
+        families: string[];
+        style: string;
+        postscriptName: string;
+        weight: number;
+        width: number;
+        italic: boolean;
+        monospace: boolean;
+        category: "serif" | "sans" | "monospace" | "display" | "script" | "unknown";
+        source: "system" | "project" | "attached";
+        file: string;
+        faceIndex: number;
+        variableAxes: ({
+            tag: string;
+            name: string;
+            min: number;
+            default: number;
+            max: number;
+        })[];
+        scripts: string[];
+        score: number;
+        coverageRatio: number;
+        missingCount: number;
+    })[];
+};
+
+/** Collects required fonts for the active Document or named families into a confined workspace project font directory, staging writes through AI review when reviewed. */
+export type FontsCollectParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Specific families to collect; defaults to all fonts used by the Document. */
+    families?: string[];
+    /** Relative directory inside the workspace project folder. Absolute paths and traversal are refused. */
+    directory?: string;
+    /** Granted folder handle; defaults to project. */
+    folder?: string;
+    /** Overwrite existing files with the same name; defaults to false. */
+    overwrite?: boolean;
+    /** Plan collection without writing or staging files; defaults to false. */
+    dryRun?: boolean;
+};
+
+export type FontsCollectResult = {
+    directory: string;
+    staged: boolean;
+    dryRun: boolean;
+    collected: ({
+        family: string;
+        file: string;
+        relativePath: string;
+        source: "system" | "project" | "attached";
+        size: number;
+        sha256: string;
+        status: "written" | "staged" | "skipped_exists" | "planned";
+    })[];
+    missingFamilies: string[];
+    warnings: string[];
+};
+
+/** Attaches discovered or workspace-confined font files to the active Document and/or prunes unused or named font attachments in a single atomic undo step recorded in AI review. */
+export type FontsAttachParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional concurrency check against the current revision. */
+    revision?: Revision;
+    /** History and AI review label for the undo step. */
+    name?: string;
+    /** Discovered project or system font families to attach. */
+    families?: string[];
+    /** Attach all available families used by the Document; defaults to false. */
+    attachUsed?: boolean;
+    /** Relative font file paths inside the confined workspace folder. Traversal and non-font files are refused. */
+    files?: string[];
+    /** Granted folder handle for relative file entries; defaults to project. */
+    folder?: string;
+    /** Remove embedded font attachments whose families are not used by the Document; defaults to false. */
+    pruneUnused?: boolean;
+    /** Exact embedded font attachment names to remove. */
+    remove?: string[];
+    /** Replace existing font attachments with the same name; defaults to false. */
+    replaceExisting?: boolean;
+};
+
+export type FontsAttachResult = {
+    document: DocumentId;
+    revision: Revision;
+    changed: boolean;
+    attached: ({
+        name: string;
+        family: string;
+        source: "project" | "system" | "workspace";
+        size: number;
+        sha256: string;
+    })[];
+    removed: string[];
+    skipped: ({
+        name: string;
+        reason: string;
+    })[];
+    missingFamilies: string[];
+    warnings: string[];
+};
+
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
 export type ProjectChangedEvent = {
     project: Project;
@@ -2897,6 +3179,12 @@ export interface Operations {
     "generated.remove": { access: "write"; params: GeneratedRemoveParams; result: GeneratedRemoveResult };
     "generated.reroll": { access: "write"; params: GeneratedRerollParams; result: GeneratedRerollResult };
     "generated.update_rules": { access: "write"; params: GeneratedUpdateRulesParams; result: GeneratedUpdateRulesResult };
+    "fonts.list": { access: "read"; params: FontsListParams; result: FontsListResult };
+    "fonts.audit": { access: "read"; params: FontsAuditParams; result: FontsAuditResult };
+    "fonts.check_coverage": { access: "read"; params: FontsCheckCoverageParams; result: FontsCheckCoverageResult };
+    "fonts.search": { access: "read"; params: FontsSearchParams; result: FontsSearchResult };
+    "fonts.collect": { access: "write"; params: FontsCollectParams; result: FontsCollectResult };
+    "fonts.attach": { access: "write"; params: FontsAttachParams; result: FontsAttachResult };
 }
 
 export type OperationName = keyof Operations;
