@@ -5,14 +5,17 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _};
 use hikari_accounts::cloud_styles::CloudStyleStore;
+use hikari_accounts::sync::{PluginsSyncKind, SyncKindId};
 use hikari_accounts::{
     AccountClient, AccountClientConfig, AccountStatus, LocalAccountStore, SyncBadgeStatus,
 };
 use hikari_accounts_ui::{
-    AccountController, AccountHandle, AccountSettingsPageRegistration, install_account_commands,
-    install_sync_controller,
+    AccountController, AccountEvent, AccountHandle, AccountSettingsPageRegistration,
+    install_account_commands, install_sync_controller,
 };
 use hikari_os_hooks::local_only_key_store;
+use hikari_plugin_runtime::sync_bridge::PluginSyncBridge;
+use hikari_plugins_ui::install_plugin_sync_approval;
 use hikari_settings::UserFolder;
 use hikari_shell::SettingsPageRegistry;
 use hikari_tools_ui::cloud_styles::{CloudStylesController, CloudStylesHandle};
@@ -105,7 +108,41 @@ pub(crate) fn install(user_folder: Option<&Path>, version: &str, cx: &mut App) {
 
     install_account_commands(cx);
     if let (Some(root), Some(cache)) = (user_folder, cache_dir.as_deref()) {
-        install_sync_controller(controller.clone(), root.to_path_buf(), cache, cx);
+        let sync_ctrl = install_sync_controller(controller.clone(), root.to_path_buf(), cache, cx);
+        let plugin_bridge = Arc::new(PluginSyncBridge::new(cache));
+        let plugins_kind = Arc::new(PluginsSyncKind::new(
+            root.to_path_buf(),
+            Arc::clone(&plugin_bridge),
+        ));
+        sync_ctrl.read(cx).register_kind(plugins_kind);
+
+        let approval = install_plugin_sync_approval(plugin_bridge, cx);
+        let approval_on_sync = approval.clone();
+        cx.observe(&sync_ctrl, move |sync, cx| {
+            let state = sync.read(cx);
+            let active = state.is_signed_in(cx)
+                && state.preferences().enabled
+                && state
+                    .preferences()
+                    .enabled_kinds
+                    .contains(&SyncKindId::Plugins);
+            approval_on_sync.update(cx, |ctrl, cx| {
+                ctrl.set_sync_active(active, cx);
+                ctrl.refresh_from_bridge(cx);
+            });
+        })
+        .detach();
+
+        let approval_on_account = approval;
+        cx.subscribe(&controller, move |_, event: &AccountEvent, cx| {
+            if matches!(
+                event,
+                AccountEvent::SignedOut | AccountEvent::AccountDeleted
+            ) {
+                approval_on_account.update(cx, |ctrl, cx| ctrl.handle_sign_out(cx));
+            }
+        })
+        .detach();
     }
     if cx.has_global::<SettingsPageRegistry>() {
         cx.update_global::<SettingsPageRegistry, _>(|pages, _| {

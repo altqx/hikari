@@ -679,3 +679,37 @@ plugins-built-in-since = Built in since { $version }
 plugins-node-plugin-turned-off = Plugin { $name } ({ $id }) is turned off
 
 plugins-made-for-an-older-hikarisub = This version of the plugin was made for an older HikariSub, and it can’t run in this one. Install a newer version.
+
+plugins-sync-pending-heading = Waiting for approval (synced) ({ $count })
+
+plugins-sync-pending-subtitle = Synced plugins require signature verification and permission approval on this computer before installing.
+
+plugins-sync-approve-install = Review & install…
+
+plugins-sync-approving = Verifying…
+
+plugins-sync-skip = Skip
+
+plugins-sync-source-marketplace = Source: Marketplace ({ $origin })
+
+plugins-sync-source-marketplace-author = Source: Marketplace · { $author }
+
+plugins-sync-permissions-label = Requested permissions: { $permissions }
+
+plugins-sync-permissions-none = No extra permissions requested
+
+plugins-sync-permissions-unverified = Marketplace index not loaded yet — permissions will be checked before installing
+
+plugins-sync-revoked-in-marketplace = Revoked in the marketplace — cannot install
+
+plugins-sync-not-in-marketplace = Not available in the signed marketplace index
+
+plugins-sync-remote-file-heading = From another machine (installed from file)
+
+plugins-sync-remote-file-subtitle = Installed from a local file — listed only, not synced automatically. Sideload manually to install here.
+
+plugins-sync-local-file-note = Installed from a local file — listed only, not synced across computers.
+
+plugins-sync-marketplace-unavailable = Marketplace is not available to verify this synced plugin.
+
+plugins-sync-install-approved = Installed synced plugin “{ $name }”.
