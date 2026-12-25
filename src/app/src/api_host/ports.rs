@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use gpui::App;
 use hikari_ai::review_controller::ReviewController;
 use hikari_api::{
-    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, FontHost, GrammarFinding,
-    GrammarHost, GrammarHostError, NODE_GRAPH_FOLDER, PresenceHost, ProjectHost, ProjectList,
-    ProjectState, SettingInfo, SettingRefusal, SettingsHost, SpellingHost, SpellingHostError,
-    StagedFile, TranslationHost, WorkspaceDocument,
+    AI_EXCLUDE_DEFAULTS, APP_SETTINGS, AiReviewHost, AppPlaces, AttachedMotionTrack, DocumentHost,
+    FileHost, FontHost, GrammarFinding, GrammarHost, GrammarHostError, Kept, KeptFiles, MotionHost,
+    MotionTrackKind, NODE_GRAPH_FOLDER, PresenceHost, ProjectHost, ProjectList, ProjectState,
+    SettingInfo, SettingRefusal, SettingsHost, SpellingHost, SpellingHostError, StagedFile,
+    TranslationHost, WorkspaceDocument,
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
@@ -554,6 +555,131 @@ mod dialect_tests {
         ] {
             assert_eq!(canonical_grammar_dialect(input), expected, "input={input}");
         }
+    }
+}
+
+const MAX_MOTION_SCAN_DEPTH: usize = 2;
+const MAX_MOTION_SCAN_FILES: usize = 64;
+const MAX_MOTION_FILE_BYTES: usize = 4 * 1024 * 1024;
+
+pub(super) struct MotionPort<'a, 'b> {
+    pub(super) cx: AppCell<'a, 'b>,
+}
+
+fn is_motion_file_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "txt" | "ae" | "mocha" | "pin" | "track"
+            )
+        })
+}
+
+fn scan_project_motion_files(
+    root: &Path,
+    dir: &Path,
+    kept: &KeptFiles<fn(&Path) -> ProjectList>,
+    depth: usize,
+    out: &mut Vec<AttachedMotionTrack>,
+) {
+    if depth > MAX_MOTION_SCAN_DEPTH || out.len() >= MAX_MOTION_SCAN_FILES {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if out.len() >= MAX_MOTION_SCAN_FILES {
+            break;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let is_dir = meta.file_type().is_dir();
+        if kept.look_at(&path, is_dir) != Kept::No {
+            continue;
+        }
+        if is_dir {
+            scan_project_motion_files(root, &path, kept, depth + 1, out);
+            continue;
+        }
+        if !meta.file_type().is_file()
+            || !is_motion_file_extension(&path)
+            || meta.len() > MAX_MOTION_FILE_BYTES as u64
+        {
+            continue;
+        }
+        let Some(bytes) = read_bounded(&path.to_string_lossy(), MAX_MOTION_FILE_BYTES + 1) else {
+            continue;
+        };
+        if bytes.len() > MAX_MOTION_FILE_BYTES {
+            continue;
+        }
+        let kind = if let Some(pin) = hikari_visual_tools::parse_power_pin(&bytes) {
+            MotionTrackKind::PowerPin(pin)
+        } else if let Some(track) = hikari_motion_data::parse(&bytes) {
+            MotionTrackKind::AfterEffects(track)
+        } else {
+            continue;
+        };
+        let rel = path
+            .strip_prefix(root)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| {
+                path.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+        out.push(AttachedMotionTrack {
+            id: format!("file:{rel}"),
+            name: rel,
+            source: "project_file".to_owned(),
+            first_frame: None,
+            kind,
+        });
+    }
+}
+
+impl MotionHost for MotionPort<'_, '_> {
+    fn tracks(&self, document: DocumentId) -> Vec<AttachedMotionTrack> {
+        let Some(root) = self.cx.read(|cx| {
+            document_project(document, cx)
+                .or_else(|| active_project(cx))
+                .map(|p| p.root)
+        }) else {
+            return Vec::new();
+        };
+        let Ok(canon_root) = fs::canonicalize(&root) else {
+            return Vec::new();
+        };
+        let mut globs: Vec<String> = AI_EXCLUDE_DEFAULTS
+            .iter()
+            .map(|g| (*g).to_owned())
+            .collect();
+        self.cx.read(|cx| {
+            if let Some(settings) = cx.try_global::<SettingsHandle>()
+                && let Some(def) = find_setting(ids::AI_EXCLUDE)
+                && let Some(SettingValue::List(extra)) =
+                    Some(settings.0.read(cx).hub().value(def, WindowId::YOURS))
+            {
+                globs.extend(extra);
+            }
+        });
+        let kept = KeptFiles::new(
+            globs,
+            vec![root.clone(), canon_root.clone()],
+            project_list as fn(&Path) -> ProjectList,
+        );
+        let mut out = Vec::new();
+        scan_project_motion_files(&canon_root, &canon_root, &kept, 0, &mut out);
+        out
     }
 }
 

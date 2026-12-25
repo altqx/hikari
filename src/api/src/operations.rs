@@ -62,6 +62,10 @@ use crate::typeset_ops::{
     op_typeset_perspective, op_typeset_shift,
 };
 use crate::vcs_ops::{op_git, op_vcs_refs, op_vcs_show};
+use crate::visual_ops::{
+    op_motion_apply_tracking, op_motion_inspect, op_node_trace_image, op_visual_measure_text_bbox,
+    op_visual_sample_frame_color, op_visual_solve_perspective,
+};
 use crate::write_ops::{op_document_apply, op_group_begin, op_group_end, op_selection_set};
 
 #[inline]
@@ -205,6 +209,12 @@ pub(crate) fn dispatch_operation(
         OpKind::GrammarCheck => op_grammar_check(host, caller, params),
         OpKind::JapaneseTokenize => op_japanese_tokenize(host, caller, params),
         OpKind::DocumentCompare => op_document_compare(api, host, caller, params),
+        OpKind::VisualSampleFrameColor => op_visual_sample_frame_color(host, params),
+        OpKind::VisualMeasureTextBbox => op_visual_measure_text_bbox(host, caller, params),
+        OpKind::VisualSolvePerspective => op_visual_solve_perspective(host, caller, params),
+        OpKind::MotionInspect => op_motion_inspect(host, caller, params),
+        OpKind::MotionApplyTracking => op_motion_apply_tracking(api, host, caller, params),
+        OpKind::NodeTraceImage => op_node_trace_image(api, host, caller, params),
         OpKind::Delegate => {
             if let Some(delegate) = host.delegate.as_deref_mut()
                 && let Some(result) = delegate.handle(op, caller, params)

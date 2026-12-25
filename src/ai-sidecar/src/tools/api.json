@@ -1162,6 +1162,49 @@
         }
       ],
       "description": "One targeted edit to a .hss source document."
+    },
+    "VisualColorSample": {
+      "type": "object",
+      "description": "An exact sRGB and ASS color sample with WCAG relative luminance.",
+      "properties": {
+        "srgb": {
+          "type": "string",
+          "description": "Uppercase #RRGGBB hex string."
+        },
+        "ass": {
+          "type": "string",
+          "description": "ASS BGR color tag value (&HBBGGRR&)."
+        },
+        "r": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "g": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "b": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "luminance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "srgb",
+        "ass",
+        "r",
+        "g",
+        "b",
+        "luminance"
+      ],
+      "additionalProperties": false
     }
   },
   "operations": [
@@ -14368,6 +14411,1364 @@
           "summary",
           "truncated",
           "changes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "visual.sample_frame_color",
+      "access": "read",
+      "summary": "Samples exact sRGB (#RRGGBB), ASS (&HBBGGRR&), and WCAG luminance/contrast ratios at a pixel (x, y) or across a bounded rectangle directly from the decoded video frame.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "0-based frame index; mutually exclusive with timeMs. Defaults to the shown frame."
+          },
+          "timeMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Video timestamp in milliseconds; mutually exclusive with frame."
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Pixel X coordinate for single-pixel sampling."
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Pixel Y coordinate for single-pixel sampling."
+          },
+          "rect": {
+            "type": "object",
+            "description": "Bounded sampling rectangle inside the decoded frame.",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "additionalProperties": false
+          },
+          "subtitles": {
+            "type": "boolean",
+            "description": "Composite subtitles before sampling; defaults to false."
+          },
+          "compareColor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "Optional foreground color (#RRGGBB or &HBBGGRR&) for WCAG contrast checks."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timeMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "frameWidth": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "frameHeight": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "mode": {
+            "enum": [
+              "pixel",
+              "rect"
+            ]
+          },
+          "sampleCount": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "region": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "additionalProperties": false
+          },
+          "exact": {
+            "$ref": "#/$defs/VisualColorSample"
+          },
+          "average": {
+            "$ref": "#/$defs/VisualColorSample"
+          },
+          "median": {
+            "$ref": "#/$defs/VisualColorSample"
+          },
+          "dominant": {
+            "$ref": "#/$defs/VisualColorSample"
+          },
+          "contrast": {
+            "type": "object",
+            "properties": {
+              "relativeLuminance": {
+                "type": "number"
+              },
+              "againstWhite": {
+                "type": "number"
+              },
+              "againstBlack": {
+                "type": "number"
+              },
+              "recommendedText": {
+                "enum": [
+                  "#FFFFFF",
+                  "#000000"
+                ]
+              },
+              "recommendedAssText": {
+                "enum": [
+                  "&HFFFFFF&",
+                  "&H000000&"
+                ]
+              },
+              "againstCompare": {
+                "type": "number"
+              },
+              "passesAA": {
+                "type": "boolean"
+              },
+              "passesAALarge": {
+                "type": "boolean"
+              },
+              "passesAAA": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "relativeLuminance",
+              "againstWhite",
+              "againstBlack",
+              "recommendedText",
+              "recommendedAssText"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "frame",
+          "timeMs",
+          "frameWidth",
+          "frameHeight",
+          "mode",
+          "sampleCount",
+          "region",
+          "exact",
+          "average",
+          "median",
+          "dominant",
+          "contrast"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "visual.measure_text_bbox",
+      "access": "read",
+      "summary": "Renders a candidate or existing Line offscreen at script resolution through the active subtitle renderer without mutating the Document, returning exact pixel bounds, overflow flags, and optional collision metrics.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "lineId": {
+            "$ref": "#/$defs/LineId",
+            "description": "Existing Line to render (optionally overridden by text/style)."
+          },
+          "text": {
+            "type": "string",
+            "description": "Candidate ASS Line text to measure offscreen."
+          },
+          "style": {
+            "type": "string",
+            "description": "Optional Style override for candidate measurement."
+          },
+          "layer": {
+            "type": "integer"
+          },
+          "marginL": {
+            "type": "integer"
+          },
+          "marginR": {
+            "type": "integer"
+          },
+          "marginV": {
+            "type": "integer"
+          },
+          "startMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "frame": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "0-based frame index; mutually exclusive with timeMs."
+          },
+          "timeMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Render timestamp in milliseconds; mutually exclusive with frame."
+          },
+          "againstLineId": {
+            "$ref": "#/$defs/LineId",
+            "description": "Optional existing Line id to test pixel collision against."
+          },
+          "againstRect": {
+            "type": "object",
+            "description": "Optional script-resolution rectangle to test collision against.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "playResX": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "playResY": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "renderer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "frame": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "timeMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "empty": {
+            "type": "boolean"
+          },
+          "bounds": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer"
+                  },
+                  "y": {
+                    "type": "integer"
+                  },
+                  "width": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "height": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baseline": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "overflowsFrame": {
+            "type": "boolean"
+          },
+          "overflowEdges": {
+            "type": "object",
+            "properties": {
+              "left": {
+                "type": "boolean"
+              },
+              "top": {
+                "type": "boolean"
+              },
+              "right": {
+                "type": "boolean"
+              },
+              "bottom": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "left",
+              "top",
+              "right",
+              "bottom"
+            ],
+            "additionalProperties": false
+          },
+          "collision": {
+            "type": "object",
+            "properties": {
+              "collides": {
+                "type": "boolean"
+              },
+              "intersection": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer"
+                      },
+                      "y": {
+                        "type": "integer"
+                      },
+                      "width": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "height": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "overlapArea": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "overlapRatio": {
+                "type": "number",
+                "minimum": 0
+              },
+              "minDistancePx": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "otherBounds": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer"
+                      },
+                      "y": {
+                        "type": "integer"
+                      },
+                      "width": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "height": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "collides",
+              "intersection",
+              "overlapArea",
+              "overlapRatio",
+              "minDistancePx",
+              "otherBounds"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "document",
+          "playResX",
+          "playResY",
+          "renderer",
+          "frame",
+          "timeMs",
+          "empty",
+          "bounds",
+          "baseline",
+          "overflowsFrame",
+          "overflowEdges"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "visual.solve_perspective",
+      "access": "read",
+      "summary": "Computes exact ASS perspective transform tags (pos, org, fax, fay, frx, fry, frz, fscx, fscy) and a ready-to-apply override block from a 4-point convex target quad.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "corners": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Four target quad corners ordered top-left, top-right, bottom-right, bottom-left.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "width": {
+            "type": "number",
+            "description": "Source rectangle width in script pixels."
+          },
+          "height": {
+            "type": "number",
+            "description": "Source rectangle height in script pixels."
+          },
+          "sourceRect": {
+            "type": "object",
+            "description": "Explicit source bounding rectangle.",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "width",
+              "height"
+            ],
+            "additionalProperties": false
+          },
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Optional Document for PlayRes/LayoutResY and lineId lookup."
+          },
+          "lineId": {
+            "$ref": "#/$defs/LineId",
+            "description": "Optional existing Line to measure as source geometry."
+          },
+          "originMode": {
+            "enum": [
+              "center",
+              "nofax",
+              "keep"
+            ],
+            "description": "How org is chosen; defaults to center."
+          },
+          "origin": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "alignment": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9
+          },
+          "screenZ": {
+            "type": "number",
+            "description": "Optional camera focal distance override."
+          }
+        },
+        "required": [
+          "corners"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "pos": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "org": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "frx": {
+            "type": "number"
+          },
+          "fry": {
+            "type": "number"
+          },
+          "frz": {
+            "type": "number"
+          },
+          "fax": {
+            "type": "number"
+          },
+          "fay": {
+            "type": "number"
+          },
+          "fscx": {
+            "type": "number"
+          },
+          "fscy": {
+            "type": "number"
+          },
+          "alignment": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9
+          },
+          "screenZ": {
+            "type": "number"
+          },
+          "overrideBlock": {
+            "type": "string"
+          },
+          "reprojectedCorners": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "maxReprojectionErrorPx": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "pos",
+          "org",
+          "frx",
+          "fry",
+          "frz",
+          "fax",
+          "fay",
+          "fscx",
+          "fscy",
+          "alignment",
+          "screenZ",
+          "overrideBlock",
+          "reprojectedCorners",
+          "maxReprojectionErrorPx"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "motion.inspect",
+      "access": "read",
+      "summary": "Inspects attached motion tracks on the active Document and Project, returning track ids, frame ranges, transform channels, and summary statistics.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "trackId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional track id filter."
+          },
+          "includeFrames": {
+            "type": "boolean",
+            "description": "Include per-frame samples; defaults to false."
+          },
+          "maxFrames": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Cap on returned frames when includeFrames is true; defaults to 120."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "transform",
+                    "perspective"
+                  ]
+                },
+                "frameCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "firstFrame": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "lastFrame": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "fps": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "width": {
+                  "type": "integer"
+                },
+                "height": {
+                  "type": "integer"
+                },
+                "sourceLineIds": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/LineId"
+                  }
+                },
+                "channels": {
+                  "type": "object"
+                },
+                "stats": {
+                  "type": "object"
+                },
+                "frames": {
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "source",
+                "kind",
+                "frameCount",
+                "sourceLineIds",
+                "channels",
+                "stats"
+              ]
+            }
+          }
+        },
+        "required": [
+          "document",
+          "revision",
+          "total",
+          "tracks"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "motion.apply_tracking",
+      "access": "write",
+      "summary": "Applies a 2D (translation/scale/rotation/clip) or 4-point perspective motion track to target Lines frame-by-frame with dryRun preview and single-step atomic undo.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision",
+            "description": "Expected revision; defaults to current."
+          },
+          "lineIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/$defs/LineId"
+            },
+            "description": "Target Line ids to track."
+          },
+          "trackId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Id of an attached or document motion track."
+          },
+          "trackData": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Raw After Effects 6.0 keyframe data or CC Power Pin 4-point corner data."
+          },
+          "keyframes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10000,
+            "description": "Inline 2D transform frames ({x, y, scaleX?, scaleY?, rotation?}) or 4-point quads ({corners}).",
+            "items": {
+              "type": "object"
+            }
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "transform",
+              "perspective"
+            ],
+            "description": "Tracking engine mode; defaults to auto."
+          },
+          "channels": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "boolean"
+              },
+              "y": {
+                "type": "boolean"
+              },
+              "scale": {
+                "type": "boolean"
+              },
+              "rotation": {
+                "type": "boolean"
+              },
+              "rectClips": {
+                "type": "boolean"
+              },
+              "vectorClips": {
+                "type": "boolean"
+              },
+              "rectToVector": {
+                "type": "boolean"
+              },
+              "clipsOnly": {
+                "type": "boolean"
+              },
+              "absolute": {
+                "type": "boolean"
+              },
+              "origin": {
+                "type": "boolean"
+              },
+              "border": {
+                "type": "boolean"
+              },
+              "shadow": {
+                "type": "boolean"
+              },
+              "blur": {
+                "type": "boolean"
+              },
+              "linear": {
+                "type": "boolean"
+              },
+              "originMode": {
+                "enum": [
+                  "keep",
+                  "center",
+                  "nofax"
+                ]
+              },
+              "fitFlat": {
+                "type": "boolean"
+              },
+              "scaleBorders": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "referenceFrame": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1-based reference frame inside the track; defaults to 1."
+          },
+          "fps": {
+            "type": "number",
+            "description": "Optional constant frame rate override when no video is open."
+          },
+          "sourceWidth": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sourceHeight": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Preview tracked lines without mutating the Document."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Undo step label."
+          }
+        },
+        "required": [
+          "lineIds"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "transform",
+              "perspective"
+            ]
+          },
+          "trackFrames": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sourceLines": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "generatedLines": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sampleLines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/LineId"
+                },
+                "startMs": {
+                  "type": "integer"
+                },
+                "endMs": {
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "startMs",
+                "endMs",
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "document",
+          "revision",
+          "applied",
+          "dryRun",
+          "mode",
+          "trackFrames",
+          "sourceLines",
+          "generatedLines",
+          "sampleLines"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.trace_image",
+      "access": "write",
+      "summary": "Traces a confined workspace image into clean ASS vector drawing commands or a node-effect graph block, with dryRun preview and single-step atomic undo.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision",
+            "description": "Expected revision; defaults to current."
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted file handle for the image."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle containing path."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative path to the image inside folder (or the project folder)."
+          },
+          "outputMode": {
+            "enum": [
+              "drawing",
+              "graph"
+            ],
+            "description": "Emit ASS vector drawing lines or a node-effect graph block; defaults to drawing."
+          },
+          "channel": {
+            "enum": [
+              "luma",
+              "alpha",
+              "red",
+              "green",
+              "blue"
+            ],
+            "description": "Image channel to trace; defaults to luma."
+          },
+          "mode": {
+            "enum": [
+              "threshold",
+              "levels"
+            ],
+            "description": "Single-threshold silhouette or multi-level posterization; defaults to threshold."
+          },
+          "threshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "levels": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 16
+          },
+          "banded": {
+            "type": "boolean"
+          },
+          "cell": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 64
+          },
+          "tolerance": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "blocky": {
+            "type": "boolean"
+          },
+          "invert": {
+            "type": "boolean"
+          },
+          "scale": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "drawingScale": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "style": {
+            "type": "string",
+            "minLength": 1
+          },
+          "startMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "targetLineId": {
+            "$ref": "#/$defs/LineId",
+            "description": "Optional Line id to replace in single-layer drawing mode."
+          },
+          "graphName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Optional name for the node graph block in graph mode."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Trace and return preview without mutating the Document."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Undo step label."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DocumentId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "outputMode": {
+            "enum": [
+              "drawing",
+              "graph"
+            ]
+          },
+          "image": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "scaledWidth": {
+                "type": "number"
+              },
+              "scaledHeight": {
+                "type": "number"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "width",
+              "height",
+              "scaledWidth",
+              "scaledHeight",
+              "sha256"
+            ],
+            "additionalProperties": false
+          },
+          "drawingScale": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "threshold": {
+                  "type": "number"
+                },
+                "contours": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "drawingBytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "drawing": {
+                  "type": "string"
+                },
+                "assText": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "level",
+                "threshold",
+                "contours",
+                "drawingBytes",
+                "drawing",
+                "assText"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "graphName": {
+            "type": "string"
+          },
+          "graphValid": {
+            "type": "boolean"
+          },
+          "graph": {
+            "type": "object"
+          },
+          "graphLineId": {
+            "$ref": "#/$defs/LineId"
+          },
+          "lineIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LineId"
+            }
+          }
+        },
+        "required": [
+          "document",
+          "revision",
+          "applied",
+          "dryRun",
+          "outputMode",
+          "image",
+          "drawingScale",
+          "layers",
+          "lineIds"
         ],
         "additionalProperties": false
       }

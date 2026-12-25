@@ -8,21 +8,21 @@ export { defaultAnnotations, tool, type Tool, type ToolAnnotations, type ToolOpt
 
 /** The core tools are always offered; the others come through search_tools. */
 export const kGroups = {
-    core: "Documents, Lines, Styles, the selection, video and audio facts, granted files and commands.",
+    core: "Documents, Lines, Styles, selection, video/audio facts, granted files and commands.",
     typeset: "Typesetting: frames, ink bounds, colours, keyframes, tag solvers and render check.",
+    visual: "Frame color/contrast, offscreen bbox, 4-point perspective, motion tracking and image tracing.",
     fonts: "Fonts: list, search, coverage, audit, collect and attach.",
-    qc: "QC & linguistics: deterministic audit, spelling, grammar, Japanese tokenization and script compare.",
-    translate: "Translation passes, the glossary, characters and tag rules.",
-    karaoke: "Karaoke: audio peaks and vocal onsets; splitting, timing and snapping syllables; the kanji timer and " +
-        "furigana; the karaoke check; the templater's preview and apply; the user's own forced aligner.",
-    timing: "Timing & alignment: silence detection, keyframe snapping, overlap fixing, lead/shift and forced alignment.",
+    qc: "QC & linguistics: audit, spelling, grammar, Japanese tokenize and script compare.",
+    translate: "Translation passes, glossary, characters and tag rules.",
+    karaoke: "Karaoke: audio peaks, vocal onsets, syllables, kanji/furigana, check, templater and aligner.",
+    timing: "Timing & alignment: silence, keyframe snap, overlap fix, lead/shift and align.",
     automation: "Automation macros and AI-written Lua.",
     hss: ".hss check and patch.",
-    effects: "The node-effect editor's node types and graphs, and a .hss's generated lines.",
-    plugins: "Plugins: manifests, commands, formats and installing granted packages.",
-    git: "Git: status, diffs, commits, branches, stashes, push/pull and pull requests.",
+    effects: "Node-effect catalogue, graphs and .hss generated lines.",
+    plugins: "Plugins: manifests, commands, formats and approved installs.",
+    git: "Git: status, diffs, commits, branches, stashes, push/pull and PRs.",
     media: "Media inspect, audio clips, MKV cut/mux and hardsub preview clips.",
-    app: "Workspace panels and settings, and the Problems list with its quick fixes.",
+    app: "Workspace panels, settings and Problems quick fixes.",
 } as const;
 export type Group = keyof typeof kGroups;
 
@@ -233,6 +233,12 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "grammar.check": { group: "qc" },
     "japanese.tokenize": { group: "qc" },
     "document.compare": { group: "qc" },
+    "visual.sample_frame_color": { group: "visual" },
+    "visual.measure_text_bbox": { group: "visual" },
+    "visual.solve_perspective": { group: "visual" },
+    "motion.inspect": { group: "visual" },
+    "motion.apply_tracking": { group: "visual", annotations: { destructiveHint: false, idempotentHint: false } },
+    "node.trace_image": { group: "visual", annotations: { destructiveHint: false, idempotentHint: false } },
 };
 
 /**

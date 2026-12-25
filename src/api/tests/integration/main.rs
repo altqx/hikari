@@ -3,3 +3,4 @@ mod host_api;
 mod plugin_macros;
 mod qc_ops;
 mod timing_ops;
+mod visual_ops;

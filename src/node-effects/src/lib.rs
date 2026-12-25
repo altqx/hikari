@@ -75,4 +75,8 @@ pub use tags::{
     node_tag_port_type, node_tag_spec, node_tag_specs, node_tag_value_problem,
     resolve_tag_decimals, tag_default_decimals,
 };
+pub use textures::{
+    ImageTraceChannel, ImageTraceConfig, ImageTraceError, ImageTraceLayer, ImageTraceMode,
+    ImageTraceOutput, trace_decoded_image,
+};
 pub use validation::{holds_lua, is_lua_node, parse_move_path, validate_graph, wire_makes_loop};

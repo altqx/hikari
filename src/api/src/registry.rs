@@ -301,6 +301,12 @@ pub(crate) enum OpKind {
     GrammarCheck,
     JapaneseTokenize,
     DocumentCompare,
+    VisualSampleFrameColor,
+    VisualMeasureTextBbox,
+    VisualSolvePerspective,
+    MotionInspect,
+    MotionApplyTracking,
+    NodeTraceImage,
     Delegate,
 }
 
@@ -466,6 +472,12 @@ impl OpKind {
             "grammar.check" => Self::GrammarCheck,
             "japanese.tokenize" => Self::JapaneseTokenize,
             "document.compare" => Self::DocumentCompare,
+            "visual.sample_frame_color" => Self::VisualSampleFrameColor,
+            "visual.measure_text_bbox" => Self::VisualMeasureTextBbox,
+            "visual.solve_perspective" => Self::VisualSolvePerspective,
+            "motion.inspect" => Self::MotionInspect,
+            "motion.apply_tracking" => Self::MotionApplyTracking,
+            "node.trace_image" => Self::NodeTraceImage,
             _ => Self::Delegate,
         }
     }
@@ -662,6 +674,12 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "grammar.check" => Some(156),
         "japanese.tokenize" => Some(157),
         "document.compare" => Some(158),
+        "visual.sample_frame_color" => Some(159),
+        "visual.measure_text_bbox" => Some(160),
+        "visual.solve_perspective" => Some(161),
+        "motion.inspect" => Some(162),
+        "motion.apply_tracking" => Some(163),
+        "node.trace_image" => Some(164),
         _ => None,
     }
 }
@@ -1542,7 +1560,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 159);
+        assert_eq!(reg.operations().len(), 165);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);

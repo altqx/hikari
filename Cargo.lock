@@ -3839,6 +3839,7 @@ dependencies = [
  "hikari-lua-protocol",
  "hikari-matroska",
  "hikari-media-helper",
+ "hikari-motion-data",
  "hikari-node-effects",
  "hikari-override-tags",
  "hikari-plugin-protocol",

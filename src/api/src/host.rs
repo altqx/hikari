@@ -473,6 +473,17 @@ pub trait RenderHost {
         width: u32,
         height: u32,
     ) -> Option<OverlayFrame>;
+
+    fn render_at_time(
+        &mut self,
+        _document: DocumentId,
+        _subtitle_doc: &SubtitleDocument,
+        _time_ms: i64,
+        _width: u32,
+        _height: u32,
+    ) -> Option<OverlayFrame> {
+        None
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -566,6 +577,30 @@ pub trait EffectsHost {
 
 pub trait TypesetHost {
     fn measure(&self) -> hikari_visual_tools::PerspectiveTextMeasure<'_>;
+}
+
+/// Payload of an attached motion track exposed to `motion.*` operations.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MotionTrackKind {
+    AfterEffects(hikari_motion_data::Track),
+    PowerPin(hikari_visual_tools::PowerPin),
+}
+
+/// A motion track attached to a document or confined workspace folder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttachedMotionTrack {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub first_frame: Option<i64>,
+    pub kind: MotionTrackKind,
+}
+
+/// Host-provided motion tracks for `motion.inspect` and `motion.apply_tracking`.
+pub trait MotionHost {
+    fn tracks(&self, _document: DocumentId) -> Vec<AttachedMotionTrack> {
+        Vec::new()
+    }
 }
 
 /// Host-provided font discovery and confined project font directories for `fonts.*` operations.
@@ -874,6 +909,7 @@ pub struct ApiHost<'a> {
     pub keyframes: Option<&'a mut dyn KeyframesHost>,
     pub effects: Option<&'a dyn EffectsHost>,
     pub typeset: Option<&'a dyn TypesetHost>,
+    pub motion: Option<&'a dyn MotionHost>,
     pub fonts: Option<&'a dyn FontHost>,
     pub align: Option<&'a mut dyn AlignHost>,
     pub spelling: Option<&'a dyn SpellingHost>,
