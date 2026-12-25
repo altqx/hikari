@@ -5,6 +5,7 @@ pub mod client;
 pub mod error;
 pub mod state;
 pub mod store;
+pub mod sync;
 
 pub use auth::{
     AuthCallback, DEFAULT_LOOPBACK_TIMEOUT, LoopbackAuthSession, PkceChallenge, constant_time_eq,
