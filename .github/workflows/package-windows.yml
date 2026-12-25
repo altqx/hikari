@@ -95,11 +95,167 @@ jobs:
           echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
           echo "version $version (suffix '${suffix}')"
 
-  payload:
-    name: Windows payload (windows-2025, latest MSVC)
+  build-app:
+    name: Windows app build
     needs: version
     runs-on: windows-2025
-    timeout-minutes: 180
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Latest MSVC developer environment
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+          }
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
+
+      - name: Restore vcpkg tool cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-v2-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: Restore vcpkg binary cache (Windows 2025)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-windows-release.cmake') }}
+          restore-keys: |
+            vcpkg-archives-windows-2025-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$env:GITHUB_ENV"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Restore Cargo registry cache
+        id: cargo-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-v2-${{ runner.os }}-
+            cargo-${{ runner.os }}-
+
+      - name: Rust toolchain
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & "$bin\cargo" fetch --locked
+          if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
+
+      - name: Save Cargo registry cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      - name: Restore sccache cache
+        id: sccache-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache-cache
+          key: sccache-windows-dist-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-windows-dist-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            sccache-windows-dist-app-
+
+      - name: Install sccache
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = 'v0.23.0'
+          $archiveSha = '7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e'
+          $binSha = 'efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199'
+          $dir = Join-Path $env:RUNNER_TEMP 'sccache'
+          $cacheDir = Join-Path $env:RUNNER_TEMP 'sccache-cache'
+          $zip = Join-Path $dir "sccache-$ver-x86_64-pc-windows-msvc.zip"
+          New-Item -ItemType Directory -Force -Path $dir, $cacheDir | Out-Null
+          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/mozilla/sccache/releases/download/$ver/sccache-$ver-x86_64-pc-windows-msvc.zip"
+          $haveArchive = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($haveArchive -ne $archiveSha) { throw "sccache archive SHA-256 $haveArchive != $archiveSha" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $exe = Join-Path $dir "sccache-$ver-x86_64-pc-windows-msvc\sccache.exe"
+          $haveBin = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+          if ($haveBin -ne $binSha) { throw "sccache.exe SHA-256 $haveBin != $binSha" }
+          "RUSTC_WRAPPER=$exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "SCCACHE_DIR=$cacheDir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "SCCACHE_CACHE_SIZE=1G" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "CARGO_INCREMENTAL=0" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Split-Path $exe | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Build hikari-app and hikari-media-helper
+        env:
+          HIKARI_VERSION_SUFFIX: ${{ needs.version.outputs.suffix }}
+          HIKARI_POSTHOG_KEY: ${{ inputs.release && secrets.HIKARI_POSTHOG_KEY || '' }}
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --profile dist --frozen -p hikari-app --features vcpkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --profile dist --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Force -Path out/app-bin | Out-Null
+          foreach ($stem in 'hikarisub', 'hikari-media-helper') {
+            Move-Item "target/dist/$stem.exe" out/app-bin/
+            $pdbNames = @("$stem.pdb", "$($stem -replace '-', '_').pdb") | Select-Object -Unique
+            $pdbs = @(foreach ($n in $pdbNames) { if (Test-Path "target/dist/$n") { "target/dist/$n" } })
+            if (-not $pdbs) { throw "missing PDB for $stem" }
+            Move-Item $pdbs out/app-bin/
+          }
+
+      - name: Stop sccache server
+        if: always()
+        run: |
+          if (Get-Command sccache -ErrorAction SilentlyContinue) {
+            sccache --show-stats
+            sccache --stop-server
+          }
+          exit 0
+
+      - name: Save sccache cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache-cache
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-windows-app-bin
+          path: out/app-bin/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  build-helpers:
+    name: Windows helper builds
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -146,10 +302,12 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
+            cargo-v2-${{ runner.os }}-
             cargo-${{ runner.os }}-
 
       - name: Rust toolchain
@@ -160,6 +318,165 @@ jobs:
           & "$bin\cargo" fetch --locked
           if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
 
+      - name: Restore sccache cache
+        id: sccache-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache-cache
+          key: sccache-windows-dist-helpers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-windows-dist-helpers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            sccache-windows-dist-helpers-
+
+      - name: Install sccache
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = 'v0.23.0'
+          $archiveSha = '7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e'
+          $binSha = 'efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199'
+          $dir = Join-Path $env:RUNNER_TEMP 'sccache'
+          $cacheDir = Join-Path $env:RUNNER_TEMP 'sccache-cache'
+          $zip = Join-Path $dir "sccache-$ver-x86_64-pc-windows-msvc.zip"
+          New-Item -ItemType Directory -Force -Path $dir, $cacheDir | Out-Null
+          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/mozilla/sccache/releases/download/$ver/sccache-$ver-x86_64-pc-windows-msvc.zip"
+          $haveArchive = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($haveArchive -ne $archiveSha) { throw "sccache archive SHA-256 $haveArchive != $archiveSha" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $exe = Join-Path $dir "sccache-$ver-x86_64-pc-windows-msvc\sccache.exe"
+          $haveBin = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+          if ($haveBin -ne $binSha) { throw "sccache.exe SHA-256 $haveBin != $binSha" }
+          "RUSTC_WRAPPER=$exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "SCCACHE_DIR=$cacheDir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "SCCACHE_CACHE_SIZE=1G" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "CARGO_INCREMENTAL=0" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Split-Path $exe | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Build helper binaries
+        env:
+          HIKARI_VERSION_SUFFIX: ${{ needs.version.outputs.suffix }}
+          HIKARI_POSTHOG_KEY: ${{ inputs.release && secrets.HIKARI_POSTHOG_KEY || '' }}
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --profile dist --frozen --bin hikari-plugin-host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --profile dist --frozen --bin hikari-lua-helper --features hikari-lua-helper/vcpkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --profile dist --frozen --bin hikarisub-confine
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Force -Path out/helper-bins | Out-Null
+          foreach ($stem in 'hikari-plugin-host', 'hikari-lua-helper', 'hikarisub-confine') {
+            Move-Item "target/dist/$stem.exe" out/helper-bins/
+            $pdbNames = @("$stem.pdb", "$($stem -replace '-', '_').pdb") | Select-Object -Unique
+            $pdbs = @(foreach ($n in $pdbNames) { if (Test-Path "target/dist/$n") { "target/dist/$n" } })
+            if (-not $pdbs) { throw "missing PDB for $stem" }
+            Move-Item $pdbs out/helper-bins/
+          }
+          if (-not (Test-Path 'target/dist/automation-native')) { throw 'missing target/dist/automation-native' }
+          Move-Item 'target/dist/automation-native' out/helper-bins/automation-native
+
+      - name: Stop sccache server
+        if: always()
+        run: |
+          if (Get-Command sccache -ErrorAction SilentlyContinue) {
+            sccache --show-stats
+            sccache --stop-server
+          }
+          exit 0
+
+      - name: Save sccache cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache-cache
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-windows-helper-bins
+          path: out/helper-bins/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  stage:
+    name: Windows payload & symbols
+    needs: [version, build-app, build-helpers]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Latest MSVC developer environment
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+          }
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
+
+      - name: Restore vcpkg tool cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-v2-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: Restore vcpkg binary cache (Windows 2025)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-windows-release.cmake') }}
+          restore-keys: |
+            vcpkg-archives-windows-2025-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$env:GITHUB_ENV"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-v2-${{ runner.os }}-
+            cargo-${{ runner.os }}-
+
+      - name: Rust toolchain
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & "$bin\cargo" fetch --locked
+          if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-windows-app-bin
+          path: target/dist
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-windows-helper-bins
+          path: target/dist
+
       - name: Restore downloads for the package
         id: package-downloads
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -168,7 +485,10 @@ jobs:
             out/git-cache
             out/mkvtoolnix-cache
             out/vsfiltermod-cache
-          key: package-downloads-windows-${{ hashFiles('packaging/windows/git.lock', 'packaging/windows/mkvtoolnix.lock', 'packaging/vsfiltermod.lock') }}
+            out/language-data-cache
+          key: package-downloads-windows-v2-${{ hashFiles('packaging/windows/git.lock', 'packaging/windows/mkvtoolnix.lock', 'packaging/vsfiltermod.lock', 'packaging/language-data.lock') }}
+          restore-keys: |
+            package-downloads-windows-
 
       - name: Fetch what the package carries
         run: |
@@ -190,27 +510,15 @@ jobs:
             out/git-cache
             out/mkvtoolnix-cache
             out/vsfiltermod-cache
+            out/language-data-cache
           key: ${{ steps.package-downloads.outputs.cache-primary-key }}
 
-      - name: Build and stage payload and symbols
+      - name: Stage payload and symbols
         env:
-          HIKARI_VERSION_SUFFIX: ${{ needs.version.outputs.suffix }}
-          HIKARI_POSTHOG_KEY: ${{ inputs.release && secrets.HIKARI_POSTHOG_KEY || '' }}
           VERSION: ${{ needs.version.outputs.version }}
+          CARGO_NET_OFFLINE: 'true'
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:CARGO_NET_OFFLINE = 'true'
-          cargo build --profile dist --frozen -p hikari-app --features vcpkg
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --profile dist --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --profile dist --frozen --bin hikari-plugin-host
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --profile dist --frozen --bin hikari-lua-helper --features hikari-lua-helper/vcpkg
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --profile dist --frozen --bin hikarisub-confine
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
           python -B tests/tools/packaging_windows_tests.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -263,6 +571,7 @@ jobs:
         with:
           name: hikarisub-windows-symbols
           path: out/symbols/HikariSub-${{ needs.version.outputs.version }}-windows-x64-symbols.zip
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
@@ -277,6 +586,7 @@ jobs:
         with:
           name: hikarisub-windows-sources
           path: out/mkvtoolnix/source/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
@@ -292,7 +602,7 @@ jobs:
 
   installer:
     name: NSIS installer and portable zip (Ubuntu, makensis 3.13)
-    needs: [version, payload]
+    needs: [version, stage]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -307,26 +617,34 @@ jobs:
           name: hikarisub-windows-payload
           path: payload/HikariSub
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - name: Restore makensis cache
+        id: makensis-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          name: hikarisub-windows-symbols
-          path: symbols-zip
+          path: nsis-work
+          key: makensis-ubuntu-24.04-${{ hashFiles('packaging/windows/tools.lock') }}
 
-      - name: Install build tools, 7-Zip and zstd
-        run: tools/ci/apt-install.sh scons g++ zlib1g-dev bzip2 unzip p7zip-full zstd binutils
+      - name: Install build tools and 7-Zip
+        if: steps.makensis-cache.outputs.cache-hit != 'true'
+        run: tools/ci/apt-install.sh scons g++ zlib1g-dev bzip2 unzip p7zip-full
 
-      - name: Check Windows symbol archive with PostHog dry-run
+      - name: Install 7-Zip
+        if: steps.makensis-cache.outputs.cache-hit == 'true'
+        run: tools/ci/apt-install.sh p7zip-full
+
+      - name: Build makensis
+        if: steps.makensis-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          mkdir -p symbols-check
-          unzip -q "symbols-zip/HikariSub-$VERSION-windows-x64-symbols.zip" -d symbols-check
-          test -f symbols-check/HikariSub.pdb
-          test -f symbols-check/hikari-media-helper.pdb
-          test -f symbols-check/hikari-plugin-host.pdb
-          test -f symbols-check/hikari-lua-helper.pdb
-          test -f symbols-check/hikarisub-confine.pdb
-          cargo build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml
-          python3 tools/crash/posthog_symbols.py symbols-check --dry-run
+          packaging/windows/build-makensis.sh nsis-work
+          rm -f nsis-work/nsis-*.zip nsis-work/nsis-*.tar.bz2
+
+      - name: Save makensis cache
+        if: steps.makensis-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: nsis-work
+          key: ${{ steps.makensis-cache.outputs.cache-primary-key }}
 
       - name: Build the installer
         run: |
@@ -375,5 +693,57 @@ jobs:
           path: |
             dist/HikariSub-${{ needs.version.outputs.version }}-windows-x64-setup.exe
             dist/HikariSub-${{ needs.version.outputs.version }}-windows-x64.zip
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
+
+  symbols-check:
+    name: Windows symbols PostHog dry-run
+    needs: [version, stage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-windows-symbols
+          path: symbols-zip
+
+      - name: Install unzip, zstd and binutils
+        run: tools/ci/apt-install.sh unzip zstd binutils
+
+      - name: Restore dwarf-reduce cache
+        id: dwarf-reduce-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tools/crash/dwarf_reduce/target/release/dwarf-reduce
+          key: dwarf-reduce-Linux-${{ hashFiles('tools/crash/dwarf_reduce/Cargo.lock', 'tools/crash/dwarf_reduce/Cargo.toml', 'tools/crash/dwarf_reduce/src/**') }}
+
+      - name: Build dwarf-reduce
+        if: steps.dwarf-reduce-cache.outputs.cache-hit != 'true'
+        run: cargo build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml
+
+      - name: Save dwarf-reduce cache
+        if: steps.dwarf-reduce-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tools/crash/dwarf_reduce/target/release/dwarf-reduce
+          key: ${{ steps.dwarf-reduce-cache.outputs.cache-primary-key }}
+
+      - name: Check Windows symbol archive with PostHog dry-run
+        run: |
+          set -euo pipefail
+          chmod +x tools/crash/dwarf_reduce/target/release/dwarf-reduce
+          mkdir -p symbols-check
+          unzip -q "symbols-zip/HikariSub-$VERSION-windows-x64-symbols.zip" -d symbols-check
+          test -f symbols-check/HikariSub.pdb
+          test -f symbols-check/hikari-media-helper.pdb
+          test -f symbols-check/hikari-plugin-host.pdb
+          test -f symbols-check/hikari-lua-helper.pdb
+          test -f symbols-check/hikarisub-confine.pdb
+          python3 tools/crash/posthog_symbols.py symbols-check --dry-run
