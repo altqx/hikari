@@ -37,12 +37,13 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 enum ApprovalPhase {
     Verifying(String),
     Prompting(String),
+    Installing(String),
 }
 
 impl ApprovalPhase {
     fn plugin_id(&self) -> &str {
         match self {
-            Self::Verifying(id) | Self::Prompting(id) => id,
+            Self::Verifying(id) | Self::Prompting(id) | Self::Installing(id) => id,
         }
     }
 }
@@ -207,36 +208,49 @@ impl PluginSyncApprovalController {
         let gen_ref = Arc::clone(&self.session_generation);
         let bridge = Arc::clone(&self.bridge);
         let weak = cx.entity().downgrade();
-        let id_bg = plugin_id.clone();
-        let id_done = plugin_id.clone();
 
-        change_files(
-            &plugin_id,
-            move |installer| {
-                if gen_ref.load(Ordering::Acquire) != generation
-                    || bridge.clear_generation() != clear_gen
-                {
-                    return Ok(());
-                }
-                let _ = installer.uninstall_marketplace(&id_bg, false);
-                bridge.complete_pending_uninstall(&id_bg)?;
-                Ok(())
-            },
-            move |_, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.uninstalling.remove(&id_done);
-                    cx.notify();
-                    cx.refresh_windows();
+        cx.defer(move |cx| {
+            if gen_ref.load(Ordering::Acquire) != generation
+                || bridge.clear_generation() != clear_gen
+            {
+                let _ = weak.update(cx, |this, _| {
+                    this.uninstalling.remove(&plugin_id);
                 });
-            },
-            cx,
-        );
+                return;
+            }
+            let id_bg = plugin_id.clone();
+            let id_done = plugin_id.clone();
+            let gen_bg = Arc::clone(&gen_ref);
+            let bridge_bg = Arc::clone(&bridge);
+            let weak_done = weak.clone();
+            change_files(
+                &plugin_id,
+                move |installer| {
+                    if gen_bg.load(Ordering::Acquire) != generation
+                        || bridge_bg.clear_generation() != clear_gen
+                    {
+                        return Ok(());
+                    }
+                    installer.uninstall_marketplace(&id_bg, false)?;
+                    bridge_bg.complete_pending_uninstall(&id_bg)?;
+                    Ok(())
+                },
+                move |_, cx| {
+                    let _ = weak_done.update(cx, |this, cx| {
+                        this.uninstalling.remove(&id_done);
+                        cx.notify();
+                        cx.refresh_windows();
+                    });
+                },
+                cx,
+            );
+        });
     }
 
     /// Cancels in-flight verification/install prompts and clears synced queues on sign-out without main-thread disk I/O.
     pub fn handle_sign_out(&mut self, cx: &mut Context<Self>) {
-        let clear_gen = self.bridge.clear_in_memory_state();
-        self.last_clear_generation = clear_gen;
+        let token = self.bridge.clear_in_memory_state();
+        self.last_clear_generation = token.clear_generation;
         self.cancel_in_flight_work();
         self.sync_active = false;
         self.pending.clear();
@@ -244,7 +258,7 @@ impl PluginSyncApprovalController {
         let bridge = Arc::clone(&self.bridge);
         cx.background_executor()
             .spawn(async move {
-                bridge.remove_persisted_state_file(clear_gen);
+                bridge.remove_persisted_state_file(token);
             })
             .detach();
         cx.notify();
@@ -484,34 +498,41 @@ impl PluginSyncApprovalController {
         let display_name = manifest.name.clone();
 
         let answered = move |answer: &str, cx: &mut App| {
+            let should_install = answer == INSTALL
+                && gen_ref.load(Ordering::Acquire) == generation
+                && bridge.clear_generation() == clear_gen
+                && bridge.pending_entry(&plugin_id).is_some();
+
             let _ = weak.update(cx, |this, cx| {
                 if this.session_generation.load(Ordering::Acquire) == generation
                     && this.bridge.clear_generation() == clear_gen
                 {
-                    this.active_approval = None;
+                    this.active_approval = if should_install {
+                        Some(ApprovalPhase::Installing(plugin_id.clone()))
+                    } else {
+                        None
+                    };
                     cx.notify();
                     cx.refresh_windows();
                 }
             });
-            if answer != INSTALL
-                || gen_ref.load(Ordering::Acquire) != generation
-                || bridge.clear_generation() != clear_gen
-                || bridge.pending_entry(&plugin_id).is_none()
-            {
+            if !should_install {
                 return;
             }
-            install_approved_synced_plugin(
-                plugin_id,
-                display_name,
-                review,
-                synced_entry,
-                bridge,
-                gen_ref,
-                generation,
-                clear_gen,
-                weak,
-                cx,
-            );
+            cx.defer(move |cx| {
+                install_approved_synced_plugin(
+                    plugin_id,
+                    display_name,
+                    review,
+                    synced_entry,
+                    bridge,
+                    gen_ref,
+                    generation,
+                    clear_gen,
+                    weak,
+                    cx,
+                );
+            });
         };
         ask(spec, Box::new(answered), cx);
     }
@@ -548,24 +569,37 @@ fn install_approved_synced_plugin(
         bridge_bg.mark_installed_approved(&id_bg)?;
         Ok(true)
     };
-    let done = move |installed: Result<bool, String>, cx: &mut App| match installed {
-        Ok(true) => {
-            if gen_ref.load(Ordering::Acquire) != generation
-                || bridge.clear_generation() != clear_gen
-            {
-                return;
-            }
-            cx.set_global(PluginsPanelRequest::Choose(id_done));
-            let _ = weak.update(cx, |ctrl, cx| ctrl.refresh_from_bridge(cx));
-            let msg = tr(
-                cx,
-                "plugins-sync-install-approved",
-                &[("name", display_name)],
-            );
-            toast(ToastLevel::Info, msg, cx);
+    let done = move |installed: Result<bool, String>, cx: &mut App| {
+        let same_session =
+            gen_ref.load(Ordering::Acquire) == generation && bridge.clear_generation() == clear_gen;
+        if same_session {
+            let _ = weak.update(cx, |this, cx| {
+                if this.session_generation.load(Ordering::Acquire) == generation
+                    && this.bridge.clear_generation() == clear_gen
+                {
+                    this.active_approval = None;
+                    cx.notify();
+                    cx.refresh_windows();
+                }
+            });
         }
-        Ok(false) => {}
-        Err(why) => tell_not_installed(Some(why), cx),
+        match installed {
+            Ok(true) => {
+                if !same_session {
+                    return;
+                }
+                cx.set_global(PluginsPanelRequest::Choose(id_done));
+                let _ = weak.update(cx, |ctrl, cx| ctrl.refresh_from_bridge(cx));
+                let msg = tr(
+                    cx,
+                    "plugins-sync-install-approved",
+                    &[("name", display_name)],
+                );
+                toast(ToastLevel::Info, msg, cx);
+            }
+            Ok(false) => {}
+            Err(why) => tell_not_installed(Some(why), cx),
+        }
     };
     change_files(&plugin_id, change, done, cx);
 }
@@ -1194,6 +1228,18 @@ mod tests {
             user_root.join("plugins").join(id).exists(),
             "files must still exist until PluginFilesGuard runs on UI thread"
         );
+
+        assert!(rt.with_state_mut(|st, bridge| st.begin_replacing(bridge, id)));
+        cx.update(|cx| {
+            ctrl.update(cx, |this, cx| this.refresh_from_bridge(cx));
+        });
+        cx.run_until_parked();
+        assert!(
+            user_root.join("plugins").join(id).exists(),
+            "deferred uninstall must not panic or drop pending state while plugin is already replacing"
+        );
+        assert_eq!(bridge.pending_uninstalls(), vec![id.to_owned()]);
+        rt.with_state_mut(|st, _| st.end_replacing(id));
 
         cx.update(|cx| {
             ctrl.update(cx, |this, cx| this.refresh_from_bridge(cx));

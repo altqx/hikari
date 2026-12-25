@@ -857,14 +857,17 @@ impl Installer {
     }
 
     /// Uninstalls a persisted marketplace plugin `id` directly, never touching `.dev/` or file installs.
-    pub fn uninstall_marketplace(&self, id: &str, remove_data: bool) -> Result<(), String> {
+    ///
+    /// Returns `Ok(true)` when uninstalled, `Ok(false)` when `id` is already absent or not a
+    /// marketplace plugin, and `Err` on real filesystem or registry I/O failures.
+    pub fn uninstall_marketplace(&self, id: &str, remove_data: bool) -> Result<bool, String> {
         let _changing = changing_registry();
         let mut registry = load_registry(&self.folders.registry)?;
         let is_marketplace = registry
             .get(id)
             .is_some_and(|p| p.source == Source::Marketplace);
         if !is_marketplace {
-            return Err(format!("not a marketplace plugin: {id}"));
+            return Ok(false);
         }
         registry.remove(id);
         let folder = self.folders.plugins.join(id);
@@ -882,6 +885,7 @@ impl Installer {
             }
         }
         save_registry(&self.folders.registry, &registry)
-            .map_err(|e| format!("cannot write {}: {e}", self.folders.registry.display()))
+            .map_err(|e| format!("cannot write {}: {e}", self.folders.registry.display()))?;
+        Ok(true)
     }
 }

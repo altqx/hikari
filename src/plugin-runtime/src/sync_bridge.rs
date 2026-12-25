@@ -511,6 +511,13 @@ pub fn apply_post_install_synced_choices(
     })
 }
 
+/// Snapshot token pairing `clear_generation` and `persist_seq` for safe off-thread file removal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClearToken {
+    pub clear_generation: u64,
+    pub persist_seq: u64,
+}
+
 /// Coordinates local plugin registry reads/applies with the pending-approval and file-plugin state.
 pub struct PluginSyncBridge {
     state_path: Option<PathBuf>,
@@ -886,13 +893,16 @@ impl PluginSyncBridge {
     }
 
     /// Clears in-memory sync state and increments [`Self::clear_generation`] without performing disk I/O.
-    pub fn clear_in_memory_state(&self) -> u64 {
-        let clear_gen = {
+    pub fn clear_in_memory_state(&self) -> ClearToken {
+        let token = {
             let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             *st = PluginSyncLocalState::default();
-            let next_gen = self.clear_generation.fetch_add(1, Ordering::SeqCst) + 1;
-            self.persist_seq.fetch_add(1, Ordering::SeqCst);
-            next_gen
+            let clear_generation = self.clear_generation.fetch_add(1, Ordering::SeqCst) + 1;
+            let persist_seq = self.persist_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            ClearToken {
+                clear_generation,
+                persist_seq,
+            }
         };
         {
             let mut changes = self
@@ -903,16 +913,18 @@ impl PluginSyncBridge {
             changes.state_changed = true;
         }
         self.revision.fetch_add(1, Ordering::Release);
-        clear_gen
+        token
     }
 
-    /// Removes the persisted cache file off the UI thread if no newer clear generation has superseded it.
-    pub fn remove_persisted_state_file(&self, expected_clear_gen: u64) {
+    /// Removes the persisted cache file off the UI thread if no newer clear or write has superseded `token`.
+    pub fn remove_persisted_state_file(&self, token: ClearToken) {
         let Some(path) = &self.state_path else {
             return;
         };
         let _io = self.io_lock.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.clear_generation.load(Ordering::Acquire) != expected_clear_gen {
+        if self.clear_generation.load(Ordering::Acquire) != token.clear_generation
+            || self.persist_seq.load(Ordering::Acquire) != token.persist_seq
+        {
             return;
         }
         let _ = fs::remove_file(path);
@@ -920,8 +932,8 @@ impl PluginSyncBridge {
 
     /// Clears pending approval and remote file listings on sign-out or Reset sync (background threads).
     pub fn clear_sync_state(&self) {
-        let clear_gen = self.clear_in_memory_state();
-        self.remove_persisted_state_file(clear_gen);
+        let token = self.clear_in_memory_state();
+        self.remove_persisted_state_file(token);
     }
 }
 
@@ -1554,9 +1566,9 @@ mod tests {
         assert_eq!(installed.settings.get("lang"), Some(&json!("ja")));
         assert!(installed.settings.get("token").is_none());
 
-        let clear_gen = bridge.clear_in_memory_state();
-        assert_eq!(clear_gen, 1);
-        bridge.remove_persisted_state_file(clear_gen);
+        let clear_token = bridge.clear_in_memory_state();
+        assert_eq!(clear_token.clear_generation, 1);
+        bridge.remove_persisted_state_file(clear_token);
         assert!(
             !cache_dir
                 .join("account")
