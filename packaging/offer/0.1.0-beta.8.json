@@ -1,0 +1,13 @@
+{
+  "en": {
+    "title": "Try the new HikariSub 0.1 beta",
+    "highlights": [
+      "Rewritten in Rust: starts faster, handles big scripts smoothly, and uses less memory.",
+      "Built-in Git: diff subtitles line by line, commit, switch branches, and review PRs on GitHub, GitLab and Forgejo.",
+      "Mux to MKV right in the app: bundle video, subtitles, chapters, and the fonts they use, or queue a whole season.",
+      "Plain-text .hss files keep lines, karaoke templates and effects Git-friendly, updating generated lines as you type.",
+      "Hikari AI times karaoke, typesets signs and translates. Each edit waits for you to keep or undo it. You can turn it off."
+    ],
+    "note": "This is a beta. It installs over 0.0.x and only reads its settings, so you can go back by reinstalling 0.0.x at any time."
+  }
+}
