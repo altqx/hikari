@@ -21,6 +21,7 @@ use crate::open_notices::warn_of_missing_conversion_style;
 use crate::panel::SettingsPanelView;
 
 pub const SETTINGS_DIALOG_ID: &str = "settings";
+pub const ACCOUNT_SETTINGS_PAGE_ID: &str = "account";
 const NATURAL_WIDTH: f32 = 960.0;
 
 /// The Settings window: search row, page tree and setting rows, then Reset all… and Close.
@@ -236,6 +237,11 @@ pub fn open_shortcut_settings(mode: HotkeyFilterMode, cx: &mut App) {
         Some(Rc::new(move |panel, cx| panel.show_shortcuts(mode, cx))),
         cx,
     );
+}
+
+/// Opens Settings (or raises it) on Settings › Account.
+pub fn open_account_settings(cx: &mut App) {
+    open_settings_page(ACCOUNT_SETTINGS_PAGE_ID, false, cx);
 }
 
 fn open_settings_with(step: Option<PanelStep>, cx: &mut App) {

@@ -8,6 +8,9 @@ pub type TextsKeyProvider = Box<dyn Fn() -> TextsKey + Send + Sync>;
 const TEXT_PLACEHOLDER: &str = "\u{2039}text\u{203A}";
 const FONT_PLACEHOLDER: &str = "\u{2039}font\u{203A}";
 const FOLDER_PLACEHOLDER: &str = "\u{2039}folder\u{203A}";
+const TOKEN_PLACEHOLDER: &str = "\u{2039}token\u{203A}";
+
+const ACCOUNT_TOKEN_PREFIXES: [&[u8]; 4] = [b"hka_", b"hkr_", b"ghu_", b"ghr_"];
 
 const KNOWN_EXTENSIONS: &[&str] = &[
     "7z",
@@ -463,6 +466,7 @@ impl CrashScrubber {
     }
 
     fn scrub_after_known_texts(&mut self, mut text: String, known_names: &[String]) -> String {
+        text = scrub_account_tokens(text);
         text = strip_file_urls(text);
         text = self.scrub_paths(text);
         for name in known_names {
@@ -780,4 +784,102 @@ fn scrub_quotes(mut text: String) -> String {
         }
     }
     text
+}
+
+fn is_token_body_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
+}
+
+fn match_account_token_at(bytes: &[u8], i: usize) -> Option<usize> {
+    if i > 0 {
+        let prev = bytes[i - 1];
+        if prev.is_ascii_alphanumeric() || prev == b'_' {
+            return None;
+        }
+    }
+    let rest = bytes.get(i..)?;
+    if !ACCOUNT_TOKEN_PREFIXES
+        .iter()
+        .any(|prefix| rest.starts_with(prefix))
+    {
+        return None;
+    }
+    let mut end = i + 4;
+    let body_start = end;
+    while end < bytes.len() {
+        let b = bytes[end];
+        if is_token_body_byte(b)
+            || (b == b'.' && bytes.get(end + 1).is_some_and(|&n| is_token_body_byte(n)))
+        {
+            end += 1;
+        } else {
+            break;
+        }
+    }
+    (end > body_start).then_some(end)
+}
+
+fn scrub_account_tokens(input: String) -> String {
+    if !input.contains('_') {
+        return input;
+    }
+    let bytes = input.as_bytes();
+    let mut out: Option<String> = None;
+    let mut copied_until = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(end) = match_account_token_at(bytes, i) {
+            let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
+            buf.push_str(&input[copied_until..i]);
+            buf.push_str(TOKEN_PLACEHOLDER);
+            copied_until = end;
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&input[copied_until..]);
+            buf
+        }
+        None => input,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrubs_account_and_github_app_token_prefixes_everywhere() {
+        let mut scrubber = CrashScrubber::new();
+        let line = concat!(
+            "Authorization: Bearer hka_0123456789abcdef_XYZ ",
+            "refresh=hkr_rot987-654.part ",
+            "https://x-access-token:ghu_AppToken12345@github.com/org/repo.git ",
+            "\"ghr_RefreshToken99\" ",
+            "trailing hka_short99. ",
+            "keep myhka_notatoken and plain_word"
+        );
+        let scrubbed = scrubber.scrub(line);
+        for secret in [
+            "hka_0123456789abcdef_XYZ",
+            "hkr_rot987-654.part",
+            "ghu_AppToken12345",
+            "ghr_RefreshToken99",
+            "hka_short99",
+        ] {
+            assert!(
+                !scrubbed.contains(secret),
+                "leaked token {secret} in: {scrubbed}"
+            );
+        }
+        assert!(scrubbed.contains("Authorization: Bearer \u{2039}token\u{203A}"));
+        assert!(scrubbed.contains("refresh=\u{2039}token\u{203A}"));
+        assert!(scrubbed.contains("\"\u{2039}token\u{203A}\""));
+        assert!(scrubbed.contains("trailing \u{2039}token\u{203A}."));
+        assert!(scrubbed.contains("myhka_notatoken"));
+        assert!(scrubbed.contains("plain_word"));
+    }
 }

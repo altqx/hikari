@@ -1,0 +1,25 @@
+[package]
+name = "hikari-accounts"
+description = "L0 HikariSub accounts: loopback PKCE OAuth, non-roaming token store, HTTP/ETag client, and account state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+getrandom.workspace = true
+hikari-net-sys = { path = "../net-sys" }
+hikari-seams.workspace = true
+httparse.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

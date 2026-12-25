@@ -83,6 +83,8 @@ windows-sys = "=0.61.2"
 wry = { version = "=0.58.2", default-features = false, features = ["os-webview", "x11", "linux-body"] }
 hikari-a11y = { path = "src/a11y" }
 hikari-a11y-core = { path = "src/a11y-core" }
+hikari-accounts = { path = "src/accounts" }
+hikari-accounts-ui = { path = "src/accounts-ui" }
 hikari-agent-catalog = { path = "src/agent-catalog" }
 hikari-ass = { path = "src/ass" }
 hikari-audio-core = { path = "src/audio-core" }

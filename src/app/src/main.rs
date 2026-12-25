@@ -4,6 +4,7 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod accounts;
 mod agent_host;
 mod agent_scripts;
 mod ai_agents;
@@ -1746,6 +1747,7 @@ fn run() -> ExitCode {
             comparison::install(cx);
             freed_memory::return_on_close(cx);
             projects::install(user_folder_for_app.as_deref(), cx);
+            accounts::install(user_folder_for_app.as_deref(), &app_version(), cx);
             source_control::install(credentials, user_folder_for_app.as_deref(), cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {

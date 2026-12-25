@@ -32,6 +32,8 @@ async-signal = "=0.2.15"
 futures.workspace = true
 gpui.workspace = true
 hikari-a11y.workspace = true
+hikari-accounts.workspace = true
+hikari-accounts-ui.workspace = true
 hikari-agent-catalog.workspace = true
 hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }

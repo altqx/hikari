@@ -97,6 +97,14 @@ impl CredentialStore for OsCredentialStore {
 /// The service HikariSub's AI and plugin keys are stored under.
 pub const APP_KEY_SERVICE: &str = "hikarisub";
 
+/// Non-roaming local OS keychain storage for account tokens:
+/// Windows Credential Manager (`CRED_PERSIST_LOCAL_MACHINE`, never `FileKeyStore`),
+/// Linux Secret Service (`oo7` local keyring), and macOS Keychain
+/// (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, never `kSecAttrSynchronizable`).
+pub fn local_only_key_store() -> Arc<dyn CredentialStore> {
+    Arc::new(OsCredentialStore::new())
+}
+
 /// The system's store for HikariSub's keys: Secret Service on Linux, a private folder of
 /// DPAPI-sealed files on Windows. Unavailable on Windows without a `user_folder`.
 pub fn app_key_store(user_folder: Option<&Path>) -> Arc<dyn CredentialStore> {
@@ -798,7 +806,249 @@ impl CredentialStore for QtCredentialStore {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+mod os_backend {
+    use super::CredentialError;
+    use std::ffi::c_void;
+    use std::ptr;
+
+    type CFAllocatorRef = *const c_void;
+    type CFDictionaryRef = *const c_void;
+    type CFMutableDictionaryRef = *mut c_void;
+    type CFStringRef = *const c_void;
+    type CFDataRef = *const c_void;
+    type CFTypeRef = *const c_void;
+    type CFIndex = isize;
+    type OSStatus = i32;
+
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const ERR_SEC_SUCCESS: OSStatus = 0;
+    const ERR_SEC_USER_CANCELED: OSStatus = -128;
+    const ERR_SEC_AUTH_FAILED: OSStatus = -25293;
+    const ERR_SEC_DUPLICATE_ITEM: OSStatus = -25299;
+    const ERR_SEC_ITEM_NOT_FOUND: OSStatus = -25300;
+    const ERR_SEC_INTERACTION_NOT_ALLOWED: OSStatus = -25308;
+
+    #[repr(C)]
+    struct CfOpaque([u8; 0]);
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFAllocatorDefault: CFAllocatorRef;
+        static kCFBooleanTrue: CFTypeRef;
+        static kCFTypeDictionaryKeyCallBacks: CfOpaque;
+        static kCFTypeDictionaryValueCallBacks: CfOpaque;
+
+        fn CFRelease(cf: CFTypeRef);
+        fn CFStringCreateWithBytes(
+            alloc: CFAllocatorRef,
+            bytes: *const u8,
+            num_bytes: CFIndex,
+            encoding: u32,
+            is_external_representation: u8,
+        ) -> CFStringRef;
+        fn CFDataCreate(alloc: CFAllocatorRef, bytes: *const u8, length: CFIndex) -> CFDataRef;
+        fn CFDataGetLength(the_data: CFDataRef) -> CFIndex;
+        fn CFDataGetBytePtr(the_data: CFDataRef) -> *const u8;
+        fn CFDictionaryCreateMutable(
+            allocator: CFAllocatorRef,
+            capacity: CFIndex,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> CFMutableDictionaryRef;
+        fn CFDictionarySetValue(the_dict: CFMutableDictionaryRef, key: CFTypeRef, value: CFTypeRef);
+    }
+
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        static kSecClass: CFStringRef;
+        static kSecClassGenericPassword: CFStringRef;
+        static kSecAttrService: CFStringRef;
+        static kSecAttrAccount: CFStringRef;
+        static kSecAttrAccessible: CFStringRef;
+        static kSecAttrAccessibleWhenUnlockedThisDeviceOnly: CFStringRef;
+        static kSecValueData: CFStringRef;
+        static kSecReturnData: CFStringRef;
+        static kSecMatchLimit: CFStringRef;
+        static kSecMatchLimitOne: CFStringRef;
+
+        fn SecItemCopyMatching(query: CFDictionaryRef, result: *mut CFTypeRef) -> OSStatus;
+        fn SecItemAdd(attributes: CFDictionaryRef, result: *mut CFTypeRef) -> OSStatus;
+        fn SecItemUpdate(query: CFDictionaryRef, attributes_to_update: CFDictionaryRef)
+        -> OSStatus;
+        fn SecItemDelete(query: CFDictionaryRef) -> OSStatus;
+    }
+
+    struct CfOwned(CFTypeRef);
+
+    impl Drop for CfOwned {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` is an owned CoreFoundation object created with Create/Copy.
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    fn cf_string(s: &str) -> Result<CfOwned, CredentialError> {
+        let len = CFIndex::try_from(s.len())
+            .map_err(|_| CredentialError::Other("keychain string too long".to_owned()))?;
+        // SAFETY: `s.as_ptr()` is valid UTF-8 for `len` bytes during the synchronous call.
+        let raw = unsafe {
+            CFStringCreateWithBytes(
+                kCFAllocatorDefault,
+                s.as_ptr(),
+                len,
+                K_CF_STRING_ENCODING_UTF8,
+                0,
+            )
+        };
+        if raw.is_null() {
+            return Err(CredentialError::Unavailable);
+        }
+        Ok(CfOwned(raw))
+    }
+
+    fn cf_data(bytes: &[u8]) -> Result<CfOwned, CredentialError> {
+        let len = CFIndex::try_from(bytes.len())
+            .map_err(|_| CredentialError::Other("keychain secret too large".to_owned()))?;
+        // SAFETY: `bytes.as_ptr()` is valid for `len` bytes during the synchronous call.
+        let raw = unsafe { CFDataCreate(kCFAllocatorDefault, bytes.as_ptr(), len) };
+        if raw.is_null() {
+            return Err(CredentialError::Unavailable);
+        }
+        Ok(CfOwned(raw))
+    }
+
+    fn cf_dict() -> Result<CfOwned, CredentialError> {
+        // SAFETY: Standard CoreFoundation mutable dictionary creation with retain/release callbacks.
+        let raw = unsafe {
+            CFDictionaryCreateMutable(
+                kCFAllocatorDefault,
+                0,
+                (&raw const kCFTypeDictionaryKeyCallBacks).cast::<c_void>(),
+                (&raw const kCFTypeDictionaryValueCallBacks).cast::<c_void>(),
+            )
+        };
+        if raw.is_null() {
+            return Err(CredentialError::Unavailable);
+        }
+        Ok(CfOwned(raw.cast()))
+    }
+
+    fn dict_set(dict: &CfOwned, key: CFTypeRef, value: CFTypeRef) {
+        // SAFETY: `dict.0` is a valid CFMutableDictionaryRef and `key`/`value` are valid CFTypeRefs.
+        unsafe { CFDictionarySetValue(dict.0.cast_mut(), key, value) };
+    }
+
+    fn map_status(status: OSStatus) -> CredentialError {
+        match status {
+            ERR_SEC_ITEM_NOT_FOUND => CredentialError::NotFound,
+            ERR_SEC_AUTH_FAILED | ERR_SEC_USER_CANCELED | ERR_SEC_INTERACTION_NOT_ALLOWED => {
+                CredentialError::Denied
+            }
+            code => CredentialError::Other(format!("macOS Keychain error {code}")),
+        }
+    }
+
+    fn base_query(service: &str, account: &str) -> Result<CfOwned, CredentialError> {
+        let dict = cf_dict()?;
+        let svc = cf_string(service)?;
+        let acct = cf_string(account)?;
+        // SAFETY: Static Security.framework CFStringRef constants are immutable process globals.
+        unsafe {
+            dict_set(&dict, kSecClass, kSecClassGenericPassword);
+            dict_set(&dict, kSecAttrService, svc.0);
+            dict_set(&dict, kSecAttrAccount, acct.0);
+        }
+        Ok(dict)
+    }
+
+    pub fn read_secret(service: &str, account: &str) -> Result<String, CredentialError> {
+        let query = base_query(service, account)?;
+        // SAFETY: Static Security/CoreFoundation constants are immutable process globals.
+        unsafe {
+            dict_set(&query, kSecReturnData, kCFBooleanTrue);
+            dict_set(&query, kSecMatchLimit, kSecMatchLimitOne);
+        }
+        let mut result: CFTypeRef = ptr::null();
+        // SAFETY: `query.0` is a valid CFDictionaryRef; `result` receives a retained CFDataRef on success.
+        let status = unsafe { SecItemCopyMatching(query.0, &mut result) };
+        if status != ERR_SEC_SUCCESS {
+            return Err(map_status(status));
+        }
+        if result.is_null() {
+            return Err(CredentialError::NotFound);
+        }
+        let data = CfOwned(result);
+        // SAFETY: `SecItemCopyMatching` with `kSecReturnData = true` returns a valid CFDataRef.
+        let bytes = unsafe {
+            let len = usize::try_from(CFDataGetLength(data.0))
+                .map_err(|_| CredentialError::Other("invalid Keychain length".to_owned()))?;
+            let ptr = CFDataGetBytePtr(data.0);
+            if ptr.is_null() || len == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(ptr, len).to_vec()
+            }
+        };
+        String::from_utf8(bytes)
+            .map_err(|e| CredentialError::Other(format!("invalid UTF-8 secret: {e}")))
+    }
+
+    pub fn write_secret(service: &str, account: &str, secret: &str) -> Result<(), CredentialError> {
+        let attrs = base_query(service, account)?;
+        let data = cf_data(secret.as_bytes())?;
+        // SAFETY: `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` without `kSecAttrSynchronizable` keeps the item local-only.
+        unsafe {
+            dict_set(
+                &attrs,
+                kSecAttrAccessible,
+                kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            );
+            dict_set(&attrs, kSecValueData, data.0);
+        }
+        // SAFETY: `attrs.0` is a valid CFDictionaryRef for synchronous SecItemAdd.
+        let status = unsafe { SecItemAdd(attrs.0, ptr::null_mut()) };
+        if status == ERR_SEC_SUCCESS {
+            return Ok(());
+        }
+        if status == ERR_SEC_DUPLICATE_ITEM {
+            let query = base_query(service, account)?;
+            let update = cf_dict()?;
+            // SAFETY: Static Security.framework keys are immutable process globals.
+            unsafe {
+                dict_set(
+                    &update,
+                    kSecAttrAccessible,
+                    kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                );
+                dict_set(&update, kSecValueData, data.0);
+            }
+            // SAFETY: `query.0` and `update.0` are valid CFDictionaryRefs for synchronous SecItemUpdate.
+            let update_status = unsafe { SecItemUpdate(query.0, update.0) };
+            return if update_status == ERR_SEC_SUCCESS {
+                Ok(())
+            } else {
+                Err(map_status(update_status))
+            };
+        }
+        Err(map_status(status))
+    }
+
+    pub fn remove_secret(service: &str, account: &str) -> Result<(), CredentialError> {
+        let query = base_query(service, account)?;
+        // SAFETY: `query.0` is a valid CFDictionaryRef for synchronous SecItemDelete.
+        let status = unsafe { SecItemDelete(query.0) };
+        if status == ERR_SEC_SUCCESS {
+            Ok(())
+        } else {
+            Err(map_status(status))
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 mod os_backend {
     use super::CredentialError;
 
@@ -816,6 +1066,67 @@ mod os_backend {
 
     pub fn remove_secret(_service: &str, _account: &str) -> Result<(), CredentialError> {
         Err(CredentialError::Unavailable)
+    }
+}
+
+#[cfg(test)]
+mod local_only_tests {
+    use super::*;
+
+    #[test]
+    fn local_only_key_store_handles_absent_key_and_never_uses_file_fallback() {
+        let store = local_only_key_store();
+        let account = format!("hikari-local-only-absent-{}", std::process::id());
+        let service = "hikarisub.account.test";
+        match store.read(service, &account) {
+            Ok(val) => assert_eq!(val, None),
+            Err(ServiceError::Unsupported(_)) | Err(ServiceError::Denied(_)) => {}
+            Err(other) => panic!("unexpected local_only_key_store read error: {other}"),
+        }
+        match store.remove(service, &account) {
+            Ok(removed) => assert!(!removed),
+            Err(ServiceError::Unsupported(_)) | Err(ServiceError::Denied(_)) => {}
+            Err(other) => panic!("unexpected local_only_key_store remove error: {other}"),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_only_key_store_writes_cred_persist_local_machine_directly() {
+        use std::ptr;
+        use windows_sys::Win32::Security::Credentials::{
+            CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
+        };
+
+        let store = local_only_key_store();
+        let service = "hikarisub.account.test";
+        let account = format!("local-only-{}", std::process::id());
+        let secret = "hka_test_non_roaming_token";
+
+        store.write(service, &account, secret).unwrap();
+        assert_eq!(
+            store.read(service, &account).unwrap().as_deref(),
+            Some(secret)
+        );
+
+        let target: Vec<u16> = format!("{service}/{account}")
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut cred: *mut CREDENTIALW = ptr::null_mut();
+        // SAFETY: `target` is NUL-terminated UTF-16; `cred` is freed via CredFree on success.
+        let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) };
+        assert_ne!(ok, 0);
+        // SAFETY: CredReadW populated `cred`; read Persist then release with CredFree.
+        let persist = unsafe {
+            let p = (*cred).Persist;
+            CredFree(cred.cast());
+            p
+        };
+        assert_eq!(persist, CRED_PERSIST_LOCAL_MACHINE);
+
+        assert!(store.remove(service, &account).unwrap());
+        assert_eq!(store.read(service, &account).unwrap(), None);
     }
 }
 

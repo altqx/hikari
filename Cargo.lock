@@ -3720,6 +3720,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-accounts"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "hikari-net-sys",
+ "hikari-seams",
+ "httparse",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "hikari-accounts-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui-component",
+ "hikari-a11y",
+ "hikari-accounts",
+ "hikari-i18n",
+ "hikari-shell",
+ "hikari-theme",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-agent-catalog"
 version = "0.1.0"
 
@@ -3821,6 +3850,8 @@ dependencies = [
  "gpui-component",
  "gpui_platform",
  "hikari-a11y",
+ "hikari-accounts",
+ "hikari-accounts-ui",
  "hikari-agent-catalog",
  "hikari-ai",
  "hikari-ai-ui",
