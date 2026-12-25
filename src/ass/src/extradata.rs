@@ -76,7 +76,7 @@ fn hex_digit(c: u8) -> Option<u8> {
 fn try_inline_decode(input: &[u8], max_bytes: usize) -> Result<Vec<u8>, ExtradataDecodeError> {
     if input.len() > max_bytes.saturating_mul(3) {
         return Err(ExtradataDecodeError::TooLarge {
-            decoded_bytes: input.len() / 3,
+            decoded_bytes: input.len().div_ceil(3),
             max_bytes,
         });
     }
@@ -408,6 +408,13 @@ mod tests {
     fn oversized_and_unallocatable_extradata_entries_return_typed_errors() {
         assert_eq!(
             try_parse_extradata_line(b"Data: 1,k,e1234567890", 4),
+            Err(ExtradataDecodeError::TooLarge {
+                decoded_bytes: 5,
+                max_bytes: 4,
+            })
+        );
+        assert_eq!(
+            try_parse_extradata_line(b"Data: 1,k,e1234567890123", 4),
             Err(ExtradataDecodeError::TooLarge {
                 decoded_bytes: 5,
                 max_bytes: 4,

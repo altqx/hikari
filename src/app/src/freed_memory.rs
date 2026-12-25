@@ -87,9 +87,9 @@ pub(crate) fn handle_memory_pressure(level: MemoryPressureLevel, cx: &mut App) {
 }
 
 fn watch_memory_pressure(cx: &mut App) {
-    let (tx, mut rx) = futures::channel::mpsc::unbounded();
+    let (mut tx, mut rx) = futures::channel::mpsc::channel(4);
     let watcher = MemoryPressureWatcher::start(MemoryPressureConfig::default(), move |level| {
-        let _ = tx.unbounded_send(level);
+        let _ = tx.try_send(level);
     });
     if !watcher.is_active() {
         return;

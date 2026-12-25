@@ -61,6 +61,7 @@ fn banded_levenshtein<T: PartialEq>(a: &[T], b: &[T], max_dist: usize) -> Option
     if n == 0 {
         return Some(m);
     }
+    let max_dist = max_dist.min(m.max(n));
     if len_diff == max_dist {
         let (short, long) = if m < n { (a, b) } else { (b, a) };
         return is_subsequence(short, long).then_some(max_dist);
@@ -90,7 +91,7 @@ fn banded_levenshtein<T: PartialEq>(a: &[T], b: &[T], max_dist: usize) -> Option
     for (i, ca) in a.iter().enumerate() {
         let row_idx = i + 1;
         let j_lo = row_idx.saturating_sub(max_dist).max(1);
-        let j_hi = (row_idx + max_dist).min(n);
+        let j_hi = row_idx.saturating_add(max_dist).min(n);
 
         let mut prev_diag = if j_lo == 1 { row[0] } else { row[j_lo - 1] };
         if j_lo == 1 {
@@ -206,10 +207,11 @@ pub fn suggest_from_words<'a>(
         let wc: Vec<char> = word.chars().collect();
         let wlen = wc.len();
         let wmask = char_bitmask_chars(&wc);
+        let max_byte_delta = max_dist.saturating_mul(4);
         let mut cc_buf: Vec<char> = Vec::new();
         for cand in words {
-            if cand.len() > word.len().saturating_add(max_dist * 4)
-                || word.len() > cand.len().saturating_add(max_dist * 4)
+            if cand.len() > word.len().saturating_add(max_byte_delta)
+                || word.len() > cand.len().saturating_add(max_byte_delta)
             {
                 continue;
             }
@@ -290,6 +292,30 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn large_max_dist_does_not_overflow_or_drop_matches() {
+        for max_dist in [usize::MAX / 4 + 1, usize::MAX - 1, usize::MAX] {
+            assert_eq!(
+                bounded_edit_distance("subtitle", "dialogue", max_dist),
+                Some(reference_edit_distance("subtitle", "dialogue"))
+            );
+            assert_eq!(
+                bounded_edit_distance("zażółć", "日本語テスト", max_dist),
+                Some(reference_edit_distance("zażółć", "日本語テスト"))
+            );
+            assert_eq!(bounded_edit_distance("abc", "abc", max_dist), Some(0));
+            assert_eq!(bounded_edit_distance("", "abc", max_dist), Some(3));
+
+            let unicode =
+                suggest_from_words("zażółć", ["日本語", "zażółćx", "other", "zażół"], max_dist);
+            assert_eq!(unicode, vec!["zażół", "zażółćx", "other", "日本語"]);
+
+            let ascii =
+                suggest_from_words("subtitle", ["zażółć", "dialogue", "subtitles"], max_dist);
+            assert_eq!(ascii, vec!["subtitles", "dialogue", "zażółć"]);
         }
     }
 }

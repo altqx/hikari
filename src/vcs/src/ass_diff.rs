@@ -626,7 +626,6 @@ struct MatchScratch {
     epoch: u32,
     old_gen: Vec<u32>,
     old_cnt: Vec<u32>,
-    old_pos: Vec<u32>,
     new_gen: Vec<u32>,
     new_cnt: Vec<u32>,
     new_pos: Vec<u32>,
@@ -639,7 +638,6 @@ impl MatchScratch {
             epoch: 0,
             old_gen: vec![0; vocab],
             old_cnt: vec![0; vocab],
-            old_pos: vec![0; vocab],
             new_gen: vec![0; vocab],
             new_cnt: vec![0; vocab],
             new_pos: vec![0; vocab],
@@ -690,12 +688,11 @@ fn match_ids_range(
 
     if old_lo < old_hi && new_lo < new_hi {
         let g = scratch.next_gen();
-        for (idx, &id) in old.iter().enumerate().take(old_hi).skip(old_lo) {
+        for &id in &old[old_lo..old_hi] {
             let slot = id as usize;
             if scratch.old_gen[slot] != g {
                 scratch.old_gen[slot] = g;
                 scratch.old_cnt[slot] = 1;
-                scratch.old_pos[slot] = idx as u32;
             } else {
                 scratch.old_cnt[slot] = scratch.old_cnt[slot].saturating_add(1);
             }
@@ -981,18 +978,25 @@ fn bit_parallel_lcs_row(a: &[u32], b: &[u32], reverse: bool) -> Vec<u32> {
 
     let words = m.div_ceil(64);
     let mut masks: FxHashMap<u32, Vec<u64>> =
-        FxHashMap::with_capacity_and_hasher(m.min(1024), Default::default());
+        FxHashMap::with_capacity_and_hasher(b.len().min(1024), Default::default());
+    for &sym in b {
+        masks.entry(sym).or_default();
+    }
     for i in 0..m {
         let sym = if reverse { a[m - 1 - i] } else { a[i] };
-        let entry = masks.entry(sym).or_insert_with(|| vec![0u64; words]);
-        entry[i / 64] |= 1u64 << (i % 64);
+        if let Some(entry) = masks.get_mut(&sym) {
+            if entry.is_empty() {
+                entry.resize(words, 0u64);
+            }
+            entry[i / 64] |= 1u64 << (i % 64);
+        }
     }
 
     let mut s = vec![!0u64; words];
     let n = b.len();
     for j in 0..n {
         let sym = if reverse { b[n - 1 - j] } else { b[j] };
-        let Some(mask) = masks.get(&sym) else {
+        let Some(mask) = masks.get(&sym).filter(|v| !v.is_empty()) else {
             continue;
         };
         let mut carry = 0u64;
@@ -1629,6 +1633,32 @@ mod myers_tests {
             bit_parallel_hirschberg(a, 0, b, 0, &mut bp_pairs);
             verify_lcs_pairs(a, b, &bp_pairs, expected);
         }
+    }
+
+    #[test]
+    fn bit_parallel_lcs_and_myers_handle_skewed_inputs_without_quadratic_masks() {
+        let a: Vec<u32> = (0..20_000).collect();
+        let b = vec![19_999, 500, 10_000, 50_000, 12_345, 50_001, 18_000, 19_998];
+
+        let fwd = bit_parallel_lcs_row(&a, &b, false);
+        let rev = bit_parallel_lcs_row(&a, &b, true);
+        assert_eq!(fwd[a.len()], 5);
+        assert_eq!(rev[a.len()], 5);
+
+        let mut bp_pairs = Vec::new();
+        bit_parallel_hirschberg(&a, 0, &b, 0, &mut bp_pairs);
+        verify_lcs_pairs(&a, &b, &bp_pairs, 5);
+
+        let mut scratch = MyersScratch::default();
+        let mut myers_pairs = Vec::new();
+        myers_lcs_u32(&a, 0, &b, 0, &mut scratch, &mut myers_pairs);
+        verify_lcs_pairs(&a, &b, &myers_pairs, 5);
+
+        let disjoint: Vec<u32> = (30_000..30_008).collect();
+        assert_eq!(bit_parallel_lcs_row(&a, &disjoint, false)[a.len()], 0);
+        let mut empty_pairs = Vec::new();
+        bit_parallel_hirschberg(&a, 0, &disjoint, 0, &mut empty_pairs);
+        assert!(empty_pairs.is_empty());
     }
 
     #[test]

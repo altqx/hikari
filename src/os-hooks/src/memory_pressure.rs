@@ -317,23 +317,29 @@ mod sys {
                 libc::EPOLLPRI as u32,
                 TOKEN_WARNING,
             )?;
-            if let Some(ref cfd) = crit_fd {
-                let _ = add_epoll(
+            let crit_fd = crit_fd.filter(|cfd| {
+                add_epoll(
                     epfd.as_raw_fd(),
                     cfd.as_raw_fd(),
                     libc::EPOLLPRI as u32,
                     TOKEN_CRITICAL,
-                );
-            }
+                )
+                .is_ok()
+            });
 
             let thread = thread::Builder::new()
                 .name("hikari-mem-pressure".to_owned())
                 .spawn(move || {
-                    let _keep_warn = warn_fd;
-                    let _keep_crit = crit_fd;
+                    let mut warn_fd = Some(warn_fd);
+                    let mut crit_fd = crit_fd;
                     let mut events = [libc::epoll_event { events: 0, u64: 0 }; 4];
                     let mut last_fired: Option<Instant> = None;
+                    let err_mask = (libc::EPOLLERR | libc::EPOLLHUP) as u32;
+                    let pri_mask = libc::EPOLLPRI as u32;
                     loop {
+                        if warn_fd.is_none() && crit_fd.is_none() {
+                            break;
+                        }
                         // SAFETY: `epfd` is open and `events` points to 4 writable `epoll_event` entries.
                         let ready = unsafe {
                             libc::epoll_wait(epfd.as_raw_fd(), events.as_mut_ptr(), 4, -1)
@@ -348,11 +354,26 @@ mod sys {
                         let mut stop_now = false;
                         let mut level: Option<MemoryPressureLevel> = None;
                         for ev in &events[..ready as usize] {
+                            let flags = ev.events;
                             match ev.u64 {
                                 TOKEN_STOP => stop_now = true,
-                                TOKEN_CRITICAL => level = Some(MemoryPressureLevel::Critical),
+                                TOKEN_CRITICAL => {
+                                    if (flags & err_mask) != 0 {
+                                        if let Some(fd) = crit_fd.take() {
+                                            del_epoll(epfd.as_raw_fd(), fd.as_raw_fd());
+                                        }
+                                    } else if (flags & pri_mask) != 0 {
+                                        level = Some(MemoryPressureLevel::Critical);
+                                    }
+                                }
                                 TOKEN_WARNING => {
-                                    level = Some(level.unwrap_or(MemoryPressureLevel::Warning));
+                                    if (flags & err_mask) != 0 {
+                                        if let Some(fd) = warn_fd.take() {
+                                            del_epoll(epfd.as_raw_fd(), fd.as_raw_fd());
+                                        }
+                                    } else if (flags & pri_mask) != 0 {
+                                        level = Some(level.unwrap_or(MemoryPressureLevel::Warning));
+                                    }
                                 }
                                 _ => {}
                             }
@@ -380,18 +401,24 @@ mod sys {
         }
 
         pub(super) fn stop(&mut self) {
-            let one: u64 = 1;
-            // SAFETY: `stop_fd` is a valid eventfd and `&one` points to an 8-byte buffer.
-            unsafe {
-                let _ = libc::write(
-                    self.stop_fd.as_raw_fd(),
-                    (&one as *const u64).cast(),
-                    std::mem::size_of::<u64>(),
-                );
-            }
             if let Some(handle) = self.thread.take() {
+                let one: u64 = 1;
+                // SAFETY: `stop_fd` is a valid eventfd and `&one` points to an 8-byte buffer.
+                unsafe {
+                    let _ = libc::write(
+                        self.stop_fd.as_raw_fd(),
+                        (&one as *const u64).cast(),
+                        std::mem::size_of::<u64>(),
+                    );
+                }
                 let _ = handle.join();
             }
+        }
+    }
+
+    impl Drop for PlatformWatcher {
+        fn drop(&mut self) {
+            self.stop();
         }
     }
 
@@ -431,6 +458,13 @@ mod sys {
         Ok(())
     }
 
+    fn del_epoll(epfd: RawFd, fd: RawFd) {
+        // SAFETY: `epfd` and `fd` are open descriptors and Linux ignores the event pointer for `EPOLL_CTL_DEL`.
+        unsafe {
+            let _ = libc::epoll_ctl(epfd, libc::EPOLL_CTL_DEL, fd, std::ptr::null_mut());
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn try_open_missing_path() -> Result<PlatformWatcher, MemoryPressureError> {
         PlatformWatcher::start_at_path(
@@ -438,6 +472,28 @@ mod sys {
             MemoryPressureConfig::default(),
             Box::new(|_| {}),
         )
+    }
+
+    #[cfg(test)]
+    pub(super) fn start_with_closed_pipes(
+        on_pressure: PressureCallback,
+    ) -> Result<PlatformWatcher, MemoryPressureError> {
+        fn closed_pipe_read_end() -> Result<OwnedFd, MemoryPressureError> {
+            let mut fds = [-1i32; 2];
+            // SAFETY: `fds` is a writable 2-element array for `pipe2`.
+            if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } < 0 {
+                return Err(MemoryPressureError::Unavailable);
+            }
+            // SAFETY: Both descriptors were created by `pipe2` and are owned exclusively here.
+            let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+            // SAFETY: `fds[1]` is the write end created by `pipe2`, dropped immediately to trigger `EPOLLHUP`.
+            let _write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+            Ok(read_fd)
+        }
+
+        let warn_fd = closed_pipe_read_end()?;
+        let crit_fd = closed_pipe_read_end()?;
+        PlatformWatcher::start_with_fds(warn_fd, Some(crit_fd), Duration::ZERO, on_pressure)
     }
 }
 
@@ -500,7 +556,7 @@ mod sys {
             }
             let stop_guard = OwnedHandle(stop_raw);
             let stop_for_thread = stop_raw as usize;
-            let cooldown_ms = config.cooldown.as_millis().min(u32::MAX as u128) as u32;
+            let cooldown_ms = config.cooldown.as_millis().min((u32::MAX - 1) as u128) as u32;
 
             let thread = thread::Builder::new()
                 .name("hikari-mem-pressure".to_owned())
@@ -546,15 +602,21 @@ mod sys {
         }
 
         pub(super) fn stop(&mut self) {
-            if !self.stop_event.is_null() {
-                // SAFETY: `stop_event` remains valid while `_stop_guard` is alive.
-                unsafe {
-                    let _ = SetEvent(self.stop_event);
-                }
-            }
             if let Some(handle) = self.thread.take() {
+                if !self.stop_event.is_null() {
+                    // SAFETY: `stop_event` remains valid while `_stop_guard` is alive.
+                    unsafe {
+                        let _ = SetEvent(self.stop_event);
+                    }
+                }
                 let _ = handle.join();
             }
+        }
+    }
+
+    impl Drop for PlatformWatcher {
+        fn drop(&mut self) {
+            self.stop();
         }
     }
 }
@@ -563,7 +625,7 @@ mod sys {
 mod sys {
     use super::{MemoryPressureConfig, MemoryPressureError, MemoryPressureLevel, PressureCallback};
     use std::ffi::c_void;
-    use std::sync::{Condvar, Mutex};
+    use std::sync::{Arc, Condvar, Mutex};
     use std::time::{Duration, Instant};
 
     const DISPATCH_MEMORYPRESSURE_WARN: usize = 0x02;
@@ -609,8 +671,13 @@ mod sys {
         cancelled: (Mutex<bool>, Condvar),
     }
 
+    // SAFETY: `source` is an immutable libdispatch source pointer only read while active; mutable fields are mutex-guarded.
+    unsafe impl Send for CallbackContext {}
+    // SAFETY: `source` is read-only after creation and all mutable state in `CallbackContext` is mutex-guarded.
+    unsafe impl Sync for CallbackContext {}
+
     extern "C" fn on_event(ctx: *mut c_void) {
-        // SAFETY: `ctx` points to a live `CallbackContext` kept alive until `cancel_handler` signals.
+        // SAFETY: `ctx` is a live `Arc<CallbackContext>` ref held by the dispatch source until `on_cancel` runs.
         let ctx = unsafe { &*(ctx as *const CallbackContext) };
         // SAFETY: `ctx.source` is the active dispatch source invoking this handler.
         let flags = unsafe { dispatch_source_get_data(ctx.source) };
@@ -634,20 +701,22 @@ mod sys {
     }
 
     extern "C" fn on_cancel(ctx: *mut c_void) {
-        // SAFETY: `ctx` points to the `CallbackContext` owned by `PlatformWatcher` until cancel finishes.
-        let ctx = unsafe { &*(ctx as *const CallbackContext) };
+        // SAFETY: `ctx` is the owned `Arc<CallbackContext>` ref transferred to the dispatch source in `start`.
+        let ctx = unsafe { Arc::from_raw(ctx.cast::<CallbackContext>()) };
         let (lock, cv) = &ctx.cancelled;
         let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
         *done = true;
         cv.notify_all();
+        drop(done);
+        drop(ctx);
     }
 
     pub(super) struct PlatformWatcher {
         source: DispatchSourceT,
-        ctx: *mut CallbackContext,
+        ctx: Option<Arc<CallbackContext>>,
     }
 
-    // SAFETY: `PlatformWatcher` synchronizes cancellation with `on_cancel` before freeing `ctx`.
+    // SAFETY: `PlatformWatcher` only cancels and releases `source` under `&mut self` synchronization.
     unsafe impl Send for PlatformWatcher {}
 
     impl PlatformWatcher {
@@ -669,21 +738,25 @@ mod sys {
             if source.is_null() {
                 return Err(MemoryPressureError::Unavailable);
             }
-            let ctx = Box::into_raw(Box::new(CallbackContext {
+            let ctx = Arc::new(CallbackContext {
                 source,
                 cooldown: config.cooldown,
                 last_fired: Mutex::new(None),
                 callback: Mutex::new(on_pressure),
                 cancelled: (Mutex::new(false), Condvar::new()),
-            }));
-            // SAFETY: `source` is newly created and `ctx` stays alive until `on_cancel` completes.
+            });
+            let raw_ctx = Arc::into_raw(Arc::clone(&ctx)) as *mut c_void;
+            // SAFETY: `source` is newly created and owns one `Arc<CallbackContext>` ref reclaimed in `on_cancel`.
             unsafe {
-                dispatch_set_context(source, ctx.cast());
+                dispatch_set_context(source, raw_ctx);
                 dispatch_source_set_event_handler_f(source, on_event);
                 dispatch_source_set_cancel_handler_f(source, on_cancel);
                 dispatch_resume(source);
             }
-            Ok(Self { source, ctx })
+            Ok(Self {
+                source,
+                ctx: Some(ctx),
+            })
         }
 
         pub(super) fn stop(&mut self) {
@@ -694,21 +767,25 @@ mod sys {
             unsafe {
                 dispatch_source_cancel(self.source);
             }
-            // SAFETY: `self.ctx` remains valid until we reclaim it below after `on_cancel` fires.
-            let ctx_ref = unsafe { &*self.ctx };
-            let (lock, cv) = &ctx_ref.cancelled;
-            let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
-            while !*done {
-                done = cv.wait(done).unwrap_or_else(|e| e.into_inner());
+            if let Some(ctx) = self.ctx.as_ref() {
+                let (lock, cv) = &ctx.cancelled;
+                let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !*done {
+                    done = cv.wait(done).unwrap_or_else(|e| e.into_inner());
+                }
             }
-            drop(done);
-            // SAFETY: Cancellation finished so no dispatch handler can access `self.ctx` or `self.source`.
+            // SAFETY: `on_cancel` has signaled completion and owns its own `Arc` clone independently of `self.source`.
             unsafe {
                 dispatch_release(self.source);
-                drop(Box::from_raw(self.ctx));
             }
             self.source = std::ptr::null_mut();
-            self.ctx = std::ptr::null_mut();
+            self.ctx = None;
+        }
+    }
+
+    impl Drop for PlatformWatcher {
+        fn drop(&mut self) {
+            self.stop();
         }
     }
 }
@@ -823,6 +900,17 @@ full avg10=2.05 avg60=1.00 avg300=0.50 total=4328418056
                 sys::try_open_missing_path().err(),
                 Some(MemoryPressureError::Unavailable)
             );
+
+            let (tx, rx) = mpsc::channel();
+            let watcher = sys::start_with_closed_pipes(Box::new(move |lvl| {
+                let _ = tx.send(lvl);
+            }))
+            .unwrap();
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(2)),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            );
+            drop(watcher);
         }
 
         let (mut watcher, _rx) = MemoryPressureWatcher::channel(MemoryPressureConfig::default());
