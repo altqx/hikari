@@ -457,7 +457,7 @@ impl RenderOnce for FilteredChoiceList {
             .child(list);
         deferred(
             anchored()
-                .attach(self.anchor, Anchor::TopLeft)
+                .attach(self.anchor, Anchor::BottomLeft)
                 .anchor(Anchor::TopLeft)
                 .snap_to_window_with_margin(px(WINDOW_MARGIN))
                 .child(popup),
