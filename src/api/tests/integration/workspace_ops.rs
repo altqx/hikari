@@ -7,13 +7,13 @@ use hikari_api::{
     AiReviewHost, Api, ApiHost, AskedGit, AudioInfo, Caller, DocumentHost, FileHost, FontHost,
     GitHost, MediaHost, OpenDocumentOutcome, ProjectHost, ProjectList, ProjectState, SettingInfo,
     SettingRefusal, SettingsHost, StagedFile, VcsFailure, VideoFrameData, WorkspaceDocument,
-    WorkspaceHost, errors,
+    WorkspaceHost, asked_git, errors,
 };
 use hikari_ass::load_ass;
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_hss_session::open_hss_file;
 use hikari_tools::resample::script_resolution;
-use hikari_vcs::{GitEngine, TrustMode, WorkAround};
+use hikari_vcs::{GitEngine, GitWork, TrustMode, WorkAround};
 use serde_json::{Value, json};
 
 const SAMPLE_ASS: &str = "\
@@ -76,6 +76,7 @@ struct MultiDocHost {
     docs: Vec<WorkspaceDocument>,
     sessions: HashMap<DocumentId, DocumentSession>,
     active: Option<DocumentId>,
+    reference: Option<DocumentId>,
     next_id: u64,
 }
 
@@ -85,6 +86,7 @@ impl MultiDocHost {
             docs: Vec::new(),
             sessions: HashMap::new(),
             active: None,
+            reference: None,
             next_id: 1,
         }
     }
@@ -133,6 +135,10 @@ impl DocumentHost for MultiDocHost {
 
     fn editing_target(&self) -> Option<DocumentId> {
         self.active
+    }
+
+    fn reference(&self) -> Option<DocumentId> {
+        self.reference
     }
 
     fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
@@ -486,6 +492,19 @@ fn project_list_files_enforces_confinement_ai_exclude_and_symlink_filtering() {
             "expected refusal for {bad}, got {err:?}"
         );
     }
+
+    fs::create_dir_all(ws.project.join("more")).unwrap();
+    fs::write(ws.project.join("more/ep02.ass"), SAMPLE_ASS).unwrap();
+    let capped = api
+        .call(
+            &mut host,
+            &caller,
+            "project.list_files",
+            &json!({ "limit": 2, "includeDirectories": false }),
+        )
+        .expect("capped list succeeds");
+    assert_eq!(capped["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(capped["truncated"], true);
 }
 
 #[test]
@@ -682,6 +701,45 @@ fn document_resample_dry_run_apply_atomic_undo_and_ai_review() {
     );
     let undone_texts: Vec<Vec<u8>> = session.document().lines().map(|l| l.text.clone()).collect();
     assert_eq!(undone_texts, original_texts);
+
+    let no_matrix = {
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            review: Some(&mut review),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "document.resample",
+            &json!({
+                "width": 1920,
+                "height": 1080,
+                "resample": false,
+                "matrix": "TV.709",
+                "dryRun": true
+            }),
+        )
+        .expect("resample=false preview succeeds")
+    };
+    assert_eq!(no_matrix["to"]["matrix"], "TV.601");
+
+    docs.reference = Some(id);
+    let ref_err = {
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            review: Some(&mut review),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "document.resample",
+            &json!({ "width": 1920, "height": 1080 }),
+        )
+        .unwrap_err()
+    };
+    assert_eq!(ref_err.code, errors::PROTECTED);
 }
 
 #[test]
@@ -794,6 +852,10 @@ font: 48 Arial
 @k3m5x2qa 1 3
 style: Default
 > Compiled body
+
+@m7p4r2zb 4 6
+style: Default
+> Filtered second body
 ";
     let hss_shared = "\
 HikariSub Source 1
@@ -826,6 +888,14 @@ style: Default
 
     let good_hss_id = docs.add_hss("ep.hss", &hss_good_path, &ws.project, hss_good);
     let evil_hss_id = docs.add_hss("evil.hss", &hss_evil_path, &ws.project, hss_evil);
+    let second_hss_line_id = docs
+        .session(good_hss_id)
+        .unwrap()
+        .document()
+        .lines()
+        .find(|line| line.text == b"Filtered second body")
+        .expect("second hss line present")
+        .id;
 
     let mut review = RecordingReview::default();
     let mut ai = ai_caller(&ws.project);
@@ -857,6 +927,50 @@ style: Default
     let staged_str = String::from_utf8(staged_bytes).unwrap();
     assert!(staged_str.contains("Included header line"));
     assert!(staged_str.contains("Compiled body"));
+    assert!(staged_str.contains("Filtered second body"));
+
+    {
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            files: Some(&mut files),
+            project: Some(&project_host),
+            review: Some(&mut review),
+            ..ApiHost::default()
+        };
+        let filtered_hss = api
+            .call(
+                &mut host,
+                &ai,
+                "document.export",
+                &json!({
+                    "document": good_hss_id.0,
+                    "format": "srt",
+                    "path": "compiled/only_second.srt",
+                    "filters": {
+                        "lineIds": [second_hss_line_id.0]
+                    }
+                }),
+            )
+            .expect("filtered HSS export succeeds");
+        assert_eq!(filtered_hss["linesWritten"], 1);
+    }
+    let filtered_bytes = review
+        .staged(
+            &ws.project
+                .join("compiled/only_second.srt")
+                .to_string_lossy(),
+        )
+        .expect("filtered SRT staged");
+    let filtered_str = String::from_utf8(filtered_bytes).unwrap();
+    assert!(
+        filtered_str.contains("Filtered second body"),
+        "{filtered_str}"
+    );
+    assert!(!filtered_str.contains("Compiled body"), "{filtered_str}");
+    assert!(
+        !filtered_str.contains("Included header line"),
+        "{filtered_str}"
+    );
 
     let mut host = ApiHost {
         documents: Some(&mut docs),
@@ -865,6 +979,22 @@ style: Default
         review: Some(&mut review),
         ..ApiHost::default()
     };
+
+    let open_tab_err = api
+        .call(
+            &mut host,
+            &ai,
+            "document.export",
+            &json!({
+                "document": ass_id.0,
+                "format": "ass",
+                "path": "ep01.ass",
+                "overwrite": true
+            }),
+        )
+        .unwrap_err();
+    assert_eq!(open_tab_err.code, errors::REFUSED);
+    assert_eq!(open_tab_err.data["reason"], "open_document");
 
     let blocked = api
         .call(
@@ -898,6 +1028,28 @@ style: Default
             .unwrap_err();
         assert_eq!(sym_err.code, errors::NOT_GRANTED);
         assert_eq!(sym_err.data["reason"], "symlink");
+
+        let fifo_path = ws.project.join("pipe.srt");
+        let fifo_status = std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status()
+            .expect("mkfifo runs");
+        assert!(fifo_status.success());
+        let fifo_err = api
+            .call(
+                &mut host,
+                &ai,
+                "document.export",
+                &json!({
+                    "document": ass_id.0,
+                    "format": "srt",
+                    "path": "pipe.srt",
+                    "overwrite": true
+                }),
+            )
+            .unwrap_err();
+        assert_eq!(fifo_err.code, errors::REFUSED);
+        assert_eq!(fifo_err.data["reason"], "not_regular_file");
     }
 }
 
@@ -945,32 +1097,80 @@ fn vcs_security_boundary_and_semantic_ass_diff_stage_commit() {
     fs::write(&ep_path, &updated).unwrap();
     fs::write(ws.project.join(".env"), "TOKEN=secret\n").unwrap();
     fs::write(ws.project.join("notes.txt"), "Episode QC notes\n").unwrap();
+    fs::create_dir_all(ws.project.join("private")).unwrap();
+    fs::write(ws.project.join("private/secret.ass"), SAMPLE_ASS).unwrap();
+    fs::write(ws.outside.join("outside.ass"), SAMPLE_ASS).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(ws.outside.join("x.ass"), ws.project.join("bad_link.ass")).unwrap();
 
+    let mut docs = MultiDocHost::new();
+    docs.add_ass(
+        "outside.ass",
+        Some(&ws.outside.join("outside.ass")),
+        SAMPLE_ASS,
+    );
+
     let project_host = StaticProjectHost {
         root: ws.project.clone(),
-        globs: vec![],
+        globs: vec!["private/".to_owned()],
     };
     let mut git_host = RealGitHost {
         repo: ws.project.clone(),
         git: git.clone(),
-        excluded: vec![".env".to_owned()],
+        excluded: vec![".env".to_owned(), "private/".to_owned()],
     };
     let mut api = Api::new();
     let ai = ai_caller(&ws.project);
     let mut host = ApiHost {
+        documents: Some(&mut docs),
         project: Some(&project_host),
         git: Some(&mut git_host),
         ..ApiHost::default()
     };
+
+    let ungranted_ai = Caller {
+        id: "ai:ungranted".to_owned(),
+        label: "AI".to_owned(),
+        reviewed: true,
+        project: String::new(),
+        ..Caller::default()
+    };
+    for (op, params) in [
+        ("vcs.status", json!({})),
+        (
+            "vcs.status",
+            json!({ "repository": ws.project.to_string_lossy() }),
+        ),
+        ("vcs.diff", json!({})),
+        ("vcs.stage", json!({ "paths": ["ep01.ass"] })),
+        ("vcs.commit", json!({ "message": "Should fail" })),
+    ] {
+        let err = api.call(&mut host, &ungranted_ai, op, &params).unwrap_err();
+        assert_eq!(err.code, errors::NOT_GRANTED, "op={op} params={params}");
+    }
+
+    let outside_repo_err = api
+        .call(
+            &mut host,
+            &ai,
+            "vcs.status",
+            &json!({ "repository": ws.outside.to_string_lossy() }),
+        )
+        .unwrap_err();
+    assert_eq!(outside_repo_err.code, errors::NOT_GRANTED);
+
+    let asked = asked_git(&host, &ai, "vcs.status", &json!({})).expect("asked_git succeeds");
+    assert!(
+        asked.file.is_none(),
+        "outside active doc must not leak into AskedGit::file"
+    );
 
     let status = api
         .call(&mut host, &ai, "vcs.status", &json!({}))
         .expect("vcs.status succeeds");
     assert_eq!(status["branch"], "main");
     assert!(status["commit"].as_str().is_some_and(|c| !c.is_empty()));
-    assert_eq!(status["leftOut"], 1);
+    assert_eq!(status["leftOut"], 2);
     let changed_paths: Vec<&str> = status["changes"]
         .as_array()
         .unwrap()
@@ -980,6 +1180,7 @@ fn vcs_security_boundary_and_semantic_ass_diff_stage_commit() {
     assert!(changed_paths.contains(&"ep01.ass"));
     assert!(changed_paths.contains(&"notes.txt"));
     assert!(!changed_paths.contains(&".env"));
+    assert!(!changed_paths.contains(&"private/secret.ass"));
 
     let diff = api
         .call(
@@ -996,6 +1197,24 @@ fn vcs_security_boundary_and_semantic_ass_diff_stage_commit() {
         "diff={diff_text}"
     );
     assert!(!diff_text.contains("TOKEN=secret"));
+
+    let excluded_dir_diff = api
+        .call(&mut host, &ai, "vcs.diff", &json!({ "paths": ["private"] }))
+        .unwrap_err();
+    assert_eq!(excluded_dir_diff.code, errors::REFUSED);
+
+    #[cfg(unix)]
+    {
+        let symlink_diff = api
+            .call(
+                &mut host,
+                &ai,
+                "vcs.diff",
+                &json!({ "paths": ["bad_link.ass"] }),
+            )
+            .unwrap_err();
+        assert_eq!(symlink_diff.code, errors::NOT_GRANTED);
+    }
 
     for bad_stage in [
         json!({ "paths": ["-A"] }),
@@ -1030,6 +1249,17 @@ fn vcs_security_boundary_and_semantic_ass_diff_stage_commit() {
         )
         .is_err()
     );
+    for bad_msg in [
+        "Escape \x1b[31mred",
+        "Bell \x07ring",
+        "Carriage\rreturn",
+        &"x".repeat(70_000),
+    ] {
+        let err = api
+            .call(&mut host, &ai, "vcs.commit", &json!({ "message": bad_msg }))
+            .unwrap_err();
+        assert_eq!(err.code, errors::INVALID_PARAMS);
+    }
     assert!(
         api.call(
             &mut host,
@@ -1047,12 +1277,34 @@ fn vcs_security_boundary_and_semantic_ass_diff_stage_commit() {
         &json!({ "paths": ["ep01.ass"] }),
     )
     .expect("confined vcs.stage succeeds");
+
+    let direct_esc = GitWork::Commit {
+        message: "Direct \x1b escape".to_owned(),
+        amend: false,
+        current: None,
+        head: None,
+        staged: None,
+    }
+    .run(
+        &git,
+        &ws.project,
+        WorkAround {
+            line: None,
+            is_kept_back: &|_| false,
+            trash: &|p| fs::remove_file(p),
+        },
+    );
+    assert!(
+        direct_esc.is_err(),
+        "hikari-vcs commit must reject ESC directly"
+    );
+
     let committed = api
         .call(
             &mut host,
             &ai,
             "vcs.commit",
-            &json!({ "message": "Update dialogue wording" }),
+            &json!({ "message": "Update dialogue wording\n\t- second line" }),
         )
         .expect("confined vcs.commit succeeds");
     assert!(committed["commit"].as_str().is_some_and(|c| c.len() >= 7));

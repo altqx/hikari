@@ -388,7 +388,7 @@ fn canonical_or_raw(path: &str) -> PathBuf {
     weakly_canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn open_in_a_tab(host: &ApiHost<'_>, path: &str) -> bool {
+pub(crate) fn open_in_a_tab(host: &ApiHost<'_>, path: &str) -> bool {
     let target = canonical_or_raw(path);
     host.documents.as_deref().is_some_and(|documents| {
         documents

@@ -137,6 +137,21 @@ pub fn compile_source_with_resolver(
     })
 }
 
+/// Loads compiled ASS bytes, remaps LineIds back to `document`'s `.hss` lines, and translates an optional line filter.
+pub fn document_for_export(
+    compiled: &ConfinedCompiled,
+    document: &SubtitleDocument,
+    chosen_lines: Option<&std::collections::BTreeSet<hikari_subtitle::LineId>>,
+) -> (
+    SubtitleDocument,
+    Option<std::collections::BTreeSet<hikari_subtitle::LineId>>,
+) {
+    let mut parts = load_ass(&compiled.ass.ass_bytes).document;
+    let mapped = source_lines::take_ids(&mut parts, &compiled.ass.sources, document);
+    let lines = chosen_lines.map(|chosen| mapped.of(chosen));
+    (SubtitleDocument::new(parts), lines)
+}
+
 /// Compiles an open `.hss` as it is now, saved or not. `job.file` is where it is saved, or would be.
 pub fn compile_document(
     document: &SubtitleDocument,

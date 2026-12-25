@@ -29,6 +29,7 @@ const LIMITS: SummaryLimits = SummaryLimits {
 const COMMITS: usize = 30;
 const LINE_CHANGES: usize = 20;
 const KEPT_FROM_AI: &str = "kept_from_ai";
+const MAX_COMMIT_MESSAGE_BYTES: usize = 65_536;
 
 fn yes() -> bool {
     true
@@ -400,7 +401,10 @@ impl GitWork {
                 since,
             } => {
                 for path in paths {
-                    validate_vcs_path(repo, path, false)?;
+                    validate_vcs_path(repo, path, true)?;
+                    if is_kept_back(path) || is_kept_back(&format!("{path}/")) {
+                        return Err(kept_from_ai());
+                    }
                 }
                 if let Some(c) = commit
                     && !is_safe_vcs_ref(c)
@@ -470,9 +474,6 @@ impl GitWork {
             } => {
                 for path in paths {
                     validate_vcs_path(repo, path, true)?;
-                    if is_kept_back(path) {
-                        return Err(kept_from_ai());
-                    }
                 }
                 let groups = ChangeGroups::new(&git.status(repo)?);
                 require_listed(paths, &[&groups.changes, &groups.conflicts])?;
@@ -1176,6 +1177,15 @@ fn commit(
     }
     if message.trim().is_empty() {
         return Err(failed("The message is empty."));
+    }
+    if message.len() > MAX_COMMIT_MESSAGE_BYTES
+        || message
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        return Err(failed(
+            "The message exceeds the maximum length or contains disallowed control characters.",
+        ));
     }
     let large = git.large_staged_files(repo, LARGE_FILE_BYTES)?;
     if !large.is_empty() {

@@ -1084,8 +1084,11 @@ impl Api {
         if let Some(file) = params.get("file").and_then(Value::as_str) {
             return self.granted_path(&caller.id, file).map(str::to_owned);
         }
-        let folder = params.get("folder").and_then(Value::as_str)?;
         let rel = params.get("path").and_then(Value::as_str)?;
+        let folder = params
+            .get("folder")
+            .and_then(Value::as_str)
+            .unwrap_or(PROJECT_FOLDER_HANDLE);
         let mut root: Option<&str> = None;
         if caller.reviewed && !caller.project.is_empty() && folder == PROJECT_FOLDER_HANDLE {
             root = Some(caller.project.as_str());
@@ -1668,5 +1671,22 @@ mod tests {
             "//server/share/dir/x.txt"
         );
         assert_eq!(lexical_join("/bob/dir", "/abs/y.txt"), "/abs/y.txt");
+
+        let mut api = Api::new();
+        let caller = Caller {
+            id: "ai:t".to_owned(),
+            reviewed: true,
+            project: "/home/u/show".to_owned(),
+            ..Caller::default()
+        };
+        assert_eq!(
+            api.write_target(&caller, &json!({ "path": "out/ep01.srt" })),
+            Some("/home/u/show/out/ep01.srt".to_owned())
+        );
+        let ext = api.grant_folder(&caller.id, "/tmp/external", true);
+        assert_eq!(
+            api.write_target(&caller, &json!({ "folder": ext, "path": "out.srt" })),
+            Some("/tmp/external/out.srt".to_owned())
+        );
     }
 }

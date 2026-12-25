@@ -394,7 +394,10 @@ where
         RiskCheck::default()
     };
 
-    if matches!(operation, "files.write" | "mux.cut" | "mux.run") {
+    if matches!(
+        operation,
+        "files.write" | "mux.cut" | "mux.run" | "document.export"
+    ) {
         let target = write_target(params);
         let in_project = target
             .as_deref()
@@ -687,10 +690,16 @@ mod tests {
         if handle == "outside" {
             return Some("/home/u/subsidiary/b.ass".to_owned());
         }
-        if string_at(params, "folder") == "project" {
+        if string_at(params, "folder") == "project" || string_at(params, "folder").is_empty() {
             let p = string_at(params, "path");
             if !p.is_empty() {
                 return Some(format!("/home/u/show/{p}"));
+            }
+        }
+        if string_at(params, "folder") == "external" {
+            let p = string_at(params, "path");
+            if !p.is_empty() {
+                return Some(format!("/tmp/outside/{p}"));
             }
         }
         None
@@ -830,6 +839,37 @@ mod tests {
         );
         assert_eq!(
             risk_of("files.write", json!({"file": "unknown"})),
+            Risk::Files
+        );
+        assert_eq!(
+            risk_of(
+                "document.export",
+                json!({"format": "srt", "folder": "external", "path": "out.srt"})
+            ),
+            Risk::Files
+        );
+        assert_eq!(
+            always_ask(
+                "document.export",
+                &json!({"format": "srt", "path": "out/ep01.srt"}),
+                write_target,
+                &|_| false,
+                SAFE,
+                "/home/u/show",
+            )
+            .risk,
+            Risk::None
+        );
+        assert_eq!(
+            always_ask(
+                "document.export",
+                &json!({"format": "srt", "path": ".hikari/out.srt"}),
+                write_target,
+                &|_| false,
+                SAFE,
+                "/home/u/show",
+            )
+            .risk,
             Risk::Files
         );
         assert_eq!(command_risk("GLOBAL_DELETE_TEMPORARY_FILES"), Risk::Files);

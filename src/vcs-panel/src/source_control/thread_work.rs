@@ -34,6 +34,7 @@ pub type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
 struct Found {
     source_control: Entity<SourceControl>,
     root: PathBuf,
+    confined_project: Option<PathBuf>,
     line: Option<AskedLine>,
     is_kept_back: KeptFromAi,
     busy: Arc<AtomicBool>,
@@ -226,10 +227,51 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
     let project = asked.project.clone();
     let is_line_history = matches!(asked.work, GitWork::LineHistory { .. });
     let known = it.repositories();
+    let confined_project = if !asked.by_plugin {
+        let proj = asked.project.as_deref().ok_or_else(|| {
+            failed(
+                VcsProblem::NoRepository,
+                "A granted project folder is required for VCS operations.",
+            )
+        })?;
+        let canon = std::fs::canonicalize(proj).map_err(|_| {
+            failed(
+                VcsProblem::NoRepository,
+                "The granted project folder could not be resolved.",
+            )
+        })?;
+        Some(canon)
+    } else {
+        None
+    };
+    let allowed_repo = |repo_root: &Path| -> bool {
+        match &confined_project {
+            Some(canon_proj) => {
+                std::fs::canonicalize(repo_root).is_ok_and(|c| c.starts_with(canon_proj))
+            }
+            None => true,
+        }
+    };
     let root = if let Some(named) = &asked.repository {
-        let named = known.iter().find(|repo| repo.root == *named);
+        let named = known
+            .iter()
+            .find(|repo| repo.root == *named && allowed_repo(&repo.root));
         let message = "No open repository is there. vcs.status lists them.";
         named.ok_or_else(|| failed(VcsProblem::NoRepository, message))?
+    } else if confined_project.is_some() {
+        let of_file = of_file
+            .map(|(repo, _)| repo)
+            .filter(|repo| allowed_repo(&repo.root));
+        if is_line_history {
+            of_file.ok_or_else(none)?
+        } else {
+            known
+                .iter()
+                .filter(|repo| allowed_repo(&repo.root))
+                .min_by_key(|repo| repo.root.components().count())
+                .or(of_file)
+                .ok_or_else(none)?
+        }
     } else {
         let of_project = asked.project.as_deref().filter(|_| !is_line_history);
         let of_project = of_project.and_then(|project| {
@@ -275,6 +317,7 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
     Ok(Found {
         source_control,
         root,
+        confined_project,
         line,
         is_kept_back,
         busy,
@@ -290,6 +333,7 @@ async fn run(
     let Found {
         source_control,
         root,
+        confined_project,
         line,
         is_kept_back,
         busy,
@@ -323,6 +367,17 @@ async fn run(
         if !only_reads {
             require_idle(&busy)?;
         }
+        if !by_plugin
+            && let GitWork::Stage { paths, .. } = &work
+            && paths
+                .iter()
+                .any(|p| is_kept_back.keeps(p) || is_kept_back.keeps(&format!("{p}/")))
+        {
+            return Err(VcsFailure::new(
+                VcsProblem::NoFile,
+                "Files kept from AI cannot be staged.",
+            ));
+        }
         let around = WorkAround {
             line,
             is_kept_back: &|path| is_kept_back.keeps(path),
@@ -353,8 +408,13 @@ async fn run(
     }
     if wants_list {
         let roots = source_control.read_with(cx, |it, _| {
-            let roots = it.repositories().iter();
-            roots
+            it.repositories()
+                .iter()
+                .filter(|repo| {
+                    confined_project.as_ref().is_none_or(|canon_proj| {
+                        std::fs::canonicalize(&repo.root).is_ok_and(|c| c.starts_with(canon_proj))
+                    })
+                })
                 .map(|repo| json!(repo.root.to_string_lossy()))
                 .collect::<Vec<_>>()
         });

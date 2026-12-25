@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use hikari_document::{DocumentId, SubtitleDocument};
@@ -9,13 +10,22 @@ use hikari_vcs::{
 use serde_json::{Value, json};
 
 use crate::file_ops::{KeptInFolder, project_folder};
-use crate::folder::{path_inside, weakly_canonical};
+use crate::folder::path_inside;
 use crate::host::{ApiHost, ProjectHost, ProjectState};
 use crate::operations::{resolve_document, target};
 use crate::registry::{ApiError, ApiResult, Caller, err, err_with, errors};
 use crate::workspace_ops::{reject_symlink_components, validate_relative_path};
 
 const DEFAULT_COMMITS: usize = 50;
+const MAX_COMMIT_MESSAGE_BYTES: usize = 65_536;
+
+fn is_valid_commit_message(message: &str) -> bool {
+    !message.trim().is_empty()
+        && message.len() <= MAX_COMMIT_MESSAGE_BYTES
+        && message
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+}
 
 fn is_safe_vcs_ref(r: &str) -> bool {
     !r.is_empty()
@@ -228,13 +238,32 @@ pub fn asked_git(
     } else {
         None
     };
-    let file = if is_line_history {
+    let mut file = if is_line_history {
         let path = document_path(host, caller, params)?;
         let path = path.ok_or_else(no_path)?;
         Some(path)
     } else {
         document_path(host, caller, params).ok().flatten()
     };
+    if caller.reviewed
+        && let Some(proj) = proj_root.as_deref()
+        && let Some(doc_path) = file.as_deref()
+    {
+        let within_project = fs::canonicalize(proj)
+            .ok()
+            .zip(fs::canonicalize(doc_path).ok())
+            .is_some_and(|(canon_proj, canon_doc)| canon_doc.starts_with(&canon_proj));
+        if !within_project {
+            if is_line_history {
+                return Err(err_with(
+                    errors::NOT_GRANTED,
+                    "Document must stay inside the granted project root.",
+                    json!({ "reason": "outside_project" }),
+                ));
+            }
+            file = None;
+        }
+    }
     Ok(AskedGit {
         work,
         repository: repo_param,
@@ -252,6 +281,14 @@ fn validate_git_security(
     repository: Option<&Path>,
     project: Option<&Path>,
 ) -> Result<(), Box<ApiError>> {
+    if caller.reviewed && project.is_none() {
+        return Err(err_with(
+            errors::NOT_GRANTED,
+            "A granted project folder is required for VCS operations.",
+            json!({ "reason": "no_project" }),
+        ));
+    }
+
     if let Some(repo) = repository {
         let repo_str = repo.to_string_lossy();
         if repo_str.is_empty()
@@ -265,11 +302,28 @@ fn validate_git_security(
                 json!({ "reason": "invalid_repository" }),
             ));
         }
-        if caller.reviewed
-            && let Some(proj) = project
-        {
-            let canon_proj = weakly_canonical(proj).unwrap_or_else(|_| proj.to_path_buf());
-            let canon_repo = weakly_canonical(repo).unwrap_or_else(|_| repo.to_path_buf());
+        if caller.reviewed {
+            let proj = project.ok_or_else(|| {
+                err_with(
+                    errors::NOT_GRANTED,
+                    "A granted project folder is required for VCS operations.",
+                    json!({ "reason": "no_project" }),
+                )
+            })?;
+            let canon_proj = fs::canonicalize(proj).map_err(|_| {
+                err_with(
+                    errors::NOT_GRANTED,
+                    "The granted project root could not be verified.",
+                    json!({ "reason": "outside_project" }),
+                )
+            })?;
+            let canon_repo = fs::canonicalize(repo).map_err(|_| {
+                err_with(
+                    errors::NOT_GRANTED,
+                    "Repository must stay inside the granted project root.",
+                    json!({ "reason": "outside_project" }),
+                )
+            })?;
             if !canon_repo.starts_with(&canon_proj) {
                 return Err(err_with(
                     errors::NOT_GRANTED,
@@ -311,9 +365,19 @@ fn validate_git_security(
             }
             for path in paths {
                 let clean = validate_relative_path("/paths", path, false, true)?;
-                if let (Some(root), Some(k)) = (check_root, kept.as_ref()) {
-                    let real = path_inside(root, &clean).unwrap_or_else(|_| root.join(&clean));
-                    k.check(&clean, &real, false)?;
+                if let Some(root) = check_root {
+                    reject_symlink_components(root, &clean)?;
+                    let real = path_inside(root, &clean).map_err(|why| {
+                        err_with(
+                            errors::NOT_GRANTED,
+                            format!("\"{clean}\": {why}."),
+                            json!({ "path": clean }),
+                        )
+                    })?;
+                    if let Some(k) = kept.as_ref() {
+                        let is_folder = fs::symlink_metadata(&real).is_ok_and(|m| m.is_dir());
+                        k.check(&clean, &real, is_folder)?;
+                    }
                 }
             }
         }
@@ -330,7 +394,8 @@ fn validate_git_security(
                         )
                     })?;
                     if let Some(k) = kept.as_ref() {
-                        k.check(&clean, &real, false)?;
+                        let is_folder = fs::symlink_metadata(&real).is_ok_and(|m| m.is_dir());
+                        k.check(&clean, &real, is_folder)?;
                     }
                 }
             }
@@ -348,10 +413,10 @@ fn validate_git_security(
                     json!({ "reason": "amend_forbidden" }),
                 ));
             }
-            if message.contains('\0') || message.trim().is_empty() {
+            if !is_valid_commit_message(message) {
                 return Err(err_with(
                     errors::INVALID_PARAMS,
-                    "Commit message must be non-empty and must not contain NUL bytes.",
+                    "Commit message must be non-empty, at most 64 KiB, and contain no control characters other than newline and tab.",
                     json!({ "pointer": "/message" }),
                 ));
             }

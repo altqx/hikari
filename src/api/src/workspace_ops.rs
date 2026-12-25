@@ -3,12 +3,13 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use hikari_ass::load_ass;
 use hikari_document::{DocumentId, DocumentSession, SubtitleDocument, atomic_write};
 use hikari_fonts::is_font_extension;
 use hikari_hss::IncludeError;
 use hikari_hss_compile::export::{ExportFormat, ExportLoss, ExportOptions, export_document};
-use hikari_hss_compile::{CompileFailure, ProblemKind, compile_source_with_resolver};
+use hikari_hss_compile::{
+    CompileFailure, ProblemKind, compile_source_with_resolver, document_for_export,
+};
 use hikari_hss_session::HssBinding;
 use hikari_subtitle::{
     AttachmentKind, LineId, SharedLine, SubtitleFormat, attachments, decode_styles,
@@ -24,7 +25,9 @@ use hikari_workspace::is_video_extension;
 use serde_json::{Map, Value, json};
 
 use crate::effects_ops::refusal_error;
-use crate::file_ops::{KeptInFolder, check_write_place, granted_folder, may_read, project_folder};
+use crate::file_ops::{
+    KeptInFolder, check_write_place, granted_folder, may_read, open_in_a_tab, project_folder,
+};
 use crate::folder::{path_inside, reserved_on_windows, weakly_canonical};
 use crate::host::{ApiHost, OpenDocumentOutcome, ProjectState, StagedFile};
 use crate::hss_patch_ops::{ConfinedIncludeResolver, DenyIncludeResolver};
@@ -440,10 +443,7 @@ struct ListScan<'a, 'h> {
 
 impl ListScan<'_, '_> {
     fn walk(&mut self, dir: &Path, rel_prefix: &str, depth: usize) {
-        if depth > self.max_depth
-            || self.entries.len() >= self.limit
-            || self.visits >= MAX_SCAN_VISITS
-        {
+        if self.truncated || depth > self.max_depth {
             return;
         }
         let Ok(read_dir) = fs::read_dir(dir) else {
@@ -465,6 +465,9 @@ impl ListScan<'_, '_> {
         children.sort_by(|a, b| a.0.cmp(&b.0));
 
         for (name, child_path, ft) in children {
+            if self.truncated {
+                return;
+            }
             if self.visits >= MAX_SCAN_VISITS {
                 self.truncated = true;
                 return;
@@ -929,7 +932,7 @@ pub(crate) fn op_document_resample(
         .map(|m| m.video_size().1 as i32)
         .unwrap_or(0);
 
-    let (id, current_rev, before_doc) = {
+    let (id, current_rev, before_doc, is_reference) = {
         let Some(docs) = host.documents.as_deref() else {
             return fail(errors::UNAVAILABLE, "No documents are available.");
         };
@@ -945,8 +948,20 @@ pub(crate) fn op_document_resample(
                 json!({ "expected": expected, "actual": rev }),
             );
         }
-        (id, rev, session.document().clone())
+        (
+            id,
+            rev,
+            session.document().clone(),
+            session.is_protected() || docs.reference() == Some(id),
+        )
     };
+    if !dry_run && is_reference {
+        return fail_with(
+            errors::PROTECTED,
+            "The reference Document is read-only.",
+            json!({ "document": id.0 }),
+        );
+    }
 
     let detected_from = script_resolution(&before_doc);
     let from = Resolution {
@@ -986,12 +1001,13 @@ pub(crate) fn op_document_resample(
         }
     };
 
-    let edged_w = from.width + edges.left + edges.right;
-    let edged_h = from.height + edges.top + edges.bottom;
-    if edged_w < 1 || edged_h < 1 {
+    let edged_w = i64::from(from.width) + i64::from(edges.left) + i64::from(edges.right);
+    let edged_h = i64::from(from.height) + i64::from(edges.top) + i64::from(edges.bottom);
+    if edged_w < 1 || edged_h < 1 || edged_w > i64::from(i32::MAX) || edged_h > i64::from(i32::MAX)
+    {
         return Err(bad_param(
             "/borders",
-            "effective source resolution after borders must be at least 1x1",
+            "effective source resolution after borders must be within valid 1..=i32::MAX bounds",
         ));
     }
 
@@ -1061,15 +1077,19 @@ pub(crate) fn op_document_resample(
     let scale_x = to.width as f64 / edged_w as f64;
     let scale_y = to.height as f64 / edged_h as f64;
 
+    let to_matrix = if !effective_matrix.is_empty() {
+        Some(effective_matrix.clone())
+    } else {
+        current_matrix.clone()
+    };
+
     let build_result = |revision: u64, applied: bool| -> Value {
         let mut from_obj = json!({ "width": from.width, "height": from.height });
         if let Some(m) = &current_matrix {
             from_obj["matrix"] = json!(m);
         }
         let mut to_obj = json!({ "width": to.width, "height": to.height });
-        if !requested_matrix.is_empty() {
-            to_obj["matrix"] = json!(requested_matrix);
-        } else if let Some(m) = &current_matrix {
+        if let Some(m) = &to_matrix {
             to_obj["matrix"] = json!(m);
         }
         json!({
@@ -1257,6 +1277,13 @@ pub(crate) fn op_document_export(
     }
     let real_str = real.to_string_lossy().into_owned();
     check_write_place(host, caller, &real_str, &clean_rel)?;
+    if !dry_run && open_in_a_tab(host, &real_str) {
+        return fail_with(
+            errors::REFUSED,
+            format!("\"{clean_rel}\" is open in a tab; save or close it before exporting over it."),
+            json!({ "path": clean_rel, "reason": "open_document" }),
+        );
+    }
 
     let mut exists_on_disk = false;
     match fs::symlink_metadata(&real) {
@@ -1273,6 +1300,13 @@ pub(crate) fn op_document_export(
                     errors::REFUSED,
                     format!("\"{clean_rel}\" is a directory."),
                     json!({ "path": clean_rel, "reason": "folder" }),
+                );
+            }
+            if !meta.file_type().is_file() {
+                return fail_with(
+                    errors::REFUSED,
+                    format!("\"{clean_rel}\" is not a regular file."),
+                    json!({ "path": clean_rel, "reason": "not_regular_file" }),
                 );
             }
             exists_on_disk = true;
@@ -1419,13 +1453,16 @@ pub(crate) fn op_document_export(
                 compiled.ass.not_run.len()
             ));
         }
-        export_opts.text_layouts = compiled.text_layouts;
-        if let Some(lang) = compiled.language
+        export_opts.text_layouts = compiled.text_layouts.clone();
+        if let Some(lang) = &compiled.language
             && !lang.is_empty()
         {
-            export_opts.language = lang.into_bytes();
+            export_opts.language = lang.as_bytes().to_vec();
         }
-        SubtitleDocument::new(load_ass(&compiled.ass.ass_bytes).document)
+        let (compiled_doc, mapped_lines) =
+            document_for_export(&compiled, &doc_snapshot, export_opts.lines.as_ref());
+        export_opts.lines = mapped_lines;
+        compiled_doc
     } else {
         doc_snapshot
     };
