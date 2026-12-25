@@ -625,7 +625,7 @@ fn build_agent_panel_registration(
     let mut reg = AgentPanelRegistration::new(agent_controller)
         .with_restore_checkpoint(Arc::new(handle_agent_restore_checkpoint))
         .with_timeline_action(Arc::new(move |action, cx| {
-            handle_agent_timeline_action(action, clips_for_action.as_deref(), cx);
+            handle_agent_timeline_action(action, clips_for_action.as_deref(), cx)
         }));
     if let Some(dir) = clips_dir {
         reg = reg.with_clip_store(hikari_api::ClipStore::new(dir));
@@ -640,7 +640,11 @@ fn handle_agent_restore_checkpoint(
     restore_checkpoint_via_review_hub(request, cx)
 }
 
-fn handle_agent_timeline_action(action: TimelineAction, clips_dir: Option<&Path>, cx: &mut App) {
+fn handle_agent_timeline_action(
+    action: TimelineAction,
+    clips_dir: Option<&Path>,
+    cx: &mut App,
+) -> bool {
     match action {
         TimelineAction::SeekVideoMs(ms) => {
             let window = window_media::media_window(cx);
@@ -649,6 +653,7 @@ fn handle_agent_timeline_action(action: TimelineAction, clips_dir: Option<&Path>
                     video.update(cx, |video, cx| video.seek_to_ms(ms, cx));
                 }
             });
+            true
         }
         TimelineAction::SelectGridLine { line_number } => {
             let active_doc = cx
@@ -660,21 +665,36 @@ fn handle_agent_timeline_action(action: TimelineAction, clips_dir: Option<&Path>
                     i64::from(line_number.saturating_sub(1)),
                     cx,
                 );
+                true
+            } else {
+                false
             }
         }
-        TimelineAction::KeepChange { change_id, .. } => {
-            if let Some(hub) = AiReviewHub::global(cx) {
-                hub.update(cx, |hub, cx| hub.keep(change_id, None, cx));
-            }
+        TimelineAction::KeepChange {
+            change_id,
+            document,
+        } => AiReviewHub::global(cx).is_some_and(|hub| {
+            hub.update(cx, |hub, cx| {
+                hub.keep_change(change_id, document.map(hikari_document::DocumentId), cx)
+            })
+        }),
+        TimelineAction::UndoChange {
+            change_id,
+            document,
         }
-        TimelineAction::UndoChange { change_id, .. }
-        | TimelineAction::UndoBatchEdit { change_id, .. } => {
-            if let Some(hub) = AiReviewHub::global(cx) {
-                hub.update(cx, |hub, cx| {
-                    let _ = hub.undo(change_id, None, false, cx);
-                });
-            }
-        }
+        | TimelineAction::UndoBatchEdit {
+            change_id,
+            document,
+        } => AiReviewHub::global(cx).is_some_and(|hub| {
+            hub.update(cx, |hub, cx| {
+                hub.undo_change(
+                    change_id,
+                    document.map(hikari_document::DocumentId),
+                    false,
+                    cx,
+                )
+            })
+        }),
         TimelineAction::OpenClip {
             clip_id, start_ms, ..
         } => {
@@ -692,8 +712,10 @@ fn handle_agent_timeline_action(action: TimelineAction, clips_dir: Option<&Path>
                     && let Ok(url) = url::Url::from_file_path(&path)
                 {
                     cx.open_url(url.as_str());
+                    return true;
                 }
             }
+            false
         }
     }
 }
@@ -2465,7 +2487,7 @@ mod tests {
         let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
         let doc_id = workspace.update(cx, |ws, cx| {
             let loaded = hikari_ass::load_ass(
-                b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Original dialogue\n",
+                b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Original dialogue\nDialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Second original\n",
             );
             ws.create_unsaved(hikari_document::SubtitleDocument::new(loaded.document), cx)
         });
@@ -2479,36 +2501,67 @@ mod tests {
         session.update(cx, |entity, cx| {
             entity
                 .update_session(cx, |s| {
-                    let before = s.document().clone();
-                    let previous = s.content_id();
-                    let line_id = s.document().lines().next().expect("line").id;
-                    let cmd = hikari_document::Command::new(
-                        b"AI edit".to_vec(),
+                    let ids: Vec<_> = s.document().lines().map(|l| l.id).collect();
+                    let before1 = s.document().clone();
+                    let prev1 = s.content_id();
+                    let line1_id = ids[0];
+                    let cmd1 = hikari_document::Command::new(
+                        b"AI edit 1".to_vec(),
                         s.revision(),
                         std::collections::BTreeSet::new(),
                         false,
                         move |doc| {
-                            let mut line = (**doc.line(line_id).expect("line")).clone();
+                            let mut line = (**doc.line(line1_id).expect("line")).clone();
                             line.text = b"AI rewritten dialogue".to_vec();
                             doc.replace_line(hikari_subtitle::SharedLine::new(line))
                         },
                     );
-                    s.run(cmd)?;
+                    s.run(cmd1)?;
                     review.with_review_mut(|r| {
                         r.record(
                             doc_id,
                             "ai:agent",
                             "AI",
                             "Rewrite line 1",
-                            &before,
-                            previous,
+                            &before1,
+                            prev1,
+                            s,
+                        );
+                    });
+
+                    let before2 = s.document().clone();
+                    let prev2 = s.content_id();
+                    let line2_id = ids[1];
+                    let cmd2 = hikari_document::Command::new(
+                        b"AI edit 2".to_vec(),
+                        s.revision(),
+                        std::collections::BTreeSet::new(),
+                        false,
+                        move |doc| {
+                            let mut line = (**doc.line(line2_id).expect("line")).clone();
+                            line.text = b"Second rewritten".to_vec();
+                            doc.replace_line(hikari_subtitle::SharedLine::new(line))
+                        },
+                    );
+                    s.run(cmd2)?;
+                    review.with_review_mut(|r| {
+                        r.record(
+                            doc_id,
+                            "ai:agent",
+                            "AI",
+                            "Rewrite line 2",
+                            &before2,
+                            prev2,
                             s,
                         );
                     });
                     Ok::<(), hikari_document::CommandRefusal>(())
                 })
-                .expect("ai edit applied");
+                .expect("ai edits applied");
         });
+        let change_ids: Vec<u64> =
+            review.with_review(|r| r.changes(doc_id).iter().map(|c| c.id).collect());
+        assert_eq!(change_ids.len(), 2);
 
         let settings = cx
             .new(|_| hikari_shell::SettingsEntity::in_memory(hikari_settings::Defaults::default()));
@@ -2550,6 +2603,53 @@ mod tests {
             "hikari-app must wire AgentPanelView::set_restore_checkpoint"
         );
 
+        let wrong_doc_undo = cx.update(|cx| {
+            handle_agent_timeline_action(
+                TimelineAction::UndoChange {
+                    change_id: change_ids[1],
+                    document: Some(doc_id.0 + 999),
+                },
+                None,
+                cx,
+            )
+        });
+        assert!(!wrong_doc_undo);
+        let missing_undo = cx.update(|cx| {
+            handle_agent_timeline_action(
+                TimelineAction::UndoBatchEdit {
+                    change_id: 999_999,
+                    document: Some(doc_id.0),
+                },
+                None,
+                cx,
+            )
+        });
+        assert!(!missing_undo);
+
+        let scoped_undo = cx.update(|cx| {
+            handle_agent_timeline_action(
+                TimelineAction::UndoChange {
+                    change_id: change_ids[1],
+                    document: Some(doc_id.0),
+                },
+                None,
+                cx,
+            )
+        });
+        assert!(scoped_undo);
+        let lines_after_scoped = cx.read(|cx| {
+            let ws = workspace.read(cx);
+            let s = ws.session(doc_id, cx).expect("session");
+            s.document()
+                .lines()
+                .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            lines_after_scoped,
+            vec!["AI rewritten dialogue", "Second original"]
+        );
+
         let outcome = cx.update(|cx| {
             handle_agent_restore_checkpoint(
                 RestoreCheckpointRequest {
@@ -2561,12 +2661,15 @@ mod tests {
             )
         });
         assert_eq!(outcome, RestoreCheckpointOutcome::Restored);
-        let restored_text = cx.read(|cx| {
+        let restored_lines = cx.read(|cx| {
             let ws = workspace.read(cx);
             let s = ws.session(doc_id, cx).expect("session");
-            String::from_utf8_lossy(&s.document().lines().next().expect("line").text).into_owned()
+            s.document()
+                .lines()
+                .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+                .collect::<Vec<_>>()
         });
-        assert_eq!(restored_text, "Original dialogue");
+        assert_eq!(restored_lines, vec!["Original dialogue", "Second original"]);
     }
 
     #[test]

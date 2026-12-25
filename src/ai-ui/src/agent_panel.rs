@@ -80,8 +80,9 @@ pub use threads::{ThreadRailView, ThreadScope, ThreadStatusFilter};
 pub use timeline::{TimelineRow, TimelineView, build_timeline_rows, is_groupable_read_tool};
 pub use visual_review::{
     BurnedClipSpec, FrameSource, VISUAL_CACHE_MAX_BYTES, VISUAL_CACHE_MAX_ENTRIES,
-    VisualCompareMode, VisualCompareSpec, VisualCompareState, VisualReviewCache,
-    parse_burned_clip_item, parse_confined_clip_id, parse_visual_compare_item,
+    VISUAL_MAX_DIMENSION_PX, VISUAL_MAX_ENCODED_BASE64_BYTES, VisualCompareMode, VisualCompareSpec,
+    VisualCompareState, VisualReviewCache, parse_burned_clip_item, parse_confined_clip_id,
+    parse_visual_compare_item, validate_png_header,
 };
 
 use popups::PopupAnchors;
@@ -233,15 +234,15 @@ pub enum TimelineAction {
         line_number: u32,
     },
     KeepChange {
-        change_id: Option<u64>,
+        change_id: u64,
         document: Option<u64>,
     },
     UndoChange {
-        change_id: Option<u64>,
+        change_id: u64,
         document: Option<u64>,
     },
     UndoBatchEdit {
-        change_id: Option<u64>,
+        change_id: u64,
         document: Option<u64>,
     },
     OpenClip {
@@ -251,7 +252,7 @@ pub enum TimelineAction {
     },
 }
 
-pub type TimelineActionCb = Arc<dyn Fn(TimelineAction, &mut App) + Send + Sync>;
+pub type TimelineActionCb = Arc<dyn Fn(TimelineAction, &mut App) -> bool + Send + Sync>;
 
 pub struct AgentPanelRegistration {
     controller: AgentController,
@@ -2713,6 +2714,7 @@ mod tests {
             view.set_timeline_action(
                 Arc::new(move |action, _| {
                     dispatched_cb.lock().expect("actions").push(action);
+                    true
                 }),
                 cx,
             );
@@ -3483,6 +3485,8 @@ mod tests {
         let engine = controller.engine().expect("engine");
         let actions = Arc::new(Mutex::new(Vec::<TimelineAction>::new()));
         let actions_ref = Arc::clone(&actions);
+        let reject_actions = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reject_ref = Arc::clone(&reject_actions);
 
         let controller_for_view = controller.clone();
         let clip_store_for_view = clip_store.clone();
@@ -3491,7 +3495,11 @@ mod tests {
             panel.set_clip_store(clip_store_for_view, cx);
             panel.set_timeline_action(
                 Arc::new(move |action, _| {
+                    if reject_ref.load(Ordering::Relaxed) {
+                        return false;
+                    }
                     actions_ref.lock().expect("actions").push(action);
+                    true
                 }),
                 cx,
             );
@@ -3514,25 +3522,41 @@ mod tests {
         let rail_before = vcx.read(|cx| rail.read(cx).render_count());
         let composer_before = vcx.read(|cx| composer.read(cx).render_count());
 
+        reject_actions.store(true, Ordering::Relaxed);
+        vcx.update(|_, cx| {
+            timeline.update(cx, |tv, cx| {
+                assert!(!tv.keep_inline_change(2, None, Some(1), cx));
+                assert!(!tv.undo_inline_change(2, None, Some(1), cx));
+                assert!(!tv.undo_batch_edit(3, None, Some(1), cx));
+                assert!(!tv.keep_inline_change(2, Some(99), Some(1), cx));
+                assert!(!tv.undo_batch_edit(3, Some(105), Some(1), cx));
+            });
+        });
+        assert_eq!(
+            vcx.read(|cx| timeline.read(cx).inline_change_state(2)),
+            None
+        );
+        assert!(!vcx.read(|cx| timeline.read(cx).is_batch_edit_undone(3)));
+
+        reject_actions.store(false, Ordering::Relaxed);
         vcx.update(|_, cx| {
             timeline.update(cx, |tv, cx| {
                 tv.set_visual_compare_mode(0, VisualCompareMode::Before, cx);
                 tv.set_visual_split_percent(0, 70, cx);
                 tv.toggle_batch_script_expanded(3, cx);
-                tv.keep_inline_change(2, Some(99), Some(1), cx);
+                assert!(tv.keep_inline_change(2, Some(99), Some(1), cx));
                 assert!(tv.undo_batch_edit(3, Some(105), Some(1), cx));
                 assert!(!tv.undo_batch_edit(3, Some(105), Some(1), cx));
             });
         });
         vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-        assert_eq!(
-            vcx.read(|cx| timeline.read(cx).visual_compare_state(0)),
-            Some(VisualCompareState {
-                mode: VisualCompareMode::Split,
-                split_percent: 70,
-            })
-        );
+        let compare_state = vcx
+            .read(|cx| timeline.read(cx).visual_compare_state(0))
+            .expect("compare state");
+        assert_eq!(compare_state.mode, VisualCompareMode::Split);
+        assert_eq!(compare_state.split_percent, 70);
+        assert!(compare_state.viewport_width_px > 0);
         assert!(vcx.read(|cx| timeline.read(cx).is_batch_script_expanded(3)));
         assert!(vcx.read(|cx| timeline.read(cx).is_batch_edit_undone(3)));
         assert_eq!(
@@ -3546,11 +3570,11 @@ mod tests {
         );
         let recorded = actions.lock().expect("actions").clone();
         assert!(recorded.contains(&TimelineAction::KeepChange {
-            change_id: Some(99),
+            change_id: 99,
             document: Some(1),
         }));
         assert!(recorded.contains(&TimelineAction::UndoBatchEdit {
-            change_id: Some(105),
+            change_id: 105,
             document: Some(1),
         }));
 

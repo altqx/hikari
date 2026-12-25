@@ -3,6 +3,7 @@ use gpui::{
     KeyDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, accesskit, div, px,
 };
+use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, theme_icon};
 use hikari_shell::{LayoutDirection, active_theme, colour_to_rgba, program_direction};
@@ -58,6 +59,7 @@ impl BatchEditSpec {
             && !self.failed
             && self.applied
             && self.changed
+            && self.change_id.is_some()
     }
 }
 
@@ -350,6 +352,9 @@ impl TimelineView {
         if self.batch_undone.contains(&index) {
             return false;
         }
+        let Some(change_id) = change_id else {
+            return false;
+        };
         let undone = if let Some(cb) = self.timeline_action_cb.clone() {
             cb(
                 TimelineAction::UndoBatchEdit {
@@ -357,10 +362,11 @@ impl TimelineView {
                     document,
                 },
                 cx,
-            );
-            true
+            )
         } else if let Some(hub) = AiReviewHub::global(cx) {
-            hub.update(cx, |hub, cx| hub.undo(change_id, None, false, cx))
+            hub.update(cx, |hub, cx| {
+                hub.undo_change(change_id, document.map(DocumentId), false, cx)
+            })
         } else {
             false
         };
@@ -656,6 +662,7 @@ mod tests {
                 "dry_run": false,
                 "applied": true,
                 "changed": true,
+                "changeId": 42,
                 "summary": {
                     "updated": 18,
                     "inserted": 2,
@@ -682,6 +689,7 @@ mod tests {
         assert_eq!(parsed.affected_styles, 2);
         assert_eq!(parsed.duration_ms, Some(145));
         assert_eq!(parsed.document, Some(7));
+        assert_eq!(parsed.change_id, Some(42));
         assert_eq!(parsed.sample_rows.len(), 1);
         assert!(parsed.can_atomic_undo(false));
         assert!(!parsed.can_atomic_undo(true));
@@ -695,6 +703,7 @@ mod tests {
                 "dry_run": true,
                 "applied": false,
                 "changed": true,
+                "changeId": 43,
                 "summary": { "updated": 1, "inserted": 0, "deleted": 0, "moved": 0, "styles": 0 }
             }).to_string()
         });
@@ -724,6 +733,6 @@ mod tests {
         assert_eq!(hss.affected_lines, 9);
         assert_eq!(hss.block_count, Some(3));
         assert!(hss.script_preview.is_some());
-        assert!(hss.can_atomic_undo(false));
+        assert!(!hss.can_atomic_undo(false));
     }
 }

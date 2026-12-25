@@ -1311,7 +1311,7 @@ impl AgentThreads {
         turn_index: usize,
     ) -> Result<String, RewindError> {
         let now = self.now_ms();
-        let (prompt, snap, cb_one, cb_all) = {
+        let (prompt, snap, was_live, host, model, project, cb_one, cb_all) = {
             let mut inner = self.state.inner.lock().expect("threads");
             if inner.runs.contains_key(thread_id) {
                 return Err(RewindError::ThreadRunning);
@@ -1352,13 +1352,34 @@ impl AgentThreads {
             t.queued_messages.clear();
             t.preview = t.effective_preview();
             t.updated = now;
+            let snap = t.clone();
+            let model = self.model_of_thread(&snap);
+            let project = snap.project.clone();
+            let was_live = inner.live.remove(thread_id);
+            inner.compact_after.remove(thread_id);
             (
                 prompt,
-                t.clone(),
+                snap,
+                was_live,
+                inner.host.clone(),
+                model,
+                project,
                 inner.on_thread_changed.clone(),
                 inner.on_threads_changed.clone(),
             )
         };
+        if was_live {
+            if let Some(h) = host {
+                h.request(
+                    "_hikari/session.close",
+                    json!({ "sessionId": thread_id }),
+                    Box::new(|_| {}),
+                );
+            }
+            if let (Some(m), Some(req)) = (model, self.requests()) {
+                req.end_conversation(&m.provider_id, thread_id, &project);
+            }
+        }
         self.save_snapshot(&snap);
         if let Some(cb) = cb_one {
             cb(thread_id);
@@ -6695,15 +6716,60 @@ mod tests {
         );
         threads.end_session_stream("rewind01");
 
+        let model_ref = ModelRef::new("anthropic", "claude-sonnet");
+        let wire = json!({ "provider": "anthropic", "model": "claude-sonnet" });
+        let before_snap = threads.thread("rewind01").expect("before rewind");
+        let first_open = threads
+            .open_session_payload(&before_snap, &model_ref, &wire)
+            .expect("first open_session_payload seeds live session");
+        assert_eq!(
+            first_open["history"].as_array().map(Vec::len),
+            Some(4),
+            "initial session payload must carry all 4 history messages"
+        );
+        assert!(
+            threads
+                .open_session_payload(&before_snap, &model_ref, &wire)
+                .is_none(),
+            "already-live session should not re-open before rewind"
+        );
+        threads
+            .state
+            .inner
+            .lock()
+            .expect("inner")
+            .compact_after
+            .insert("rewind01".to_owned(), "keep glossary".to_owned());
+
         let prompt = threads
             .rewind_before_turn("rewind01", 1)
             .expect("rewind before turn 1");
         assert_eq!(prompt, "Fix ED");
+        {
+            let inner = threads.state.inner.lock().expect("inner");
+            assert!(
+                !inner.live.contains("rewind01"),
+                "rewind_before_turn must evict thread from live sessions"
+            );
+            assert!(
+                !inner.compact_after.contains_key("rewind01"),
+                "rewind_before_turn must clear pending compact_after"
+            );
+        }
         let after = threads.thread("rewind01").expect("thread after rewind");
         assert_eq!(after.items.len(), 2);
         assert_eq!(after.history.len(), 2);
         assert!(after.queued_messages.is_empty());
         assert_eq!(after.preview, "Done OP");
+
+        let reopened_payload = threads
+            .open_session_payload(&after, &model_ref, &wire)
+            .expect("subsequent open_session_payload must re-open after rewind");
+        assert_eq!(
+            reopened_payload["history"].as_array().map(Vec::len),
+            Some(2),
+            "re-opened session must contain only pre-rewind turns"
+        );
 
         let reopened = AgentThreads::new(
             deterministic_wiring(clock),

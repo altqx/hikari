@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::agent_controller::{AgentController, OpenThreadView};
-use hikari_api::ClipStore;
+use hikari_api::{ClipMetadata, ClipStore};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
     Button, ButtonKind, LazyRows, ScrollBar, ToolButton, follow_rows, scroll_area, theme_icon,
@@ -262,6 +262,7 @@ pub struct TimelineView {
     has_restore_checkpoint: bool,
     pub(super) timeline_action_cb: Option<TimelineActionCb>,
     pub(super) clip_store: Option<ClipStore>,
+    pub(super) clip_meta_cache: HashMap<String, Option<ClipMetadata>>,
     pub(super) visual_cache: VisualReviewCache,
     pub(super) visual_compare_states: HashMap<usize, VisualCompareState>,
     pub(super) playing_clips: HashSet<String>,
@@ -317,6 +318,7 @@ impl TimelineView {
             has_restore_checkpoint: false,
             timeline_action_cb,
             clip_store: None,
+            clip_meta_cache: HashMap::new(),
             visual_cache: VisualReviewCache::new(),
             visual_compare_states: HashMap::new(),
             playing_clips: HashSet::new(),
@@ -346,9 +348,11 @@ impl TimelineView {
         self.timeline_action_cb = Some(cb);
     }
 
-    pub(super) fn dispatch_timeline_action(&self, action: TimelineAction, cx: &mut App) {
+    pub(super) fn dispatch_timeline_action(&self, action: TimelineAction, cx: &mut App) -> bool {
         if let Some(cb) = &self.timeline_action_cb {
-            cb(action, cx);
+            cb(action, cx)
+        } else {
+            false
         }
     }
 

@@ -7,6 +7,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use hikari_ai::agent_controller::AgentController;
+use hikari_document::DocumentId;
 use hikari_shell::controls::{Button, ButtonKind, theme_icon};
 use hikari_shell::{CommandRegistry, active_theme, colour_to_rgba};
 use hikari_theme::ThemeMetrics;
@@ -375,43 +376,46 @@ pub(super) fn render_word_diff_rows(
 
 fn dispatch_keep_change(
     cb: Option<&TimelineActionCb>,
-    change_id: Option<u64>,
+    change_id: u64,
     document: Option<u64>,
     cx: &mut App,
-) {
+) -> bool {
     if let Some(cb) = cb {
-        cb(
+        return cb(
             TimelineAction::KeepChange {
                 change_id,
                 document,
             },
             cx,
         );
-        return;
     }
     if let Some(hub) = AiReviewHub::global(cx) {
-        hub.update(cx, |hub, cx| hub.keep(change_id, None, cx));
+        return hub.update(cx, |hub, cx| {
+            hub.keep_change(change_id, document.map(DocumentId), cx)
+        });
     }
+    false
 }
 
 fn dispatch_undo_change(
     cb: Option<&TimelineActionCb>,
-    change_id: Option<u64>,
+    change_id: u64,
     document: Option<u64>,
     cx: &mut App,
 ) -> bool {
     if let Some(cb) = cb {
-        cb(
+        return cb(
             TimelineAction::UndoChange {
                 change_id,
                 document,
             },
             cx,
         );
-        return true;
     }
     if let Some(hub) = AiReviewHub::global(cx) {
-        return hub.update(cx, |hub, cx| hub.undo(change_id, None, false, cx));
+        return hub.update(cx, |hub, cx| {
+            hub.undo_change(change_id, document.map(DocumentId), false, cx)
+        });
     }
     false
 }
@@ -529,6 +533,7 @@ impl TimelineView {
         }
 
         if resolution.is_none() {
+            let scoped = change_id.is_some();
             view = view.child(
                 flow_row(cx)
                     .w_full()
@@ -539,15 +544,17 @@ impl TimelineView {
                         Button::new(("agentChangeKeep", index), tr_cx(cx, "agent-diff-keep"))
                             .icon("review-keep")
                             .kind(ButtonKind::Highlighted)
+                            .disabled(!scoped)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.keep_inline_change(index, change_id, document, cx);
+                                let _ = this.keep_inline_change(index, change_id, document, cx);
                             })),
                     )
                     .child(
                         Button::new(("agentChangeUndo", index), tr_cx(cx, "agent-diff-undo"))
                             .icon("undo")
+                            .disabled(!scoped)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.undo_inline_change(index, change_id, document, cx);
+                                let _ = this.undo_inline_change(index, change_id, document, cx);
                             })),
                     ),
             );
@@ -562,14 +569,20 @@ impl TimelineView {
         change_id: Option<u64>,
         document: Option<u64>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.change_card_states.contains_key(&index) {
-            return;
+            return false;
         }
+        let Some(change_id) = change_id else {
+            return false;
+        };
         let cb = self.timeline_action_cb.clone();
-        dispatch_keep_change(cb.as_ref(), change_id, document, cx);
-        self.change_card_states.insert(index, ChangeCardState::Kept);
-        cx.notify();
+        let kept = dispatch_keep_change(cb.as_ref(), change_id, document, cx);
+        if kept {
+            self.change_card_states.insert(index, ChangeCardState::Kept);
+            cx.notify();
+        }
+        kept
     }
 
     pub fn undo_inline_change(
@@ -582,6 +595,9 @@ impl TimelineView {
         if self.change_card_states.contains_key(&index) {
             return false;
         }
+        let Some(change_id) = change_id else {
+            return false;
+        };
         let cb = self.timeline_action_cb.clone();
         let undone = dispatch_undo_change(cb.as_ref(), change_id, document, cx);
         if undone {

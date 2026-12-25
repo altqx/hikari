@@ -1097,6 +1097,72 @@ impl AiReviewHub {
         self.reread(cx);
     }
 
+    /// Keeps only the single review change `change_id`, optionally verifying it belongs to `expected_document`.
+    pub fn keep_change(
+        &mut self,
+        change_id: u64,
+        expected_document: Option<DocumentId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(document) = self
+            .controller
+            .with_review(|r| r.change(change_id).map(|c| c.document))
+        else {
+            return false;
+        };
+        if expected_document.is_some_and(|expected| expected != document) {
+            return false;
+        }
+        let Some(workspace) = Self::workspace(cx) else {
+            return false;
+        };
+        let Some(session) = workspace.read(cx).session(document, cx) else {
+            return false;
+        };
+        let target = ReviewTarget {
+            change: Some(change_id),
+            item: None,
+            line: None,
+        };
+        let had_waiting = self.controller.with_review(|r| {
+            r.pending(document, session)
+                .into_iter()
+                .any(|p| p.change == change_id)
+        });
+        if !had_waiting {
+            return false;
+        }
+        self.controller
+            .with_review_mut(|r| r.keep(document, session, target));
+        self.reread(cx);
+        true
+    }
+
+    /// Undoes only the single review change `change_id`, optionally verifying it belongs to `expected_document`.
+    pub fn undo_change(
+        &mut self,
+        change_id: u64,
+        expected_document: Option<DocumentId>,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(document) = self
+            .controller
+            .with_review(|r| r.change(change_id).map(|c| c.document))
+        else {
+            return false;
+        };
+        if expected_document.is_some_and(|expected| expected != document) {
+            return false;
+        }
+        let target = ReviewTarget {
+            change: Some(change_id),
+            item: None,
+            line: None,
+        };
+        self.undo_in(document, target, force, cx)
+    }
+
     fn undo_in(
         &mut self,
         document: DocumentId,

@@ -1,5 +1,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash as _, Hasher as _};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -25,9 +27,44 @@ use crate::{tr_cx, tr_fmt_cx};
 
 pub const VISUAL_CACHE_MAX_ENTRIES: usize = 12;
 pub const VISUAL_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
+pub const VISUAL_MAX_DIMENSION_PX: u32 = 8192;
+pub const VISUAL_MAX_ENCODED_BASE64_BYTES: usize = 16 * 1024 * 1024;
 const PREVIEW_VIEWPORT_HEIGHT_PX: f32 = 180.0;
+const DEFAULT_SPLIT_VIEWPORT_WIDTH_PX: f32 = 320.0;
 const SPLIT_MIN_PERCENT: u8 = 10;
 const SPLIT_MAX_PERCENT: u8 = 90;
+const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+
+/// Validates a PNG's 24-byte header (`IHDR`) and decoded RGBA footprint before image decoding.
+pub fn validate_png_header(
+    png_bytes: &[u8],
+    max_rgba_bytes: usize,
+) -> Result<(u32, u32, usize), String> {
+    if png_bytes.len() < 24 || png_bytes[..8] != PNG_SIGNATURE {
+        return Err("invalid PNG signature".to_owned());
+    }
+    let ihdr_len = u32::from_be_bytes([png_bytes[8], png_bytes[9], png_bytes[10], png_bytes[11]]);
+    if ihdr_len != 13 || &png_bytes[12..16] != b"IHDR" {
+        return Err("missing PNG IHDR chunk".to_owned());
+    }
+    let width = u32::from_be_bytes([png_bytes[16], png_bytes[17], png_bytes[18], png_bytes[19]]);
+    let height = u32::from_be_bytes([png_bytes[20], png_bytes[21], png_bytes[22], png_bytes[23]]);
+    if width == 0 || height == 0 {
+        return Err("PNG has zero dimensions".to_owned());
+    }
+    if width > VISUAL_MAX_DIMENSION_PX || height > VISUAL_MAX_DIMENSION_PX {
+        return Err("PNG dimensions exceed maximum visual review limit".to_owned());
+    }
+    let rgba_bytes = usize::try_from(width)
+        .ok()
+        .and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)))
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "PNG RGBA size overflow".to_owned())?;
+    if rgba_bytes > max_rgba_bytes {
+        return Err("visual frame exceeds cache byte budget".to_owned());
+    }
+    Ok((width, height, rgba_bytes))
+}
 
 #[derive(Debug, Clone)]
 struct CachedVisualEntry {
@@ -149,6 +186,7 @@ impl VisualReviewCache {
         key: String,
         png_bytes: &[u8],
     ) -> Result<(Arc<RenderImage>, Vec<Arc<RenderImage>>), String> {
+        let (_, _, expected_rgba_bytes) = validate_png_header(png_bytes, self.max_bytes)?;
         let gpui_img = Image::from_bytes(ImageFormat::Png, png_bytes.to_vec());
         let decoded = gpui_img
             .to_image_data(SvgRenderer::new(Arc::new(())))
@@ -156,7 +194,10 @@ impl VisualReviewCache {
         let sz = decoded.size(0);
         let width = usize::try_from(sz.width.0.max(1)).unwrap_or(1);
         let height = usize::try_from(sz.height.0.max(1)).unwrap_or(1);
-        let rgba_bytes = width.saturating_mul(height).saturating_mul(4);
+        let rgba_bytes = width
+            .saturating_mul(height)
+            .saturating_mul(4)
+            .max(expected_rgba_bytes);
         let Some(evicted) = self.insert_image(key, Arc::clone(&decoded), rgba_bytes) else {
             return Err("visual frame exceeds cache byte budget".to_owned());
         };
@@ -182,6 +223,7 @@ pub enum VisualCompareMode {
 pub struct VisualCompareState {
     pub mode: VisualCompareMode,
     pub split_percent: u8,
+    pub viewport_width_px: u32,
 }
 
 impl VisualCompareState {
@@ -194,6 +236,7 @@ impl VisualCompareState {
         Self {
             mode,
             split_percent: 50,
+            viewport_width_px: DEFAULT_SPLIT_VIEWPORT_WIDTH_PX as u32,
         }
     }
 }
@@ -476,14 +519,25 @@ fn format_duration_ms(ms: i64) -> String {
     }
 }
 
-fn cache_key_for(index: usize, slot: &str, source: &FrameSource) -> String {
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+pub(crate) fn cache_key_for(index: usize, slot: &str, source: &FrameSource) -> String {
     match source {
         FrameSource::ClipId(id) => format!("clip:{id}"),
         FrameSource::Base64Png(b64) => {
-            let len = b64.len();
-            let prefix = &b64[..b64.len().min(24)];
-            let suffix = &b64[b64.len().saturating_sub(16)..];
-            format!("b64:{index}:{slot}:{len}:{prefix}:{suffix}")
+            let raw = b64.as_bytes();
+            let mut hasher = DefaultHasher::new();
+            raw.hash(&mut hasher);
+            let h1 = hasher.finish();
+            let h2 = fnv1a_64(raw);
+            format!("b64:{index}:{slot}:{}:{h1:016x}:{h2:016x}", raw.len())
         }
     }
 }
@@ -493,6 +547,7 @@ impl TimelineView {
         let images = self.visual_cache.clear();
         drop_images(images, window, cx);
         self.visual_compare_states.clear();
+        self.clip_meta_cache.clear();
         self.playing_clips.clear();
     }
 
@@ -520,6 +575,7 @@ impl TimelineView {
             .or_insert(VisualCompareState {
                 mode,
                 split_percent: 50,
+                viewport_width_px: DEFAULT_SPLIT_VIEWPORT_WIDTH_PX as u32,
             });
         if entry.mode != mode {
             entry.mode = mode;
@@ -535,10 +591,28 @@ impl TimelineView {
             .or_insert(VisualCompareState {
                 mode: VisualCompareMode::Split,
                 split_percent: clamped,
+                viewport_width_px: DEFAULT_SPLIT_VIEWPORT_WIDTH_PX as u32,
             });
         if entry.split_percent != clamped || entry.mode != VisualCompareMode::Split {
             entry.mode = VisualCompareMode::Split;
             entry.split_percent = clamped;
+            cx.notify();
+        }
+    }
+
+    fn update_visual_viewport_width(
+        &mut self,
+        index: usize,
+        width_px: u32,
+        cx: &mut Context<Self>,
+    ) {
+        if width_px == 0 {
+            return;
+        }
+        if let Some(entry) = self.visual_compare_states.get_mut(&index)
+            && entry.viewport_width_px.abs_diff(width_px) > 1
+        {
+            entry.viewport_width_px = width_px;
             cx.notify();
         }
     }
@@ -560,7 +634,12 @@ impl TimelineView {
             return Some(hit);
         }
         let png_bytes = match source {
-            FrameSource::Base64Png(b64) => hikari_ai::decode_base64(b64)?,
+            FrameSource::Base64Png(b64) => {
+                if b64.len() > VISUAL_MAX_ENCODED_BASE64_BYTES {
+                    return None;
+                }
+                hikari_ai::decode_base64(b64)?
+            }
             FrameSource::ClipId(clip_id) => {
                 let store = self.clip_store.as_ref()?;
                 let (_meta, bytes) = store.read_bytes(clip_id, VISUAL_CACHE_MAX_BYTES).ok()?;
@@ -741,6 +820,9 @@ impl TimelineView {
         let bounds_for_canvas = Rc::clone(&viewport_bounds);
         let bounds_for_click = Rc::clone(&viewport_bounds);
         let split_ratio = f32::from(state.split_percent) / 100.0;
+        let full_viewport_width = px(state.viewport_width_px.max(1) as f32);
+        let recorded_width = state.viewport_width_px;
+        let timeline_weak = cx.entity().downgrade();
         let accent = colour_to_rgba(roles.accent());
 
         let viewport = div()
@@ -755,7 +837,19 @@ impl TimelineView {
             .border_color(colour_to_rgba(roles.line()))
             .child(
                 canvas(
-                    move |bounds, _, _| bounds_for_canvas.set(bounds),
+                    move |bounds, window, cx| {
+                        bounds_for_canvas.set(bounds);
+                        let measured: f32 = bounds.size.width.into();
+                        let width_px = measured.round().max(0.0) as u32;
+                        if width_px > 0 && width_px.abs_diff(recorded_width) > 1 {
+                            let timeline_weak = timeline_weak.clone();
+                            window.defer(cx, move |_, cx| {
+                                let _ = timeline_weak.update(cx, |tv, cx| {
+                                    tv.update_visual_viewport_width(index, width_px, cx);
+                                });
+                            });
+                        }
+                    },
                     |_, _, _, _| {},
                 )
                 .absolute()
@@ -811,7 +905,10 @@ impl TimelineView {
                         d.child(
                             div()
                                 .absolute()
-                                .inset_0()
+                                .top_0()
+                                .left_0()
+                                .w(full_viewport_width)
+                                .h(px(PREVIEW_VIEWPORT_HEIGHT_PX))
                                 .child(img(frame).size_full().object_fit(ObjectFit::Contain)),
                         )
                     })
@@ -824,7 +921,14 @@ impl TimelineView {
                                 .left_0()
                                 .w(relative(split_ratio))
                                 .overflow_hidden()
-                                .child(img(frame).size_full().object_fit(ObjectFit::Contain)),
+                                .child(
+                                    div()
+                                        .w(full_viewport_width)
+                                        .h(px(PREVIEW_VIEWPORT_HEIGHT_PX))
+                                        .child(
+                                            img(frame).size_full().object_fit(ObjectFit::Contain),
+                                        ),
+                                ),
                         )
                     })
                     .child(
@@ -855,11 +959,15 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
-        let stored_meta: Option<ClipMetadata> = self
-            .clip_store
-            .as_ref()
-            .and_then(|store| store.get(&spec.clip_id).ok().map(|(meta, _)| meta));
         let store_configured = self.clip_store.is_some();
+        let stored_meta: Option<ClipMetadata> = if let Some(store) = self.clip_store.as_ref() {
+            self.clip_meta_cache
+                .entry(spec.clip_id.clone())
+                .or_insert_with(|| store.peek(&spec.clip_id).ok().map(|(meta, _)| meta))
+                .clone()
+        } else {
+            None
+        };
         let clip_available = !store_configured || stored_meta.is_some();
 
         let renderer = spec
@@ -1203,5 +1311,69 @@ pub(super) mod tests {
         assert_eq!(spec.clip_id, "abcdef0123456789");
         assert_eq!(spec.renderer.as_deref(), Some("VSFilterMod"));
         assert_eq!(spec.duration_ms, Some(2400));
+    }
+
+    #[test]
+    fn png_bomb_and_oversized_base64_are_rejected_before_decoding() {
+        let make_header_only_png = |width: u32, height: u32| -> Vec<u8> {
+            let mut buf = PNG_SIGNATURE.to_vec();
+            buf.extend_from_slice(&13u32.to_be_bytes());
+            buf.extend_from_slice(b"IHDR");
+            buf.extend_from_slice(&width.to_be_bytes());
+            buf.extend_from_slice(&height.to_be_bytes());
+            buf.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+            buf
+        };
+
+        let bomb_16k = make_header_only_png(16_000, 16_000);
+        assert!(validate_png_header(&bomb_16k, VISUAL_CACHE_MAX_BYTES).is_err());
+        let mut cache = VisualReviewCache::new();
+        assert!(
+            cache
+                .insert_png_bytes("bomb-16k".into(), &bomb_16k)
+                .is_err()
+        );
+        assert!(cache.is_empty());
+
+        let bomb_64mb = make_header_only_png(4096, 4096);
+        assert!(validate_png_header(&bomb_64mb, VISUAL_CACHE_MAX_BYTES).is_err());
+        assert!(
+            cache
+                .insert_png_bytes("bomb-64m".into(), &bomb_64mb)
+                .is_err()
+        );
+        assert!(cache.is_empty());
+
+        assert!(validate_png_header(&make_header_only_png(0, 10), VISUAL_CACHE_MAX_BYTES).is_err());
+        assert!(validate_png_header(b"not a png", VISUAL_CACHE_MAX_BYTES).is_err());
+
+        let oversized_b64 = "A".repeat(VISUAL_MAX_ENCODED_BASE64_BYTES + 4);
+        assert!(oversized_b64.len() > VISUAL_MAX_ENCODED_BASE64_BYTES);
+    }
+
+    #[test]
+    fn cache_key_for_handles_multibyte_utf8_and_distinguishes_same_header_pngs() {
+        let utf8_src = FrameSource::Base64Png("日本語🎨字幕".repeat(12));
+        let key = cache_key_for(0, "before", &utf8_src);
+        assert!(key.starts_with("b64:0:before:"));
+
+        let png_red = test_png_bytes(4, 4, [255, 0, 0, 255]);
+        let png_blue = test_png_bytes(4, 4, [0, 0, 255, 255]);
+        assert_eq!(png_red[..24], png_blue[..24]);
+        assert_eq!(
+            png_red[png_red.len() - 12..],
+            png_blue[png_blue.len() - 12..]
+        );
+        let key_red = cache_key_for(
+            1,
+            "after",
+            &FrameSource::Base64Png(hikari_ai::encode_base64(&png_red)),
+        );
+        let key_blue = cache_key_for(
+            1,
+            "after",
+            &FrameSource::Base64Png(hikari_ai::encode_base64(&png_blue)),
+        );
+        assert_ne!(key_red, key_blue);
     }
 }
