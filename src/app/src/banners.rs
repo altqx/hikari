@@ -120,12 +120,13 @@ pub(crate) fn changed(cx: &mut App) {
 
 /// Asks for the startup offer again after any command ran, since restoring, dismissing or
 /// opening documents can end it. On Home it also reads the last session and project tabs.
-pub fn refresh_startup_offer(window: &mut Window, cx: &mut App) {
+/// Returns `true` when `window`'s cached banner/continue state was refreshed.
+pub fn refresh_startup_offer(window: &mut Window, cx: &mut App) -> bool {
     let (Some(shell), Some(bars)) = (
         shell_window_of(window.window_handle().window_id(), cx),
         cx.try_global::<WindowBars>(),
     ) else {
-        return;
+        return false;
     };
     let changes = bars.changes.load(Ordering::Relaxed);
     let active_document = cx
@@ -134,7 +135,7 @@ pub fn refresh_startup_offer(window: &mut Window, cx: &mut App) {
     let is_current =
         |shown: &Shown| shown.changes == changes && shown.active_document == active_document;
     if bars.windows.get(&shell).is_some_and(is_current) {
-        return;
+        return false;
     }
     let on_home = !has_tabs(shell, cx);
     let mut ask = |query: &str| {
@@ -161,6 +162,7 @@ pub fn refresh_startup_offer(window: &mut Window, cx: &mut App) {
     }
     let windows = &mut cx.global_mut::<WindowBars>().windows;
     windows.insert(shell, shown);
+    true
 }
 
 fn query_bar_specs(query: &str, value: &Value) -> Vec<InlineBarSpec> {
@@ -549,12 +551,29 @@ mod tests {
         let bars = windows.map(|window| {
             let bars = window.update(cx, |_, window, cx| {
                 install(cx);
-                refresh_startup_offer(window, cx);
+                assert!(refresh_startup_offer(window, cx));
+                assert!(!refresh_startup_offer(window, cx));
                 let shell = shell_window_of(window.window_handle().window_id(), cx);
                 inline_bars(shell.expect("a shell window"), cx)
             });
             bars.expect("open").len()
         });
         assert_eq!(bars, [1, 0]);
+        cx.update(|cx| {
+            cx.update_global::<CommandRegistry, _>(|reg, _| {
+                reg.register_handler("test.bump", |_, _, _| Ok(Value::Null));
+            });
+            CommandRegistry::dispatch_global("test.bump", &Value::Null, None, cx).expect("runs");
+        });
+        assert!(
+            windows[0]
+                .update(cx, |_, window, cx| refresh_startup_offer(window, cx))
+                .expect("open")
+        );
+        assert!(
+            !windows[0]
+                .update(cx, |_, window, cx| refresh_startup_offer(window, cx))
+                .expect("open")
+        );
     }
 }

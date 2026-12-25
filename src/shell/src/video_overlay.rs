@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, BorrowAppContext as _, CursorStyle, FocusHandle, Global, KeyDownEvent,
-    KeyUpEvent, Modifiers, MouseButton, SharedString, Window,
+    AnyView, App, AppContext as _, BorrowAppContext as _, CursorStyle, Entity, FocusHandle, Global,
+    KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, SharedString, Window,
 };
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::WindowId;
@@ -285,6 +285,8 @@ struct OverlaySlot {
     insertion_order: usize,
 }
 
+struct OverlayRevision;
+
 /// Global registry decoupling Video (B3) from Visual tools (B4) and point-pick callers (B8).
 #[derive(Default)]
 pub struct VideoOverlayRegistry {
@@ -296,6 +298,7 @@ pub struct VideoOverlayRegistry {
     suppress_post_pick_double_click: bool,
     next_order: usize,
     next_pick_id: u64,
+    revision: Option<Entity<OverlayRevision>>,
 }
 
 impl Global for VideoOverlayRegistry {}
@@ -303,6 +306,30 @@ impl Global for VideoOverlayRegistry {}
 impl VideoOverlayRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn ensure_revision(&mut self, cx: &mut App) -> Entity<OverlayRevision> {
+        self.revision
+            .get_or_insert_with(|| cx.new(|_| OverlayRevision))
+            .clone()
+    }
+
+    fn notify_changed(&mut self, cx: &mut App) {
+        let rev = self.ensure_revision(cx);
+        cx.notify(rev.entity_id());
+    }
+
+    /// Subscribes the currently prepainting cached view to registry state changes without
+    /// firing global observers during paint.
+    pub fn track_invalidation(cx: &mut App) {
+        let Some(existing) = cx.try_global::<Self>().map(|reg| reg.revision.clone()) else {
+            return;
+        };
+        let rev = match existing {
+            Some(rev) => rev,
+            None => cx.update_global::<Self, _>(|reg, cx| reg.ensure_revision(cx)),
+        };
+        let _ = rev.read(cx);
     }
 
     pub fn overlay_count(&self) -> usize {
@@ -313,7 +340,7 @@ impl VideoOverlayRegistry {
         self.tools.len()
     }
 
-    pub fn register_overlay(&mut self, overlay: Box<dyn VideoOverlay>) {
+    pub fn register_overlay(&mut self, overlay: Box<dyn VideoOverlay>, cx: &mut App) {
         let id = overlay.id().to_owned();
         self.overlays.retain(|slot| slot.overlay.id() != id);
         let insertion_order = self.next_order;
@@ -324,12 +351,17 @@ impl VideoOverlayRegistry {
         });
         self.overlays
             .sort_by_key(|slot| (slot.overlay.z_order(), slot.insertion_order));
+        self.notify_changed(cx);
     }
 
-    pub fn unregister_overlay(&mut self, id: &str) -> bool {
+    pub fn unregister_overlay(&mut self, id: &str, cx: &mut App) -> bool {
         let before = self.overlays.len();
         self.overlays.retain(|slot| slot.overlay.id() != id);
-        self.overlays.len() != before
+        let removed = self.overlays.len() != before;
+        if removed {
+            self.notify_changed(cx);
+        }
+        removed
     }
 
     pub fn overlay_ids(&self) -> Vec<&str> {
@@ -363,19 +395,29 @@ impl VideoOverlayRegistry {
         if self.active_tool.as_deref() == tool_id {
             return false;
         }
-        if let Some(prev_id) = self.active_tool.take()
-            && let Some(prev) = self.tools.iter_mut().find(|t| t.tool_id() == prev_id)
-        {
-            prev.deactivate(cx);
-        }
+        let deactivated = if let Some(prev_id) = self.active_tool.take() {
+            if let Some(prev) = self.tools.iter_mut().find(|t| t.tool_id() == prev_id) {
+                prev.deactivate(cx);
+            }
+            true
+        } else {
+            false
+        };
         let Some(next_id) = tool_id else {
+            if deactivated {
+                self.notify_changed(cx);
+            }
             return true;
         };
         if let Some(next) = self.tools.iter_mut().find(|t| t.tool_id() == next_id) {
             self.active_tool = Some(next_id.to_owned());
             next.activate(cx);
+            self.notify_changed(cx);
             true
         } else {
+            if deactivated {
+                self.notify_changed(cx);
+            }
             false
         }
     }
@@ -389,6 +431,7 @@ impl VideoOverlayRegistry {
         };
         if let Some(tool) = self.tools.iter_mut().find(|t| t.tool_id() == active_id) {
             tool.cancel(cx);
+            self.notify_changed(cx);
             true
         } else {
             false
@@ -411,6 +454,7 @@ impl VideoOverlayRegistry {
             label_ftl,
             on_complete,
         });
+        self.notify_changed(cx);
         id
     }
 
@@ -424,7 +468,7 @@ impl VideoOverlayRegistry {
         if !cx.has_global::<Self>() {
             return None;
         }
-        let (prev, id) = cx.update_global::<Self, _>(|reg, _| {
+        let (prev, id) = cx.update_global::<Self, _>(|reg, cx| {
             let prev = reg.active_point_pick.take();
             reg.next_pick_id = reg.next_pick_id.wrapping_add(1).max(1);
             let id = reg.next_pick_id;
@@ -433,6 +477,7 @@ impl VideoOverlayRegistry {
                 label_ftl,
                 on_complete,
             });
+            reg.notify_changed(cx);
             (prev, id)
         });
         if let Some(prev) = prev {
@@ -459,6 +504,7 @@ impl VideoOverlayRegistry {
         let Some(req) = self.active_point_pick.take() else {
             return false;
         };
+        self.notify_changed(cx);
         cx.defer(move |cx| (req.on_complete)(Some(point), cx));
         true
     }
@@ -469,7 +515,13 @@ impl VideoOverlayRegistry {
         if !cx.has_global::<Self>() {
             return false;
         }
-        let Some(req) = cx.update_global::<Self, _>(|reg, _| reg.active_point_pick.take()) else {
+        let Some(req) = cx.update_global::<Self, _>(|reg, cx| {
+            let req = reg.active_point_pick.take();
+            if req.is_some() {
+                reg.notify_changed(cx);
+            }
+            req
+        }) else {
             return false;
         };
         (req.on_complete)(Some(point), cx);
@@ -480,6 +532,7 @@ impl VideoOverlayRegistry {
         let Some(req) = self.active_point_pick.take() else {
             return false;
         };
+        self.notify_changed(cx);
         cx.defer(move |cx| (req.on_complete)(None, cx));
         true
     }
@@ -490,7 +543,13 @@ impl VideoOverlayRegistry {
         if !cx.has_global::<Self>() {
             return false;
         }
-        let Some(req) = cx.update_global::<Self, _>(|reg, _| reg.active_point_pick.take()) else {
+        let Some(req) = cx.update_global::<Self, _>(|reg, cx| {
+            let req = reg.active_point_pick.take();
+            if req.is_some() {
+                reg.notify_changed(cx);
+            }
+            req
+        }) else {
             return false;
         };
         (req.on_complete)(None, cx);

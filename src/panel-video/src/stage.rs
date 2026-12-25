@@ -394,6 +394,7 @@ impl Element for VideoStageElement {
             });
         }
 
+        VideoOverlayRegistry::track_invalidation(cx);
         let pointer = self.input.shared.borrow().last_pointer;
         let (cursor, hides_cursor) = if let Some(reg) = cx.try_global::<VideoOverlayRegistry>() {
             (
@@ -705,5 +706,231 @@ mod tests {
             initial_sibling,
             "level_stale must not call window.refresh() or invalidate cached siblings"
         );
+    }
+
+    #[gpui::test]
+    fn cached_video_panel_invalidates_on_overlay_registry_mutations_without_busting_sibling(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::cell::Cell;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use gpui::{
+            AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+            StyleRefinement, Styled as _, div,
+        };
+        use hikari_settings::Defaults;
+        use hikari_shell::{
+            I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, VideoOverlay, VisualTool,
+            install_shell_globals,
+        };
+
+        struct CountingOverlay {
+            id: &'static str,
+            paints: Arc<AtomicUsize>,
+        }
+
+        impl VideoOverlay for CountingOverlay {
+            fn id(&self) -> &str {
+                self.id
+            }
+
+            fn paint(&mut self, _viewport: &VideoViewport, _window: &mut Window, _cx: &mut App) {
+                self.paints.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        struct CountingTool {
+            paints: Arc<AtomicUsize>,
+        }
+
+        impl VideoOverlay for CountingTool {
+            fn id(&self) -> &str {
+                "counting-tool"
+            }
+
+            fn paint(&mut self, _viewport: &VideoViewport, _window: &mut Window, _cx: &mut App) {
+                self.paints.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        impl VisualTool for CountingTool {
+            fn tool_id(&self) -> &str {
+                "counting-tool"
+            }
+
+            fn cursor(
+                &self,
+                _pos: Point2D,
+                _viewport: &VideoViewport,
+                _window: &Window,
+                _cx: &App,
+            ) -> CursorStyle {
+                CursorStyle::PointingHand
+            }
+        }
+
+        struct CachedSibling {
+            renders: Rc<Cell<usize>>,
+        }
+
+        impl Render for CachedSibling {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                div().size_full()
+            }
+        }
+
+        struct SplitHost {
+            video: Entity<VideoPanelView>,
+            sibling: Entity<CachedSibling>,
+        }
+
+        impl Render for SplitHost {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div()
+                    .flex()
+                    .size_full()
+                    .child(
+                        div().flex_1().h_full().child(
+                            self.video
+                                .clone()
+                                .cached(StyleRefinement::default().size_full()),
+                        ),
+                    )
+                    .child(
+                        div().flex_1().h_full().child(
+                            self.sibling
+                                .clone()
+                                .cached(StyleRefinement::default().size_full()),
+                        ),
+                    )
+            }
+        }
+
+        let i18n = cx.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(SettingsHandle(settings));
+            cx.set_global(I18nHandle(i18n.clone()));
+            i18n
+        });
+
+        let tool_paints = Arc::new(AtomicUsize::new(0));
+        let extra_overlay_paints = Arc::new(AtomicUsize::new(0));
+        let sibling_renders = Rc::new(Cell::new(0usize));
+        let mut video_slot = None;
+
+        cx.update(|cx| {
+            cx.update_global::<VideoOverlayRegistry, _>(|reg, _| {
+                reg.register_tool(Box::new(CountingTool {
+                    paints: Arc::clone(&tool_paints),
+                }));
+            });
+        });
+
+        let (_host, vcx) = cx.add_window_view(|_window, cx| {
+            let video = cx.new(|cx| VideoPanelView::new(WindowId(0), i18n, cx));
+            let sibling = cx.new(|_| CachedSibling {
+                renders: Rc::clone(&sibling_renders),
+            });
+            video_slot = Some(video.clone());
+            SplitHost { video, sibling }
+        });
+        let video = video_slot.expect("video panel");
+
+        vcx.simulate_resize(size(px(900.0), px(400.0)));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let initial_sibling = sibling_renders.get();
+        let initial_overlay_paints = video.read_with(vcx, |v, _| v.paint_stats().overlay_paints);
+        assert!(initial_sibling >= 1);
+        assert_eq!(
+            video.read_with(vcx, |v, _| v.paint_stats().last_cursor),
+            Some(CursorStyle::Arrow)
+        );
+
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            video.read_with(vcx, |v, _| v.paint_stats().overlay_paints),
+            initial_overlay_paints,
+            "paint_all must not self-invalidate cached VideoPanelView"
+        );
+
+        vcx.update(|_, cx| {
+            VideoOverlayRegistry::begin_point_pick_global(None, Box::new(|_, _| {}), cx);
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            video.read_with(vcx, |v, _| v.paint_stats().last_cursor),
+            Some(CursorStyle::Crosshair)
+        );
+        assert_eq!(sibling_renders.get(), initial_sibling);
+
+        vcx.update(|_, cx| {
+            assert!(VideoOverlayRegistry::cancel_point_pick_global(cx));
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            video.read_with(vcx, |v, _| v.paint_stats().last_cursor),
+            Some(CursorStyle::Arrow)
+        );
+        assert_eq!(sibling_renders.get(), initial_sibling);
+
+        vcx.update(|_, cx| {
+            cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
+                assert!(reg.set_active_tool(Some("counting-tool"), cx));
+            });
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            video.read_with(vcx, |v, _| v.paint_stats().last_cursor),
+            Some(CursorStyle::PointingHand)
+        );
+        assert!(tool_paints.load(Ordering::SeqCst) >= 1);
+        assert_eq!(sibling_renders.get(), initial_sibling);
+
+        let paints_for_overlay = Arc::clone(&extra_overlay_paints);
+        vcx.update(|_, cx| {
+            cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
+                reg.register_overlay(
+                    Box::new(CountingOverlay {
+                        id: "extra-overlay",
+                        paints: paints_for_overlay,
+                    }),
+                    cx,
+                );
+            });
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let painted_with_extra = extra_overlay_paints.load(Ordering::SeqCst);
+        assert!(painted_with_extra >= 1);
+        assert_eq!(sibling_renders.get(), initial_sibling);
+
+        let before_unregister = video.read_with(vcx, |v, _| v.paint_stats().overlay_paints);
+        vcx.update(|_, cx| {
+            cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
+                assert!(reg.unregister_overlay("extra-overlay", cx));
+            });
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            video.read_with(vcx, |v, _| v.paint_stats().overlay_paints) > before_unregister,
+            "unregister_overlay must invalidate cached VideoPanelView"
+        );
+        assert_eq!(
+            extra_overlay_paints.load(Ordering::SeqCst),
+            painted_with_extra
+        );
+        assert_eq!(sibling_renders.get(), initial_sibling);
     }
 }

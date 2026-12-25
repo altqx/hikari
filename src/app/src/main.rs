@@ -1469,9 +1469,10 @@ impl Render for ShellWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        banners::refresh_startup_offer(window, cx);
-        let cache_chrome =
-            self.chrome_ready && hikari_shell::inline_bars(self.shell, cx).is_empty();
+        let banners_refreshed = banners::refresh_startup_offer(window, cx);
+        let cache_chrome = self.chrome_ready
+            && !banners_refreshed
+            && hikari_shell::inline_bars(self.shell, cx).is_empty();
         self.chrome_ready = true;
         let chrome = if cache_chrome {
             self.chrome
