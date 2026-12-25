@@ -7,7 +7,8 @@ use super::{
 };
 
 fn numbers(text: &[u8], count: usize) -> Option<Vec<i64>> {
-    let mut out = Vec::with_capacity(count);
+    let mut out = Vec::new();
+    out.try_reserve_exact(count).ok()?;
     let mut from = 0;
     while out.len() < count {
         let comma = find_byte(&text[from..], b',').map_or(text.len(), |rel| from + rel);
@@ -108,7 +109,8 @@ fn qrc_content(text: &[u8]) -> QrcContent {
         idx = next;
     }
     let end = find_byte(&text[from..], b'"').map_or(text.len(), |rel| from + rel);
-    let mut out = Vec::with_capacity(end - from);
+    let mut out = Vec::new();
+    let _ = out.try_reserve_exact(end - from);
     let mut i = from;
     while i < end {
         if text[i] == b'&'

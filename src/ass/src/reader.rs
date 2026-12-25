@@ -25,11 +25,43 @@ fn is_unconfirmed_effect(effect: &[u8]) -> bool {
 const EXCERPT_LIMIT: usize = 80;
 const CANCEL_STRIDE: usize = 1024;
 const MAX_STYLE_POOL: usize = 4096;
+/// Default ceiling for fallible subtitle input loaders (256 MiB).
+pub const MAX_SUBTITLE_INPUT_BYTES: usize = 256 * 1024 * 1024;
+
+/// Failure returned by fallible subtitle loaders when untrusted inputs exceed size or memory limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtitleLoadError {
+    InputTooLarge { bytes: usize, max_bytes: usize },
+    AllocationFailed { requested_bytes: usize },
+}
+
+pub(crate) fn try_reserve_vec<T>(len: usize) -> Result<Vec<T>, SubtitleLoadError> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(|_| SubtitleLoadError::AllocationFailed {
+            requested_bytes: len.saturating_mul(std::mem::size_of::<T>()),
+        })?;
+    Ok(out)
+}
 
 #[derive(Debug, Clone)]
 pub struct Loaded {
     pub document: DocumentParts<SharedLine>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Fallibly loads an ASS buffer up to `max_bytes`, returning a typed error instead of aborting on OOM.
+pub fn try_load_ass(bytes: &[u8], max_bytes: usize) -> Result<Loaded, SubtitleLoadError> {
+    if bytes.len() > max_bytes {
+        return Err(SubtitleLoadError::InputTooLarge {
+            bytes: bytes.len(),
+            max_bytes,
+        });
+    }
+    let spans = try_reserve_vec::<SourceSpan>(bytes.len() / 64)?;
+    Ok(Loader::with_spans(bytes, spans)
+        .run(None, None)
+        .expect("uncancellable ASS load never cancels"))
 }
 
 /// Keeps every byte: sections and records in authored order, each with its source span. What it can't
@@ -122,6 +154,11 @@ struct Loader {
 
 impl Loader {
     fn new(bytes: &[u8]) -> Self {
+        let spans = try_reserve_vec(bytes.len() / 64).unwrap_or_default();
+        Self::with_spans(bytes, spans)
+    }
+
+    fn with_spans(bytes: &[u8], spans: Vec<SourceSpan>) -> Self {
         Self {
             source: Arc::from(bytes),
             encoding: TextEncoding::Utf8,
@@ -131,7 +168,7 @@ impl Loader {
             next_line_id: 1,
             diagnostics: Vec::new(),
             seen_kinds: BTreeSet::new(),
-            spans: Vec::with_capacity(bytes.len() / 64),
+            spans,
             next: 0,
             tl_style: None,
             style_pool: HashSet::new(),
@@ -600,4 +637,65 @@ fn property(view: &[u8], separator: usize, span: SourceSpan) -> Record<SharedLin
         edited: false,
         inserted: false,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::line_formats::try_load_line_formats;
+    use crate::srt::try_load_srt;
+
+    #[test]
+    fn fallible_loaders_reject_oversized_inputs_and_unallocatable_capacities() {
+        let ass = b"[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hi\n";
+        assert_eq!(
+            try_load_ass(ass, 16).err(),
+            Some(SubtitleLoadError::InputTooLarge {
+                bytes: ass.len(),
+                max_bytes: 16,
+            })
+        );
+        assert_eq!(
+            try_load_ass(ass, ass.len())
+                .unwrap()
+                .document
+                .lines()
+                .count(),
+            1
+        );
+
+        let srt = b"1\n00:00:00,000 --> 00:00:01,000\nHi\n";
+        assert_eq!(
+            try_load_srt(srt, 8).err(),
+            Some(SubtitleLoadError::InputTooLarge {
+                bytes: srt.len(),
+                max_bytes: 8,
+            })
+        );
+        assert_eq!(
+            try_load_srt(srt, srt.len())
+                .unwrap()
+                .document
+                .lines()
+                .count(),
+            1
+        );
+
+        let microdvd = b"{0}{25}Hi\n";
+        assert_eq!(
+            try_load_line_formats(microdvd, 4).err(),
+            Some(SubtitleLoadError::InputTooLarge {
+                bytes: microdvd.len(),
+                max_bytes: 4,
+            })
+        );
+
+        assert_eq!(
+            try_reserve_vec::<SourceSpan>(usize::MAX / std::mem::size_of::<SourceSpan>()),
+            Err(SubtitleLoadError::AllocationFailed {
+                requested_bytes: (usize::MAX / std::mem::size_of::<SourceSpan>())
+                    .saturating_mul(std::mem::size_of::<SourceSpan>()),
+            })
+        );
+    }
 }

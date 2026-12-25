@@ -23,18 +23,23 @@ pub use conversion::{
     convert_document_with_collate,
 };
 pub use extradata::{
-    ExtradataPlan, KARA_FROM_KEY, KARA_SOURCE_KEY, extradata_line, extradata_prefix,
-    extradata_prefix_text, extradata_value, parse_extradata_line, plan_extradata, with_extradata,
-    without_extradata,
+    ExtradataDecodeError, ExtradataPlan, KARA_FROM_KEY, KARA_SOURCE_KEY, MAX_EXTRADATA_VALUE_BYTES,
+    extradata_line, extradata_prefix, extradata_prefix_text, extradata_value, parse_extradata_line,
+    plan_extradata, try_parse_extradata_line, with_extradata, without_extradata,
 };
 pub use generator::with_generator_comment;
 pub use karaoke_checks::{
     KaraokeCheck, KaraokeProblem, KaraokeProblemKind, LISTED_PROBLEMS, LISTED_SYLLABLES,
     check_karaoke, check_karaoke_default,
 };
-pub use line_formats::{apply_frame_rate, encode_line_format, load_line_formats, tmp_time_text};
-pub use reader::{Loaded, UNCONFIRMED_EFFECT, load_ass, load_ass_cancellable};
-pub use srt::{encode_srt, load_srt, srt_time_milliseconds, srt_time_text};
+pub use line_formats::{
+    apply_frame_rate, encode_line_format, load_line_formats, tmp_time_text, try_load_line_formats,
+};
+pub use reader::{
+    Loaded, MAX_SUBTITLE_INPUT_BYTES, SubtitleLoadError, UNCONFIRMED_EFFECT, load_ass,
+    load_ass_cancellable, try_load_ass,
+};
+pub use srt::{encode_srt, load_srt, srt_time_milliseconds, srt_time_text, try_load_srt};
 pub use subtitle_load::{encode_subtitle, load_subtitle};
 pub use text_import::{
     MAX_TEXT_IMPORT_SIZE, TextImportLine, TextImportOptions, TextImportProblem, import_text,

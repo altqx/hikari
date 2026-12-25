@@ -7,7 +7,7 @@ use hikari_subtitle::{
 };
 
 use crate::legacy::atoi;
-use crate::reader::{Loaded, load_ass};
+use crate::reader::{Loaded, SubtitleLoadError, load_ass};
 use crate::srt::load_srt;
 use crate::text::{find, find_byte, trim_left, trim_right, valid_utf8, wx_sub_string};
 
@@ -170,6 +170,17 @@ pub fn tmp_time_text(milliseconds: i64) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Fallibly loads line-oriented subtitle formats up to `max_bytes`.
+pub fn try_load_line_formats(bytes: &[u8], max_bytes: usize) -> Result<Loaded, SubtitleLoadError> {
+    if bytes.len() > max_bytes {
+        return Err(SubtitleLoadError::InputTooLarge {
+            bytes: bytes.len(),
+            max_bytes,
+        });
+    }
+    Ok(load_line_formats(bytes))
+}
+
 /// Loads line-oriented subtitle formats (MicroDVD, MPL2, TMPlayer, PlainText), delegating ASS or SRT content to their loaders.
 pub fn load_line_formats(bytes: &[u8]) -> Loaded {
     let mut diagnostics = Vec::new();
@@ -183,10 +194,7 @@ pub fn load_line_formats(bytes: &[u8]) -> Loaded {
     let mut next_line_id = 1u64;
 
     while pos < bytes.len() {
-        let mut end = pos;
-        while end < bytes.len() && bytes[end] != b'\n' {
-            end += 1;
-        }
+        let end = find_byte(&bytes[pos..], b'\n').map_or(bytes.len(), |n| pos + n);
         let mut span = SourceSpan {
             offset: pos,
             length: end - pos,

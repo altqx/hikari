@@ -495,12 +495,10 @@ impl SpellCheckWalk {
         let document = session.document();
         let format = document.parts().format;
         let translation = spells_translation(document);
-        let total = document.lines().count();
         let active = checker.is_active();
 
-        for i in self.last_line..total {
+        for (i, line) in document.lines().enumerate().skip(self.last_line) {
             self.errors.clear();
-            let line = document.lines().nth(i).unwrap();
             if line.comment && options.ignore_comments {
                 continue;
             }
