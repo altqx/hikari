@@ -11,13 +11,16 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_a11y::AnnouncementHostHandle;
-use hikari_ai::model_picker::{ModelPickerItem, ModelPickerTexts};
+use hikari_ai::model_picker::{ModelCapabilityBadge, ModelPickerItem, ModelPickerTexts};
+use hikari_ai::providers::ReasoningEffort;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
     BODY_TEXT, ControlColours, HkTooltip as _, ICON, RADIUS, ScrollBar, icon_element, list_surface,
     rgba, with_opacity,
 };
-use hikari_shell::{LocaleDirectionExt as _, TextMenu, menu_is_open, program_direction};
+use hikari_shell::{
+    LocaleDirectionExt as _, TextMenu, active_theme, menu_is_open, program_direction,
+};
 use hikari_theme::Colour;
 use hikari_workspace::quick_pick::{
     QuickPickItem, QuickPickMatchField, QuickPickModel, QuickPickRow,
@@ -33,6 +36,8 @@ const FIELD: f32 = 28.0;
 const FIELD_INSET: f32 = 14.0;
 const PADDING: f32 = 6.0;
 const SMALL_TEXT: f32 = 12.0;
+const BADGE_TEXT: f32 = 10.0;
+const EFFORT_BAR: f32 = 28.0;
 const TIP_DELAY: Duration = Duration::from_millis(600);
 const BUSY_SWEEP: Duration = Duration::from_millis(900);
 const COUNT_DELAY: Duration = Duration::from_millis(300);
@@ -41,11 +46,29 @@ const COUNT_DELAY: Duration = Duration::from_millis(300);
 pub enum ModelPickerEvent {
     /// The picker closes and drops its `return_focus`, so the host moves the focus itself.
     Chosen(String),
+    EffortChanged(ReasoningEffort),
     ActionRequested {
         action: String,
         key: String,
     },
     Cancelled,
+}
+
+pub fn capability_badge_label_id(badge: ModelCapabilityBadge) -> &'static str {
+    match badge {
+        ModelCapabilityBadge::Vision => "agent-cap-vision",
+        ModelCapabilityBadge::VideoAudio => "agent-cap-video-audio",
+        ModelCapabilityBadge::Reasoning => "agent-cap-reasoning",
+        ModelCapabilityBadge::Fast => "agent-cap-fast",
+    }
+}
+
+pub fn reasoning_effort_label_id(effort: ReasoningEffort) -> &'static str {
+    match effort {
+        ReasoningEffort::Low => "agent-effort-low",
+        ReasoningEffort::Medium => "agent-effort-medium",
+        ReasoningEffort::High => "agent-effort-high",
+    }
 }
 
 /// The picker's items for what is typed in its field.
@@ -77,6 +100,8 @@ pub struct ModelPickerView {
     within: Bounds<Pixels>,
     open: bool,
     busy: bool,
+    effort: ReasoningEffort,
+    show_effort: bool,
     return_focus: Option<FocusHandle>,
     count_announcement: usize,
     _subscriptions: Vec<Subscription>,
@@ -118,6 +143,8 @@ impl ModelPickerView {
             within: Bounds::default(),
             open: false,
             busy: false,
+            effort: ReasoningEffort::Medium,
+            show_effort: false,
             return_focus: None,
             count_announcement: 0,
             _subscriptions: subscriptions,
@@ -128,6 +155,24 @@ impl ModelPickerView {
     pub fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
         self.busy = busy;
         cx.notify();
+    }
+
+    /// Updates the reasoning effort level shown in the picker footer when supported.
+    pub fn set_effort(
+        &mut self,
+        effort: ReasoningEffort,
+        show_effort: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.effort != effort || self.show_effort != show_effort {
+            self.effort = effort;
+            self.show_effort = show_effort;
+            cx.notify();
+        }
+    }
+
+    pub fn effort(&self) -> ReasoningEffort {
+        self.effort
     }
 
     pub fn is_open(&self) -> bool {
@@ -165,9 +210,13 @@ impl ModelPickerView {
         self.items = items_for(&filter, cx);
         let count = self.model.count();
         let current = self.model.current_id().map(str::to_owned);
-        self.model.set_filter(filter);
-        self.model
-            .set_items(self.items.iter().map(quick_pick_item).collect());
+        self.model.set_filter(filter.clone());
+        self.model.set_items(
+            self.items
+                .iter()
+                .map(|item| quick_pick_item(item, &filter))
+                .collect(),
+        );
         if self.model.current_id() != current.as_deref() {
             self.announce_current(cx);
         }
@@ -343,6 +392,10 @@ impl ModelPickerView {
             return None;
         };
         let item = self.model.item_at(index)?;
+        let picker_item = self.items.iter().find(|it| it.id == item.id);
+        let badges: &[ModelCapabilityBadge] = picker_item
+            .map(|it| it.badges.as_slice())
+            .unwrap_or_default();
         let unavailable = !item.disabled.is_empty();
         let current = self.model.current() == Some(index);
         let (description, description_match) = if unavailable {
@@ -355,6 +408,37 @@ impl ModelPickerView {
             .then(|| icon_element(&item.icon, ICON, c.text, unavailable, window, cx))
             .flatten();
         let text = width - ROW - PADDING;
+        let badge_row = (!badges.is_empty() && !unavailable).then(|| {
+            let theme = active_theme(cx);
+            let mut row = padded(flow_row(cx), 0.0, 4.0, cx)
+                .flex_none()
+                .items_center()
+                .gap(px(3.0));
+            for &badge in badges {
+                let (tint_colour, ink) = match badge {
+                    ModelCapabilityBadge::VideoAudio => (c.accent, c.text),
+                    ModelCapabilityBadge::Reasoning => (c.warning, c.text),
+                    ModelCapabilityBadge::Vision | ModelCapabilityBadge::Fast => (c.muted, c.muted),
+                };
+                let fill = theme.tint_fill(tint_colour, 0.14);
+                let border = if c.high_contrast { tint_colour } else { c.line };
+                let pill = div()
+                    .flex_none()
+                    .h(px(16.0))
+                    .px(px(4.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(3.0))
+                    .bg(rgba(fill))
+                    .border_1()
+                    .border_color(rgba(border))
+                    .text_size(px(BADGE_TEXT))
+                    .text_color(rgba(ink))
+                    .child(tr_cx(cx, capability_badge_label_id(badge)));
+                row = row.child(pill);
+            }
+            row
+        });
         let mut row = flow_row(cx)
             .id(("quickPickRow", index))
             .size_full()
@@ -372,22 +456,20 @@ impl ModelPickerView {
             .child(
                 div()
                     .flex_none()
-                    .max_w(px(text - 18.0))
+                    .max_w(px((text - 18.0).max(80.0)))
                     .truncate()
                     .text_color(rgba(if unavailable { c.disabled } else { c.text }))
                     .child(matched_text(&item.label, label_match)),
             )
             .child(
-                padded(div(), 12.0, 12.0 + PADDING, cx)
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_color(rgba(c.muted))
-                            .child(matched_text(description, description_match)),
-                    ),
+                padded(div(), 8.0, 6.0, cx).flex_1().min_w_0().child(
+                    div()
+                        .truncate()
+                        .text_color(rgba(c.muted))
+                        .child(matched_text(description, description_match)),
+                ),
             )
+            .children(badge_row)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.model.set_current(Some(index));
                 this.choose(window, cx);
@@ -469,7 +551,7 @@ impl ModelPickerView {
     /// The left edge, top edge and width, as `ModelPicker.qml` places it.
     fn placed(&self, height: f32, window: &Window) -> (f32, f32, f32) {
         let (control, within) = (self.control, self.within);
-        let width = (f32::from(within.size.width) - 16.0).clamp(280.0, 360.0);
+        let width = (f32::from(within.size.width) - 16.0).clamp(300.0, 400.0);
         let left = f32::from(control.left())
             .min(f32::from(within.right()) - width - 8.0)
             .max(f32::from(within.left()) + 8.0);
@@ -482,6 +564,62 @@ impl ModelPickerView {
         };
         (left, top, width)
     }
+
+    fn effort_bar_visible(&self) -> bool {
+        if self.show_effort {
+            return true;
+        }
+        self.model
+            .current_id()
+            .and_then(|id| self.items.iter().find(|it| it.id == id))
+            .is_some_and(|it| it.supports_effort)
+    }
+
+    fn render_effort_bar(&self, c: &ControlColours, cx: &mut Context<Self>) -> AnyElement {
+        let hover = rgba(c.raised);
+        let mut choices = flow_row(cx).items_center().gap(px(4.0));
+        for (idx, level) in ReasoningEffort::ALL.into_iter().enumerate() {
+            let active = self.effort == level;
+            let btn = div()
+                .id(("modelEffort", idx))
+                .h(px(20.0))
+                .px(px(7.0))
+                .flex()
+                .items_center()
+                .rounded(px(RADIUS))
+                .cursor_pointer()
+                .text_size(px(SMALL_TEXT))
+                .border_1()
+                .border_color(rgba(if active { c.accent } else { c.line }))
+                .bg(rgba(if active { c.select } else { c.panel }))
+                .text_color(rgba(if active { c.text } else { c.muted }))
+                .when(!active, |d| d.hover(move |s| s.bg(hover)))
+                .child(tr_cx(cx, reasoning_effort_label_id(level)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.effort = level;
+                    cx.emit(ModelPickerEvent::EffortChanged(level));
+                    cx.notify();
+                }));
+            choices = choices.child(btn);
+        }
+        padded(flow_row(cx), PADDING, PADDING, cx)
+            .id("modelEffortBar")
+            .flex_none()
+            .w_full()
+            .h(px(EFFORT_BAR))
+            .items_center()
+            .justify_between()
+            .border_t_1()
+            .border_color(rgba(c.line))
+            .child(
+                div()
+                    .text_size(px(SMALL_TEXT))
+                    .text_color(rgba(c.muted))
+                    .child(tr_cx(cx, "agent-reasoning-effort")),
+            )
+            .child(choices)
+            .into_any_element()
+    }
 }
 
 impl Render for ModelPickerView {
@@ -491,8 +629,18 @@ impl Render for ModelPickerView {
         }
         let c = ControlColours::active(cx);
         let empty = self.model.count() == 0;
+        let show_effort = self.effort_bar_visible();
         let list_height = self.list_height();
-        let height = 2.0 * PADDING + FIELD + PADDING + list_height + if empty { ROW } else { 0.0 };
+        let height = 2.0 * PADDING
+            + FIELD
+            + PADDING
+            + list_height
+            + if empty { ROW } else { 0.0 }
+            + if show_effort {
+                EFFORT_BAR + PADDING
+            } else {
+                0.0
+            };
         let (left, top, width) = self.placed(height, window);
         let inner = width - 2.0 * PADDING;
         let menu = TextMenu::new(&self.field, window, cx);
@@ -556,6 +704,11 @@ impl Render for ModelPickerView {
                                 .child(tr_cx(cx, "agent-no-matching-models")),
                         ),
                 )
+            })
+            .when(show_effort, |panel| {
+                panel
+                    .child(div().h(px(PADDING)).flex_none())
+                    .child(self.render_effort_bar(&c, cx))
             });
         deferred(anchored().position(point(px(left), px(top))).child(panel))
             .with_priority(3)
@@ -587,7 +740,20 @@ fn drop_shadow() -> BoxShadow {
     }
 }
 
-fn quick_pick_item(item: &ModelPickerItem) -> QuickPickItem {
+fn badge_matches_filter(item: &ModelPickerItem, filter: &str) -> bool {
+    let trimmed = filter.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return false;
+    }
+    item.badges.iter().any(|badge| {
+        badge
+            .search_keywords()
+            .iter()
+            .any(|kw| kw.contains(trimmed.as_str()))
+    })
+}
+
+fn quick_pick_item(item: &ModelPickerItem, filter: &str) -> QuickPickItem {
     QuickPickItem {
         id: item.id.clone(),
         label: item.label.clone(),
@@ -595,7 +761,7 @@ fn quick_pick_item(item: &ModelPickerItem) -> QuickPickItem {
         icon: item.icon.clone().unwrap_or_default(),
         group: Some(item.group.clone()),
         disabled: item.disabled.clone().unwrap_or_default(),
-        always_show: item.always_show,
+        always_show: item.always_show || badge_matches_filter(item, filter),
         tooltip: item.tooltip.clone().unwrap_or_default(),
         ..QuickPickItem::default()
     }
@@ -648,6 +814,7 @@ mod tests {
             name: name.to_owned(),
             id: format!("vendor/{name}"),
             source: "Provider".to_owned(),
+            ..ModelPickerModel::default()
         };
         model_picker_items(&ModelPickerRequest {
             groups: vec![ModelPickerGroup {
@@ -709,5 +876,100 @@ mod tests {
                 "{keys}"
             );
         }
+    }
+
+    #[gpui::test]
+    fn capability_badges_filter_and_reasoning_effort_selector_work(cx: &mut TestAppContext) {
+        use hikari_ai::providers::Capabilities;
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            hikari_shell::install_shell_globals(cx);
+        });
+        let make_items = |filter: &str| {
+            model_picker_items(&ModelPickerRequest {
+                groups: vec![ModelPickerGroup {
+                    name: "Providers".to_owned(),
+                    key: "p".to_owned(),
+                    models: vec![
+                        ModelPickerModel {
+                            value: "p\tgemini-2.5-pro".to_owned(),
+                            name: "Gemini 2.5 Pro".to_owned(),
+                            id: "gemini-2.5-pro".to_owned(),
+                            source: "Gemini".to_owned(),
+                            capabilities: Capabilities {
+                                tools: true,
+                                vision: true,
+                                video: true,
+                                audio: true,
+                                reasoning: true,
+                                fast: false,
+                            },
+                            context_tokens: Some(1_000_000),
+                            supports_effort: true,
+                        },
+                        ModelPickerModel {
+                            value: "p\tclaude-haiku".to_owned(),
+                            name: "Claude Haiku".to_owned(),
+                            id: "claude-haiku".to_owned(),
+                            source: "Anthropic".to_owned(),
+                            capabilities: Capabilities {
+                                tools: true,
+                                vision: true,
+                                video: false,
+                                audio: false,
+                                reasoning: false,
+                                fast: true,
+                            },
+                            context_tokens: Some(200_000),
+                            supports_effort: false,
+                        },
+                    ],
+                    ..ModelPickerGroup::default()
+                }],
+                filter: filter.to_owned(),
+                ..ModelPickerRequest::default()
+            })
+        };
+        let (picker, cx) = cx.add_window_view(|window, cx| {
+            ModelPickerView::new(Rc::new(move |filter, _| make_items(filter)), window, cx)
+        });
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&events);
+        cx.update(|_, cx| {
+            cx.subscribe(&picker, move |_, event: &ModelPickerEvent, _| {
+                log.borrow_mut().push(event.clone());
+            })
+            .detach();
+        });
+
+        picker.update_in(cx, |picker, window, cx| {
+            let within = Bounds::new(point(px(0.0), px(0.0)), size(px(420.0), px(600.0)));
+            picker.set_effort(ReasoningEffort::High, true, cx);
+            picker.open_at(Bounds::default(), within, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| picker.read(cx).effort()),
+            ReasoningEffort::High
+        );
+
+        cx.simulate_keystrokes("v i d e o enter");
+        assert_eq!(
+            *events.borrow(),
+            [ModelPickerEvent::Chosen("p\tgemini-2.5-pro".to_owned())]
+        );
+
+        events.borrow_mut().clear();
+        picker.update_in(cx, |picker, window, cx| {
+            let within = Bounds::new(point(px(0.0), px(0.0)), size(px(420.0), px(600.0)));
+            picker.open_at(Bounds::default(), within, window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("f a s t enter");
+        assert_eq!(
+            *events.borrow(),
+            [ModelPickerEvent::Chosen("p\tclaude-haiku".to_owned())]
+        );
     }
 }

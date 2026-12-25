@@ -1,9 +1,50 @@
+use crate::providers::Capabilities;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ModelCapabilityBadge {
+    Vision,
+    VideoAudio,
+    Reasoning,
+    Fast,
+}
+
+impl ModelCapabilityBadge {
+    pub fn from_capabilities(caps: Capabilities) -> Vec<Self> {
+        let mut badges = Vec::new();
+        if caps.vision {
+            badges.push(Self::Vision);
+        }
+        if caps.video || caps.audio {
+            badges.push(Self::VideoAudio);
+        }
+        if caps.reasoning {
+            badges.push(Self::Reasoning);
+        }
+        if caps.fast {
+            badges.push(Self::Fast);
+        }
+        badges
+    }
+
+    pub fn search_keywords(self) -> &'static [&'static str] {
+        match self {
+            Self::Vision => &["vision", "image"],
+            Self::VideoAudio => &["video", "audio", "multimodal"],
+            Self::Reasoning => &["reasoning", "thinking", "effort"],
+            Self::Fast => &["fast", "quick", "flash", "mini"],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelPickerModel {
     pub value: String,
     pub name: String,
     pub id: String,
     pub source: String,
+    pub capabilities: Capabilities,
+    pub context_tokens: Option<i64>,
+    pub supports_effort: bool,
 }
 
 /// An agent's or provider's group in the model picker.
@@ -75,6 +116,10 @@ pub struct ModelPickerItem {
     pub disabled: Option<String>,
     pub group: String,
     pub always_show: bool,
+    pub capabilities: Capabilities,
+    pub badges: Vec<ModelCapabilityBadge>,
+    pub context_tokens: Option<i64>,
+    pub supports_effort: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +183,7 @@ impl<'a> Builder<'a> {
         self.group = name.into();
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn model(
         &mut self,
         id: impl Into<String>,
@@ -145,9 +191,13 @@ impl<'a> Builder<'a> {
         description: impl Into<String>,
         value: impl Into<String>,
         always_show: bool,
+        capabilities: Capabilities,
+        context_tokens: Option<i64>,
+        supports_effort: bool,
     ) {
         let value = value.into();
         let is_current = value == self.request.current;
+        let badges = ModelCapabilityBadge::from_capabilities(capabilities);
         self.items.push(ModelPickerItem {
             id: id.into(),
             label: label.into(),
@@ -160,6 +210,10 @@ impl<'a> Builder<'a> {
             disabled: None,
             group: self.group.clone(),
             always_show,
+            capabilities,
+            badges,
+            context_tokens,
+            supports_effort,
         });
     }
 
@@ -182,6 +236,10 @@ impl<'a> Builder<'a> {
             disabled: Some(reason),
             group: self.group.clone(),
             always_show: false,
+            capabilities: Capabilities::default(),
+            badges: Vec::new(),
+            context_tokens: None,
+            supports_effort: false,
         });
     }
 
@@ -205,6 +263,10 @@ impl<'a> Builder<'a> {
             disabled: None,
             group: self.group.clone(),
             always_show: false,
+            capabilities: Capabilities::default(),
+            badges: Vec::new(),
+            context_tokens: None,
+            supports_effort: false,
         });
     }
 }
@@ -231,6 +293,9 @@ fn add_recent(request: &ModelPickerRequest, builder: &mut Builder<'_>) {
                 model.source.clone(),
                 value.clone(),
                 false,
+                model.capabilities,
+                model.context_tokens,
+                model.supports_effort,
             );
         }
     }
@@ -256,6 +321,9 @@ fn add_group(request: &ModelPickerRequest, group: &ModelPickerGroup, builder: &m
             String::new(),
             agent_default.value.clone(),
             always_show,
+            agent_default.capabilities,
+            agent_default.context_tokens,
+            agent_default.supports_effort,
         );
     }
     for model in &group.models {
@@ -265,6 +333,9 @@ fn add_group(request: &ModelPickerRequest, group: &ModelPickerGroup, builder: &m
             id_unless_name(model),
             model.value.clone(),
             always_show,
+            model.capabilities,
+            model.context_tokens,
+            model.supports_effort,
         );
     }
     if group.loading && group.models.is_empty() {
@@ -296,7 +367,16 @@ fn add_group(request: &ModelPickerRequest, group: &ModelPickerGroup, builder: &m
 pub fn model_picker_items(request: &ModelPickerRequest) -> Vec<ModelPickerItem> {
     let mut builder = Builder::new(request);
     if let Some(ref empty) = request.empty_choice {
-        builder.model("empty", empty.clone(), String::new(), String::new(), false);
+        builder.model(
+            "empty",
+            empty.clone(),
+            String::new(),
+            String::new(),
+            false,
+            Capabilities::default(),
+            None,
+            false,
+        );
     }
     if request.filter.trim().is_empty() && !request.recent.is_empty() {
         add_recent(request, &mut builder);
@@ -323,8 +403,15 @@ pub fn filter_model_picker_rows(items: &[ModelPickerItem], filter: &str) -> Vec<
     let mut rows = Vec::new();
     let mut active_group = String::new();
     for item in items {
+        let matches_badge = item.badges.iter().any(|badge| {
+            badge
+                .search_keywords()
+                .iter()
+                .any(|kw| fuzzy_matches(trimmed, kw))
+        });
         let keep = trimmed.is_empty()
             || item.always_show
+            || matches_badge
             || fuzzy_matches(trimmed, &item.label)
             || (!item.description.is_empty() && fuzzy_matches(trimmed, &item.description));
         if !keep {
@@ -362,12 +449,14 @@ mod tests {
                 name: "Claude Code".to_owned(),
                 id: String::new(),
                 source: "Claude Code".to_owned(),
+                ..ModelPickerModel::default()
             }),
             models: vec![ModelPickerModel {
                 value: "agent:claude\topus".to_owned(),
                 name: "Opus".to_owned(),
                 id: "opus".to_owned(),
                 source: "Claude Code · Opus".to_owned(),
+                ..ModelPickerModel::default()
             }],
             ..ModelPickerGroup::default()
         };
@@ -380,12 +469,14 @@ mod tests {
                     name: "Sonnet 4".to_owned(),
                     id: "sonnet-4".to_owned(),
                     source: "Anthropic".to_owned(),
+                    ..ModelPickerModel::default()
                 },
                 ModelPickerModel {
                     value: "anthropic\tsame".to_owned(),
                     name: "same".to_owned(),
                     id: "same".to_owned(),
                     source: "Anthropic".to_owned(),
+                    ..ModelPickerModel::default()
                 },
             ],
             ..ModelPickerGroup::default()
@@ -398,6 +489,7 @@ mod tests {
                 name: "Sonnet 4".to_owned(),
                 id: "anthropic/sonnet-4".to_owned(),
                 source: "OpenRouter".to_owned(),
+                ..ModelPickerModel::default()
             }],
             ..ModelPickerGroup::default()
         };
@@ -614,5 +706,48 @@ mod tests {
         let empty = by_id(&items, "empty").unwrap();
         assert_eq!(empty.value.as_deref(), Some(""));
         assert_eq!(empty.icon.as_deref(), Some("karaoke-check"));
+    }
+
+    #[test]
+    fn capability_badges_derive_and_filter_models() {
+        let mut r = sample_request();
+        r.groups[1].models[0].capabilities = Capabilities {
+            tools: true,
+            vision: true,
+            video: false,
+            audio: false,
+            reasoning: true,
+            fast: false,
+        };
+        r.groups[1].models[0].supports_effort = true;
+        r.groups[2].models[0].capabilities = Capabilities {
+            tools: true,
+            vision: true,
+            video: true,
+            audio: true,
+            reasoning: false,
+            fast: true,
+        };
+        let items = model_picker_items(&r);
+        let sonnet = by_id(&items, "anthropic\tsonnet-4").unwrap();
+        assert_eq!(
+            sonnet.badges,
+            vec![
+                ModelCapabilityBadge::Vision,
+                ModelCapabilityBadge::Reasoning
+            ]
+        );
+        assert!(sonnet.supports_effort);
+        let or_model = by_id(&items, "or\tsonnet-4").unwrap();
+        assert_eq!(
+            or_model.badges,
+            vec![
+                ModelCapabilityBadge::Vision,
+                ModelCapabilityBadge::VideoAudio,
+                ModelCapabilityBadge::Fast,
+            ]
+        );
+        assert_eq!(shown(&items, "video"), vec!["# OpenRouter", "Sonnet 4"]);
+        assert_eq!(shown(&items, "reasoning"), vec!["# Anthropic", "Sonnet 4"]);
     }
 }

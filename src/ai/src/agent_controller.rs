@@ -16,13 +16,23 @@ use crate::agent_threads::{
 use crate::cited_answer::{CitationSpan, cited_answer_html, site_of};
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
 use crate::instructions::agent_instructions;
+use crate::mentions::{
+    ContextAttachment, ContextPayload, MAX_DROPPED_FILE_BYTES, MentionCandidate, MentionCatalog,
+    MentionKind, MentionTabEntry, MentionThreadEntry, PathAccessPolicy,
+    classify_dropped_path_with_policy, clipped_text, encode_bgra_base64_as_png_base64,
+    estimate_audio_tokens, estimate_image_tokens, estimate_text_tokens, estimate_video_tokens,
+    format_timecode_ms, parse_line_range, parse_time_range_ms, parse_timecode_ms,
+    read_safe_regular_file, resolve_safe_regular_file,
+};
 use crate::model_picker::{
     ModelPickerGroup, ModelPickerItem, ModelPickerModel, ModelPickerRequest, ModelPickerTexts,
     model_picker_items,
 };
 use crate::policy::{AgentMode, agent_mode_from_id, agent_mode_id};
 use crate::providers::{
-    AGENT_PROVIDER_PREFIX, Config, Model, ModelRef, Preset, context_window_of, external_agent_of,
+    AGENT_PROVIDER_PREFIX, Capabilities, Config, Model, ModelRef, Preset, ReasoningEffort,
+    context_window_of, effective_capabilities_of, external_agent_of, infer_capabilities_for_model,
+    supports_reasoning_effort,
 };
 use crate::tasks::{TaskScope, TaskStatus, task_status_id};
 use crate::thread::{
@@ -183,6 +193,9 @@ pub struct OpenThreadView {
     pub group_id: Option<String>,
     pub kind: ThreadKind,
     pub workflow_mode: WorkflowMode,
+    pub reasoning_effort: ReasoningEffort,
+    pub supports_reasoning_effort: bool,
+    pub model_capabilities: Capabilities,
     pub parent_id: Option<String>,
     pub forked_from_turn: Option<usize>,
     pub preview: String,
@@ -798,6 +811,13 @@ impl AgentController {
             .map(|r| self.model_text_of(r))
             .unwrap_or_default();
         let external = model_ref.as_ref().and_then(external_agent_of).is_some();
+        let model_capabilities = model_ref
+            .as_ref()
+            .map(|r| self.capabilities_for_ref(r))
+            .unwrap_or_default();
+        let supports_effort = model_ref
+            .as_ref()
+            .is_some_and(|r| supports_reasoning_effort(r, model_capabilities));
         let compact_window = self
             .ai
             .providers()
@@ -872,6 +892,9 @@ impl AgentController {
             group_id: t.group_id,
             kind: t.kind,
             workflow_mode: t.workflow_mode,
+            reasoning_effort: t.reasoning_effort,
+            supports_reasoning_effort: supports_effort,
+            model_capabilities,
             parent_id: t.parent_id,
             forked_from_turn: t.forked_from_turn,
             preview,
@@ -1054,6 +1077,16 @@ impl AgentController {
         let st = self.state.lock().expect("agent ctrl");
         let push_agent_group =
             |groups: &mut Vec<ModelPickerGroup>, key: &str, name: &str, r: ModelRef| {
+                let default_caps = infer_capabilities_for_model(
+                    key,
+                    Capabilities {
+                        tools: true,
+                        vision: matches!(key, "claude" | "codex"),
+                        reasoning: matches!(key, "claude" | "codex"),
+                        ..Capabilities::default()
+                    },
+                );
+                let default_effort = supports_reasoning_effort(&r, default_caps);
                 let mut group = ModelPickerGroup {
                     name: name.to_owned(),
                     key: key.to_owned(),
@@ -1062,6 +1095,9 @@ impl AgentController {
                         name: name.to_owned(),
                         id: String::new(),
                         source: name.to_owned(),
+                        capabilities: default_caps,
+                        context_tokens: None,
+                        supports_effort: default_effort,
                     }),
                     models: Vec::new(),
                     blocked_by: String::new(),
@@ -1075,11 +1111,24 @@ impl AgentController {
                 }
                 if let Some(list) = st.agent_models.get(key) {
                     for (id, text) in &list.models {
+                        let mref = ModelRef::new(&r.provider_id, id);
+                        let caps = infer_capabilities_for_model(
+                            id,
+                            Capabilities {
+                                tools: true,
+                                vision: default_caps.vision,
+                                ..Capabilities::default()
+                            },
+                        );
+                        let effort = supports_reasoning_effort(&mref, caps);
                         group.models.push(ModelPickerModel {
-                            value: model_value(&ModelRef::new(&r.provider_id, id)),
+                            value: model_value(&mref),
                             name: text.clone(),
                             id: id.clone(),
                             source: format!("{name} · {text}"),
+                            capabilities: caps,
+                            context_tokens: None,
+                            supports_effort: effort,
                         });
                     }
                     group.loading = list.loading;
@@ -1120,11 +1169,17 @@ impl AgentController {
                             } else {
                                 m.name.clone()
                             };
+                            let mref = ModelRef::new(&p.id, &m.id);
+                            let capabilities = effective_capabilities_of(p, &m.id);
+                            let supports_effort = supports_reasoning_effort(&mref, capabilities);
                             ModelPickerModel {
-                                value: model_value(&ModelRef::new(&p.id, &m.id)),
+                                value: model_value(&mref),
                                 name: label,
                                 id: m.id.clone(),
                                 source: p.name.clone(),
+                                capabilities,
+                                context_tokens: m.context_tokens,
+                                supports_effort,
                             }
                         })
                         .collect(),
@@ -1282,8 +1337,17 @@ impl AgentController {
     }
 
     pub fn send(&self, text: &str) {
+        self.send_with_attachments(text, Vec::new(), QueuedMessageMode::Queue);
+    }
+
+    pub fn send_with_attachments(
+        &self,
+        text: &str,
+        attachments: Vec<ContextAttachment>,
+        mode: QueuedMessageMode,
+    ) {
         let trimmed = text.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() && attachments.is_empty() {
             return;
         }
         let Some(threads) = self.engine() else {
@@ -1298,6 +1362,11 @@ impl AgentController {
             }
         }
         self.fall_back_to_an_agent(&current);
+        for att in &attachments {
+            if let ContextPayload::Tab { document_id, .. } = &att.payload {
+                self.attach(*document_id);
+            }
+        }
         let attached: Vec<DocumentId> = self
             .state
             .lock()
@@ -1307,7 +1376,11 @@ impl AgentController {
             .map(|ids| ids.iter().copied().map(DocumentId).collect())
             .unwrap_or_default();
         threads.set_attached(&current, attached);
-        threads.send(&current, trimmed);
+        let queued_attachments: Vec<QueuedAttachment> = attachments
+            .iter()
+            .map(ContextAttachment::to_queued_attachment)
+            .collect();
+        threads.send_with_attachments(&current, trimmed, queued_attachments, mode);
     }
 
     pub fn stop(&self) {
@@ -1461,6 +1534,723 @@ impl AgentController {
     pub fn set_workflow_mode(&self, thread_id: &str, workflow_mode: WorkflowMode) -> bool {
         self.engine()
             .is_some_and(|t| t.set_workflow_mode(thread_id, workflow_mode))
+    }
+
+    pub fn set_current_workflow_mode(&self, workflow_mode: WorkflowMode) -> bool {
+        let Some(threads) = self.engine() else {
+            return false;
+        };
+        let mut current = self.current();
+        if current.is_empty() || threads.thread(&current).is_none() {
+            let Some(id) = self.new_thread() else {
+                return false;
+            };
+            current = id;
+        }
+        threads.set_workflow_mode(&current, workflow_mode)
+    }
+
+    pub fn set_reasoning_effort(&self, effort: ReasoningEffort) -> bool {
+        let Some(threads) = self.engine() else {
+            return false;
+        };
+        let mut current = self.current();
+        if current.is_empty() || threads.thread(&current).is_none() {
+            let Some(id) = self.new_thread() else {
+                return false;
+            };
+            current = id;
+        }
+        threads.set_reasoning_effort(&current, effort)
+    }
+
+    pub fn capabilities_for_ref(&self, model_ref: &ModelRef) -> Capabilities {
+        if let Some(agent) = external_agent_of(model_ref) {
+            let base = Capabilities {
+                tools: true,
+                vision: matches!(agent, "claude" | "codex"),
+                reasoning: matches!(agent, "claude" | "codex"),
+                ..Capabilities::default()
+            };
+            return infer_capabilities_for_model(
+                if model_ref.model_id.is_empty() {
+                    agent
+                } else {
+                    &model_ref.model_id
+                },
+                base,
+            );
+        }
+        if let Some(providers) = self.ai.providers() {
+            let guard = providers.lock().expect("providers");
+            if let Some(provider) = guard.config().provider(&model_ref.provider_id) {
+                return effective_capabilities_of(provider, &model_ref.model_id);
+            }
+        }
+        infer_capabilities_for_model(&model_ref.model_id, Capabilities::default())
+    }
+
+    pub fn current_model_capabilities(&self) -> Capabilities {
+        self.thread()
+            .map(|t| t.model_capabilities)
+            .or_else(|| {
+                self.default_ref()
+                    .as_ref()
+                    .map(|r| self.capabilities_for_ref(r))
+            })
+            .unwrap_or_default()
+    }
+
+    fn ai_exclude_globs(&self) -> Vec<String> {
+        self.settings
+            .lock()
+            .expect("settings")
+            .list(setting_ids::AI_EXCLUDE)
+    }
+
+    fn mention_caller(&self) -> ApiCaller {
+        let mut caller = ApiCaller::new("agent-panel:mentions", "Agent panel", true);
+        caller.skills = true;
+        let project = self.active_project();
+        if !project.is_empty() {
+            caller.project = Some(project);
+        }
+        caller
+    }
+
+    pub fn classify_dropped_path(&self, id: u64, path: &Path) -> Option<ContextAttachment> {
+        let project = self.active_project();
+        let project_root = (!project.is_empty()).then(|| Path::new(project.as_str()));
+        let excludes = self.ai_exclude_globs();
+        let policy = PathAccessPolicy {
+            project_root,
+            extra_excludes: &excludes,
+            confine_to_project: false,
+        };
+        classify_dropped_path_with_policy(id, path, &policy)
+    }
+
+    fn current_video_frame_and_time(
+        api: &dyn AiApiHost,
+        caller: &ApiCaller,
+    ) -> (Option<u64>, Option<i64>) {
+        let frame_shown = api
+            .call(caller, "media.active", json!({}))
+            .ok()
+            .and_then(|v| {
+                let video = v.get("video")?;
+                video
+                    .get("open")
+                    .and_then(Value::as_bool)
+                    .filter(|&open| open)?;
+                video.get("frameShown").and_then(Value::as_u64)
+            })
+            .or_else(|| {
+                api.call(caller, "video.info", json!({}))
+                    .ok()
+                    .and_then(|v| {
+                        v.get("open")
+                            .and_then(Value::as_bool)
+                            .filter(|&open| open)?;
+                        v.get("frameShown").and_then(Value::as_u64)
+                    })
+            });
+        let time_ms = frame_shown.and_then(|frame| {
+            api.call(caller, "video.time_of_frame", json!({ "frame": frame }))
+                .ok()
+                .and_then(|v| v.get("time").and_then(Value::as_i64))
+        });
+        (frame_shown, time_ms)
+    }
+
+    pub fn mention_catalog(&self) -> MentionCatalog {
+        let active_document_id = self.host.editing_target();
+        let active_document_title = self.active_title();
+        let tabs: Vec<MentionTabEntry> = self
+            .attachable()
+            .into_iter()
+            .map(|doc| MentionTabEntry {
+                document_id: doc.id,
+                title: doc.title,
+            })
+            .collect();
+        let current_id = self.current();
+        let threads: Vec<MentionThreadEntry> = self
+            .threads()
+            .into_iter()
+            .filter(|t| t.id != current_id && !t.archived)
+            .take(8)
+            .map(|t| MentionThreadEntry {
+                id: t.id,
+                title: t.title,
+                preview: t.preview,
+            })
+            .collect();
+        let mut catalog = MentionCatalog {
+            active_document_id,
+            active_document_title,
+            selection_line_count: 0,
+            playhead_timecode: String::new(),
+            tabs,
+            styles: Vec::new(),
+            hss_blocks: Vec::new(),
+            skills: Vec::new(),
+            threads,
+            has_glossary: false,
+        };
+        let project = self.active_project();
+        if !project.is_empty() {
+            let excludes = self.ai_exclude_globs();
+            let policy = PathAccessPolicy {
+                project_root: Some(Path::new(&project)),
+                extra_excludes: &excludes,
+                confine_to_project: true,
+            };
+            let glossary_path = Path::new(&project).join("GLOSSARY.md");
+            catalog.has_glossary = resolve_safe_regular_file(&glossary_path, &policy).is_some();
+        }
+        let Some(api) = self.host.api() else {
+            return catalog;
+        };
+        let caller = self.mention_caller();
+        if let Some(doc_id) = active_document_id {
+            if let Ok(sel) = api.call(&caller, "selection.get", json!({ "document": doc_id })) {
+                catalog.selection_line_count = sel
+                    .get("selected")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+            }
+            if let Ok(styles) = api.call(&caller, "styles.list", json!({ "document": doc_id }))
+                && let Some(arr) = styles.get("styles").and_then(Value::as_array)
+            {
+                catalog.styles = arr
+                    .iter()
+                    .filter_map(|s| {
+                        s.as_str()
+                            .or_else(|| s.get("name").and_then(Value::as_str))
+                            .map(str::to_owned)
+                    })
+                    .take(24)
+                    .collect();
+            }
+            if let Ok(hss) = api.call(&caller, "hss.inspect", json!({ "document": doc_id })) {
+                let mut names = Vec::new();
+                if let Some(arr) = hss.get("blocks").and_then(Value::as_array) {
+                    for block in arr.iter().take(24) {
+                        if let Some(name) = block
+                            .get("name")
+                            .or_else(|| block.get("id"))
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                        {
+                            names.push(name.to_owned());
+                        }
+                    }
+                }
+                if names.is_empty()
+                    && hss.get("isHss").and_then(Value::as_bool).unwrap_or(false)
+                    && !catalog.active_document_title.is_empty()
+                {
+                    names.push(catalog.active_document_title.clone());
+                }
+                catalog.hss_blocks = names;
+            }
+        }
+        if let (_, Some(ms)) = Self::current_video_frame_and_time(api.as_ref(), &caller) {
+            catalog.playhead_timecode = format_timecode_ms(ms);
+        }
+        if let Ok(skills) = api.call(&caller, "skills.list", json!({}))
+            && let Some(arr) = skills.get("skills").and_then(Value::as_array)
+        {
+            catalog.skills = arr
+                .iter()
+                .filter_map(|s| {
+                    s.get("skill")
+                        .and_then(Value::as_str)
+                        .or_else(|| s.as_str())
+                        .map(str::to_owned)
+                })
+                .take(24)
+                .collect();
+        }
+        catalog
+    }
+
+    pub fn resolve_mention(&self, candidate: &MentionCandidate, next_id: u64) -> ContextAttachment {
+        let arg = candidate.argument.trim();
+        let active_doc = candidate.document_id.or_else(|| self.host.editing_target());
+        let api = self.host.api();
+        let caller = self.mention_caller();
+        let model_caps = self.current_model_capabilities();
+
+        match candidate.kind {
+            MentionKind::Lines => {
+                let range_pair = parse_line_range(arg);
+                let range_label = match range_pair {
+                    Some((a, b)) if a == b => format!("L{a}"),
+                    Some((a, b)) => format!("L{a}-{b}"),
+                    None if !arg.is_empty() => arg.to_owned(),
+                    None => "all".to_owned(),
+                };
+                let mut line_ids = Vec::new();
+                let mut serialized = String::new();
+                if let (Some(api), Some(doc_id)) = (&api, active_doc) {
+                    const PAGE_SIZE: u64 = 200;
+                    const MAX_LINES: u64 = 500;
+                    let (mut offset, mut remaining) = match range_pair {
+                        Some((start, end)) => (
+                            (start - 1).max(0) as u64,
+                            ((end - start + 1).max(1) as u64).min(MAX_LINES),
+                        ),
+                        None => (0, PAGE_SIZE),
+                    };
+                    let mut out = Vec::new();
+                    while remaining > 0 {
+                        let page_limit = remaining.min(PAGE_SIZE);
+                        let Ok(val) = api.call(
+                            &caller,
+                            "lines.list",
+                            json!({
+                                "document": doc_id,
+                                "fields": ["start", "end", "style", "actor", "text"],
+                                "offset": offset,
+                                "limit": page_limit,
+                            }),
+                        ) else {
+                            break;
+                        };
+                        let Some(arr) = val.get("lines").and_then(Value::as_array) else {
+                            break;
+                        };
+                        if arr.is_empty() {
+                            break;
+                        }
+                        for (idx, line) in arr.iter().enumerate() {
+                            let one_based = line
+                                .get("row")
+                                .and_then(Value::as_i64)
+                                .unwrap_or((offset + idx as u64 + 1) as i64);
+                            if let Some(lid) = line.get("id").and_then(Value::as_i64) {
+                                line_ids.push(lid);
+                            }
+                            let text = line.get("text").and_then(Value::as_str).unwrap_or("");
+                            let style = line.get("style").and_then(Value::as_str).unwrap_or("");
+                            out.push(format!("L{one_based} [{style}]: {text}"));
+                        }
+                        let fetched = arr.len() as u64;
+                        offset = offset.saturating_add(fetched);
+                        remaining = remaining.saturating_sub(fetched);
+                        if fetched < page_limit {
+                            break;
+                        }
+                    }
+                    serialized = clipped_text(&out.join("\n"));
+                }
+                let estimated_tokens = estimate_text_tokens(&serialized)
+                    .max(MentionKind::Lines.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Lines,
+                    label: format!("@lines {range_label}"),
+                    estimated_tokens,
+                    payload: ContextPayload::Lines {
+                        document_id: active_doc,
+                        range: range_label,
+                        line_ids,
+                        serialized,
+                    },
+                }
+            }
+            MentionKind::Selection => {
+                let mut line_ids = Vec::new();
+                let mut serialized = String::new();
+                if let (Some(api), Some(doc_id)) = (&api, active_doc)
+                    && let Ok(sel) =
+                        api.call(&caller, "selection.get", json!({ "document": doc_id }))
+                    && let Some(ids) = sel.get("selected").and_then(Value::as_array)
+                {
+                    line_ids = ids.iter().filter_map(Value::as_i64).collect();
+                    if !line_ids.is_empty()
+                        && let Ok(val) = api.call(
+                            &caller,
+                            "lines.get",
+                            json!({
+                                "document": doc_id,
+                                "ids": line_ids,
+                                "fields": ["style", "actor", "text"],
+                            }),
+                        )
+                        && let Some(arr) = val.get("lines").and_then(Value::as_array)
+                    {
+                        let lines: Vec<String> = arr
+                            .iter()
+                            .map(|l| {
+                                let lid = l.get("id").and_then(Value::as_i64).unwrap_or(0);
+                                let text = l.get("text").and_then(Value::as_str).unwrap_or("");
+                                format!("#{lid}: {text}")
+                            })
+                            .collect();
+                        serialized = clipped_text(&lines.join("\n"));
+                    }
+                }
+                let label = if line_ids.is_empty() {
+                    "@selection".to_owned()
+                } else {
+                    format!("@selection ({})", line_ids.len())
+                };
+                let estimated_tokens = estimate_text_tokens(&serialized)
+                    .max(MentionKind::Selection.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Selection,
+                    label,
+                    estimated_tokens,
+                    payload: ContextPayload::Selection {
+                        document_id: active_doc,
+                        line_ids,
+                        serialized,
+                    },
+                }
+            }
+            MentionKind::Style => {
+                let style_name = if arg.is_empty() {
+                    "Default".to_owned()
+                } else {
+                    arg.to_owned()
+                };
+                let mut serialized = String::new();
+                if let (Some(api), Some(doc_id)) = (&api, active_doc)
+                    && let Ok(val) = api.call(&caller, "styles.list", json!({ "document": doc_id }))
+                    && let Some(arr) = val.get("styles").and_then(Value::as_array)
+                    && let Some(found) = arr.iter().find(|s| {
+                        s.get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|n| n.eq_ignore_ascii_case(&style_name))
+                    })
+                {
+                    serialized =
+                        clipped_text(&serde_json::to_string_pretty(found).unwrap_or_default());
+                }
+                let estimated_tokens = estimate_text_tokens(&serialized)
+                    .max(MentionKind::Style.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Style,
+                    label: format!("@style {style_name}"),
+                    estimated_tokens,
+                    payload: ContextPayload::Style {
+                        document_id: active_doc,
+                        style_name,
+                        serialized,
+                    },
+                }
+            }
+            MentionKind::Hss => {
+                let name = if arg.is_empty() {
+                    "active".to_owned()
+                } else {
+                    arg.to_owned()
+                };
+                let mut serialized = String::new();
+                if let (Some(api), Some(doc_id)) = (&api, active_doc)
+                    && let Ok(val) = api.call(&caller, "hss.inspect", json!({ "document": doc_id }))
+                {
+                    let matched_block = (!arg.is_empty())
+                        .then(|| {
+                            val.get("blocks")
+                                .and_then(Value::as_array)
+                                .and_then(|blocks| {
+                                    blocks.iter().find(|b| {
+                                        b.get("name")
+                                            .or_else(|| b.get("id"))
+                                            .and_then(Value::as_str)
+                                            .is_some_and(|n| n.eq_ignore_ascii_case(arg))
+                                    })
+                                })
+                        })
+                        .flatten();
+                    if let Some(block) = matched_block {
+                        serialized =
+                            clipped_text(&serde_json::to_string_pretty(block).unwrap_or_default());
+                    } else if let Some(source) = val.get("source").and_then(Value::as_str) {
+                        serialized = clipped_text(source);
+                    } else {
+                        serialized =
+                            clipped_text(&serde_json::to_string_pretty(&val).unwrap_or_default());
+                    }
+                }
+                let estimated_tokens = estimate_text_tokens(&serialized)
+                    .max(MentionKind::Hss.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Hss,
+                    label: format!("@hss {name}"),
+                    estimated_tokens,
+                    payload: ContextPayload::Hss {
+                        path: None,
+                        name,
+                        serialized,
+                    },
+                }
+            }
+            MentionKind::Frame => {
+                let mut time_ms = parse_timecode_ms(arg);
+                let mut width = 0u32;
+                let mut height = 0u32;
+                let mut media_type = None;
+                let mut base64 = None;
+                if let Some(api) = &api {
+                    let frame_index = if let Some(ms) = time_ms {
+                        api.call(&caller, "video.frame_at_time", json!({ "time": ms }))
+                            .ok()
+                            .and_then(|v| v.get("frame").and_then(Value::as_u64))
+                    } else {
+                        let (frame_shown, shown_ms) =
+                            Self::current_video_frame_and_time(api.as_ref(), &caller);
+                        if time_ms.is_none() {
+                            time_ms = shown_ms;
+                        }
+                        frame_shown
+                    };
+                    let mut frame_params = json!({ "subtitles": true, "maxEdge": 1024 });
+                    if let Some(frame) = frame_index
+                        && let Some(obj) = frame_params.as_object_mut()
+                    {
+                        obj.insert("frame".to_owned(), json!(frame));
+                    }
+                    if let Ok(frame_res) = api.call(&caller, "video.frame", frame_params) {
+                        width = frame_res.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
+                        height =
+                            frame_res.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+                        let format = frame_res
+                            .get("format")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let data = frame_res.get("data").and_then(Value::as_str).unwrap_or("");
+                        if format == "bgra" {
+                            if let Some(png_b64) =
+                                encode_bgra_base64_as_png_base64(data, width, height)
+                            {
+                                media_type = Some("image/png".to_owned());
+                                base64 = Some(png_b64);
+                            }
+                        } else if format == "png"
+                            && !data.is_empty()
+                            && (data.len() as u64) <= (MAX_DROPPED_FILE_BYTES * 4 / 3 + 4)
+                        {
+                            media_type = Some("image/png".to_owned());
+                            base64 = Some(data.to_owned());
+                        }
+                    }
+                }
+                let timecode = time_ms
+                    .map(format_timecode_ms)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| (!arg.is_empty()).then(|| arg.to_owned()))
+                    .unwrap_or_else(|| "current".to_owned());
+                let estimated_tokens = estimate_image_tokens(width, height);
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Frame,
+                    label: format!("@frame {timecode}"),
+                    estimated_tokens,
+                    payload: ContextPayload::Frame {
+                        time_ms,
+                        timecode,
+                        with_subs: true,
+                        width,
+                        height,
+                        media_type,
+                        base64,
+                    },
+                }
+            }
+            MentionKind::Video => {
+                let range_ms = parse_time_range_ms(arg);
+                let (start_ms, end_ms, duration_ms) = match range_ms {
+                    Some((s, e)) => (Some(s), Some(e), (e - s).max(1_000)),
+                    None => (None, None, 10_000),
+                };
+                let keyframe_fallback = !model_caps.video;
+                let range_text = if !arg.is_empty() {
+                    arg.to_owned()
+                } else {
+                    "clip".to_owned()
+                };
+                let estimated_tokens = estimate_video_tokens(duration_ms, keyframe_fallback);
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Video,
+                    label: format!("@video {range_text}"),
+                    estimated_tokens,
+                    payload: ContextPayload::VideoClip {
+                        start_ms,
+                        end_ms,
+                        range: range_text,
+                        path: None,
+                        keyframe_fallback,
+                    },
+                }
+            }
+            MentionKind::Audio => {
+                let range_ms = parse_time_range_ms(arg);
+                let (start_ms, end_ms, duration_ms) = match range_ms {
+                    Some((s, e)) => (Some(s), Some(e), (e - s).max(1_000)),
+                    None => (None, None, 10_000),
+                };
+                let range_text = if !arg.is_empty() {
+                    arg.to_owned()
+                } else {
+                    "slice".to_owned()
+                };
+                let estimated_tokens = estimate_audio_tokens(duration_ms);
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Audio,
+                    label: format!("@audio {range_text}"),
+                    estimated_tokens,
+                    payload: ContextPayload::AudioSlice {
+                        start_ms,
+                        end_ms,
+                        range: range_text,
+                        path: None,
+                    },
+                }
+            }
+            MentionKind::Glossary => {
+                let project = self.active_project();
+                let mut serialized = String::new();
+                if !project.is_empty() {
+                    let excludes = self.ai_exclude_globs();
+                    let policy = PathAccessPolicy {
+                        project_root: Some(Path::new(&project)),
+                        extra_excludes: &excludes,
+                        confine_to_project: true,
+                    };
+                    let path = Path::new(&project).join("GLOSSARY.md");
+                    if let Some((_, bytes)) =
+                        read_safe_regular_file(&path, &policy, MAX_DROPPED_FILE_BYTES)
+                        && let Ok(content) = String::from_utf8(bytes)
+                    {
+                        serialized = clipped_text(&content);
+                    }
+                }
+                let locked_terms = serialized
+                    .lines()
+                    .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+                    .count();
+                let estimated_tokens = estimate_text_tokens(&serialized)
+                    .max(MentionKind::Glossary.default_estimated_tokens());
+                let label = if locked_terms > 0 {
+                    format!("@glossary ({locked_terms})")
+                } else {
+                    "@glossary".to_owned()
+                };
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Glossary,
+                    label,
+                    estimated_tokens,
+                    payload: ContextPayload::Glossary {
+                        project,
+                        locked_terms,
+                        serialized,
+                    },
+                }
+            }
+            MentionKind::Skill => {
+                let name = if arg.is_empty() {
+                    "skill".to_owned()
+                } else {
+                    arg.to_owned()
+                };
+                let mut body = String::new();
+                if let Some(api) = &api
+                    && let Ok(val) = api.call(
+                        &caller,
+                        "skills.read",
+                        json!({ "skill": name, "file": "SKILL.md" }),
+                    )
+                    && let Some(text) = val.get("data").and_then(Value::as_str)
+                {
+                    body = clipped_text(text);
+                }
+                let estimated_tokens =
+                    estimate_text_tokens(&body).max(MentionKind::Skill.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Skill,
+                    label: format!("@skill {name}"),
+                    estimated_tokens,
+                    payload: ContextPayload::Skill {
+                        name,
+                        path: None,
+                        body,
+                    },
+                }
+            }
+            MentionKind::Thread => {
+                let thread_id = candidate.thread_id.clone().unwrap_or_default();
+                let (title, summary) = self
+                    .engine()
+                    .and_then(|threads| threads.thread(&thread_id))
+                    .map(|t| (t.title.clone(), t.effective_preview()))
+                    .unwrap_or_else(|| {
+                        (
+                            if arg.is_empty() {
+                                "thread".to_owned()
+                            } else {
+                                arg.to_owned()
+                            },
+                            String::new(),
+                        )
+                    });
+                let estimated_tokens = estimate_text_tokens(&summary)
+                    .max(MentionKind::Thread.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Thread,
+                    label: format!("@thread {title}"),
+                    estimated_tokens,
+                    payload: ContextPayload::ThreadRef {
+                        thread_id,
+                        title,
+                        summary,
+                    },
+                }
+            }
+            MentionKind::Tab => {
+                let doc_id = candidate.document_id.or(active_doc).unwrap_or(0);
+                let title = self
+                    .host
+                    .document_title(doc_id)
+                    .or_else(|| (!arg.is_empty()).then(|| arg.to_owned()))
+                    .unwrap_or_else(|| self.active_title());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Tab,
+                    label: format!("@tab {title}"),
+                    estimated_tokens: MentionKind::Tab.default_estimated_tokens(),
+                    payload: ContextPayload::Tab {
+                        document_id: doc_id,
+                        title,
+                    },
+                }
+            }
+            MentionKind::Image => ContextAttachment {
+                id: next_id,
+                kind: MentionKind::Image,
+                label: "@image".to_owned(),
+                estimated_tokens: MentionKind::Image.default_estimated_tokens(),
+                payload: ContextPayload::Image {
+                    name: "image.png".to_owned(),
+                    media_type: "image/png".to_owned(),
+                    width: 0,
+                    height: 0,
+                    base64: String::new(),
+                },
+            },
+        }
     }
 
     pub fn assign_group(&self, thread_id: &str, group_id: Option<&str>) -> bool {
@@ -2661,5 +3451,473 @@ mod tests {
         assert_eq!(items[0]["durationMs"], 1800);
         assert_eq!(items[1]["text"], "Phase 2");
         assert!(items[1].get("durationMs").is_none());
+    }
+
+    #[test]
+    fn workflow_mode_reasoning_effort_mentions_and_multi_queue_persist_independently() {
+        use crate::config_store::JsonConfigStore;
+        use crate::model_picker::ModelCapabilityBadge;
+        use crate::providers::preset_provider;
+
+        let temp = TempDir::new("composer-state");
+        let cfg_path = temp.0.join("providers.json");
+        let make_ctrl = |cfg_path: PathBuf, dir: PathBuf| {
+            let store = Arc::new(Mutex::new(AiSettingsStore::new(
+                hikari_settings::MemoryStorage::default(),
+            )));
+            store
+                .lock()
+                .expect("settings")
+                .set(setting_ids::AI_OFF, false)
+                .expect("ai on");
+            let ports = AiFeaturePorts {
+                config_store: Some(Arc::new(move || {
+                    Box::new(JsonConfigStore::new(cfg_path.clone()))
+                })),
+                ..AiFeaturePorts::default()
+            };
+            let features = AiFeatures::new(Arc::clone(&store), ports);
+            AgentController::new(features, store, Arc::new(EmptyHost), Some(dir))
+        };
+
+        let ctrl = make_ctrl(cfg_path.clone(), temp.0.clone());
+        if let Some(providers) = ctrl.features().providers() {
+            let mut gemini = preset_provider(Preset::Gemini, "gemini", "Gemini");
+            gemini.needs_key = false;
+            gemini.models.push(Model {
+                id: "gemini-2.5-pro".to_owned(),
+                name: "Gemini 2.5 Pro".to_owned(),
+                context_tokens: Some(1_000_000),
+                ..Model::default()
+            });
+            let mut anthropic = preset_provider(Preset::Anthropic, "anthropic", "Anthropic");
+            anthropic.needs_key = false;
+            anthropic.models.push(Model {
+                id: "claude-haiku-4".to_owned(),
+                name: "Claude Haiku 4".to_owned(),
+                context_tokens: Some(200_000),
+                ..Model::default()
+            });
+            let mut guard = providers.lock().expect("providers");
+            guard.add(gemini, "").expect("add gemini");
+            guard.add(anthropic, "").expect("add anthropic");
+        }
+
+        let id = ctrl.new_thread().expect("thread");
+        ctrl.set_mode("manual");
+        assert!(ctrl.set_current_workflow_mode(WorkflowMode::Honya));
+        assert!(ctrl.set_reasoning_effort(ReasoningEffort::High));
+        let view = ctrl.thread().expect("open view");
+        assert_eq!(view.mode, "manual");
+        assert_eq!(view.workflow_mode, WorkflowMode::Honya);
+        assert_eq!(view.reasoning_effort, ReasoningEffort::High);
+
+        ctrl.set_mode("full");
+        assert_eq!(
+            ctrl.thread().expect("view").workflow_mode,
+            WorkflowMode::Honya,
+            "permission policy change must not overwrite workflow mode"
+        );
+        assert!(ctrl.set_current_workflow_mode(WorkflowMode::Plan));
+        assert_eq!(
+            ctrl.thread().expect("view").mode,
+            "full",
+            "workflow mode change must not overwrite permission policy"
+        );
+
+        let items = ctrl.picker_items("", "", ModelPickerTexts::default(), &|_| String::new());
+        let gemini_item = items
+            .iter()
+            .find(|i| i.id == "gemini\tgemini-2.5-pro")
+            .expect("gemini item");
+        assert!(gemini_item.badges.contains(&ModelCapabilityBadge::Vision));
+        assert!(
+            gemini_item
+                .badges
+                .contains(&ModelCapabilityBadge::VideoAudio)
+        );
+        assert!(
+            gemini_item
+                .badges
+                .contains(&ModelCapabilityBadge::Reasoning)
+        );
+        assert!(gemini_item.supports_effort);
+
+        let haiku_item = items
+            .iter()
+            .find(|i| i.id == "anthropic\tclaude-haiku-4")
+            .expect("haiku item");
+        assert!(haiku_item.badges.contains(&ModelCapabilityBadge::Vision));
+        assert!(haiku_item.badges.contains(&ModelCapabilityBadge::Fast));
+        assert!(
+            !haiku_item
+                .badges
+                .contains(&ModelCapabilityBadge::VideoAudio)
+        );
+
+        ctrl.set_model("anthropic\tclaude-haiku-4");
+        let video_candidate = MentionCandidate {
+            id: "kind:video:01:12-01:24".to_owned(),
+            kind: MentionKind::Video,
+            token: "@video 01:12-01:24".to_owned(),
+            argument: "01:12-01:24".to_owned(),
+            detail: "01:12-01:24".to_owned(),
+            estimated_tokens: 1_800,
+            document_id: None,
+            thread_id: None,
+        };
+        let resolved_video = ctrl.resolve_mention(&video_candidate, 1);
+        match resolved_video.payload {
+            ContextPayload::VideoClip {
+                start_ms,
+                end_ms,
+                keyframe_fallback,
+                ..
+            } => {
+                assert_eq!(start_ms, Some(72_000));
+                assert_eq!(end_ms, Some(84_000));
+                assert!(
+                    keyframe_fallback,
+                    "vision-only model must activate video keyframe fallback"
+                );
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+
+        let first = ctrl
+            .push_queued(
+                "First follow-up",
+                vec![resolved_video.to_queued_attachment()],
+                QueuedMessageMode::Queue,
+            )
+            .expect("q1");
+        let second = ctrl
+            .push_queued("Second follow-up", Vec::new(), QueuedMessageMode::Queue)
+            .expect("q2");
+        assert!(ctrl.reorder_queued(second.id, 0));
+        ctrl.flush_store();
+
+        let reopened = make_ctrl(cfg_path, temp.0.clone());
+        reopened.open(&id);
+        let reloaded = reopened.thread().expect("reloaded");
+        assert_eq!(reloaded.mode, "full");
+        assert_eq!(reloaded.workflow_mode, WorkflowMode::Plan);
+        assert_eq!(reloaded.reasoning_effort, ReasoningEffort::High);
+        assert_eq!(reloaded.queued_messages.len(), 2);
+        assert_eq!(reloaded.queued_messages[0].text, "Second follow-up");
+        assert_eq!(reloaded.queued_messages[1].text, "First follow-up");
+        assert_eq!(reloaded.queued_messages[1].attachments.len(), 1);
+        assert!(reopened.remove_queued(first.id).is_some());
+        assert_eq!(reopened.queued_messages().len(), 1);
+    }
+
+    #[test]
+    fn mentions_use_real_ha1_registry_contracts_and_avoid_tab_double_attach() {
+        use crate::ApiError;
+        use std::sync::Mutex as StdMutex;
+
+        type RecordedCall = (String, Value, bool, Option<String>);
+        struct RecordingApi {
+            calls: StdMutex<Vec<RecordedCall>>,
+        }
+
+        impl AiApiHost for RecordingApi {
+            fn call(
+                &self,
+                caller: &ApiCaller,
+                method: &str,
+                params: Value,
+            ) -> Result<Value, ApiError> {
+                self.calls.lock().unwrap().push((
+                    method.to_owned(),
+                    params.clone(),
+                    caller.skills,
+                    caller.project.clone(),
+                ));
+                match method {
+                    "selection.get" => Ok(json!({ "selected": [101, 102] })),
+                    "styles.list" => Ok(json!({
+                        "styles": [{ "name": "Sign-Neon", "fontname": "Noto Sans JP" }]
+                    })),
+                    "hss.inspect" => Ok(json!({
+                        "document": 1,
+                        "revision": 3,
+                        "isHss": true,
+                        "source": "node glow { radius: 2.0 }",
+                        "blocks": [{ "name": "op-glow", "kind": "effect" }],
+                        "diagnostics": [],
+                    })),
+                    "media.active" => Ok(json!({
+                        "video": { "open": true, "frameShown": 120, "width": 2, "height": 1 },
+                        "audio": { "open": true },
+                    })),
+                    "video.time_of_frame" => {
+                        assert_eq!(params["frame"], 120);
+                        Ok(json!({ "time": 5_000 }))
+                    }
+                    "video.frame_at_time" => {
+                        assert_eq!(params["time"], 252_400);
+                        Ok(json!({ "frame": 6058 }))
+                    }
+                    "video.frame" => {
+                        assert_eq!(params["subtitles"], true);
+                        let bgra = hikari_base64::encode(&[0, 0, 255, 255, 0, 255, 0, 255]);
+                        Ok(json!({
+                            "frame": params["frame"],
+                            "width": 2,
+                            "height": 1,
+                            "format": "bgra",
+                            "data": bgra,
+                        }))
+                    }
+                    "skills.list" => Ok(json!({
+                        "skills": [{ "skill": "ass-typesetting", "origin": "builtin", "files": ["SKILL.md"] }]
+                    })),
+                    "skills.read" => {
+                        assert_eq!(params["skill"], "ass-typesetting");
+                        assert_eq!(params["file"], "SKILL.md");
+                        assert!(params.get("name").is_none());
+                        Ok(json!({
+                            "skill": "ass-typesetting",
+                            "file": "SKILL.md",
+                            "size": 14,
+                            "data": "# Typesetting\n",
+                        }))
+                    }
+                    "lines.list" => {
+                        let fields = params["fields"].as_array().expect("fields");
+                        assert!(
+                            !fields.iter().any(|f| f.as_str() == Some("id")),
+                            "id is not a LineField in HA1"
+                        );
+                        assert_eq!(params["offset"], 249);
+                        assert_eq!(params["limit"], 2);
+                        Ok(json!({
+                            "revision": 1,
+                            "total": 400,
+                            "lines": [
+                                { "id": 500, "row": 250, "style": "Default", "text": "Line 250" },
+                                { "id": 501, "row": 251, "style": "Default", "text": "Line 251" },
+                            ]
+                        }))
+                    }
+                    "lines.get" => {
+                        let fields = params["fields"].as_array().expect("fields");
+                        assert!(!fields.iter().any(|f| f.as_str() == Some("id")));
+                        Ok(json!({
+                            "revision": 1,
+                            "lines": [
+                                { "id": 101, "text": "Sel A" },
+                                { "id": 102, "text": "Sel B" },
+                            ]
+                        }))
+                    }
+                    other => panic!("unexpected HA1 operation: {other}"),
+                }
+            }
+        }
+
+        struct ApiTestHost {
+            api: Arc<RecordingApi>,
+            project: PathBuf,
+        }
+
+        impl AgentWorkspaceHost for ApiTestHost {
+            fn api(&self) -> Option<Arc<dyn AiApiHost>> {
+                Some(self.api.clone())
+            }
+            fn editing_target(&self) -> Option<u64> {
+                Some(1)
+            }
+            fn all_tabs(&self) -> Vec<u64> {
+                vec![1, 2]
+            }
+            fn document_title(&self, doc_id: u64) -> Option<String> {
+                match doc_id {
+                    1 => Some("ep04.ass".to_owned()),
+                    2 => Some("ep04_jp.ass".to_owned()),
+                    _ => None,
+                }
+            }
+            fn project_folder(&self) -> Option<String> {
+                Some(self.project.to_string_lossy().into_owned())
+            }
+        }
+
+        let temp = TempDir::new("ha1-mentions");
+        let project = temp.0.join("proj");
+        fs::create_dir_all(&project).expect("proj");
+        fs::write(project.join("GLOSSARY.md"), "# Terms\n魔王 -> Demon King\n").expect("glossary");
+
+        let api = Arc::new(RecordingApi {
+            calls: StdMutex::new(Vec::new()),
+        });
+        let store = Arc::new(Mutex::new(AiSettingsStore::new(
+            hikari_settings::MemoryStorage::default(),
+        )));
+        store
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_OFF, false)
+            .expect("ai on");
+        let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
+        let host = Arc::new(ApiTestHost {
+            api: Arc::clone(&api),
+            project: project.clone(),
+        });
+        let ctrl = AgentController::new(features, Arc::clone(&store), host, Some(temp.0.clone()));
+        let _id = ctrl.new_thread().expect("thread");
+
+        let catalog = ctrl.mention_catalog();
+        assert_eq!(catalog.playhead_timecode, "00:05.00");
+        assert_eq!(catalog.skills, vec!["ass-typesetting"]);
+        assert_eq!(catalog.hss_blocks, vec!["op-glow"]);
+        assert!(catalog.has_glossary);
+
+        let lines = ctrl.resolve_mention(
+            &MentionCandidate {
+                id: "kind:lines:250-251".to_owned(),
+                kind: MentionKind::Lines,
+                token: "@lines 250-251".to_owned(),
+                argument: "250-251".to_owned(),
+                detail: String::new(),
+                estimated_tokens: 480,
+                document_id: Some(1),
+                thread_id: None,
+            },
+            1,
+        );
+        match lines.payload {
+            ContextPayload::Lines {
+                line_ids,
+                serialized,
+                ..
+            } => {
+                assert_eq!(line_ids, vec![500, 501]);
+                assert!(serialized.contains("L250 [Default]: Line 250"));
+                assert!(serialized.contains("L251 [Default]: Line 251"));
+            }
+            other => panic!("unexpected lines payload: {other:?}"),
+        }
+
+        let skill = ctrl.resolve_mention(
+            &MentionCandidate {
+                id: "skill:ass-typesetting".to_owned(),
+                kind: MentionKind::Skill,
+                token: "@skill ass-typesetting".to_owned(),
+                argument: "ass-typesetting".to_owned(),
+                detail: String::new(),
+                estimated_tokens: 450,
+                document_id: None,
+                thread_id: None,
+            },
+            2,
+        );
+        match skill.payload {
+            ContextPayload::Skill { body, .. } => assert_eq!(body, "# Typesetting\n"),
+            other => panic!("unexpected skill payload: {other:?}"),
+        }
+
+        let frame = ctrl.resolve_mention(
+            &MentionCandidate {
+                id: "kind:frame:04:12.40".to_owned(),
+                kind: MentionKind::Frame,
+                token: "@frame 04:12.40".to_owned(),
+                argument: "04:12.40".to_owned(),
+                detail: String::new(),
+                estimated_tokens: 360,
+                document_id: None,
+                thread_id: None,
+            },
+            3,
+        );
+        match frame.payload {
+            ContextPayload::Frame {
+                media_type,
+                base64,
+                width,
+                height,
+                ..
+            } => {
+                assert_eq!(width, 2);
+                assert_eq!(height, 1);
+                assert_eq!(media_type.as_deref(), Some("image/png"));
+                let bytes = hikari_base64::decode(base64.expect("png b64").as_bytes()).unwrap();
+                assert_eq!(&bytes[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+            }
+            other => panic!("unexpected frame payload: {other:?}"),
+        }
+
+        let hss = ctrl.resolve_mention(
+            &MentionCandidate {
+                id: "hss:op-glow".to_owned(),
+                kind: MentionKind::Hss,
+                token: "@hss op-glow".to_owned(),
+                argument: "op-glow".to_owned(),
+                detail: String::new(),
+                estimated_tokens: 340,
+                document_id: Some(1),
+                thread_id: None,
+            },
+            4,
+        );
+        match hss.payload {
+            ContextPayload::Hss { serialized, .. } => {
+                assert!(serialized.contains("op-glow"));
+            }
+            other => panic!("unexpected hss payload: {other:?}"),
+        }
+
+        let tab = ctrl.resolve_mention(
+            &MentionCandidate {
+                id: "tab:2".to_owned(),
+                kind: MentionKind::Tab,
+                token: "@tab ep04_jp.ass".to_owned(),
+                argument: "ep04_jp.ass".to_owned(),
+                detail: String::new(),
+                estimated_tokens: 640,
+                document_id: Some(2),
+                thread_id: None,
+            },
+            5,
+        );
+        assert_eq!(tab.label, "@tab ep04_jp.ass");
+        assert!(
+            ctrl.thread().expect("thread").attached.is_empty(),
+            "resolving @tab must not double-attach to thread.attached before submission"
+        );
+
+        store
+            .lock()
+            .expect("settings")
+            .set(
+                setting_ids::AI_EXCLUDE,
+                SettingValue::List(vec!["GLOSSARY.md".to_owned()]),
+            )
+            .expect("exclude glossary");
+        let excluded_glossary = ctrl.resolve_mention(
+            &MentionCandidate {
+                id: "kind:glossary:".to_owned(),
+                kind: MentionKind::Glossary,
+                token: "@glossary".to_owned(),
+                argument: String::new(),
+                detail: String::new(),
+                estimated_tokens: 600,
+                document_id: None,
+                thread_id: None,
+            },
+            6,
+        );
+        match excluded_glossary.payload {
+            ContextPayload::Glossary {
+                serialized,
+                locked_terms,
+                ..
+            } => {
+                assert!(serialized.is_empty());
+                assert_eq!(locked_terms, 0);
+            }
+            other => panic!("unexpected glossary payload: {other:?}"),
+        }
     }
 }

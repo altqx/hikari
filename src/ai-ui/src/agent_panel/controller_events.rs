@@ -211,6 +211,10 @@ impl AgentPanelView {
         {
             self.header.update(cx, |_, cx| cx.notify());
         }
+        if dirty.current_changed {
+            self.composer_view
+                .update(cx, |composer, cx| composer.clear_draft_state(cx));
+        }
         if dirty.run_state_changed
             || dirty.current_changed
             || dirty.models_changed

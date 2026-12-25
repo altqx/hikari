@@ -4,7 +4,8 @@ use crate::model_picker::{
     ModelPickerGroup, ModelPickerItem, ModelPickerModel, ModelPickerRequest, model_picker_items,
 };
 use crate::providers::{
-    Config, Model, ModelRef, Provider, ROLES, Role, capabilities_of, role_from_id, role_id,
+    Config, Model, ModelRef, Provider, ROLES, Role, capabilities_of, effective_capabilities_of,
+    role_from_id, role_id, supports_reasoning_effort,
 };
 use std::collections::BTreeMap;
 
@@ -24,11 +25,19 @@ fn picker_group(role: Role, provider: &Provider) -> ModelPickerGroup {
             .models
             .iter()
             .filter(|model| role != Role::Vision || capabilities_of(provider, &model.id).vision)
-            .map(|model| ModelPickerModel {
-                value: model_value(&ModelRef::new(&provider.id, &model.id)),
-                name: model_name(model).to_owned(),
-                id: model.id.clone(),
-                source: provider.name.clone(),
+            .map(|model| {
+                let model_ref = ModelRef::new(&provider.id, &model.id);
+                let capabilities = effective_capabilities_of(provider, &model.id);
+                let supports_effort = supports_reasoning_effort(&model_ref, capabilities);
+                ModelPickerModel {
+                    value: model_value(&model_ref),
+                    name: model_name(model).to_owned(),
+                    id: model.id.clone(),
+                    source: provider.name.clone(),
+                    capabilities,
+                    context_tokens: model.context_tokens,
+                    supports_effort,
+                }
             })
             .collect(),
         ..ModelPickerGroup::default()

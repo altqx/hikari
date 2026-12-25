@@ -30,6 +30,8 @@ impl AgentPanelView {
     }
 
     pub(super) fn show_thread(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer_view
+            .update(cx, |view, cx| view.clear_draft_state(cx));
         self.controller.open(id);
         if self.layout_tier == super::PanelLayoutTier::Compact {
             self.compact_drawer_open = false;
@@ -39,6 +41,8 @@ impl AgentPanelView {
     }
 
     pub(super) fn show_parent_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer_view
+            .update(cx, |view, cx| view.clear_draft_state(cx));
         self.controller.open_parent();
         self.focus_panel(window, cx);
     }

@@ -13,6 +13,9 @@ fn capabilities_to_json(c: Capabilities) -> Value {
         "tools": c.tools,
         "vision": c.vision,
         "video": c.video,
+        "audio": c.audio,
+        "reasoning": c.reasoning,
+        "fast": c.fast,
     })
 }
 
@@ -21,6 +24,9 @@ fn capabilities_from_json(v: &Value) -> Capabilities {
         tools: v.get("tools").and_then(Value::as_bool).unwrap_or(false),
         vision: v.get("vision").and_then(Value::as_bool).unwrap_or(false),
         video: v.get("video").and_then(Value::as_bool).unwrap_or(false),
+        audio: v.get("audio").and_then(Value::as_bool).unwrap_or(false),
+        reasoning: v.get("reasoning").and_then(Value::as_bool).unwrap_or(false),
+        fast: v.get("fast").and_then(Value::as_bool).unwrap_or(false),
     }
 }
 
@@ -302,6 +308,7 @@ mod tests {
                 tools: true,
                 vision: true,
                 video: false,
+                ..Capabilities::default()
             }),
             price: Some(Price {
                 input: 1.5,
@@ -320,6 +327,7 @@ mod tests {
                 tools: false,
                 vision: true,
                 video: true,
+                ..Capabilities::default()
             },
         );
         providers.assign(Role::Translator, ModelRef::new("oa", "gpt-5"));

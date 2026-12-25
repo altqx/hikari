@@ -275,6 +275,7 @@ fn ai_requests_refresh_catalogue_keeps_user_corrections() {
             tools: false,
             vision: true,
             video: true,
+            ..Capabilities::default()
         },
     );
     let (host, dir) = make_host("refresh");

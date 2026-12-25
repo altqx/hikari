@@ -99,11 +99,43 @@ pub enum SaveError {
     KeychainNotPrivate,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ReasoningEffort {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+impl ReasoningEffort {
+    pub const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+
+    pub fn from_str_opt(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "low" => Some(Self::Low),
+            "medium" | "med" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub tools: bool,
     pub vision: bool,
     pub video: bool,
+    pub audio: bool,
+    pub reasoning: bool,
+    pub fast: bool,
 }
 
 /// US dollars per million tokens.
@@ -462,11 +494,7 @@ pub fn preset_provider(preset: Preset, id: impl Into<String>, name: impl Into<St
         Preset::OpenRouter => {
             provider.wire = Wire::ChatCompletions;
             provider.base_url = "https://openrouter.ai/api/v1".to_owned();
-            provider.defaults = Capabilities {
-                tools: false,
-                vision: false,
-                video: false,
-            };
+            provider.defaults = Capabilities::default();
         }
         Preset::OpenAI => {
             provider.wire = Wire::Responses;
@@ -474,7 +502,7 @@ pub fn preset_provider(preset: Preset, id: impl Into<String>, name: impl Into<St
             provider.defaults = Capabilities {
                 tools: true,
                 vision: true,
-                video: false,
+                ..Capabilities::default()
             };
         }
         Preset::Anthropic => {
@@ -483,7 +511,7 @@ pub fn preset_provider(preset: Preset, id: impl Into<String>, name: impl Into<St
             provider.defaults = Capabilities {
                 tools: true,
                 vision: true,
-                video: false,
+                ..Capabilities::default()
             };
         }
         Preset::Gemini => {
@@ -493,6 +521,8 @@ pub fn preset_provider(preset: Preset, id: impl Into<String>, name: impl Into<St
                 tools: true,
                 vision: true,
                 video: true,
+                audio: true,
+                ..Capabilities::default()
             };
         }
         Preset::Custom => {
@@ -513,6 +543,76 @@ pub fn capabilities_of(provider: &Provider, model_id: &str) -> Capabilities {
         return cap;
     }
     provider.defaults
+}
+
+pub fn infer_capabilities_for_model(model_id: &str, base: Capabilities) -> Capabilities {
+    let lower = model_id.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(['-', '_', '/', '.', ':'])
+        .filter(|t| !t.is_empty())
+        .collect();
+    let has_token = |needle: &str| tokens.contains(&needle);
+    let is_gemini_mm =
+        lower.contains("gemini-2") || lower.contains("gemini-3") || lower.contains("gemini-1.5");
+    let is_vision_family = is_gemini_mm
+        || lower.contains("claude-3")
+        || lower.contains("claude-4")
+        || lower.contains("claude-sonnet")
+        || lower.contains("claude-opus")
+        || lower.contains("claude-haiku")
+        || lower.contains("gpt-4o")
+        || lower.contains("gpt-4.1")
+        || lower.contains("gpt-5")
+        || has_token("vision")
+        || has_token("vl");
+    let is_fast_family = has_token("flash")
+        || has_token("haiku")
+        || has_token("mini")
+        || has_token("nano")
+        || has_token("fast")
+        || has_token("lite");
+    let is_reasoning_family = has_token("o1")
+        || has_token("o3")
+        || has_token("o4")
+        || has_token("r1")
+        || has_token("reasoner")
+        || has_token("reasoning")
+        || has_token("thinking")
+        || lower.contains("gpt-5")
+        || has_token("opus")
+        || lower.contains("sonnet-4")
+        || lower.contains("sonnet-3-7")
+        || lower.contains("3.7-sonnet")
+        || lower.contains("gemini-2.5")
+        || lower.contains("gemini-3");
+    Capabilities {
+        tools: base.tools,
+        vision: base.vision || is_vision_family,
+        video: base.video || is_gemini_mm,
+        audio: base.audio || base.video || is_gemini_mm || has_token("audio"),
+        reasoning: base.reasoning || is_reasoning_family,
+        fast: base.fast || is_fast_family,
+    }
+}
+
+pub fn effective_capabilities_of(provider: &Provider, model_id: &str) -> Capabilities {
+    if let Some(cap) = provider.capability_overrides.get(model_id) {
+        return *cap;
+    }
+    let base = capabilities_of(provider, model_id);
+    infer_capabilities_for_model(model_id, base)
+}
+
+pub fn supports_reasoning_effort(model_ref: &ModelRef, caps: Capabilities) -> bool {
+    if caps.reasoning {
+        return true;
+    }
+    if let Some(agent) = external_agent_of(model_ref) {
+        return matches!(agent, "claude" | "codex")
+            || infer_capabilities_for_model(&model_ref.model_id, Capabilities::default())
+                .reasoning;
+    }
+    infer_capabilities_for_model(&model_ref.model_id, caps).reasoning
 }
 
 pub fn cost_of(usage: &Usage, price: Option<&Price>) -> Option<f64> {
@@ -938,6 +1038,7 @@ mod tests {
                 tools: true,
                 vision: false,
                 video: false,
+                ..Capabilities::default()
             }),
             ..Model::default()
         });
@@ -979,13 +1080,15 @@ mod tests {
             tools: false,
             vision: true,
             video: false,
+            ..Capabilities::default()
         };
         assert_eq!(
             capabilities_of(&p, "a/model"),
             Capabilities {
                 tools: true,
                 vision: false,
-                video: false
+                video: false,
+                ..Capabilities::default()
             }
         );
         assert_eq!(
@@ -993,7 +1096,8 @@ mod tests {
             Capabilities {
                 tools: false,
                 vision: true,
-                video: false
+                video: false,
+                ..Capabilities::default()
             }
         );
         p.capability_overrides.insert(
@@ -1002,6 +1106,7 @@ mod tests {
                 tools: false,
                 vision: true,
                 video: false,
+                ..Capabilities::default()
             },
         );
         assert_eq!(
@@ -1009,7 +1114,8 @@ mod tests {
             Capabilities {
                 tools: false,
                 vision: true,
-                video: false
+                video: false,
+                ..Capabilities::default()
             }
         );
     }

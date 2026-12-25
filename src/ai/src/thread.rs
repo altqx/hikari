@@ -1,5 +1,5 @@
 use crate::policy::{AgentMode, agent_mode_from_id, agent_mode_id, string_at};
-use crate::providers::ModelRef;
+use crate::providers::{ModelRef, ReasoningEffort};
 use crate::tasks::{AgentTask, task_from_json, task_to_json};
 pub use hikari_thread_store::{
     EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode, ThreadFilter,
@@ -36,6 +36,7 @@ pub struct AgentThread {
     pub group_id: Option<String>,
     pub kind: ThreadKind,
     pub workflow_mode: WorkflowMode,
+    pub reasoning_effort: ReasoningEffort,
     pub parent_id: Option<String>,
     pub forked_from_turn: Option<usize>,
     pub preview: String,
@@ -69,6 +70,7 @@ impl Default for AgentThread {
             group_id: None,
             kind: ThreadKind::Chat,
             workflow_mode: WorkflowMode::Edit,
+            reasoning_effort: ReasoningEffort::Medium,
             parent_id: None,
             forked_from_turn: None,
             preview: String::new(),
@@ -176,6 +178,7 @@ impl AgentThread {
             "unread": self.unread,
             "kind": self.kind.as_str(),
             "workflowMode": self.workflow_mode.as_str(),
+            "reasoningEffort": self.reasoning_effort.as_str(),
             "turnCount": self.turn_count(),
             "swarmWorkers": self.swarm_workers,
         });
@@ -290,6 +293,8 @@ impl AgentThread {
         let kind = ThreadKind::from_str_opt(string_at(json, "kind")).unwrap_or_default();
         let workflow_mode =
             WorkflowMode::from_str_opt(string_at(json, "workflowMode")).unwrap_or_default();
+        let reasoning_effort =
+            ReasoningEffort::from_str_opt(string_at(json, "reasoningEffort")).unwrap_or_default();
         let forked_from_turn = json
             .get("forkedFromTurn")
             .and_then(Value::as_u64)
@@ -336,6 +341,7 @@ impl AgentThread {
             group_id,
             kind,
             workflow_mode,
+            reasoning_effort,
             parent_id,
             forked_from_turn,
             preview,

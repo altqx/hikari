@@ -752,3 +752,129 @@ agent-pending-from-worker = From { $arg1 }
 agent-open-worker-thread = Open { $arg1 }
 
 agent-conversation-timeline = Conversation timeline
+
+agent-workflow-mode = Workflow mode
+
+agent-workflow-ask = Ask
+
+agent-workflow-ask-detail = Read-only questions and inspection; makes no edits
+
+agent-workflow-edit = Edit
+
+agent-workflow-edit-detail = Direct subtitle, style, timing, and typesetting edits
+
+agent-workflow-plan = Plan
+
+agent-workflow-plan-detail = Research first and outline a plan before changing files
+
+agent-workflow-honya = Honya
+
+agent-workflow-honya-detail = Glossary-guided translation, TLC, and character bible review
+
+agent-workflow-swarm = Swarm
+
+agent-workflow-swarm-detail = Coordinate specialist agents across scenes and tasks
+
+agent-cap-vision = Vision
+
+agent-cap-video-audio = Video+Audio
+
+agent-cap-reasoning = Reasoning
+
+agent-cap-fast = Fast
+
+agent-reasoning-effort = Reasoning effort
+
+agent-effort-low = Low
+
+agent-effort-medium = Medium
+
+agent-effort-high = High
+
+agent-model-with-effort = { $model } · { $effort }
+
+agent-add-context = Add context (@)
+
+agent-mentions-title = Add context
+
+agent-mentions-empty = No matching context
+
+agent-mention-lines = Lines
+
+agent-mention-lines-detail = Attach a line range (e.g. 120-180)
+
+agent-mention-selection = Selection
+
+agent-mention-selection-detail = Attach the selected subtitle lines
+
+agent-mention-style = Style
+
+agent-mention-style-detail = Attach an ASS style definition
+
+agent-mention-hss = HSS
+
+agent-mention-hss-detail = Attach an .hss node-effect block
+
+agent-mention-frame = Frame
+
+agent-mention-frame-detail = Attach current or timed video frame
+
+agent-mention-video = Video clip
+
+agent-mention-video-detail = Attach a video+audio clip range
+
+agent-mention-audio = Audio slice
+
+agent-mention-audio-detail = Attach an audio segment and onsets
+
+agent-mention-glossary = Glossary
+
+agent-mention-glossary-detail = Attach project translation glossary
+
+agent-mention-skill = Skill
+
+agent-mention-skill-detail = Activate an installed SKILL.md
+
+agent-mention-thread = Thread
+
+agent-mention-thread-detail = Reference a prior thread summary
+
+agent-mention-tab = Open tab
+
+agent-mention-tab-detail = Attach another open subtitle document
+
+agent-mention-image = Image
+
+agent-mention-token-est = ~{ $tokens } tok
+
+agent-mention-video-fallback = Keyframe fallback (model lacks native video)
+
+agent-budget-summary = { $used } / { $window } ({ $percent }%)
+
+agent-budget-tooltip = System & tools: { $system } · Conversation: { $conversation } · Context: { $attached } · Remaining: { $remaining }
+
+agent-budget-compact = Compact
+
+agent-budget-compact-tooltip = Compact conversation to free context window
+
+agent-queue-header = Queued ({ $count })
+
+agent-queue-clear-all = Clear queue
+
+agent-queue-move-up = Move up
+
+agent-queue-move-down = Move down
+
+agent-queue-attachments = +{ $count }
+
+agent-queue-send = Queue
+
+agent-steer-send = Steer
+
+agent-composer-running-placeholder = Follow up (Enter queues, Ctrl+Enter steers)…
+
+agent-slash-workflow = Switch workflow mode
+
+agent-slash-clear-queue = Clear queued messages
+
+agent-slash-fork = Fork thread from latest turn
