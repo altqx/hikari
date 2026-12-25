@@ -710,7 +710,9 @@ impl AgentPanelView {
     }
 
     pub fn has_active_swarm(&self) -> bool {
-        self.controller.active_swarm_snapshot().is_some()
+        self.controller.ready()
+            && !self.in_sub_agent()
+            && self.controller.active_swarm_snapshot().is_some()
     }
 
     pub fn active_swarm_tab(&self) -> SwarmTab {
@@ -740,8 +742,12 @@ impl AgentPanelView {
 
     pub(super) fn sync_swarm_views(&mut self, cx: &mut Context<Self>) {
         let snap = self.controller.active_swarm_snapshot();
-        let has_swarm = snap.is_some();
-        let board_count = snap.as_ref().map_or(0, |s| s.board.len());
+        let has_swarm = self.controller.ready() && !self.in_sub_agent() && snap.is_some();
+        let board_count = if has_swarm {
+            snap.as_ref().map_or(0, |s| s.board.len())
+        } else {
+            0
+        };
         if !has_swarm && self.active_swarm_tab != SwarmTab::Thread {
             self.active_swarm_tab = SwarmTab::Thread;
         }
@@ -759,8 +765,12 @@ impl AgentPanelView {
 
     fn sync_swarm_header(&self, cx: &mut Context<Self>) {
         let snap = self.controller.active_swarm_snapshot();
-        let has_swarm = snap.is_some();
-        let board_count = snap.as_ref().map_or(0, |s| s.board.len());
+        let has_swarm = self.controller.ready() && !self.in_sub_agent() && snap.is_some();
+        let board_count = if has_swarm {
+            snap.as_ref().map_or(0, |s| s.board.len())
+        } else {
+            0
+        };
         self.header.update(cx, |header, cx| {
             header.sync_swarm(has_swarm, self.active_swarm_tab, board_count, cx);
         });
@@ -1671,19 +1681,6 @@ impl AgentPanelView {
         } else if mods.control && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("k") {
             self.focus_thread_search(window, cx);
             true
-        } else if self.has_active_swarm()
-            && (mods.control || mods.platform)
-            && !mods.alt
-            && !mods.shift
-            && matches!(key, "1" | "2" | "3")
-        {
-            let tab = match key {
-                "2" => SwarmTab::Overview,
-                "3" => SwarmTab::Board,
-                _ => SwarmTab::Thread,
-            };
-            self.set_swarm_tab(tab, window, cx);
-            true
         } else {
             mods.control
                 && !mods.alt
@@ -1775,6 +1772,9 @@ impl AgentPanelView {
         });
         self.timeline.update(cx, |tv, cx| {
             tv.set_reply_placeholder(reply_hint, window, cx)
+        });
+        self.swarm_board.update(cx, |board, cx| {
+            board.refresh_placeholder(window, cx);
         });
     }
 
@@ -4410,6 +4410,14 @@ mod tests {
             let expected_tier = PanelLayoutTier::from_width(px(width));
             assert_eq!(vcx.read(|cx| panel.read(cx).layout_tier()), expected_tier);
         }
+        assert!(
+            vcx.read(|cx| panel
+                .read(cx)
+                .swarm_overview_view()
+                .read(cx)
+                .is_bible_open()),
+            "entering Studio tier must open Honya Bible drawer by default"
+        );
 
         vcx.update(|window, cx| {
             let focus = panel.read(cx).focus_handle(cx);
@@ -4503,12 +4511,16 @@ mod tests {
             "SwarmChanged must not rebuild unrelated cached TimelineView"
         );
 
-        let (merged_terms, merged_chars) = HonyaBibleDrawerState::merged_entries(
-            &controller,
-            &controller.active_swarm_snapshot().expect("snap"),
-        );
+        let (merged_terms, merged_chars) = vcx.read(|cx| overview.read(cx).cached_bible_entries());
         assert_eq!(merged_terms.len(), 2);
         assert_eq!(merged_chars.len(), 2);
+        fs::remove_file(project_dir.join("CHARACTERS.md")).expect("remove characters");
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            vcx.read(|cx| overview.read(cx).cached_bible_entries().1.len()),
+            2,
+            "render() must use cached Honya bible data without synchronous disk I/O"
+        );
 
         let overview_before_stream = vcx.read(|cx| overview.read(cx).render_count());
         let board_before_stream = vcx.read(|cx| board.read(cx).render_count());
@@ -4725,6 +4737,47 @@ mod tests {
                 .iter()
                 .any(|(_, c)| matches!(c, SwarmCommand::StopAll { .. }))
         );
+
+        let plain_thread = controller.new_thread().expect("plain thread");
+        controller.open(&plain_thread);
+        settle(vcx);
+        assert!(
+            !vcx.read(|cx| panel.read(cx).has_active_swarm()),
+            "non-Swarm thread must not inherit another thread's Swarm snapshot"
+        );
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).active_swarm_tab()),
+            SwarmTab::Thread
+        );
+        vcx.update(|window, cx| {
+            let focus = panel.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+        vcx.simulate_keystrokes("ctrl-2");
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).active_swarm_tab()),
+            SwarmTab::Thread,
+            "Ctrl+2 must not switch to Swarm Overview on a non-Swarm thread"
+        );
+
+        controller.open("child-ts-signs");
+        settle(vcx);
+        assert!(
+            !vcx.read(|cx| panel.read(cx).has_active_swarm()),
+            "sub-agent thread view must hide Swarm tabs"
+        );
+        vcx.simulate_keystrokes("ctrl-3");
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).active_swarm_tab()),
+            SwarmTab::Thread,
+            "Ctrl+3 must not switch to Swarm Board in a sub-agent view"
+        );
+
+        controller.open("swarm-parent");
+        settle(vcx);
+        assert!(vcx.read(|cx| panel.read(cx).has_active_swarm()));
 
         for builtin in [
             BuiltinTheme::Light,

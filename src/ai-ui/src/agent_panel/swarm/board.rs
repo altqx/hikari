@@ -42,6 +42,7 @@ pub struct SwarmBoardView {
     shown_messages: Vec<BoardMessage>,
     list: ListState,
     composer: Entity<InputState>,
+    last_placeholder: SharedString,
     timeline_action: Option<TimelineActionCb>,
     render_count: Cell<usize>,
     _composer_sub: Subscription,
@@ -74,10 +75,12 @@ impl SwarmBoardView {
             shown_messages: Vec::new(),
             list,
             composer,
+            last_placeholder: SharedString::default(),
             timeline_action: None,
             render_count: Cell::new(0),
             _composer_sub,
         };
+        view.refresh_placeholder(window, cx);
         view.rebuild_rows();
         view
     }
@@ -195,7 +198,7 @@ impl SwarmBoardView {
         true
     }
 
-    fn refresh_placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = match &self.steer_target {
             Some(target) => {
                 let mut args = FluentArgs::new();
@@ -204,12 +207,20 @@ impl SwarmBoardView {
             }
             None => tr_cx(cx, "agent-swarm-board-placeholder-all"),
         };
+        if placeholder == self.last_placeholder {
+            return;
+        }
+        self.last_placeholder = placeholder.clone();
         self.composer.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx);
         });
     }
 
     fn rebuild_rows(&mut self) {
+        let max_y = self.list.max_offset_for_scrollbar().y;
+        let cur_y = -self.list.scroll_px_offset_for_scrollbar().y;
+        let was_at_bottom = max_y <= px(0.0) || cur_y + px(8.0) >= max_y;
+
         let filtered: Vec<BoardMessage> = self
             .snapshot
             .as_ref()
@@ -240,7 +251,7 @@ impl SwarmBoardView {
             px(BOARD_ROW_HEIGHT_PX),
         );
         let new_len = self.shown_messages.len();
-        if new_len > prev_len && new_len > 0 {
+        if new_len > prev_len && new_len > 0 && was_at_bottom {
             self.list.scroll_to(ListOffset {
                 item_ix: new_len,
                 offset_in_item: px(0.0),
@@ -434,7 +445,7 @@ fn short_time_ms(ms: i64) -> String {
 }
 
 impl Render for SwarmBoardView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_count.set(self.render_count.get() + 1);
         let theme = active_theme(cx);
         let roles = theme.roles;
@@ -443,7 +454,6 @@ impl Render for SwarmBoardView {
                 .with_icon("ai-assistant")
                 .into_any_element();
         };
-        self.refresh_placeholder(window, cx);
 
         let mut worker_names: Vec<String> = vec!["coordinator".to_owned()];
         for w in &snapshot.workers {

@@ -1886,6 +1886,15 @@ impl AgentController {
         caller
     }
 
+    fn honya_user_caller(&self) -> ApiCaller {
+        let mut caller = ApiCaller::new("agent-panel:honya-lock", "Agent panel", false);
+        let project = self.active_project();
+        if !project.is_empty() {
+            caller.project = Some(project);
+        }
+        caller
+    }
+
     pub fn classify_dropped_path(&self, id: u64, path: &Path) -> Option<ContextAttachment> {
         let project = self.active_project();
         let project_root = (!project.is_empty()).then(|| Path::new(project.as_str()));
@@ -3327,12 +3336,16 @@ impl AgentController {
     }
 
     pub fn active_swarm_snapshot(&self) -> Option<SwarmSnapshot> {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .swarm_projection
-            .active_snapshot()
-            .cloned()
+        let st = self.state.lock().expect("agent ctrl");
+        let current = st.current.as_str();
+        if current.is_empty() {
+            return st
+                .swarm_projection
+                .active_snapshot()
+                .filter(|snap| snap.session_id.is_empty())
+                .cloned();
+        }
+        st.swarm_projection.snapshot_for_session(current).cloned()
     }
 
     pub fn swarm_snapshots(&self) -> Vec<SwarmSnapshot> {
@@ -3423,31 +3436,27 @@ impl AgentController {
         let Some(api) = self.host.api() else {
             return Ok(());
         };
-        let caller = self.mention_caller();
-        let mut existing = api
+        let caller = self.honya_user_caller();
+        let project_res = api
             .call(&caller, "translation.project", json!({}))
-            .ok()
-            .and_then(|v| {
-                v.get("files")
-                    .and_then(|f| f.get("GLOSSARY.md"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
+            .map_err(|e| e.message)?;
+        let existing = project_res
+            .get("files")
+            .and_then(Value::as_array)
+            .and_then(|files| {
+                files.iter().find_map(|file| {
+                    let name = file.get("name").and_then(Value::as_str)?;
+                    name.eq_ignore_ascii_case("GLOSSARY.md")
+                        .then(|| file.get("data").and_then(Value::as_str))
+                        .flatten()
+                })
             })
-            .unwrap_or_default();
-        let mut entries = parse_honya_glossary_markdown(&existing);
-        let mut locked = entry.clone();
-        locked.policy = HonyaTermPolicy::Locked;
-        locked.conflict = false;
-        if let Some(slot) = entries.iter_mut().find(|e| e.term == locked.term) {
-            *slot = locked;
-        } else {
-            entries.push(locked);
-        }
-        existing = format_honya_glossary_markdown(&entries);
+            .unwrap_or("");
+        let updated = upsert_locked_honya_glossary_markdown(existing, entry);
         api.call(
             &caller,
             "translation.project_write",
-            json!({ "file": "GLOSSARY.md", "data": existing }),
+            json!({ "file": "GLOSSARY.md", "data": updated }),
         )
         .map(|_| ())
         .map_err(|e| e.message)
@@ -3567,30 +3576,150 @@ pub fn parse_honya_glossary_markdown(markdown: &str) -> Vec<HonyaBibleEntry> {
     out
 }
 
-pub fn format_honya_glossary_markdown(entries: &[HonyaBibleEntry]) -> String {
-    let mut table = String::from("# Glossary\n\n");
-    if entries.is_empty() {
-        table.push_str("_No terms yet._\n");
+fn honya_cell(text: Option<&str>) -> String {
+    let value = text.unwrap_or("").replace('|', "\\|").replace('\n', " ");
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        "—".to_owned()
     } else {
-        table.push_str("| Source | Target | Policy | Notes |\n|---|---|---|---|\n");
-        for entry in entries {
-            let policy = match entry.policy {
-                HonyaTermPolicy::Locked => "hard_locked",
-                HonyaTermPolicy::Preferred => "preferred",
-                HonyaTermPolicy::Forbidden => "forbidden",
-                HonyaTermPolicy::DoNotTranslate => "do_not_translate",
-            };
-            let notes = entry.notes.as_deref().unwrap_or("—");
-            table.push_str(&format!(
-                "| {} | {} | {} | {} |\n",
-                entry.term.replace('|', "\\|"),
-                entry.translation.replace('|', "\\|"),
-                policy,
-                notes.replace('|', "\\|"),
-            ));
-        }
+        trimmed.to_owned()
     }
-    let terms_json: Vec<Value> = entries
+}
+
+fn format_honya_glossary_table(terms: &[Value]) -> String {
+    let mut table = String::from("# Glossary\n\n");
+    if terms.is_empty() {
+        table.push_str("_No terms yet._\n");
+        return table;
+    }
+    table.push_str(
+        "| Source | Target | Category | Policy | Keep as is | Forbidden | Notes |\n|---|---|---|---|---|---|---|\n",
+    );
+    for item in terms {
+        let source = honya_cell(item.get("jp_term").and_then(Value::as_str));
+        let target = honya_cell(item.get("translated_term").and_then(Value::as_str));
+        let category = honya_cell(item.get("category").and_then(Value::as_str));
+        let protected = item
+            .get("protected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let policy = item
+            .get("policy")
+            .and_then(Value::as_str)
+            .unwrap_or(if protected {
+                "hard_locked"
+            } else {
+                "preferred"
+            });
+        let keep_as_is = if item
+            .get("do_not_translate")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            "✓"
+        } else {
+            "—"
+        };
+        let forbidden_joined = item
+            .get("forbidden_translations")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            });
+        let forbidden = honya_cell(forbidden_joined.as_deref());
+        let notes_parts: Vec<&str> = [
+            item.get("context_rule").and_then(Value::as_str),
+            item.get("gloss").and_then(Value::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+        let notes_joined = notes_parts.join(" · ");
+        let notes = honya_cell((!notes_joined.is_empty()).then_some(notes_joined.as_str()));
+        table.push_str(&format!(
+            "| {source} | {target} | {category} | {policy} | {keep_as_is} | {forbidden} | {notes} |\n"
+        ));
+    }
+    table
+}
+
+pub fn upsert_locked_honya_glossary_markdown(existing: &str, entry: &HonyaBibleEntry) -> String {
+    let mut root = extract_honya_data_json(existing)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let mut terms: Vec<Value> = match root.get("terms").and_then(Value::as_array) {
+        Some(arr) => arr.clone(),
+        None => parse_honya_glossary_markdown(existing)
+            .into_iter()
+            .map(|e| {
+                let (policy, protected, dnt) = match e.policy {
+                    HonyaTermPolicy::Locked => ("hard_locked", true, false),
+                    HonyaTermPolicy::Preferred => ("preferred", false, false),
+                    HonyaTermPolicy::Forbidden => ("forbidden", true, false),
+                    HonyaTermPolicy::DoNotTranslate => ("hard_locked", true, true),
+                };
+                let mut obj = serde_json::Map::new();
+                obj.insert("jp_term".to_owned(), json!(e.term));
+                obj.insert("translated_term".to_owned(), json!(e.translation));
+                obj.insert("policy".to_owned(), json!(policy));
+                obj.insert("protected".to_owned(), json!(protected));
+                obj.insert("do_not_translate".to_owned(), json!(dnt));
+                if let Some(gloss) = e.notes {
+                    obj.insert("gloss".to_owned(), json!(gloss));
+                }
+                Value::Object(obj)
+            })
+            .collect(),
+    };
+
+    let needle = entry.term.trim();
+    if let Some(existing_obj) = terms
+        .iter_mut()
+        .filter_map(Value::as_object_mut)
+        .find(|obj| {
+            obj.get("jp_term")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.trim() == needle)
+        })
+    {
+        existing_obj.insert("translated_term".to_owned(), json!(entry.translation));
+        existing_obj.insert("policy".to_owned(), json!("hard_locked"));
+        existing_obj.insert("protected".to_owned(), json!(true));
+        if let Some(note) = &entry.notes
+            && !note.trim().is_empty()
+        {
+            existing_obj.insert("gloss".to_owned(), json!(note));
+        }
+    } else {
+        let mut obj = serde_json::Map::new();
+        obj.insert("jp_term".to_owned(), json!(needle));
+        obj.insert("translated_term".to_owned(), json!(entry.translation));
+        obj.insert("policy".to_owned(), json!("hard_locked"));
+        obj.insert("protected".to_owned(), json!(true));
+        obj.insert("do_not_translate".to_owned(), json!(false));
+        if let Some(note) = &entry.notes
+            && !note.trim().is_empty()
+        {
+            obj.insert("gloss".to_owned(), json!(note));
+        }
+        terms.push(Value::Object(obj));
+    }
+
+    let table = format_honya_glossary_table(&terms);
+    root.insert("terms".to_owned(), Value::Array(terms));
+    let payload = serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default();
+    format!("{table}\n{HONYA_DATA_OPEN}\n{payload}\n{HONYA_DATA_CLOSE}\n")
+}
+
+pub fn format_honya_glossary_markdown(entries: &[HonyaBibleEntry]) -> String {
+    let terms: Vec<Value> = entries
         .iter()
         .map(|entry| {
             let (policy, protected, dnt) = match entry.policy {
@@ -3609,7 +3738,8 @@ pub fn format_honya_glossary_markdown(entries: &[HonyaBibleEntry]) -> String {
             })
         })
         .collect();
-    let payload = serde_json::to_string_pretty(&json!({ "terms": terms_json })).unwrap_or_default();
+    let table = format_honya_glossary_table(&terms);
+    let payload = serde_json::to_string_pretty(&json!({ "terms": terms })).unwrap_or_default();
     format!("{table}\n{HONYA_DATA_OPEN}\n{payload}\n{HONYA_DATA_CLOSE}\n")
 }
 
@@ -4566,5 +4696,160 @@ mod tests {
         assert_eq!(snap.title, "Ep 04 Swarm");
         assert_eq!(snap.board_head_seq, 1);
         assert_eq!(snap.board.len(), 1);
+    }
+
+    #[test]
+    fn persist_honya_locked_term_preserves_other_terms_metadata_and_uses_unreviewed_write() {
+        use crate::ApiError;
+
+        struct RecordingHonyaApi {
+            initial_glossary: String,
+            writes: Mutex<Vec<(bool, String, String)>>,
+        }
+        impl AiApiHost for RecordingHonyaApi {
+            fn call(
+                &self,
+                caller: &ApiCaller,
+                operation: &str,
+                params: Value,
+            ) -> Result<Value, ApiError> {
+                match operation {
+                    "translation.project" => Ok(json!({
+                        "folder": "ep04",
+                        "files": [
+                            { "name": "PROJECT.md", "data": "# Project\n" },
+                            { "name": "GLOSSARY.md", "data": self.initial_glossary }
+                        ]
+                    })),
+                    "translation.project_write" => {
+                        let file = params["file"].as_str().unwrap_or("").to_owned();
+                        let data = params["data"].as_str().unwrap_or("").to_owned();
+                        self.writes
+                            .lock()
+                            .expect("writes")
+                            .push((caller.reviewed, file, data));
+                        Ok(json!({ "file": "GLOSSARY.md", "size": 1 }))
+                    }
+                    other => Err(ApiError::new("unknown", other)),
+                }
+            }
+        }
+        struct ApiHost {
+            project: String,
+            api: Arc<dyn AiApiHost>,
+        }
+        impl AgentWorkspaceHost for ApiHost {
+            fn project_folder(&self) -> Option<String> {
+                Some(self.project.clone())
+            }
+            fn api(&self) -> Option<Arc<dyn AiApiHost>> {
+                Some(Arc::clone(&self.api))
+            }
+        }
+
+        let initial_glossary = concat!(
+            "# Glossary\n\n",
+            "| Source | Target | Category | Policy | Keep as is | Forbidden | Notes |\n",
+            "|---|---|---|---|---|---|---|\n",
+            "| 魔王 | Demon King | title | hard_locked | — | Devil Lord | Keep capitalized |\n\n",
+            "<!-- honya:data\n",
+            "{\n",
+            "  \"version\": 2,\n",
+            "  \"show\": \"Frieren\",\n",
+            "  \"terms\": [\n",
+            "    {\n",
+            "      \"jp_term\": \"魔王\",\n",
+            "      \"translated_term\": \"Demon King\",\n",
+            "      \"romaji\": \"maou\",\n",
+            "      \"category\": \"title\",\n",
+            "      \"policy\": \"hard_locked\",\n",
+            "      \"protected\": true,\n",
+            "      \"do_not_translate\": false,\n",
+            "      \"forbidden_translations\": [\"Devil Lord\"],\n",
+            "      \"context_rule\": \"Always capitalize\",\n",
+            "      \"gloss\": \"Primary antagonist\",\n",
+            "      \"custom_tag\": \"keep-me\"\n",
+            "    },\n",
+            "    {\n",
+            "      \"jp_term\": \"結界\",\n",
+            "      \"translated_term\": \"Ward\",\n",
+            "      \"romaji\": \"kekkai\",\n",
+            "      \"category\": \"magic\",\n",
+            "      \"policy\": \"preferred\",\n",
+            "      \"protected\": false,\n",
+            "      \"do_not_translate\": false,\n",
+            "      \"forbidden_translations\": [\"Shield\"],\n",
+            "      \"context_rule\": \"Spell dome\",\n",
+            "      \"gloss\": \"Defensive spell\",\n",
+            "      \"extra_meta\": 42\n",
+            "    }\n",
+            "  ]\n",
+            "}\n",
+            "honya:data -->\n"
+        );
+        let api = Arc::new(RecordingHonyaApi {
+            initial_glossary: initial_glossary.to_owned(),
+            writes: Mutex::new(Vec::new()),
+        });
+        let temp = TempDir::new("honya-lock-preserve");
+        let store = Arc::new(Mutex::new(AiSettingsStore::new(
+            hikari_settings::MemoryStorage::default(),
+        )));
+        let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
+        let host: Arc<dyn AgentWorkspaceHost> = Arc::new(ApiHost {
+            project: temp.0.to_string_lossy().into_owned(),
+            api: api.clone(),
+        });
+        let ctrl = AgentController::new(features, store, host, Some(temp.0.clone()));
+
+        ctrl.persist_honya_locked_term(&HonyaBibleEntry {
+            term: "結界".to_owned(),
+            translation: "Barrier".to_owned(),
+            policy: HonyaTermPolicy::Locked,
+            notes: None,
+            proposed_by: Some("tl-act1".to_owned()),
+            conflict: false,
+        })
+        .expect("persist lock");
+
+        let writes = api.writes.lock().expect("writes");
+        assert_eq!(writes.len(), 1);
+        let (reviewed, file, written) = &writes[0];
+        assert!(
+            !reviewed,
+            "user-initiated Lock must write unreviewed atomically"
+        );
+        assert_eq!(file, "GLOSSARY.md");
+        assert!(
+            written.contains(
+                "| Source | Target | Category | Policy | Keep as is | Forbidden | Notes |"
+            )
+        );
+        assert!(written.contains(
+            "| 結界 | Barrier | magic | hard_locked | — | Shield | Spell dome · Defensive spell |"
+        ));
+
+        let data = extract_honya_data_json(written).expect("honya data json");
+        assert_eq!(data["version"], 2);
+        assert_eq!(data["show"], "Frieren");
+        let terms = data["terms"].as_array().expect("terms array");
+        assert_eq!(
+            terms.len(),
+            2,
+            "locking 1 term must not drop existing terms"
+        );
+        assert_eq!(terms[0]["jp_term"], "魔王");
+        assert_eq!(terms[0]["romaji"], "maou");
+        assert_eq!(terms[0]["custom_tag"], "keep-me");
+        assert_eq!(terms[1]["jp_term"], "結界");
+        assert_eq!(terms[1]["translated_term"], "Barrier");
+        assert_eq!(terms[1]["policy"], "hard_locked");
+        assert_eq!(terms[1]["protected"], true);
+        assert_eq!(terms[1]["romaji"], "kekkai");
+        assert_eq!(terms[1]["category"], "magic");
+        assert_eq!(terms[1]["forbidden_translations"], json!(["Shield"]));
+        assert_eq!(terms[1]["context_rule"], "Spell dome");
+        assert_eq!(terms[1]["gloss"], "Defensive spell");
+        assert_eq!(terms[1]["extra_meta"], 42);
     }
 }

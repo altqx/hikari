@@ -37,16 +37,22 @@ pub enum BibleFilter {
 #[derive(Default)]
 pub struct HonyaBibleDrawerState {
     open: bool,
+    user_toggled: bool,
     filter: BibleFilter,
     lock_cb: Option<HonyaLockCb>,
+    project_terms: Vec<HonyaBibleEntry>,
+    project_characters: Vec<HonyaCharacterEntry>,
 }
 
 impl HonyaBibleDrawerState {
     pub fn new(open: bool) -> Self {
         Self {
             open,
+            user_toggled: false,
             filter: BibleFilter::All,
             lock_cb: None,
+            project_terms: Vec::new(),
+            project_characters: Vec::new(),
         }
     }
 
@@ -58,8 +64,30 @@ impl HonyaBibleDrawerState {
         self.open = open;
     }
 
+    pub fn user_toggled(&self) -> bool {
+        self.user_toggled
+    }
+
+    pub fn sync_default_open_for_studio(&mut self, is_studio: bool) -> bool {
+        if self.user_toggled {
+            return false;
+        }
+        if self.open != is_studio {
+            self.open = is_studio;
+            return true;
+        }
+        false
+    }
+
     pub fn toggle(&mut self) {
+        self.user_toggled = true;
         self.open = !self.open;
+    }
+
+    pub fn refresh_project_bible(&mut self, controller: &AgentController) {
+        let (terms, characters) = controller.read_project_honya_bible();
+        self.project_terms = terms;
+        self.project_characters = characters;
     }
 
     pub fn filter(&self) -> BibleFilter {
@@ -75,7 +103,7 @@ impl HonyaBibleDrawerState {
     }
 
     pub fn lock_term(
-        &self,
+        &mut self,
         controller: &AgentController,
         swarm_id: &str,
         entry: &HonyaBibleEntry,
@@ -90,11 +118,20 @@ impl HonyaBibleDrawerState {
                 entry: locked.clone(),
             },
         );
-        let _ = controller.persist_honya_locked_term(&locked);
+        if controller.persist_honya_locked_term(&locked).is_ok() {
+            self.refresh_project_bible(controller);
+        }
         if let Some(cb) = &self.lock_cb {
             cb(&locked, cx);
         }
         locked
+    }
+
+    pub fn merged_entries_cached(
+        &self,
+        snapshot: &SwarmSnapshot,
+    ) -> (Vec<HonyaBibleEntry>, Vec<HonyaCharacterEntry>) {
+        Self::merge_entries(&self.project_terms, &self.project_characters, snapshot)
     }
 
     pub fn merged_entries(
@@ -102,9 +139,17 @@ impl HonyaBibleDrawerState {
         snapshot: &SwarmSnapshot,
     ) -> (Vec<HonyaBibleEntry>, Vec<HonyaCharacterEntry>) {
         let (project_terms, project_chars) = controller.read_project_honya_bible();
+        Self::merge_entries(&project_terms, &project_chars, snapshot)
+    }
+
+    fn merge_entries(
+        project_terms: &[HonyaBibleEntry],
+        project_chars: &[HonyaCharacterEntry],
+        snapshot: &SwarmSnapshot,
+    ) -> (Vec<HonyaBibleEntry>, Vec<HonyaCharacterEntry>) {
         let mut by_term: BTreeMap<String, HonyaBibleEntry> = BTreeMap::new();
         for entry in project_terms {
-            by_term.insert(entry.term.clone(), entry);
+            by_term.insert(entry.term.clone(), entry.clone());
         }
         for entry in &snapshot.honya_bible {
             by_term.insert(entry.term.clone(), entry.clone());
@@ -118,7 +163,7 @@ impl HonyaBibleDrawerState {
 
         let mut by_char: BTreeMap<String, HonyaCharacterEntry> = BTreeMap::new();
         for ch in project_chars {
-            by_char.insert(ch.name.clone(), ch);
+            by_char.insert(ch.name.clone(), ch.clone());
         }
         for ch in &snapshot.honya_characters {
             by_char.insert(ch.name.clone(), ch.clone());
@@ -128,7 +173,6 @@ impl HonyaBibleDrawerState {
 
     pub fn render(
         &self,
-        controller: &AgentController,
         snapshot: &SwarmSnapshot,
         docked_side: bool,
         _window: &Window,
@@ -137,7 +181,7 @@ impl HonyaBibleDrawerState {
         let theme = active_theme(cx);
         let roles = theme.roles;
         let muted = colour_to_rgba(roles.muted());
-        let (terms, characters) = Self::merged_entries(controller, snapshot);
+        let (terms, characters) = self.merged_entries_cached(snapshot);
         let conflict_count = terms.iter().filter(|e| e.conflict).count();
 
         let header = flow_row(cx)

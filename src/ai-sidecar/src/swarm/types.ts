@@ -133,6 +133,15 @@ export interface HonyaBibleEntry {
     conflict?: boolean;
 }
 
+export interface HonyaCharacterEntry {
+    name: string;
+    translatedName: string;
+    pronouns?: string;
+    honorific?: string;
+    speechStyle?: string;
+    notes?: string;
+}
+
 export interface HonyaLiveSnapshot {
     glossaryTerms: number;
     lockedTerms: number;
@@ -176,6 +185,7 @@ export interface SwarmSnapshot {
     qaTimeline: QaTimelineEntry[];
     honyaBible: HonyaBibleEntry[];
     honya?: HonyaLiveSnapshot;
+    honyaCharacters?: HonyaCharacterEntry[];
     budget: SwarmBudgetSnapshot;
     reason?: string;
 }

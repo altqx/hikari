@@ -10,8 +10,8 @@ use gpui::{
 };
 use hikari_ai::agent_controller::AgentController;
 use hikari_ai::swarm::{
-    HonyaBibleEntry, SwarmCommand, SwarmRunState, SwarmSnapshot, SwarmTaskStatus, WorkerSnapshot,
-    WorkerState,
+    HonyaBibleEntry, HonyaCharacterEntry, SwarmCommand, SwarmRunState, SwarmSnapshot,
+    SwarmTaskStatus, WorkerSnapshot, WorkerState,
 };
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
@@ -63,7 +63,8 @@ impl SwarmOverviewView {
         cx: &mut Context<Self>,
     ) -> Self {
         let snapshot = controller.active_swarm_snapshot();
-        let bible = HonyaBibleDrawerState::new(layout_tier == PanelLayoutTier::Studio);
+        let mut bible = HonyaBibleDrawerState::new(layout_tier == PanelLayoutTier::Studio);
+        bible.refresh_project_bible(&controller);
         let qa = SwarmQaTimelineState::new(window, cx);
         Self {
             panel,
@@ -83,15 +84,49 @@ impl SwarmOverviewView {
 
     pub fn sync_from_controller(&mut self, cx: &mut Context<Self>) {
         let next = self.controller.active_swarm_snapshot();
-        if next != self.snapshot {
+        let snap_changed = next != self.snapshot;
+        let honya_changed = next.as_ref().map(|s| (&s.honya_bible, &s.honya_characters))
+            != self
+                .snapshot
+                .as_ref()
+                .map(|s| (&s.honya_bible, &s.honya_characters));
+        if snap_changed {
             self.snapshot = next;
+            if honya_changed {
+                self.bible.refresh_project_bible(&self.controller);
+            }
             cx.notify();
         }
+    }
+
+    pub fn refresh_project_bible(&mut self, cx: &mut Context<Self>) {
+        self.bible.refresh_project_bible(&self.controller);
+        cx.notify();
+    }
+
+    pub fn note_pending_approvals_changed(&mut self, cx: &mut Context<Self>) {
+        if self.snapshot.is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn cached_bible_entries(&self) -> (Vec<HonyaBibleEntry>, Vec<HonyaCharacterEntry>) {
+        self.snapshot
+            .as_ref()
+            .map(|snap| self.bible.merged_entries_cached(snap))
+            .unwrap_or_default()
     }
 
     pub fn set_layout_tier(&mut self, tier: PanelLayoutTier, cx: &mut Context<Self>) {
         if self.layout_tier != tier {
             self.layout_tier = tier;
+            if self
+                .bible
+                .sync_default_open_for_studio(tier == PanelLayoutTier::Studio)
+                && self.bible.is_open()
+            {
+                self.bible.refresh_project_bible(&self.controller);
+            }
             cx.notify();
         }
     }
@@ -121,6 +156,9 @@ impl SwarmOverviewView {
 
     pub fn toggle_bible_drawer(&mut self, cx: &mut Context<Self>) {
         self.bible.toggle();
+        if self.bible.is_open() {
+            self.bible.refresh_project_bible(&self.controller);
+        }
         cx.notify();
     }
 
@@ -876,10 +914,7 @@ impl Render for SwarmOverviewView {
             .flex_col()
             .child(self.render_work_matrix(&snapshot, window, cx))
             .when(inline_bible, |col| {
-                col.child(
-                    self.bible
-                        .render(&self.controller, &snapshot, false, window, cx),
-                )
+                col.child(self.bible.render(&snapshot, false, window, cx))
             });
 
         let main_area = scroll_area(
@@ -894,10 +929,7 @@ impl Render for SwarmOverviewView {
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.bible_scroll)
-                .child(
-                    self.bible
-                        .render(&self.controller, &snapshot, true, window, cx),
-                );
+                .child(self.bible.render(&snapshot, true, window, cx));
             let bible_pane = scroll_area(
                 div().flex_none().w(px(STUDIO_BIBLE_WIDTH_PX)).h_full(),
                 bible_body,

@@ -494,6 +494,18 @@ impl SwarmProjection {
             .or_else(|| self.swarms.values().next_back())
     }
 
+    pub fn snapshot_for_session(&self, session_id: &str) -> Option<&SwarmSnapshot> {
+        if let Some(active) = self.active_snapshot()
+            && active.session_id == session_id
+        {
+            return Some(active);
+        }
+        self.swarms
+            .values()
+            .rev()
+            .find(|snap| snap.session_id == session_id)
+    }
+
     pub fn snapshots(&self) -> Vec<SwarmSnapshot> {
         self.swarms.values().cloned().collect()
     }

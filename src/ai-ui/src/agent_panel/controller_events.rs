@@ -305,6 +305,13 @@ impl AgentPanelView {
         }
         if dirty.swarm_changed || dirty.current_changed || dirty.settings_changed {
             self.sync_swarm_views(cx);
+            if dirty.current_changed {
+                self.swarm_overview
+                    .update(cx, |view, cx| view.refresh_project_bible(cx));
+            }
+        } else if dock_changed || dirty.asked {
+            self.swarm_overview
+                .update(cx, |view, cx| view.note_pending_approvals_changed(cx));
         }
         if timeline_dirty || dock_changed {
             cx.notify();

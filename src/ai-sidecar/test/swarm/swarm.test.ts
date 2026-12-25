@@ -525,6 +525,61 @@ describe("$swarm runtime", () => {
         expect(deliveredBodies[1]).toEqual(["@tl-1 urgent glossary change"]);
     });
 
+    test("pauseWorker preserves queued mentions across resumeWorker, resumeAll, and stopAll transitions paused workers", async () => {
+        const w1Started = deferred<void>();
+        const w1Gate = deferred<WorkerTurnResult>();
+        const w2Delivered: string[][] = [];
+
+        const swarm = new SwarmRuntime({
+            sessionId: "sess-pause-wake",
+            coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
+            coordinatorMode: "auto",
+            maxActiveWorkers: 1,
+            runWorkerTurn: async (ctx) => {
+                if (ctx.worker.name === "w1") {
+                    w1Started.resolve();
+                    return w1Gate.promise;
+                }
+                w2Delivered.push(ctx.unreadMessages.map((m) => m.body));
+                return { replyText: "w2 done" };
+            },
+        });
+
+        swarm.addWorkers({
+            name: "w1",
+            brief: "Hold slot",
+            scope: { kind: "readOnly" },
+        });
+        await w1Started.promise;
+
+        swarm.addWorkers({
+            name: "w2",
+            brief: "Queued behind w1",
+            scope: { kind: "readOnly" },
+        });
+        swarm.pauseWorker("w2", "hold");
+        w1Gate.resolve({ replyText: "w1 done" });
+        await swarm.settle();
+        expect(w2Delivered).toHaveLength(0);
+
+        swarm.pauseAll();
+        swarm.post({ from: "coordinator", body: "@w2 extra note while paused" });
+        swarm.resumeAll();
+        await swarm.settle();
+        expect(w2Delivered).toHaveLength(0);
+
+        swarm.resumeWorker("w2");
+        await swarm.settle();
+        expect(w2Delivered).toHaveLength(1);
+        expect(w2Delivered[0]?.some((b) => b.includes("Queued behind w1"))).toBe(true);
+        expect(w2Delivered[0]?.some((b) => b.includes("extra note while paused"))).toBe(true);
+
+        swarm.pauseWorker("w2", "pause before stop");
+        expect(swarm.snapshot().workers.find((w) => w.name === "w2")?.state).toBe("paused");
+        swarm.stopAll("emergency");
+        expect(swarm.snapshot().workers.find((w) => w.name === "w2")?.state).toBe("stopped");
+    });
+
     test("enforces caller authorization, atomic swarm_model, anti-spoofing, and Sidecar mode ceiling", async () => {
         const events: SwarmEvent[] = [];
         const holdGate = deferred<WorkerTurnResult>();
