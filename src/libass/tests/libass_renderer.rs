@@ -1755,3 +1755,169 @@ fn frame_tools_render_crop_and_ink_bounds() {
     assert!(word_bounds.x > 30);
     assert!(overlay_bounds(&renderer.render(60_000_000, 96, 64).expect("empty")).is_none());
 }
+
+#[test]
+fn render_into_per_slot_drawn_boxes_match_fresh_render_across_shrink_move_empty_and_resize() {
+    use hikari_video::subtitle_render::SubtitleDirtyRect;
+
+    let script = concat!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n",
+        "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, ",
+        "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, ",
+        "Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: S,ForkTest Sym0020,24,&H0030A0E0,&H000000FF,&H00000000,&H00000000,",
+        "0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:00.00,0:00:02.00,S,,0,0,0,,{\\pos(8,8)\\p1}m 0 0 l 40 0 40 24 0 24{\\p0}\n",
+        "Dialogue: 0,0:00:00.00,0:00:01.00,S,,0,0,0,,{\\pos(260,140)\\p1}m 0 0 l 44 0 44 26 0 26{\\p0}\n",
+        "Dialogue: 0,0:00:01.00,0:00:03.00,S,,0,0,0,,{\\move(40,120,240,20)\\p1}m 0 0 l 20 0 20 14 0 14{\\p0}\n",
+        "Dialogue: 0,0:00:04.00,0:00:05.00,S,,0,0,0,,{\\pos(140,80)\\p1}m 0 0 l 30 0 30 16 0 16{\\p0}\n",
+        "Dialogue: 0,0:00:05.00,0:00:06.00,S,,0,0,0,,{\\pos(0,0)\\p1}m 0 0 l 8 0 8 8 0 8{\\p0}\n",
+        "Dialogue: 0,0:00:05.00,0:00:06.00,S,,0,0,0,,{\\pos(312,172)\\p1}m 0 0 l 8 0 8 8 0 8{\\p0}\n",
+    );
+
+    let mut pooled = LibassRenderer::new();
+    let mut fresh = LibassRenderer::new();
+    let configure = |r: &mut LibassRenderer, w: u32, h: u32| {
+        r.configure(&SubtitleRenderConfig {
+            frame_width: w,
+            frame_height: h,
+            storage_width: w,
+            storage_height: h,
+            system_fonts: false,
+            default_family: Some(TEST_FONT_FAMILY.to_owned()),
+            ..SubtitleRenderConfig::default()
+        })
+        .expect("configure");
+    };
+    for r in [&mut pooled, &mut fresh] {
+        configure(r, 320, 180);
+        r.add_memory_font(TEST_FONT_FAMILY, &test_font());
+        r.set_script(script.as_bytes()).expect("set_script");
+    }
+
+    let mut slots = [vec![0u8; 320 * 180 * 4], vec![0u8; 320 * 180 * 4]];
+    let mut prev_dirty: [Option<SubtitleDirtyRect>; 2] = [None, None];
+    let timeline = [200i64, 500, 1200, 1800, 2500, 3500, 4200, 3500, 500];
+    for (step, &pts_ms) in timeline.iter().enumerate() {
+        let slot = step % 2;
+        let mut surface = SubtitleSurface {
+            width: 320,
+            height: 180,
+            stride_bytes: 320 * 4,
+            rgba8_premul: &mut slots[slot],
+        };
+        let status = pooled
+            .render_into(pts_ms, prev_dirty[slot], &mut surface)
+            .expect("pooled render_into");
+        match status {
+            SubtitleRenderStatus::Rendered { drawn_bounds, .. } => {
+                prev_dirty[slot] = Some(drawn_bounds);
+            }
+            SubtitleRenderStatus::Empty { .. } => {
+                prev_dirty[slot] = None;
+                assert!(
+                    slots[slot].iter().all(|&b| b == 0),
+                    "empty frame at step={step} pts={pts_ms} left stale pixels"
+                );
+            }
+            SubtitleRenderStatus::Unchanged => {}
+        }
+
+        let mut expected = vec![0u8; 320 * 180 * 4];
+        let mut ref_surface = SubtitleSurface {
+            width: 320,
+            height: 180,
+            stride_bytes: 320 * 4,
+            rgba8_premul: &mut expected,
+        };
+        let _ = fresh
+            .render_into(pts_ms, None, &mut ref_surface)
+            .expect("fresh render_into");
+        assert_eq!(
+            slots[slot], expected,
+            "per-slot DrawnBoxes mismatch at step={step} slot={slot} pts={pts_ms}"
+        );
+    }
+
+    let full_dirty = SubtitleDirtyRect {
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 180,
+    };
+    {
+        let mut corner_surface = SubtitleSurface {
+            width: 320,
+            height: 180,
+            stride_bytes: 320 * 4,
+            rgba8_premul: &mut slots[0],
+        };
+        let corner_st = pooled
+            .render_into(5200, prev_dirty[0], &mut corner_surface)
+            .expect("corner full-union render");
+        assert!(matches!(
+            corner_st,
+            SubtitleRenderStatus::Rendered { drawn_bounds, .. } if drawn_bounds == full_dirty
+        ));
+    }
+    slots[0].fill(0x5a);
+    let mut surface = SubtitleSurface {
+        width: 320,
+        height: 180,
+        stride_bytes: 320 * 4,
+        rgba8_premul: &mut slots[0],
+    };
+    let st = pooled
+        .render_into(4500, Some(full_dirty), &mut surface)
+        .expect("fallback full clear");
+    assert!(matches!(st, SubtitleRenderStatus::Rendered { .. }));
+    let mut expected = vec![0u8; 320 * 180 * 4];
+    let mut ref_surface = SubtitleSurface {
+        width: 320,
+        height: 180,
+        stride_bytes: 320 * 4,
+        rgba8_premul: &mut expected,
+    };
+    let _ = fresh
+        .render_into(4500, None, &mut ref_surface)
+        .expect("fresh 4500");
+    assert_eq!(
+        slots[0], expected,
+        "mismatched prev_dirty must clear full rect"
+    );
+
+    configure(&mut pooled, 192, 108);
+    configure(&mut fresh, 192, 108);
+    let mut resized = vec![0xffu8; 192 * 108 * 4];
+    let mut resized_surface = SubtitleSurface {
+        width: 192,
+        height: 108,
+        stride_bytes: 192 * 4,
+        rgba8_premul: &mut resized,
+    };
+    let st = pooled
+        .render_into(
+            200,
+            Some(SubtitleDirtyRect {
+                x: 0,
+                y: 0,
+                width: 192,
+                height: 108,
+            }),
+            &mut resized_surface,
+        )
+        .expect("resized render");
+    assert!(matches!(st, SubtitleRenderStatus::Rendered { .. }));
+    let mut expected_resized = vec![0u8; 192 * 108 * 4];
+    let mut ref_resized = SubtitleSurface {
+        width: 192,
+        height: 108,
+        stride_bytes: 192 * 4,
+        rgba8_premul: &mut expected_resized,
+    };
+    let _ = fresh
+        .render_into(200, None, &mut ref_resized)
+        .expect("fresh resized");
+    assert_eq!(resized, expected_resized, "resized render_into mismatch");
+}

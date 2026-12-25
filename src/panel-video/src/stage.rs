@@ -476,6 +476,9 @@ impl Element for VideoStageElement {
                 window.with_content_mask(mask, |window| {
                     window.paint_video_frame(image_bounds, SUBTITLE_SURFACE_ID, subtitle_frame);
                 });
+                if let Some(source) = &self.input.source {
+                    source.on_subtitle_overlay_painted(generation);
+                }
                 let mut shared = self.input.shared.borrow_mut();
                 shared.stats.subtitle_paints += 1;
                 shared.stats.last_subtitle_generation = Some(generation);

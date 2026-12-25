@@ -1,10 +1,12 @@
 use hikari_video::overlay::{OverlayFrame, PixelOrder, PixelRect, blend_ass_bitmap_plain};
 #[cfg(not(target_arch = "x86_64"))]
 use hikari_video::overlay::{composite_overlay_plain, premultiply_straight_alpha_plain};
-use rayon::prelude::*;
+use std::cell::UnsafeCell;
+use std::ffi::c_void;
 use std::ptr;
-use std::sync::OnceLock;
-use std::thread;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::thread::{self, Thread};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlendPath {
@@ -194,42 +196,49 @@ pub fn composite_overlay(
         let rows = y1 - y0;
         let pixels = rows.saturating_mul(x1 - x0);
         if rows >= PARALLEL_MIN_HEIGHT
-            && pixels >= PARALLEL_MIN_CLEAR_PIXELS
+            && pixels >= PARALLEL_MIN_COMPOSITE_PIXELS
             && let Some(pool) = overlay_pool()
-            && let Some(band_bytes) = BAND_ROWS.checked_mul(stride)
         {
-            let dst_start = y0 * stride;
-            let dst_end = (y1 - 1) * stride + x1 * 4;
-            let dst_slice = &mut bgra[dst_start..dst_end];
-            let src_stride = overlay.stride;
-            pool.install(|| {
-                dst_slice.par_chunks_mut(band_bytes).enumerate().for_each(
-                    |(band_idx, band_dst)| {
-                        let by0 = y0 + band_idx * BAND_ROWS;
-                        let by1 = (by0 + BAND_ROWS).min(y1);
-                        let band_rows = by1 - by0;
-                        let src_start = by0 * src_stride;
-                        let src_end = (by1 - 1) * src_stride + x1 * 4;
-                        let band_src = &src[src_start..src_end];
+            let band_count = rows.div_ceil(BAND_ROWS);
+            let extra = pool.workers_for(pixels, COMPOSITE_PIXELS_PER_WORKER, band_count);
+            if extra > 0 {
+                let dst_base = bgra.as_mut_ptr() as usize;
+                let src_base = src.as_ptr() as usize;
+                let src_stride = overlay.stride;
+                let next = AtomicUsize::new(0);
+                pool.run(extra, &|| loop {
+                    let band_idx = next.fetch_add(1, Ordering::Relaxed);
+                    if band_idx >= band_count {
+                        break;
+                    }
+                    let by0 = y0 + band_idx * BAND_ROWS;
+                    let by1 = (by0 + BAND_ROWS).min(y1);
+                    let band_rows = by1 - by0;
+                    let dst_len = (band_rows - 1) * stride + x1 * 4;
+                    let src_len = (band_rows - 1) * src_stride + x1 * 4;
+                    // SAFETY: each `band_idx` owns a disjoint row range `[by0..by1)` within validated `bgra`/`src`.
+                    unsafe {
+                        let band_dst = std::slice::from_raw_parts_mut(
+                            (dst_base + by0 * stride) as *mut u8,
+                            dst_len,
+                        );
+                        let band_src = std::slice::from_raw_parts(
+                            (src_base + by0 * src_stride) as *const u8,
+                            src_len,
+                        );
                         if use_avx2 {
-                            // SAFETY: runtime AVX2 check passed and band slices are bounds-checked.
-                            unsafe {
-                                x86::composite_avx2(
-                                    band_src, src_stride, band_dst, stride, x0, x1, 0, band_rows,
-                                );
-                            }
+                            x86::composite_avx2(
+                                band_src, src_stride, band_dst, stride, x0, x1, 0, band_rows,
+                            );
                         } else {
-                            // SAFETY: SSE2 is baseline on x86_64 and band slices are bounds-checked.
-                            unsafe {
-                                x86::composite_sse2(
-                                    band_src, src_stride, band_dst, stride, x0, x1, 0, band_rows,
-                                );
-                            }
+                            x86::composite_sse2(
+                                band_src, src_stride, band_dst, stride, x0, x1, 0, band_rows,
+                            );
                         }
-                    },
-                );
-            });
-            return;
+                    }
+                });
+                return;
+            }
         }
         if use_avx2 {
             // SAFETY: runtime AVX2 check passed and slice/region bounds were validated above.
@@ -1027,23 +1036,230 @@ unsafe impl Send for ClippedBitmap {}
 const BAND_ROWS: usize = 64;
 const MAX_OVERLAY_THREADS: usize = 6;
 const PARALLEL_MIN_HEIGHT: usize = 256;
+#[cfg(target_arch = "x86_64")]
+const PARALLEL_MIN_COMPOSITE_PIXELS: usize = 262_144;
+#[cfg(target_arch = "x86_64")]
+const COMPOSITE_PIXELS_PER_WORKER: usize = 327_680;
 const PARALLEL_MIN_BLEND_PIXELS: usize = 196_608;
 const PARALLEL_MIN_CLEAR_PIXELS: usize = 262_144;
+const PARALLEL_PIXELS_PER_WORKER: usize = 262_144;
 
-pub(crate) fn overlay_pool() -> Option<&'static rayon::ThreadPool> {
-    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+const SLOT_IDLE: u8 = 0;
+const SLOT_RUNNING: u8 = 1;
+
+struct BatchSync {
+    remaining: AtomicUsize,
+    caller: Thread,
+}
+
+#[derive(Clone, Copy)]
+struct WorkerTask {
+    data: *const c_void,
+    call: unsafe fn(*const c_void),
+    batch: *const BatchSync,
+}
+
+// SAFETY: `WorkerTask` pointers are only read by workers while the caller's join guard blocks on `batch.remaining == 0`.
+unsafe impl Send for WorkerTask {}
+
+struct WorkerSlot {
+    state: AtomicU8,
+    panicked: AtomicBool,
+    task: UnsafeCell<Option<WorkerTask>>,
+    thread: OnceLock<Thread>,
+}
+
+// SAFETY: `task` is only written by the exclusive slot owner while `state == SLOT_IDLE` and read by the worker while `state == SLOT_RUNNING`.
+unsafe impl Sync for WorkerSlot {}
+
+fn worker_main(slot: &'static WorkerSlot) {
+    loop {
+        while slot.state.load(Ordering::Acquire) != SLOT_RUNNING {
+            thread::park();
+        }
+        // SAFETY: `state == SLOT_RUNNING` transfers exclusive read ownership of `slot.task` to this worker.
+        let task = unsafe { (*slot.task.get()).take() }.expect("task present");
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: caller's join guard keeps `task.data` live until `batch.remaining` reaches 0.
+            unsafe { (task.call)(task.data) };
+        }))
+        .is_err();
+        slot.panicked.store(panicked, Ordering::Release);
+        // SAFETY: `batch` stays alive on the caller's stack until `remaining.fetch_sub(1)` below completes.
+        let (caller, is_last) = unsafe {
+            let batch = &*task.batch;
+            let caller = batch.caller.clone();
+            slot.state.store(SLOT_IDLE, Ordering::Release);
+            let is_last = batch.remaining.fetch_sub(1, Ordering::AcqRel) == 1;
+            (caller, is_last)
+        };
+        if is_last {
+            caller.unpark();
+        }
+    }
+}
+
+pub(crate) struct OverlayPool {
+    slots: &'static [WorkerSlot],
+    idle: Mutex<Vec<usize>>,
+}
+
+impl OverlayPool {
+    fn new(threads: usize) -> Option<Self> {
+        let workers = threads.saturating_sub(1).min(MAX_OVERLAY_THREADS - 1);
+        if workers == 0 {
+            return None;
+        }
+        let mut slots = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            slots.push(WorkerSlot {
+                state: AtomicU8::new(SLOT_IDLE),
+                panicked: AtomicBool::new(false),
+                task: UnsafeCell::new(None),
+                thread: OnceLock::new(),
+            });
+        }
+        let slots: &'static [WorkerSlot] = Box::leak(slots.into_boxed_slice());
+        let mut idle = Vec::with_capacity(workers);
+        for (idx, slot) in slots.iter().enumerate() {
+            if let Ok(handle) = thread::Builder::new()
+                .name(format!("hikari-libass-blend-{idx}"))
+                .spawn(move || worker_main(slot))
+            {
+                let _ = slot.thread.set(handle.thread().clone());
+                idle.push(idx);
+            }
+        }
+        if idle.is_empty() {
+            return None;
+        }
+        Some(Self {
+            slots,
+            idle: Mutex::new(idle),
+        })
+    }
+
+    #[cfg(any(feature = "vcpkg", test))]
+    pub(crate) fn max_threads(&self) -> usize {
+        self.slots.len() + 1
+    }
+
+    pub(crate) fn workers_for(&self, work: usize, work_per_worker: usize, items: usize) -> usize {
+        if items <= 1 {
+            return 0;
+        }
+        let by_work = work / work_per_worker.max(1);
+        by_work.min(items - 1).min(self.slots.len())
+    }
+
+    pub(crate) fn run<F: Fn() + Sync>(&self, extra_workers: usize, f: &F) {
+        if extra_workers == 0 {
+            f();
+            return;
+        }
+        let want = extra_workers.min(self.slots.len());
+        let mut claimed = [0usize; MAX_OVERLAY_THREADS];
+        let mut total_claimed = 0usize;
+        {
+            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+            while total_claimed < want {
+                let Some(idx) = idle.pop() else {
+                    break;
+                };
+                claimed[total_claimed] = idx;
+                total_claimed += 1;
+            }
+        }
+        if total_claimed == 0 {
+            f();
+            return;
+        }
+
+        unsafe fn invoke<F: Fn() + Sync>(data: *const c_void) {
+            // SAFETY: caller's join guard keeps `data` alive until `batch.remaining` reaches 0.
+            let f = unsafe { &*data.cast::<F>() };
+            f();
+        }
+
+        struct JoinGuard<'a> {
+            pool: &'a OverlayPool,
+            batch: &'a BatchSync,
+            claimed: [usize; MAX_OVERLAY_THREADS],
+            total_claimed: usize,
+            active: bool,
+        }
+
+        impl Drop for JoinGuard<'_> {
+            fn drop(&mut self) {
+                if self.active {
+                    while self.batch.remaining.load(Ordering::Acquire) != 0 {
+                        thread::park();
+                    }
+                }
+                if self.total_claimed > 0 {
+                    let mut idle = self.pool.idle.lock().unwrap_or_else(|e| e.into_inner());
+                    idle.extend_from_slice(&self.claimed[..self.total_claimed]);
+                }
+            }
+        }
+
+        let batch = BatchSync {
+            remaining: AtomicUsize::new(total_claimed),
+            caller: thread::current(),
+        };
+        let task = WorkerTask {
+            data: ptr::from_ref(f).cast::<c_void>(),
+            call: invoke::<F>,
+            batch: ptr::from_ref(&batch),
+        };
+        let mut join = JoinGuard {
+            pool: self,
+            batch: &batch,
+            claimed,
+            total_claimed,
+            active: true,
+        };
+        for &idx in &claimed[..total_claimed] {
+            let slot = &self.slots[idx];
+            slot.panicked.store(false, Ordering::Relaxed);
+            // SAFETY: `idx` was exclusively popped from `self.idle` so `state == SLOT_IDLE`.
+            unsafe {
+                *slot.task.get() = Some(task);
+            }
+            slot.state.store(SLOT_RUNNING, Ordering::Release);
+            if let Some(worker) = slot.thread.get() {
+                worker.unpark();
+            }
+        }
+
+        f();
+
+        while batch.remaining.load(Ordering::Acquire) != 0 {
+            thread::park();
+        }
+        join.active = false;
+        let mut worker_panicked = false;
+        for &idx in &claimed[..total_claimed] {
+            worker_panicked |= self.slots[idx].panicked.load(Ordering::Acquire);
+        }
+        {
+            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+            idle.extend_from_slice(&claimed[..total_claimed]);
+        }
+        join.total_claimed = 0;
+        if worker_panicked {
+            panic!("overlay worker thread panicked");
+        }
+    }
+}
+
+pub(crate) fn overlay_pool() -> Option<&'static OverlayPool> {
+    static POOL: OnceLock<Option<OverlayPool>> = OnceLock::new();
     POOL.get_or_init(|| {
         let threads = thread::available_parallelism()
             .map_or(1, |n| n.get())
             .clamp(1, MAX_OVERLAY_THREADS);
-        if threads <= 1 {
-            return None;
-        }
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name(|idx| format!("hikari-libass-blend-{idx}"))
-            .build()
-            .ok()
+        OverlayPool::new(threads)
     })
     .as_ref()
 }
@@ -1166,7 +1382,7 @@ unsafe fn blend_raw_with_path(
 }
 
 /// Clears `prev_boxes` and blends `bitmaps` into `dst` in cache-sized horizontal bands,
-/// dispatching across a dedicated `rayon::ThreadPool` for large frames.
+/// dispatching across a park-immediately worker pool for large frames.
 ///
 /// # Safety
 /// Every `ClippedBitmap` in `bitmaps` must have a valid `src_ptr` readable for
@@ -1181,6 +1397,34 @@ pub unsafe fn clear_and_blend_bands(
     bitmaps: &[ClippedBitmap],
     order: PixelOrder,
     path: BlendPath,
+) {
+    // SAFETY: caller upholds `clear_and_blend_bands_ex` preconditions.
+    unsafe {
+        clear_and_blend_bands_ex(
+            dst,
+            dst_stride,
+            frame_width,
+            frame_height,
+            prev_boxes,
+            bitmaps,
+            order,
+            path,
+            true,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn clear_and_blend_bands_ex(
+    dst: &mut [u8],
+    dst_stride: usize,
+    frame_width: usize,
+    frame_height: usize,
+    prev_boxes: &[PixelRect],
+    bitmaps: &[ClippedBitmap],
+    order: PixelOrder,
+    path: BlendPath,
+    allow_parallel: bool,
 ) {
     if frame_width == 0 || frame_height == 0 || (prev_boxes.is_empty() && bitmaps.is_empty()) {
         return;
@@ -1241,17 +1485,20 @@ pub unsafe fn clear_and_blend_bands(
 
     let active_dst = &mut dst[..min_dst_len];
     let band_bytes = BAND_ROWS.checked_mul(dst_stride);
-    let use_parallel = frame_height >= PARALLEL_MIN_HEIGHT
+    let work_pixels = blend_pixels.saturating_add(clear_pixels / 2);
+    let use_parallel = allow_parallel
+        && frame_height >= PARALLEL_MIN_HEIGHT
+        && work_pixels >= PARALLEL_PIXELS_PER_WORKER
         && (blend_pixels >= PARALLEL_MIN_BLEND_PIXELS || clear_pixels >= PARALLEL_MIN_CLEAR_PIXELS);
 
     if use_parallel && let (Some(pool), Some(band_bytes)) = (overlay_pool(), band_bytes) {
-        let mut active: Vec<(usize, &mut [u8])> = active_dst
+        let active: Vec<(usize, usize, usize)> = active_dst
             .chunks_mut(band_bytes)
             .enumerate()
-            .filter(|(band_idx, _)| {
+            .filter_map(|(band_idx, band_dst)| {
                 let by0 = band_idx * BAND_ROWS;
                 let by1 = (by0 + BAND_ROWS).min(frame_height);
-                prev_boxes.iter().any(|rect| {
+                let has_work = prev_boxes.iter().any(|rect| {
                     !rect.is_empty()
                         && rect.x >= 0
                         && rect.y >= 0
@@ -1259,40 +1506,34 @@ pub unsafe fn clear_and_blend_bands(
                         && (rect.y as usize).saturating_add(rect.height as usize) > by0
                 }) || bitmaps.iter().any(|bm| {
                     bm.height > 0 && bm.dst_y < by1 && bm.dst_y.saturating_add(bm.height) > by0
-                })
+                });
+                has_work.then_some((band_idx, band_dst.as_mut_ptr() as usize, band_dst.len()))
             })
             .collect();
-        let run_chunk = |chunk: &mut [(usize, &mut [u8])]| {
-            for (band_idx, band_dst) in chunk {
-                let by0 = *band_idx * BAND_ROWS;
-                let by1 = (by0 + BAND_ROWS).min(frame_height);
-                // SAFETY: all bounds validated above and `band_dst` exclusively owns `[by0..by1)`.
-                unsafe {
-                    render_band(
-                        band_dst,
-                        dst_stride,
-                        prev_boxes,
-                        bitmaps,
-                        order,
-                        effective_path,
-                        by0,
-                        by1,
-                    );
-                }
+        let extra = pool.workers_for(work_pixels, PARALLEL_PIXELS_PER_WORKER, active.len());
+        let next = AtomicUsize::new(0);
+        pool.run(extra, &|| loop {
+            let idx = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&(band_idx, ptr_addr, len)) = active.get(idx) else {
+                break;
+            };
+            let by0 = band_idx * BAND_ROWS;
+            let by1 = (by0 + BAND_ROWS).min(frame_height);
+            // SAFETY: each `active` entry came from a disjoint `chunks_mut` slice of `active_dst`
+            // and is claimed by at most one thread via `next.fetch_add`.
+            unsafe {
+                let band_dst = std::slice::from_raw_parts_mut(ptr_addr as *mut u8, len);
+                render_band(
+                    band_dst,
+                    dst_stride,
+                    prev_boxes,
+                    bitmaps,
+                    order,
+                    effective_path,
+                    by0,
+                    by1,
+                );
             }
-        };
-        if active.len() <= 1 {
-            run_chunk(&mut active);
-            return;
-        }
-        let chunk_len = active.len().div_ceil(pool.current_num_threads());
-        let mut chunks = active.chunks_mut(chunk_len);
-        let first = chunks.next().expect("non-empty active bands");
-        pool.in_place_scope(|scope| {
-            for chunk in chunks {
-                scope.spawn(move |_| run_chunk(chunk));
-            }
-            run_chunk(first);
         });
         return;
     }
@@ -1385,5 +1626,129 @@ pub fn clear_and_blend_slices(
             order,
             path,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn park_pool_handles_concurrent_dispatch_panics_and_serial_parallel_parity() {
+        let Some(pool) = overlay_pool() else {
+            return;
+        };
+
+        let mut handles = Vec::new();
+        for caller_id in 0..4usize {
+            handles.push(thread::spawn(move || {
+                let items = 128usize;
+                let counts: Vec<AtomicUsize> = (0..items).map(|_| AtomicUsize::new(0)).collect();
+                let next = AtomicUsize::new(0);
+                let extra = pool.max_threads().saturating_sub(1);
+                pool.run(extra, &|| loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= items {
+                        break;
+                    }
+                    counts[i].fetch_add(1, Ordering::Relaxed);
+                });
+                for (i, slot) in counts.iter().enumerate() {
+                    assert_eq!(
+                        slot.load(Ordering::Relaxed),
+                        1,
+                        "caller={caller_id} item={i}"
+                    );
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("concurrent caller joined");
+        }
+
+        let panic_once = AtomicBool::new(false);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pool.run(2, &|| {
+                if !panic_once.swap(true, Ordering::AcqRel) {
+                    panic!("deliberate worker panic");
+                }
+            });
+        }));
+        assert!(panicked.is_err());
+
+        let after_items = 64usize;
+        let seen: Vec<AtomicUsize> = (0..after_items).map(|_| AtomicUsize::new(0)).collect();
+        let next = AtomicUsize::new(0);
+        pool.run(pool.max_threads().saturating_sub(1), &|| loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= after_items {
+                break;
+            }
+            seen[i].fetch_add(1, Ordering::Relaxed);
+        });
+        assert!(seen.iter().all(|c| c.load(Ordering::Relaxed) == 1));
+
+        let (w, h) = (1024usize, 512usize);
+        let stride = w * 4;
+        let prev = [
+            PixelRect::new(16, 16, 400, 200),
+            PixelRect::new(500, 240, 480, 240),
+        ];
+        let cov_a: Vec<u8> = (0..(500 * 220)).map(|i| ((i * 29) & 0xff) as u8).collect();
+        let cov_b: Vec<u8> = (0..(600 * 240)).map(|i| ((i * 53) & 0xff) as u8).collect();
+        let bitmaps = [
+            ClippedBitmap {
+                dst_x: 24,
+                dst_y: 20,
+                width: 500,
+                height: 220,
+                src_ptr: cov_a.as_ptr(),
+                src_stride: 500,
+                color: 0xe070_2040,
+            },
+            ClippedBitmap {
+                dst_x: 380,
+                dst_y: 200,
+                width: 600,
+                height: 240,
+                src_ptr: cov_b.as_ptr(),
+                src_stride: 600,
+                color: 0x20c0_ff00,
+            },
+        ];
+        for order in [PixelOrder::Bgra, PixelOrder::Rgba] {
+            let initial: Vec<u8> = (0..stride * h).map(|i| ((i * 13) & 0xff) as u8).collect();
+            let mut serial = initial.clone();
+            let mut parallel = initial;
+            // SAFETY: `cov_a` and `cov_b` outlive both calls and fit within `w x h`.
+            unsafe {
+                clear_and_blend_bands_ex(
+                    &mut serial,
+                    stride,
+                    w,
+                    h,
+                    &prev,
+                    &bitmaps,
+                    order,
+                    blend_path(),
+                    false,
+                );
+                clear_and_blend_bands_ex(
+                    &mut parallel,
+                    stride,
+                    w,
+                    h,
+                    &prev,
+                    &bitmaps,
+                    order,
+                    blend_path(),
+                    true,
+                );
+            }
+            assert_eq!(
+                parallel, serial,
+                "serial vs parallel mismatch for {order:?}"
+            );
+        }
     }
 }

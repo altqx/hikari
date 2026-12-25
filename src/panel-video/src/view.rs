@@ -2248,7 +2248,7 @@ impl VideoPanelView {
         }
         self.vsync_driver = Some(driver);
         if let Some(source) = self.active_source(cx) {
-            source.use_window_memory(window.video_uploads());
+            source.use_window_memory(Some(driver), window.video_uploads());
         }
         let weak = cx.entity().downgrade();
         window.on_next_frame(move |window, cx| {

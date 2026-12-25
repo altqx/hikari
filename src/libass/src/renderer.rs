@@ -1,4 +1,4 @@
-use crate::blend::{ClippedBitmap, blend_path, clear_and_blend_bands, overlay_pool};
+use crate::blend::{ClippedBitmap, blend_path, clear_and_blend_bands_ex, overlay_pool};
 use crate::stacking::{ReplayPlan, StackingState};
 use crate::sys::{
     self, ASS_Event, ASS_FontDiagnostics, ASS_FontSelection, ASS_Image, ASS_Library, ASS_Renderer,
@@ -7,8 +7,8 @@ use crate::sys::{
 use hikari_fonts::subtitle_fonts_generation;
 use hikari_seams::{ServiceError, SubtitleRenderer, SubtitleRendererFactory};
 use hikari_video::overlay::{
-    FontLease, OverlayBuffers, OverlayFrame, OverlayPixels, PixelOrder, PixelRect, RenderCost,
-    RenderError, RenderSnapshot,
+    DrawnBoxes, FontLease, OverlayBuffers, OverlayFrame, OverlayPixels, PixelOrder, PixelRect,
+    RenderCost, RenderError, RenderSnapshot,
 };
 use hikari_video::subtitle_render::{
     FontDiagnostic, SubtitleAtlas, SubtitleAtlasQuad, SubtitleAtlasStatus, SubtitleDirtyRect,
@@ -27,6 +27,14 @@ const MAX_DIMENSION: i32 = 16_384;
 const MAX_CACHED_TRACKS: usize = 3;
 const MAX_TRACK_BYTES: usize = 128 << 20;
 const DEFAULT_BITMAP_CACHE_MIB: c_int = 128;
+const MAX_SURFACE_SLOTS: usize = 16;
+const DISPATCH_LARGE_FRAME_PIXELS: usize = 1920 * 1080 + 1;
+const DISPATCH_MIN_JOBS: c_uint = 4;
+const DISPATCH_PLAYBACK_IDLE_MS: u128 = 12;
+
+struct DispatchHints {
+    parallel: AtomicBool,
+}
 
 pub fn library_version() -> i32 {
     // SAFETY: pure C getter with no preconditions.
@@ -49,7 +57,7 @@ impl FrameJobs {
 }
 
 unsafe extern "C" fn dispatch_frame(
-    _: *mut c_void,
+    user_data: *mut c_void,
     job: Option<sys::FrameJob>,
     data: *mut c_void,
     count: c_uint,
@@ -64,19 +72,33 @@ unsafe extern "C" fn dispatch_frame(
         return -1;
     }
     std::panic::catch_unwind(|| {
-        let Some(pool) = overlay_pool() else {
-            return -1;
-        };
         let jobs = FrameJobs { job, data };
         if count == 1 {
             jobs.run(0);
             return 0;
         }
+        let allow_parallel = if user_data.is_null() {
+            true
+        } else {
+            // SAFETY: `user_data` points to `Engine`'s heap-pinned `DispatchHints` while the dispatcher is registered.
+            unsafe {
+                (&*user_data.cast::<DispatchHints>())
+                    .parallel
+                    .load(Ordering::Relaxed)
+            }
+        };
+        let Some(pool) = (allow_parallel && count >= DISPATCH_MIN_JOBS)
+            .then(overlay_pool)
+            .flatten()
+        else {
+            for i in 0..count {
+                jobs.run(i);
+            }
+            return 0;
+        };
+        let max_extra = pool.max_threads().saturating_sub(1);
+        let workers = max_extra.min((count - 1) as usize);
         let next = AtomicU32::new(0);
-        let workers = pool
-            .current_num_threads()
-            .saturating_sub(1)
-            .min((count - 1) as usize);
         let run_loop = || loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             if i >= count {
@@ -84,12 +106,7 @@ unsafe extern "C" fn dispatch_frame(
             }
             jobs.run(i);
         };
-        pool.in_place_scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|_| run_loop());
-            }
-            run_loop();
-        });
+        pool.run(workers, &run_loop);
         0
     })
     .unwrap_or(-1)
@@ -409,6 +426,8 @@ struct Engine {
     library: NonNull<ASS_Library>,
     renderer: NonNull<ASS_Renderer>,
     diagnostics: Box<DiagnosticsState>,
+    dispatch_hints: Box<DispatchHints>,
+    last_draw_end: Option<Instant>,
     key: FontKey,
     _fonts: Vec<FontLease>,
     tracks: Vec<CachedTrack>,
@@ -492,9 +511,16 @@ impl Engine {
         } else {
             sys::ASS_FONTPROVIDER_NONE
         };
-        // SAFETY: `renderer` is valid and `default_family` pointer lives across the call.
+        let mut dispatch_hints = Box::new(DispatchHints {
+            parallel: AtomicBool::new(true),
+        });
+        // SAFETY: `renderer` is valid and `dispatch_hints` stays heap-pinned inside `Engine` until `Drop`.
         unsafe {
-            sys::ass_set_frame_dispatch(renderer.as_ptr(), Some(dispatch_frame), ptr::null_mut());
+            sys::ass_set_frame_dispatch(
+                renderer.as_ptr(),
+                Some(dispatch_frame),
+                ptr::from_mut(dispatch_hints.as_mut()).cast::<c_void>(),
+            );
             sys::ass_set_cache_limits(renderer.as_ptr(), glyph_cache_max, bitmap_cache_mib);
             sys::ass_set_fonts(
                 renderer.as_ptr(),
@@ -509,6 +535,8 @@ impl Engine {
             library: lib,
             renderer,
             diagnostics,
+            dispatch_hints,
+            last_draw_end: None,
             key,
             _fonts: snapshot.fonts.clone(),
             tracks: Vec::new(),
@@ -556,7 +584,17 @@ impl Engine {
         self.tracks.drain(keep..).collect()
     }
 
-    fn draw(&mut self, ms: i64, change: &mut c_int) -> (*mut ASS_Image, bool) {
+    fn draw(&mut self, ms: i64, change: &mut c_int) -> (*mut ASS_Image, bool, bool) {
+        let frame_pixels =
+            (self.frame_width.max(0) as usize).saturating_mul(self.frame_height.max(0) as usize);
+        let sustained_load = self
+            .last_draw_end
+            .is_some_and(|end| end.elapsed().as_millis() < DISPATCH_PLAYBACK_IDLE_MS);
+        let allow_parallel = frame_pixels >= DISPATCH_LARGE_FRAME_PIXELS || sustained_load;
+        self.dispatch_hints
+            .parallel
+            .store(allow_parallel, Ordering::Relaxed);
+
         let renderer = self.renderer.as_ptr();
         let library = self.library.as_ptr();
         let current = self.tracks.first_mut().expect("track present");
@@ -641,7 +679,8 @@ impl Engine {
         current
             .stacking
             .mark_placed(&self.replay_plan.direct_placed);
-        (images, replayed)
+        self.last_draw_end = Some(Instant::now());
+        (images, replayed, allow_parallel)
     }
 
     fn ensure_sizes(
@@ -698,6 +737,21 @@ impl Drop for Engine {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SurfaceSlotKey {
+    ptr: usize,
+    len: usize,
+    width: u32,
+    height: u32,
+    stride: usize,
+}
+
+struct SurfaceSlot {
+    key: SurfaceSlotKey,
+    union_rect: Option<SubtitleDirtyRect>,
+    drawn: DrawnBoxes,
+}
+
 struct SharedState {
     engine: Option<Box<Engine>>,
     generation: u64,
@@ -709,6 +763,7 @@ struct SharedState {
     memory_fonts: Vec<FontLease>,
     last_script: Vec<u8>,
     prev_boxes: Vec<PixelRect>,
+    surface_slots: Vec<SurfaceSlot>,
     clipped_images: Vec<ClippedBitmap>,
     previous_images: Vec<ClippedBitmap>,
     last_render_pooled: bool,
@@ -743,6 +798,7 @@ impl LibassRenderer {
                 memory_fonts: Vec::new(),
                 last_script: Vec::new(),
                 prev_boxes: Vec::new(),
+                surface_slots: Vec::new(),
                 clipped_images: Vec::new(),
                 previous_images: Vec::new(),
                 last_render_pooled: false,
@@ -855,6 +911,7 @@ impl LibassRenderer {
             let (gone, old_engine) = if let Some(mut fresh) = fresh_engine.take() {
                 let gone = fresh.show(new_track);
                 let old = guard.engine.replace(fresh);
+                guard.surface_slots.clear();
                 (gone, old)
             } else {
                 let engine = guard.engine.as_mut().expect("existing engine");
@@ -933,10 +990,10 @@ impl LibassRenderer {
         let count_enabled = self.count_cost.load(Ordering::Relaxed) || guard.config.count_cost;
         let mut change: c_int = 0;
 
-        let (images, replayed, cost) = {
+        let (images, replayed, allow_parallel, cost) = {
             let engine = guard.engine.as_mut().expect("engine present");
             engine.ensure_sizes(width, height, video_width, video_height, par);
-            let (images, replayed) = engine.draw(ms, &mut change);
+            let (images, replayed, allow_parallel) = engine.draw(ms, &mut change);
             let track = engine.current().expect("track present");
             let mut cost = RenderCost::default();
             if count_enabled {
@@ -945,7 +1002,7 @@ impl LibassRenderer {
                 unsafe { count_render_cost(&mut cost, &*track.as_ptr(), ms, images) };
                 cost.count_milliseconds = started.elapsed().as_secs_f64() * 1000.0;
             }
-            (images, replayed, cost)
+            (images, replayed, allow_parallel, cost)
         };
         guard.redraw |= replayed;
 
@@ -1033,7 +1090,7 @@ impl LibassRenderer {
             // SAFETY: `images` (and every `ClippedBitmap::src_ptr`) stays valid under `self.state`
             // until the next `ass_render_frame`, and all rects were clipped to `drawn`.
             unsafe {
-                clear_and_blend_bands(
+                clear_and_blend_bands_ex(
                     pixels,
                     stride,
                     drawn.width as usize,
@@ -1042,6 +1099,7 @@ impl LibassRenderer {
                     bitmaps,
                     PixelOrder::Bgra,
                     blend_path(),
+                    allow_parallel,
                 );
             }
             (Arc::clone(&buf.bytes), bounds)
@@ -1071,7 +1129,24 @@ impl LibassRenderer {
     pub fn configure(&mut self, cfg: &SubtitleRenderConfig) -> Result<(), RenderError> {
         let mut guard = self.state.lock().expect("libass state lock");
         let prev_cache = (guard.config.bitmap_cache_mib, guard.config.glyph_cache_max);
+        let prev_geometry = (
+            guard.config.frame_width,
+            guard.config.frame_height,
+            guard.config.storage_width,
+            guard.config.storage_height,
+            guard.config.window,
+        );
         guard.config = cfg.clone();
+        if (
+            cfg.frame_width,
+            cfg.frame_height,
+            cfg.storage_width,
+            cfg.storage_height,
+            cfg.window,
+        ) != prev_geometry
+        {
+            guard.surface_slots.clear();
+        }
         if let Some(engine) = guard.engine.as_mut()
             && (cfg.bitmap_cache_mib, cfg.glyph_cache_max) != prev_cache
         {
@@ -1161,6 +1236,10 @@ impl LibassRenderer {
     }
 
     /// Zero-allocation render into a caller-owned premultiplied RGBA8 surface.
+    ///
+    /// Pass the `drawn_bounds` returned by the last render into this surface as `prev_dirty`
+    /// (provided the caller did not dirty pixels outside that rect), or pass a full-surface rect
+    /// to force a full clear.
     pub fn render_into(
         &mut self,
         pts_ms: i64,
@@ -1215,10 +1294,10 @@ impl LibassRenderer {
         let mut change: c_int = 0;
 
         guard.last_render_pooled = false;
-        let (images, replayed, cost_opt) = {
+        let (images, replayed, allow_parallel, cost_opt) = {
             let engine = guard.engine.as_mut().expect("engine present");
             engine.ensure_sizes(fw, fh, sw, sh, par);
-            let (images, replayed) = engine.draw(pts_ms, &mut change);
+            let (images, replayed, allow_parallel) = engine.draw(pts_ms, &mut change);
             let track = engine.current().expect("track present");
             let cost_opt = if count_enabled {
                 let c_start = Instant::now();
@@ -1237,7 +1316,7 @@ impl LibassRenderer {
             } else {
                 None
             };
-            (images, replayed, cost_opt)
+            (images, replayed, allow_parallel, cost_opt)
         };
         guard.redraw |= replayed;
 
@@ -1247,28 +1326,68 @@ impl LibassRenderer {
         guard.redraw = false;
 
         let cleared_rect = prev_dirty.filter(|&r| !dirty_rect_is_empty(r));
+        let slot_key = SurfaceSlotKey {
+            ptr: surface.rgba8_premul.as_ptr() as usize,
+            len: surface.rgba8_premul.len(),
+            width: surface.width,
+            height: surface.height,
+            stride: surface.stride_bytes,
+        };
         let state = &mut *guard;
+        let slot_idx = if let Some(pos) = state
+            .surface_slots
+            .iter()
+            .position(|slot| slot.key == slot_key)
+        {
+            state.surface_slots[pos..].rotate_left(1);
+            state.surface_slots.len() - 1
+        } else {
+            if state.surface_slots.len() >= MAX_SURFACE_SLOTS {
+                state.surface_slots.remove(0);
+            }
+            state.surface_slots.push(SurfaceSlot {
+                key: slot_key,
+                union_rect: None,
+                drawn: DrawnBoxes::default(),
+            });
+            state.surface_slots.len() - 1
+        };
+        let slot = &mut state.surface_slots[slot_idx];
         state.prev_boxes.clear();
         if let Some(prev) = cleared_rect {
-            let x0 = prev.x.min(surface.width);
-            let y0 = prev.y.min(surface.height);
-            let x1 = prev.x.saturating_add(prev.width).min(surface.width);
-            let y1 = prev.y.saturating_add(prev.height).min(surface.height);
-            if x0 < x1 && y0 < y1 {
-                state.prev_boxes.push(PixelRect::new(
-                    x0 as i32,
-                    y0 as i32,
-                    (x1 - x0) as i32,
-                    (y1 - y0) as i32,
-                ));
+            let covers_full_surface = prev.x == 0
+                && prev.y == 0
+                && prev.width >= surface.width
+                && prev.height >= surface.height;
+            if !covers_full_surface && slot.union_rect == Some(prev) && !slot.drawn.is_empty() {
+                state.prev_boxes.extend_from_slice(slot.drawn.boxes());
+            } else {
+                let x0 = prev.x.min(surface.width);
+                let y0 = prev.y.min(surface.height);
+                let x1 = prev.x.saturating_add(prev.width).min(surface.width);
+                let y1 = prev.y.saturating_add(prev.height).min(surface.height);
+                if x0 < x1 && y0 < y1 {
+                    state.prev_boxes.push(PixelRect::new(
+                        x0 as i32,
+                        y0 as i32,
+                        (x1 - x0) as i32,
+                        (y1 - y0) as i32,
+                    ));
+                }
             }
         }
-        let bounds = collect_clipped_images(images, drawn, &mut state.clipped_images, None);
+        slot.drawn.clear();
+        let bounds = collect_clipped_images(
+            images,
+            drawn,
+            &mut state.clipped_images,
+            Some(&mut slot.drawn),
+        );
         let image_count = state.clipped_images.len();
         // SAFETY: `images` (and every `ClippedBitmap::src_ptr`) stays valid under `self.state`
         // until the next `ass_render_frame`, and all rects were clipped within `surface`.
         unsafe {
-            clear_and_blend_bands(
+            clear_and_blend_bands_ex(
                 surface.rgba8_premul,
                 surface.stride_bytes,
                 surface.width as usize,
@@ -1277,9 +1396,12 @@ impl LibassRenderer {
                 &state.clipped_images,
                 PixelOrder::Rgba,
                 blend_path(),
+                allow_parallel,
             );
         }
         if bounds.is_empty() {
+            slot.union_rect = None;
+            slot.drawn.clear();
             return Ok(SubtitleRenderStatus::Empty { cleared_rect });
         }
         let drawn_bounds = SubtitleDirtyRect {
@@ -1288,6 +1410,7 @@ impl LibassRenderer {
             width: bounds.width as u32,
             height: bounds.height as u32,
         };
+        slot.union_rect = Some(drawn_bounds);
         let upload_rect = match cleared_rect {
             Some(prev) => dirty_rect_unite(prev, drawn_bounds),
             None => drawn_bounds,
@@ -1342,7 +1465,7 @@ impl LibassRenderer {
 
         let engine = guard.engine.as_mut().expect("engine present");
         engine.ensure_sizes(cfg_w, cfg_h, stor_w, stor_h, par);
-        let (images, replayed) = engine.draw(pts_ms, &mut change);
+        let (images, replayed, _allow_parallel) = engine.draw(pts_ms, &mut change);
         if change == 0 && !force_redraw && !replayed {
             return Ok(SubtitleAtlasStatus::Unchanged);
         }
@@ -1477,7 +1600,7 @@ impl LibassRenderer {
         guard.last_render_pooled = false;
         let engine = guard.engine.as_mut().expect("engine present");
         engine.ensure_sizes(cfg_w, cfg_h, stor_w, stor_h, par);
-        let (images, _replayed) = engine.draw(pts_ms, &mut change);
+        let (images, _replayed, _allow_parallel) = engine.draw(pts_ms, &mut change);
         // SAFETY: `engine.renderer` and `images` are valid under lock.
         let packed = unsafe {
             sys::ass_frame_pack_atlas(
