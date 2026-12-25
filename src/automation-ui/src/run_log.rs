@@ -49,7 +49,7 @@ pub(crate) fn run_log_line(
     let muted = colour_to_rgba(roles.muted());
     let mono = || {
         div()
-            .font_family("monospace")
+            .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
             .text_size(size)
             .line_height(UiFont::current(cx).mono_text_line_height(size, cx))
             .font_weight(FontWeight::NORMAL)

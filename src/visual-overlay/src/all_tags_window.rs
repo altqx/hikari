@@ -951,7 +951,7 @@ impl AllTagsWindow {
     ) -> Div {
         let mut edit = TextField::new(id, &self.inputs[&field]).aria_label(label);
         if !matches!(field, Field::Search | Field::Name) {
-            edit = edit.font("monospace", BODY_TEXT);
+            edit = edit.font(hikari_theme::DEFAULT_MONO_FONT_FAMILY, BODY_TEXT);
         }
         if field != Field::Search {
             edit = edit.disabled(self.edition().read_only());
@@ -1108,7 +1108,7 @@ impl AllTagsWindow {
                             .child(
                                 div()
                                     .text_color(p.muted)
-                                    .font_family("monospace")
+                                    .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                                     .child(SharedString::from(tag_text)),
                             )
                             .on_mouse_down(MouseButton::Left, |_, window, _| {
@@ -1273,7 +1273,7 @@ impl AllTagsWindow {
                     div()
                         .ms_for(p.dir.flipped(), px(2.0))
                         .text_color(p.muted)
-                        .font_family("monospace")
+                        .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                         .child("\\"),
                 )
                 .child(tag_field),
@@ -1560,32 +1560,34 @@ impl AllTagsWindow {
             summary.push_str(" · ");
             summary.push_str(&entry_text(v, cx));
         }
-        let mut strip =
-            div()
-                .w_full()
-                .py(px(6.0))
-                .px(px(10.0))
-                .bg(p.raised)
-                .border_1()
-                .border_color(p.line)
-                .overflow_hidden()
-                .flex()
-                .flex_row_for(p.dir)
-                .items_center()
-                .gap(px(8.0))
-                .children(icon("tool-all-tags", 16.0, p.roles.text(), window, cx))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(SharedString::from(current.name.clone())),
-                )
-                .child(div().text_color(p.muted).font_family("monospace").child(
-                    SharedString::from(if current.tag.is_empty() {
+        let mut strip = div()
+            .w_full()
+            .py(px(6.0))
+            .px(px(10.0))
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.line)
+            .overflow_hidden()
+            .flex()
+            .flex_row_for(p.dir)
+            .items_center()
+            .gap(px(8.0))
+            .children(icon("tool-all-tags", 16.0, p.roles.text(), window, cx))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(SharedString::from(current.name.clone())),
+            )
+            .child(
+                div()
+                    .text_color(p.muted)
+                    .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
+                    .child(SharedString::from(if current.tag.is_empty() {
                         String::new()
                     } else {
                         format!("\\{}", current.tag)
-                    }),
-                ));
+                    })),
+            );
         for i in 0..count {
             strip = strip.child(
                 div()
@@ -1597,7 +1599,7 @@ impl AllTagsWindow {
                     )))
                     .child(
                         div()
-                            .font_family("monospace")
+                            .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                             .child(SharedString::from(self.model_text(Field::Value(i)))),
                     ),
             );
@@ -1650,7 +1652,7 @@ impl AllTagsWindow {
                     .bg(p.field)
                     .border_1()
                     .border_color(p.line)
-                    .font_family("monospace")
+                    .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                     .text_align_by(&line)
                     .line_clamp(3)
                     .child(writes),

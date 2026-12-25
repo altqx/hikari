@@ -460,7 +460,10 @@ impl SettingsPanelView {
             let input = self.input_for(id, InputKind::Text, &values, window, cx);
             let field = input_frame(&input, false, window, cx)
                 .flex_1()
-                .child(sized_input(&input, described, font_px, cx).font_family("monospace"))
+                .child(
+                    sized_input(&input, described, font_px, cx)
+                        .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY),
+                )
                 .into_any_element();
             let frame = RowFrame::plain(id, tag.into());
             rows.push(self.render_frame(frame, vec![field], window, cx));

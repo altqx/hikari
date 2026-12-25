@@ -795,7 +795,10 @@ impl PluginSurface {
             .align(FieldAlign::Right)
             .disabled(!enabled);
         let (field, width) = if is_time {
-            (field.font("monospace", BODY_TEXT), TIME_WIDTH)
+            (
+                field.font(hikari_theme::DEFAULT_MONO_FONT_FAMILY, BODY_TEXT),
+                TIME_WIDTH,
+            )
         } else {
             (field.filter(number_filter), NUMBER_WIDTH)
         };
@@ -940,7 +943,11 @@ impl PluginSurface {
             .items_center()
             .gap(px(6.0))
             .child(swatch)
-            .child(div().font_family("monospace").child(shown));
+            .child(
+                div()
+                    .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
+                    .child(shown),
+            );
         Self::labelled(node, control, false, cx).into_any_element()
     }
 

@@ -2938,9 +2938,9 @@ impl Element for SubtitleGridElement {
             )
         };
         let program_font = UiFont::current(cx);
-        let muted_font = font(program_font.mono_family);
+        let muted_font = program_font.mono_font();
         let muted_font_size = px(points_to_px((program_font.points * 12.0 / 13.0).max(8.0)));
-        let ui_font = font(program_font.family);
+        let ui_font = program_font.font();
         let italic_ui_font = Font {
             style: FontStyle::Italic,
             ..ui_font.clone()
@@ -5316,7 +5316,7 @@ impl Panel for GridPanelView {
         let progress_room = progress.as_ref().map_or(0.0, |(text, color)| {
             let ui_font = Font {
                 features: tabular_digits.clone(),
-                ..font(program_font.family.clone())
+                ..program_font.font()
             };
             let text_system = window.text_system();
             let shaped = shape_one_line(text_system, text, &ui_font, *color, program_font.size);
@@ -5335,7 +5335,7 @@ impl Panel for GridPanelView {
             let i18n = self.i18n.read(cx).runtime();
             chips(i18n, self.grid.read(cx).show_only())
         };
-        let chip_font = font(program_font.family.clone());
+        let chip_font = program_font.font();
         let chips_room: f32 = chips
             .iter()
             .map(|chip| {

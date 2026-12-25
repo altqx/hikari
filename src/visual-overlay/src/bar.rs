@@ -593,7 +593,7 @@ impl VisualSubBar {
             row.child(widest_label(current.clone(), opt.choices.clone(), 140.0))
                 .child(
                     widest_label(note, opt.notes.clone(), 70.0)
-                        .font_family("monospace")
+                        .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                         .text_size(
                             UiFont::current(cx)
                                 .role_size(TypeRole::pixel_factor(0.92, gpui::FontWeight::NORMAL)),

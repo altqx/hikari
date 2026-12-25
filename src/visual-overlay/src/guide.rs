@@ -85,7 +85,12 @@ pub(crate) fn render_guide(family: Family, cx: &App) -> Div {
                 .child(translate(cx, "visual-tools-writes")),
         );
     if let Some(code) = state.writes_tags {
-        body = body.child(div().w_full().font_family("monospace").child(code));
+        body = body.child(
+            div()
+                .w_full()
+                .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
+                .child(code),
+        );
     }
     if let Some(note) = state.writes_note.clone() {
         body = body.child(div().w_full().child(SharedString::from(note)));

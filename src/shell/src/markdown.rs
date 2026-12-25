@@ -390,7 +390,7 @@ impl Renderer<'_> {
                 Block::Pre(text) => div()
                     .bg(rgba(c.raised))
                     .p(px(6.0))
-                    .font_family("monospace")
+                    .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                     .child(SharedString::from(text.trim_end().to_owned()))
                     .into_any_element(),
                 Block::List(items) => {

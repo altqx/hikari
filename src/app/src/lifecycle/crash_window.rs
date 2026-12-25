@@ -824,7 +824,7 @@ impl Render for CrashReportWindow {
                                 .px(px(8.0))
                                 .py(px(6.0))
                                 .overflow_y_scroll()
-                                .font_family("monospace")
+                                .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                                 .text_size(body_text(cx))
                                 .a11y_text_field(
                                     tr(cx, "reports-report-text"),

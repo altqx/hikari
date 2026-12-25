@@ -167,7 +167,7 @@ pub(crate) fn data_area(
         .selection_colors(rgba(colours.accent), rgba(colours.on_accent))
         .text_size(body_text(cx))
         .text_color(rgba(colours.text))
-        .font_family("monospace")
+        .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
         .aria_label(name)
         .h_full();
     let frame = div()
