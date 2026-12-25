@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::io::Read as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -223,7 +224,7 @@ impl ValidatedCloneUrl {
 }
 
 /// Validates a clone URL (`https://`, `ssh://`, or `git@`), rejecting option injection (`-`),
-/// `file://`, `ext::`, and other protocols, and stripping embedded HTTPS credentials.
+/// `file://`, `ext::`, embedded HTTPS credentials, and other disallowed protocols.
 pub fn validate_clone_url(raw: &str) -> Result<ValidatedCloneUrl, CloneUrlError> {
     if raw.chars().any(char::is_control) {
         return Err(CloneUrlError::ControlCharacters);
@@ -310,9 +311,15 @@ fn contains_git_remote_helper_syntax(url: &str) -> bool {
 }
 
 fn validate_https_url(trimmed: &str) -> Result<ValidatedCloneUrl, CloneUrlError> {
-    let mut parsed = Url::parse(trimmed).map_err(|_| CloneUrlError::InvalidFormat)?;
+    if has_at_in_authority(trimmed) {
+        return Err(CloneUrlError::InvalidFormat);
+    }
+    let parsed = Url::parse(trimmed).map_err(|_| CloneUrlError::InvalidFormat)?;
     if parsed.scheme() != "https" {
         return Err(CloneUrlError::DisallowedProtocol);
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(CloneUrlError::InvalidFormat);
     }
     let host = parsed.host_str().ok_or(CloneUrlError::InvalidFormat)?;
     if host.is_empty() || host.starts_with('-') {
@@ -323,12 +330,18 @@ fn validate_https_url(trimmed: &str) -> Result<ValidatedCloneUrl, CloneUrlError>
     }
     let is_github_origin =
         host.eq_ignore_ascii_case(GITHUB_CLONE_HOST) && parsed.port().is_none_or(|p| p == 443);
-    let _ = parsed.set_username("");
-    let _ = parsed.set_password(None);
     Ok(ValidatedCloneUrl {
         url: parsed.into(),
         kind: CloneUrlKind::Https { is_github_origin },
     })
+}
+
+fn has_at_in_authority(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.contains('@')
 }
 
 fn validate_ssh_url(trimmed: &str) -> Result<ValidatedCloneUrl, CloneUrlError> {
@@ -464,6 +477,8 @@ pub struct GitHubCloneClient {
     is_loopback_api: bool,
     agent: ureq::Agent,
     refresh_lock: Mutex<()>,
+    write_lock: Mutex<()>,
+    grant_epoch: AtomicU64,
 }
 
 impl fmt::Debug for GitHubCloneClient {
@@ -514,6 +529,8 @@ impl GitHubCloneClient {
             is_loopback_api,
             agent: ureq::Agent::new_with_config(ureq_cfg),
             refresh_lock: Mutex::new(()),
+            write_lock: Mutex::new(()),
+            grant_epoch: AtomicU64::new(0),
         })
     }
 
@@ -532,6 +549,8 @@ impl GitHubCloneClient {
         &self,
         callback: &AuthCallback,
     ) -> Result<GitHubAppGrant, AccountError> {
+        let session_epoch_before = self.accounts.session_epoch();
+        let grant_epoch_before = self.grant_epoch.load(Ordering::Acquire);
         let resp: GitHubAppTokenResponse = self.accounts.post_json_authed(
             GITHUB_APP_EXCHANGE_PATH,
             &GitHubAppExchangeRequest {
@@ -541,11 +560,7 @@ impl GitHubCloneClient {
             },
         )?;
         let grant = grant_from_response(resp)?;
-        let _guard = self
-            .refresh_lock
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        self.save_grant(&grant)?;
+        self.save_grant_if_current(session_epoch_before, grant_epoch_before, &grant)?;
         Ok(grant)
     }
 
@@ -572,10 +587,12 @@ impl GitHubCloneClient {
 
     /// Deletes the stored GitHub Clone App grant from the local non-roaming keychain.
     pub fn disconnect(&self) -> Result<bool, AccountError> {
+        self.grant_epoch.fetch_add(1, Ordering::AcqRel);
         let _guard = self
-            .refresh_lock
+            .write_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        self.grant_epoch.fetch_add(1, Ordering::AcqRel);
         self.accounts
             .store()
             .remove_secret(GITHUB_APP_CREDENTIAL_ACCOUNT)
@@ -693,6 +710,36 @@ impl GitHubCloneClient {
         res
     }
 
+    fn save_grant_if_current(
+        &self,
+        session_epoch_before: u64,
+        grant_epoch_before: u64,
+        grant: &GitHubAppGrant,
+    ) -> Result<(), AccountError> {
+        let _write_guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.grant_epoch.load(Ordering::Acquire) != grant_epoch_before {
+            return Err(AccountError::Cancelled);
+        }
+        self.accounts
+            .with_session_write_guard(session_epoch_before, || self.save_grant(grant))
+    }
+
+    fn clear_grant_if_current(&self, grant_epoch_before: u64) {
+        let _write_guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.grant_epoch.load(Ordering::Acquire) == grant_epoch_before {
+            let _ = self
+                .accounts
+                .store()
+                .remove_secret(GITHUB_APP_CREDENTIAL_ACCOUNT);
+        }
+    }
+
     fn refresh_grant_locked(
         &self,
         stale_access_token: &str,
@@ -701,6 +748,8 @@ impl GitHubCloneClient {
             .refresh_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let session_epoch_before = self.accounts.session_epoch();
+        let grant_epoch_before = self.grant_epoch.load(Ordering::Acquire);
         let latest = self.load_grant()?.ok_or_else(|| {
             AccountError::NotFound("GitHub Clone App is not connected".to_owned())
         })?;
@@ -708,10 +757,7 @@ impl GitHubCloneClient {
             return Ok(latest);
         }
         if latest.is_refresh_expired() {
-            let _ = self
-                .accounts
-                .store()
-                .remove_secret(GITHUB_APP_CREDENTIAL_ACCOUNT);
+            self.clear_grant_if_current(grant_epoch_before);
             return Err(AccountError::Unauthorized);
         }
         let result: Result<GitHubAppTokenResponse, AccountError> = self.accounts.post_json_authed(
@@ -723,14 +769,11 @@ impl GitHubCloneClient {
         match result {
             Ok(resp) => {
                 let next = grant_from_response(resp)?;
-                self.save_grant(&next)?;
+                self.save_grant_if_current(session_epoch_before, grant_epoch_before, &next)?;
                 Ok(next)
             }
             Err(err @ AccountError::BadRequest { .. }) => {
-                let _ = self
-                    .accounts
-                    .store()
-                    .remove_secret(GITHUB_APP_CREDENTIAL_ACCOUNT);
+                self.clear_grant_if_current(grant_epoch_before);
                 Err(err)
             }
             Err(err) => Err(err),
@@ -1363,6 +1406,181 @@ mod tests {
     }
 
     #[test]
+    fn sign_out_and_disconnect_during_in_flight_github_app_calls_never_resurrect_grants() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (refresh_entered_tx, refresh_entered_rx) = std::sync::mpsc::channel::<()>();
+        let (release_refresh_tx, release_refresh_rx) = std::sync::mpsc::channel::<()>();
+        let (exchange_entered_tx, exchange_entered_rx) = std::sync::mpsc::channel::<()>();
+        let (release_exchange_tx, release_exchange_rx) = std::sync::mpsc::channel::<()>();
+
+        let server = thread::spawn(move || {
+            let (mut refresh_stream, _) = listener.accept().unwrap();
+            let req = read_http_request(&mut refresh_stream);
+            assert_eq!(req.path, GITHUB_APP_REFRESH_PATH);
+            refresh_entered_tx.send(()).unwrap();
+
+            let (mut signout_stream, _) = listener.accept().unwrap();
+            let signout_req = read_http_request(&mut signout_stream);
+            assert_eq!(signout_req.path, "/v1/auth/sign-out");
+            let signout_resp =
+                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            signout_stream.write_all(signout_resp.as_bytes()).unwrap();
+            signout_stream.flush().unwrap();
+
+            release_refresh_rx.recv().unwrap();
+            let refresh_body = serde_json::to_vec(&json!({
+                "access_token": "ghu_resurrected_after_signout",
+                "expires_in": 28800,
+                "refresh_token": "ghr_resurrected_after_signout"
+            }))
+            .unwrap();
+            let refresh_head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                refresh_body.len()
+            );
+            refresh_stream.write_all(refresh_head.as_bytes()).unwrap();
+            refresh_stream.write_all(&refresh_body).unwrap();
+            refresh_stream.flush().unwrap();
+
+            let (mut exchange_stream, _) = listener.accept().unwrap();
+            let exchange_req = read_http_request(&mut exchange_stream);
+            assert_eq!(exchange_req.path, GITHUB_APP_EXCHANGE_PATH);
+            exchange_entered_tx.send(()).unwrap();
+            release_exchange_rx.recv().unwrap();
+            let exchange_body = serde_json::to_vec(&json!({
+                "access_token": "ghu_resurrected_after_disconnect",
+                "expires_in": 28800,
+                "refresh_token": "ghr_resurrected_after_disconnect"
+            }))
+            .unwrap();
+            let exchange_head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                exchange_body.len()
+            );
+            exchange_stream.write_all(exchange_head.as_bytes()).unwrap();
+            exchange_stream.write_all(&exchange_body).unwrap();
+            exchange_stream.flush().unwrap();
+        });
+
+        let (account_client, store) = signed_in_account_client(&format!("http://{addr}"));
+        let clone_client = Arc::new(GitHubCloneClient::new(Arc::clone(&account_client)));
+        clone_client
+            .save_grant(&GitHubAppGrant::new(
+                "ghu_stale".to_owned(),
+                10,
+                "ghr_stale".to_owned(),
+                None,
+            ))
+            .unwrap();
+
+        let refresh_client = Arc::clone(&clone_client);
+        let refresh_handle = thread::spawn(move || refresh_client.refresh_grant());
+        refresh_entered_rx.recv().unwrap();
+
+        account_client.sign_out().unwrap();
+        release_refresh_tx.send(()).unwrap();
+        assert_eq!(
+            refresh_handle.join().unwrap(),
+            Err(AccountError::Unauthorized)
+        );
+        assert_eq!(store.load_session().unwrap(), None);
+        assert_eq!(clone_client.load_grant().unwrap(), None);
+
+        let profile = AccountProfile {
+            id: "acc-clone-2".to_owned(),
+            github_login: "octocat".to_owned(),
+            display_name: None,
+            avatar_url: None,
+            created_at: 1766678400,
+        };
+        store
+            .save_session(&SessionTokens::new(
+                "hka_session_2".to_owned(),
+                "hkr_session_2".to_owned(),
+                3600,
+                profile,
+            ))
+            .unwrap();
+
+        let exchange_client = Arc::clone(&clone_client);
+        let callback = AuthCallback::new("ghapp-code-2".to_owned(), "v".repeat(43), 51234);
+        let exchange_handle =
+            thread::spawn(move || exchange_client.exchange_install_code(&callback));
+        exchange_entered_rx.recv().unwrap();
+
+        clone_client.disconnect().unwrap();
+        release_exchange_tx.send(()).unwrap();
+        assert_eq!(
+            exchange_handle.join().unwrap(),
+            Err(AccountError::Cancelled)
+        );
+        assert_eq!(clone_client.load_grant().unwrap(), None);
+
+        server.join().unwrap();
+
+        struct FailingSessionKeyring {
+            entries: Mutex<HashMap<(String, String), String>>,
+        }
+
+        impl CredentialStore for FailingSessionKeyring {
+            fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
+                Ok(self
+                    .entries
+                    .lock()
+                    .unwrap()
+                    .get(&(service.to_owned(), account.to_owned()))
+                    .cloned())
+            }
+
+            fn write(
+                &self,
+                service: &str,
+                account: &str,
+                secret: &str,
+            ) -> Result<(), ServiceError> {
+                self.entries
+                    .lock()
+                    .unwrap()
+                    .insert((service.to_owned(), account.to_owned()), secret.to_owned());
+                Ok(())
+            }
+
+            fn remove(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+                if account == crate::store::SESSION_CREDENTIAL_ACCOUNT {
+                    return Err(ServiceError::Failed("keychain locked".to_owned()));
+                }
+                Ok(self
+                    .entries
+                    .lock()
+                    .unwrap()
+                    .remove(&(service.to_owned(), account.to_owned()))
+                    .is_some())
+            }
+        }
+
+        let partial_store = LocalAccountStore::new(Arc::new(FailingSessionKeyring {
+            entries: Mutex::new(HashMap::new()),
+        }));
+        partial_store
+            .write_secret(crate::store::SESSION_CREDENTIAL_ACCOUNT, "session-json")
+            .unwrap();
+        partial_store
+            .write_secret(GITHUB_APP_CREDENTIAL_ACCOUNT, "gh-grant-json")
+            .unwrap();
+        assert!(matches!(
+            partial_store.clear_session(),
+            Err(AccountError::CredentialStore(_))
+        ));
+        assert_eq!(
+            partial_store
+                .read_secret(GITHUB_APP_CREDENTIAL_ACCOUNT)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn url_validation_rejects_option_injection_ext_file_and_enforces_token_host_isolation() {
         for (input, expected_err) in [
             ("", CloneUrlError::Empty),
@@ -1393,7 +1611,20 @@ mod tests {
                 CloneUrlError::DisallowedProtocol,
             ),
             ("/local/path/repo", CloneUrlError::DisallowedProtocol),
+            (
+                "//github.com/octocat/repo.git",
+                CloneUrlError::DisallowedProtocol,
+            ),
             ("https://github.com/", CloneUrlError::InvalidFormat),
+            (
+                "https://user:secret@github.com/octocat/show.git",
+                CloneUrlError::InvalidFormat,
+            ),
+            (
+                "https://github.com:443@evil.com/octocat/show.git",
+                CloneUrlError::InvalidFormat,
+            ),
+            ("https://@evil.com/a/b", CloneUrlError::InvalidFormat),
             (
                 "ssh://-oProxyCommand=id/repo.git",
                 CloneUrlError::InvalidFormat,
@@ -1410,15 +1641,21 @@ mod tests {
             assert_eq!(validate_clone_url(input), Err(expected_err), "{input}");
         }
 
-        let gh = validate_clone_url("https://user:secret@github.com/octocat/show.git").unwrap();
+        let gh = validate_clone_url("HTTPS://GITHUB.COM:443/octocat/show.git").unwrap();
         assert_eq!(gh.as_str(), "https://github.com/octocat/show.git");
         assert!(gh.is_github_https());
 
-        let other_https = validate_clone_url("https://gitlab.com/team/show.git").unwrap();
-        assert!(!other_https.is_github_https());
-        let non_default_port =
-            validate_clone_url("https://github.com:8443/octocat/show.git").unwrap();
-        assert!(!non_default_port.is_github_https());
+        for non_github in [
+            "https://gitlab.com/team/show.git",
+            "https://github.com:8443/octocat/show.git",
+            "https://github.com.evil.com/octocat/show.git",
+            "https://evil.com/github.com",
+            "https://[::1]/octocat/show.git",
+            "https://[2001:db8::1]:8443/octocat/show.git",
+        ] {
+            let parsed = validate_clone_url(non_github).unwrap();
+            assert!(!parsed.is_github_https(), "{non_github}");
+        }
         let ssh = validate_clone_url("ssh://git@github.com/octocat/show.git").unwrap();
         assert_eq!(ssh.kind(), CloneUrlKind::Ssh);
         assert!(!ssh.is_github_https());
@@ -1438,18 +1675,20 @@ mod tests {
             .unwrap();
         let askpass = GitHubCloneAskpass::new(clone_client);
 
-        assert_eq!(
-            askpass
-                .answer_https_prompt("https://github.com", None)
-                .as_deref(),
-            Some(GITHUB_CLONE_USERNAME)
-        );
-        assert_eq!(
-            askpass
-                .answer_https_prompt("https://github.com", Some(GITHUB_CLONE_USERNAME))
-                .as_deref(),
-            Some("ghu_never_leak_me")
-        );
+        for trusted_origin in ["https://github.com", "https://GITHUB.COM:443"] {
+            assert_eq!(
+                askpass.answer_https_prompt(trusted_origin, None).as_deref(),
+                Some(GITHUB_CLONE_USERNAME),
+                "{trusted_origin}"
+            );
+            assert_eq!(
+                askpass
+                    .answer_https_prompt(trusted_origin, Some(GITHUB_CLONE_USERNAME))
+                    .as_deref(),
+                Some("ghu_never_leak_me"),
+                "{trusted_origin}"
+            );
+        }
         assert_eq!(
             askpass.answer_https_prompt("https://github.com", Some("other-user")),
             None
@@ -1463,6 +1702,7 @@ mod tests {
             "https://github.com.",
             "https://gitlab.com",
             "https://evil.example",
+            "https://[::1]",
         ] {
             assert_eq!(
                 askpass.answer_https_prompt(untrusted_origin, None),

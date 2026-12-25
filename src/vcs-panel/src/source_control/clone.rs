@@ -260,6 +260,7 @@ impl CloneFields {
         };
         let authorize_url = session.authorize_url().to_owned();
         let cancel = session.cancel_handle();
+        let cancel_check = Arc::clone(&cancel);
         self.github_connecting_cancel = Some(cancel);
         self.github_error = None;
         cx.open_url(&authorize_url);
@@ -267,6 +268,9 @@ impl CloneFields {
 
         let flow = cx.background_spawn(async move {
             let callback = session.wait_for_callback(DEFAULT_LOOPBACK_TIMEOUT)?;
+            if cancel_check.load(Ordering::Relaxed) {
+                return Err(AccountError::Cancelled);
+            }
             client.exchange_install_code(&callback)
         });
         self.github_connect_task = Some(cx.spawn(async move |this, cx| {
@@ -939,11 +943,13 @@ async fn ask_and_clone(
 pub struct GitHubCloneSettingsSection {
     source_control: Entity<SourceControl>,
     client: Arc<GitHubCloneClient>,
+    last_login: Option<String>,
     connected: bool,
     authorize_url: Option<String>,
     cancel_handle: Option<Arc<AtomicBool>>,
     error: Option<SharedString>,
-    _task: Option<Task<()>>,
+    _status_task: Option<Task<()>>,
+    _action_task: Option<Task<()>>,
     _sub: Subscription,
 }
 
@@ -953,9 +959,19 @@ impl GitHubCloneSettingsSection {
         client: Arc<GitHubCloneClient>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let last_login = source_control
+            .read(cx)
+            .github_account_login()
+            .map(str::to_owned);
         let sub = cx.observe(&source_control, |this, sc, cx| {
-            if sc.read(cx).github_account_login().is_none() {
+            let next_login = sc.read(cx).github_account_login().map(str::to_owned);
+            if next_login == this.last_login {
+                return;
+            }
+            this.last_login = next_login;
+            if this.last_login.is_none() {
                 this.cancel(cx);
+                this._status_task = None;
                 this.connected = false;
                 this.error = None;
                 cx.notify();
@@ -966,25 +982,35 @@ impl GitHubCloneSettingsSection {
         let mut this = Self {
             source_control,
             client,
+            last_login,
             connected: false,
             authorize_url: None,
             cancel_handle: None,
             error: None,
-            _task: None,
+            _status_task: None,
+            _action_task: None,
             _sub: sub,
         };
-        this.refresh_status(cx);
+        if this.last_login.is_some() {
+            this.refresh_status(cx);
+        }
         this
     }
 
     fn refresh_status(&mut self, cx: &mut Context<Self>) {
+        if self.authorize_url.is_some() || self._action_task.is_some() {
+            return;
+        }
         let client = Arc::clone(&self.client);
         let check = cx.background_spawn(async move { client.is_connected() });
-        self._task = Some(cx.spawn(async move |this, cx| {
+        self._status_task = Some(cx.spawn(async move |this, cx| {
             if let Ok(connected) = check.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.connected = connected;
-                    cx.notify();
+                    this._status_task = None;
+                    if this.authorize_url.is_none() && this._action_task.is_none() {
+                        this.connected = connected;
+                        cx.notify();
+                    }
                 });
             }
         }));
@@ -1005,6 +1031,8 @@ impl GitHubCloneSettingsSection {
         };
         let url = session.authorize_url().to_owned();
         let cancel = session.cancel_handle();
+        let cancel_check = Arc::clone(&cancel);
+        self._status_task = None;
         self.authorize_url = Some(url.clone());
         self.cancel_handle = Some(cancel);
         self.error = None;
@@ -1014,13 +1042,17 @@ impl GitHubCloneSettingsSection {
         let client = Arc::clone(&self.client);
         let flow = cx.background_spawn(async move {
             let callback = session.wait_for_callback(DEFAULT_LOOPBACK_TIMEOUT)?;
+            if cancel_check.load(Ordering::Relaxed) {
+                return Err(AccountError::Cancelled);
+            }
             client.exchange_install_code(&callback)
         });
-        self._task = Some(cx.spawn(async move |this, cx| {
+        self._action_task = Some(cx.spawn(async move |this, cx| {
             let result = flow.await;
             let _ = this.update(cx, |this, cx| {
                 this.authorize_url = None;
                 this.cancel_handle = None;
+                this._action_task = None;
                 match result {
                     Ok(_) => {
                         this.connected = true;
@@ -1041,16 +1073,18 @@ impl GitHubCloneSettingsSection {
             cancel.store(true, Ordering::Relaxed);
         }
         self.authorize_url = None;
-        self._task = None;
+        self._action_task = None;
         cx.notify();
     }
 
     fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self._status_task = None;
         let client = Arc::clone(&self.client);
         let task = cx.background_spawn(async move { client.disconnect() });
-        self._task = Some(cx.spawn(async move |this, cx| {
+        self._action_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                this._action_task = None;
                 match result {
                     Ok(_) => {
                         this.connected = false;
