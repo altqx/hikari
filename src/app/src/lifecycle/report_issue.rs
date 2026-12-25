@@ -534,7 +534,7 @@ impl ReportIssueWindow {
                         .overflow_y_scroll()
                         .px(px(8.0))
                         .py(px(6.0))
-                        .font_family("monospace")
+                        .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                         .text_size(body_text(cx))
                         .text_align_by(&preview)
                         .child(preview),

@@ -401,7 +401,7 @@ impl RenderOnce for TextField {
                 self.text_colour.unwrap_or(c.text)
             }));
         if let Some(family) = family {
-            input = input.font_family(family);
+            input = input.font_family(UiFont::resolve_family(family, cx));
         }
         if self.italic {
             input = input.italic();
@@ -613,7 +613,7 @@ impl RenderOnce for TextArea {
             .text_size(px(size))
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
         if let Some(family) = family {
-            input = input.font_family(family);
+            input = input.font_family(UiFont::resolve_family(family, cx));
         }
         if let Some(height) = self.line_height {
             input = input.line_height(height);
@@ -1654,7 +1654,7 @@ impl RenderOnce for EditableComboBox {
             )
             .text_color(rgba(if enabled { c.text } else { c.disabled }));
         if let Some((family, _)) = self.font {
-            input = input.font_family(family);
+            input = input.font_family(UiFont::resolve_family(family, cx));
         }
         if let Some(label) = self.label.clone() {
             input = input.aria_label(label);

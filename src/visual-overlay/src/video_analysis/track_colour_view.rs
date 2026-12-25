@@ -171,16 +171,18 @@ impl TrackColourView {
             let target = target_of(options, index);
             let weak = cx.weak_entity();
             targets = targets.child(
-                div().font_family("monospace").child(
-                    CheckBox::new(("track-colour-target", index), *name)
-                        .checked(target.0)
-                        .disabled(!ready || !target.1)
-                        .on_toggle(move |on, _, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.change(cx, |options| set_target(options, index, on));
-                            });
-                        }),
-                ),
+                div()
+                    .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
+                    .child(
+                        CheckBox::new(("track-colour-target", index), *name)
+                            .checked(target.0)
+                            .disabled(!ready || !target.1)
+                            .on_toggle(move |on, _, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.change(cx, |options| set_target(options, index, on));
+                                });
+                            }),
+                    ),
             );
         }
         let weak = cx.weak_entity();
@@ -233,7 +235,7 @@ impl TrackColourView {
                                 ("track-colour-hex", end as usize),
                                 &self.hex[end as usize],
                             )
-                            .font("monospace", BODY_TEXT)
+                            .font(hikari_theme::DEFAULT_MONO_FONT_FAMILY, BODY_TEXT)
                             .filter(hex_input)
                             .disabled(!ready)
                             .aria_label(label),

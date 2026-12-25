@@ -144,7 +144,7 @@ fn the_srv3_table_stays_inside_the_dialog(cx: &mut TestAppContext) {
     ];
     for (points, pseudo) in layouts {
         cx.update(|cx| {
-            UiFont::install("Tahoma".into(), points, cx);
+            UiFont::install(hikari_theme::DEFAULT_UI_FONT_FAMILY.into(), points, cx);
             env.i18n.update(cx, |i18n, cx| i18n.set_pseudo(pseudo, cx));
         });
         let (_, cx) = cx.add_window_view(|_, cx| {

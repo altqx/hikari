@@ -12,24 +12,63 @@ pub struct BundledFont {
     pub bytes: &'static [u8],
 }
 
-const LAST_RESORT_FONTS: [BundledFont; 2] = [
+const BUNDLED_UI_FONTS: [BundledFont; 12] = [
     BundledFont {
-        id: "dejavu-sans",
-        bytes: include_bytes!("../../../assets/fonts/dejavu/DejaVuSans.ttf"),
+        id: "noto-sans-regular",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSans-Regular.ttf"),
     },
     BundledFont {
-        id: "dejavu-sans-mono",
-        bytes: include_bytes!("../../../assets/fonts/dejavu/DejaVuSansMono.ttf"),
+        id: "noto-sans-medium",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSans-Medium.ttf"),
+    },
+    BundledFont {
+        id: "noto-sans-semibold",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSans-SemiBold.ttf"),
+    },
+    BundledFont {
+        id: "noto-sans-bold",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSans-Bold.ttf"),
+    },
+    BundledFont {
+        id: "noto-sans-italic",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSans-Italic.ttf"),
+    },
+    BundledFont {
+        id: "noto-sans-bold-italic",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSans-BoldItalic.ttf"),
+    },
+    BundledFont {
+        id: "noto-sans-mono-regular",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSansMono-Regular.ttf"),
+    },
+    BundledFont {
+        id: "noto-sans-mono-bold",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSansMono-Bold.ttf"),
+    },
+    BundledFont {
+        id: "noto-sans-thai-looped-regular",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSansThaiLooped-Regular.ttf"),
+    },
+    BundledFont {
+        id: "noto-sans-thai-looped-medium",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSansThaiLooped-Medium.ttf"),
+    },
+    BundledFont {
+        id: "noto-sans-thai-looped-semibold",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSansThaiLooped-SemiBold.ttf"),
+    },
+    BundledFont {
+        id: "noto-sans-thai-looped-bold",
+        bytes: include_bytes!("../../../assets/fonts/noto/NotoSansThaiLooped-Bold.ttf"),
     },
 ];
 
-pub(crate) fn register_last_resort_fonts(cx: &mut App) {
-    if !cx.text_system().all_font_names().is_empty() {
-        return;
-    }
+pub(crate) fn register_bundled_ui_fonts(cx: &mut App) {
     cx.update_default_global::<FontRegistry, _>(|registry, cx| {
-        registry.register_bundled(&LAST_RESORT_FONTS, cx);
+        registry.register_bundled(&BUNDLED_UI_FONTS, cx);
     });
+    cx.text_system()
+        .set_default_fallbacks(Some(hikari_theme::UiFont::default_fallbacks()));
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

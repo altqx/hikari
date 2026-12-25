@@ -430,7 +430,7 @@ impl Render for LineBox {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .font_family("monospace")
+                            .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                             .text_color(p.muted)
                             .child(line.times.clone()),
                     )

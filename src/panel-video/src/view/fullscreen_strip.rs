@@ -145,7 +145,7 @@ impl VideoPanelView {
         let time_label = |text: String| {
             div()
                 .flex_shrink_0()
-                .font_family("monospace")
+                .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                 .text_size(px(12.0))
                 .text_color(colour_to_rgba(STRIP_INK_MUTED))
                 .child(text)
@@ -292,7 +292,7 @@ impl VideoPanelView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .font_family("monospace")
+                        .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                         .text_color(muted)
                         .child(number.to_string()),
                 )

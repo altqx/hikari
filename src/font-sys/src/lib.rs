@@ -386,15 +386,20 @@ pub fn platform_ui_family(family: &str) -> String {
 }
 
 fn resolve_platform_family(family: &str) -> String {
+    if family.eq_ignore_ascii_case("Noto Sans") {
+        return "Noto Sans".to_owned();
+    }
+    if family.eq_ignore_ascii_case("Noto Sans Mono") || family.eq_ignore_ascii_case("monospace") {
+        return "Noto Sans Mono".to_owned();
+    }
+    if family.eq_ignore_ascii_case("Noto Sans Thai Looped") {
+        return "Noto Sans Thai Looped".to_owned();
+    }
     #[cfg(all(feature = "vcpkg", not(windows)))]
     if let Some(matched) = fontconfig::match_family(family) {
         return matched;
     }
-    match family {
-        "monospace" if cfg!(windows) => "Courier New".to_owned(),
-        "monospace" if cfg!(target_os = "macos") => "Menlo".to_owned(),
-        _ => family.to_owned(),
-    }
+    family.to_owned()
 }
 
 /// Returns the linked Fontconfig version number (`major*10000 + minor*100 + rev`) on Linux with `vcpkg`.

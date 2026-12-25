@@ -660,7 +660,7 @@ impl MessageBoxView {
                                 .pt(px(8.0))
                                 .pb(px(8.0))
                                 .pr(px(38.0))
-                                .font_family("monospace")
+                                .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                                 .child(details),
                         )
                         .child(

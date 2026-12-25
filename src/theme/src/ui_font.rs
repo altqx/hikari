@@ -1,12 +1,14 @@
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, FontWeight, Global, IntoElement,
-    ParentElement as _, Pixels, Render, Result, SharedString, Styled, Task, Window, WindowHandle,
-    WindowOptions, div, font, px,
+    AnyView, App, AppContext as _, Context, Entity, Font, FontFallbacks, FontWeight, Global,
+    IntoElement, ParentElement as _, Pixels, Render, Result, SharedString, Styled, Task, Window,
+    WindowHandle, WindowOptions, div, font, px,
 };
 
-pub const DEFAULT_UI_FONT_FAMILY: &str = "Tahoma";
+pub const DEFAULT_UI_FONT_FAMILY: &str = "Noto Sans";
+pub const DEFAULT_MONO_FONT_FAMILY: &str = "Noto Sans Mono";
+pub const DEFAULT_UI_FONT_FALLBACKS: &[&str] = &["Noto Sans Thai Looped", "Noto Sans"];
 pub const DEFAULT_UI_FONT_POINTS: f32 = 10.0;
-const MONOSPACE_FAMILY: &str = "monospace";
+const MONOSPACE_FAMILY: &str = DEFAULT_MONO_FONT_FAMILY;
 const BODY_REFERENCE: f32 = 13.0;
 const MIN_ROLE_POINTS: f32 = 8.0;
 
@@ -124,9 +126,35 @@ impl UiFont {
         Self::font_height(&self.family, size, cx)
     }
 
+    pub fn default_fallbacks() -> FontFallbacks {
+        FontFallbacks::from_fonts(
+            DEFAULT_UI_FONT_FALLBACKS
+                .iter()
+                .map(|&family| family.to_owned())
+                .collect(),
+        )
+    }
+
+    pub fn font(&self) -> Font {
+        Font {
+            fallbacks: Some(Self::default_fallbacks()),
+            ..font(self.family.clone())
+        }
+    }
+
+    pub fn mono_font(&self) -> Font {
+        Font {
+            fallbacks: Some(Self::default_fallbacks()),
+            ..font(self.mono_family.clone())
+        }
+    }
+
     fn font_height(family: &SharedString, size: Pixels, cx: &App) -> Pixels {
         let text = cx.text_system();
-        let id = text.resolve_font(&font(family.clone()));
+        let id = text.resolve_font(&Font {
+            fallbacks: Some(Self::default_fallbacks()),
+            ..font(family.clone())
+        });
         let ascent = f32::from(text.ascent(id, size));
         // GPUI's platform backends report descent below the baseline as a negative value.
         let descent = f32::from(text.descent(id, size)).abs();
@@ -201,8 +229,9 @@ impl UiFont {
 }
 
 pub trait UiFontStyled: Styled + Sized {
-    fn ui_font(self, cx: &App) -> Self {
+    fn ui_font(mut self, cx: &App) -> Self {
         let f = UiFont::current(cx);
+        self.text_style().font_fallbacks = Some(UiFont::default_fallbacks());
         self.font_family(f.family)
             .text_size(f.size)
             .line_height(f.line_height)
@@ -216,16 +245,18 @@ pub trait UiFontStyled: Styled + Sized {
     }
 
     /// Like [`Self::type_role`], in the monospace font.
-    fn mono_role(self, role: TypeRole, cx: &App) -> Self {
+    fn mono_role(mut self, role: TypeRole, cx: &App) -> Self {
         let f = UiFont::current(cx);
+        self.text_style().font_fallbacks = Some(UiFont::default_fallbacks());
         self.text_size(f.role_size(role))
             .line_height(f.mono_role_line_height(role, cx))
             .font_family(f.mono_family)
             .font_weight(role.weight)
     }
 
-    fn mono_font(self, cx: &App) -> Self {
+    fn mono_font(mut self, cx: &App) -> Self {
         let f = UiFont::current(cx);
+        self.text_style().font_fallbacks = Some(UiFont::default_fallbacks());
         self.font_family(f.mono_family)
             .text_size(f.size)
             .line_height(f.mono_line_height)
@@ -267,7 +298,7 @@ mod tests {
             points,
             size: px(points_to_px(points)),
             line_height: px(18.0),
-            mono_family: SharedString::new_static("DejaVu Sans Mono"),
+            mono_family: SharedString::new_static(DEFAULT_MONO_FONT_FAMILY),
             mono_line_height: px(16.0),
         }
     }

@@ -193,7 +193,11 @@ pub(super) fn error_box(heading: SharedString, reason: String, cx: &App) -> Div 
                 .child(heading),
         )
         .when(!reason.is_empty(), |shown| {
-            shown.child(div().font_family("monospace").child(reason))
+            shown.child(
+                div()
+                    .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
+                    .child(reason),
+            )
         })
 }
 

@@ -3289,7 +3289,7 @@ impl VideoPanelView {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_color(pal.muted)
-                        .font_family("monospace")
+                        .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                         .text_align_for(dir)
                         .child(
                             margin_before(div(), 4.0, dir)
@@ -3573,7 +3573,7 @@ impl VideoPanelView {
                 .px(px(4.0))
                 .py(px(2.0))
                 .rounded(px(2.0))
-                .font_family("monospace")
+                .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                 .text_size(px(props.text_size))
                 .line_height(px(time_line_height(props.text_size)))
                 .text_color(colour_to_rgba(ink))

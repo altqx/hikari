@@ -597,7 +597,7 @@ fn opens_with_the_controls_legacy_shows() {
     assert_eq!(int_of(s, "program.language"), 0);
     assert_eq!(int_of(s, "editor.dictionaryLanguage"), 1);
     assert_eq!(text_of(s, "convert.fps"), "29.97");
-    assert_eq!(text_of(s, "grid.font"), "Tahoma");
+    assert_eq!(text_of(s, "grid.font"), "Noto Sans");
     assert_eq!(int_of(s, "grid.fontSize"), 10);
     assert_eq!(int_of(s, "convert.styleCatalog"), 0);
     assert_eq!(int_of(s, "convert.style"), 0);

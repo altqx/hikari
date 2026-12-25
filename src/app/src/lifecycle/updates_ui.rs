@@ -1024,7 +1024,7 @@ impl Render for UpdateAvailableDialog {
                                     .flex_1()
                                     .px(px(6.0))
                                     .py(px(3.0))
-                                    .font_family("monospace")
+                                    .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                                     .text_align_by(&command_text)
                                     .child(SharedString::from(command_text)),
                             )

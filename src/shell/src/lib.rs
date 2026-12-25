@@ -187,8 +187,9 @@ pub use header_tools::{HeaderTool, HeaderToolAction, HeaderTools, header_row};
 pub use held_key::{HeldKey, after_blur};
 pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
-    DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot,
-    UiFontStyled, open_hikari_window, points_to_px,
+    DEFAULT_MONO_FONT_FAMILY, DEFAULT_UI_FONT_FALLBACKS, DEFAULT_UI_FONT_FAMILY,
+    DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot, UiFontStyled,
+    open_hikari_window, points_to_px,
 };
 pub use hotkey_capture::{
     CustomCaptureValidator, HotkeyCaptureCallback, HotkeyCaptureConflict, HotkeyCaptureEvent,
@@ -427,7 +428,7 @@ use gpui::AppContext as _;
 
 /// Registers default L2 shell globals on `cx` when not already installed.
 pub fn install_shell_globals(cx: &mut gpui::App) {
-    fonts::register_last_resort_fonts(cx);
+    fonts::register_bundled_ui_fonts(cx);
     hikari_dock::init(cx);
     focus::install_panel_cycle_keys(cx);
     ensure_theme_initialized(cx);

@@ -250,7 +250,7 @@ impl TagPicker {
             .child(div().flex_1().min_w_0().truncate().child(name))
             .child(
                 div()
-                    .font_family("monospace")
+                    .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                     .text_color(p.muted)
                     .child(SharedString::from(note)),
             )

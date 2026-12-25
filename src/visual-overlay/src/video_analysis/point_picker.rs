@@ -326,7 +326,10 @@ impl SharedParts {
     pub fn result_field(&self, cx: &App) -> TextField {
         TextField::new("video-analysis-result", &self.result)
             .read_only(true)
-            .font("monospace", hikari_shell::controls::BODY_TEXT)
+            .font(
+                hikari_theme::DEFAULT_MONO_FONT_FAMILY,
+                hikari_shell::controls::BODY_TEXT,
+            )
             .aria_label(translate(cx, "video-result"))
     }
 
