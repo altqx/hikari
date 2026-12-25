@@ -14,7 +14,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::agent_controller::{AgentController, ThreadListItem};
 use hikari_ai::thread::{ThreadFilter, ThreadKind, ThreadSearchHit, iso_day_of_ms};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{ScrollBar, TextField, ToolButton};
+use hikari_shell::controls::{ScrollBar, TextField, ToolButton, follow_rows, theme_icon};
 use hikari_shell::{
     ContextMenuSpec, EmptyStateView, LayoutDirection, LocaleDirectionExt as _, MenuItem,
     active_theme, colour_to_rgba, panel_padding_px, program_direction, show_context_menu,
@@ -28,6 +28,7 @@ use crate::{tr_cx, tr_fmt_cx};
 
 const DAY_MS: i64 = 86_400_000;
 const RAIL_OVERSCAN_PX: f32 = 200.0;
+const RAIL_ROW_HEIGHT_PX: f32 = 46.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ThreadScope {
@@ -394,8 +395,7 @@ impl ThreadRailView {
                     excerpt,
                 });
             }
-            self.rows = rows;
-            self.list.reset(self.rows.len());
+            follow_rows(&self.list, &mut self.rows, &rows, px(RAIL_ROW_HEIGHT_PX));
             return;
         }
 
@@ -534,8 +534,7 @@ impl ThreadRailView {
             }
         }
 
-        self.rows = rows;
-        self.list.reset(self.rows.len());
+        follow_rows(&self.list, &mut self.rows, &rows, px(RAIL_ROW_HEIGHT_PX));
     }
 
     fn open_row_menu(
@@ -632,7 +631,7 @@ impl ThreadRailView {
             .into(),
             MenuItem::literal("fork", tr_cx(cx, "agent-fork-thread"))
                 .icon("branch")
-                .enabled(true)
+                .enabled(thread.turn_count > 0)
                 .closes_menu()
                 .into(),
             MenuItem::Separator,
@@ -710,12 +709,7 @@ impl ThreadRailView {
         show_context_menu(window, cx, spec);
     }
 
-    fn render_row(
-        &mut self,
-        ix: usize,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(ix).cloned() else {
             return div().into_any_element();
         };
@@ -775,17 +769,7 @@ impl ThreadRailView {
                             this.controller.toggle_group_collapsed(&gid);
                             this.sync_from_controller(cx);
                         }))
-                        .child(
-                            div()
-                                .flex_none()
-                                .type_role(TypeRole::SMALL, cx)
-                                .text_color(muted)
-                                .child(if chevron == "chevron-down" {
-                                    "▾"
-                                } else {
-                                    "▸"
-                                }),
-                        )
+                        .child(theme_icon(chevron, 12.0, true, window, cx))
                         .child(
                             div()
                                 .flex_1()

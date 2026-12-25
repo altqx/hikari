@@ -269,10 +269,18 @@ impl AgentPanelView {
         } else {
             "agent-archive-thread"
         };
+        let has_turns = self
+            .controller
+            .threads()
+            .into_iter()
+            .find(|t| t.id == thread.id)
+            .is_some_and(|t| t.turn_count > 0);
         let rows = vec![
             row("pin", "checkpoint", pin_label).into(),
             row("rename", "edit", "agent-rename-thread-9db93a22").into(),
-            row("fork", "branch", "agent-fork-thread").into(),
+            row("fork", "branch", "agent-fork-thread")
+                .enabled(has_turns)
+                .into(),
             row(
                 "archive",
                 if thread.archived { "show" } else { "hide" },
@@ -309,14 +317,18 @@ impl AgentPanelView {
                 self.controller.set_archived(&thread.id, !thread.archived);
             }
             "fork" => {
-                let turn_index = self
+                let turn_count = self
                     .controller
                     .threads()
                     .into_iter()
                     .find(|t| t.id == thread.id)
-                    .map(|t| t.turn_count.saturating_sub(1) as usize)
+                    .map(|t| t.turn_count)
                     .unwrap_or(0);
-                if let Some(forked) = self.controller.fork_from_turn(&thread.id, turn_index) {
+                if turn_count > 0
+                    && let Some(forked) = self
+                        .controller
+                        .fork_from_turn(&thread.id, (turn_count - 1) as usize)
+                {
                     self.show_thread(&forked, window, cx);
                 }
             }

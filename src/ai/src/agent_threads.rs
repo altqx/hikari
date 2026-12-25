@@ -27,7 +27,7 @@ use crate::thread::{
 use crate::{AiApiHost, ApiCaller, ApiError, SettledCall, api_errors};
 use hikari_document::DocumentId;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
@@ -745,11 +745,42 @@ impl AgentThreads {
         self.session_update(params);
     }
 
-    pub fn streaming_tail(&self, id: &str) -> Option<(usize, String, String)> {
+    pub fn begin_session_stream(&self, id: &str) -> bool {
+        let cb = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            if !inner.threads.contains_key(id) {
+                return false;
+            }
+            inner
+                .runs
+                .entry(id.to_owned())
+                .or_insert_with(|| Run::new(0, false));
+            inner.on_thread_changed.clone()
+        };
+        if let Some(cb) = cb {
+            cb(id);
+        }
+        true
+    }
+
+    pub fn end_session_stream(&self, id: &str) {
+        let cb = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            inner.runs.remove(id);
+            inner.on_thread_changed.clone()
+        };
+        if let Some(cb) = cb {
+            cb(id);
+        }
+    }
+
+    pub fn streaming_tail(&self, id: &str) -> Option<(String, String)> {
         let inner = self.state.inner.lock().expect("threads");
+        if !inner.runs.contains_key(id) {
+            return None;
+        }
         let t = inner.threads.get(id)?;
-        let idx = t.items.len().checked_sub(1)?;
-        let last = &t.items[idx];
+        let last = t.items.last()?;
         let kind = string_at(last, "kind");
         if !matches!(kind, "text" | "thought")
             || last.get("citations").is_some()
@@ -757,7 +788,35 @@ impl AgentThreads {
         {
             return None;
         }
-        Some((idx, kind.to_owned(), string_at(last, "text").to_owned()))
+        Some((kind.to_owned(), string_at(last, "text").to_owned()))
+    }
+
+    pub fn attention_counts(&self) -> (usize, usize) {
+        let inner = self.state.inner.lock().expect("threads");
+        let mut ask_parents: HashSet<&str> = HashSet::new();
+        for ask in inner.asks.values() {
+            if let Some(t) = inner.threads.get(&ask.thread) {
+                if let Some(task) = &t.task {
+                    ask_parents.insert(task.parent.as_str());
+                } else {
+                    ask_parents.insert(ask.thread.as_str());
+                }
+            }
+        }
+        let mut needs_approval = 0usize;
+        let mut running = 0usize;
+        for (id, t) in &inner.threads {
+            if t.task.is_some() || t.archived {
+                continue;
+            }
+            if ask_parents.contains(id.as_str()) {
+                needs_approval += 1;
+            }
+            if inner.runs.contains_key(id) {
+                running += 1;
+            }
+        }
+        (needs_approval, running)
     }
 
     pub fn on_threads_changed(&self, cb: ThreadsChangedCb) {
@@ -3168,13 +3227,16 @@ impl AgentThreads {
                             t.items.push(json!({ "kind": item_kind, "text": text }));
                             (t.items.len() - 1, 0)
                         };
+                        let plain_tail = t.items[idx].get("citations").is_none()
+                            && t.items[idx].get("searchSuggestions").is_none();
                         if item_kind == "text"
                             && let Some(run) = inner.runs.get_mut(&session_id)
                             && run.answer_start.is_none()
                         {
                             run.answer_start = Some((idx, start_offset));
                         }
-                        if append_to_last || !prev_was_tail {
+                        let tail_qualifies = inner.runs.contains_key(&session_id) && plain_tail;
+                        if tail_qualifies && (append_to_last == prev_was_tail) {
                             UpdateEmit::StreamChunk
                         } else {
                             UpdateEmit::Full

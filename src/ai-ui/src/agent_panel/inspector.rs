@@ -2,11 +2,12 @@ use std::cell::Cell;
 
 use gpui::{
     ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use hikari_ai::agent_controller::AgentController;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::ToolButton;
+use hikari_shell::controls::{ScrollBar, ToolButton, scroll_area};
 use hikari_shell::{
     LocaleDirectionExt as _, active_theme, colour_to_rgba, panel_padding_px, program_direction,
 };
@@ -23,6 +24,7 @@ use crate::{tr_cx, tr_fmt_cx};
 pub struct StudioInspectorView {
     panel: WeakEntity<AgentPanelView>,
     controller: AgentController,
+    scroll: ScrollHandle,
     render_count: Cell<usize>,
 }
 
@@ -31,6 +33,7 @@ impl StudioInspectorView {
         Self {
             panel,
             controller,
+            scroll: ScrollHandle::new(),
             render_count: Cell::new(0),
         }
     }
@@ -77,8 +80,10 @@ impl Render for StudioInspectorView {
             );
 
         let mut body = div()
-            .flex_1()
-            .min_h_0()
+            .id("agentStudioInspectorBody")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .p(panel_padding_px())
             .flex()
             .flex_col()
@@ -156,7 +161,7 @@ impl Render for StudioInspectorView {
 
             let branch_note = thread.forked_from_turn.map(|turn| {
                 let mut args = FluentArgs::new();
-                args.set("arg1", turn.to_string());
+                args.set("arg1", (turn + 1).to_string());
                 tr_fmt_cx(cx, "agent-inspector-branch-of", &args)
             });
 
@@ -212,6 +217,10 @@ impl Render for StudioInspectorView {
             .bg(colour_to_rgba(roles.panel()))
             .child(header)
             .child(hairline(cx))
-            .child(body)
+            .child(scroll_area(
+                div().flex_1().min_h_0().w_full(),
+                body,
+                ScrollBar::vertical("agentStudioInspectorScrollBar", &self.scroll),
+            ))
     }
 }

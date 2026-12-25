@@ -685,18 +685,17 @@ impl AgentController {
         self.host.project_folder().unwrap_or_default()
     }
 
+    pub fn thread_attention_counts(&self) -> (usize, usize) {
+        self.engine()
+            .map_or((0, 0), |threads| threads.attention_counts())
+    }
+
     pub fn needs_approval_count(&self) -> usize {
-        self.threads()
-            .into_iter()
-            .filter(|t| !t.archived && t.needs_approval)
-            .count()
+        self.thread_attention_counts().0
     }
 
     pub fn running_count(&self) -> usize {
-        self.threads()
-            .into_iter()
-            .filter(|t| !t.archived && t.state == "running")
-            .count()
+        self.thread_attention_counts().1
     }
 
     pub fn threads(&self) -> Vec<ThreadListItem> {
@@ -2037,29 +2036,59 @@ impl AgentController {
         let Some(threads) = self.engine() else {
             return;
         };
-        let tail = threads
-            .streaming_tail(id)
-            .map(|(item_index, kind, text)| StreamingTail {
+        if !threads.running(id) {
+            self.refresh_thread();
+            return;
+        }
+        let Some((kind, text)) = threads.streaming_tail(id) else {
+            self.refresh_thread();
+            return;
+        };
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            if st.current != id {
+                return;
+            }
+            let value = json!({ "kind": kind, "text": text });
+            let existing_idx = st.streaming_tail.as_ref().and_then(|existing| {
+                (existing.thread_id == id
+                    && existing.kind == kind
+                    && existing.item_index < st.items.len()
+                    && st.items[existing.item_index]
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        == Some(kind.as_str())
+                    && st.items[existing.item_index].get("citations").is_none()
+                    && st.items[existing.item_index]
+                        .get("searchSuggestions")
+                        .is_none())
+                .then_some(existing.item_index)
+            });
+            let item_index = if let Some(idx) = existing_idx {
+                st.items[idx] = value;
+                idx
+            } else {
+                let reuse_last = st.items.last().is_some_and(|last| {
+                    last.get("kind").and_then(Value::as_str) == Some(kind.as_str())
+                        && last.get("citations").is_none()
+                        && last.get("searchSuggestions").is_none()
+                });
+                if reuse_last {
+                    let idx = st.items.len() - 1;
+                    st.items[idx] = value;
+                    idx
+                } else {
+                    st.items.push(value);
+                    st.items.len() - 1
+                }
+            };
+            st.streaming_tail = Some(StreamingTail {
                 thread_id: id.to_owned(),
                 item_index,
                 kind,
                 text,
                 streaming: true,
             });
-        {
-            let mut st = self.state.lock().expect("agent ctrl");
-            if st.current != id {
-                return;
-            }
-            if let Some(ref tail) = tail {
-                let value = json!({ "kind": tail.kind, "text": tail.text });
-                if tail.item_index < st.items.len() {
-                    st.items[tail.item_index] = value;
-                } else if tail.item_index == st.items.len() {
-                    st.items.push(value);
-                }
-            }
-            st.streaming_tail = tail;
         }
         self.emit_stream_chunk();
     }
@@ -2351,4 +2380,242 @@ fn system_today_iso() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::features::{AiFeaturePorts, AiFeatures};
+    use crate::tasks::AgentTask;
+    use crate::thread::ThreadRepository;
+
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("hikari-ai-ctrl-{tag}-{}-{seq}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("temp dir");
+            Self(path)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct EmptyHost;
+    impl AgentWorkspaceHost for EmptyHost {}
+
+    fn controller_in(dir: &Path) -> AgentController {
+        let store = Arc::new(Mutex::new(AiSettingsStore::new(
+            hikari_settings::MemoryStorage::default(),
+        )));
+        store
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_OFF, false)
+            .expect("ai on");
+        let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
+        AgentController::new(
+            features,
+            store,
+            Arc::new(EmptyHost),
+            Some(dir.to_path_buf()),
+        )
+    }
+
+    #[test]
+    fn streaming_tail_uses_timeline_index_space_with_collapsed_tasks_and_child_asks() {
+        let temp = TempDir::new("tasks-tail");
+        let threads_dir = temp.0.join("ai").join("threads");
+        {
+            let repo = ThreadRepository::open(&threads_dir);
+            let child_a = AgentThread {
+                id: "child_a".to_owned(),
+                title: "Typeset OP".to_owned(),
+                updated: 20,
+                task: Some(AgentTask {
+                    id: "1".to_owned(),
+                    parent: "parent".to_owned(),
+                    target: "op".to_owned(),
+                    status: TaskStatus::Running,
+                    document_title: "ep04.ass".to_owned(),
+                    lines: vec![1, 2],
+                    ..AgentTask::default()
+                }),
+                items: vec![json!({
+                    "kind": "ask",
+                    "ask": 77,
+                    "status": "open",
+                    "summary": "Install font?"
+                })],
+                ..AgentThread::default()
+            };
+            let child_b = AgentThread {
+                id: "child_b".to_owned(),
+                title: "Check Timing".to_owned(),
+                updated: 21,
+                task: Some(AgentTask {
+                    id: "2".to_owned(),
+                    parent: "parent".to_owned(),
+                    target: "timing".to_owned(),
+                    status: TaskStatus::Done,
+                    document_title: "ep04.ass".to_owned(),
+                    ..AgentTask::default()
+                }),
+                ..AgentThread::default()
+            };
+            let parent = AgentThread {
+                id: "parent".to_owned(),
+                title: "Episode 04".to_owned(),
+                updated: 30,
+                items: vec![
+                    json!({ "kind": "user", "text": "Run both tasks" }),
+                    json!({ "kind": "task", "child": "child_a" }),
+                    json!({ "kind": "task", "child": "child_b" }),
+                    json!({ "kind": "task", "child": "missing_child" }),
+                ],
+                ..AgentThread::default()
+            };
+            assert!(repo.save(&child_a));
+            assert!(repo.save(&child_b));
+            assert!(repo.save(&parent));
+            repo.flush();
+        }
+
+        let ctrl = controller_in(&temp.0);
+        ctrl.open("parent");
+        let initial_items = ctrl.items();
+        assert_eq!(initial_items.len(), 3);
+        assert_eq!(initial_items[0]["kind"], "user");
+        assert_eq!(initial_items[1]["kind"], "tasks");
+        assert_eq!(initial_items[2]["kind"], "ask");
+        assert_eq!(initial_items[2]["ask"], 77);
+
+        let stream_events = Arc::new(AtomicUsize::new(0));
+        let full_events = Arc::new(AtomicUsize::new(0));
+        let se = Arc::clone(&stream_events);
+        ctrl.on_stream_chunk(Arc::new(move || {
+            se.fetch_add(1, Ordering::Relaxed);
+        }));
+        let fe = Arc::clone(&full_events);
+        ctrl.on_thread_changed(Arc::new(move || {
+            fe.fetch_add(1, Ordering::Relaxed);
+        }));
+
+        let engine = ctrl.engine().expect("engine");
+        assert!(engine.begin_session_stream("parent"));
+        let full_after_start = full_events.load(Ordering::Relaxed);
+
+        engine.handle_session_update(&json!({
+            "sessionId": "parent",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Part 1" }
+            }
+        }));
+        engine.handle_session_update(&json!({
+            "sessionId": "parent",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": " + Part 2" }
+            }
+        }));
+
+        assert_eq!(stream_events.load(Ordering::Relaxed), 2);
+        assert_eq!(full_events.load(Ordering::Relaxed), full_after_start);
+
+        let items = ctrl.items();
+        assert_eq!(
+            items.len(),
+            4,
+            "must append tail in st.items space without corrupting child ask"
+        );
+        assert_eq!(items[0]["kind"], "user");
+        assert_eq!(items[1]["kind"], "tasks");
+        assert_eq!(items[2]["kind"], "ask");
+        assert_eq!(items[2]["ask"], 77);
+        assert_eq!(items[3]["kind"], "text");
+        assert_eq!(items[3]["text"], "Part 1 + Part 2");
+
+        let tail = ctrl.streaming_tail().expect("streaming tail");
+        assert_eq!(tail.item_index, 3);
+        assert_eq!(tail.text, "Part 1 + Part 2");
+
+        engine.end_session_stream("parent");
+        assert!(ctrl.streaming_tail().is_none());
+    }
+
+    #[test]
+    fn post_citation_streaming_chunk_emits_full_update_instead_of_dropping_redraw() {
+        let temp = TempDir::new("post-cite");
+        let ctrl = controller_in(&temp.0);
+        let id = ctrl.new_thread().expect("thread");
+
+        let stream_events = Arc::new(AtomicUsize::new(0));
+        let full_events = Arc::new(AtomicUsize::new(0));
+        let se = Arc::clone(&stream_events);
+        ctrl.on_stream_chunk(Arc::new(move || {
+            se.fetch_add(1, Ordering::Relaxed);
+        }));
+        let fe = Arc::clone(&full_events);
+        ctrl.on_thread_changed(Arc::new(move || {
+            fe.fetch_add(1, Ordering::Relaxed);
+        }));
+
+        let engine = ctrl.engine().expect("engine");
+        assert!(engine.begin_session_stream(&id));
+
+        engine.handle_session_update(&json!({
+            "sessionId": id,
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Cited claim." }
+            }
+        }));
+        assert_eq!(stream_events.load(Ordering::Relaxed), 1);
+
+        engine.handle_session_update(&json!({
+            "sessionId": id,
+            "update": {
+                "sessionUpdate": "sources",
+                "citations": [
+                    { "url": "https://example.com/spec", "title": "Spec" }
+                ]
+            }
+        }));
+        assert!(ctrl.streaming_tail().is_none());
+        let full_before_post_cite = full_events.load(Ordering::Relaxed);
+        let stream_before_post_cite = stream_events.load(Ordering::Relaxed);
+
+        engine.handle_session_update(&json!({
+            "sessionId": id,
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": " Follow-up." }
+            }
+        }));
+
+        assert_eq!(
+            stream_events.load(Ordering::Relaxed),
+            stream_before_post_cite,
+            "post-citation chunk must not take the tail-only stream path"
+        );
+        assert!(
+            full_events.load(Ordering::Relaxed) > full_before_post_cite,
+            "post-citation chunk must emit a full thread update"
+        );
+        assert!(ctrl.streaming_tail().is_none());
+        let items = ctrl.items();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["text"], "Cited claim. Follow-up.");
+        assert_eq!(items[0]["citations"].as_array().map(Vec::len), Some(1));
+    }
 }

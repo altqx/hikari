@@ -56,7 +56,7 @@ pub use agent_panel::{
     PANEL_AGENT, PanelHeaderView, PanelLayoutTier, SPLIT_RAIL_WIDTH_PX,
     STUDIO_CONVERSATION_MAX_WIDTH_PX, STUDIO_INSPECTOR_WIDTH_PX, STUDIO_MIN_WIDTH_PX,
     STUDIO_RAIL_WIDTH_PX, StreamingTailView, StudioInspectorView, ThreadRailView, ThreadScope,
-    ThreadStatusFilter, compute_composer_metrics, compute_popup_rect_above,
+    ThreadStatusFilter, TimelineView, compute_composer_metrics, compute_popup_rect_above,
     format_approval_summary, quiet_title_point_size, visible_file_chips,
 };
 pub use commands::{

@@ -649,8 +649,6 @@ agent-section-tucked = Tucked
 
 agent-no-threads-in-filter = No threads here
 
-agent-unread = Unread
-
 agent-pin-thread = Pin thread
 
 agent-unpin-thread = Unpin thread

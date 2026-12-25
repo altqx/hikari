@@ -8,6 +8,7 @@ use super::AgentPanelView;
 use super::component::notice_strip;
 use super::popups::mode_name_id;
 use super::threads::chip;
+use super::timeline::TimelineView;
 use crate::direction::flow_row;
 use crate::{tr_cx, tr_fmt_cx};
 
@@ -41,7 +42,9 @@ impl AgentPanelView {
         self.controller.open_parent();
         self.focus_panel(window, cx);
     }
+}
 
+impl TimelineView {
     pub(super) fn render_sub_agent_banner(
         &self,
         child: &ChildThreadMeta,

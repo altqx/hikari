@@ -33,6 +33,7 @@ pub struct ComposerView {
     anchors: Rc<PopupAnchors>,
     placeholder: SharedString,
     measured_height: Rc<Cell<Option<Pixels>>>,
+    measuring: Rc<Cell<bool>>,
     render_count: Cell<usize>,
 }
 
@@ -50,6 +51,7 @@ impl ComposerView {
             anchors,
             placeholder: SharedString::default(),
             measured_height: Rc::new(Cell::new(None)),
+            measuring: Rc::new(Cell::new(true)),
             render_count: Cell::new(0),
         }
     }
@@ -58,8 +60,8 @@ impl ComposerView {
         self.measured_height.get()
     }
 
-    pub(super) fn invalidate_height(&self) {
-        self.measured_height.set(None);
+    pub(super) fn set_measuring(&self, measuring: bool) {
+        self.measuring.set(measuring);
     }
 
     pub(super) fn set_placeholder(&mut self, placeholder: SharedString, cx: &mut Context<Self>) {
@@ -335,6 +337,7 @@ impl Render for ComposerView {
         }
 
         let measured = Rc::clone(&self.measured_height);
+        let measuring = Rc::clone(&self.measuring);
         div()
             .id("agentComposerWrapper")
             .relative()
@@ -345,7 +348,7 @@ impl Render for ComposerView {
                 canvas(
                     move |bounds, _, _| {
                         let h: f32 = bounds.size.height.into();
-                        if h > 0.0 {
+                        if measuring.get() && h > 0.0 {
                             measured.set(Some(bounds.size.height));
                         }
                     },

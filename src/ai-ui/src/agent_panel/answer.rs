@@ -13,12 +13,11 @@ use gpui::{
 use hikari_ai::cited_answer::{CitationSpan, CitedSegment, cited_segments};
 use hikari_ai::search_suggestions::parse_search_suggestions;
 use hikari_shell::controls::{TextSelection, text_index_at};
-use hikari_shell::{ContextMenuSpec, MenuItem, active_theme, colour_to_rgba};
+use hikari_shell::{ContextMenuSpec, MenuItem, active_theme, colour_to_rgba, show_context_menu};
 use hikari_theme::{ThemeMetrics, ThemeType, TypeRole, UiFontStyled};
 use serde_json::Value;
 
-use super::timeline::link_button;
-use super::{AgentPanelView, menus};
+use super::timeline::{TimelineView, link_button};
 use crate::direction::{flow_row, padded};
 use crate::tr_cx;
 
@@ -154,7 +153,7 @@ fn merged(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     out
 }
 
-impl AgentPanelView {
+impl TimelineView {
     fn answer_text_for(&self, index: usize) -> Option<AnswerText> {
         let items = self.items();
         let item = items.get(index)?;
@@ -201,18 +200,23 @@ impl AgentPanelView {
                 .enabled(true)
                 .into(),
         ];
-        menus::open(
-            ContextMenuSpec::new(at, rows),
-            |this, action, _, cx| {
-                if action == COPY {
-                    this.copy_answer_selection(cx);
-                } else {
-                    this.select_all_answer(cx);
-                }
-            },
-            window,
-            cx,
-        );
+        let view = cx.entity().downgrade();
+        let spec = ContextMenuSpec::new(at, rows).on_activate(move |action, _, window, cx| {
+            let is_copy = action == COPY;
+            let view = view.clone();
+            window.defer(cx, move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if is_copy {
+                        this.copy_answer_selection(cx);
+                    } else {
+                        this.select_all_answer(cx);
+                    }
+                    cx.notify();
+                });
+            });
+            true
+        });
+        show_context_menu(window, cx, spec);
     }
 
     pub(super) fn select_all_answer(&mut self, cx: &mut Context<Self>) -> bool {
@@ -295,7 +299,7 @@ impl AgentPanelView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
+                    window.focus(&this.panel_focus, cx);
                     this.answer.focused = Some(index);
                     let hit = down_layout.index_for_position(event.position);
                     if let Ok(ix) = hit
@@ -401,7 +405,7 @@ impl AgentPanelView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
+                    window.focus(&this.panel_focus, cx);
                     this.answer.focused = Some(index);
                     this.open_answer_menu(index, event.position, window, cx);
                     cx.stop_propagation();

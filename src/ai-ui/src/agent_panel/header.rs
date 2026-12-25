@@ -90,15 +90,10 @@ impl Render for PanelHeaderView {
                 |t| SharedString::from(t.title.clone()),
             );
 
-        let needs_approval = if ready {
-            self.controller.needs_approval_count()
+        let (needs_approval, running_count) = if ready {
+            self.controller.thread_attention_counts()
         } else {
-            0
-        };
-        let running_count = if ready {
-            self.controller.running_count()
-        } else {
-            0
+            (0, 0)
         };
         let rail_icon = if self.layout_tier == PanelLayoutTier::Compact {
             "history"

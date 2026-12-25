@@ -9,7 +9,6 @@ use gpui::{Context, Focusable as _, Task, Window};
 use hikari_ai::agent_controller::AgentController;
 
 use super::AgentPanelView;
-use super::timeline::str_of;
 
 const DOWNLOAD_PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -163,6 +162,9 @@ impl AgentPanelView {
             let visibility_changed = self
                 .streaming_tail
                 .update(cx, |tail, cx| tail.sync(&self.controller, cx));
+            let tail_index = self.streaming_tail.read(cx).item_index();
+            self.timeline
+                .update(cx, |tv, cx| tv.sync_tail_index(tail_index, false, cx));
             if visibility_changed {
                 cx.notify();
             }
@@ -170,16 +172,18 @@ impl AgentPanelView {
         }
 
         if dirty.components_changed {
-            self.download.follow(self.controller.features());
+            self.timeline.update(cx, |tv, _| tv.follow_download());
         }
         if dirty.asked {
-            self.proposal_wants_focus = !self.composer_focused(window, cx)
+            let wants = !self.composer_focused(window, cx)
                 && self.focus_handle.contains_focused(window, cx);
+            self.timeline
+                .update(cx, |tv, _| tv.mark_proposal_wants_focus(wants));
         }
         if dirty.models_changed {
             self.refresh_model_picker(cx);
         }
-        if dirty.threads_changed || dirty.current_changed {
+        if dirty.threads_changed || dirty.current_changed || dirty.asked || dirty.settings_changed {
             self.thread_rail
                 .update(cx, |rail, cx| rail.sync_from_controller(cx));
         }
@@ -187,10 +191,22 @@ impl AgentPanelView {
             self.streaming_tail
                 .update(cx, |tail, cx| tail.sync(&self.controller, cx));
         }
+        let tail_index = self.streaming_tail.read(cx).item_index();
+        let timeline_dirty = dirty.run_state_changed
+            || dirty.current_changed
+            || dirty.models_changed
+            || dirty.settings_changed
+            || dirty.components_changed
+            || dirty.asked;
+        self.timeline.update(cx, |tv, cx| {
+            tv.sync_tail_index(tail_index, timeline_dirty, cx)
+        });
+
         if dirty.run_state_changed
             || dirty.current_changed
             || dirty.threads_changed
             || dirty.models_changed
+            || dirty.settings_changed
             || dirty.asked
         {
             self.header.update(cx, |_, cx| cx.notify());
@@ -202,39 +218,27 @@ impl AgentPanelView {
         {
             self.composer_view
                 .update(cx, |composer, cx| composer.notify_changed(cx));
-            self.inspector.update(cx, |_, cx| cx.notify());
-        }
-        if dirty.asked || dirty.run_state_changed {
-            self.focus_new_proposal(window, cx);
         }
         if dirty.run_state_changed
             || dirty.current_changed
+            || dirty.threads_changed
             || dirty.models_changed
             || dirty.settings_changed
-            || dirty.components_changed
-            || dirty.asked
         {
+            self.inspector.update(cx, |_, cx| cx.notify());
+        }
+        if dirty.asked || dirty.run_state_changed {
+            let composer_focused = self.composer_focused(window, cx);
+            self.timeline.update(cx, |tv, cx| {
+                tv.focus_new_proposal(composer_focused, window, cx)
+            });
+        }
+        if timeline_dirty {
             cx.notify();
         }
     }
 
     pub(super) fn composer_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.composer.read(cx).focus_handle(cx).is_focused(window)
-    }
-
-    pub(super) fn newest_open_proposal(&self) -> Option<usize> {
-        self.items().iter().rposition(|item| {
-            str_of(item, "kind") == "proposal" && str_of(item, "status") == "open"
-        })
-    }
-
-    fn focus_new_proposal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.proposal_wants_focus
-            && !self.composer_focused(window, cx)
-            && self.newest_open_proposal().is_some()
-        {
-            self.proposal_wants_focus = false;
-            window.focus(&self.proposal_focus, cx);
-        }
     }
 }
