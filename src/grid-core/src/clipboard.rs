@@ -349,12 +349,12 @@ pub fn copy_columns(session: &DocumentSession, columns: u32, tag_names: &[Vec<u8
     let mut tagged = session.document().clone();
     for &id in &ids {
         edit_line(&mut tagged, id, |l| {
-            let target = if tl && !l.translation().is_empty() {
-                l.translation_mut()
+            if tl && !l.translation().is_empty() {
+                let next = copied_tags(l.translation(), columns, tag_names);
+                l.set_translation(next);
             } else {
-                &mut l.text
-            };
-            *target = copied_tags(target, columns, tag_names);
+                l.text = copied_tags(&l.text, columns, tag_names);
+            }
         });
     }
     clipboard_columns(&tagged, &ids, (columns & !column::TAGS) | column::TEXT, tl)
@@ -479,12 +479,13 @@ pub fn paste_columns(
                     let from = &pasted[i];
                     if !edit_line(doc, id, |l| {
                         if tags != 0 {
-                            let target = if tl && !l.translation().is_empty() {
-                                l.translation_mut()
+                            if tl && !l.translation().is_empty() {
+                                let next =
+                                    pasted_tags(l.translation(), &from.text, tags, tag_names);
+                                l.set_translation(next);
                             } else {
-                                &mut l.text
-                            };
-                            *target = pasted_tags(target, &from.text, tags, tag_names);
+                                l.text = pasted_tags(&l.text, &from.text, tags, tag_names);
+                            }
                         }
                         if columns & column::LAYER != 0 {
                             l.layer.value = from.layer.value;

@@ -94,9 +94,7 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
                 };
                 let mut next = (**existing).clone();
                 if !next.translation().is_empty() {
-                    let moved = std::mem::take(next.translation_mut());
-                    next.text = moved;
-                    next.clear_translation();
+                    next.text = next.take_translation();
                 }
                 next.unconfirmed = false;
                 next.edited = true;

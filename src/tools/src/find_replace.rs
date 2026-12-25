@@ -3342,9 +3342,9 @@ impl FindReplace {
             let mut count = 0;
             for part in found.chunk_by(|a, b| a.translation == b.translation) {
                 let field = if part[0].translation {
-                    updated.translation_mut()
+                    updated.translation()
                 } else {
-                    &mut updated.text
+                    updated.text.as_slice()
                 };
                 let mut text = to_u16(field);
                 if text != part[0].text {
@@ -3363,7 +3363,11 @@ impl FindReplace {
                     count +=
                         self.replace_checked_line(host, &mut text, r.start, r.length, &mut diff);
                 }
-                *field = to_u8(&text);
+                if part[0].translation {
+                    updated.set_translation(to_u8(&text));
+                } else {
+                    updated.text = to_u8(&text);
+                }
             }
             if count > 0 {
                 edit.lines.push(updated);

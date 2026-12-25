@@ -201,9 +201,7 @@ const KEPT: [(&str, Edit); 15] = [
             value: value.to_vec(),
         };
         change(d, "p7d4n2ce", |l| {
-            l.clear_extra();
-            l.extra_mut()
-                .push(entry(b"_aegi_perspective_ambient_plane", b"1;2"));
+            l.set_extra(vec![entry(b"_aegi_perspective_ambient_plane", b"1;2")]);
         });
         change(d, "k3m5x2qa", |l| {
             l.set_extra(vec![

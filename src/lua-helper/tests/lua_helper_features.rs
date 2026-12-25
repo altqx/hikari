@@ -177,7 +177,7 @@ fn scripts_see_each_lines_raw_text_unchanged() {
         assert!(doc.replace_line(Arc::new(l1).into()));
 
         let mut l2 = (**doc.lines().nth(2).unwrap()).clone();
-        l2.translation = b"translated".to_vec();
+        l2.set_translation(b"translated".to_vec());
         assert!(doc.replace_line(Arc::new(l2).into()));
 
         let mut l3 = (**doc.lines().nth(3).unwrap()).clone();

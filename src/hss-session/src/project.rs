@@ -206,9 +206,11 @@ pub(crate) fn karaoke_lines(kara: &KaraokeBlock) -> Vec<(Line, Option<KaraokePar
     }
     if kara.kanji_skip {
         for (line, _) in &mut out {
-            line.extra_mut().push(Extradata {
-                key: KANJI_SKIP_KEY.to_vec(),
-                value: b"1".to_vec(),
+            line.edit_extra(|extra| {
+                extra.push(Extradata {
+                    key: KANJI_SKIP_KEY.to_vec(),
+                    value: b"1".to_vec(),
+                });
             });
         }
     }
@@ -239,7 +241,7 @@ pub(crate) fn projected_line(block: &LineBlock, data: &LineData) -> Line {
     if let Some(entries) = data.get(&block.id)
         && !entries.is_empty()
     {
-        line.extra_mut().extend(entries.iter().cloned());
+        line.edit_extra(|extra| extra.extend(entries.iter().cloned()));
     }
     line
 }

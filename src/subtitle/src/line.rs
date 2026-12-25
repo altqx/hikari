@@ -383,12 +383,17 @@ impl Line {
     }
 
     #[inline]
+    pub fn has_rare(&self) -> bool {
+        self.rare.is_some()
+    }
+
+    #[inline]
     pub fn rare(&self) -> Option<&LineRare> {
         self.rare.as_deref()
     }
 
     #[inline]
-    pub fn rare_mut(&mut self) -> &mut LineRare {
+    fn rare_mut(&mut self) -> &mut LineRare {
         self.rare
             .get_or_insert_with(|| Box::new(LineRare::default()))
     }
@@ -493,8 +498,19 @@ impl Line {
         }
     }
 
-    pub fn translation_mut(&mut self) -> &mut Vec<u8> {
-        &mut self.rare_mut().translation
+    pub fn edit_translation<R>(&mut self, f: impl FnOnce(&mut Vec<u8>) -> R) -> R {
+        let out = f(&mut self.rare_mut().translation);
+        self.compact_rare();
+        out
+    }
+
+    pub fn take_translation(&mut self) -> Vec<u8> {
+        let Some(rare) = self.rare.as_deref_mut() else {
+            return Vec::new();
+        };
+        let out = std::mem::take(&mut rare.translation);
+        self.compact_rare();
+        out
     }
 
     pub fn clear_translation(&mut self) {
@@ -533,6 +549,15 @@ impl Line {
         }
     }
 
+    pub fn take_extradata_ids(&mut self) -> Vec<u32> {
+        let Some(rare) = self.rare.as_deref_mut() else {
+            return Vec::new();
+        };
+        let out = std::mem::take(&mut rare.extradata_ids);
+        self.compact_rare();
+        out
+    }
+
     pub fn clear_extradata_ids(&mut self) {
         if let Some(rare) = self.rare.as_deref_mut() {
             rare.extradata_ids.clear();
@@ -553,8 +578,10 @@ impl Line {
         }
     }
 
-    pub fn extra_mut(&mut self) -> &mut Vec<Extradata> {
-        &mut self.rare_mut().extra
+    pub fn edit_extra<R>(&mut self, f: impl FnOnce(&mut Vec<Extradata>) -> R) -> R {
+        let out = f(&mut self.rare_mut().extra);
+        self.compact_rare();
+        out
     }
 
     pub fn clear_extra(&mut self) {
@@ -1032,12 +1059,33 @@ mod tests {
         a.clear_translation();
         a.set_start_frame(None);
         a.set_cue_number(None);
-        assert!(a.rare().is_none());
+        assert!(!a.has_rare());
         assert_eq!(a, b);
+
+        a.edit_translation(|t| {
+            let _ = t.len();
+        });
+        assert!(!a.has_rare());
+        a.edit_translation(|t| t.extend_from_slice(b"temp"));
+        assert!(a.has_rare());
+        assert_eq!(a.take_translation(), b"temp");
+        assert!(!a.has_rare());
+        assert!(a.take_translation().is_empty());
+        assert!(!a.has_rare());
+
+        a.edit_extra(|extra| {
+            extra.push(Extradata {
+                key: b"k".to_vec(),
+                value: b"v".to_vec(),
+            });
+        });
+        assert!(a.has_rare());
+        a.edit_extra(Vec::clear);
+        assert!(!a.has_rare());
 
         let mut uncompacted = Line::default();
         let _ = uncompacted.rare_mut();
-        assert!(uncompacted.rare().is_some());
+        assert!(uncompacted.has_rare());
         assert_eq!(uncompacted, b);
         assert!(uncompacted.is_plain());
     }
@@ -1053,6 +1101,7 @@ mod tests {
             b"0:01:23.45",
             b"00:00:04,000",
             b"99999:59:59.99",
+            b"\xff\xfe00\x80",
         ] {
             let lex = CompactLexeme::from_bytes(sample);
             assert!(lex.is_inline(), "expected inline for {sample:?}");
@@ -1066,10 +1115,20 @@ mod tests {
         assert!(lex.heap_bytes() > 0);
         assert_eq!(lex.as_slice(), long.as_slice());
 
+        let non_utf8_long = b"\xff\xfe\x80\x8100000000000000\xfa";
+        let lex_raw = CompactLexeme::from_bytes(non_utf8_long.as_slice());
+        assert!(!lex_raw.is_inline());
+        assert_eq!(lex_raw.as_slice(), non_utf8_long.as_slice());
+
         let canonical_int = IntField::canonical(-7);
         assert!(canonical_int.lexeme.is_inline());
         assert_eq!(canonical_int.lexeme, b"-7");
         assert_eq!(canonical_int.value, -7);
+
+        let min_int = IntField::canonical(i64::MIN);
+        assert!(!min_int.lexeme.is_inline());
+        assert_eq!(min_int.lexeme, b"-9223372036854775808");
+        assert_eq!(min_int.value, i64::MIN);
 
         let canonical_time = TimeField::canonical(83_450);
         assert!(canonical_time.lexeme.is_inline());
@@ -1077,6 +1136,14 @@ mod tests {
         assert_eq!(
             canonical_time.value,
             DocumentTime::from_microseconds(83_450_000)
+        );
+
+        let negative_time = TimeField::canonical(-1_230);
+        assert!(negative_time.lexeme.is_inline());
+        assert_eq!(negative_time.lexeme, b"0:00:-1.-23");
+        assert_eq!(
+            negative_time.value,
+            DocumentTime::from_microseconds(-1_230_000)
         );
     }
 

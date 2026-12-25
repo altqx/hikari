@@ -7,11 +7,11 @@ use crate::text::{
     eq_ignore_ascii_case, find_byte, split_all, trim, trim_left, trim_right, valid_utf8,
 };
 use hikari_subtitle::{
-    Chunked, Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, FxHashMap,
-    IntField, Line, LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity,
-    SharedBytes, SharedLine, SourceSpan, StyleRecord, SubtitleFormat, TextEncoding, TimeField,
+    Chunked, Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, IntField, Line,
+    LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity, SharedBytes,
+    SharedLine, SourceSpan, StyleRecord, SubtitleFormat, TextEncoding, TimeField,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -24,6 +24,7 @@ fn is_unconfirmed_effect(effect: &[u8]) -> bool {
 
 const EXCERPT_LIMIT: usize = 80;
 const CANCEL_STRIDE: usize = 1024;
+const MAX_STYLE_POOL: usize = 4096;
 
 #[derive(Debug, Clone)]
 pub struct Loaded {
@@ -116,7 +117,7 @@ struct Loader {
     spans: Vec<SourceSpan>,
     next: usize,
     tl_style: Option<Vec<u8>>,
-    style_pool: FxHashMap<Box<[u8]>, SharedBytes>,
+    style_pool: HashSet<SharedBytes>,
 }
 
 impl Loader {
@@ -133,7 +134,7 @@ impl Loader {
             spans: Vec::with_capacity(bytes.len() / 64),
             next: 0,
             tl_style: None,
-            style_pool: FxHashMap::default(),
+            style_pool: HashSet::new(),
         }
     }
 
@@ -146,7 +147,9 @@ impl Loader {
             return shared.clone();
         }
         let shared = SharedBytes::from_bytes(style);
-        self.style_pool.insert(style.into(), shared.clone());
+        if self.style_pool.len() < MAX_STYLE_POOL {
+            self.style_pool.insert(shared.clone());
+        }
         shared
     }
 
@@ -578,8 +581,7 @@ impl Loader {
         merged.set_translation(translated_text);
         merged.text = std::mem::take(&mut original.text);
         if merged.extradata_ids().is_empty() && !original.extradata_ids().is_empty() {
-            let ids = std::mem::take(&mut original.rare_mut().extradata_ids);
-            merged.set_extradata_ids(ids);
+            merged.set_extradata_ids(original.take_extradata_ids());
         }
         merged.unconfirmed = split_event_prefix(original_view)
             .is_some_and(|(parts, _)| is_unconfirmed_effect(parts[8]));

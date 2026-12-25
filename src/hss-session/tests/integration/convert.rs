@@ -82,7 +82,7 @@ fn convert_gives_the_expected_hss_and_compiles_back_every_line_and_style() {
     let kept = events(original.lines().map(|l| {
         let mut line: Line = (**l).clone();
         if !line.translation().is_empty() {
-            line.text = std::mem::take(line.translation_mut());
+            line.text = line.take_translation();
         }
         line
     }));

@@ -312,9 +312,7 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
             for id in touch_list {
                 if !edit_line(doc, id, |l| {
                     if !l.translation().is_empty() {
-                        let moved = std::mem::take(l.translation_mut());
-                        l.text = moved;
-                        l.clear_translation();
+                        l.text = l.take_translation();
                     }
                     l.unconfirmed = false;
                 }) {

@@ -1,8 +1,6 @@
 use crate::text::{find_byte, trim, trim_left};
-use hikari_subtitle::{
-    DocumentParts, Extradata, ExtradataEntry, FxHashMap, Line, LineFields, LineId,
-};
-use std::collections::{BTreeMap, BTreeSet};
+use hikari_subtitle::{DocumentParts, Extradata, ExtradataEntry, Line, LineFields, LineId};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const KARA_SOURCE_KEY: &[u8] = b"_hikari_kara_source";
 pub const KARA_FROM_KEY: &[u8] = b"_hikari_kara_from";
@@ -207,7 +205,7 @@ pub fn plan_extradata<L: LineFields + Clone>(document: &DocumentParts<L>) -> Ext
         }
     }
     let by_id = extradata_by_id(table);
-    let mut by_value: FxHashMap<(&[u8], &[u8]), u32> = FxHashMap::default();
+    let mut by_value: HashMap<(&[u8], &[u8]), u32> = HashMap::new();
     for entry in table {
         let value = (&entry.data.key[..], &entry.data.value[..]);
         by_value.entry(value).or_insert(entry.id);
@@ -265,8 +263,8 @@ pub fn extradata_prefix(text: &[u8]) -> Option<(Vec<u32>, usize)> {
 }
 
 /// The entries by id; the first one counts when an id is there twice.
-pub fn extradata_by_id(table: &[ExtradataEntry]) -> FxHashMap<u32, &Extradata> {
-    let mut by_id = FxHashMap::with_capacity_and_hasher(table.len(), Default::default());
+pub fn extradata_by_id(table: &[ExtradataEntry]) -> HashMap<u32, &Extradata> {
+    let mut by_id = HashMap::with_capacity(table.len());
     for entry in table {
         by_id.entry(entry.id).or_insert(&entry.data);
     }
@@ -274,7 +272,7 @@ pub fn extradata_by_id(table: &[ExtradataEntry]) -> FxHashMap<u32, &Extradata> {
 }
 
 /// The values `ids` name, in their order; unknown ids are skipped.
-pub fn resolve_extradata(by_id: &FxHashMap<u32, &Extradata>, ids: &[u32]) -> Vec<Extradata> {
+pub fn resolve_extradata(by_id: &HashMap<u32, &Extradata>, ids: &[u32]) -> Vec<Extradata> {
     let named = ids.iter().filter_map(|id| by_id.get(id));
     named.map(|data| (*data).clone()).collect()
 }

@@ -1392,18 +1392,22 @@ fn extradata_the_edits_aegisub_made_save_the_same_values() {
     let mut doc = doc_from(&folds);
     let inside = line_with(&doc, b"Inside both");
     edit_line(&mut doc, inside, |l| {
-        l.extra_mut().push(Extradata {
-            key: b"hikari.added".to_vec(),
-            value: b"x,y:z|w#".to_vec(),
+        l.edit_extra(|extra| {
+            extra.push(Extradata {
+                key: b"hikari.added".to_vec(),
+                value: b"x,y:z|w#".to_vec(),
+            });
         });
     });
     let shares = line_with(&doc, b"Shares the");
     set_line_text(&mut doc, shares, b"Shares the script value (edited)");
     let second = line_with(&doc, b"Second adjacent fold ends");
     edit_line(&mut doc, second, |l| {
-        l.extra_mut().push(Extradata {
-            key: b"hikari.big".to_vec(),
-            value: b"1,2,3,4,5:6|7#8,9".to_vec(),
+        l.edit_extra(|extra| {
+            extra.push(Extradata {
+                key: b"hikari.big".to_vec(),
+                value: b"1,2,3,4,5:6|7#8,9".to_vec(),
+            });
         });
     });
     let first_end = line_with(&doc, b"First adjacent fold ends");
@@ -2188,5 +2192,21 @@ fn canonical_and_noncanonical_lexemes_and_rare_fields_roundtrip_byte_exact() {
     let mut cleared = (**doc.line(third_id).unwrap()).clone();
     cleared.clear_extra();
     cleared.clear_extradata_ids();
-    assert!(cleared.rare.is_none());
+    assert!(!cleared.has_rare());
+
+    let mut many_styles = String::from(
+        "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for i in 0..4200 {
+        many_styles.push_str(&format!(
+            "Dialogue: 0,0:00:01.00,0:00:02.00,S{i},,0,0,0,,line {i}\n"
+        ));
+    }
+    let loaded_many = load_ass(many_styles.as_bytes());
+    assert_eq!(loaded_many.document.lines().count(), 4200);
+    assert_eq!(
+        encode_ass(&loaded_many.document, SaveOptions::default()),
+        many_styles.as_bytes()
+    );
 }

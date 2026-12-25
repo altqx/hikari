@@ -3009,13 +3009,17 @@ impl LineEditorState {
                         } else {
                             inner_bytes
                         };
-                        let target = if use_trans {
-                            line.translation_mut()
+                        let current = if use_trans {
+                            line.translation()
                         } else {
-                            &mut line.text
+                            line.text.as_slice()
                         };
-                        if next_bytes != *target {
-                            *target = next_bytes;
+                        if next_bytes.as_slice() != current {
+                            if use_trans {
+                                line.set_translation(next_bytes);
+                            } else {
+                                line.text = next_bytes;
+                            }
                             line.edited = true;
                             doc.replace_line(line.into());
                             changed = true;
