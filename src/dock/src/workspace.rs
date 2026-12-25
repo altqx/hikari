@@ -6,9 +6,9 @@ use std::time::Duration;
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Div, DragMoveEvent,
     Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, SharedString, Size,
-    Styled as _, Task, WeakFocusHandle, Window, WindowId, canvas, div, prelude::FluentBuilder as _,
-    px,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
+    SharedString, Size, Styled as _, Task, WeakFocusHandle, Window, WindowId, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::dock::{DockEvent, NodeId, PaneNode, PaneRef, PanelId};
 use gpui_component::h_flex;
@@ -40,10 +40,10 @@ use crate::panel_drag::{PanelDrop, drag_tracker, dropped_on_area, edge_highlight
 use crate::place::{PanelPlace, docked_rect};
 use crate::pointer::report_moved_focus;
 use crate::room::node_rect;
-use crate::separator::border_layer;
+use crate::separator::{border_layer, exposed_border_layer};
 use crate::sidebars::{
-    IconDrag, SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarIcon, SideBarStripLayout,
-    both_side_bars_fit, compute_sidebar_strip_layout,
+    GripDown, IconDrag, SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarIcon,
+    SideBarStripLayout, both_side_bars_fit, compute_sidebar_strip_layout,
 };
 
 /// Lets the window system move its windows first when a screen changes.
@@ -95,6 +95,13 @@ pub type PanelBuilder = Rc<dyn Fn(&str, &mut Window, &mut App) -> Option<DockPan
 /// Docks a panel that has no place to go back to.
 pub type DockAtFirstPlace = fn(&Entity<DockWorkspace>, &DockPanelEntry, &mut Window, &mut App);
 
+#[derive(Clone, Copy)]
+struct SidebarResize {
+    edge: SideBarEdge,
+    anchor_x: f32,
+    start_width: f32,
+}
+
 /// High-level per-window docking coordinator combining [`DockArea`], [`FloatingHost`],
 /// [`SideBarFrameState`] (ADR 0032), and DK4 layout locking.
 pub struct DockWorkspace {
@@ -121,7 +128,8 @@ pub struct DockWorkspace {
     hovered_panel: Option<(WindowId, String)>,
     panel_builder: Option<PanelBuilder>,
     panel_metas: HashMap<String, DockPanelMeta>,
-    sidebar_resize: Option<(SideBarEdge, f32)>,
+    sidebar_resize: Option<SidebarResize>,
+    exposed_border_pressed: Rc<Cell<Point<Pixels>>>,
     icon_drag: Option<IconDrag>,
     painted_size: Rc<Cell<Size<Pixels>>>,
     middle_size: Rc<Cell<Size<Pixels>>>,
@@ -300,6 +308,7 @@ impl DockWorkspace {
             panel_builder: None,
             panel_metas: HashMap::new(),
             sidebar_resize: None,
+            exposed_border_pressed: Rc::new(Cell::new(Point::default())),
             icon_drag: None,
             painted_size: Rc::new(Cell::new(Size::default())),
             middle_size: Rc::new(Cell::new(Size::default())),
@@ -430,12 +439,13 @@ impl DockWorkspace {
         let removed = std::mem::replace(&mut self.center_overlay, overlay);
         self.beside_overlay = None;
         self.hovered_panel = None;
-        if self.center_overlay.is_none()
-            && removed.is_some_and(|old| old.focus.contains_focused(window, cx))
-        {
-            window.blur(cx);
-            if window.is_window_active() {
-                self.focus_a_panel_if_none(window, cx);
+        if self.center_overlay.is_none() {
+            self.measure_middle_again();
+            if removed.is_some_and(|old| old.focus.contains_focused(window, cx)) {
+                window.blur(cx);
+                if window.is_window_active() {
+                    self.focus_a_panel_if_none(window, cx);
+                }
             }
         }
         cx.notify();
@@ -1638,20 +1648,33 @@ impl DockWorkspace {
 
     /// How the overlay leaves room for a panel. `None` when it covers all of the middle.
     fn cover(&self, cx: &App) -> Option<Cover> {
-        let mut covered = Bounds::new(Point::default(), self.middle_size.get());
+        let middle = Bounds::new(Point::default(), self.middle_size.get());
+        let mut covered = middle;
+        let mut uncovered = Vec::new();
         let inset = self.overlay_inset(cx);
         if let Some(inset) = inset {
+            uncovered.push(Bounds::new(
+                Point::default(),
+                Size {
+                    width: inset,
+                    height: middle.size.height,
+                },
+            ));
             covered.origin.x += inset;
             covered.size.width -= inset;
         }
         let beside = self.beside_overlay.as_deref();
         let group = beside.and_then(|panel| self.docked_group(panel, cx));
         if let Some(group) = group {
-            return Some(Cover::beside(covered, group));
+            let mut cover = Cover::beside(covered, group);
+            uncovered.extend(cover.uncovered);
+            cover.uncovered = uncovered;
+            return Some(cover);
         }
         inset.is_some().then_some(Cover {
             overlay: covered,
             blank: Vec::new(),
+            uncovered,
         })
     }
 
@@ -1999,6 +2022,25 @@ impl DockWorkspace {
         both_side_bars_fit(screen, self.middle_least_width(cx))
     }
 
+    fn active_middle_least_width(&self, cx: &App) -> f32 {
+        let Some(overlay) = &self.center_overlay else {
+            return self.middle_least_width(cx);
+        };
+        let mut least = OVERLAY_LEAST_WIDTH;
+        if let Some(beside) = overlay.beside
+            && self.overlay_inset(cx).is_some()
+            && let Some(size) = self.panel_least_size(beside)
+        {
+            least += f32::from(size.width);
+        }
+        if let Some(panel) = self.beside_overlay.as_deref()
+            && let Some(size) = self.panel_least_size(panel)
+        {
+            least = least.max(f32::from(size.width));
+        }
+        least
+    }
+
     pub fn resize_sidebar_by(
         &mut self,
         edge: SideBarEdge,
@@ -2007,10 +2049,26 @@ impl DockWorkspace {
         cx: &mut Context<Self>,
     ) -> f32 {
         let window_width = f32::from(window.bounds().size.width);
-        let middle_least = self.middle_least_width(cx);
+        let middle_least = self.active_middle_least_width(cx);
         let width = self
             .sidebars
             .resize_edge_by(edge, outward_delta, window_width, middle_least);
+        cx.notify();
+        width
+    }
+
+    fn resize_sidebar_to(
+        &mut self,
+        edge: SideBarEdge,
+        target_width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> f32 {
+        let window_width = f32::from(window.bounds().size.width);
+        let middle_least = self.active_middle_least_width(cx);
+        let width = self
+            .sidebars
+            .resize_edge_to(edge, target_width, window_width, middle_least);
         cx.notify();
         width
     }
@@ -2172,21 +2230,30 @@ impl Render for DockWorkspace {
                     );
                 });
             }),
-            on_grip_down: Rc::new(move |edge, at, _, cx| {
-                ws_for_grip.update(cx, |this, cx| {
-                    this.sidebar_resize = Some((edge, f32::from(at.x)));
-                    cx.notify();
-                });
-            }),
         };
+        let on_grip_down: GripDown = Rc::new(move |edge, at, window, cx| {
+            ws_for_grip.update(cx, |this, cx| {
+                let window_width = f32::from(window.bounds().size.width);
+                let middle_least = this.active_middle_least_width(cx);
+                let start_width = this
+                    .sidebars
+                    .effective_width(edge, window_width, middle_least);
+                this.sidebar_resize = Some(SidebarResize {
+                    edge,
+                    anchor_x: f32::from(at.x),
+                    start_width,
+                });
+                cx.notify();
+            });
+        });
 
         let left_edge = self.sidebars.visual_left_edge();
         let right_edge = self.sidebars.visual_right_edge();
         let (left_w, _, right_w) = self
             .sidebars
-            .resolved_widths(window_width, self.middle_least_width(cx));
+            .resolved_widths(window_width, self.active_middle_least_width(cx));
         let meta_of = |name: &str| self.panel_meta(name);
-        let resizing = self.sidebar_resize.map(|(edge, _)| edge);
+        let resizing = self.sidebar_resize.map(|resize| resize.edge);
         let open_menu = self.open_menu_panel();
         let locked = self.dock_area.read(cx).is_locked();
         let left_sb = self.sidebars.render_edge_with_options(
@@ -2198,7 +2265,6 @@ impl Render for DockWorkspace {
             &self.labels,
             &self.a11y.header,
             callbacks.clone(),
-            resizing == Some(left_edge),
             self.icon_drag.as_ref(),
             locked,
             open_menu.as_deref(),
@@ -2214,15 +2280,29 @@ impl Render for DockWorkspace {
             &self.labels,
             &self.a11y.header,
             callbacks,
-            resizing == Some(right_edge),
             self.icon_drag.as_ref(),
             locked,
             open_menu.as_deref(),
             window,
             cx,
         );
+        let left_grip = self.sidebars.render_resize_grip(
+            left_edge,
+            true,
+            left_w,
+            resizing == Some(left_edge),
+            on_grip_down.clone(),
+            cx,
+        );
+        let right_grip = self.sidebars.render_resize_grip(
+            right_edge,
+            false,
+            right_w,
+            resizing == Some(right_edge),
+            on_grip_down,
+            cx,
+        );
 
-        let left_visual = left_edge;
         h_flex()
             .id("hikari-dock-workspace")
             .relative()
@@ -2245,36 +2325,6 @@ impl Render for DockWorkspace {
             }))
             .bg(palette.background)
             .text_color(palette.text)
-            .on_mouse_move(
-                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                    let Some((edge, last_x)) = this.sidebar_resize else {
-                        return;
-                    };
-                    if !event.dragging() {
-                        this.sidebar_resize = None;
-                        cx.emit(DockWorkspaceEvent::SideBarsChanged);
-                        cx.notify();
-                        return;
-                    }
-                    let x = f32::from(event.position.x);
-                    let delta = if edge == left_visual {
-                        x - last_x
-                    } else {
-                        last_x - x
-                    };
-                    this.sidebar_resize = Some((edge, x));
-                    this.resize_sidebar_by(edge, delta, window, cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.sidebar_resize.take().is_some() {
-                        cx.emit(DockWorkspaceEvent::SideBarsChanged);
-                        cx.notify();
-                    }
-                }),
-            )
             .on_drag_move(
                 cx.listener(|this, moved: &DragMoveEvent<SideBarIcon>, _, cx| {
                     let drag = Some(IconDrag {
@@ -2302,6 +2352,7 @@ impl Render for DockWorkspace {
                 }),
             )
             .child(drag_tracker(self.floating_host.clone()))
+            .child(sidebar_resize_tracker(cx.entity()))
             .child(left_sb)
             .child(
                 div()
@@ -2310,11 +2361,15 @@ impl Render for DockWorkspace {
                     .min_w_0()
                     .h_full()
                     .when(self.center_overlay.is_none() || cover.is_some(), |middle| {
-                        middle.child(self.dock_area.clone()).children(border_layer(
-                            &self.dock_area,
-                            &self.panel_least_sizes(cx),
-                            cx,
-                        ))
+                        middle
+                            .child(self.dock_area.clone())
+                            .when(cover.is_none(), |middle| {
+                                middle.children(border_layer(
+                                    &self.dock_area,
+                                    &self.panel_least_sizes(cx),
+                                    cx,
+                                ))
+                            })
                     })
                     .child(self.middle_measurer(cx))
                     .children(edge_highlight(
@@ -2334,9 +2389,30 @@ impl Render for DockWorkspace {
                             None => div().absolute().inset_0(),
                         };
                         over.child(overlay.view)
-                    })),
+                    }))
+                    .when_some(cover.as_ref(), |middle, cover| {
+                        middle.children(exposed_border_layer(
+                            &self.dock_area,
+                            &self.panel_least_sizes(cx),
+                            &cover.uncovered,
+                            &self.exposed_border_pressed,
+                            cx,
+                        ))
+                    }),
             )
             .child(right_sb)
+            .children(left_grip)
+            .children(right_grip)
+            .when(self.sidebar_resize.is_some(), |ws| {
+                ws.child(
+                    div()
+                        .id("hikari-sb-resize-shield")
+                        .absolute()
+                        .inset_0()
+                        .cursor_col_resize()
+                        .occlude(),
+                )
+            })
             .child({
                 let painted = self.painted_size.clone();
                 canvas(
@@ -2349,11 +2425,69 @@ impl Render for DockWorkspace {
     }
 }
 
+fn sidebar_resize_tracker(workspace: Entity<DockWorkspace>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let on_move = workspace.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if !phase.capture() {
+                    return;
+                }
+                let handled = on_move.update(cx, |this, cx| {
+                    let Some(resize) = this.sidebar_resize else {
+                        return false;
+                    };
+                    if !event.dragging() {
+                        this.sidebar_resize = None;
+                        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                        cx.notify();
+                        return false;
+                    }
+                    let x = f32::from(event.position.x);
+                    let delta = if resize.edge == this.sidebars.visual_left_edge() {
+                        x - resize.anchor_x
+                    } else {
+                        resize.anchor_x - x
+                    };
+                    let target = (resize.start_width + delta).max(0.0);
+                    this.resize_sidebar_to(resize.edge, target, window, cx);
+                    true
+                });
+                if handled {
+                    cx.stop_propagation();
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if !phase.capture() || event.button != MouseButton::Left {
+                    return;
+                }
+                let ended = workspace.update(cx, |this, cx| {
+                    if this.sidebar_resize.take().is_some() {
+                        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if ended {
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
+const OVERLAY_LEAST_WIDTH: f32 = 320.0;
 
 struct Cover {
     overlay: Bounds<Pixels>,
     blank: Vec<Bounds<Pixels>>,
+    uncovered: Vec<Bounds<Pixels>>,
 }
 
 impl Cover {
@@ -2377,7 +2511,11 @@ impl Cover {
         let area = |part: &Bounds<Pixels>| f32::from(part.size.width) * f32::from(part.size.height);
         blank.sort_by(|a, b| area(a).total_cmp(&area(b)));
         let overlay = blank.pop().unwrap_or(room);
-        Self { overlay, blank }
+        Self {
+            overlay,
+            blank,
+            uncovered: vec![group],
+        }
     }
 }
 
@@ -3110,7 +3248,7 @@ pub(crate) mod tests {
         };
         let room = at(0.0, 0.0, 960.0, 746.0);
         let group = at(0.0, 0.0, 448.0, 578.0);
-        let Cover { overlay, blank } = Cover::beside(room, group);
+        let Cover { overlay, blank, .. } = Cover::beside(room, group);
         assert_eq!(overlay, at(448.0, 0.0, 512.0, 746.0));
         assert_eq!(blank, [at(0.0, 578.0, 960.0, 168.0)]);
     }
@@ -3680,5 +3818,384 @@ pub(crate) mod tests {
             fit_sizes(&[100.0, 210.0], &[200.0, 200.0]),
             Some(vec![110.0, 200.0])
         );
+    }
+
+    struct OccludingOverlay {
+        focus: FocusHandle,
+    }
+
+    impl Render for OccludingOverlay {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("test-home-overlay")
+                .track_focus(&self.focus)
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .occlude()
+                .size_full()
+        }
+    }
+
+    struct BoundsPanel {
+        name: &'static str,
+        focus: FocusHandle,
+        bounds: Rc<Cell<Bounds<Pixels>>>,
+    }
+
+    impl EventEmitter<PanelEvent> for BoundsPanel {}
+
+    impl Focusable for BoundsPanel {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl BasePanel for BoundsPanel {
+        fn panel_name(&self) -> &'static str {
+            self.name
+        }
+    }
+
+    impl Panel for BoundsPanel {
+        fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.name
+        }
+    }
+
+    impl Render for BoundsPanel {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let bounds_slot = Rc::clone(&self.bounds);
+            div().size_full().track_focus(&self.focus).child(
+                canvas(move |bounds, _, _| bounds_slot.set(bounds), |_, _, _, _| {}).size_full(),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn sidebars_resize_smoothly_across_an_occluding_center_overlay(cx: &mut TestAppContext) {
+        let left_bounds = Rc::new(Cell::new(Bounds::default()));
+        let right_bounds = Rc::new(Cell::new(Bounds::default()));
+        let left_bounds_for_panel = Rc::clone(&left_bounds);
+        let right_bounds_for_panel = Rc::clone(&right_bounds);
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            for name in ["video", "Editor"] {
+                let panel = cx.new(|cx| StubPanel {
+                    name,
+                    focus: cx.focus_handle(),
+                    heard: Rc::default(),
+                });
+                catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
+            }
+            let agent = cx.new(|cx| BoundsPanel {
+                name: "Agent",
+                focus: cx.focus_handle(),
+                bounds: left_bounds_for_panel,
+            });
+            catalog.insert(DockPanelEntry::new(
+                DockPanelMeta::new("Agent", "Agent"),
+                agent,
+            ));
+            let explorer = cx.new(|cx| BoundsPanel {
+                name: "Explorer",
+                focus: cx.focus_handle(),
+                bounds: right_bounds_for_panel,
+            });
+            catalog.insert(DockPanelEntry::new(
+                DockPanelMeta::new("Explorer", "Explorer"),
+                explorer,
+            ));
+            let panels = catalog.clone();
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                move |area, window, cx| {
+                    area.update(cx, |area, cx| {
+                        let group = |name| {
+                            let view = panels.get(name).unwrap().panel_view();
+                            crate::DockLayout::tabs().panel_view(view, cx)
+                        };
+                        let split = crate::DockLayout::h_split()
+                            .child(group("video"), Some(px(560.0)))
+                            .child(group("Editor"), Some(px(440.0)));
+                        area.set_center(split, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                SideBarFrameState::with_defaults(&["Agent"], &["Explorer"], 2400.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+
+        let changed = Rc::new(Cell::new(0usize));
+        vcx.simulate_resize(gpui::size(px(1200.0), px(800.0)));
+        vcx.update(|window, cx| {
+            let changed_slot = Rc::clone(&changed);
+            cx.subscribe(&ws, move |_, event: &DockWorkspaceEvent, _| {
+                if matches!(event, DockWorkspaceEvent::SideBarsChanged) {
+                    changed_slot.set(changed_slot.get() + 1);
+                }
+            })
+            .detach();
+            ws.update(cx, |ws, cx| {
+                ws.set_panel_min_size("video", Some(gpui::size(px(462.0), px(160.0))), window, cx);
+                ws.set_panel_min_size("Editor", Some(gpui::size(px(402.0), px(160.0))), window, cx);
+                let home = cx.new(|cx| OccludingOverlay {
+                    focus: cx.focus_handle(),
+                });
+                let overlay = CenterOverlay {
+                    focus: home.read(cx).focus.clone(),
+                    view: home.into(),
+                    beside: None,
+                };
+                ws.set_center_overlay(Some(overlay), window, cx);
+            });
+        });
+        vcx.run_until_parked();
+
+        let none = gpui::Modifiers::default();
+        let drag = |vcx: &mut gpui::VisualTestContext, from_x: f32, steps: &[f32]| {
+            vcx.simulate_mouse_down(point(px(from_x), px(200.0)), MouseButton::Left, none);
+            for &x in steps {
+                vcx.simulate_mouse_move(point(px(x), px(200.0)), MouseButton::Left, none);
+                vcx.run_until_parked();
+            }
+            let end_x = *steps.last().unwrap_or(&from_x);
+            vcx.simulate_mouse_up(point(px(end_x), px(200.0)), MouseButton::Left, none);
+            vcx.run_until_parked();
+        };
+
+        let before_left_body = left_bounds.get().size.width;
+        assert!(
+            before_left_body > px(300.0),
+            "left sidebar starts at default width: {before_left_body:?}"
+        );
+
+        let before_changes = changed.get();
+        drag(vcx, 323.0, &[363.0, 403.0]);
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().left.width), 400.0);
+        assert!(ws.read_with(vcx, |ws, _| ws.sidebars().left.open));
+        assert!(
+            left_bounds.get().size.width > before_left_body + px(70.0),
+            "retained sidebar panel must resize during drag: {:?}",
+            left_bounds.get()
+        );
+        assert_eq!(changed.get(), before_changes + 1);
+
+        drag(vcx, 398.0, &[338.0]);
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().left.width), 340.0);
+        drag(vcx, 342.0, &[260.0, 200.0]);
+        assert!(!ws.read_with(vcx, |ws, _| ws.sidebars().left.open));
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().left.width), 258.0);
+        assert_eq!(changed.get(), before_changes + 3);
+
+        ws.update(vcx, |ws, cx| {
+            ws.sidebars_mut().left.open = true;
+            ws.sidebars_mut().left.width = 320.0;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let before_right_body = right_bounds.get().size.width;
+        let before_changes = changed.get();
+        drag(
+            vcx,
+            1200.0 - 320.0 - 3.0,
+            &[1200.0 - 370.0 - 3.0, 1200.0 - 420.0 - 3.0],
+        );
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 420.0);
+        assert!(
+            right_bounds.get().size.width > before_right_body + px(90.0),
+            "retained right sidebar panel must resize during drag: {:?}",
+            right_bounds.get()
+        );
+        assert_eq!(changed.get(), before_changes + 1);
+
+        drag(vcx, 1200.0 - 420.0 + 2.0, &[1200.0 - 360.0 + 2.0]);
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 360.0);
+        assert_eq!(changed.get(), before_changes + 2);
+
+        let before_out_changes = changed.get();
+        vcx.simulate_mouse_down(
+            point(px(1200.0 - 360.0 - 3.0), px(200.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.simulate_mouse_move(
+            point(px(1200.0 - 390.0 - 3.0), px(-20.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.simulate_mouse_up(
+            point(px(1200.0 - 390.0 - 3.0), px(-20.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.run_until_parked();
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 390.0);
+        assert_eq!(changed.get(), before_out_changes + 1);
+        assert!(ws.read_with(vcx, |ws, _| ws.sidebar_resize.is_none()));
+
+        ws.update(vcx, |ws, cx| ws.set_rtl(true, cx));
+        vcx.run_until_parked();
+        drag(vcx, 393.0, &[423.0]);
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 420.0);
+        drag(vcx, 1200.0 - 320.0 - 3.0, &[1200.0 - 370.0 - 3.0]);
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().left.width), 370.0);
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.set_center_overlay(None, window, cx));
+        });
+        vcx.run_until_parked();
+        assert!(
+            left_bounds.get().size.width < px(260.0),
+            "uncovering dock panels restores document minimum clamping: {:?}",
+            left_bounds.get()
+        );
+    }
+
+    #[gpui::test]
+    fn panel_beside_home_overlay_and_sidebars_both_resize_cleanly(cx: &mut TestAppContext) {
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            for name in ["Explorer", "Editor", "Grid", "Search"] {
+                let panel = cx.new(|cx| StubPanel {
+                    name,
+                    focus: cx.focus_handle(),
+                    heard: Rc::default(),
+                });
+                catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
+            }
+            let panels = catalog.clone();
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                move |area, window, cx| {
+                    area.update(cx, |area, cx| {
+                        let group = |name| {
+                            let view = panels.get(name).unwrap().panel_view();
+                            crate::DockLayout::tabs().panel_view(view, cx)
+                        };
+                        let right = crate::DockLayout::v_split()
+                            .child(group("Editor"), Some(px(500.0)))
+                            .child(group("Grid"), Some(px(300.0)));
+                        let split = crate::DockLayout::h_split()
+                            .child(group("Explorer"), Some(px(260.0)))
+                            .child(right, Some(px(620.0)));
+                        area.set_center(split, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                SideBarFrameState::with_defaults(&[], &["Search"], 1200.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+
+        let changed = Rc::new(Cell::new(0usize));
+        vcx.simulate_resize(gpui::size(px(1200.0), px(800.0)));
+        vcx.update(|window, cx| {
+            let changed_slot = Rc::clone(&changed);
+            cx.subscribe(&ws, move |_, event: &DockWorkspaceEvent, _| {
+                if matches!(event, DockWorkspaceEvent::SideBarsChanged) {
+                    changed_slot.set(changed_slot.get() + 1);
+                }
+            })
+            .detach();
+            ws.update(cx, |ws, cx| {
+                let home = cx.new(|cx| OccludingOverlay {
+                    focus: cx.focus_handle(),
+                });
+                let overlay = CenterOverlay {
+                    focus: home.read(cx).focus.clone(),
+                    view: home.into(),
+                    beside: Some("Explorer"),
+                };
+                ws.set_center_overlay(Some(overlay), window, cx);
+            });
+        });
+        vcx.run_until_parked();
+
+        let initial_inset = ws
+            .read_with(vcx, |ws, cx| ws.overlay_inset(cx))
+            .expect("Explorer beside Home");
+        assert!(
+            (f32::from(initial_inset) - 260.0).abs() < 2.0,
+            "{initial_inset:?}"
+        );
+
+        let none = gpui::Modifiers::default();
+        let start_x = f32::from(initial_inset) + 3.0;
+        vcx.simulate_mouse_down(point(px(start_x), px(200.0)), MouseButton::Left, none);
+        vcx.simulate_mouse_move(
+            point(px(start_x + 20.0), px(200.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.simulate_mouse_move(
+            point(px(start_x + 80.0), px(200.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.simulate_mouse_up(
+            point(px(start_x + 80.0), px(200.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.run_until_parked();
+
+        let resized_inset = ws
+            .read_with(vcx, |ws, cx| ws.overlay_inset(cx))
+            .expect("Explorer still beside Home");
+        assert!(
+            (f32::from(resized_inset) - 340.0).abs() < 2.0,
+            "expected Explorer width ~340, got {resized_inset:?}"
+        );
+
+        let before_changes = changed.get();
+        vcx.simulate_mouse_down(
+            point(px(1200.0 - 320.0 - 3.0), px(200.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.simulate_mouse_move(
+            point(px(1200.0 - 380.0 - 3.0), px(200.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.simulate_mouse_up(
+            point(px(1200.0 - 380.0 - 3.0), px(200.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.run_until_parked();
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 380.0);
+        assert_eq!(changed.get(), before_changes + 1);
+
+        ws.update(vcx, |ws, cx| ws.uncover_panel("Grid", cx));
+        vcx.run_until_parked();
+        assert!(ws.read_with(vcx, |ws, cx| ws.cover(cx).is_some()));
+        let before_changes = changed.get();
+        vcx.simulate_mouse_down(
+            point(px(1200.0 - 380.0 - 3.0), px(200.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.simulate_mouse_move(
+            point(px(1200.0 - 340.0 - 3.0), px(200.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.simulate_mouse_up(
+            point(px(1200.0 - 340.0 - 3.0), px(200.0)),
+            MouseButton::Left,
+            none,
+        );
+        vcx.run_until_parked();
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 340.0);
+        assert_eq!(changed.get(), before_changes + 1);
     }
 }
