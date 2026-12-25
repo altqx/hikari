@@ -36,8 +36,10 @@ type DocPart = "lines" | "styles" | "info" | "hss" | "blocks" | "diagnostics" | 
 const kJson = "application/json";
 const kMarkdown = "text/markdown";
 const kRoot = "hikari://documents";
+const kClipsRoot = "hikari://clips";
 const kPageSize = 5000;
 const kClipIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const kStrictClipIdPattern = /^[a-z0-9][a-z0-9_-]{7,31}$/;
 
 const kParts: { part: DocPart; title: string; description: string }[] = [
     { part: "lines", title: "Lines", description: "Every Line, with its id, row and fields." },
@@ -201,6 +203,20 @@ export class Resources {
                 mimeType: spec.mimeType,
             });
         }
+        try {
+            const clips = await this.api.call("clips.list");
+            for (const clip of clips?.clips ?? []) {
+                resources.push({
+                    uri: clip.uri,
+                    name: `clip-${clip.clipId}`,
+                    title: `Clip ${clip.clipId}`,
+                    description: `${clip.mimeType} clip (${clip.durationMs} ms, ${clip.bytes} bytes).`,
+                    mimeType: clip.mimeType,
+                });
+            }
+        } catch {
+            // Optional when a host doesn't expose scratch clips.
+        }
         return { resources };
     }
 
@@ -227,10 +243,10 @@ export class Resources {
                     mimeType: kMarkdown,
                 },
                 {
-                    uriTemplate: "hikari://clips/{id}",
+                    uriTemplate: `${kClipsRoot}/{clipId}`,
                     name: "scratch-clip",
                     title: "Scratch Media Clip",
-                    description: "Short-lived rendered QA clip or extracted audio slice (returns 404 when absent).",
+                    description: "Short-lived rendered QA clip or extracted audio slice in ai/clips/ (returns 404 when absent).",
                     mimeType: "application/octet-stream",
                 },
                 {
@@ -256,12 +272,28 @@ export class Resources {
         const clipMatch = /^hikari:\/\/clips\/(.+)$/.exec(uri);
         if (clipMatch) {
             const id = clipMatch[1]!;
-            if (!kClipIdPattern.test(id) || id.includes(".."))
+            if (this.clipResolver) {
+                if (!kClipIdPattern.test(id) || id.includes(".."))
+                    throw notFound(uri);
+                const clip = await this.clipResolver(id);
+                if (!clip)
+                    throw notFound(uri);
+                return { contents: [{ ...clip, uri }] };
+            }
+            if (!kStrictClipIdPattern.test(id))
                 throw notFound(uri);
-            const clip = this.clipResolver ? await this.clipResolver(id) : undefined;
-            if (!clip)
-                throw notFound(uri);
-            return { contents: [{ ...clip, uri }] };
+            try {
+                const clip = await this.api.call("clips.read", { clipId: id });
+                return { contents: [{ uri, mimeType: clip.mimeType, blob: clip.data }] };
+            } catch (error) {
+                const code = error instanceof RpcError && error.code === ErrorCode.hikariApi
+                    && typeof error.data === "object" && error.data !== null
+                    ? (error.data as { code?: unknown }).code
+                    : undefined;
+                if (code === "not_found" || code === "invalid_params" || code === "not_granted")
+                    throw notFound(uri);
+                throw error;
+            }
         }
 
         if (uri === "hikari://document/hss")

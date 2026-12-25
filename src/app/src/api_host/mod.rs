@@ -59,7 +59,9 @@ use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
 use grid::ShownInGrid;
 use karaoke::KaraokePort;
-use media::{GeneratedInPicture, KeyframesPort, MediaPort, OpenVideo, RenderPort, Shown};
+use media::{
+    GeneratedInPicture, KeyframesPort, MediaMuxPort, MediaPort, OpenVideo, RenderPort, Shown,
+};
 use packages::PackageDesk;
 pub(crate) use packages::{call_about_package, is_about_package};
 use panels::{PanelsPort, watch_panels};
@@ -293,7 +295,22 @@ fn with_plugin_reach<R>(
     let generated = open_ids.iter().flatten();
     let generated = generated.filter_map(|&id| Some((id, GeneratedInPicture::of(id, cx)?)));
     let generated = generated.collect();
+    let clips_dir = cx
+        .global::<AppApi>()
+        .user_folder
+        .as_ref()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .map(|folder| folder.join("ai").join("clips"));
+    let font_service = cx
+        .try_global::<hikari_fonts_ui::FontServiceGlobal>()
+        .map(|service| Arc::clone(&service.0));
     let mut media_port = MediaPort::new(video.clone(), audio.clone(), shown, slow);
+    let mut media_mux_port = MediaMuxPort {
+        video: video.clone(),
+        clips_dir,
+        font_service,
+        slow,
+    };
     let mut render_port = RenderPort {
         video,
         generated,
@@ -385,6 +402,7 @@ fn with_plugin_reach<R>(
                 .as_ref()
                 .map(|services| services.regex_engine().as_ref()),
             media: Some(&mut media_port),
+            media_mux: Some(&mut media_mux_port),
             render: Some(&mut render_port),
             keyframes: Some(&mut keyframes_port),
             karaoke: Some(&mut karaoke_port),

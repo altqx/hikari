@@ -3,7 +3,8 @@
 use std::hash::{BuildHasher as _, RandomState};
 use std::io::{self, PipeWriter, Read, Write as _};
 use std::ops::ControlFlow;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
@@ -52,13 +53,13 @@ pub fn run_tool(
     mut command: Command,
     stdin: Vec<u8>,
     limits: ToolLimits<'_>,
-    mut on_output: impl FnMut(ToolStream, &[u8]) -> ControlFlow<()>,
+    on_output: impl FnMut(ToolStream, &[u8]) -> ControlFlow<()>,
 ) -> io::Result<ToolEnd> {
     lead_own_process_tree(&mut command);
     let ((stdout, to_stdout), (stderr, to_stderr)) = (io::pipe()?, io::pipe()?);
     let from_tool = (to_stdout.try_clone()?, to_stderr.try_clone()?);
     let marker = Marker::new();
-    let mut own_ends = Some([to_stdout, to_stderr]);
+    let own_ends = Some([to_stdout, to_stderr]);
     command
         .stdin(if stdin.is_empty() {
             Stdio::null()
@@ -75,6 +76,74 @@ pub fn run_tool(
             let _ = pipe.write_all(&stdin);
         });
     }
+    drive_child(
+        &mut child, stdout, stderr, own_ends, marker, limits, None, on_output,
+    )
+}
+
+/// Runs `command` while `feed_stdin` streams bytes into its stdin pipe on a scoped worker thread.
+///
+/// Cancellation or timeout sets `stop` and terminates the entire child process tree before returning,
+/// so `feed_stdin` unblocks cleanly even when piping raw frames to a long-running encoder.
+pub fn run_tool_streaming_stdin<E: Send>(
+    mut command: Command,
+    limits: ToolLimits<'_>,
+    feed_stdin: impl FnOnce(ChildStdin, &AtomicBool) -> Result<(), E> + Send,
+    on_output: impl FnMut(ToolStream, &[u8]) -> ControlFlow<()>,
+) -> io::Result<(ToolEnd, Result<(), E>)> {
+    lead_own_process_tree(&mut command);
+    let ((stdout, to_stdout), (stderr, to_stderr)) = (io::pipe()?, io::pipe()?);
+    let from_tool = (to_stdout.try_clone()?, to_stderr.try_clone()?);
+    let marker = Marker::new();
+    let own_ends = Some([to_stdout, to_stderr]);
+    command
+        .stdin(Stdio::piped())
+        .stdout(from_tool.0)
+        .stderr(from_tool.1);
+    let mut child = command.spawn()?;
+    drop(command);
+
+    let stdin_pipe = child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("child stdin pipe unavailable"))?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_for_feeder = Arc::clone(&stop);
+
+    thread::scope(|scope| {
+        let feeder = scope.spawn(move || feed_stdin(stdin_pipe, &stop_for_feeder));
+        let end = drive_child(
+            &mut child,
+            stdout,
+            stderr,
+            own_ends,
+            marker,
+            limits,
+            Some(&stop),
+            on_output,
+        )?;
+        stop.store(true, Ordering::SeqCst);
+        let feed_result = match feeder.join() {
+            Ok(res) => res,
+            Err(_) => {
+                return Err(io::Error::other("stdin feeder thread panicked"));
+            }
+        };
+        Ok((end, feed_result))
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive_child(
+    child: &mut Child,
+    stdout: io::PipeReader,
+    stderr: io::PipeReader,
+    mut own_ends: Option<[PipeWriter; 2]>,
+    marker: Marker,
+    limits: ToolLimits<'_>,
+    stop_stdin: Option<&AtomicBool>,
+    mut on_output: impl FnMut(ToolStream, &[u8]) -> ControlFlow<()>,
+) -> io::Result<ToolEnd> {
     let (sender, output) = sync_channel(16);
     forward(stdout, ToolStream::Stdout, marker, sender.clone());
     forward(stderr, ToolStream::Stderr, marker, sender);
@@ -97,7 +166,10 @@ pub fn run_tool(
             Ok(FromPipe::Output(stream, bytes)) => {
                 last_output = Instant::now();
                 if on_output(stream, &bytes).is_break() {
-                    end_process_tree(&mut child);
+                    if let Some(stop) = stop_stdin {
+                        stop.store(true, Ordering::SeqCst);
+                    }
+                    end_process_tree(child);
                     return Ok(ToolEnd::Stopped);
                 }
                 true
@@ -116,7 +188,10 @@ pub fn run_tool(
         if limits.cancel.is_some_and(|c| c.load(Ordering::SeqCst))
             || limits.wanted.is_some_and(|wanted| !wanted())
         {
-            end_process_tree(&mut child);
+            if let Some(stop) = stop_stdin {
+                stop.store(true, Ordering::SeqCst);
+            }
+            end_process_tree(child);
             return Ok(ToolEnd::Cancelled);
         }
         if limits
@@ -130,7 +205,10 @@ pub fn run_tool(
                 .quiet
                 .is_some_and(|most| last_output.elapsed() >= most)
         {
-            end_process_tree(&mut child);
+            if let Some(stop) = stop_stdin {
+                stop.store(true, Ordering::SeqCst);
+            }
+            end_process_tree(child);
             return Ok(ToolEnd::TimedOut);
         }
         match child.try_wait()? {

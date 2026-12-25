@@ -11100,6 +11100,1127 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "media.inspect",
+      "access": "read",
+      "summary": "Inspects the active video or a granted media file: container metadata, tracks, codecs, resolution, fps, duration, chapters, attachments, embedded subtitles and optional keyframes.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A granted file handle."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A granted folder handle."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A relative file path inside folder."
+          },
+          "includeKeyframes": {
+            "type": "boolean",
+            "description": "Include active video keyframes when available."
+          },
+          "includeChapters": {
+            "type": "boolean",
+            "description": "Include container chapters (default true)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "fps": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "codec": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "language": {
+                  "type": "string"
+                },
+                "default": {
+                  "type": "boolean"
+                },
+                "forced": {
+                  "type": "boolean"
+                },
+                "width": {
+                  "type": "integer"
+                },
+                "height": {
+                  "type": "integer"
+                },
+                "fps": {
+                  "type": "number"
+                },
+                "sampleRate": {
+                  "type": "integer"
+                },
+                "channels": {
+                  "type": "integer"
+                },
+                "bytes": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "type",
+                "codec"
+              ]
+            }
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "startMs": {
+                  "type": "integer"
+                },
+                "endMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "startMs"
+              ]
+            }
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "fileName": {
+                  "type": "string"
+                },
+                "contentType": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "fileName",
+                "contentType",
+                "size"
+              ]
+            }
+          },
+          "embeddedSubtitles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "codec": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "language": {
+                  "type": "string"
+                },
+                "default": {
+                  "type": "boolean"
+                },
+                "forced": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "type",
+                "codec"
+              ]
+            }
+          },
+          "keyframes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "container",
+          "tracks",
+          "chapters",
+          "attachments",
+          "embeddedSubtitles"
+        ]
+      }
+    },
+    {
+      "name": "media.extract_audio",
+      "access": "read",
+      "summary": "Extracts a bounded time range (up to 20 minutes) of audio into the confined ai/clips/ scratch store as WAV, MP3 or Opus.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "startMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Clip start timestamp in milliseconds."
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Clip end timestamp in milliseconds."
+          },
+          "format": {
+            "enum": [
+              "wav",
+              "mp3",
+              "opus"
+            ],
+            "description": "Output audio format (default wav)."
+          },
+          "track": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Zero-based audio stream index."
+          },
+          "sampleRate": {
+            "type": "integer",
+            "minimum": 8000,
+            "maximum": 192000,
+            "description": "Optional output sample rate in Hz."
+          },
+          "channels": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2,
+            "description": "Optional channel count (1 or 2)."
+          },
+          "inlineAudio": {
+            "type": "boolean",
+            "description": "Include base64 audio bytes when clip size is at most 8 MiB."
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted media file handle."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted folder handle."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative media path inside folder."
+          }
+        },
+        "required": [
+          "startMs",
+          "endMs"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "clipId": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "format": {
+            "enum": [
+              "wav",
+              "mp3",
+              "opus"
+            ]
+          },
+          "data": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clipId",
+          "uri",
+          "mimeType",
+          "durationMs",
+          "bytes",
+          "format"
+        ]
+      }
+    },
+    {
+      "name": "mux.plan",
+      "access": "read",
+      "summary": "Dry-runs a Matroska/WebM mux or cut plan with font collection, track selection and exact mkvmerge argv without writing files.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted output folder handle."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional relative output .mkv/.webm path inside folder."
+          },
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Subtitle Document to include (defaults to active)."
+          },
+          "videoFile": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted source video file handle."
+          },
+          "videoFolder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted folder handle for the source video."
+          },
+          "videoPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative source video path inside videoFolder."
+          },
+          "subtitleLanguage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "BCP 47 / ISO 639 subtitle track language."
+          },
+          "subtitleName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Subtitle track name."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Output Matroska segment title."
+          },
+          "includeFonts": {
+            "type": "boolean",
+            "description": "Collect and attach fonts used by the subtitles (default true)."
+          },
+          "subsetFonts": {
+            "type": "boolean",
+            "description": "Subset collected fonts (default false)."
+          },
+          "chapters": {
+            "enum": [
+              "video",
+              "hss",
+              "none"
+            ],
+            "description": "Chapter source selection."
+          },
+          "startMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional cut start timestamp in milliseconds."
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional cut end timestamp in milliseconds."
+          },
+          "split": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional mkvmerge --split expression."
+          },
+          "keepSourceSubtitles": {
+            "type": "boolean",
+            "description": "Keep existing subtitle tracks from source video."
+          },
+          "trackIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Explicit source track IDs to keep."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outputPath": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "sourceContainer": {
+            "type": "string"
+          },
+          "isCut": {
+            "type": "boolean"
+          },
+          "split": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sourceTrackId": {
+                  "type": "integer"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "codec": {
+                  "type": "string"
+                },
+                "keep": {
+                  "type": "boolean"
+                },
+                "fromSource": {
+                  "type": "boolean"
+                },
+                "language": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sourceTrackId",
+                "type",
+                "codec",
+                "keep",
+                "fromSource"
+              ]
+            }
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "isFont": {
+                  "type": "boolean"
+                },
+                "keep": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "mimeType",
+                "isFont",
+                "keep"
+              ]
+            }
+          },
+          "missingFonts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "outputPath",
+          "container",
+          "isCut",
+          "tracks",
+          "attachments",
+          "missingFonts",
+          "warnings",
+          "argv"
+        ]
+      }
+    },
+    {
+      "name": "mux.cut",
+      "access": "write",
+      "summary": "Cuts and muxes a lossless Matroska/WebM segment (mkvmerge --split parts:<start>-<end>) with active subtitles and collected fonts into a granted writable folder.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted writable output folder handle."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative output .mkv/.webm path inside folder."
+          },
+          "startMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Segment start timestamp in milliseconds."
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Segment end timestamp in milliseconds."
+          },
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Subtitle Document to include (defaults to active)."
+          },
+          "videoFile": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted source video file handle."
+          },
+          "videoFolder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted folder handle for the source video."
+          },
+          "videoPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative source video path inside videoFolder."
+          },
+          "subtitleLanguage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "BCP 47 / ISO 639 subtitle track language."
+          },
+          "subtitleName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Subtitle track name."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Output Matroska segment title."
+          },
+          "includeFonts": {
+            "type": "boolean",
+            "description": "Collect and attach fonts used by the subtitles (default true)."
+          },
+          "subsetFonts": {
+            "type": "boolean",
+            "description": "Subset collected fonts (default false)."
+          },
+          "chapters": {
+            "enum": [
+              "video",
+              "hss",
+              "none"
+            ],
+            "description": "Chapter source selection."
+          },
+          "keepSourceSubtitles": {
+            "type": "boolean",
+            "description": "Keep existing subtitle tracks from source video."
+          },
+          "trackIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Explicit source track IDs to keep."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Allow replacing an existing output file (default false)."
+          }
+        },
+        "required": [
+          "folder",
+          "path",
+          "startMs",
+          "endMs"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outputPath": {
+            "type": "string"
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "split": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "crc32": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trackCount": {
+            "type": "integer"
+          },
+          "attachmentCount": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outputPath",
+          "outputs",
+          "bytes",
+          "warnings",
+          "trackCount",
+          "attachmentCount"
+        ]
+      }
+    },
+    {
+      "name": "mux.run",
+      "access": "write",
+      "summary": "Runs a verified atomic Matroska/WebM mux with active subtitles and collected fonts into a granted writable folder.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted writable output folder handle."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative output .mkv/.webm path inside folder."
+          },
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Subtitle Document to include (defaults to active)."
+          },
+          "videoFile": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted source video file handle."
+          },
+          "videoFolder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted folder handle for the source video."
+          },
+          "videoPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative source video path inside videoFolder."
+          },
+          "subtitleLanguage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "BCP 47 / ISO 639 subtitle track language."
+          },
+          "subtitleName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Subtitle track name."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Output Matroska segment title."
+          },
+          "includeFonts": {
+            "type": "boolean",
+            "description": "Collect and attach fonts used by the subtitles (default true)."
+          },
+          "subsetFonts": {
+            "type": "boolean",
+            "description": "Subset collected fonts (default false)."
+          },
+          "chapters": {
+            "enum": [
+              "video",
+              "hss",
+              "none"
+            ],
+            "description": "Chapter source selection."
+          },
+          "startMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional cut start timestamp in milliseconds."
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional cut end timestamp in milliseconds."
+          },
+          "split": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional mkvmerge --split expression."
+          },
+          "keepSourceSubtitles": {
+            "type": "boolean",
+            "description": "Keep existing subtitle tracks from source video."
+          },
+          "trackIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Explicit source track IDs to keep."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Allow replacing an existing output file (default false)."
+          }
+        },
+        "required": [
+          "folder",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outputPath": {
+            "type": "string"
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "split": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "crc32": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trackCount": {
+            "type": "integer"
+          },
+          "attachmentCount": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outputPath",
+          "outputs",
+          "bytes",
+          "warnings",
+          "trackCount",
+          "attachmentCount"
+        ]
+      }
+    },
+    {
+      "name": "media.burn_clip",
+      "access": "read",
+      "summary": "Hardsubs a bounded preview clip (up to 60 s default, 180 s max) into ai/clips/ using HikariSub's exact libass/VSFilterMod viewport renderer or the clean ASCII-staged ffmpeg libass fast path.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "startMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Clip start timestamp in milliseconds."
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Clip end timestamp in milliseconds."
+          },
+          "maxDurationMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 180000,
+            "description": "Optional duration cap override up to 180000 ms (default 60000)."
+          },
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Subtitle Document to burn (defaults to active)."
+          },
+          "line": {
+            "$ref": "#/$defs/LineId",
+            "description": "Burn only this Line when given."
+          },
+          "renderer": {
+            "enum": [
+              "active",
+              "libass",
+              "vsfiltermod",
+              "ffmpeg-libass"
+            ],
+            "description": "Subtitle renderer to use (default active)."
+          },
+          "mode": {
+            "enum": [
+              "exact",
+              "fast"
+            ],
+            "description": "exact pipes HikariSub's renderer into ffmpeg for 100% viewport parity; fast uses ASCII-staged ffmpeg ass filter (libass only)."
+          },
+          "format": {
+            "enum": [
+              "mp4",
+              "webm"
+            ],
+            "description": "Output container format (default mp4)."
+          },
+          "maxHeight": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 4320,
+            "description": "Maximum output height in pixels (default 720)."
+          },
+          "includeAudio": {
+            "type": "boolean",
+            "description": "Include sliced source audio in the clip (default true)."
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted video file handle."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional granted folder handle."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative video path inside folder."
+          }
+        },
+        "required": [
+          "startMs",
+          "endMs"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "clipId": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "fps": {
+            "type": "number"
+          },
+          "renderer": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "exact",
+              "fast"
+            ]
+          },
+          "format": {
+            "enum": [
+              "mp4",
+              "webm"
+            ]
+          }
+        },
+        "required": [
+          "clipId",
+          "uri",
+          "mimeType",
+          "durationMs",
+          "bytes",
+          "renderer",
+          "mode",
+          "format"
+        ]
+      }
+    },
+    {
+      "name": "clips.list",
+      "access": "read",
+      "summary": "Lists clips currently stored in the confined ai/clips/ scratch store.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "clips": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "clipId": {
+                  "type": "string"
+                },
+                "uri": {
+                  "type": "string"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "durationMs": {
+                  "type": "integer"
+                },
+                "bytes": {
+                  "type": "integer"
+                },
+                "renderer": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": "integer"
+                },
+                "height": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "clipId",
+                "uri",
+                "mimeType",
+                "durationMs",
+                "bytes"
+              ]
+            }
+          }
+        },
+        "required": [
+          "clips"
+        ]
+      }
+    },
+    {
+      "name": "clips.read",
+      "access": "read",
+      "summary": "Reads a clip from the confined ai/clips/ scratch store by clipId as base64.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "clipId": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 32,
+            "description": "Clip identifier from ai/clips/."
+          }
+        },
+        "required": [
+          "clipId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "clipId": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "renderer": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "data": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clipId",
+          "uri",
+          "mimeType",
+          "durationMs",
+          "bytes",
+          "data"
+        ]
+      }
     }
   ],
   "events": [

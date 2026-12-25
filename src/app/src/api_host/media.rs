@@ -5,20 +5,31 @@ use std::sync::Arc;
 
 use gpui::App;
 use hikari_api::{
-    AudioInfo, AudioPeaks, AudioPeaksError, KeyframesHost, MediaHost, OverlayFrame, RenderHost,
-    SmallFrames, VideoFrameData, VideoFrameRequest,
+    ApiError, ApiResult, AudioInfo, AudioPeaks, AudioPeaksError, BurnClipRequest, BurnModeChoice,
+    BurnRendererChoice, CollectedMuxFont, CollectedMuxFonts, ExtractAudioRequest, KeyframesHost,
+    MediaHost, MediaInspectRequest, MediaMuxHost, MuxRunRequest, OverlayFrame, RenderHost,
+    SmallFrames, VideoFrameData, VideoFrameRequest, errors as api_errors,
+    media_mux_ops::resolve_burn_backend,
 };
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_document::{DocumentId, SubtitleDocument};
+use hikari_fonts::{
+    CollectorAction, CollectorDocument, FontAttachment, FontCollector, FontServicePort,
+    UsedFaceStatus,
+};
 use hikari_hss::HssId;
 use hikari_hss_session::{GeneratedView, with_generated_lines};
 use hikari_panel_video::{VideoFrameSource as _, VideoSourceMeta};
-use hikari_seams::{AudioPeaksError as SeamPeaksError, AudioPeaksPort as _};
+use hikari_seams::{
+    AudioPeaksError as SeamPeaksError, AudioPeaksPort as _, SubtitleRendererFactory,
+};
 use hikari_shell::{generated_lines, picture_shows_generated_lines, unseen_generated_sources};
 
 use super::ports::AppCell;
-use super::slow::{Done, SlowWork, TitleLook, Titles, VideoFile, VideoWork, Wanted};
+use super::slow::{
+    Done, ExactBurnVideo, SlowWork, TitleLook, Titles, VideoFile, VideoWork, Wanted,
+};
 use super::with_i18n;
 use crate::media_commands::{ReplaceKeyframesError, replace_keyframes};
 use crate::video_source::LiveVideoFrameSource;
@@ -68,6 +79,73 @@ impl OpenVideo {
             path: self.path.clone(),
             matrix: self.live.input_matrix(),
         }
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn subtitle_provider(&self) -> String {
+        self.live.subtitle_provider()
+    }
+
+    pub(super) fn subtitle_factory(
+        &self,
+        choice: BurnRendererChoice,
+    ) -> Option<Arc<dyn SubtitleRendererFactory>> {
+        match choice {
+            BurnRendererChoice::Active => Some(self.live.active_subtitle_factory()),
+            BurnRendererChoice::Libass | BurnRendererChoice::FfmpegLibass => {
+                self.live.subtitle_factory_for("libass")
+            }
+            BurnRendererChoice::VsFilterMod => self.live.subtitle_factory_for("vsfiltermod"),
+        }
+    }
+
+    pub(super) fn fps_fraction(&self) -> (u32, u32) {
+        let fps = self.meta.fps;
+        if !fps.is_finite() || fps <= 0.0 {
+            return (24_000, 1_001);
+        }
+        if (fps - 24_000.0 / 1_001.0).abs() < 0.01 {
+            (24_000, 1_001)
+        } else if (fps - 30_000.0 / 1_001.0).abs() < 0.01 {
+            (30_000, 1_001)
+        } else if (fps - 60_000.0 / 1_001.0).abs() < 0.01 {
+            (60_000, 1_001)
+        } else {
+            let num = (fps * 1000.0).round().max(1.0) as u32;
+            (num, 1000)
+        }
+    }
+
+    pub(super) fn frames_in_range(&self, start_ms: i64, end_ms: i64) -> Vec<(u64, i64)> {
+        let Ok(total) = u64::try_from(self.meta.frame_count) else {
+            return Vec::new();
+        };
+        if total == 0 {
+            return Vec::new();
+        }
+        let (mut low, mut high) = (0u64, total);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if self.start_ms(mid).unwrap_or(i64::MAX) < start_ms {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        let mut out = Vec::new();
+        for frame in low..total {
+            let Some(pts) = self.start_ms(frame) else {
+                break;
+            };
+            if pts >= end_ms && !out.is_empty() {
+                break;
+            }
+            out.push((frame, pts));
+        }
+        out
     }
 
     fn start_ms(&self, frame: u64) -> Option<i64> {
@@ -370,6 +448,213 @@ impl RenderHost for RenderPort<'_> {
         };
         match self.slow.borrow_mut().ask(Wanted::Video(work))? {
             Done::Overlay(overlay) => overlay,
+            _ => None,
+        }
+    }
+}
+
+pub(super) struct MediaMuxPort<'a> {
+    pub(super) video: Option<OpenVideo>,
+    pub(super) clips_dir: Option<PathBuf>,
+    pub(super) font_service: Option<Arc<dyn FontServicePort>>,
+    pub(super) slow: &'a RefCell<SlowWork>,
+}
+
+impl MediaMuxHost for MediaMuxPort<'_> {
+    fn active_video_path(&self) -> Option<PathBuf> {
+        self.video.as_ref().map(|v| v.path().to_path_buf())
+    }
+
+    fn active_renderer_name(&self) -> Option<String> {
+        self.video.as_ref().map(OpenVideo::subtitle_provider)
+    }
+
+    fn clips_dir(&self) -> Option<PathBuf> {
+        self.clips_dir.clone()
+    }
+
+    fn collect_fonts(
+        &mut self,
+        _document: DocumentId,
+        subtitle_doc: &SubtitleDocument,
+        _source_video: Option<&Path>,
+    ) -> CollectedMuxFonts {
+        let offered: Vec<FontAttachment> = self
+            .video
+            .as_ref()
+            .map(|v| {
+                v.live
+                    .subtitle_fonts()
+                    .into_iter()
+                    .map(|lease| FontAttachment {
+                        name: lease.family,
+                        bytes: lease.bytes,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(service) = self.font_service.as_deref() else {
+            return CollectedMuxFonts {
+                fonts: offered
+                    .into_iter()
+                    .map(|a| CollectedMuxFont {
+                        name: a.name,
+                        path: None,
+                        bytes: Some(a.bytes.to_vec()),
+                    })
+                    .collect(),
+                missing: Vec::new(),
+                warnings: Vec::new(),
+            };
+        };
+        let script = encode_ass(subtitle_doc.parts(), SaveOptions::default());
+        let doc = CollectorDocument {
+            tab: 0,
+            ass: true,
+            script,
+            document: Some(subtitle_doc),
+        };
+        let Ok(review) = FontCollector::new(service, None).prepare(
+            &[doc],
+            CollectorAction::Attach,
+            None,
+            offered,
+            None,
+        ) else {
+            return CollectedMuxFonts::default();
+        };
+        let missing = review
+            .faces
+            .iter()
+            .filter(|f| f.status == UsedFaceStatus::Missing)
+            .map(|f| f.family.clone())
+            .collect();
+        let fonts = review
+            .files
+            .into_iter()
+            .filter_map(|f| {
+                let bytes = f.bytes.filter(|b| !b.is_empty())?;
+                Some(CollectedMuxFont {
+                    name: f.name,
+                    path: None,
+                    bytes: Some(bytes.to_vec()),
+                })
+            })
+            .collect();
+        CollectedMuxFonts {
+            fonts,
+            missing,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn inspect_media(&mut self, request: MediaInspectRequest) -> Option<ApiResult> {
+        let keyframes = if request.include_keyframes && request.is_active_video {
+            self.video.as_ref().and_then(|v| {
+                v.live
+                    .timeline_snapshot()
+                    .map(|(_, _, _, kfs)| kfs.into_iter().map(i64::from).collect())
+            })
+        } else {
+            None
+        };
+        match self.slow.borrow_mut().ask(Wanted::MediaInspect {
+            request: Box::new(request),
+            keyframes,
+        })? {
+            Done::MediaMux(res) => Some(res),
+            _ => None,
+        }
+    }
+
+    fn extract_audio(&mut self, request: ExtractAudioRequest) -> Option<ApiResult> {
+        let Some(clips_dir) = self.clips_dir.clone() else {
+            return Some(Err(Box::new(ApiError::new(
+                api_errors::UNAVAILABLE,
+                "Clip scratch directory is not configured.",
+            ))));
+        };
+        match self.slow.borrow_mut().ask(Wanted::ExtractAudio {
+            request: Box::new(request),
+            clips_dir,
+        })? {
+            Done::MediaMux(res) => Some(res),
+            _ => None,
+        }
+    }
+
+    fn run_mux(&mut self, request: MuxRunRequest) -> Option<ApiResult> {
+        match self
+            .slow
+            .borrow_mut()
+            .ask(Wanted::MuxRun(Box::new(request)))?
+        {
+            Done::MediaMux(res) => Some(res),
+            _ => None,
+        }
+    }
+
+    fn burn_clip(&mut self, request: BurnClipRequest) -> Option<ApiResult> {
+        let Some(clips_dir) = self.clips_dir.clone() else {
+            return Some(Err(Box::new(ApiError::new(
+                api_errors::UNAVAILABLE,
+                "Clip scratch directory is not configured.",
+            ))));
+        };
+        let active_name = self.active_renderer_name();
+        let (renderer_name, mode) =
+            match resolve_burn_backend(request.renderer, request.mode, active_name.as_deref()) {
+                Ok(pair) => pair,
+                Err(e) => return Some(Err(e)),
+            };
+        let exact = if mode == BurnModeChoice::Exact {
+            let Some(video) = self
+                .video
+                .as_ref()
+                .filter(|v| v.path() == request.video_path)
+            else {
+                return Some(Err(Box::new(ApiError::new(
+                    api_errors::UNAVAILABLE,
+                    "Exact-parity burn requires the target video to be open in HikariSub (or use mode=\"fast\" with libass).",
+                ))));
+            };
+            let Some(factory) = video.subtitle_factory(request.renderer) else {
+                return Some(Err(Box::new(ApiError::new(
+                    api_errors::UNAVAILABLE,
+                    format!("Requested subtitle renderer \"{renderer_name}\" is not available."),
+                ))));
+            };
+            let (fps_num, fps_den) = video.fps_fraction();
+            let frames = video.frames_in_range(request.start_ms, request.end_ms);
+            if frames.is_empty() {
+                return Some(Err(Box::new(ApiError::new(
+                    api_errors::INVALID_PARAMS,
+                    "No video frames fall in the requested [startMs, endMs] range.",
+                ))));
+            }
+            Some(ExactBurnVideo {
+                video: video.file(),
+                frames,
+                width: video.meta.width.unsigned_abs(),
+                height: video.meta.height.unsigned_abs(),
+                fps_num,
+                fps_den,
+                look: TitleLook {
+                    renderers: factory,
+                    fonts: video.live.subtitle_fonts(),
+                },
+            })
+        } else {
+            None
+        };
+        match self.slow.borrow_mut().ask(Wanted::BurnClip {
+            request: Box::new(request),
+            clips_dir,
+            renderer_name,
+            mode,
+            exact,
+        })? {
+            Done::MediaMux(res) => Some(res),
             _ => None,
         }
     }

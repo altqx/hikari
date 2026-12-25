@@ -47,14 +47,15 @@ const kInstructions = "Tools, resources, prompts, skills, and async tasks for th
     + "Core tools (documents_list, lines_find, lines_list, styles_list, info_list, document_apply, document_script) "
     + "are offered up front; "
     + "call search_tools to discover and activate specialized groups (typeset, fonts, translate, karaoke, automation, hss, "
-    + "effects, plugins, git, app), which emits notifications/tools/list_changed. "
+    + "effects, plugins, git, media, app), which emits notifications/tools/list_changed. "
     + "Prefer document_script for bulk programmatic edits (>5 lines) with dry_run preview, and search_tools({ group: \"hss\" }) "
     + "(or the code-mode profile) for hss_patch/hss_check structured .hss edits; writes land in HikariSub's review queue "
     + "against the current revision. "
     + "Read live hikari:// resources (hikari://document/hss, hikari://nodes/catalogue, hikari://media/active, "
-    + "hikari://fonts/active, hikari://app/commands, hikari://app/panels, hikari://documents/<id>/*) and authoritative "
-    + "hikari://spec/* reference docs; discover domain playbooks via SEP-2640 skills/list, skills/get, and skill://<name>/<path> "
-    + "(or read_skill fallback; skills grant no permission); use prompts/list for guided workflows and pass task:{} on "
+    + "hikari://fonts/active, hikari://app/commands, hikari://app/panels, hikari://documents/<id>/*, hikari://clips/<id>) "
+    + "and authoritative hikari://spec/* reference docs; discover domain playbooks via SEP-2640 skills/list, skills/get, "
+    + "and skill://<name>/<path> (or read_skill fallback; skills grant no permission); use prompts/list for guided "
+    + "workflows and pass task:{} on "
     + "tools/call for async io.modelcontextprotocol/tasks execution.";
 
 /** The Streamable HTTP headers that must agree with the message. */

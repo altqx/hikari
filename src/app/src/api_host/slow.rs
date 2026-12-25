@@ -2,16 +2,24 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use futures::channel::oneshot;
 use hikari_ai::StillWaiting;
 use hikari_api::{
-    AlignRequest, AlignResult, AlignedWord, AskedGit, LuaRun, LuaScript, LuaStart, MacroRequest,
-    MacroStart, OverlayFrame, PixelRect, SmallFrames, VcsFailure, VideoFrameData,
-    VideoFrameRequest, composite_overlay,
+    AlignRequest, AlignResult, AlignedWord, ApiError, ApiResult, AskedGit, BurnClipRequest,
+    BurnModeChoice, ClipStore, ExtractAudioRequest, LuaRun, LuaScript, LuaStart, MacroRequest,
+    MacroStart, MediaInspectRequest, MuxRunRequest, OverlayFrame, PixelRect, SmallFrames,
+    VcsFailure, VideoFrameData, VideoFrameRequest, composite_overlay, errors as api_errors,
+    media_mux_ops::{
+        execute_burn_clip_exact, execute_burn_clip_fast, execute_extract_audio,
+        execute_media_inspect, execute_mux_run,
+    },
 };
 use hikari_audio_core::{DisplayAudio, detect_vocal_onsets};
 use hikari_external_aligner::{AlignJob, AlignOutcomeKind, AlignProgram, AudioSource, run_aligner};
+use hikari_matroska::ffmpeg::{FfmpegError, find_ffmpeg};
+use hikari_matroska::mux::find_mkvtoolnix;
 use hikari_media_helper::shrink::shrink_frame;
 use hikari_seams::{
     SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory,
@@ -75,6 +83,17 @@ pub(super) enum VideoWork {
     },
 }
 
+#[derive(Clone)]
+pub(super) struct ExactBurnVideo {
+    pub(super) video: VideoFile,
+    pub(super) frames: Vec<(u64, i64)>,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) fps_num: u32,
+    pub(super) fps_den: u32,
+    pub(super) look: TitleLook,
+}
+
 /// Work an operation waits for: slow work off the UI thread, or a script that runs.
 #[derive(Clone)]
 pub(super) enum Wanted {
@@ -90,11 +109,27 @@ pub(super) enum Wanted {
     },
     Script(LuaScript),
     Git(Box<AskedGit>),
+    MediaInspect {
+        request: Box<MediaInspectRequest>,
+        keyframes: Option<Vec<i64>>,
+    },
+    ExtractAudio {
+        request: Box<ExtractAudioRequest>,
+        clips_dir: PathBuf,
+    },
+    MuxRun(Box<MuxRunRequest>),
+    BurnClip {
+        request: Box<BurnClipRequest>,
+        clips_dir: PathBuf,
+        renderer_name: String,
+        mode: BurnModeChoice,
+        exact: Option<ExactBurnVideo>,
+    },
 }
 
 impl Wanted {
     /// Whether `other`'s answer serves this too. One call never gets a second run of an aligner, a
-    /// macro, a script or Git, whatever changes meanwhile.
+    /// macro, a script, Git, or a media/mux job, whatever changes meanwhile.
     fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Video(work), Self::Video(other)) => work == other,
@@ -102,7 +137,11 @@ impl Wanted {
             (Self::Align { .. }, Self::Align { .. })
             | (Self::Macro { .. }, Self::Macro { .. })
             | (Self::Script(_), Self::Script(_))
-            | (Self::Git(_), Self::Git(_)) => true,
+            | (Self::Git(_), Self::Git(_))
+            | (Self::MediaInspect { .. }, Self::MediaInspect { .. })
+            | (Self::ExtractAudio { .. }, Self::ExtractAudio { .. })
+            | (Self::MuxRun(_), Self::MuxRun(_))
+            | (Self::BurnClip { .. }, Self::BurnClip { .. }) => true,
             _ => false,
         }
     }
@@ -119,6 +158,7 @@ pub(super) enum Done {
     Macro(Result<LuaRun, MacroStart>),
     Script(Result<LuaRun, LuaStart>),
     Git(Result<Value, VcsFailure>),
+    MediaMux(ApiResult),
 }
 
 /// Slow work for one API call: the call asks, stops at the first answer that isn't here yet, and
@@ -171,6 +211,7 @@ enum VideoJob {
 
 /// Does API calls' slow work: one thread decodes and draws, apart from playback's decoder.
 pub(super) struct Studio {
+    decoders: Arc<dyn VideoDecoderFactory>,
     video: mpsc::Sender<VideoJob>,
     onsets: Arc<Mutex<Option<FoundOnsets>>>,
     aligners: Mutex<Vec<JoinHandle<()>>>,
@@ -201,11 +242,12 @@ fn onsets_of(audio: &Arc<DisplayAudio>, found: &Mutex<Option<FoundOnsets>>) -> O
 impl Studio {
     pub(super) fn start(decoders: Arc<dyn VideoDecoderFactory>) -> std::io::Result<Self> {
         let (video, jobs) = mpsc::channel::<VideoJob>();
+        let desk_decoders = Arc::clone(&decoders);
         std::thread::Builder::new()
             .name("api-frames".to_owned())
             .spawn(move || {
                 let mut desk = Desk {
-                    decoders,
+                    decoders: desk_decoders,
                     video: None,
                     titles: None,
                 };
@@ -221,6 +263,7 @@ impl Studio {
                 }
             })?;
         Ok(Self {
+            decoders,
             video,
             onsets: Arc::default(),
             aligners: Mutex::default(),
@@ -257,9 +300,113 @@ impl Studio {
                 aligners.retain(|aligner| !aligner.is_finished());
                 aligners.extend(started);
             }
+            Wanted::MediaInspect { request, keyframes } => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                    let mkv = find_mkvtoolnix(None, None).ok();
+                    let ff = find_ffmpeg(None, None).ok();
+                    Done::MediaMux(execute_media_inspect(
+                        &request,
+                        mkv.as_ref(),
+                        ff.as_ref(),
+                        keyframes,
+                        Some(&cancel),
+                    ))
+                });
+            }
+            Wanted::ExtractAudio { request, clips_dir } => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                    let res = match find_ffmpeg(None, None) {
+                        Ok(ff) => {
+                            let store = ClipStore::new(clips_dir);
+                            execute_extract_audio(&request, &store, &ff, Some(&cancel), |_| {})
+                        }
+                        Err(e) => Err(Box::new(ApiError::new(
+                            api_errors::UNAVAILABLE,
+                            e.to_string(),
+                        ))),
+                    };
+                    Done::MediaMux(res)
+                });
+            }
+            Wanted::MuxRun(request) => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                    let res = match find_mkvtoolnix(None, None) {
+                        Ok(tools) => execute_mux_run(&request, &tools, Some(&cancel), |_| {}),
+                        Err(e) => Err(Box::new(ApiError::new(
+                            api_errors::UNAVAILABLE,
+                            format!("{e:?}"),
+                        ))),
+                    };
+                    Done::MediaMux(res)
+                });
+            }
+            Wanted::BurnClip {
+                request,
+                clips_dir,
+                renderer_name,
+                mode,
+                exact,
+            } => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                let decoders = Arc::clone(&self.decoders);
+                self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
+                    let res = run_burn_clip_job(
+                        &request,
+                        clips_dir,
+                        &renderer_name,
+                        mode,
+                        exact,
+                        decoders,
+                        &cancel,
+                    );
+                    Done::MediaMux(res)
+                });
+            }
             Wanted::Macro { .. } | Wanted::Script(_) | Wanted::Git(_) => {}
         }
         done
+    }
+
+    fn spawn_cancellable(
+        &self,
+        reply: Reply,
+        quitting: Arc<AtomicBool>,
+        waiting: StillWaiting,
+        work: impl FnOnce(Arc<AtomicBool>) -> Done + Send + 'static,
+    ) {
+        let started = run_apart(reply, move || {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let done_flag = Arc::new(AtomicBool::new(false));
+            let cancel_watch = Arc::clone(&cancel);
+            let done_watch = Arc::clone(&done_flag);
+            let watcher = std::thread::Builder::new()
+                .name("api-cancel-watch".to_owned())
+                .spawn(move || {
+                    while !done_watch.load(Ordering::SeqCst) {
+                        if !waiting() || quitting.load(Ordering::SeqCst) {
+                            cancel_watch.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                });
+            let result = work(cancel);
+            done_flag.store(true, Ordering::SeqCst);
+            if let Ok(handle) = watcher {
+                let _ = handle.join();
+            }
+            result
+        });
+        let mut jobs = self.aligners.lock().unwrap_or_else(PoisonError::into_inner);
+        jobs.retain(|job| !job.is_finished());
+        jobs.extend(started);
     }
 
     /// Ends the aligners that still run and waits until their work folders are gone.
@@ -583,6 +730,160 @@ fn packed(rows: Vec<u8>, width: u32, height: u32, stride: usize) -> Option<Vec<u
         out.extend_from_slice(rows.get(start..start.checked_add(row)?)?);
     }
     Some(out)
+}
+
+fn run_burn_clip_job(
+    request: &BurnClipRequest,
+    clips_dir: PathBuf,
+    renderer_name: &str,
+    mode: BurnModeChoice,
+    exact: Option<ExactBurnVideo>,
+    decoders: Arc<dyn VideoDecoderFactory>,
+    cancel: &AtomicBool,
+) -> ApiResult {
+    let ff = find_ffmpeg(None, None)
+        .map_err(|e| Box::new(ApiError::new(api_errors::UNAVAILABLE, e.to_string())))?;
+    let store = ClipStore::new(clips_dir);
+    if mode == BurnModeChoice::Fast {
+        return execute_burn_clip_fast(request, &store, &ff, Some(cancel), |_| {});
+    }
+    let exact = exact.ok_or_else(|| {
+        Box::new(ApiError::new(
+            api_errors::UNAVAILABLE,
+            "Exact-parity burn requires an active video decoder.",
+        ))
+    })?;
+    let spec = exact.video.path.to_string_lossy();
+    let mut decoder: Box<dyn VideoDecoder> = if is_dummy_video(&spec) {
+        Box::new(
+            DummyVideoDecoder::from_spec(&spec)
+                .map_err(|e| Box::new(ApiError::new(api_errors::UNAVAILABLE, format!("{e:?}"))))?,
+        )
+    } else {
+        decoders
+            .open(&exact.video.path)
+            .map_err(|e| Box::new(ApiError::new(api_errors::UNAVAILABLE, format!("{e:?}"))))?
+    };
+    if let Some(matrix) = exact.video.matrix {
+        let _ = decoder.set_input_matrix(matrix.color_space, matrix.color_range);
+    }
+    let mut renderer = exact
+        .look
+        .renderers
+        .create()
+        .map_err(|e| Box::new(ApiError::new(api_errors::UNAVAILABLE, e.to_string())))?;
+    for font in &exact.look.fonts {
+        renderer.add_memory_font(&font.family, &font.bytes);
+    }
+    for font in &request.fonts {
+        if let Some(bytes) = &font.bytes {
+            let shared: Arc<[u8]> = Arc::from(bytes.as_slice());
+            renderer.add_memory_font(&font.name, &shared);
+        }
+    }
+    renderer
+        .set_script(&request.ass_bytes)
+        .map_err(|e| Box::new(ApiError::new(api_errors::UNAVAILABLE, e.to_string())))?;
+
+    let frames = exact.frames;
+    let width = exact.width;
+    let height = exact.height;
+    let stride = (width as usize) * 4;
+    let mut rows = Vec::new();
+    let mut overlay_pixels = vec![0u8; stride * (height as usize)];
+    let mut last_overlay: Option<OverlayFrame> = None;
+
+    execute_burn_clip_exact(
+        request,
+        &store,
+        &ff,
+        renderer_name,
+        width,
+        height,
+        exact.fps_num,
+        exact.fps_den,
+        move |idx, out_buf| {
+            let Some(&(frame_no, pts_ms)) = frames.get(idx) else {
+                return Ok(false);
+            };
+            rows.clear();
+            let (fw, fh, fstride) = decoder
+                .decode_bgra(i64::try_from(frame_no).unwrap_or(i64::MAX), &mut rows)
+                .map_err(|e| FfmpegError::InvalidInput(format!("Video decode failed: {e:?}")))?;
+            let mut bgra = packed(std::mem::take(&mut rows), fw, fh, fstride).ok_or_else(|| {
+                FfmpegError::InvalidInput("Decoded frame buffer malformed.".to_owned())
+            })?;
+
+            renderer
+                .configure(&SubtitleRenderConfig {
+                    frame_width: fw,
+                    frame_height: fh,
+                    storage_width: fw,
+                    storage_height: fh,
+                    ..SubtitleRenderConfig::default()
+                })
+                .map_err(|e| FfmpegError::InvalidInput(e.to_string()))?;
+            let f_stride = (fw as usize) * 4;
+            let needed = f_stride * (fh as usize);
+            if overlay_pixels.len() != needed {
+                overlay_pixels.resize(needed, 0);
+            } else {
+                overlay_pixels.fill(0);
+            }
+            let status = renderer
+                .render_into(
+                    pts_ms,
+                    None,
+                    &mut SubtitleSurface {
+                        width: fw,
+                        height: fh,
+                        stride_bytes: f_stride,
+                        rgba8_premul: &mut overlay_pixels,
+                    },
+                )
+                .map_err(|e| FfmpegError::InvalidInput(e.to_string()))?;
+            let overlay = match status {
+                SubtitleRenderStatus::Rendered { drawn_bounds, .. }
+                    if drawn_bounds.width > 0 && drawn_bounds.height > 0 =>
+                {
+                    let mut bgra_overlay = overlay_pixels.clone();
+                    for pixel in bgra_overlay.as_chunks_mut::<4>().0 {
+                        pixel.swap(0, 2);
+                    }
+                    let frame = OverlayFrame {
+                        width: fw,
+                        height: fh,
+                        stride: f_stride,
+                        pixels: bgra_overlay,
+                        empty: false,
+                        bounds: Some(PixelRect {
+                            x: drawn_bounds.x as i32,
+                            y: drawn_bounds.y as i32,
+                            width: drawn_bounds.width as i32,
+                            height: drawn_bounds.height as i32,
+                        }),
+                    };
+                    last_overlay = Some(frame.clone());
+                    Some(frame)
+                }
+                SubtitleRenderStatus::Unchanged => last_overlay
+                    .as_ref()
+                    .filter(|o| o.width == fw && o.height == fh)
+                    .cloned(),
+                _ => {
+                    last_overlay = None;
+                    None
+                }
+            };
+            if let Some(overlay) = overlay {
+                composite_overlay(&overlay, &mut bgra, fw, fh);
+            }
+            out_buf.extend_from_slice(&bgra);
+            Ok(true)
+        },
+        Some(cancel),
+        |_| {},
+    )
 }
 
 #[cfg(test)]

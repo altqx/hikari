@@ -800,7 +800,7 @@ describe("McpServer resources", () => {
         expect(templateUris).toContain("hikari://documents/{document}/lines");
         expect(templateUris).toContain("hikari://documents/{document}/hss");
         expect(templateUris).toContain("hikari://spec/{topic}");
-        expect(templateUris).toContain("hikari://clips/{id}");
+        expect(templateUris).toContain("hikari://clips/{clipId}");
         expect(templateUris).toContain("skill://{name}/{path}");
     });
 
@@ -1007,6 +1007,137 @@ describe("McpServer resources", () => {
             expect(status).toBe(404);
             expect(reply.error).toEqual({ code: McpError.invalidParams, message: "Resource not found", data: { uri } });
         }
+    });
+
+    test("lists and reads hikari://clips/{clipId} binary blobs and rejects traversal URIs", async () => {
+        const clip = {
+            clipId: "abcd1234ef567890",
+            uri: "hikari://clips/abcd1234ef567890",
+            mimeType: "video/mp4",
+            durationMs: 3000,
+            bytes: 128,
+            data: Buffer.from("fake-mp4-bytes").toString("base64"),
+        };
+        const { send } = server({
+            "documents.list": { documents: [] },
+            "clips.list": { clips: [clip] },
+            "clips.read": (p: { clipId: string }) => {
+                if (p.clipId !== clip.clipId)
+                    throw new RpcError(ErrorCode.hikariApi, "Clip not found", { code: "not_found" });
+                return clip;
+            },
+        });
+        const listed = await send(request(1, "resources/list"));
+        expect(listed.reply.result.resources.map((r: { uri: string }) => r.uri)).toContain(clip.uri);
+        const templates = await send(request(2, "resources/templates/list"));
+        expect(templates.reply.result.resourceTemplates.map((t: { uriTemplate: string }) => t.uriTemplate))
+            .toContain("hikari://clips/{clipId}");
+
+        const read = await send(request(3, "resources/read", { uri: clip.uri }));
+        expect(read.reply.result.contents).toEqual([{ uri: clip.uri, mimeType: "video/mp4", blob: clip.data }]);
+
+        for (const bad of ["hikari://clips/../../etc/passwd", "hikari://clips/-badid123", "hikari://clips/short"]) {
+            const rejected = await send(request(4, "resources/read", { uri: bad }));
+            expect(rejected.reply.error.code).toBe(McpError.invalidParams);
+        }
+    });
+});
+
+describe("McpServer media/mux tools over MCP 2026-07-28 Tasks", () => {
+    test("media_extract_audio and media_burn_clip emit resource_link, audio blocks, outputSchema and progress", async () => {
+        const audioPayload = Buffer.from("RIFFfake").toString("base64");
+        const { send, notified } = server({
+            "media.extract_audio": {
+                clipId: "audio123456789ab",
+                uri: "hikari://clips/audio123456789ab",
+                mimeType: "audio/wav",
+                durationMs: 2500,
+                bytes: 80000,
+                format: "wav",
+                data: audioPayload,
+            },
+            "media.burn_clip": {
+                clipId: "video123456789ab",
+                uri: "hikari://clips/video123456789ab",
+                mimeType: "video/mp4",
+                durationMs: 4000,
+                bytes: 250000,
+                width: 1280,
+                height: 720,
+                fps: 23.976,
+                renderer: "vsfiltermod",
+                mode: "exact",
+                format: "mp4",
+            },
+        });
+
+        const audioCreated = await send(request(1, "tools/call", {
+            name: "media_extract_audio",
+            arguments: { startMs: 0, endMs: 2500, format: "wav", inlineAudio: true },
+            task: {},
+        }, { progressToken: "prog-audio" }));
+        const audioTaskId = audioCreated.reply.result.task.taskId;
+        const audioRes = await send(request(2, "tasks/result", { taskId: audioTaskId }));
+        expect(audioRes.reply.result.structuredContent).toEqual({
+            clipId: "audio123456789ab",
+            uri: "hikari://clips/audio123456789ab",
+            mimeType: "audio/wav",
+            durationMs: 2500,
+            bytes: 80000,
+            format: "wav",
+        });
+        expect(audioRes.reply.result.content).toEqual([
+            { type: "text", text: expect.any(String) },
+            {
+                type: "resource_link",
+                uri: "hikari://clips/audio123456789ab",
+                name: "audio123456789ab.wav",
+                title: "Extracted audio clip",
+                mimeType: "audio/wav",
+                size: 80000,
+            },
+            { type: "audio", data: audioPayload, mimeType: "audio/wav" },
+        ]);
+        const progressNotes = notified
+            .map((n) => n.message)
+            .filter((m) => m.method === "notifications/progress" && (m.params as any)?.progressToken === "prog-audio");
+        expect(progressNotes.length).toBeGreaterThanOrEqual(2);
+
+        const burnCreated = await send(request(3, "tools/call", {
+            name: "media_burn_clip",
+            arguments: { startMs: 0, endMs: 4000, renderer: "vsfiltermod", mode: "exact", format: "mp4" },
+            task: {},
+        }));
+        const burnRes = await send(request(4, "tasks/result", { taskId: burnCreated.reply.result.task.taskId }));
+        expect(burnRes.reply.result.structuredContent.renderer).toBe("vsfiltermod");
+        expect(burnRes.reply.result.content.some((c: any) =>
+            c.type === "resource_link" && c.uri === "hikari://clips/video123456789ab")).toBe(true);
+    });
+
+    test("tasks/cancel aborts in-flight mux_cut and media_burn_clip HA1 calls via AbortSignal", async () => {
+        let aborted = false;
+        let started!: () => void;
+        const ready = new Promise<void>((resolve) => { started = resolve; });
+        const { send } = server({
+            "mux.cut": (_params: unknown, signal?: AbortSignal) => new Promise((_resolve, reject) => {
+                started();
+                signal?.addEventListener("abort", () => {
+                    aborted = true;
+                    reject(new RpcError(ErrorCode.requestCancelled, "cancelled"));
+                }, { once: true });
+            }),
+        });
+
+        const created = await send(request(1, "tools/call", {
+            name: "mux_cut",
+            arguments: { folder: "project", path: "clip.mkv", startMs: 0, endMs: 5000 },
+            task: {},
+        }));
+        const taskId = created.reply.result.task.taskId;
+        await ready;
+        const cancelled = await send(request(2, "tasks/cancel", { taskId }));
+        expect(cancelled.reply.result.status).toBe("cancelled");
+        expect(aborted).toBe(true);
     });
 });
 

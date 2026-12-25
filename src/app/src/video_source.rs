@@ -2022,6 +2022,26 @@ impl LiveVideoFrameSource {
         providers.active.clone()
     }
 
+    /// Returns the subtitle renderer factory matching `name` (`"libass"` or an external provider like `"vsfiltermod"`).
+    pub(crate) fn subtitle_factory_for(
+        &self,
+        name: &str,
+    ) -> Option<Arc<dyn SubtitleRendererFactory>> {
+        let providers = self
+            .subtitle_providers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if name.eq_ignore_ascii_case(LIBASS_PROVIDER) {
+            return Some(Arc::clone(&providers.libass));
+        }
+        let needle = name.to_ascii_lowercase();
+        providers
+            .external
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name) || n.to_ascii_lowercase().contains(&needle))
+            .map(|(_, factory)| Arc::clone(factory))
+    }
+
     /// The size the subtitles are drawn at, for the video that is open.
     pub(crate) fn overlay_size(&self) -> Option<OverlaySize> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());

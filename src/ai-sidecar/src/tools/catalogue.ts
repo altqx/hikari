@@ -23,6 +23,8 @@ export const kGroups = {
         "package the user granted, once they approve.",
     git: "Git: a repository's state, changes per Line, commits and a Line's history; staging, committing, branches, " +
         "stashes, fetching, pulling and pushing; the pull requests at its site.",
+    media: "Media inspection, audio slice extraction, lossless MKV cut-and-mux with font collection, and " +
+        "dual-renderer hardsub preview clips.",
     app: "Workspace panels and settings, and the Problems list with its quick fixes.",
 } as const;
 export type Group = keyof typeof kGroups;
@@ -204,6 +206,26 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "fonts.search": { group: "fonts" },
     "fonts.collect": { group: "fonts", annotations: { destructiveHint: true, idempotentHint: true } },
     "fonts.attach": { group: "fonts", annotations: { destructiveHint: true, idempotentHint: true } },
+    "media.inspect": { group: "media" },
+    "media.extract_audio": {
+        group: "media",
+        outputSchema: {
+            type: "object",
+            properties: {
+                clipId: { type: "string" },
+                uri: { type: "string" },
+                mimeType: { type: "string" },
+                durationMs: { type: "integer" },
+                bytes: { type: "integer" },
+                format: { enum: ["wav", "mp3", "opus"] },
+            },
+            required: ["clipId", "uri", "mimeType", "durationMs", "bytes", "format"],
+        },
+    },
+    "mux.plan": { group: "media" },
+    "mux.cut": { group: "media", annotations: { destructiveHint: false, idempotentHint: false } },
+    "mux.run": { group: "media", annotations: { destructiveHint: false, idempotentHint: false } },
+    "media.burn_clip": { group: "media" },
 };
 
 /**
@@ -219,7 +241,8 @@ const kUnoffered: readonly OperationName[] = ["commands.list", "skills.list", "s
     "programs.start", "programs.send", "programs.stop", "problems.set", "problems.clear",
     "status_items.set", "plugins.scaffold", "vcs.repositories", "vcs.stashes", "vcs.remotes", "vcs.branch_delete",
     "vcs.stash_drop", "vcs.init", "vcs.clone", "vcs.merge_resolve", "hosts.instances", "hosts.comment",
-    "hosts.review_submit", "hosts.thread_resolve", "hosts.merge", "hosts.checks", "hosts.checks_rerun"];
+    "hosts.review_submit", "hosts.thread_resolve", "hosts.merge", "hosts.checks", "hosts.checks_rerun",
+    "clips.list", "clips.read"];
 
 export interface Entry {
     tool: Tool;
