@@ -41,58 +41,202 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  callgrind:
-    name: Callgrind instructions (+3 % fails)
+  changes:
+    name: Detect affected benches
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'b8/train')
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    env:
-      GUNGRAUN_HOME: ${{ github.workspace }}/out/gungraun
-      RUNNER_ROOT: ${{ github.workspace }}/out/gungraun-runner
+    timeout-minutes: 5
+    outputs:
+      affected: ${{ steps.detect.outputs.affected }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 2
 
-      - name: Valgrind, the Rust toolchain and the pinned gungraun version
+      - name: Check benches dependency graph
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import subprocess
+          import sys
+          import tomllib
+
+          def emit(affected: bool, reason: str) -> None:
+              value = "true" if affected else "false"
+              print(f"affected={value} ({reason})")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                  fh.write(f"affected={value}\n")
+              sys.exit(0)
+
+          def dep_tables(data: dict, include_dev: bool):
+              sections = (
+                  ("dependencies", "dev-dependencies", "build-dependencies")
+                  if include_dev
+                  else ("dependencies", "build-dependencies")
+              )
+              for section in sections:
+                  tbl = data.get(section)
+                  if isinstance(tbl, dict):
+                      yield tbl
+              targets = data.get("target")
+              if isinstance(targets, dict):
+                  for target in targets.values():
+                      if isinstance(target, dict):
+                          for section in sections:
+                              tbl = target.get(section)
+                              if isinstance(tbl, dict):
+                                  yield tbl
+
+          def git(*args: str) -> subprocess.CompletedProcess[str]:
+              return subprocess.run(["git", *args], capture_output=True, text=True)
+
+          try:
+              event_name = os.environ.get("EVENT_NAME", "")
+              if event_name == "workflow_dispatch":
+                  emit(True, "workflow_dispatch")
+
+              root = pathlib.Path.cwd().resolve()
+              root_cargo = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+              ws_deps = root_cargo.get("workspace", {}).get("dependencies", {})
+
+              benches_dir = (root / "benches").resolve()
+              seen: set[pathlib.Path] = set()
+              queue = [benches_dir]
+              while queue:
+                  crate_dir = queue.pop()
+                  if crate_dir in seen:
+                      continue
+                  seen.add(crate_dir)
+                  manifest = crate_dir / "Cargo.toml"
+                  if not manifest.is_file():
+                      continue
+                  data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+                  for tbl in dep_tables(data, include_dev=(crate_dir == benches_dir)):
+                      for dep_name, spec in tbl.items():
+                          if not isinstance(spec, dict):
+                              continue
+                          dep_path = None
+                          if "path" in spec:
+                              dep_path = (crate_dir / spec["path"]).resolve()
+                          elif spec.get("workspace"):
+                              ws_spec = ws_deps.get(spec.get("package", dep_name))
+                              if isinstance(ws_spec, dict) and "path" in ws_spec:
+                                  dep_path = (root / ws_spec["path"]).resolve()
+                          if dep_path is not None and dep_path not in seen:
+                              queue.append(dep_path)
+
+              crate_prefixes = tuple(sorted(f"{p.relative_to(root).as_posix()}/" for p in seen))
+
+              before = os.environ.get("BEFORE_SHA", "").strip()
+              zero_sha = "0" * 40
+              if event_name == "push" and before and before != zero_sha:
+                  if git("cat-file", "-e", f"{before}^{{commit}}").returncode != 0:
+                      git("fetch", "--no-tags", "--depth=50", "origin", before)
+                  if git("cat-file", "-e", f"{before}^{{commit}}").returncode != 0:
+                      emit(True, f"before commit {before[:12]} unreachable")
+                  base_ref = before
+              else:
+                  if git("cat-file", "-e", "HEAD^1^{commit}").returncode != 0:
+                      emit(True, "HEAD^1 unreachable")
+                  base_ref = "HEAD^1"
+
+              diff = git("-c", "core.quotepath=false", "diff", "--name-only", f"{base_ref}..HEAD")
+              if diff.returncode != 0:
+                  emit(True, f"git diff failed: {diff.stderr.strip()}")
+
+              changed = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+              if not changed:
+                  emit(True, "empty diff")
+
+              always_exact = {
+                  "Cargo.toml",
+                  "Cargo.lock",
+                  "rust-toolchain.toml",
+                  "tools/ci/apt-install.sh",
+                  "tools/rewrite/generate_perf.py",
+                  ".github/workflows/perf-gate.yml",
+              }
+              always_prefixes = (
+                  "benches/",
+                  "tools/perf/",
+                  "tests/tools/",
+                  "docs/rewrite/perf",
+              )
+
+              hits = [
+                  f
+                  for f in changed
+                  if f in always_exact or f.startswith(always_prefixes) or f.startswith(crate_prefixes)
+              ]
+              print(f"Resolved {len(crate_prefixes)} local crates; {len(changed)} changed files; {len(hits)} hits")
+              if hits:
+                  suffix = f" (+{len(hits) - 1} more)" if len(hits) > 1 else ""
+                  emit(True, f"matched {hits[0]}{suffix}")
+              emit(False, "no affected crates or perf paths")
+          except Exception as exc:
+              emit(True, f"error: {exc}")
+          PY
+
+  benches-checks:
+    name: Benches lint, tests & wall-clock
+    needs: changes
+    if: needs.changes.outputs.affected == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Fetch qt-final tag for perf table checks
         run: |
           set -euo pipefail
-          tools/ci/apt-install.sh valgrind libasound2-dev pkg-config
-          valgrind --version
-          rust_bin=$(tools/rust/install-rustup.sh)
-          echo "$rust_bin" >> "$GITHUB_PATH"
-          echo "$RUNNER_ROOT/bin" >> "$GITHUB_PATH"
-          tools=$(python3 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools")
-          echo "CARGO_DENY=$(sed -n 2p <<< "$tools")" >> "$GITHUB_ENV"
-          pinned() { awk -v n="$1" '$0 == "name = \"" n "\"" { getline; gsub(/"/, "", $3); print $3 }' benches/Cargo.lock; }
-          library=$(pinned gungraun)
-          runner=$(pinned gungraun-runner)
-          echo "benches/Cargo.lock: gungraun $library, gungraun-runner $runner"
-          test -n "$library" && test "$library" = "$runner"
-          echo "GUNGRAUN_VERSION=$library" >> "$GITHUB_ENV"
+          git fetch --no-tags --depth=1 origin refs/tags/qt-final:refs/tags/qt-final || true
 
-      - name: Restore gungraun-runner cache (keyed by the pinned version)
-        id: gungraun-runner
+      - name: Restore Cargo registry cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: out/gungraun-runner
-          key: gungraun-runner-${{ runner.os }}-${{ env.GUNGRAUN_VERSION }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
+          restore-keys: |
+            cargo-v2-${{ runner.os }}-
+            cargo-${{ runner.os }}-
 
-      - name: gungraun-runner at the pinned version
+      - name: Restore benches target cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/target-cache
+          key: perf-benches-target-v1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('benches/Cargo.lock') }}
+          restore-keys: |
+            perf-benches-target-v1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Seed head target directory from cache
         run: |
           set -euo pipefail
-          if [ "$(gungraun-runner --version 2>/dev/null)" != "gungraun-runner $GUNGRAUN_VERSION" ]; then
-            cargo install gungraun-runner --version "$GUNGRAUN_VERSION" --locked --root "$RUNNER_ROOT"
+          if [ -d "$RUNNER_TEMP/target-cache" ]; then
+            mv "$RUNNER_TEMP/target-cache" "$RUNNER_TEMP/target-head"
           fi
-          test "$(gungraun-runner --version)" = "gungraun-runner $GUNGRAUN_VERSION"
 
-      - name: Save gungraun-runner cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gungraun-runner.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: out/gungraun-runner
-          key: ${{ steps.gungraun-runner.outputs.cache-primary-key }}
+      - name: System libraries, Rust toolchain and cargo-deny
+        run: |
+          set -euo pipefail
+          tools/ci/apt-install.sh libasound2-dev pkg-config
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          tools=$(python3 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools")
+          echo "CARGO_DENY=$(sed -n 2p <<< "$tools")" >> "$GITHUB_ENV"
 
       - name: rustfmt, clippy, tests and cargo-deny (benches)
         working-directory: benches
@@ -122,6 +266,97 @@ jobs:
             python3 -B tools/rewrite/generate_perf.py --git-ref qt-final \
               --apply-rust out/gungraun/perf-rust.json --summary-table | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: perf-gate-wallclock-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/gungraun/
+          if-no-files-found: warn
+          retention-days: 14
+
+  callgrind:
+    name: Callgrind instructions (+3 % fails)
+    needs: changes
+    if: needs.changes.outputs.affected == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      GUNGRAUN_HOME: ${{ github.workspace }}/out/gungraun
+      RUNNER_ROOT: ${{ github.workspace }}/out/gungraun-runner
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
+          restore-keys: |
+            cargo-v2-${{ runner.os }}-
+            cargo-${{ runner.os }}-
+
+      - name: Restore benches target cache
+        id: perf-target
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/target-cache
+          key: perf-benches-target-v1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('benches/Cargo.lock') }}
+          restore-keys: |
+            perf-benches-target-v1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Seed base and head target directories from cache
+        run: |
+          set -euo pipefail
+          if [ -d "$RUNNER_TEMP/target-cache" ]; then
+            cp -a --reflink=auto "$RUNNER_TEMP/target-cache" "$RUNNER_TEMP/target-base"
+            cp -a --reflink=auto "$RUNNER_TEMP/target-cache" "$RUNNER_TEMP/target-head"
+            rm -rf "$RUNNER_TEMP/target-cache"
+          fi
+
+      - name: Valgrind, the Rust toolchain and the pinned gungraun version
+        run: |
+          set -euo pipefail
+          tools/ci/apt-install.sh valgrind libasound2-dev pkg-config
+          valgrind --version
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_ROOT/bin" >> "$GITHUB_PATH"
+          pinned() { awk -v n="$1" '$0 == "name = \"" n "\"" { getline; gsub(/"/, "", $3); print $3 }' benches/Cargo.lock; }
+          library=$(pinned gungraun)
+          runner=$(pinned gungraun-runner)
+          echo "benches/Cargo.lock: gungraun $library, gungraun-runner $runner"
+          test -n "$library" && test "$library" = "$runner"
+          echo "GUNGRAUN_VERSION=$library" >> "$GITHUB_ENV"
+
+      - name: Restore gungraun-runner cache (keyed by the pinned version)
+        id: gungraun-runner
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/gungraun-runner
+          key: gungraun-runner-${{ runner.os }}-${{ env.GUNGRAUN_VERSION }}
+
+      - name: gungraun-runner at the pinned version
+        run: |
+          set -euo pipefail
+          if [ "$(gungraun-runner --version 2>/dev/null)" != "gungraun-runner $GUNGRAUN_VERSION" ]; then
+            cargo install gungraun-runner --version "$GUNGRAUN_VERSION" --locked --root "$RUNNER_ROOT"
+          fi
+          test "$(gungraun-runner --version)" = "gungraun-runner $GUNGRAUN_VERSION"
+
+      - name: Save gungraun-runner cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gungraun-runner.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/gungraun-runner
+          key: ${{ steps.gungraun-runner.outputs.cache-primary-key }}
 
       - name: Base numbers (this change's benchmarks on its parent's crates)
         id: base
@@ -155,6 +390,27 @@ jobs:
           python3 -I tools/perf/callgrind-summary.py out/gungraun/results.jsonl --base-note "$BASE_NOTE" \
             | tee -a "$GITHUB_STEP_SUMMARY"
           exit $bench
+
+      - name: Prepare benches target cache for save
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.perf-target.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/target-cache"
+          if [ -d "$RUNNER_TEMP/target-head/release" ]; then
+            rm -rf "$RUNNER_TEMP/target-head/release/incremental" "$RUNNER_TEMP/target-head/release/examples"
+            find "$RUNNER_TEMP/target-head/release" -maxdepth 1 -type f -executable -delete
+            if [ -d "$RUNNER_TEMP/target-head/release/deps" ]; then
+              find "$RUNNER_TEMP/target-head/release/deps" -maxdepth 1 -type f -name 'callgrind-*' -executable -delete
+            fi
+            mv "$RUNNER_TEMP/target-head" "$RUNNER_TEMP/target-cache"
+          fi
+
+      - name: Save benches target cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.perf-target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/target-cache
+          key: ${{ steps.perf-target.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
