@@ -1285,7 +1285,9 @@ pub(crate) fn process_memory() -> MemorySample {
 }
 
 struct ShellWindow {
+    shell: WindowId,
     chrome: Entity<chrome::WindowChrome>,
+    chrome_ready: bool,
     quick_input: Entity<QuickInputHost>,
     plugin_input: Entity<PluginQuickInput>,
     dock: Entity<DockWorkspace>,
@@ -1444,7 +1446,9 @@ impl ShellWindow {
         let plugin_input =
             cx.new(|cx| PluginQuickInput::new(shell_window, chrome::title_height, window, cx));
         Self {
+            shell: shell_window,
             chrome,
+            chrome_ready: false,
             quick_input,
             plugin_input,
             dock,
@@ -1466,6 +1470,30 @@ impl Render for ShellWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
+        let banners_refreshed = banners::refresh_startup_offer(window, cx);
+        let cache_chrome = self.chrome_ready
+            && !banners_refreshed
+            && hikari_shell::inline_bars(self.shell, cx).is_empty();
+        self.chrome_ready = true;
+        let chrome = if cache_chrome {
+            self.chrome
+                .clone()
+                .cached(
+                    gpui::StyleRefinement::default()
+                        .flex_none()
+                        .w_full()
+                        .h(gpui::px(chrome::title_height(window, cx))),
+                )
+                .into_any_element()
+        } else {
+            self.chrome.clone().into_any_element()
+        };
+        let status_bar = self.status_bar.clone().cached(
+            gpui::StyleRefinement::default()
+                .flex_none()
+                .w_full()
+                .h(gpui::px(hikari_shell::status_bar::status_bar_height(cx))),
+        );
         hikari_shell::accept_file_drops(
             hikari_shell::route_shell_keys(div()),
             window,
@@ -1479,10 +1507,10 @@ impl Render for ShellWindow {
         .ui_font(cx)
         .bg(colour_to_rgba(roles.background()))
         .text_color(colour_to_rgba(roles.text()))
-        .child(self.chrome.clone())
+        .child(chrome)
         .children(self.node_mode.mode_bar(cx))
         .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
-        .child(self.status_bar.clone())
+        .child(status_bar)
         .child(self.inline_overlay.clone())
         .child(self.sheets.clone())
         .child(self.dialogs.clone())
