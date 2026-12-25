@@ -12,8 +12,8 @@ use hikari_api::{
     MacroStart, MediaInspectRequest, MuxJobSpec, OverlayFrame, PixelRect, SmallFrames, VcsFailure,
     VideoFrameData, VideoFrameRequest, composite_overlay, errors as api_errors,
     media_mux_ops::{
-        execute_burn_clip_exact, execute_burn_clip_fast, execute_extract_audio,
-        execute_media_inspect, execute_mux_plan, execute_mux_run,
+        check_mux_output_conflict, execute_burn_clip_exact, execute_burn_clip_fast,
+        execute_extract_audio, execute_media_inspect, execute_mux_plan, execute_mux_run,
     },
 };
 use hikari_audio_core::{DisplayAudio, detect_vocal_onsets};
@@ -352,12 +352,15 @@ impl Studio {
                 let quitting = Arc::clone(&self.quitting);
                 let waiting = Arc::clone(waiting);
                 self.spawn_cancellable(reply, quitting, waiting, move |cancel| {
-                    let res = match find_mkvtoolnix(None, None) {
-                        Ok(tools) => execute_mux_run(&spec, &tools, Some(&cancel), |_| {}),
-                        Err(e) => Err(Box::new(ApiError::new(
-                            api_errors::UNAVAILABLE,
-                            format!("{e:?}"),
-                        ))),
+                    let res = match check_mux_output_conflict(&spec) {
+                        Err(e) => Err(e),
+                        Ok(()) => match find_mkvtoolnix(None, None) {
+                            Ok(tools) => execute_mux_run(&spec, &tools, Some(&cancel), |_| {}),
+                            Err(e) => Err(Box::new(ApiError::new(
+                                api_errors::UNAVAILABLE,
+                                format!("{e:?}"),
+                            ))),
+                        },
                     };
                     Done::MediaMux(res)
                 });

@@ -1458,6 +1458,21 @@ pub fn execute_mux_plan(
     }))
 }
 
+/// Checks whether `spec` would overwrite an existing output without `overwrite: true`.
+pub fn check_mux_output_conflict(spec: &MuxJobSpec) -> Result<(), Box<ApiError>> {
+    if !spec.overwrite && spec.output_path.exists() {
+        return Err(err_with(
+            errors::REFUSED,
+            format!(
+                "\"{}\" already exists; pass overwrite: true to replace it.",
+                spec.display_output
+            ),
+            json!({ "reason": "exists", "path": spec.display_output }),
+        ));
+    }
+    Ok(())
+}
+
 /// Executes `mux.cut` or `mux.run` off the UI thread using `run_mkvmerge` with atomic verification.
 pub fn execute_mux_run(
     spec: &MuxJobSpec,
@@ -1465,16 +1480,7 @@ pub fn execute_mux_run(
     cancel: Option<&AtomicBool>,
     mut on_progress: impl FnMut(u8),
 ) -> ApiResult {
-    if !spec.overwrite && spec.output_path.exists() {
-        return fail_with(
-            errors::REFUSED,
-            format!(
-                "\"{}\" already exists; pass overwrite: true to replace it.",
-                spec.display_output
-            ),
-            json!({ "reason": "exists", "path": spec.display_output }),
-        );
-    }
+    check_mux_output_conflict(spec)?;
     let (mut plan, _, subtitle_placeholder) = build_mux_plan_from_spec(spec, tools, cancel)?;
     let stage = MuxStagingDir::create()?;
 
@@ -1881,6 +1887,9 @@ mod tests {
             Some(execute_mux_plan(&spec, &tools, None))
         }
         fn run_mux(&mut self, spec: MuxJobSpec) -> Option<ApiResult> {
+            if let Err(err) = check_mux_output_conflict(&spec) {
+                return Some(Err(err));
+            }
             let tools = match self.mkvtoolnix() {
                 Ok(t) => t,
                 Err(msg) => return Some(fail(errors::UNAVAILABLE, msg)),
