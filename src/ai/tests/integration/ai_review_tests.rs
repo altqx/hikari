@@ -1,11 +1,16 @@
-use hikari_ai::ai_review::{AiReview, ReviewSessions, ReviewTarget};
+use hikari_ai::ai_review::{AiReview, ItemKind, ReviewSessions, ReviewTarget};
+use hikari_api::{AiReviewHost, Api, ApiHost, Caller, DocumentHost, StagedFile, WorkspaceDocument};
 use hikari_ass::load_ass;
 use hikari_document::{
-    Command, DocumentId, DocumentSession, DocumentTime, Line, LineId, SharedLine, SubtitleDocument,
-    same_line_fields,
+    Command, ContentId, DocumentId, DocumentSession, DocumentTime, Line, LineId, Selection,
+    SharedLine, SubtitleDocument, same_line_fields,
 };
-use hikari_subtitle::{decode_styles, style_raw_fields};
+use hikari_subtitle::{
+    AttachmentKind, attachment_name, attachments, decode_styles, style_raw_fields,
+};
+use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 
 const SCRIPT: &[u8] = concat!(
     "[Script Info]\n",
@@ -417,4 +422,176 @@ fn typing_after_an_undone_ai_change_leaves_nothing_to_review() {
     f.ai("Rewrite", |d| set_line_text(d, l1, b"ai three"));
     f.user(l1, b"mine again");
     assert_eq!(waiting(&f), 1);
+}
+
+#[test]
+fn ai_review_tracks_and_undoes_font_attachment_edits_end_to_end() {
+    struct SingleDocHost {
+        id: DocumentId,
+        session: DocumentSession,
+    }
+
+    impl DocumentHost for SingleDocHost {
+        fn documents(&self) -> Vec<WorkspaceDocument> {
+            vec![WorkspaceDocument {
+                id: self.id,
+                title: "ep01.ass".to_owned(),
+                path: None,
+                plugin_format: None,
+            }]
+        }
+
+        fn editing_target(&self) -> Option<DocumentId> {
+            Some(self.id)
+        }
+
+        fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
+            (document == self.id).then_some(&self.session)
+        }
+
+        fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
+            (document == self.id).then_some(&mut self.session)
+        }
+
+        fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
+            if document != self.id {
+                return false;
+            }
+            self.session.set_selection(selection);
+            true
+        }
+
+        fn committed(&mut self, _document: DocumentId) {}
+    }
+
+    struct RealReviewHost<'a>(&'a mut AiReview);
+
+    impl AiReviewHost for RealReviewHost<'_> {
+        fn stage_file(&mut self, file: StagedFile<'_>) {
+            self.0.stage_file(
+                file.caller_id,
+                file.caller_label,
+                file.path,
+                file.name,
+                file.before,
+                file.after,
+            );
+        }
+
+        fn staged(&self, path: &str) -> Option<Vec<u8>> {
+            self.0.staged(path).map(<[u8]>::to_vec)
+        }
+
+        fn record_document_edit(
+            &mut self,
+            document: DocumentId,
+            caller_id: &str,
+            caller_label: &str,
+            name: &str,
+            before: &SubtitleDocument,
+            previous: ContentId,
+            session: &DocumentSession,
+        ) {
+            self.0.record(
+                document,
+                caller_id,
+                caller_label,
+                name,
+                before,
+                previous,
+                session,
+            );
+        }
+    }
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let workspace =
+        std::env::temp_dir().join(format!("hikari-ai-review-fonts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&workspace);
+    std::fs::create_dir_all(workspace.join("fonts")).unwrap();
+    std::fs::copy(
+        root.join("assets/fonts/noto/NotoSans-Regular.ttf"),
+        workspace.join("fonts/NotoSans-Regular.ttf"),
+    )
+    .unwrap();
+
+    let mut session = load_session();
+    let unused_bytes =
+        std::fs::read(root.join("tests/fixtures/attachments/HikariAttachedTest.ttf")).unwrap();
+    let encoded_unused = attachment_name(AttachmentKind::Font, b"HikariAttachedTest.ttf");
+    session
+        .run(Command::new(
+            b"Seed attachment",
+            session.revision(),
+            BTreeSet::new(),
+            false,
+            move |doc| doc.add_attachment(AttachmentKind::Font, &encoded_unused, &unused_bytes),
+        ))
+        .unwrap();
+
+    let mut docs = SingleDocHost { id: DOC, session };
+    let mut review = AiReview::new();
+    let mut api = Api::new();
+    let caller = Caller {
+        id: "ai:reviewer".to_owned(),
+        label: "AI".to_owned(),
+        reviewed: true,
+        project: workspace.to_string_lossy().into_owned(),
+        ..Caller::default()
+    };
+
+    {
+        let mut review_host = RealReviewHost(&mut review);
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            review: Some(&mut review_host),
+            ..ApiHost::default()
+        };
+        let res = api
+            .call(
+                &mut host,
+                &caller,
+                "fonts.attach",
+                &json!({
+                    "name": "Update fonts",
+                    "files": ["fonts/NotoSans-Regular.ttf"],
+                    "pruneUnused": true,
+                }),
+            )
+            .unwrap();
+        assert_eq!(res["changed"], json!(true));
+    }
+
+    let pending = review.pending(DOC, &docs.session);
+    assert_eq!(pending.len(), 2);
+    let change = review.change(pending[0].change).unwrap();
+    assert!(
+        change
+            .items
+            .iter()
+            .all(|item| item.kind == ItemKind::Attachment)
+    );
+    let names_after: Vec<String> = attachments(docs.session.parts())
+        .into_iter()
+        .map(|a| String::from_utf8_lossy(&a.name).into_owned())
+        .collect();
+    assert_eq!(names_after, vec!["NotoSans-Regular_0.ttf"]);
+
+    assert_eq!(
+        review.undo(DOC, &mut docs.session, ReviewTarget::default(), false),
+        Ok(true)
+    );
+    assert!(review.pending(DOC, &docs.session).is_empty());
+    let names_restored: Vec<String> = attachments(docs.session.parts())
+        .into_iter()
+        .map(|a| String::from_utf8_lossy(&a.name).into_owned())
+        .collect();
+    assert_eq!(names_restored, vec!["HikariAttachedTest_0.ttf"]);
+
+    let _ = std::fs::remove_dir_all(&workspace);
 }

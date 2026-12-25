@@ -2,7 +2,10 @@ use hikari_document::{
     Command, CommandRefusal, ContentId, DocumentId, DocumentSession, Line, LineId, SessionSerial,
     SharedLine, SubtitleDocument, same_line_fields,
 };
-use hikari_subtitle::{Record, SectionKind, decode_styles, style_raw_fields};
+use hikari_subtitle::{
+    AttachmentKind, Record, SectionKind, attachment_bytes, attachments, decode_styles,
+    style_raw_fields,
+};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -11,6 +14,7 @@ pub enum ItemKind {
     Line,
     Style,
     Info,
+    Attachment,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +31,9 @@ pub struct ReviewItem {
     pub style_after: Option<Vec<Vec<u8>>>,
     pub info_before: Option<Vec<u8>>,
     pub info_after: Option<Vec<u8>>,
+    pub attachment_kind: Option<AttachmentKind>,
+    pub attachment_before: Option<Vec<u8>>,
+    pub attachment_after: Option<Vec<u8>>,
     pub settled: bool,
     pub undone: bool,
 }
@@ -413,6 +420,12 @@ impl AiReview {
             } else if first_item.kind == ItemKind::Style {
                 format!(
                     "Undo {} change to Style {}",
+                    first_change.caller,
+                    String::from_utf8_lossy(&first_item.key)
+                )
+            } else if first_item.kind == ItemKind::Attachment {
+                format!(
+                    "Undo {} change to Attachment {}",
                     first_change.caller,
                     String::from_utf8_lossy(&first_item.key)
                 )
@@ -858,6 +871,33 @@ fn info_of(document: &SubtitleDocument) -> BTreeMap<Vec<u8>, Vec<u8>> {
     out
 }
 
+type AttachmentMap = BTreeMap<(u8, Vec<u8>), Vec<u8>>;
+
+fn kind_tag(kind: AttachmentKind) -> u8 {
+    match kind {
+        AttachmentKind::Font => 0,
+        AttachmentKind::Graphic => 1,
+    }
+}
+
+fn tag_kind(tag: u8) -> AttachmentKind {
+    match tag {
+        0 => AttachmentKind::Font,
+        _ => AttachmentKind::Graphic,
+    }
+}
+
+fn attachments_of(doc: &SubtitleDocument) -> AttachmentMap {
+    let mut out = BTreeMap::new();
+    for (idx, item) in attachments(doc.parts()).into_iter().enumerate() {
+        out.insert(
+            (kind_tag(item.kind), item.name),
+            attachment_bytes(doc.parts(), idx),
+        );
+    }
+    out
+}
+
 fn moved_lines(before: &[&Line], after: &[&Line]) -> HashSet<LineId> {
     let before_at: HashMap<u64, usize> = before
         .iter()
@@ -924,6 +964,9 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
                     style_after: None,
                     info_before: None,
                     info_after: None,
+                    attachment_kind: None,
+                    attachment_before: None,
+                    attachment_after: None,
                     settled: false,
                     undone: false,
                 });
@@ -946,6 +989,9 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
                         style_after: None,
                         info_before: None,
                         info_after: None,
+                        attachment_kind: None,
+                        attachment_before: None,
+                        attachment_after: None,
                         settled: false,
                         undone: false,
                     });
@@ -968,6 +1014,9 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
                 style_after: None,
                 info_before: None,
                 info_after: None,
+                attachment_kind: None,
+                attachment_before: None,
+                attachment_after: None,
                 settled: false,
                 undone: false,
             });
@@ -994,6 +1043,9 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
                 style_after: is,
                 info_before: None,
                 info_after: None,
+                attachment_kind: None,
+                attachment_before: None,
+                attachment_after: None,
                 settled: false,
                 undone: false,
             });
@@ -1020,6 +1072,41 @@ fn diff_documents(before_doc: &SubtitleDocument, after_doc: &SubtitleDocument) -
                 style_after: None,
                 info_before: was,
                 info_after: is,
+                attachment_kind: None,
+                attachment_before: None,
+                attachment_after: None,
+                settled: false,
+                undone: false,
+            });
+        }
+    }
+
+    let attachments_before = attachments_of(before_doc);
+    let attachments_after = attachments_of(after_doc);
+    let attachment_keys: BTreeSet<&(u8, Vec<u8>)> = attachments_before
+        .keys()
+        .chain(attachments_after.keys())
+        .collect();
+    for key in attachment_keys {
+        let was = attachments_before.get(key).cloned();
+        let is = attachments_after.get(key).cloned();
+        if was != is {
+            items.push(ReviewItem {
+                kind: ItemKind::Attachment,
+                line: LineId::default(),
+                before: None,
+                after: None,
+                before_next: None,
+                before_row: 0,
+                moved: false,
+                key: key.1.clone(),
+                style_before: None,
+                style_after: None,
+                info_before: None,
+                info_after: None,
+                attachment_kind: Some(tag_kind(key.0)),
+                attachment_before: was,
+                attachment_after: is,
                 settled: false,
                 undone: false,
             });
@@ -1038,6 +1125,7 @@ enum ItemKey {
     Line(LineId),
     Style(Vec<u8>),
     Info(Vec<u8>),
+    Attachment(u8, Vec<u8>),
 }
 
 fn key_of(item: &ReviewItem) -> ItemKey {
@@ -1045,6 +1133,10 @@ fn key_of(item: &ReviewItem) -> ItemKey {
         ItemKind::Line => ItemKey::Line(item.line),
         ItemKind::Style => ItemKey::Style(item.key.clone()),
         ItemKind::Info => ItemKey::Info(item.key.clone()),
+        ItemKind::Attachment => ItemKey::Attachment(
+            kind_tag(item.attachment_kind.unwrap_or(AttachmentKind::Font)),
+            item.key.clone(),
+        ),
     }
 }
 
@@ -1059,6 +1151,7 @@ struct Snapshot<'a> {
     order: OnceCell<Vec<LineId>>,
     styles: OnceCell<BTreeMap<Vec<u8>, Vec<Vec<u8>>>>,
     info: OnceCell<BTreeMap<Vec<u8>, Vec<u8>>>,
+    attachments: OnceCell<AttachmentMap>,
 }
 
 impl<'a> Snapshot<'a> {
@@ -1068,6 +1161,7 @@ impl<'a> Snapshot<'a> {
             order: OnceCell::new(),
             styles: OnceCell::new(),
             info: OnceCell::new(),
+            attachments: OnceCell::new(),
         }
     }
 
@@ -1085,6 +1179,11 @@ impl<'a> Snapshot<'a> {
 
     fn info(&self) -> &BTreeMap<Vec<u8>, Vec<u8>> {
         self.info.get_or_init(|| info_of(self.document))
+    }
+
+    fn attachments(&self) -> &AttachmentMap {
+        self.attachments
+            .get_or_init(|| attachments_of(self.document))
     }
 
     fn of(&self, item: &ReviewItem) -> NowState {
@@ -1136,6 +1235,14 @@ impl<'a> Snapshot<'a> {
                 NowState {
                     applied: now != item.info_before,
                     matches_after: now == item.info_after,
+                }
+            }
+            ItemKind::Attachment => {
+                let kind = kind_tag(item.attachment_kind.unwrap_or(AttachmentKind::Font));
+                let now = self.attachments().get(&(kind, item.key.clone())).cloned();
+                NowState {
+                    applied: now != item.attachment_before,
+                    matches_after: now == item.attachment_after,
                 }
             }
         }
@@ -1272,6 +1379,20 @@ fn undo_items(doc: &mut SubtitleDocument, newest_first: &[Vec<&ReviewItem>]) -> 
                         doc.remove_script_info(&item.key);
                     }
                 },
+                ItemKind::Attachment => {
+                    let kind = item.attachment_kind.unwrap_or(AttachmentKind::Font);
+                    let listed = attachments(doc.parts());
+                    for (idx, existing) in listed.iter().enumerate().rev() {
+                        if existing.kind == kind && existing.name == item.key {
+                            doc.remove_attachment(idx);
+                        }
+                    }
+                    if let Some(before_bytes) = &item.attachment_before
+                        && !doc.add_attachment(kind, &item.key, before_bytes)
+                    {
+                        return false;
+                    }
+                }
             }
         }
         placed.sort_by_key(|a| std::cmp::Reverse(a.before_row));

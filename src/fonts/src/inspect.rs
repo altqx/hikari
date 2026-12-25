@@ -1,7 +1,11 @@
-use skrifa::MetadataProvider;
+use skrifa::charmap::Charmap;
 use skrifa::raw::TableProvider;
+use skrifa::raw::tables::cmap::{Cmap, PlatformId as CmapPlatformId};
+use skrifa::{FontRef, MetadataProvider};
 
-use crate::sfnt::{face_at, has_glyph};
+use crate::sfnt::face_at;
+
+const MAX_VARIATION_AXES: usize = 64;
 
 /// One OpenType variation axis declared in a font's `fvar` table.
 #[derive(Clone, Debug, PartialEq)]
@@ -106,23 +110,6 @@ pub const SCRIPT_PROBES: &[(&str, &str)] = &[
     ("symbols", "♪♫★☆♥♦♣♠→←↑↓•…—–©®™°±×÷"),
 ];
 
-const DETECTED_SCRIPTS: &[&str] = &[
-    "latin",
-    "latin_extended",
-    "vietnamese",
-    "cjk",
-    "hiragana",
-    "katakana",
-    "chinese",
-    "korean",
-    "thai",
-    "cyrillic",
-    "greek",
-    "arabic",
-    "hebrew",
-    "symbols",
-];
-
 /// Normalizes a script alias to its canonical name in [`SCRIPT_PROBES`].
 pub fn canonical_script_name(script: &str) -> Option<&'static str> {
     let norm = script.trim().to_ascii_lowercase().replace('-', "_");
@@ -211,6 +198,69 @@ pub fn infer_traits_from_name(family: &str) -> (bool, FontCategory) {
     (false, FontCategory::Unknown)
 }
 
+struct ParsedGlyphLookup<'a> {
+    charmap: Charmap<'a>,
+    symbol_cmap: Option<Cmap<'a>>,
+}
+
+impl<'a> ParsedGlyphLookup<'a> {
+    fn new(face: &FontRef<'a>) -> Self {
+        let symbol_cmap = face.cmap().ok().filter(|cmap| {
+            cmap.encoding_records()
+                .iter()
+                .any(|rec| rec.platform_id() == CmapPlatformId::Windows && rec.encoding_id() == 0)
+        });
+        Self {
+            charmap: face.charmap(),
+            symbol_cmap,
+        }
+    }
+
+    fn contains(&self, ch: char) -> bool {
+        if ch == '\0' {
+            return false;
+        }
+        if self.charmap.map(ch).is_some_and(|gid| gid.to_u32() != 0) {
+            return true;
+        }
+        if (ch as u32) <= 0xFF
+            && let Some(ref cmap) = self.symbol_cmap
+        {
+            let offset_data = cmap.offset_data();
+            for record in cmap.encoding_records() {
+                if record.platform_id() == CmapPlatformId::Windows
+                    && record.encoding_id() == 0
+                    && let Ok(sub) = record.subtable(offset_data)
+                {
+                    if sub
+                        .map_codepoint(0xF000 + ch as u32)
+                        .is_some_and(|gid| gid.to_u32() != 0)
+                    {
+                        return true;
+                    }
+                    if sub
+                        .map_codepoint(ch as u32)
+                        .is_some_and(|gid| gid.to_u32() != 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+fn scripts_for_lookup(lookup: &ParsedGlyphLookup<'_>) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for &(script, sample) in SCRIPT_PROBES {
+        if sample.chars().all(|ch| lookup.contains(ch)) {
+            out.push(script);
+        }
+    }
+    out
+}
+
 /// Inspects variable axes, monospace/serif/sans classification, and script coverage of an SFNT face.
 pub fn inspect_face_traits(bytes: &[u8], index: u32, family_hint: &str) -> FaceTraits {
     let Some(face) = face_at(bytes, index) else {
@@ -256,6 +306,7 @@ pub fn inspect_face_traits(bytes: &[u8], index: u32, family_hint: &str) -> FaceT
     let variable_axes = face
         .axes()
         .iter()
+        .take(MAX_VARIATION_AXES)
         .map(|axis| {
             let tag = axis.tag().to_string();
             let name = face
@@ -273,7 +324,8 @@ pub fn inspect_face_traits(bytes: &[u8], index: u32, family_hint: &str) -> FaceT
         })
         .collect();
 
-    let scripts = supported_scripts(bytes, index);
+    let lookup = ParsedGlyphLookup::new(&face);
+    let scripts = scripts_for_lookup(&lookup);
 
     FaceTraits {
         monospace,
@@ -285,27 +337,26 @@ pub fn inspect_face_traits(bytes: &[u8], index: u32, family_hint: &str) -> FaceT
 
 /// Returns canonical script names whose representative sample characters are covered by the face.
 pub fn supported_scripts(bytes: &[u8], index: u32) -> Vec<&'static str> {
-    if face_at(bytes, index).is_none() {
+    let Some(face) = face_at(bytes, index) else {
         return Vec::new();
-    }
-    let mut out = Vec::new();
-    for &script in DETECTED_SCRIPTS {
-        let Some(sample) = script_sample_chars(script) else {
-            continue;
-        };
-        if sample.chars().all(|ch| has_glyph(bytes, index, ch)) {
-            out.push(script);
-        }
-    }
-    out
+    };
+    let lookup = ParsedGlyphLookup::new(&face);
+    scripts_for_lookup(&lookup)
 }
 
 /// Checks each character in `chars` against the SFNT face and partitions them into covered vs missing.
 pub fn check_chars_coverage(bytes: &[u8], index: u32, chars: &[char]) -> CoverageCheck {
+    let Some(face) = face_at(bytes, index) else {
+        return CoverageCheck {
+            covered: Vec::new(),
+            missing: chars.to_vec(),
+        };
+    };
+    let lookup = ParsedGlyphLookup::new(&face);
     let mut covered = Vec::new();
     let mut missing = Vec::new();
     for &ch in chars {
-        if has_glyph(bytes, index, ch) {
+        if lookup.contains(ch) {
             covered.push(ch);
         } else {
             missing.push(ch);

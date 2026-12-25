@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hikari_api::{
-    AiReviewHost, Api, ApiHost, AppPlaces, Caller, DocumentHost, FileHost, FontHost, StagedFile,
+    AiReviewHost, Api, ApiHost, AppPlaces, Caller, DocumentHost, FileHost, FontHost, ProjectHost,
+    ProjectList, ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
     WorkspaceDocument, errors,
 };
 use hikari_ass::load_ass;
@@ -639,6 +640,30 @@ fn fonts_attach_and_prune_is_atomic_undo_with_ai_review() {
         .map(|a| a["name"].as_str().unwrap())
         .collect();
     assert_eq!(attached_names.len(), 2);
+
+    let repeat = api
+        .call(
+            &mut host,
+            &caller,
+            "fonts.attach",
+            &json!({
+                "families": ["Noto Sans"],
+                "files": ["fonts/NotoSansThaiLooped-Regular.ttf"],
+                "replaceExisting": false,
+            }),
+        )
+        .unwrap();
+    assert_eq!(repeat["changed"], json!(false));
+    assert_eq!(repeat["revision"], json!(rev_before + 1));
+    assert_eq!(repeat["attached"], json!([]));
+    let skipped = repeat["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 2);
+    assert!(
+        skipped
+            .iter()
+            .all(|s| s["reason"] == json!("already_attached"))
+    );
+
     assert_eq!(review.doc_edits.len(), 1);
     assert_eq!(review.doc_edits[0].1, "Sync document fonts");
 
@@ -655,6 +680,271 @@ fn fonts_attach_and_prune_is_atomic_undo_with_ai_review() {
         .map(|a| String::from_utf8_lossy(&a.name).into_owned())
         .collect();
     assert_eq!(names_undone, vec!["HikariAttachedTest_0.ttf"]);
+}
+
+struct FakeProjectHost(PathBuf);
+
+impl ProjectHost for FakeProjectHost {
+    fn project(&self) -> Option<ProjectState> {
+        Some(ProjectState {
+            name: "test".to_owned(),
+            root: self.0.to_string_lossy().into_owned(),
+            trusted: true,
+        })
+    }
+
+    fn project_of(&self, _document: DocumentId) -> Option<ProjectState> {
+        self.project()
+    }
+
+    fn kept_from_ai(&self, _folder: &Path) -> ProjectList {
+        ProjectList::NoProject
+    }
+
+    fn unreadable_settings(&self, _settings_file: &Path) -> String {
+        String::new()
+    }
+}
+
+struct ExcludeSetting(Value);
+
+impl SettingsHost for ExcludeSetting {
+    fn list(&self) -> Vec<SettingInfo> {
+        vec![SettingInfo {
+            key: "ai.exclude".to_owned(),
+            value: self.0.clone(),
+            ..Default::default()
+        }]
+    }
+
+    fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
+        Err(SettingRefusal::Refused)
+    }
+
+    fn open(&mut self, _setting: &str, _project: bool) {}
+}
+
+#[test]
+fn fonts_audit_handles_reset_tags_unused_styles_and_bold_italic_faux_accuracy() {
+    let workspace = TempDir::new("audit-accuracy");
+    let script = ass_script(
+        &[
+            "Style: Main,Noto Sans,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: AltMono,Noto Sans Mono,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: UnusedBold,Noto Sans,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+        ],
+        &[
+            "Dialogue: 0,0:00:00.00,0:00:01.00,Main,,0,0,0,,{\\b1}BoldOnly{\\r}{\\i1}ItalicOnly{\\r}{\\b1\\i1}BoldItalic",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Main,,0,0,0,,{\\fnGhostFont}X{\\r}Back{\\rAltMono}Code",
+        ],
+    );
+    let mut docs = TestDocs::from_ass(&script);
+    let line_ids: Vec<u64> = docs.session.document().lines().map(|l| l.id.0).collect();
+
+    let font_host = TestFontHost {
+        service: FixtureFontService::from_paths(&[
+            fixture_path("assets/fonts/noto/NotoSans-Regular.ttf"),
+            fixture_path("assets/fonts/noto/NotoSans-BoldItalic.ttf"),
+            fixture_path("assets/fonts/noto/NotoSansMono-Regular.ttf"),
+        ]),
+        project_dirs: Vec::new(),
+    };
+
+    let mut api = Api::new();
+    let caller = ai_caller(&workspace.path);
+    let mut host = ApiHost {
+        documents: Some(&mut docs),
+        fonts: Some(&font_host),
+        ..ApiHost::default()
+    };
+
+    let audit = api
+        .call(
+            &mut host,
+            &caller,
+            "fonts.audit",
+            &json!({ "includeUnusedStyles": false }),
+        )
+        .unwrap();
+
+    let faux = audit["fauxStyles"].as_array().unwrap();
+    assert_eq!(faux.len(), 2);
+    let bold_faux = faux
+        .iter()
+        .find(|f| f["requestedWeight"] == json!(700) && f["requestedItalic"] == json!(false))
+        .expect("Bold-only with only Regular + BoldItalic must flag fauxBold");
+    assert_eq!(bold_faux["fauxBold"], json!(true));
+    assert_eq!(bold_faux["fauxItalic"], json!(false));
+    assert_eq!(bold_faux["lineIds"], json!([line_ids[0]]));
+
+    let italic_faux = faux
+        .iter()
+        .find(|f| f["requestedWeight"] == json!(400) && f["requestedItalic"] == json!(true))
+        .expect("Italic-only with only Regular + BoldItalic must flag fauxItalic");
+    assert_eq!(italic_faux["fauxBold"], json!(false));
+    assert_eq!(italic_faux["fauxItalic"], json!(true));
+
+    assert!(
+        !faux
+            .iter()
+            .any(|f| f["requestedWeight"] == json!(700) && f["requestedItalic"] == json!(true)),
+        "BoldItalic is natively present"
+    );
+
+    let used_families: Vec<&str> = audit["usedFonts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["family"].as_str().unwrap())
+        .collect();
+    assert!(used_families.contains(&"Noto Sans Mono"));
+    assert!(used_families.contains(&"GhostFont"));
+    let mono_entry = audit["usedFonts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["family"] == json!("Noto Sans Mono"))
+        .unwrap();
+    assert_eq!(mono_entry["lineCount"], json!(1));
+
+    let ghost_missing = audit["missingFamilies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["family"] == json!("GhostFont"))
+        .unwrap();
+    assert_eq!(ghost_missing["lineIds"], json!([line_ids[1]]));
+
+    let unused_only_script = ass_script(
+        &[
+            "Style: Main,Noto Sans,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: UnusedBold,Noto Sans,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+        ],
+        &["Dialogue: 0,0:00:00.00,0:00:01.00,Main,,0,0,0,,Plain"],
+    );
+    let mut docs2 = TestDocs::from_ass(&unused_only_script);
+    let mut host2 = ApiHost {
+        documents: Some(&mut docs2),
+        fonts: Some(&font_host),
+        ..ApiHost::default()
+    };
+    let clean_audit = api
+        .call(
+            &mut host2,
+            &caller,
+            "fonts.audit",
+            &json!({ "includeUnusedStyles": false }),
+        )
+        .unwrap();
+    assert_eq!(clean_audit["fauxStyles"], json!([]));
+    assert_eq!(clean_audit["ok"], json!(true));
+}
+
+#[test]
+fn fonts_project_scan_enforces_grant_ai_exclude_and_collect_disambiguates_collisions() {
+    let workspace = TempDir::new("grant-exclude-collide");
+    workspace.copy_file(
+        "fonts/public/NotoSansThaiLooped-Regular.ttf",
+        &fixture_path("assets/fonts/noto/NotoSansThaiLooped-Regular.ttf"),
+    );
+    workspace.copy_file(
+        "fonts/secret/NotoSansMono-Regular.ttf",
+        &fixture_path("assets/fonts/noto/NotoSansMono-Regular.ttf"),
+    );
+    workspace.copy_file(
+        "fonts/NotoSans-Regular.ttf",
+        &fixture_path("assets/fonts/noto/NotoSans-Bold.ttf"),
+    );
+
+    let font_host = TestFontHost {
+        service: FixtureFontService::from_paths(&[fixture_path(
+            "assets/fonts/noto/NotoSans-Regular.ttf",
+        )]),
+        project_dirs: vec![workspace.path.join("fonts")],
+    };
+    let project_host = FakeProjectHost(workspace.path.clone());
+    let mut exclude_setting = ExcludeSetting(json!(["fonts/secret/"]));
+    let mut review = RecordingReview::default();
+    let mut files = DiskFiles {
+        app_places: AppPlaces {
+            projects: vec![workspace.path.clone()],
+            ..AppPlaces::default()
+        },
+    };
+
+    let mut api = Api::new();
+    let ungranted_ai = Caller {
+        id: "ai:ungranted".to_owned(),
+        label: "AI Ungranted".to_owned(),
+        reviewed: true,
+        project: String::new(),
+        ..Caller::default()
+    };
+    let mut host = ApiHost {
+        fonts: Some(&font_host),
+        project: Some(&project_host),
+        settings: Some(&mut exclude_setting),
+        files: Some(&mut files),
+        review: Some(&mut review),
+        ..ApiHost::default()
+    };
+
+    let ungranted_list = api
+        .call(
+            &mut host,
+            &ungranted_ai,
+            "fonts.list",
+            &json!({ "sources": ["project"] }),
+        )
+        .unwrap();
+    assert_eq!(ungranted_list["total"], json!(0));
+    assert_eq!(ungranted_list["projectFolders"], json!([]));
+
+    let granted_ai = ai_caller(&workspace.path);
+    let granted_list = api
+        .call(
+            &mut host,
+            &granted_ai,
+            "fonts.list",
+            &json!({ "sources": ["project"] }),
+        )
+        .unwrap();
+    let project_families: Vec<&str> = granted_list["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["family"].as_str().unwrap())
+        .collect();
+    assert!(project_families.contains(&"Noto Sans Thai Looped"));
+    assert!(
+        !project_families.contains(&"Noto Sans Mono"),
+        "ai.exclude must hide fonts/secret/"
+    );
+
+    let collected = api
+        .call(
+            &mut host,
+            &granted_ai,
+            "fonts.collect",
+            &json!({
+                "families": ["Noto Sans"],
+                "directory": "out_fonts",
+            }),
+        )
+        .unwrap();
+    let rel_paths: Vec<&str> = collected["collected"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["relativePath"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        rel_paths,
+        vec![
+            "out_fonts/NotoSans-Regular.ttf",
+            "out_fonts/NotoSans-Regular-2.ttf"
+        ]
+    );
 }
 
 #[test]
@@ -674,6 +964,10 @@ fn fonts_collect_and_attach_enforce_strict_path_confinement() {
     {
         let _ = std::os::unix::fs::symlink(&outside_font, workspace.path.join("fonts/escape.ttf"));
         let _ = std::os::unix::fs::symlink(&outside.path, workspace.path.join("escape_dir"));
+        let fifo_path = workspace.path.join("fonts/pipe.ttf");
+        let _ = std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status();
     }
 
     let script = ass_script(
@@ -774,7 +1068,12 @@ fn fonts_collect_and_attach_enforce_strict_path_confinement() {
         json!("fonts/fake.ttf"),
     ];
     #[cfg(unix)]
-    bad_attach_files.push(json!("fonts/escape.ttf"));
+    {
+        bad_attach_files.push(json!("fonts/escape.ttf"));
+        if workspace.path.join("fonts/pipe.ttf").exists() {
+            bad_attach_files.push(json!("fonts/pipe.ttf"));
+        }
+    }
 
     for bad_file in bad_attach_files {
         let err = api

@@ -11,7 +11,7 @@ use hikari_fonts::{
     CoverageCheck, FaceTraits, FontAttachment, FontCategory, FontServiceEnvironment,
     FontServicePort, MAX_FONT_FILE_BYTES, SystemFace, canonical_script_name, check_chars_coverage,
     font_names, has_glyph, infer_traits_from_name, inspect_face_traits, is_font_extension,
-    listed_family, parse_tags, read_font_file, script_sample_chars, sha256_hex, try_external_faces,
+    listed_family, read_font_file, script_sample_chars, sha256_hex, try_external_faces,
 };
 use hikari_subtitle::{
     AttachmentKind, SubtitleFormat, attachment_bytes, attachment_name, attachments, decode_styles,
@@ -201,6 +201,9 @@ fn project_root_for(
     if !caller.project.is_empty() {
         return Some(PathBuf::from(&caller.project));
     }
+    if caller.reviewed {
+        return None;
+    }
     let project = host.project?;
     let state = doc_id
         .and_then(|id| project.project_of(id))
@@ -354,12 +357,21 @@ fn build_inventory(
 
     let doc_id = doc.map(|(id, _)| id);
     let project_root = project_root_for(host, caller, doc_id);
-    if want(FontTier::Project) {
-        let mut candidate_dirs: Vec<PathBuf> = Vec::new();
-        if let Some(font_host) = host.fonts {
-            candidate_dirs.extend(font_host.project_font_folders(doc_id));
-        }
-        if let Some(ref root) = project_root {
+    if want(FontTier::Project)
+        && let Some(ref root) = project_root
+        && let Ok(canon_root) = fs::canonicalize(root)
+    {
+        let granted_proj = project_folder(host, caller);
+        let allowed_for_caller = !caller.reviewed || granted_proj.is_some();
+        let kept = granted_proj
+            .as_ref()
+            .and_then(|folder| KeptInFolder::new(host, caller, folder));
+
+        if allowed_for_caller {
+            let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+            if let Some(font_host) = host.fonts {
+                candidate_dirs.extend(font_host.project_font_folders(doc_id));
+            }
             for configured in ProjectFile::open(root).font_folders() {
                 if !candidate_dirs.contains(&configured) {
                     candidate_dirs.push(configured);
@@ -369,114 +381,113 @@ fn build_inventory(
             if default_dir.is_dir() && !candidate_dirs.contains(&default_dir) {
                 candidate_dirs.push(default_dir);
             }
-        }
 
-        let granted_proj = project_folder(host, caller);
-        let kept = granted_proj
-            .as_ref()
-            .and_then(|folder| KeptInFolder::new(host, caller, folder));
-
-        let mut seen_dirs = HashSet::new();
-        let mut seen_hashes = HashSet::new();
-        for dir in candidate_dirs {
-            let Ok(canon_dir) = fs::canonicalize(&dir) else {
-                continue;
-            };
-            if let Some(ref root) = project_root
-                && let Ok(canon_root) = fs::canonicalize(root)
-                && !canon_dir.starts_with(&canon_root)
-            {
-                continue;
-            }
-            if !seen_dirs.insert(canon_dir.clone()) {
-                continue;
-            }
-            let rel_dir = relative_display(project_root.as_deref(), &canon_dir);
-            if let Some(ref kept) = kept
-                && kept.check(&rel_dir, &canon_dir, true).is_err()
-            {
-                continue;
-            }
-            project_folders.push(rel_dir);
-            let mut files = Vec::new();
-            collect_project_font_files(
-                project_root.as_deref(),
-                &canon_dir,
-                kept.as_ref(),
-                0,
-                &mut files,
-            );
-            for (path, rel) in files {
-                let Some(raw) = read_font_file(&path) else {
+            let mut seen_dirs = HashSet::new();
+            let mut seen_hashes = HashSet::new();
+            for dir in candidate_dirs {
+                let Ok(canon_dir) = fs::canonicalize(&dir) else {
                     continue;
                 };
-                let bytes: Arc<[u8]> = raw.into();
-                let hash = sha256_hex(&bytes);
-                if !seen_hashes.insert(hash) {
+                if !canon_dir.starts_with(&canon_root) {
                     continue;
                 }
-                let attachment = FontAttachment {
-                    name: rel.clone(),
-                    bytes: Arc::clone(&bytes),
-                };
-                env_external.push(attachment.clone());
-                if let Ok(faces) = try_external_faces(&attachment) {
-                    for face in faces {
-                        let family = listed_family(&face).to_owned();
-                        if family.is_empty() {
-                            continue;
+                if !seen_dirs.insert(canon_dir.clone()) {
+                    continue;
+                }
+                let rel_dir = relative_display(Some(root.as_path()), &canon_dir);
+                if let Some(ref kept) = kept
+                    && kept.check(&rel_dir, &canon_dir, true).is_err()
+                {
+                    continue;
+                }
+                project_folders.push(rel_dir);
+                let mut files = Vec::new();
+                collect_project_font_files(
+                    Some(root.as_path()),
+                    &canon_dir,
+                    kept.as_ref(),
+                    0,
+                    &mut files,
+                );
+                for (path, rel) in files {
+                    let Some(raw) = read_font_file(&path) else {
+                        continue;
+                    };
+                    let bytes: Arc<[u8]> = raw.into();
+                    let hash = sha256_hex(&bytes);
+                    if !seen_hashes.insert(hash) {
+                        continue;
+                    }
+                    let attachment = FontAttachment {
+                        name: rel.clone(),
+                        bytes: Arc::clone(&bytes),
+                    };
+                    env_external.push(attachment.clone());
+                    if let Ok(faces) = try_external_faces(&attachment) {
+                        for face in faces {
+                            let family = listed_family(&face).to_owned();
+                            if family.is_empty() {
+                                continue;
+                            }
+                            entries.push(FontEntry {
+                                tier: FontTier::Project,
+                                family,
+                                families: face.families,
+                                style: face.style,
+                                postscript_name: face.postscript_name,
+                                weight: face.weight,
+                                width: face.width,
+                                italic: face.italic,
+                                face_index: face.index.max(0) as u32,
+                                display_file: rel.clone(),
+                                source_path: Some(path.clone()),
+                                bytes: Some(Arc::clone(&bytes)),
+                                system_face: None,
+                            });
                         }
-                        entries.push(FontEntry {
-                            tier: FontTier::Project,
-                            family,
-                            families: face.families,
-                            style: face.style,
-                            postscript_name: face.postscript_name,
-                            weight: face.weight,
-                            width: face.width,
-                            italic: face.italic,
-                            face_index: face.index.max(0) as u32,
-                            display_file: rel.clone(),
-                            source_path: Some(path.clone()),
-                            bytes: Some(Arc::clone(&bytes)),
-                            system_face: None,
-                        });
                     }
                 }
             }
-        }
 
-        if let Some(font_host) = host.fonts {
-            for ext in font_host.project_fonts(doc_id) {
-                if ext.bytes.is_empty() {
-                    continue;
-                }
-                let hash = sha256_hex(&ext.bytes);
-                if !seen_hashes.insert(hash) {
-                    continue;
-                }
-                env_external.push(ext.clone());
-                if let Ok(faces) = try_external_faces(&ext) {
-                    for face in faces {
-                        let family = listed_family(&face).to_owned();
-                        if family.is_empty() {
+            if let Some(font_host) = host.fonts {
+                for ext in font_host.project_fonts(doc_id) {
+                    if ext.bytes.is_empty() {
+                        continue;
+                    }
+                    let display = file_basename(&ext.name);
+                    if let Some(ref kept) = kept {
+                        let synthetic = canon_root.join(&display);
+                        if kept.check(&display, &synthetic, false).is_err() {
                             continue;
                         }
-                        entries.push(FontEntry {
-                            tier: FontTier::Project,
-                            family,
-                            families: face.families,
-                            style: face.style,
-                            postscript_name: face.postscript_name,
-                            weight: face.weight,
-                            width: face.width,
-                            italic: face.italic,
-                            face_index: face.index.max(0) as u32,
-                            display_file: file_basename(&ext.name),
-                            source_path: None,
-                            bytes: Some(Arc::clone(&ext.bytes)),
-                            system_face: None,
-                        });
+                    }
+                    let hash = sha256_hex(&ext.bytes);
+                    if !seen_hashes.insert(hash) {
+                        continue;
+                    }
+                    env_external.push(ext.clone());
+                    if let Ok(faces) = try_external_faces(&ext) {
+                        for face in faces {
+                            let family = listed_family(&face).to_owned();
+                            if family.is_empty() {
+                                continue;
+                            }
+                            entries.push(FontEntry {
+                                tier: FontTier::Project,
+                                family,
+                                families: face.families,
+                                style: face.style,
+                                postscript_name: face.postscript_name,
+                                weight: face.weight,
+                                width: face.width,
+                                italic: face.italic,
+                                face_index: face.index.max(0) as u32,
+                                display_file: display.clone(),
+                                source_path: None,
+                                bytes: Some(Arc::clone(&ext.bytes)),
+                                system_face: None,
+                            });
+                        }
                     }
                 }
             }
@@ -854,6 +865,65 @@ struct DocumentFontScan {
     families: BTreeMap<String, FamilyUsage>,
 }
 
+enum FontSpan<'a> {
+    Plain(&'a str),
+    Font(&'a str),
+    Bold(&'a str),
+    Italic(&'a str),
+    Reset(&'a str),
+}
+
+fn parse_font_spans(text: &str) -> Vec<FontSpan<'_>> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut pos = 0usize;
+    let mut drawing = false;
+
+    while pos < len {
+        if bytes[pos] == b'{' {
+            let block_start = pos + 1;
+            let block_end = text[block_start..]
+                .find('}')
+                .map_or(len, |off| block_start + off);
+            let block = &text[block_start..block_end];
+            for raw_tag in block.split('\\').skip(1) {
+                let tag = raw_tag.trim_end_matches(')');
+                if let Some(rest) = tag.strip_prefix("fn") {
+                    out.push(FontSpan::Font(rest));
+                } else if let Some(rest) = tag.strip_prefix('b')
+                    && (rest.is_empty()
+                        || rest.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-')))
+                {
+                    out.push(FontSpan::Bold(rest));
+                } else if let Some(rest) = tag.strip_prefix('i')
+                    && (rest.is_empty()
+                        || rest.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-')))
+                {
+                    out.push(FontSpan::Italic(rest));
+                } else if let Some(rest) = tag.strip_prefix('p')
+                    && (rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit()))
+                {
+                    drawing = !rest.trim().is_empty() && legacy_atoi(rest) != 0;
+                } else if tag == "r"
+                    || (tag.starts_with('r') && !tag.starts_with("rnd") && !tag.starts_with("rot"))
+                {
+                    drawing = false;
+                    out.push(FontSpan::Reset(&tag[1..]));
+                }
+            }
+            pos = if block_end < len { block_end + 1 } else { len };
+        } else {
+            let next_brace = text[pos..].find('{').map_or(len, |off| pos + off);
+            if !drawing && next_brace > pos {
+                out.push(FontSpan::Plain(&text[pos..next_brace]));
+            }
+            pos = next_brace;
+        }
+    }
+    out
+}
+
 fn scan_document_fonts(doc: &SubtitleDocument) -> DocumentFontScan {
     let decoded = decode_styles(doc);
     let styles_count = decoded.len();
@@ -907,35 +977,56 @@ fn scan_document_fonts(doc: &SubtitleDocument) -> DocumentFontScan {
         let mut current_weight = base_weight;
         let mut current_italic = base_italic;
 
-        for tag in parse_tags(&text) {
-            match tag.name.as_str() {
-                "p" | "pvector" => continue,
-                "fn" => {
-                    let trimmed = tag.value.trim();
+        for span in parse_font_spans(&text) {
+            match span {
+                FontSpan::Font(val) => {
+                    let trimmed = val.trim();
                     current_font = if trimmed.is_empty() {
                         base_font.clone()
                     } else {
                         trimmed.to_owned()
                     };
                 }
-                "b" => {
-                    let v = legacy_atoi(&tag.value);
-                    current_weight = match v {
-                        0 => 400,
-                        1 => 700,
-                        n if n >= 100 => n,
-                        _ => 400,
+                FontSpan::Bold(val) => {
+                    let trimmed = val.trim();
+                    current_weight = if trimmed.is_empty() {
+                        base_weight
+                    } else {
+                        match legacy_atoi(trimmed) {
+                            0 => 400,
+                            1 => 700,
+                            n if n >= 100 => n,
+                            _ => 400,
+                        }
                     };
                 }
-                "i" => {
-                    current_italic = legacy_atoi(&tag.value) != 0;
+                FontSpan::Italic(val) => {
+                    let trimmed = val.trim();
+                    current_italic = if trimmed.is_empty() {
+                        base_italic
+                    } else {
+                        legacy_atoi(trimmed) != 0
+                    };
                 }
-                "plain" => {
+                FontSpan::Reset(target_style) => {
+                    let trimmed = target_style.trim();
+                    let (font, weight, italic) = if trimmed.is_empty() {
+                        (base_font.clone(), base_weight, base_italic)
+                    } else {
+                        style_map
+                            .get(trimmed)
+                            .cloned()
+                            .unwrap_or_else(|| (base_font.clone(), base_weight, base_italic))
+                    };
+                    current_font = font;
+                    current_weight = weight;
+                    current_italic = italic;
+                }
+                FontSpan::Plain(plain) => {
                     if current_font.is_empty() {
                         continue;
                     }
-                    let cleaned = tag
-                        .value
+                    let cleaned = plain
                         .replace("\\N", "")
                         .replace("\\n", "")
                         .replace("\\h", " ");
@@ -960,7 +1051,6 @@ fn scan_document_fonts(doc: &SubtitleDocument) -> DocumentFontScan {
                         entry.1 += 1;
                     }
                 }
-                _ => {}
             }
         }
     }
@@ -971,26 +1061,67 @@ fn scan_document_fonts(doc: &SubtitleDocument) -> DocumentFontScan {
     }
 }
 
-fn check_faux_style(faces: &[&FontEntry], weight: i32, italic: bool) -> (bool, bool) {
+fn face_covers_weight(face: &FontEntry, traits: &FaceTraits, weight: i32) -> bool {
+    if let Some(wght) = traits.variable_axes.iter().find(|a| a.tag == "wght")
+        && wght.min <= weight as f32
+        && wght.max >= weight as f32
+    {
+        return true;
+    }
+    if weight >= 700 {
+        face.weight >= 700
+    } else {
+        face.weight < 700
+    }
+}
+
+fn face_covers_italic(face: &FontEntry, traits: &FaceTraits, italic: bool) -> bool {
+    if let Some(ital) = traits.variable_axes.iter().find(|a| a.tag == "ital") {
+        if italic && ital.max >= 1.0 {
+            return true;
+        }
+        if !italic && ital.min <= 0.0 {
+            return true;
+        }
+    }
+    if italic
+        && traits
+            .variable_axes
+            .iter()
+            .any(|a| a.tag == "slnt" && (a.min < 0.0 || a.max > 0.0))
+    {
+        return true;
+    }
+    face.italic == italic
+}
+
+fn check_faux_style(faces: &[(&FontEntry, FaceTraits)], weight: i32, italic: bool) -> (bool, bool) {
     let want_bold = weight >= 700;
-    let has_bold_italic = faces.iter().any(|f| f.weight >= 700 && f.italic);
-    let has_bold = faces.iter().any(|f| f.weight >= 700 && !f.italic) || has_bold_italic;
-    let has_italic = faces.iter().any(|f| f.italic && f.weight < 700) || has_bold_italic;
+    let has_exact = faces
+        .iter()
+        .any(|(f, t)| face_covers_weight(f, t, weight) && face_covers_italic(f, t, italic));
+    if has_exact {
+        return (false, false);
+    }
 
     match (want_bold, italic) {
         (true, true) => {
-            if has_bold_italic {
-                (false, false)
-            } else if faces.iter().any(|f| f.weight >= 700) {
+            let has_bold_only = faces
+                .iter()
+                .any(|(f, t)| face_covers_weight(f, t, weight) && face_covers_italic(f, t, false));
+            let has_italic_only = faces
+                .iter()
+                .any(|(f, t)| face_covers_weight(f, t, 400) && face_covers_italic(f, t, true));
+            if has_bold_only {
                 (false, true)
-            } else if faces.iter().any(|f| f.italic) {
+            } else if has_italic_only {
                 (true, false)
             } else {
                 (true, true)
             }
         }
-        (true, false) => (!has_bold, false),
-        (false, true) => (false, !has_italic),
+        (true, false) => (true, false),
+        (false, true) => (false, true),
         (false, false) => (false, false),
     }
 }
@@ -1047,10 +1178,18 @@ pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value
         sources.sort_unstable();
         sources.dedup();
 
+        let matching_with_traits: Vec<(&FontEntry, FaceTraits)> = matching_faces
+            .iter()
+            .map(|&entry| (entry, entry_traits(entry, &mut cache)))
+            .collect();
+
         let mut variants_json = Vec::new();
         for (&(weight, italic), vusage) in &usage.variants {
+            if !include_unused_styles && vusage.line_ids.is_empty() {
+                continue;
+            }
             let (faux_bold, faux_italic) = if available {
-                check_faux_style(&matching_faces, weight, italic)
+                check_faux_style(&matching_with_traits, weight, italic)
             } else {
                 (false, false)
             };
@@ -1633,6 +1772,13 @@ fn resolve_workspace_font_file(
             json!({ "path": clean_rel, "reason": "folder" }),
         ));
     }
+    if !fs::metadata(&real).is_ok_and(|meta| meta.is_file()) {
+        return Err(err_with(
+            errors::REFUSED,
+            format!("\"{clean_rel}\" is not a regular file."),
+            json!({ "path": clean_rel, "reason": "not_regular_file" }),
+        ));
+    }
     if let Some(kept) = KeptInFolder::new(host, caller, &folder) {
         kept.check(&clean_rel, &real, false)?;
     }
@@ -1664,6 +1810,27 @@ fn resolve_workspace_font_file(
         .next()
         .unwrap_or_else(|| safe_name.clone());
     Ok((safe_name, bytes, family))
+}
+
+fn unique_output_name(base_name: &str, used_names: &mut HashSet<String>) -> String {
+    if used_names.insert(base_name.to_ascii_lowercase()) {
+        return base_name.to_owned();
+    }
+    let (stem, ext) = match base_name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && !e.is_empty() => (s, Some(e)),
+        _ => (base_name, None),
+    };
+    let mut counter = 2usize;
+    loop {
+        let candidate = match ext {
+            Some(e) => format!("{stem}-{counter}.{e}"),
+            None => format!("{stem}-{counter}"),
+        };
+        if used_names.insert(candidate.to_ascii_lowercase()) {
+            return candidate;
+        }
+        counter += 1;
+    }
 }
 
 pub(crate) fn op_fonts_collect(
@@ -1750,7 +1917,8 @@ pub(crate) fn op_fonts_collect(
         );
         let kept = KeptInFolder::new(host, caller, &folder);
         let mut cache = HashMap::new();
-        let mut seen_outputs = HashSet::new();
+        let mut seen_hashes = HashSet::new();
+        let mut used_names = HashSet::new();
 
         for family in families_to_collect {
             let norm = normalize_family(&family);
@@ -1776,7 +1944,7 @@ pub(crate) fn op_fonts_collect(
                 } else {
                     file_basename(&entry.display_file)
                 };
-                let Some(safe_name) = safe_attachment_name(&raw_name, true) else {
+                let Some(base_safe_name) = safe_attachment_name(&raw_name, true) else {
                     warnings.push(format!(
                         "Skipped unsafe filename for family \"{}\".",
                         entry.family
@@ -1784,9 +1952,10 @@ pub(crate) fn op_fonts_collect(
                     continue;
                 };
                 let hash = sha256_hex(&bytes);
-                if !seen_outputs.insert((safe_name.to_ascii_lowercase(), hash.clone())) {
+                if !seen_hashes.insert(hash.clone()) {
                     continue;
                 }
+                let safe_name = unique_output_name(&base_safe_name, &mut used_names);
                 let rel_path = format!("{rel_dir}/{safe_name}");
                 let dest_path = path_inside(Path::new(&folder.path), &rel_path).map_err(|why| {
                     err_with(
@@ -2076,22 +2245,27 @@ pub(crate) fn op_fonts_attach(
         }
     }
 
-    let surviving_names: HashSet<Vec<u8>> = inv
+    let surviving_names: HashSet<String> = inv
         .attached_records
         .iter()
         .filter(|rec| !rows_to_remove.contains(&rec.row_index))
-        .map(|rec| attachment_name(AttachmentKind::Font, rec.name.as_bytes()))
+        .map(|rec| rec.name.to_ascii_lowercase())
         .collect();
 
     let mut final_additions = Vec::new();
     let mut skipped = Vec::new();
+    let mut planned_names = HashSet::new();
     for (safe_name, family, source, bytes) in to_attach {
         let encoded_name = attachment_name(AttachmentKind::Font, safe_name.as_bytes());
-        if surviving_names.contains(&encoded_name) && !replace_existing {
+        let encoded_key = String::from_utf8_lossy(&encoded_name).to_ascii_lowercase();
+        if surviving_names.contains(&encoded_key) && !replace_existing {
             skipped.push(json!({
                 "name": String::from_utf8_lossy(&encoded_name),
                 "reason": "already_attached",
             }));
+            continue;
+        }
+        if !planned_names.insert(encoded_key) {
             continue;
         }
         final_additions.push((encoded_name, family, source, bytes));
@@ -2166,7 +2340,9 @@ pub(crate) fn op_fonts_attach(
                 if replace_existing {
                     let listed = attachments(doc.parts());
                     for (idx, item) in listed.iter().enumerate().rev() {
-                        if item.kind == AttachmentKind::Font && item.name == *encoded_name {
+                        if item.kind == AttachmentKind::Font
+                            && item.name.eq_ignore_ascii_case(encoded_name)
+                        {
                             doc.remove_attachment(idx);
                         }
                     }
