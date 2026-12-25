@@ -275,13 +275,19 @@ jobs:
           set -euo pipefail
           tools/ci/apt-install.sh libarchive-tools unzip
           mkdir -p scan/tar scan/deb scan/rpm scan/appimage scan/zip
-          tar -xzf "release/hikarisub-$VERSION-linux-x86_64.tar.gz" -C scan/tar
-          dpkg-deb -x "release/hikarisub-$VERSION-linux-amd64.deb" scan/deb
-          bsdtar -xf "release/hikarisub-$VERSION-linux-x86_64.rpm" -C scan/rpm
           appimage="$PWD/release/HikariSub-$VERSION-linux-x86_64.AppImage"
           chmod +x "$appimage"
-          (cd scan/appimage && "$appimage" --appimage-extract > /dev/null)
-          unzip -q "release/HikariSub-$VERSION-windows-x64.zip" -d scan/zip
+          pids=()
+          (tar -xzf "release/hikarisub-$VERSION-linux-x86_64.tar.gz" -C scan/tar) & pids+=($!)
+          (dpkg-deb -x "release/hikarisub-$VERSION-linux-amd64.deb" scan/deb) & pids+=($!)
+          (bsdtar -xf "release/hikarisub-$VERSION-linux-x86_64.rpm" -C scan/rpm) & pids+=($!)
+          (cd scan/appimage && "$appimage" --appimage-extract > /dev/null) & pids+=($!)
+          (unzip -q "release/HikariSub-$VERSION-windows-x64.zip" -d scan/zip) & pids+=($!)
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          (( failed == 0 ))
           python3 - scan "release/HikariSub-$VERSION-windows-x64-setup.exe" <<'PY'
           import os, sys
           needle = "HIKARISUB_UPDATE_FEED"
@@ -304,32 +310,6 @@ jobs:
               print(f"::error::{path} contains {needle}: it is a test build.")
           sys.exit(1 if found else 0)
           PY
-
-      - name: Upload the symbols to PostHog
-        continue-on-error: true
-        env:
-          POSTHOG_CLI_API_KEY: ${{ secrets.HIKARI_POSTHOG_SYMBOLS_KEY }}
-          POSTHOG_CLI_PROJECT_ID: '323949'
-          POSTHOG_CLI_HOST: https://eu.posthog.com
-        run: |
-          set -uo pipefail
-          if [[ -z "$POSTHOG_CLI_API_KEY" ]]; then
-            echo "::warning::No HIKARI_POSTHOG_SYMBOLS_KEY: crashes in this release show unresolved frames."
-            exit 0
-          fi
-          mkdir -p posthog-symbols/linux posthog-symbols/windows
-          failed=0
-          tools/ci/apt-install.sh zstd binutils || failed=1
-          cargo build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml || failed=1
-          tar -xJf "release/hikarisub-symbols-$VERSION-linux-x86_64.tar.xz" -C posthog-symbols/linux || failed=1
-          unzip -q "release/HikariSub-$VERSION-windows-x64-symbols.zip" -d posthog-symbols/windows || failed=1
-          for set in linux windows; do
-            [[ -d "posthog-symbols/$set" ]] || continue
-            python3 tools/crash/posthog_symbols.py "posthog-symbols/$set" || failed=1
-          done
-          if (( failed )); then
-            echo "::warning::Some symbols did not reach PostHog: their crashes show unresolved frames."
-          fi
 
       - name: Create the release as a draft
         env:
@@ -367,6 +347,89 @@ jobs:
 
       - name: Refuse a manifest not offered to qt only
         run: python3 tools/release/make-update-manifest.py --tag "$GITHUB_REF_NAME" --verify manifest/hikarisub-update.json
+
+  upload-symbols:
+    name: Upload symbols
+    needs: [release-version, linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    continue-on-error: true
+    env:
+      VERSION: ${{ needs.release-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-linux-symbols
+          path: artifacts/linux-symbols
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-windows-symbols
+          path: artifacts/windows-symbols
+
+      - name: Restore dwarf-reduce cache
+        id: dwarf-reduce-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tools/crash/dwarf_reduce/target/release/dwarf-reduce
+          key: dwarf-reduce-Linux-${{ hashFiles('tools/crash/dwarf_reduce/Cargo.lock', 'tools/crash/dwarf_reduce/Cargo.toml', 'tools/crash/dwarf_reduce/src/**') }}
+
+      - name: Upload the symbols to PostHog
+        id: upload
+        env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.HIKARI_POSTHOG_SYMBOLS_KEY }}
+          POSTHOG_CLI_PROJECT_ID: '323949'
+          POSTHOG_CLI_HOST: https://eu.posthog.com
+        run: |
+          set -uo pipefail
+          if [[ -z "$POSTHOG_CLI_API_KEY" ]]; then
+            echo "::warning::No HIKARI_POSTHOG_SYMBOLS_KEY: crashes in this release show unresolved frames."
+            exit 0
+          fi
+          mkdir -p posthog-symbols/linux posthog-symbols/windows
+          failed=0
+          tools/ci/apt-install.sh zstd binutils unzip || failed=1
+          if [[ ! -x tools/crash/dwarf_reduce/target/release/dwarf-reduce ]]; then
+            if cargo build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml; then
+              echo "built=true" >> "$GITHUB_OUTPUT"
+            else
+              failed=1
+            fi
+          fi
+          linux_symbols=$(find artifacts/linux-symbols -type f -name "hikarisub-symbols-$VERSION-linux-x86_64.tar.xz" | head -n 1)
+          windows_symbols=$(find artifacts/windows-symbols -type f -name "HikariSub-$VERSION-windows-x64-symbols.zip" | head -n 1)
+          if [[ -n "$linux_symbols" ]]; then
+            tar -xJf "$linux_symbols" -C posthog-symbols/linux || failed=1
+          else
+            echo "::warning::hikarisub-symbols-$VERSION-linux-x86_64.tar.xz is missing from hikarisub-linux-symbols."
+            failed=1
+          fi
+          if [[ -n "$windows_symbols" ]]; then
+            unzip -q "$windows_symbols" -d posthog-symbols/windows || failed=1
+          else
+            echo "::warning::HikariSub-$VERSION-windows-x64-symbols.zip is missing from hikarisub-windows-symbols."
+            failed=1
+          fi
+          for set in linux windows; do
+            [[ -d "posthog-symbols/$set" ]] || continue
+            python3 tools/crash/posthog_symbols.py "posthog-symbols/$set" || failed=1
+          done
+          if (( failed )); then
+            echo "::warning::Some symbols did not reach PostHog: their crashes show unresolved frames."
+          fi
+
+      - name: Save dwarf-reduce cache
+        if: steps.dwarf-reduce-cache.outputs.cache-hit != 'true' && steps.upload.outputs.built == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tools/crash/dwarf_reduce/target/release/dwarf-reduce
+          key: ${{ steps.dwarf-reduce-cache.outputs.cache-primary-key }}
 
   sign:
     name: Sign
@@ -506,6 +569,13 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Restore dwarf-reduce cache
+        id: dwarf-reduce-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tools/crash/dwarf_reduce/target/release/dwarf-reduce
+          key: dwarf-reduce-Linux-${{ hashFiles('tools/crash/dwarf_reduce/Cargo.lock', 'tools/crash/dwarf_reduce/Cargo.toml', 'tools/crash/dwarf_reduce/src/**') }}
+
       - name: Check the symbol upload packs on this runner
         run: |
           set -euo pipefail
@@ -514,6 +584,13 @@ jobs:
           mkdir symbols-check
           printf 'int main(void) { return 0; }\n' | gcc -g -Wl,--build-id -x c - -o symbols-check/probe
           python3 tools/crash/posthog_symbols.py symbols-check --dry-run
+
+      - name: Save dwarf-reduce cache
+        if: steps.dwarf-reduce-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tools/crash/dwarf_reduce/target/release/dwarf-reduce
+          key: ${{ steps.dwarf-reduce-cache.outputs.cache-primary-key }}
 
       - name: Check the main binary's symbols fit with room to grow
         env:

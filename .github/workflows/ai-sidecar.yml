@@ -47,6 +47,7 @@ jobs:
           persist-credentials: false
           submodules: false
           fetch-depth: 0
+          filter: blob:none
 
       - id: pick
         env:
@@ -80,20 +81,36 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      HIKARI_BUN_DOWNLOADS: ${{ github.workspace }}/out/bun-downloads
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           submodules: false
           fetch-depth: 0
+          filter: blob:none
+
+      - name: Restore Bun downloads cache
+        id: bun-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/bun-downloads
+          key: ai-sidecar-bun-${{ hashFiles('tools/release/bun.json') }}
 
       - name: Build both platforms twice and compare
         run: tools/release/build-ai-sidecar.sh "$VERSION" out/ai-sidecar "$GITHUB_SHA"
 
+      - name: Save Bun downloads cache
+        if: github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/bun-downloads
+          key: ${{ steps.bun-cache.outputs.cache-primary-key }}
+
       - name: Run the sidecar's tests
         working-directory: src/ai-sidecar
         run: |
-          bun=$(ls "$GITHUB_WORKSPACE"/out/ai-sidecar/bun-downloads/bun-*-linux-x64/*/bun)
+          bun=$(ls "$HIKARI_BUN_DOWNLOADS"/bun-*-linux-x64/*/bun)
           "$bun" test
 
       - name: Check it against main and the last 3 app releases with AI
@@ -111,7 +128,7 @@ jobs:
             fi
           done
           built=$GITHUB_WORKSPACE/out/ai-sidecar/pass-1/linux-x64
-          bun=$(ls "$GITHUB_WORKSPACE"/out/ai-sidecar/bun-downloads/bun-*-linux-x64/*/bun)
+          bun=$(ls "$HIKARI_BUN_DOWNLOADS"/bun-*-linux-x64/*/bun)
           cd src/ai-sidecar
           "$bun" tools/compat.ts --runtime "$built/hikari-ai-runtime" --bundle "$built/hikari-ai.js" "${apps[@]}"
 
@@ -119,7 +136,7 @@ jobs:
         continue-on-error: true
         working-directory: src/ai-sidecar
         run: |
-          bun=$(ls "$GITHUB_WORKSPACE"/out/ai-sidecar/bun-downloads/bun-*-linux-x64/*/bun)
+          bun=$(ls "$HIKARI_BUN_DOWNLOADS"/bun-*-linux-x64/*/bun)
           "$bun" audit | tee "$GITHUB_WORKSPACE/out/ai-sidecar/bun-audit.txt"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -214,6 +231,7 @@ jobs:
           persist-credentials: false
           submodules: false
           fetch-depth: 0
+          filter: blob:none
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
