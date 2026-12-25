@@ -667,6 +667,7 @@ dependencies = [
  "hikari-fonts",
  "hikari-hotkeys",
  "hikari-hss",
+ "hikari-hss-compile",
  "hikari-hss-session",
  "hikari-lua-protocol",
  "hikari-media-helper",
@@ -816,6 +817,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-export"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-subtitle",
+]
+
+[[package]]
 name = "hikari-file-port"
 version = "0.1.0"
 dependencies = [
@@ -894,6 +904,41 @@ dependencies = [
  "hikari-subtitle",
  "memchr",
  "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "hikari-hss-compile"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-export",
+ "hikari-hss",
+ "hikari-hss-generate",
+ "hikari-hss-session",
+ "hikari-subtitle",
+ "sha2",
+]
+
+[[package]]
+name = "hikari-hss-generate"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-automation",
+ "hikari-document",
+ "hikari-fonts",
+ "hikari-grid-core",
+ "hikari-hss",
+ "hikari-hss-session",
+ "hikari-lua-protocol",
+ "hikari-motion-data",
+ "hikari-node-effects",
+ "hikari-seams",
+ "hikari-subtitle",
+ "hikari-visual-tools",
  "serde_json",
  "sha2",
 ]

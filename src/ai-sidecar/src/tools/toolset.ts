@@ -3,6 +3,7 @@ import type { SearchService } from "../providers/types";
 import { RpcError } from "../rpc";
 import type { CommandsListResult, OperationName, Operations, VideoFrameResult } from "./api.gen";
 import { kCatalogue, type Catalogue, type Entry, type Tool } from "./catalogue";
+import { runDocumentScript } from "./code_mode";
 import { kDefaultImageBudget, type ImageBudget } from "./images";
 import { pngFromBgra } from "./png";
 
@@ -200,6 +201,8 @@ export class ToolSet {
                 return this.searchTools(params);
             if (name === "search_commands")
                 return await this.searchCommands(params, context?.signal);
+            if (name === "document_script")
+                return await runDocumentScript(this.api, params, context?.signal);
             if (entry!.operation === "video.frame")
                 return await this.videoFrame(name, params, context?.signal);
             return text(await this.api.call(entry!.operation!, params as never, context?.signal));

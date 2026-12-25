@@ -19,6 +19,7 @@ hikari-document.workspace = true
 hikari-fonts = { path = "../fonts" }
 hikari-hotkeys.workspace = true
 hikari-hss.workspace = true
+hikari-hss-compile = { path = "../hss-compile" }
 hikari-hss-session = { path = "../hss-session" }
 hikari-lua-protocol = { path = "../lua-protocol" }
 hikari-media-helper.workspace = true

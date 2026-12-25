@@ -1,5 +1,6 @@
 import type { OperationName } from "./api.gen";
 import reference from "./api.json";
+import { kDocumentScriptTool } from "./code_mode";
 import { inline, type JsonSchema } from "./schema";
 
 /** The core tools are always offered; the others come through search_tools. */
@@ -13,6 +14,7 @@ export const kGroups = {
     karaoke: "Karaoke: audio peaks and vocal onsets; splitting, timing and snapping syllables; the kanji timer and " +
         "furigana; the karaoke check; the templater's preview and apply; the user's own forced aligner.",
     automation: "Automation macros and AI-written Lua.",
+    hss: ".hss validation and patching.",
     effects: "The node-effect editor's node types and graphs, and a .hss's generated lines.",
     plugins: "Plugins: the installed ones, their manifests, commands and subtitle formats; installing a " +
         "package the user granted, once they approve.",
@@ -75,6 +77,8 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "lines.get": { group: "core" },
     "lines.find": { group: "core" },
     "blocks.list": { group: "core" },
+    "hss.check": { group: "hss" },
+    "hss.patch": { group: "hss", annotations: { destructiveHint: false, idempotentHint: false } },
     "generated.bake": { group: "effects", annotations: { destructiveHint: false, idempotentHint: false } },
     "generated.remove": { group: "effects", annotations: { destructiveHint: true, idempotentHint: true } },
     "generated.reroll": { group: "effects", annotations: { destructiveHint: false, idempotentHint: false } },
@@ -417,7 +421,7 @@ export class Catalogue {
     }
 
     private build(): Entry[] {
-        const entries = [this.searchTools()];
+        const entries: Entry[] = [this.searchTools(), { tool: kDocumentScriptTool, group: "core" }];
         const list = this.operations.get("commands.list");
         if (list)
             entries.push(this.searchCommands(list));

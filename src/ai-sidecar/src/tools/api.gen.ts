@@ -269,6 +269,41 @@ export type MarkColour = "accent" | "warning" | "danger" | "success" | "muted";
 /** A started program, such as p1. */
 export type ProgramProcess = string;
 
+/** A parse or compile diagnostic in a .hss document. */
+export type HssDiagnostic = {
+    line: number;
+    column: number;
+    severity: "error" | "warning" | "info";
+    code: string;
+    message: string;
+    excerpt?: string;
+};
+
+/** One targeted edit to a .hss source document. */
+export type HssPatchEdit = {
+    op: "replace_block";
+    id: string;
+    source: string;
+} | {
+    op: "upsert_block";
+    source: string;
+    id?: string;
+    afterId?: string;
+} | {
+    op: "delete_block";
+    id: string;
+} | {
+    op: "replace_lines";
+    startLine: number;
+    endLine: number;
+    text: string;
+} | {
+    op: "replace_text";
+    search: string;
+    replace: string;
+    all?: boolean;
+};
+
 /** The open Documents, in tab order, with the protected reference last. */
 export type DocumentsListParams = Record<string, never>;
 
@@ -3004,6 +3039,48 @@ export type MediaActiveResult = {
     };
 };
 
+/** Compiles and validates the active .hss document (or candidate source), returning line/column diagnostics. */
+export type HssCheckParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional candidate .hss source to validate instead of the open Document. */
+    source?: string;
+};
+
+export type HssCheckResult = {
+    revision?: Revision;
+    valid: boolean;
+    diagnostics: HssDiagnostic[];
+    blockCount: number;
+    compiledLines?: number;
+};
+
+/** Applies targeted .hss edits, compile-verifies them, rolls back on errors unless allow_errors is true, and commits atomically. */
+export type HssPatchParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Expected revision; defaults to current. */
+    revision?: Revision;
+    /** Undo step label. */
+    name?: string;
+    /** Ordered block, line-range, or text edits. */
+    edits: HssPatchEdit[];
+    /** Apply even when compile diagnostics contain errors. */
+    allow_errors?: boolean;
+    /** Validate and return diagnostics without mutating the Document. */
+    dry_run?: boolean;
+};
+
+export type HssPatchResult = {
+    revision: Revision;
+    applied: boolean;
+    changed: boolean;
+    valid: boolean;
+    diagnostics: HssDiagnostic[];
+    blockCount: number;
+    compiledLines?: number;
+};
+
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
 export type ProjectChangedEvent = {
     project: Project;
@@ -3243,6 +3320,8 @@ export interface Operations {
     "fonts.attach": { access: "write"; params: FontsAttachParams; result: FontsAttachResult };
     "hss.inspect": { access: "read"; params: HssInspectParams; result: HssInspectResult };
     "media.active": { access: "read"; params: MediaActiveParams; result: MediaActiveResult };
+    "hss.check": { access: "read"; params: HssCheckParams; result: HssCheckResult };
+    "hss.patch": { access: "write"; params: HssPatchParams; result: HssPatchResult };
 }
 
 export type OperationName = keyof Operations;
