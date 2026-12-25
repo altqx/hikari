@@ -102,9 +102,10 @@ describe("the bundled skills", () => {
             expect(Object.keys(skill.files)).toContain(target!);
     });
 
-    test("all 8 domain skills ship with bounded progressive-disclosure SKILL.md and references", () => {
+    test("all 9 domain skills ship with bounded progressive-disclosure SKILL.md and references", () => {
         expect(kBundledSkills.map((s) => s.folder)).toEqual([
             "bulk-code-edit",
+            "episode-swarm",
             "fonts-and-typography",
             "hss-authoring",
             "karaoke-templater",
@@ -253,7 +254,7 @@ describe("read_skill", () => {
         const skills = new Skills(ha1);
         const unknown = await skills.read({ name: "nope" });
         expect(unknown.isError).toBe(true);
-        expect(textOf(unknown)).toBe("No skill is named \"nope\". The skills are bulk-code-edit, fonts-and-typography, hss-authoring, karaoke-templater, node-editor, notes, translation, typesetting, video-cut-mux-burn.");
+        expect(textOf(unknown)).toBe("No skill is named \"nope\". The skills are bulk-code-edit, episode-swarm, fonts-and-typography, hss-authoring, karaoke-templater, node-editor, notes, translation, typesetting, video-cut-mux-burn.");
         expect(textOf(await skills.read({ name: "typesetting", file: "../x" })))
             .toBe("The skill typesetting has no file \"../x\". Its files are SKILL.md, references/motion-and-perspective.md, references/tags.md.");
         expect(textOf(await skills.read({ name: 3 }))).toBe("read_skill takes a skill's name, and a file of it if you want one.");

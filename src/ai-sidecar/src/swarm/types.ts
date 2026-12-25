@@ -133,6 +133,16 @@ export interface HonyaBibleEntry {
     conflict?: boolean;
 }
 
+export interface HonyaLiveSnapshot {
+    glossaryTerms: number;
+    lockedTerms: number;
+    characters: number;
+    conflictCount: number;
+    unconfirmedLines: number;
+    auditFindings: number;
+    auditClean: boolean;
+}
+
 export interface SwarmBudgetConfig {
     maxTokens?: number;
     maxCostUsd?: number;
@@ -165,6 +175,7 @@ export interface SwarmSnapshot {
     board: BoardMessage[];
     qaTimeline: QaTimelineEntry[];
     honyaBible: HonyaBibleEntry[];
+    honya?: HonyaLiveSnapshot;
     budget: SwarmBudgetSnapshot;
     reason?: string;
 }
@@ -176,7 +187,7 @@ export type SwarmEvent =
     | { event: "worker_updated"; swarmId: string; worker: WorkerSnapshot }
     | { event: "board_posted"; swarmId: string; message: BoardMessage }
     | { event: "qa_updated"; swarmId: string; entry: QaTimelineEntry }
-    | { event: "honya_updated"; swarmId: string; entries: HonyaBibleEntry[] }
+    | { event: "honya_updated"; swarmId: string; entries: HonyaBibleEntry[]; snapshot?: HonyaLiveSnapshot }
     | { event: "budget_updated"; swarmId: string; budget: SwarmBudgetSnapshot }
     | { event: "state_changed"; swarmId: string; state: SwarmRunState; reason?: string };
 

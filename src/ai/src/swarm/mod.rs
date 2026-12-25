@@ -2,10 +2,10 @@ pub mod contract;
 pub mod scope;
 
 pub use contract::{
-    BoardMessage, HonyaBibleEntry, HonyaTermPolicy, QaArtifactKind, QaStatus, QaTimelineEntry,
-    SwarmBudgetSnapshot, SwarmCommand, SwarmEvent, SwarmGoal, SwarmGroup, SwarmModelRef, SwarmPlan,
-    SwarmProjection, SwarmRunState, SwarmSnapshot, SwarmTaskItem, SwarmTaskStatus, WorkerSnapshot,
-    WorkerState, WorkerTokenUsage,
+    BoardMessage, HonyaBibleEntry, HonyaLiveSnapshot, HonyaTermPolicy, QaArtifactKind, QaStatus,
+    QaTimelineEntry, SwarmBudgetSnapshot, SwarmCommand, SwarmEvent, SwarmGoal, SwarmGroup,
+    SwarmModelRef, SwarmPlan, SwarmProjection, SwarmRunState, SwarmSnapshot, SwarmTaskItem,
+    SwarmTaskStatus, WorkerSnapshot, WorkerState, WorkerTokenUsage,
 };
 pub use scope::{
     HonyaFilesScope, LineField, LineFieldMask, LineFieldScope, MuxOutputScope, ScopeViolation,
@@ -424,5 +424,320 @@ mod tests {
             let decoded: SwarmCommand = serde_json::from_value(encoded).expect("deserialize cmd");
             assert_eq!(cmd, decoded);
         }
+    }
+
+    #[test]
+    fn episode_swarm_four_stage_projection_rebase_scope_enforcement_and_atomic_undo() {
+        use crate::ai_review::{AiReview, ReviewTarget};
+        use crate::swarm_merge::{LineFieldPatch, SwarmMerger, SwarmPatch, SwarmPatchOp};
+        use hikari_ass::load_ass;
+        use hikari_document::{DocumentSession, DocumentTime, Line, LineId, SubtitleDocument};
+
+        let script = concat!(
+            "[Script Info]\r\nScriptType: v4.00+\r\n\r\n",
+            "[V4+ Styles]\r\n",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\r\n",
+            "Style: Default,Arial,40,&H00FFFFFF,&H00000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\r\n",
+            "Style: Sign,Arial,36,&H00FFFFFF,&H00000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,8,10,10,10,1\r\n\r\n",
+            "[Events]\r\n",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n",
+            "Dialogue: 0,0:00:01.00,0:00:03.00,Default,Hero,0,0,0,,{\\i1}Maou ga kita\r\n",
+            "Dialogue: 0,0:00:04.00,0:00:06.00,Default,Mage,0,0,0,,Kurokishi mo iru\r\n",
+            "Dialogue: 0,0:00:10.00,0:00:12.00,Default,Hero,0,0,0,,Iku zo\r\n",
+            "Dialogue: 0,0:00:13.00,0:00:15.00,Default,Mage,0,0,0,,Wakatta\r\n",
+        );
+        let mut session = DocumentSession::new(
+            SubtitleDocument::new(load_ass(script.as_bytes()).document),
+            false,
+        );
+        let mut review = AiReview::new();
+        let mut merger = SwarmMerger::new();
+        let doc_id = DocumentId(1);
+        let base_rev = session.revision();
+        let line_ids: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
+        let (l1, l2, l3, l4) = (line_ids[0], line_ids[1], line_ids[2], line_ids[3]);
+
+        let root = std::env::temp_dir().join(format!("hikari-ep-swarm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("honya dir");
+
+        let glossary_lease = SwarmScope::HonyaFiles(HonyaFilesScope {
+            project_dir: root.to_string_lossy().into_owned(),
+            allowed_paths: BTreeSet::from(["GLOSSARY.md".to_owned(), "CHARACTERS.md".to_owned()]),
+        });
+        let tl1_lease = SwarmScope::LineField(LineFieldScope {
+            document: 1,
+            lines: BTreeSet::new(),
+            line_range: Some((l1.0, l2.0)),
+            fields: LineFieldMask::TEXT,
+        });
+        let tl2_lease = SwarmScope::LineField(LineFieldScope {
+            document: 1,
+            lines: BTreeSet::new(),
+            line_range: Some((l3.0, l4.0)),
+            fields: LineFieldMask::TEXT,
+        });
+        let ts1_lease = SwarmScope::SignBlock(SignBlockScope {
+            document: 1,
+            blocks: BTreeSet::from(["sign-shop".to_owned()]),
+            allowed_styles: BTreeSet::from(["Sign".to_owned()]),
+            time_range: Some((20_000, 26_000)),
+            may_insert: true,
+            may_edit_own_lines: true,
+        });
+
+        assert!(!swarm_scopes_overlap(&tl1_lease, &tl2_lease));
+        assert!(!swarm_scopes_overlap(&tl1_lease, &ts1_lease));
+        assert!(!swarm_scopes_overlap(&glossary_lease, &ts1_lease));
+
+        let glossary_out = merger
+            .apply_patch(
+                &mut session,
+                &mut review,
+                &SwarmPatch {
+                    worker_id: "swarm:ep04:glossary-bible".to_owned(),
+                    worker_label: "Glossary Bible".to_owned(),
+                    lease: glossary_lease,
+                    document: doc_id,
+                    base_revision: base_rev,
+                    name: "Lock Honya glossary".to_owned(),
+                    ops: vec![SwarmPatchOp::WriteHonyaFile {
+                        relative_path: "GLOSSARY.md".to_owned(),
+                        content: b"# Glossary\n".to_vec(),
+                    }],
+                },
+                &[],
+            )
+            .expect("stage 1 glossary write");
+        assert_eq!(glossary_out.staged_file_ids.len(), 1);
+        let stage2_rev = glossary_out.revision;
+
+        let tl1_out = merger
+            .apply_patch(
+                &mut session,
+                &mut review,
+                &SwarmPatch {
+                    worker_id: "swarm:ep04:honya-translator-1".to_owned(),
+                    worker_label: "Translator 1".to_owned(),
+                    lease: tl1_lease.clone(),
+                    document: doc_id,
+                    base_revision: stage2_rev,
+                    name: "Translate Act 1".to_owned(),
+                    ops: vec![
+                        SwarmPatchOp::SetLineFields {
+                            line: l1,
+                            fields: LineFieldPatch {
+                                text: Some(b"The Demon King is here".to_vec()),
+                                ..LineFieldPatch::default()
+                            },
+                        },
+                        SwarmPatchOp::SetLineFields {
+                            line: l2,
+                            fields: LineFieldPatch {
+                                text: Some(b"The Black Knight is too".to_vec()),
+                                ..LineFieldPatch::default()
+                            },
+                        },
+                    ],
+                },
+                &[],
+            )
+            .expect("stage 2 tl-1");
+        assert!(!tl1_out.rebased);
+
+        let tl2_out = merger
+            .apply_patch(
+                &mut session,
+                &mut review,
+                &SwarmPatch {
+                    worker_id: "swarm:ep04:honya-translator-2".to_owned(),
+                    worker_label: "Translator 2".to_owned(),
+                    lease: tl2_lease,
+                    document: doc_id,
+                    base_revision: stage2_rev,
+                    name: "Translate Act 2".to_owned(),
+                    ops: vec![
+                        SwarmPatchOp::SetLineFields {
+                            line: l3,
+                            fields: LineFieldPatch {
+                                text: Some(b"Let's go".to_vec()),
+                                ..LineFieldPatch::default()
+                            },
+                        },
+                        SwarmPatchOp::SetLineFields {
+                            line: l4,
+                            fields: LineFieldPatch {
+                                text: Some(b"Got it".to_vec()),
+                                ..LineFieldPatch::default()
+                            },
+                        },
+                    ],
+                },
+                &[],
+            )
+            .expect("stage 2 tl-2 rebases over tl-1");
+        assert!(tl2_out.rebased);
+
+        let mut sign_line = Line {
+            style: b"Sign".as_slice().into(),
+            text: b"{\\pos(420,180)}DEMON KING BAKERY".to_vec(),
+            ..Line::default()
+        };
+        sign_line.start.value = DocumentTime::from_milliseconds(21_000).expect("21s");
+        sign_line.end.value = DocumentTime::from_milliseconds(24_000).expect("24s");
+        let ts1_out = merger
+            .apply_patch(
+                &mut session,
+                &mut review,
+                &SwarmPatch {
+                    worker_id: "swarm:ep04:typesetter-1".to_owned(),
+                    worker_label: "Typesetter 1".to_owned(),
+                    lease: ts1_lease,
+                    document: doc_id,
+                    base_revision: stage2_rev,
+                    name: "Typeset shop sign".to_owned(),
+                    ops: vec![
+                        SwarmPatchOp::InsertLine {
+                            after: Some(l4),
+                            line: sign_line,
+                        },
+                        SwarmPatchOp::SetHssBlock {
+                            block_id: "sign-shop".to_owned(),
+                            source: "line sign-shop { style = Sign }".to_owned(),
+                        },
+                    ],
+                },
+                &[],
+            )
+            .expect("stage 2 ts-1 rebases over translators");
+        assert!(ts1_out.rebased);
+        assert_eq!(ts1_out.inserted_lines.len(), 1);
+
+        let latest_rev = session.revision();
+        let cross_scope_err = merger
+            .apply_patch(
+                &mut session,
+                &mut review,
+                &SwarmPatch {
+                    worker_id: "swarm:ep04:honya-translator-1".to_owned(),
+                    worker_label: "Translator 1".to_owned(),
+                    lease: tl1_lease,
+                    document: doc_id,
+                    base_revision: latest_rev,
+                    name: "Illegal Act 2 write".to_owned(),
+                    ops: vec![SwarmPatchOp::SetLineFields {
+                        line: l3,
+                        fields: LineFieldPatch {
+                            text: Some(b"Hijack".to_vec()),
+                            ..LineFieldPatch::default()
+                        },
+                    }],
+                },
+                &[],
+            )
+            .expect_err("cross-scope write must fail");
+        assert_eq!(cross_scope_err.code, "scope_violation");
+
+        let qc_err = merger
+            .apply_patch(
+                &mut session,
+                &mut review,
+                &SwarmPatch {
+                    worker_id: "swarm:ep04:qc-verifier".to_owned(),
+                    worker_label: "QC Verifier".to_owned(),
+                    lease: SwarmScope::ReadOnly,
+                    document: doc_id,
+                    base_revision: latest_rev,
+                    name: "Read-only violation".to_owned(),
+                    ops: vec![SwarmPatchOp::SetLineFields {
+                        line: l1,
+                        fields: LineFieldPatch {
+                            text: Some(b"Mutated".to_vec()),
+                            ..LineFieldPatch::default()
+                        },
+                    }],
+                },
+                &[],
+            )
+            .expect_err("read-only qc-verifier must not mutate");
+        assert_eq!(qc_err.code, "scope_violation");
+
+        assert_eq!(
+            session.document().line(l1).expect("l1").text,
+            b"{\\i1}The Demon King is here"
+        );
+        assert_eq!(session.document().line(l3).expect("l3").text, b"Let's go");
+
+        let mut projection = SwarmProjection::new();
+        for raw in [
+            json!({
+                "event": "honya_updated",
+                "swarmId": "swarm-ep04",
+                "entries": [
+                    { "term": "魔王", "translation": "Demon King", "policy": "locked", "conflict": false },
+                    { "term": "黒騎士", "translation": "Black Knight", "policy": "locked", "conflict": false }
+                ],
+                "snapshot": {
+                    "glossaryTerms": 2,
+                    "lockedTerms": 2,
+                    "characters": 2,
+                    "conflictCount": 0,
+                    "unconfirmedLines": 0,
+                    "auditFindings": 0,
+                    "auditClean": true
+                }
+            }),
+            json!({
+                "event": "qa_updated",
+                "swarmId": "swarm-ep04",
+                "entry": {
+                    "seq": 8,
+                    "artifactIndex": 0,
+                    "worker": "qc-verifier",
+                    "kind": "clip",
+                    "uri": "hikari://clips/ep04-sign-01",
+                    "timestampMs": 21000,
+                    "lineId": 5,
+                    "caption": "Shop sign burned clip verified",
+                    "status": "approved"
+                }
+            }),
+        ] {
+            projection.apply_event(SwarmEvent::from_json(&raw).expect("parse event"));
+        }
+        let snap = projection.snapshot("swarm-ep04").expect("snapshot");
+        let honya = snap.honya.as_ref().expect("honya live snapshot");
+        assert_eq!(honya.glossary_terms, 2);
+        assert_eq!(honya.locked_terms, 2);
+        assert_eq!(honya.characters, 2);
+        assert_eq!(honya.conflict_count, 0);
+        assert!(honya.audit_clean);
+        assert_eq!(snap.qa_timeline.len(), 1);
+        assert_eq!(snap.qa_timeline[0].status, QaStatus::Approved);
+
+        assert!(
+            review
+                .undo(
+                    doc_id,
+                    &mut session,
+                    ReviewTarget {
+                        change: ts1_out.review_change_id,
+                        ..ReviewTarget::default()
+                    },
+                    false,
+                )
+                .expect("atomic undo ts-1")
+        );
+        assert!(session.document().line(ts1_out.inserted_lines[0]).is_none());
+        assert_eq!(
+            session.document().line(l1).expect("tl-1 preserved").text,
+            b"{\\i1}The Demon King is here"
+        );
+        assert_eq!(
+            session.document().line(l3).expect("tl-2 preserved").text,
+            b"Let's go"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

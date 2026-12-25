@@ -1,5 +1,9 @@
 import bulkCodeEditPatterns from "../../skills/bulk-code-edit/references/patterns.md" with { type: "text" };
 import bulkCodeEdit from "../../skills/bulk-code-edit/SKILL.md" with { type: "text" };
+import episodeSwarmHonyaProtocol from "../../skills/episode-swarm/references/honya-protocol.md" with { type: "text" };
+import episodeSwarmRoles from "../../skills/episode-swarm/references/roles.md" with { type: "text" };
+import episodeSwarmWorkflowQa from "../../skills/episode-swarm/references/workflow-and-qa.md" with { type: "text" };
+import episodeSwarm from "../../skills/episode-swarm/SKILL.md" with { type: "text" };
 import fontsStylesAndCollection from "../../skills/fonts-and-typography/references/styles-and-collection.md" with { type: "text" };
 import fontsAndTypography from "../../skills/fonts-and-typography/SKILL.md" with { type: "text" };
 import hssBlocks from "../../skills/hss-authoring/references/blocks.md" with { type: "text" };
@@ -29,6 +33,15 @@ export const kBundledSkills: readonly BundledSkill[] = [
         files: {
             "SKILL.md": bulkCodeEdit,
             "references/patterns.md": bulkCodeEditPatterns,
+        },
+    },
+    {
+        folder: "episode-swarm",
+        files: {
+            "SKILL.md": episodeSwarm,
+            "references/honya-protocol.md": episodeSwarmHonyaProtocol,
+            "references/roles.md": episodeSwarmRoles,
+            "references/workflow-and-qa.md": episodeSwarmWorkflowQa,
         },
     },
     {

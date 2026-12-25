@@ -122,6 +122,34 @@ const kDefaultPrompts: readonly PromptDefinition[] = [
             }];
         },
     },
+    {
+        name: "episode-swarm",
+        title: "Episode Production Swarm",
+        description: "Orchestrate a full-episode $swarm across Honya translation, TLC, typesetting, karaoke, burned-clip QC, and MKV mux.",
+        arguments: [
+            { name: "episode", description: "Episode label (e.g. Episode 04).", required: false },
+            { name: "language", description: "Target language (e.g. English).", required: false },
+            { name: "document", description: "Optional Document id (defaults to the active Document).", required: false },
+        ],
+        render(args) {
+            const episode = args.episode ? ` for ${args.episode}` : "";
+            const language = args.language ? ` into ${args.language}` : "";
+            const target = args.document ? ` on Document ${args.document}` : "";
+            return [{
+                role: "user",
+                content: {
+                    type: "text",
+                    text: `Run the bundled episode-swarm playbook${episode}${language}${target}. First read `
+                        + "skill://episode-swarm/SKILL.md (or read_skill \"episode-swarm\") and inspect "
+                        + "hikari://media/active, hikari://fonts/active, and lines_list. Initialize the swarm plan "
+                        + "(Translation, TLC, Typesetting, Timing, QC, Mux), lock Honya glossary/characters via "
+                        + "glossary-bible, dispatch disjoint sharded honya-translator-* and typesetter-* workers, "
+                        + "run read-only qc-verifier with video_frame/media_burn_clip posting Screenshot:/Clip: "
+                        + "artifacts to #qa, and finish with muxer font audit and mux_plan.",
+                },
+            }];
+        },
+    },
 ];
 
 /** Curated MCP prompt templates offered via `prompts/list` and `prompts/get`. */
