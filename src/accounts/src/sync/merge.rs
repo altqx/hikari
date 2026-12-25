@@ -74,6 +74,16 @@ pub fn build_local_payload(
     current: &BTreeMap<String, Value>,
     now: u64,
 ) -> SyncPayload {
+    build_local_payload_with(base, current, now, |_| false)
+}
+
+/// Builds a timestamped local [`SyncPayload`], carrying forward unknown base entries for which `preserve_unknown` returns `true`.
+pub fn build_local_payload_with(
+    base: &SyncPayload,
+    current: &BTreeMap<String, Value>,
+    now: u64,
+    preserve_unknown: impl Fn(&str) -> bool,
+) -> SyncPayload {
     let mut entries = BTreeMap::new();
     for (key, value) in current {
         let entry = match base.entries.get(key) {
@@ -86,7 +96,7 @@ pub fn build_local_payload(
         if current.contains_key(key) {
             continue;
         }
-        if prev.deleted {
+        if prev.deleted || preserve_unknown(key) {
             entries.insert(key.clone(), prev.clone());
         } else {
             entries.insert(key.clone(), SyncEntry::tombstone(now));

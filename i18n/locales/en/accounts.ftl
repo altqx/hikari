@@ -150,10 +150,6 @@ accounts-sync-reset-failed = Could not reset sync
 
 accounts-sync-failed = Sync failed
 
-accounts-sync-completed = Sync finished.
-
-accounts-sync-last-synced = Last synced
-
 accounts-conflict-banner-text = Sync conflict in { $kinds }.
 
 accounts-conflict-keep-local = Keep this machine’s
@@ -170,8 +166,6 @@ accounts-compare-title = Compare sync conflict
 
 accounts-compare-subtitle = Choose which version to keep for each conflicting entry in { $kind }.
 
-accounts-compare-column-key = Entry
-
 accounts-compare-column-local = This machine
 
 accounts-compare-column-remote = Other machine
@@ -186,8 +180,6 @@ accounts-compare-apply = Apply resolution
 
 accounts-compare-cancel = Cancel
 
-accounts-compare-empty = No unresolved sync conflicts.
-
 accounts-history-title = Sync history
 
 accounts-history-subtitle = Up to 20 recent versions are kept on the server for each data kind.
@@ -196,13 +188,13 @@ accounts-history-loading = Loading version history…
 
 accounts-history-empty = No saved versions yet for this kind.
 
-accounts-history-load-failed = Could not load version history
-
 accounts-history-select-prompt = Select a version to preview its contents.
 
 accounts-history-loading-snapshot = Loading snapshot…
 
 accounts-history-entries-count = { $count } entries
+
+accounts-history-more-entries = { $count } more entries
 
 accounts-history-bytes = { $bytes } B
 

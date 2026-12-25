@@ -4,8 +4,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use hikari_settings::{
-    AutomationHotkey, Defaults, FileStorage, SETTING_DEFINITIONS, SettingType, SettingValue,
-    SettingsStorage as _, find_setting, is_syncable_setting_id, write_file_atomically,
+    AutomationHotkey, Defaults, FileStorage, NEVER_SYNC, SETTING_DEFINITIONS, SettingType,
+    SettingValue, SettingsStorage as _, find_setting, write_file_atomically,
 };
 use hikari_subtitle::{Colour, StyleValues, decode_style, style_raw_fields};
 use serde::{Deserialize, Serialize};
@@ -67,21 +67,23 @@ impl SyncKind for SettingsSyncKind {
     fn sanitize_remote(&self, payload: &SyncPayload) -> SyncPayload {
         let mut entries = BTreeMap::new();
         for (key, entry) in &payload.entries {
-            if !is_syncable_setting_id(key) {
-                continue;
-            }
-            if entry.deleted {
-                entries.insert(key.clone(), entry.clone());
-                continue;
-            }
-            let Some(def) = find_setting(key) else {
-                continue;
-            };
-            if json_to_setting_value(&entry.value, def.setting_type).is_some() {
+            if let Some(def) = find_setting(key) {
+                if !def.syncable() {
+                    continue;
+                }
+                if entry.deleted || json_to_setting_value(&entry.value, def.setting_type).is_some()
+                {
+                    entries.insert(key.clone(), entry.clone());
+                }
+            } else if is_valid_unknown_setting_id(key) {
                 entries.insert(key.clone(), entry.clone());
             }
         }
         SyncPayload::new(entries)
+    }
+
+    fn preserves_unknown_base_key(&self, key: &str) -> bool {
+        find_setting(key).is_none() && is_valid_unknown_setting_id(key)
     }
 
     fn apply_local(&self, payload: &SyncPayload) -> Result<(), AccountError> {
@@ -484,12 +486,14 @@ impl SyncKind for SnippetsAndNodesSyncKind {
         for (name, value) in desired_nodes {
             let bytes = serde_json::to_vec_pretty(&value)
                 .map_err(|e| AccountError::InvalidResponse(e.to_string()))?;
+            let asks_path = node_dir.join(format!("{name}.lua-asks"));
+            if node_graph_contains_lua(&value) {
+                write_file_atomically(&asks_path, b"", None).map_err(io_err)?;
+            } else if is_regular_file(&asks_path) {
+                let _ = fs::remove_file(&asks_path);
+            }
             write_file_atomically(&node_dir.join(format!("{name}.json")), &bytes, None)
                 .map_err(io_err)?;
-            if node_graph_contains_lua(&value) {
-                write_file_atomically(&node_dir.join(format!("{name}.lua-asks")), b"", None)
-                    .map_err(io_err)?;
-            }
         }
         Ok(())
     }
@@ -577,6 +581,12 @@ impl SyncKind for PresetsSyncKind {
             if !blob.ext.is_empty() && !is_safe_extension(&blob.ext) {
                 continue;
             }
+            let Some(file_name) = resolve_preset_file_name(name, &blob.ext) else {
+                continue;
+            };
+            if !is_safe_preset_file_name(&file_name) {
+                continue;
+            }
             if preset_body_bytes(&blob).is_some_and(|b| b.len() <= MAX_PRESET_BYTES) {
                 entries.insert(key.clone(), entry.clone());
             }
@@ -599,16 +609,14 @@ impl SyncKind for PresetsSyncKind {
             let Ok(blob) = serde_json::from_value::<PresetBlob>(entry.value.clone()) else {
                 continue;
             };
+            let Some(file_name) = resolve_preset_file_name(name, &blob.ext) else {
+                continue;
+            };
             let Some(bytes) = preset_body_bytes(&blob) else {
                 continue;
             };
             let dir = root.join(category);
             fs::create_dir_all(&dir).map_err(io_err)?;
-            let file_name = if blob.ext.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{name}.{}", blob.ext)
-            };
             let path = dir.join(&file_name);
             write_file_atomically(&path, &bytes, None).map_err(io_err)?;
             desired_paths.insert(path);
@@ -620,10 +628,18 @@ impl SyncKind for PresetsSyncKind {
                 if is_symlink(&cat_path) || !cat_path.is_dir() {
                     continue;
                 }
+                let Some(category) = cat_path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if !is_safe_name(category) {
+                    continue;
+                }
                 if let Ok(files) = fs::read_dir(&cat_path) {
                     for file in files.flatten() {
                         let file_path = file.path();
-                        if is_regular_file(&file_path) && !desired_paths.contains(&file_path) {
+                        if !desired_paths.contains(&file_path)
+                            && is_syncable_preset_file(&file_path)
+                        {
                             let _ = fs::remove_file(&file_path);
                         }
                     }
@@ -897,8 +913,8 @@ fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
     if !meta.is_file() || meta.len() as usize > MAX_PRESET_BYTES {
         return None;
     }
-    let stem = path.file_stem()?.to_str()?;
-    if !is_safe_name(stem) {
+    let file_name = path.file_name()?.to_str()?;
+    if !is_safe_preset_file_name(file_name) {
         return None;
     }
     let ext = path
@@ -906,9 +922,6 @@ fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_owned();
-    if !ext.is_empty() && !is_safe_extension(&ext) {
-        return None;
-    }
     let text = fs::read_to_string(path).ok()?;
     let blob = if ext == "json"
         && let Ok(parsed) = serde_json::from_str::<Value>(&text)
@@ -926,7 +939,79 @@ fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
         }
     };
     let encoded = serde_json::to_value(blob).ok()?;
-    Some((format!("{category}:{stem}"), encoded))
+    Some((format!("{category}:{file_name}"), encoded))
+}
+
+fn is_syncable_preset_file(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() as usize > MAX_PRESET_BYTES {
+        return false;
+    }
+    let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if !is_safe_preset_file_name(file_name) {
+        return false;
+    }
+    fs::read_to_string(path).is_ok()
+}
+
+fn resolve_preset_file_name(name: &str, ext: &str) -> Option<String> {
+    if !is_safe_name(name) {
+        return None;
+    }
+    if ext.is_empty() {
+        return Some(name.to_owned());
+    }
+    if !is_safe_extension(ext) {
+        return None;
+    }
+    let suffix = format!(".{ext}");
+    if name.ends_with(&suffix) && name.len() > suffix.len() {
+        Some(name.to_owned())
+    } else {
+        Some(format!("{name}.{ext}"))
+    }
+}
+
+fn is_safe_preset_file_name(file_name: &str) -> bool {
+    if !is_safe_name(file_name) {
+        return false;
+    }
+    let path = Path::new(file_name);
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    if !is_safe_name(stem) {
+        return false;
+    }
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) => is_safe_extension(ext),
+        None => true,
+    }
+}
+
+fn is_valid_unknown_setting_id(id: &str) -> bool {
+    if id.is_empty()
+        || id.len() > 128
+        || id.starts_with('.')
+        || id.ends_with('.')
+        || id.contains("..")
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return false;
+    }
+    !NEVER_SYNC.iter().any(|rule| {
+        if rule.ends_with('.') {
+            id.starts_with(rule)
+        } else {
+            id == *rule
+        }
+    })
 }
 
 fn preset_body_bytes(blob: &PresetBlob) -> Option<Vec<u8>> {
@@ -1026,25 +1111,87 @@ fn strip_lua_trust_fields(value: &mut Value) {
     }
 }
 
+const MAX_NODE_GRAPH_DEPTH: usize = 32;
+
 fn node_graph_contains_lua(value: &Value) -> bool {
-    match value {
-        Value::Object(map) => {
-            if let Some(kind) = map
-                .get("kind")
-                .or_else(|| map.get("type"))
-                .or_else(|| map.get("op"))
-                .and_then(Value::as_str)
-                && kind.to_ascii_lowercase().contains("lua")
-            {
-                return true;
-            }
-            if map.contains_key("lua") || map.contains_key("lua_code") {
-                return true;
-            }
-            map.values().any(node_graph_contains_lua)
+    node_graph_contains_lua_inner(value, 0)
+}
+
+fn node_graph_contains_lua_inner(value: &Value, depth: usize) -> bool {
+    if depth > MAX_NODE_GRAPH_DEPTH {
+        return true;
+    }
+    let Some(graph) = value.as_object() else {
+        return true;
+    };
+    let Some(nodes) = graph.get("nodes").and_then(Value::as_array) else {
+        return true;
+    };
+    for node in nodes {
+        if node_contains_lua(node, depth) {
+            return true;
         }
-        Value::Array(arr) => arr.iter().any(node_graph_contains_lua),
-        _ => false,
+    }
+    false
+}
+
+fn node_contains_lua(node: &Value, depth: usize) -> bool {
+    let Some(map) = node.as_object() else {
+        return true;
+    };
+    let Some(node_type) = map
+        .get("type")
+        .or_else(|| map.get("kind"))
+        .or_else(|| map.get("op"))
+        .and_then(Value::as_str)
+    else {
+        return true;
+    };
+    if node_type.to_ascii_lowercase().contains("lua")
+        || map.contains_key("lua")
+        || map.contains_key("lua_code")
+    {
+        return true;
+    }
+    if field_has_path_expression(map.get("path_expression")) {
+        return true;
+    }
+    let fields_map = match map.get("fields") {
+        Some(Value::Object(fields)) => Some(fields),
+        Some(_) => return true,
+        None => None,
+    };
+    if let Some(fields) = fields_map {
+        if fields.contains_key("lua")
+            || fields.contains_key("lua_code")
+            || field_has_path_expression(fields.get("path_expression"))
+        {
+            return true;
+        }
+        if node_type == "tags.move"
+            && let Some(mode) = fields.get("mode")
+            && !mode.is_string()
+        {
+            return true;
+        }
+        if let Some(inner_graph) = fields.get("graph") {
+            if node_graph_contains_lua_inner(inner_graph, depth + 1) {
+                return true;
+            }
+        } else if node_type == "groups.group" {
+            return true;
+        }
+    } else if node_type == "groups.group" {
+        return true;
+    }
+    false
+}
+
+fn field_has_path_expression(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(_) => true,
     }
 }
 
@@ -1053,12 +1200,54 @@ fn is_safe_name(name: &str) -> bool {
         || name.len() > 128
         || name == "."
         || name == ".."
-        || name.bytes().any(|b| matches!(b, b'/' | b'\\' | 0))
+        || name.ends_with('.')
+        || name.ends_with(' ')
+        || name.bytes().any(|b| {
+            b < 0x20
+                || b == 0x7f
+                || matches!(
+                    b,
+                    b'/' | b'\\' | b':' | b'<' | b'>' | b'"' | b'|' | b'?' | b'*'
+                )
+        })
     {
+        return false;
+    }
+    if is_windows_reserved_name(name) {
         return false;
     }
     let mut comps = Path::new(name).components();
     matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or(name);
+    let upper = base.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
 }
 
 fn is_safe_extension(ext: &str) -> bool {

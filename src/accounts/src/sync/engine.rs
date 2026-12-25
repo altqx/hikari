@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_settings::write_file_atomically;
 use serde::{Deserialize, Serialize};
@@ -15,8 +16,8 @@ use crate::sync::history::{
     reset_sync,
 };
 use crate::sync::merge::{
-    ConflictResolution, MergePolicy, SyncConflict, apply_conflict_resolution, build_local_payload,
-    merge_payloads,
+    ConflictResolution, MergePolicy, SyncConflict, apply_conflict_resolution,
+    build_local_payload_with, merge_payloads,
 };
 use crate::sync::{MAX_RETRY_412, SyncKind, SyncKindId, SyncPayload};
 
@@ -76,7 +77,7 @@ impl Default for SyncPreferences {
     }
 }
 
-/// Last-sync baseline, ETag, version id, and any pending conflict for one kind.
+/// Last-sync baseline, ETag, version id, applied epoch, and any pending conflict for one kind.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct KindSyncState {
     #[serde(default)]
@@ -85,6 +86,8 @@ pub struct KindSyncState {
     pub version_id: Option<String>,
     #[serde(default)]
     pub updated_at: Option<u64>,
+    #[serde(default)]
+    pub applied_epoch: Option<String>,
     #[serde(default)]
     pub base: SyncPayload,
     #[serde(default)]
@@ -177,6 +180,7 @@ pub struct SyncEngine {
     state: SyncState,
     kinds: BTreeMap<SyncKindId, Arc<dyn SyncKind>>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    session_generation: Option<Arc<AtomicU64>>,
 }
 
 impl SyncEngine {
@@ -189,6 +193,7 @@ impl SyncEngine {
             state,
             kinds: BTreeMap::new(),
             clock: Arc::new(unix_now),
+            session_generation: None,
         }
     }
 
@@ -196,6 +201,30 @@ impl SyncEngine {
     pub fn with_clock(mut self, clock: Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// Attaches a session generation counter so sign-out aborts in-flight writes cleanly.
+    pub fn with_session_generation(mut self, generation: Arc<AtomicU64>) -> Self {
+        self.session_generation = Some(generation);
+        self
+    }
+
+    fn current_generation(&self) -> u64 {
+        self.session_generation
+            .as_ref()
+            .map_or(0, |g| g.load(Ordering::Acquire))
+    }
+
+    fn check_generation(&self, expected: u64) -> Result<(), AccountError> {
+        if self
+            .session_generation
+            .as_ref()
+            .is_some_and(|g| g.load(Ordering::Acquire) != expected)
+        {
+            Err(AccountError::Unauthorized)
+        } else {
+            Ok(())
+        }
     }
 
     /// Registers a [`SyncKind`] adapter (used by Stream (c) kinds and Stream (e) Plugin Sync).
@@ -293,34 +322,38 @@ impl SyncEngine {
         if !self.state.preferences.enabled {
             return Ok(report);
         }
+        let start_gen = self.current_generation();
 
         let manifest_res = self
             .client
             .get_with_etag("/v1/sync/manifest", self.state.manifest_etag.as_deref())?;
+        self.check_generation(start_gen)?;
 
-        let manifest = match manifest_res {
+        let (manifest, fetched_manifest_etag) = match manifest_res {
             ConditionalGet::NotModified => {
                 report.manifest_not_modified = true;
-                None
+                (None, self.state.manifest_etag.clone())
             }
             ConditionalGet::Ok(res) => {
                 let parsed: SyncManifest = serde_json::from_slice(&res.body).map_err(|e| {
                     AccountError::InvalidResponse(format!("invalid sync manifest JSON: {e}"))
                 })?;
-                self.state.manifest_etag = res.etag;
-                Some(parsed)
+                (Some(parsed), res.etag)
             }
         };
 
-        let mut reset_detected = false;
-        if let Some(manifest) = &manifest {
-            if let Some(prev_epoch) = &self.state.sync_epoch
-                && prev_epoch != &manifest.sync_epoch
-            {
-                reset_detected = true;
-                report.epoch_changed = true;
-            }
-            self.state.sync_epoch = Some(manifest.sync_epoch.clone());
+        let target_epoch = manifest
+            .as_ref()
+            .map(|m| m.sync_epoch.clone())
+            .or_else(|| self.state.sync_epoch.clone());
+        let manifest_epoch_changed = manifest.as_ref().is_some_and(|m| {
+            self.state
+                .sync_epoch
+                .as_deref()
+                .is_some_and(|prev| prev != m.sync_epoch)
+        });
+        if manifest_epoch_changed {
+            report.epoch_changed = true;
         }
 
         let registered: Vec<(SyncKindId, Arc<dyn SyncKind>)> = self
@@ -329,29 +362,80 @@ impl SyncEngine {
             .map(|(&id, adapter)| (id, Arc::clone(adapter)))
             .collect();
 
+        let mut invalidate_manifest_etag = false;
         for (kind_id, adapter) in registered {
             if !self.state.preferences.enabled_kinds.contains(&kind_id) {
                 report.outcomes.insert(kind_id, KindSyncOutcome::Disabled);
                 continue;
             }
+            self.check_generation(start_gen)?;
             let remote_meta = manifest
                 .as_ref()
                 .and_then(|m| m.resources.get(kind_id.api_name()));
-            let outcome = self.sync_kind(kind_id, &adapter, remote_meta, reset_detected)?;
+            let reset_detected = match target_epoch.as_deref() {
+                Some(epoch) => {
+                    let already_at_epoch = self
+                        .state
+                        .kinds
+                        .get(&kind_id)
+                        .and_then(|ks| ks.applied_epoch.as_deref())
+                        == Some(epoch);
+                    if already_at_epoch {
+                        false
+                    } else {
+                        manifest_epoch_changed
+                            || self.state.kinds.get(&kind_id).is_some_and(|ks| {
+                                ks.applied_epoch.as_deref().is_some_and(|ae| ae != epoch)
+                            })
+                    }
+                }
+                None => false,
+            };
+            if reset_detected {
+                report.epoch_changed = true;
+            }
+            let outcome = self.sync_kind(
+                kind_id,
+                &adapter,
+                remote_meta,
+                reset_detected,
+                target_epoch.as_deref(),
+                start_gen,
+            )?;
+            if matches!(
+                outcome,
+                KindSyncOutcome::Pushed { .. }
+                    | KindSyncOutcome::MergedAndPushed { .. }
+                    | KindSyncOutcome::Deferred412
+            ) {
+                invalidate_manifest_etag = true;
+            }
             report.outcomes.insert(kind_id, outcome);
+            self.check_generation(start_gen)?;
+            self.persist()?;
         }
 
+        self.check_generation(start_gen)?;
+        if let Some(epoch) = target_epoch {
+            self.state.sync_epoch = Some(epoch);
+        }
+        self.state.manifest_etag = if invalidate_manifest_etag {
+            None
+        } else {
+            fetched_manifest_etag
+        };
         self.state.last_synced_at = Some((self.clock)());
         self.persist()?;
         Ok(report)
     }
 
-    /// Resolves a stored conflict for `kind`, applies locally, and pushes if local won any entry.
+    /// Resolves a stored conflict for `kind`, pushes first when required, and applies locally after push succeeds.
     pub fn resolve_conflict(
         &mut self,
         kind: SyncKindId,
         resolution: ConflictResolution,
     ) -> Result<KindSyncOutcome, AccountError> {
+        let start_gen = self.current_generation();
         let adapter = self.kinds.get(&kind).cloned().ok_or_else(|| {
             AccountError::NotFound(format!("unregistered kind {}", kind.api_name()))
         })?;
@@ -365,13 +449,15 @@ impl SyncEngine {
         let now = (self.clock)();
         let resolved =
             adapter.sanitize_remote(&apply_conflict_resolution(&conflict, &resolution, now));
-        adapter.apply_local(&resolved)?;
 
         if resolved.same_content(&conflict.remote) {
+            self.check_generation(start_gen)?;
+            adapter.apply_local(&resolved)?;
             let entry = self.state.kinds.entry(kind).or_default();
             entry.etag = conflict.remote_etag;
             entry.base = resolved;
             entry.conflict = None;
+            entry.applied_epoch = self.state.sync_epoch.clone();
             let version_id = entry.version_id.clone();
             self.state.last_synced_at = Some(now);
             self.persist()?;
@@ -379,36 +465,93 @@ impl SyncEngine {
         }
 
         let mut expected_etag = conflict.remote_etag;
+        let mut candidate = resolved;
+        let mut merge_base = conflict.remote;
+
         for attempt in 0..=MAX_RETRY_412 {
+            self.check_generation(start_gen)?;
             let precondition = match expected_etag.as_deref() {
                 Some(etag) => Precondition::IfMatch(etag),
                 None => Precondition::IfNoneMatchAny,
             };
-            match self.put_resource(kind, precondition, &resolved) {
+            match self.put_resource(kind, precondition, &candidate) {
                 Ok(pushed) => {
+                    self.check_generation(start_gen)?;
+                    adapter.apply_local(&candidate)?;
                     let entry = self.state.kinds.entry(kind).or_default();
                     entry.etag = pushed.etag.clone();
                     entry.version_id = pushed.version_id.clone();
                     entry.updated_at = pushed.updated_at.or(Some(now));
-                    entry.base = resolved;
+                    entry.base = candidate;
                     entry.conflict = None;
+                    entry.applied_epoch = self.state.sync_epoch.clone();
                     self.state.manifest_etag = None;
                     self.state.last_synced_at = Some(now);
                     self.persist()?;
-                    return Ok(KindSyncOutcome::Pushed {
-                        etag: pushed.etag,
-                        version_id: pushed.version_id,
+                    return Ok(if attempt > 0 {
+                        KindSyncOutcome::MergedAndPushed {
+                            etag: pushed.etag,
+                            version_id: pushed.version_id,
+                        }
+                    } else {
+                        KindSyncOutcome::Pushed {
+                            etag: pushed.etag,
+                            version_id: pushed.version_id,
+                        }
                     });
                 }
-                Err(AccountError::PreconditionFailed { current_etag, .. })
-                    if attempt < MAX_RETRY_412 =>
-                {
-                    expected_etag = current_etag.or_else(|| {
-                        self.fetch_latest(kind)
-                            .ok()
-                            .flatten()
-                            .and_then(|latest| latest.etag)
-                    });
+                Err(AccountError::PreconditionFailed { .. }) if attempt < MAX_RETRY_412 => {
+                    let (latest_etag, latest_version, latest_remote) =
+                        match self.fetch_latest(kind)? {
+                            Some(FetchedLatest {
+                                etag,
+                                version_id,
+                                payload,
+                            }) => (etag, version_id, adapter.sanitize_remote(&payload)),
+                            None => (None, None, SyncPayload::default()),
+                        };
+                    self.check_generation(start_gen)?;
+                    let outcome = merge_payloads(
+                        &merge_base,
+                        &candidate,
+                        &latest_remote,
+                        adapter.merge_policy(),
+                    );
+                    if !outcome.is_clean() {
+                        let count = outcome.conflicts.len();
+                        let entry = self.state.kinds.entry(kind).or_default();
+                        entry.conflict = Some(SyncConflict {
+                            kind,
+                            remote_etag: latest_etag,
+                            merged_clean: outcome.merged,
+                            local: candidate,
+                            remote: latest_remote,
+                            entries: outcome.conflicts,
+                        });
+                        self.state.manifest_etag = None;
+                        self.persist()?;
+                        return Ok(KindSyncOutcome::Conflict { count });
+                    }
+                    let mut merged = outcome.merged;
+                    merged.prune_tombstones(now);
+                    if merged.same_content(&latest_remote) {
+                        adapter.apply_local(&merged)?;
+                        let entry = self.state.kinds.entry(kind).or_default();
+                        entry.etag = latest_etag;
+                        entry.version_id = latest_version.clone();
+                        entry.base = merged;
+                        entry.conflict = None;
+                        entry.applied_epoch = self.state.sync_epoch.clone();
+                        self.state.manifest_etag = None;
+                        self.state.last_synced_at = Some(now);
+                        self.persist()?;
+                        return Ok(KindSyncOutcome::Pulled {
+                            version_id: latest_version,
+                        });
+                    }
+                    candidate = merged;
+                    merge_base = latest_remote;
+                    expected_etag = latest_etag;
                 }
                 Err(AccountError::PreconditionFailed { .. }) => {
                     return Ok(KindSyncOutcome::Deferred412);
@@ -433,22 +576,23 @@ impl SyncEngine {
         fetch_history_version(&self.client, kind, version_id)
     }
 
-    /// Restores a historical version locally and pushes it as a new monotonic version with `If-Match`.
+    /// Pushes a historical version as a new monotonic version with `If-Match`, then applies locally.
     pub fn restore_history_version(
         &mut self,
         kind: SyncKindId,
         version_id: &str,
     ) -> Result<KindSyncOutcome, AccountError> {
+        let start_gen = self.current_generation();
         let adapter = self.kinds.get(&kind).cloned().ok_or_else(|| {
             AccountError::NotFound(format!("unregistered kind {}", kind.api_name()))
         })?;
         let snapshot = fetch_history_version(&self.client, kind, version_id)?;
+        self.check_generation(start_gen)?;
         let now = (self.clock)();
         let mut restored = adapter.sanitize_remote(&snapshot.payload);
         for entry in restored.entries.values_mut() {
             entry.updated_at = now;
         }
-        adapter.apply_local(&restored)?;
 
         let mut expected_etag = self
             .state
@@ -463,18 +607,22 @@ impl SyncEngine {
             });
 
         for attempt in 0..=MAX_RETRY_412 {
+            self.check_generation(start_gen)?;
             let precondition = match expected_etag.as_deref() {
                 Some(etag) => Precondition::IfMatch(etag),
                 None => Precondition::IfNoneMatchAny,
             };
             match self.put_resource(kind, precondition, &restored) {
                 Ok(pushed) => {
+                    self.check_generation(start_gen)?;
+                    adapter.apply_local(&restored)?;
                     let entry = self.state.kinds.entry(kind).or_default();
                     entry.etag = pushed.etag.clone();
                     entry.version_id = pushed.version_id.clone();
                     entry.updated_at = pushed.updated_at.or(Some(now));
                     entry.base = restored;
                     entry.conflict = None;
+                    entry.applied_epoch = self.state.sync_epoch.clone();
                     self.state.manifest_etag = None;
                     self.state.last_synced_at = Some(now);
                     self.persist()?;
@@ -502,14 +650,28 @@ impl SyncEngine {
         Ok(KindSyncOutcome::Deferred412)
     }
 
-    /// Runs Reset sync (`POST /v1/sync/reset`) and immediately uploads this machine's local state.
+    /// Runs Reset sync (`POST /v1/sync/reset`), clears stored kind state, and uploads this machine's local state.
     pub fn reset_sync(
         &mut self,
         kinds: Option<&[SyncKindId]>,
     ) -> Result<ResetSyncResponse, AccountError> {
+        let start_gen = self.current_generation();
         let resp = reset_sync(&self.client, kinds)?;
+        self.check_generation(start_gen)?;
         self.state.sync_epoch = Some(resp.sync_epoch.clone());
         self.state.manifest_etag = None;
+
+        match kinds {
+            Some(list) if !list.is_empty() => {
+                for kind_id in list {
+                    self.state.kinds.remove(kind_id);
+                }
+            }
+            _ => {
+                self.state.kinds.clear();
+            }
+        }
+        self.persist()?;
 
         let target_kinds: Vec<SyncKindId> = match kinds {
             Some(list) if !list.is_empty() => list.to_vec(),
@@ -523,20 +685,27 @@ impl SyncEngine {
 
         let now = (self.clock)();
         for kind_id in target_kinds {
+            self.check_generation(start_gen)?;
             let Some(adapter) = self.kinds.get(&kind_id).cloned() else {
                 continue;
             };
             let current = adapter.read_local()?;
             let empty_base = SyncPayload::default();
-            let baseline = build_local_payload(&empty_base, &current, now);
+            let baseline = build_local_payload_with(&empty_base, &current, now, |key| {
+                adapter.preserves_unknown_base_key(key)
+            });
             let pushed = self.put_resource(kind_id, Precondition::IfNoneMatchAny, &baseline)?;
+            self.check_generation(start_gen)?;
             let entry = self.state.kinds.entry(kind_id).or_default();
             entry.etag = pushed.etag;
             entry.version_id = pushed.version_id;
             entry.updated_at = pushed.updated_at.or(Some(now));
+            entry.applied_epoch = Some(resp.sync_epoch.clone());
             entry.base = baseline;
             entry.conflict = None;
+            self.persist()?;
         }
+        self.check_generation(start_gen)?;
         self.state.last_synced_at = Some(now);
         self.persist()?;
         Ok(resp)
@@ -554,9 +723,11 @@ impl SyncEngine {
         adapter: &Arc<dyn SyncKind>,
         remote_meta: Option<&ManifestResource>,
         reset_detected: bool,
+        target_epoch: Option<&str>,
+        start_gen: u64,
     ) -> Result<KindSyncOutcome, AccountError> {
         let now = (self.clock)();
-        let existing_state = self.state.kinds.get(&kind).cloned().unwrap_or_default();
+        let mut existing_state = self.state.kinds.get(&kind).cloned().unwrap_or_default();
 
         if existing_state.conflict.is_some() && !reset_detected {
             let count = existing_state
@@ -568,27 +739,32 @@ impl SyncEngine {
 
         let current_local = adapter.read_local()?;
         let mut base = existing_state.base.clone();
-        let local_vs_old_base = build_local_payload(&base, &current_local, now);
+        let local_vs_old_base = build_local_payload_with(&base, &current_local, now, |key| {
+            adapter.preserves_unknown_base_key(key)
+        });
         let local_dirty = !local_vs_old_base.same_content(&base);
 
         if reset_detected {
             base = SyncPayload::default();
-            if let Some(entry) = self.state.kinds.get_mut(&kind) {
-                entry.base = SyncPayload::default();
-                entry.etag = None;
-                entry.version_id = None;
-                entry.conflict = None;
-            }
+            existing_state.base = SyncPayload::default();
+            existing_state.etag = None;
+            existing_state.version_id = None;
+            existing_state.conflict = None;
             if let Some(FetchedLatest {
                 etag: remote_etag,
                 version_id: remote_ver,
                 payload: remote_payload,
             }) = self.fetch_latest(kind)?
             {
+                self.check_generation(start_gen)?;
                 let remote_sanitized = adapter.sanitize_remote(&remote_payload);
                 if local_dirty {
-                    let local_fresh =
-                        build_local_payload(&SyncPayload::default(), &current_local, now);
+                    let local_fresh = build_local_payload_with(
+                        &SyncPayload::default(),
+                        &current_local,
+                        now,
+                        |k| adapter.preserves_unknown_base_key(k),
+                    );
                     let outcome = merge_payloads(
                         &SyncPayload::default(),
                         &local_fresh,
@@ -598,6 +774,10 @@ impl SyncEngine {
                     if !outcome.is_clean() {
                         let count = outcome.conflicts.len();
                         let entry = self.state.kinds.entry(kind).or_default();
+                        entry.base = SyncPayload::default();
+                        entry.etag = None;
+                        entry.version_id = None;
+                        entry.applied_epoch = target_epoch.map(str::to_owned);
                         entry.conflict = Some(SyncConflict {
                             kind,
                             remote_etag,
@@ -614,6 +794,7 @@ impl SyncEngine {
                     entry.etag = remote_etag;
                     entry.version_id = remote_ver.clone();
                     entry.updated_at = remote_meta.map(|m| m.updated_at).or(Some(now));
+                    entry.applied_epoch = target_epoch.map(str::to_owned);
                     entry.base = remote_sanitized;
                     entry.conflict = None;
                     return Ok(KindSyncOutcome::Pulled {
@@ -623,7 +804,9 @@ impl SyncEngine {
             }
         }
 
-        let local_payload = build_local_payload(&base, &current_local, now);
+        let local_payload = build_local_payload_with(&base, &current_local, now, |key| {
+            adapter.preserves_unknown_base_key(key)
+        });
         let local_changed = !local_payload.same_content(&base);
         let remote_etag_known = remote_meta.map(|m| m.etag.as_str());
         let remote_changed = match (remote_etag_known, existing_state.etag.as_deref()) {
@@ -633,14 +816,25 @@ impl SyncEngine {
         };
 
         if !local_changed && !remote_changed {
+            if reset_detected {
+                let entry = self.state.kinds.entry(kind).or_default();
+                entry.base = SyncPayload::default();
+                entry.etag = None;
+                entry.version_id = None;
+                entry.conflict = None;
+                entry.applied_epoch = target_epoch.map(str::to_owned);
+            } else if let Some(epoch) = target_epoch {
+                self.state.kinds.entry(kind).or_default().applied_epoch = Some(epoch.to_owned());
+            }
             return Ok(KindSyncOutcome::UpToDate);
         }
 
-        let mut must_fetch_remote = remote_changed;
+        let mut must_fetch_remote = remote_changed || (reset_detected && local_dirty);
         let mut current_remote_etag = existing_state.etag.clone();
         let mut current_remote_version = existing_state.version_id.clone();
 
         for attempt in 0..=MAX_RETRY_412 {
+            self.check_generation(start_gen)?;
             let remote_payload = if must_fetch_remote {
                 match self.fetch_latest(kind)? {
                     Some(FetchedLatest {
@@ -671,6 +865,7 @@ impl SyncEngine {
             if !outcome.is_clean() {
                 let count = outcome.conflicts.len();
                 let entry = self.state.kinds.entry(kind).or_default();
+                entry.applied_epoch = target_epoch.map(str::to_owned);
                 entry.conflict = Some(SyncConflict {
                     kind,
                     remote_etag: current_remote_etag,
@@ -686,18 +881,19 @@ impl SyncEngine {
             merged.prune_tombstones(now);
 
             let local_needs_apply = !merged.same_content(&local_payload);
-            if local_needs_apply {
-                adapter.apply_local(&merged)?;
-            }
-
             let remote_needs_push = !merged.same_content(&remote_payload)
                 || (current_remote_etag.is_none() && !merged.entries.is_empty());
 
             if !remote_needs_push {
+                self.check_generation(start_gen)?;
+                if local_needs_apply {
+                    adapter.apply_local(&merged)?;
+                }
                 let entry = self.state.kinds.entry(kind).or_default();
                 entry.etag = current_remote_etag;
                 entry.version_id = current_remote_version.clone();
                 entry.updated_at = remote_meta.map(|m| m.updated_at).or(Some(now));
+                entry.applied_epoch = target_epoch.map(str::to_owned);
                 entry.base = merged;
                 entry.conflict = None;
                 return Ok(KindSyncOutcome::Pulled {
@@ -712,13 +908,17 @@ impl SyncEngine {
 
             match self.put_resource(kind, precondition, &merged) {
                 Ok(pushed) => {
+                    self.check_generation(start_gen)?;
+                    if local_needs_apply {
+                        adapter.apply_local(&merged)?;
+                    }
                     let entry = self.state.kinds.entry(kind).or_default();
                     entry.etag = pushed.etag.clone();
                     entry.version_id = pushed.version_id.clone();
                     entry.updated_at = pushed.updated_at.or(Some(now));
+                    entry.applied_epoch = target_epoch.map(str::to_owned);
                     entry.base = merged;
                     entry.conflict = None;
-                    self.state.manifest_etag = None;
                     return Ok(if local_needs_apply || must_fetch_remote {
                         KindSyncOutcome::MergedAndPushed {
                             etag: pushed.etag,

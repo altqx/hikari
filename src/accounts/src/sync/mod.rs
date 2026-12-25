@@ -24,7 +24,7 @@ pub use kinds::{
 };
 pub use merge::{
     ConflictChoice, ConflictResolution, MergeOutcome, MergePolicy, SyncConflict, SyncConflictEntry,
-    apply_conflict_resolution, build_local_payload, merge_payloads,
+    apply_conflict_resolution, build_local_payload, build_local_payload_with, merge_payloads,
 };
 
 pub const SYNC_SCHEMA_VERSION: u32 = 1;
@@ -216,6 +216,11 @@ pub trait SyncKind: Send + Sync {
         payload.clone()
     }
 
+    /// Whether an unknown key already present in the last-sync baseline should be preserved instead of tombstoned.
+    fn preserves_unknown_base_key(&self, _key: &str) -> bool {
+        false
+    }
+
     /// Applies the merged payload atomically to local storage without disturbing non-synced local state.
     fn apply_local(&self, payload: &SyncPayload) -> Result<(), AccountError>;
 }
@@ -225,7 +230,7 @@ mod tests {
     use std::collections::{BTreeMap, HashMap};
     use std::fs;
     use std::io::{Read as _, Write as _};
-    use std::net::{TcpListener, TcpStream};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -292,6 +297,7 @@ mod tests {
         version_seq: u64,
         resources: BTreeMap<String, Vec<StoredVersion>>,
         inject_conflict_once: Option<(String, Vec<u8>)>,
+        inject_error_once: Option<(String, String, u16)>,
         request_count: usize,
     }
 
@@ -304,6 +310,7 @@ mod tests {
                 version_seq: 0,
                 resources: BTreeMap::new(),
                 inject_conflict_once: None,
+                inject_error_once: None,
                 request_count: 0,
             }
         }
@@ -322,6 +329,7 @@ mod tests {
     }
 
     struct MockSyncServer {
+        addr: SocketAddr,
         base_url: String,
         state: Arc<Mutex<MockSyncState>>,
         stop: Arc<AtomicBool>,
@@ -332,29 +340,23 @@ mod tests {
         fn start() -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
-            listener.set_nonblocking(true).unwrap();
             let state = Arc::new(Mutex::new(MockSyncState::new()));
             let stop = Arc::new(AtomicBool::new(false));
             let state_ref = Arc::clone(&state);
             let stop_ref = Arc::clone(&stop);
 
             let handle = thread::spawn(move || {
-                while !stop_ref.load(Ordering::Relaxed) {
-                    match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            let _ = stream.set_nonblocking(false);
-                            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                            handle_http(&mut stream, &state_ref);
-                        }
-                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(_) => break,
+                while let Ok((mut stream, _)) = listener.accept() {
+                    if stop_ref.load(Ordering::Acquire) {
+                        break;
                     }
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    handle_http(&mut stream, &state_ref);
                 }
             });
 
             Self {
+                addr,
                 base_url: format!("http://{addr}"),
                 state,
                 stop,
@@ -377,6 +379,11 @@ mod tests {
             st.inject_conflict_once = Some((kind.to_owned(), serde_json::to_vec(payload).unwrap()));
         }
 
+        fn inject_error_once(&self, method: &str, path: &str, status: u16) {
+            let mut st = self.state.lock().unwrap();
+            st.inject_error_once = Some((method.to_owned(), path.to_owned(), status));
+        }
+
         fn latest_payload(&self, kind: &str) -> Option<SyncPayload> {
             let st = self.state.lock().unwrap();
             let latest = st.resources.get(kind)?.first()?;
@@ -390,7 +397,8 @@ mod tests {
 
     impl Drop for MockSyncServer {
         fn drop(&mut self) {
-            self.stop.store(true, Ordering::Relaxed);
+            self.stop.store(true, Ordering::Release);
+            let _ = TcpStream::connect(self.addr);
             if let Some(handle) = self.handle.take() {
                 let _ = handle.join();
             }
@@ -469,6 +477,20 @@ mod tests {
     ) -> (u16, Vec<(&'static str, String)>, Vec<u8>) {
         let mut st = state.lock().unwrap();
         st.request_count += 1;
+
+        if let Some((err_method, err_path, status)) = st.inject_error_once.take() {
+            if err_method == method && err_path == path {
+                return (
+                    status,
+                    vec![("Content-Type", "application/json".to_owned())],
+                    serde_json::to_vec(&json!({
+                        "error": { "code": "injected_error", "message": "injected failure" }
+                    }))
+                    .unwrap(),
+                );
+            }
+            st.inject_error_once = Some((err_method, err_path, status));
+        }
 
         if method == "GET" && path == "/v1/sync/manifest" {
             let etag = format!("manifest-{}", st.manifest_seq);
@@ -1187,6 +1209,405 @@ mod tests {
             plugin_report.outcomes.get(&SyncKindId::Plugins),
             Some(KindSyncOutcome::Pushed { .. })
         ));
+
+        let _ = fs::remove_dir_all(&machine_a);
+        let _ = fs::remove_dir_all(&cache_a);
+        let _ = fs::remove_dir_all(&machine_b);
+        let _ = fs::remove_dir_all(&cache_b);
+    }
+
+    #[test]
+    fn snippets_and_nodes_lua_trust_covers_move_expressions_malformed_graphs_and_cross_os_names() {
+        let dir = temp_dir("lua-trust");
+        let kind = SnippetsAndNodesSyncKind::new(dir.clone());
+
+        let mut entries = BTreeMap::new();
+        entries.insert(
+            "node:move_expr".to_owned(),
+            SyncEntry::active(
+                json!({
+                    "format": 1,
+                    "nodes": [{
+                        "id": "m1",
+                        "type": "tags.move",
+                        "fields": { "mode": "pieces", "path_expression": "return t * 100, 0" }
+                    }]
+                }),
+                100,
+            ),
+        );
+        entries.insert(
+            "node:nested_group".to_owned(),
+            SyncEntry::active(
+                json!({
+                    "format": 1,
+                    "nodes": [{
+                        "id": "g1",
+                        "type": "groups.group",
+                        "fields": {
+                            "graph": {
+                                "format": 1,
+                                "nodes": [{
+                                    "id": "m2",
+                                    "type": "tags.move",
+                                    "fields": { "mode": "pieces", "path_expression": "return 0, t" }
+                                }]
+                            }
+                        }
+                    }]
+                }),
+                100,
+            ),
+        );
+        entries.insert(
+            "node:malformed_scalar".to_owned(),
+            SyncEntry::active(json!("not-a-graph"), 100),
+        );
+        entries.insert(
+            "node:malformed_missing_nodes".to_owned(),
+            SyncEntry::active(json!({ "format": 1 }), 100),
+        );
+        entries.insert(
+            "node:malformed_group".to_owned(),
+            SyncEntry::active(
+                json!({
+                    "format": 1,
+                    "nodes": [{ "id": "g1", "type": "groups.group", "fields": {} }]
+                }),
+                100,
+            ),
+        );
+        entries.insert(
+            "node:clean_fade".to_owned(),
+            SyncEntry::active(
+                json!({
+                    "format": 1,
+                    "nodes": [{
+                        "id": "f1",
+                        "type": "tags.move",
+                        "fields": { "mode": "line", "path_expression": "" }
+                    }]
+                }),
+                100,
+            ),
+        );
+        for bad_name in [
+            "node:foo:bar",
+            "node:CON",
+            "node:nul.txt",
+            "node:trailing.",
+            "node:bad<name>",
+        ] {
+            entries.insert(
+                bad_name.to_owned(),
+                SyncEntry::active(json!({ "format": 1, "nodes": [] }), 100),
+            );
+        }
+
+        kind.apply_local(&SyncPayload::new(entries)).unwrap();
+
+        let node_dir = dir.join("node-effects");
+        for must_ask in [
+            "move_expr",
+            "nested_group",
+            "malformed_scalar",
+            "malformed_missing_nodes",
+            "malformed_group",
+        ] {
+            assert!(node_dir.join(format!("{must_ask}.json")).is_file());
+            assert!(
+                node_dir.join(format!("{must_ask}.lua-asks")).is_file(),
+                "{must_ask} must require Lua approval"
+            );
+        }
+        assert!(node_dir.join("clean_fade.json").is_file());
+        assert!(!node_dir.join("clean_fade.lua-asks").exists());
+        assert!(!node_dir.join("CON.json").exists());
+        assert!(!node_dir.join("trailing..json").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn presets_preserve_oversized_binary_and_sibling_extension_files() {
+        let dir = temp_dir("presets-safe");
+        let cat_dir = dir.join("presets/karaoke");
+        fs::create_dir_all(&cat_dir).unwrap();
+
+        let oversized = vec![b'a'; MAX_PRESET_BYTES + 64];
+        fs::write(cat_dir.join("huge.json"), &oversized).unwrap();
+        fs::write(cat_dir.join("binary.dat"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        fs::write(cat_dir.join("bounce.json"), r#"{"amp":10}"#).unwrap();
+        fs::write(
+            cat_dir.join("bounce.ass"),
+            "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,hi\n",
+        )
+        .unwrap();
+
+        let kind = PresetsSyncKind::new(dir.clone());
+        let local = kind.read_local().unwrap();
+        assert_eq!(local.len(), 2);
+        assert!(local.contains_key("karaoke:bounce.json"));
+        assert!(local.contains_key("karaoke:bounce.ass"));
+
+        let mut remaining = BTreeMap::new();
+        remaining.insert(
+            "karaoke:bounce.ass".to_owned(),
+            SyncEntry::active(local["karaoke:bounce.ass"].clone(), 200),
+        );
+        kind.apply_local(&SyncPayload::new(remaining)).unwrap();
+
+        assert_eq!(
+            fs::read(cat_dir.join("huge.json")).unwrap().len(),
+            oversized.len()
+        );
+        assert_eq!(
+            fs::read(cat_dir.join("binary.dat")).unwrap(),
+            vec![0xff, 0xfe, 0x00, 0x80]
+        );
+        assert!(cat_dir.join("bounce.ass").is_file());
+        assert!(!cat_dir.join("bounce.json").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_conflict_412_remerges_concurrent_remote_without_clobber_or_early_local_write() {
+        let server = MockSyncServer::start();
+        let machine_a = temp_dir("resolve-412-a");
+        let cache_a = temp_dir("resolve-412-cache-a");
+        let clock = Arc::new(AtomicU64::new(1_766_900_000));
+
+        let mut fs_a = FileStorage::open(&machine_a);
+        fs_a.write(
+            find_setting("appearance.theme").unwrap(),
+            SettingValue::Text("dark".to_owned()),
+        );
+        fs_a.write(
+            find_setting("editor.spellchecker").unwrap(),
+            SettingValue::Bool(false),
+        );
+        fs_a.write(
+            find_setting("grid.cpsWarning").unwrap(),
+            SettingValue::Int(16),
+        );
+        assert!(fs_a.flush());
+
+        let mut engine = build_engine(&server.base_url, &machine_a, &cache_a, Arc::clone(&clock));
+        engine
+            .complete_opt_in(true, [SyncKindId::Settings].into_iter().collect())
+            .unwrap();
+        engine.sync_now().unwrap();
+
+        clock.store(1_766_900_100, Ordering::Relaxed);
+        let mut fs_a = FileStorage::open(&machine_a);
+        fs_a.write(
+            find_setting("appearance.theme").unwrap(),
+            SettingValue::Text("localTheme".to_owned()),
+        );
+        assert!(fs_a.flush());
+
+        let mut remote_conflict = server.latest_payload("settings").unwrap();
+        remote_conflict.entries.insert(
+            "appearance.theme".to_owned(),
+            SyncEntry::active(json!("remoteTheme"), 1_766_900_105),
+        );
+        server.seed_resource("settings", &remote_conflict);
+
+        assert_eq!(
+            engine
+                .sync_now()
+                .unwrap()
+                .outcomes
+                .get(&SyncKindId::Settings),
+            Some(&KindSyncOutcome::Conflict { count: 1 })
+        );
+
+        let mut concurrent_non_conflicting = remote_conflict.clone();
+        concurrent_non_conflicting.entries.insert(
+            "grid.cpsWarning".to_owned(),
+            SyncEntry::active(json!(21), 1_766_900_110),
+        );
+        server.inject_concurrent_write_before_next_put("settings", &concurrent_non_conflicting);
+
+        let outcome = engine
+            .resolve_conflict(SyncKindId::Settings, ConflictResolution::KeepLocal)
+            .unwrap();
+        assert!(matches!(outcome, KindSyncOutcome::MergedAndPushed { .. }));
+        let server_after = server.latest_payload("settings").unwrap();
+        assert_eq!(
+            server_after.entries["appearance.theme"].value,
+            json!("localTheme")
+        );
+        assert_eq!(
+            server_after.entries["grid.cpsWarning"].value,
+            json!(21),
+            "concurrent remote edit must not be clobbered on 412 during resolve_conflict"
+        );
+        let local_after = FileStorage::read_only(&machine_a, Defaults::default());
+        assert_eq!(
+            local_after.read(find_setting("grid.cpsWarning").unwrap()),
+            Some(SettingValue::Int(21))
+        );
+
+        clock.store(1_766_900_300, Ordering::Relaxed);
+        let mut fs_a = FileStorage::open(&machine_a);
+        fs_a.write(
+            find_setting("grid.cpsWarning").unwrap(),
+            SettingValue::Int(24),
+        );
+        assert!(fs_a.flush());
+        let mut remote_second = server.latest_payload("settings").unwrap();
+        remote_second.entries.insert(
+            "grid.cpsWarning".to_owned(),
+            SyncEntry::active(json!(18), 1_766_900_305),
+        );
+        server.seed_resource("settings", &remote_second);
+        assert_eq!(
+            engine
+                .sync_now()
+                .unwrap()
+                .outcomes
+                .get(&SyncKindId::Settings),
+            Some(&KindSyncOutcome::Conflict { count: 1 })
+        );
+
+        let mut concurrent_same_key = remote_second.clone();
+        concurrent_same_key.entries.insert(
+            "grid.cpsWarning".to_owned(),
+            SyncEntry::active(json!(12), 1_766_900_310),
+        );
+        server.inject_concurrent_write_before_next_put("settings", &concurrent_same_key);
+
+        let reopened = engine
+            .resolve_conflict(SyncKindId::Settings, ConflictResolution::KeepLocal)
+            .unwrap();
+        assert_eq!(reopened, KindSyncOutcome::Conflict { count: 1 });
+        let local_uncorrupted = FileStorage::read_only(&machine_a, Defaults::default());
+        assert_eq!(
+            local_uncorrupted.read(find_setting("grid.cpsWarning").unwrap()),
+            Some(SettingValue::Int(24))
+        );
+
+        let history = engine.list_history(SyncKindId::Settings).unwrap();
+        let target_ver = history.versions.last().unwrap().version_id.clone();
+        server.inject_error_once("PUT", "/v1/sync/resources/settings", 500);
+        assert!(
+            engine
+                .restore_history_version(SyncKindId::Settings, &target_ver)
+                .is_err()
+        );
+        let local_after_failed_restore = FileStorage::read_only(&machine_a, Defaults::default());
+        assert_eq!(
+            local_after_failed_restore.read(find_setting("grid.cpsWarning").unwrap()),
+            Some(SettingValue::Int(24)),
+            "failed restore PUT must not mutate local files"
+        );
+
+        let _ = fs::remove_dir_all(&machine_a);
+        let _ = fs::remove_dir_all(&cache_a);
+    }
+
+    #[test]
+    fn mid_cycle_failure_retries_reset_disabled_kind_reset_and_future_settings_roundtrip() {
+        let server = MockSyncServer::start();
+        let machine_a = temp_dir("midfail-a");
+        let cache_a = temp_dir("midfail-cache-a");
+        let machine_b = temp_dir("midfail-b");
+        let cache_b = temp_dir("midfail-cache-b");
+        let clock = Arc::new(AtomicU64::new(1_767_000_000));
+
+        let mut fs_a = FileStorage::open(&machine_a);
+        fs_a.write(
+            find_setting("grid.cpsWarning").unwrap(),
+            SettingValue::Int(19),
+        );
+        assert!(fs_a.flush());
+        fs::write(
+            machine_a.join("layouts.json"),
+            serde_json::to_vec_pretty(&json!({
+                "schema": 1,
+                "layouts": [{ "name": "BaseLayout", "arrangement": { "preset": "default" } }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let kinds_both: std::collections::BTreeSet<SyncKindId> =
+            [SyncKindId::Settings, SyncKindId::Layouts]
+                .into_iter()
+                .collect();
+        let mut engine_a = build_engine(&server.base_url, &machine_a, &cache_a, Arc::clone(&clock));
+        engine_a.complete_opt_in(true, kinds_both.clone()).unwrap();
+        engine_a.sync_now().unwrap();
+
+        let mut seeded_future = server.latest_payload("settings").unwrap();
+        seeded_future.entries.insert(
+            "future.experimentalFeature".to_owned(),
+            SyncEntry::active(json!("enabled-v2"), 1_767_000_010),
+        );
+        server.seed_resource("settings", &seeded_future);
+
+        let mut engine_b = build_engine(&server.base_url, &machine_b, &cache_b, Arc::clone(&clock));
+        engine_b.complete_opt_in(true, kinds_both.clone()).unwrap();
+        engine_b.sync_now().unwrap();
+
+        clock.store(1_767_000_120, Ordering::Relaxed);
+        let mut fs_b = FileStorage::open(&machine_b);
+        fs_b.write(
+            find_setting("appearance.theme").unwrap(),
+            SettingValue::Text("light".to_owned()),
+        );
+        assert!(fs_b.flush());
+        engine_b.sync_now().unwrap();
+        let after_b_push = server.latest_payload("settings").unwrap();
+        assert_eq!(
+            after_b_push.entries["future.experimentalFeature"].value,
+            json!("enabled-v2"),
+            "older client must preserve unknown non-forbidden future settings on push"
+        );
+
+        let mut fs_a = FileStorage::open(&machine_a);
+        fs_a.write(
+            find_setting("grid.cpsWarning").unwrap(),
+            SettingValue::Int(29),
+        );
+        assert!(fs_a.flush());
+        fs::write(
+            machine_a.join("layouts.json"),
+            serde_json::to_vec_pretty(&json!({
+                "schema": 1,
+                "layouts": [{ "name": "ResetLayout", "arrangement": { "preset": "typesetting" } }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        engine_a
+            .set_kind_enabled(SyncKindId::Layouts, false)
+            .unwrap();
+        engine_a.reset_sync(None).unwrap();
+        assert!(
+            !engine_a.state().kinds.contains_key(&SyncKindId::Layouts),
+            "reset_sync must clear stored state for disabled kinds too"
+        );
+        assert!(engine_a.conflicts().is_empty());
+
+        server.inject_error_once("GET", "/v1/sync/resources/layouts/latest", 500);
+        assert!(engine_b.sync_now().is_err());
+
+        let retry = engine_b.sync_now().unwrap();
+        assert!(!retry.manifest_not_modified);
+        assert!(retry.epoch_changed);
+        assert!(matches!(
+            retry.outcomes.get(&SyncKindId::Layouts),
+            Some(KindSyncOutcome::Pushed { .. })
+        ));
+        let fs_b_after = FileStorage::read_only(&machine_b, Defaults::default());
+        assert_eq!(
+            fs_b_after.read(find_setting("grid.cpsWarning").unwrap()),
+            Some(SettingValue::Int(29))
+        );
 
         let _ = fs::remove_dir_all(&machine_a);
         let _ = fs::remove_dir_all(&cache_a);
