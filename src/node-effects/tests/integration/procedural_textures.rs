@@ -811,3 +811,69 @@ fn image_node_roundtrips_hss_hash_and_ass_relative_path() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn image_node_warns_on_sha256_mismatch_while_still_generating_drawings() {
+    use hikari_node_effects::{FsImageSource, ProblemSeverity, hash_image_bytes};
+
+    let root = temp_dir("sha-mismatch");
+    let png = encode_png(32, 32, |x, _| {
+        if x < 16 {
+            [255, 255, 255, 255]
+        } else {
+            [0, 0, 0, 255]
+        }
+    });
+    fs::write(root.join("logo.png"), &png).unwrap();
+    let real_sha = hash_image_bytes(&png);
+    let stale_sha = "0".repeat(64);
+    assert_ne!(real_sha, stale_sha);
+    let port = FsImageSource::new(&root, Some(&root));
+
+    let graph = format!(
+        r##"{{"format": 1, "nodes": [
+    {{"id": "syl", "type": "units.for_each", "fields": {{"unit": "syl"}}}},
+    {{"id": "img_ok", "type": "textures.image", "fields": {{"file": "logo.png {real_sha}", "repeat": "tile"}}}},
+    {{"id": "img_stale", "type": "textures.image", "fields": {{"file": "logo.png {stale_sha}", "repeat": "tile"}}}},
+    {{"id": "mix", "type": "textures.mix", "fields": {{"op": "maximum"}}}},
+    {{"id": "lv", "type": "units.texture_levels", "fields": {{"levels": 2, "colours": ["#000000", "#FFFFFF"], "region": "line", "cell": 4}}}},
+    {{"id": "an", "type": "tags.tag", "fields": {{"tag": "raw", "text": "\\an7\\pos(0,0)"}}}},
+    {{"id": "emit", "type": "output.emit"}}],
+  "wires": [
+    {{"from": "img_ok.texture", "to": "mix.a"}},
+    {{"from": "img_stale.texture", "to": "mix.b"}},
+    {{"from": "syl.units", "to": "lv.units"}},
+    {{"from": "mix.texture", "to": "lv.texture"}},
+    {{"from": "lv.units", "to": "emit.units"}},
+    {{"from": "an.tags", "to": "emit.tags"}},
+    {{"from": "lv.drawing", "to": "emit.drawing"}}]}}"##
+    );
+
+    let ran = run_with_images(&graph, Some(&port), None, None);
+    assert!(ran.ran, "warning must not abort generation");
+    assert!(
+        !ran.lines.is_empty(),
+        "mismatched SHA-256 must still generate drawings from current bytes"
+    );
+    assert!(
+        ran.problems
+            .iter()
+            .all(|p| p.severity == ProblemSeverity::Warning),
+        "expected only warnings: {:?}",
+        ran.problems
+    );
+    assert!(
+        ran.problems
+            .iter()
+            .any(|p| p.node == "img_stale" && p.message.contains("SHA-256")),
+        "expected warning on cached-hit stale node: {:?}",
+        ran.problems
+    );
+    assert!(
+        !ran.problems.iter().any(|p| p.node == "img_ok"),
+        "matching SHA-256 must not warn: {:?}",
+        ran.problems
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

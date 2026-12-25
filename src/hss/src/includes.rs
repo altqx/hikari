@@ -380,6 +380,21 @@ impl ResolverState {
                     }
                     self.blocks.push(HssBlock::Change(shifted));
                 }
+                HssBlock::Graph(graph) => {
+                    let mut graph = graph.clone();
+                    if is_included
+                        && let Some(updated) =
+                            crate::graph_scope::rewrite_graph_image_paths(&graph.body, |path| {
+                                if !is_absolute_path(path) {
+                                    *path = resolve_relative(file_path, path);
+                                }
+                            })
+                    {
+                        graph.body = updated;
+                        graph.meta.edited = true;
+                    }
+                    self.blocks.push(HssBlock::Graph(graph));
+                }
                 HssBlock::Comment(_) => {}
                 other => {
                     self.blocks.push(other.clone());
@@ -523,5 +538,64 @@ fn merge_mux_track(base: &MuxTrackBlock, over: &MuxTrackBlock) -> MuxTrackBlock 
         options: over.options.clone().or_else(|| base.options.clone()),
         extra_properties: extra,
         meta: over.meta.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::parse_hss;
+
+    struct MemResolver(HashMap<String, Vec<u8>>);
+
+    impl IncludeResolver for MemResolver {
+        fn load(&self, rel_path: &str) -> Result<Vec<u8>, IncludeError> {
+            self.0
+                .get(rel_path)
+                .cloned()
+                .ok_or_else(|| IncludeError::NotFound(rel_path.to_owned()))
+        }
+    }
+
+    #[test]
+    fn included_graph_rebases_textures_image_relative_paths_preserving_hash() {
+        let sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let root = "HikariSub Source 1\nseed: a2b3c4d5\ninclude: songs/op.hss\n";
+        let included = format!(
+            "\
+HikariSub Source 1
+seed: b2c3d4e5
+
+[graph h3m6k2qa] OpLogo
+body:
+  {{
+    \"format\": 1,
+    \"nodes\": [
+      {{\"id\": \"img\", \"type\": \"textures.image\", \"fields\": {{\"file\": \"art/logo.png {sha}\"}}}}
+    ],
+    \"wires\": []
+  }}
+"
+        );
+        let resolver = MemResolver(HashMap::from([(
+            "songs/op.hss".to_owned(),
+            included.into_bytes(),
+        )]));
+        let doc = parse_hss(root.as_bytes()).document;
+        let resolved = resolve_includes(&doc, "ep01.hss", &resolver, IncludeLimits::default())
+            .expect("includes resolve");
+        let graph = resolved
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                HssBlock::Graph(g) => Some(g),
+                _ => None,
+            })
+            .expect("included graph");
+        let body = graph.body.join("\n");
+        assert!(
+            body.contains(&format!("songs/art/logo.png {sha}")),
+            "expected rebased image path with hash, got:\n{body}"
+        );
     }
 }

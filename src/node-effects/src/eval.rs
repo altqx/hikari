@@ -954,8 +954,8 @@ pub(crate) fn compile(flat: NodeGraph, images: ImageLoading<'_>) -> Compiled {
                     }
                     ImageLoading::Load(Some(port)) => {
                         let raw = text_field("file");
-                        let (rel, _) = parse_image_file_field(&raw);
-                        if let Some(cached) = loaded_images.get(rel) {
+                        let (rel, expected_sha256) = parse_image_file_field(&raw);
+                        let loaded = if let Some(cached) = loaded_images.get(rel) {
                             Some(Arc::clone(cached))
                         } else {
                             match port
@@ -977,7 +977,21 @@ pub(crate) fn compile(flat: NodeGraph, images: ImageLoading<'_>) -> Compiled {
                                     None
                                 }
                             }
+                        };
+                        if let Some(img) = &loaded
+                            && let Some(expected) = expected_sha256
+                            && img.sha256 != expected
+                        {
+                            c.problems.push(NodeEffectProblem {
+                                node: g.id.clone(),
+                                line: None,
+                                message: format!(
+                                    "image \"{rel}\" changed on disk since its SHA-256 was recorded"
+                                ),
+                                severity: ProblemSeverity::Warning,
+                            });
                         }
+                        loaded
                     }
                 };
                 if let Some(image) = decoded {
@@ -4381,11 +4395,16 @@ pub fn run_node_effect(
         }
     };
     let compiled = compile(flat, ImageLoading::Load(options.images));
-    if !compiled.problems.is_empty() {
+    if compiled
+        .problems
+        .iter()
+        .any(|p| p.severity == ProblemSeverity::Error)
+    {
         run.problems = compiled.problems;
         run.seconds = began.elapsed().as_secs_f64();
         return run;
     }
+    run.problems.extend(compiled.problems.iter().cloned());
     if !options.trust_lua {
         for &lua_idx in &compiled.lua {
             if plugin_of_node_type(&compiled.nodes[lua_idx].graph.node_type).is_none() {
@@ -4397,7 +4416,11 @@ pub fn run_node_effect(
                 });
             }
         }
-        if !run.problems.is_empty() {
+        if run
+            .problems
+            .iter()
+            .any(|p| p.severity == ProblemSeverity::Error)
+        {
             run.seconds = began.elapsed().as_secs_f64();
             return run;
         }

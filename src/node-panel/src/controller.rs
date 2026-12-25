@@ -25,14 +25,14 @@ use hikari_node_effects::{
     input_label, is_generated_by, is_graph_name, is_lua_node, is_same_source,
     is_typesetting_source, laid_out_graph, line_ref_in, lines_with_a_maker, node_catalogue,
     node_field, node_graph_presets, node_ports, node_spec, node_tag_names, node_tag_spec,
-    nodes_in_frame, parse_graph, plugin_nodes, plugin_of_node_type, port_type_name,
-    port_type_named, port_types_connect, project_node_graph_folder, reads_input, rename_graph,
-    run_node_effect, runs_its_own_graphs, set_graph_style, stored_choice, strip_image_file_hash,
-    typesetting_graphs, validate_graph, wire_refusal, with_field_on_nodes, with_frame,
-    with_frame_moved, with_frame_renamed, with_frame_reshaped, with_graph_at, with_input_shown,
-    with_node_disconnected, with_node_on_wire, with_node_renamed, with_nodes_bypassed,
-    with_nodes_collapsed, with_nodes_moved, with_pasted, with_reroute, with_reroute_moved,
-    with_snippet, with_wire, without_frame, without_node, without_reroute,
+    nodes_in_frame, parse_graph, parse_image_file_field, plugin_nodes, plugin_of_node_type,
+    port_type_name, port_type_named, port_types_connect, project_node_graph_folder, reads_input,
+    rename_graph, run_node_effect, runs_its_own_graphs, set_graph_style, stored_choice,
+    strip_image_file_hash, typesetting_graphs, validate_graph, wire_refusal, with_field_on_nodes,
+    with_frame, with_frame_moved, with_frame_renamed, with_frame_reshaped, with_graph_at,
+    with_input_shown, with_node_disconnected, with_node_on_wire, with_node_renamed,
+    with_nodes_bypassed, with_nodes_collapsed, with_nodes_moved, with_pasted, with_reroute,
+    with_reroute_moved, with_snippet, with_wire, without_frame, without_node, without_reroute,
 };
 use hikari_seams::{
     AudioPeaksPort, GlyphOutlinePort, LuaNodeExecutor, NodeCall, NodePortSpec, NodePortType,
@@ -949,11 +949,16 @@ impl NodeEffectsController {
     }
 
     fn image_source(&self) -> Option<Arc<dyn ImageSourcePort>> {
-        let folder = self
+        let file = self
             .document_path
             .as_deref()
-            .and_then(Path::parent)
             .filter(|p| !p.as_os_str().is_empty())?;
+        let abs = std::path::absolute(file).ok();
+        let folder = abs
+            .as_deref()
+            .and_then(Path::parent)
+            .or_else(|| file.parent())
+            .unwrap_or(Path::new("."));
         Some(Arc::new(FsImageSource::new(
             folder,
             self.project_root.as_deref(),
@@ -3505,7 +3510,8 @@ impl NodeEffectsController {
                 && field == "file"
                 && let Some(raw) = j.as_str()
             {
-                let rel = strip_image_file_hash(raw).replace('\\', "/");
+                let (raw_rel, raw_hash) = parse_image_file_field(raw);
+                let rel = raw_rel.replace('\\', "/");
                 let normalized = if runs_its_own_graphs(session.document()) {
                     if !rel.is_empty()
                         && let Some(port) = self.image_source()
@@ -3513,7 +3519,17 @@ impl NodeEffectsController {
                     {
                         format_image_file_hss(&rel, &hash_image_bytes(&bytes))
                     } else {
-                        raw.to_owned()
+                        let prev_rel = n
+                            .fields
+                            .get("file")
+                            .and_then(Value::as_str)
+                            .map(|s| strip_image_file_hash(s).replace('\\', "/"));
+                        match raw_hash {
+                            Some(sha) if prev_rel.as_deref() == Some(rel.as_str()) => {
+                                format_image_file_hss(&rel, sha)
+                            }
+                            _ => rel,
+                        }
                     }
                 } else {
                     rel
@@ -5327,6 +5343,25 @@ mod tests {
         assert_eq!(
             hss_node.fields["file"].as_str(),
             Some(format!("art/logo.png {digest}").as_str())
+        );
+
+        c.set_field(
+            &hss_img,
+            "file",
+            &Value::String(format!("art\\missing.png {digest}")),
+            &hss_session,
+        );
+        let edited_node = c
+            .view()
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|n| n.id == hss_img)
+            .unwrap();
+        assert_eq!(
+            edited_node.fields["file"].as_str(),
+            Some("art/missing.png"),
+            "editing to an unreadable path must strip the stale SHA-256 and normalize slashes"
         );
 
         let _ = std::fs::remove_dir_all(&root);

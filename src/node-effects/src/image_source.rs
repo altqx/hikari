@@ -196,6 +196,19 @@ fn is_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+fn header_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    limits
+}
+
+fn decode_limits() -> Limits {
+    let mut limits = header_limits();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits
+}
+
 /// Decodes image bytes with size, dimension, and pixel-count bounds.
 pub fn decode_image_bytes(bytes: &[u8]) -> Result<DecodedImage, ImageLoadError> {
     if bytes.len() > MAX_IMAGE_FILE_BYTES {
@@ -204,9 +217,10 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Result<DecodedImage, ImageLoadError> 
         });
     }
     let sha256 = hash_image_bytes(bytes);
-    let reader = ImageReader::new(Cursor::new(bytes))
+    let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| ImageLoadError::Decode(e.to_string()))?;
+    reader.limits(header_limits());
     let (width, height) = reader
         .into_dimensions()
         .map_err(|e| ImageLoadError::Decode(e.to_string()))?;
@@ -221,11 +235,7 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Result<DecodedImage, ImageLoadError> 
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| ImageLoadError::Decode(e.to_string()))?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
-    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
-    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
-    reader.limits(limits);
+    reader.limits(decode_limits());
     let decoded = reader
         .decode()
         .map_err(|e| ImageLoadError::Decode(e.to_string()))?
