@@ -1067,10 +1067,14 @@ pub(crate) fn op_audio_silence_segments(host: &ApiHost<'_>, params: &Value) -> A
         offset += count;
     }
 
-    let has_speech = runs.iter().any(|r| !r.is_silence);
-    if has_speech && min_silence_ms > 0 {
-        for run in &mut runs {
-            if run.is_silence && run.duration_ms() < min_silence_ms {
+    let run_count = runs.len();
+    if run_count >= 3 && min_silence_ms > 0 {
+        for (idx, run) in runs.iter_mut().enumerate() {
+            if idx > 0
+                && idx + 1 < run_count
+                && run.is_silence
+                && run.duration_ms() < min_silence_ms
+            {
                 run.is_silence = false;
             }
         }

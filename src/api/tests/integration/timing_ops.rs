@@ -425,6 +425,36 @@ fn audio_silence_segments_detects_speech_silence_and_enforces_thresholds() {
     assert_eq!(split_speech["truncated"], json!(true));
     assert_eq!(split_speech["segments"].as_array().unwrap().len(), 1);
 
+    let boundary_audio = synthetic_audio(16_000, 1_000, &[(100, 900, 16_000)]);
+    let mut boundary_media = TestMedia {
+        audio: Some(boundary_audio),
+        ..TestMedia::default()
+    };
+    let mut boundary_host = ApiHost {
+        media: Some(&mut boundary_media),
+        ..ApiHost::default()
+    };
+    let boundary = api
+        .call(
+            &mut boundary_host,
+            &caller,
+            "audio.silence_segments",
+            &json!({
+                "startMs": 0,
+                "endMs": 1000,
+                "thresholdDb": -30.0,
+                "minSilenceMs": 300,
+                "minSpeechMs": 100,
+                "windowMs": 20,
+            }),
+        )
+        .unwrap();
+    let bsegs = boundary["segments"].as_array().unwrap();
+    assert_eq!(bsegs.len(), 3, "boundary={bsegs:?}");
+    assert_eq!(bsegs[0]["kind"], json!("silence"));
+    assert_eq!(bsegs[1]["kind"], json!("speech"));
+    assert_eq!(bsegs[2]["kind"], json!("silence"));
+
     media.audio = None;
     let mut no_audio_host = ApiHost {
         media: Some(&mut media),
@@ -622,6 +652,39 @@ Dialogue: 1,0:00:01.50,0:00:03.50,Sign,,0,0,0,,Overlay on layer 1
         assert!(docs.session_mut_ref().undo());
         assert_eq!(docs.line_times(), before);
     }
+
+    let zero_script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Prev
+Dialogue: 0,0:00:01.50,0:00:01.50,Default,,0,0,0,,Zero
+";
+    for strategy in ["trim_next", "midpoint"] {
+        let mut docs = TestDocs::from_ass(zero_script);
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "timing.fix_overlaps",
+            &json!({ "strategy": strategy }),
+        )
+        .unwrap();
+        let times = docs.line_times();
+        assert!(
+            times[1].1 >= 1500,
+            "zero-duration line moved earlier under {strategy}: {times:?}"
+        );
+    }
 }
 
 #[test]
@@ -692,6 +755,87 @@ Dialogue: 0,0:00:03.30,0:00:04.00,Default,,0,0,0,,Three
         String::from_utf8_lossy(&docs.session_ref().document().line(LineId(1)).unwrap().text)
             .into_owned();
     assert_eq!(undone_text1, r"{\t(0,500,\alpha&H00&)}One");
+
+    let asym_script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,First
+Dialogue: 0,0:00:02.10,0:00:03.00,Default,,0,0,0,,Second
+";
+    {
+        let mut docs = TestDocs::from_ass(asym_script);
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "timing.apply_lead",
+            &json!({ "leadOutMs": 200, "leadInMs": 20, "minGapMs": 0 }),
+        )
+        .unwrap();
+        let times = docs.line_times();
+        assert_eq!(times[0], (1, 980, 2080));
+        assert_eq!(times[1], (2, 2080, 3200));
+    }
+    {
+        let mut docs = TestDocs::from_ass(asym_script);
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "timing.apply_lead",
+            &json!({ "leadOutMs": 20, "leadInMs": 200, "minGapMs": 0 }),
+        )
+        .unwrap();
+        let times = docs.line_times();
+        assert_eq!(times[0], (1, 800, 2020));
+        assert_eq!(times[1], (2, 2020, 3020));
+    }
+
+    let subset_script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Unselected prev
+Dialogue: 0,0:00:01.05,0:00:02.00,Default,,0,0,0,,Selected mid
+Dialogue: 0,0:00:02.05,0:00:03.00,Default,,0,0,0,,Unselected next
+";
+    {
+        let mut docs = TestDocs::from_ass(subset_script);
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "timing.apply_lead",
+            &json!({ "lines": [2], "leadInMs": 100, "leadOutMs": 100, "minGapMs": 20, "preventOverlaps": true }),
+        )
+        .unwrap();
+        let times = docs.line_times();
+        assert_eq!(times[0], (1, 0, 1000));
+        assert_eq!(times[1], (2, 1020, 2030));
+        assert_eq!(times[2], (3, 2050, 3000));
+    }
 }
 
 #[test]
@@ -825,4 +969,65 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,{\\i1}Good night{\\i0}
     assert_eq!(review.edits.len(), 1);
     assert!(docs.session_mut_ref().undo());
     assert_eq!(docs.line_times(), before);
+
+    let sparse_script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.50,0:00:01.00,Default,,0,0,0,,Alpha
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Beta
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Gamma
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Delta
+";
+    let mut sparse_docs = TestDocs::from_ass(sparse_script);
+    let mut sparse_aligner = TestAligner {
+        programs: vec!["whisperx".to_owned()],
+        result: AlignResult {
+            outcome: "aligned".to_owned(),
+            message: String::new(),
+            words: vec![
+                AlignedWord {
+                    text: "Alpha".to_owned(),
+                    start_ms: -50,
+                    end_ms: 820,
+                },
+                AlignedWord {
+                    text: "Beta".to_owned(),
+                    start_ms: 1120,
+                    end_ms: 1840,
+                },
+            ],
+        },
+        seen: Vec::new(),
+    };
+    let mut sparse_host = ApiHost {
+        documents: Some(&mut sparse_docs),
+        align: Some(&mut sparse_aligner),
+        ..ApiHost::default()
+    };
+    let sparse = api
+        .call(
+            &mut sparse_host,
+            &caller,
+            "align.run",
+            &json!({ "program": "auto" }),
+        )
+        .unwrap();
+    assert_eq!(sparse["words"][0]["startMs"], json!(0));
+    assert_eq!(sparse["affectedCount"], json!(2));
+    assert_eq!(
+        sparse_docs.line_times(),
+        vec![
+            (1, 0, 820),
+            (2, 1120, 1840),
+            (3, 2000, 3000),
+            (4, 3000, 4000),
+        ]
+    );
 }

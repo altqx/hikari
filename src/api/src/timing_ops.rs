@@ -783,32 +783,34 @@ pub(crate) fn op_timing_fix_overlaps(
             let next_min = min_duration_ms.min((next.end - next.start).max(10));
             let prev_before = (prev.start, prev.end);
             let next_before = (next.start, next.end);
+            let min_prev_end = snap_cs(prev.start + prev_min).min(prev.end);
+            let max_next_start = snap_cs(next.end - next_min).max(next.start);
 
             match strategy {
                 "trim_previous" => {
                     let target_end = snap_cs(next.start - min_gap_ms);
-                    prev.end = target_end.max(snap_cs(prev.start + prev_min));
+                    prev.end = target_end.max(min_prev_end).min(prev.end);
                     if prev.end + min_gap_ms > next.start {
-                        let max_next_start = snap_cs(next.end - next_min);
                         let pushed = snap_cs(prev.end + min_gap_ms);
                         next.start = pushed.min(max_next_start).max(next.start);
                     }
                 }
                 "trim_next" => {
                     let target_start = snap_cs(prev.end + min_gap_ms);
-                    next.start = target_start.min(snap_cs(next.end - next_min));
+                    next.start = target_start.min(max_next_start).max(next.start);
                     if prev.end + min_gap_ms > next.start {
-                        let min_prev_end = snap_cs(prev.start + prev_min);
-                        prev.end = snap_cs(next.start - min_gap_ms).max(min_prev_end);
+                        prev.end = snap_cs(next.start - min_gap_ms)
+                            .max(min_prev_end)
+                            .min(prev.end);
                     }
                 }
                 "midpoint" => {
                     let mid = (prev.end + next.start) / 2;
                     let half_gap = min_gap_ms / 2;
                     let target_prev_end = snap_cs(mid - half_gap);
-                    prev.end = target_prev_end.max(snap_cs(prev.start + prev_min));
+                    prev.end = target_prev_end.max(min_prev_end).min(prev.end);
                     let target_next_start = snap_cs(prev.end + min_gap_ms);
-                    next.start = target_next_start.min(snap_cs(next.end - next_min));
+                    next.start = target_next_start.min(max_next_start).max(next.start);
                 }
                 "shift_next" => {
                     let delta = snap_cs(violation);
@@ -902,7 +904,7 @@ pub(crate) fn op_timing_apply_lead(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let (doc_id, expected_rev) = check_writable_and_revision(host, caller, params, dry_run)?;
-    let targets = {
+    let (targets, immutable_by_layer) = {
         let session = host
             .documents
             .as_deref()
@@ -913,7 +915,23 @@ pub(crate) fn op_timing_apply_lead(
                     "No open Document is available.",
                 ))
             })?;
-        select_target_lines(session, params)?
+        let targets = select_target_lines(session, params)?;
+        let target_ids: BTreeSet<LineId> = targets.iter().map(|(_, l)| l.id).collect();
+        let include_comments = params
+            .get("includeComments")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let mut by_layer: BTreeMap<i64, Vec<(i64, i64)>> = BTreeMap::new();
+        for line in session.document().lines() {
+            if target_ids.contains(&line.id) || (!include_comments && line.comment) {
+                continue;
+            }
+            by_layer
+                .entry(line.layer.value)
+                .or_default()
+                .push((ms_of(&line.start), ms_of(&line.end)));
+        }
+        (targets, by_layer)
     };
 
     let prevent_overlaps = params
@@ -941,9 +959,11 @@ pub(crate) fn op_timing_apply_lead(
         shifted_end: i64,
         start: i64,
         end: i64,
+        immutable_next_start: Option<i64>,
         text: Vec<u8>,
     }
 
+    let required_gap = min_gap_ms.unwrap_or(0);
     let mut groups: BTreeMap<i64, Vec<LeadLine>> = BTreeMap::new();
     for (row, line) in &targets {
         let orig_start = ms_of(&line.start);
@@ -951,8 +971,47 @@ pub(crate) fn op_timing_apply_lead(
         let min_dur = min_duration_ms.min((orig_end - orig_start).max(10));
         let shifted_start = snap_cs(orig_start + shift_ms);
         let shifted_end = snap_cs(orig_end + shift_ms).max(shifted_start + min_dur);
-        let start = snap_cs(shifted_start - lead_in_ms);
-        let end = snap_cs(shifted_end + lead_out_ms).max(start + min_dur);
+        let mut start = snap_cs(shifted_start - lead_in_ms);
+        let mut end = snap_cs(shifted_end + lead_out_ms).max(start + min_dur);
+
+        let mut immutable_next_start = None;
+        if let Some(neighbors) = immutable_by_layer.get(&line.layer.value) {
+            let prev_bound = neighbors
+                .iter()
+                .filter(|&&(_, u_end)| {
+                    u_end <= shifted_start && (shift_ms != 0 || u_end <= orig_start)
+                })
+                .map(|&(_, u_end)| u_end)
+                .max();
+            let next_bound = neighbors
+                .iter()
+                .filter(|&&(u_start, _)| {
+                    u_start >= shifted_end && (shift_ms != 0 || u_start >= orig_end)
+                })
+                .map(|&(u_start, _)| u_start)
+                .min();
+            immutable_next_start = next_bound;
+
+            if prevent_overlaps || min_gap_ms.is_some() {
+                if let Some(p_end) = prev_bound
+                    && start < p_end + required_gap
+                    && (start < shifted_start || min_gap_ms.is_some())
+                {
+                    start = snap_cs(p_end + required_gap)
+                        .max(start)
+                        .min(snap_cs(end - min_dur));
+                }
+                if let Some(n_start) = next_bound
+                    && end + required_gap > n_start
+                    && (end > shifted_end || min_gap_ms.is_some())
+                {
+                    end = snap_cs(n_start - required_gap)
+                        .min(end)
+                        .max(snap_cs(start + min_dur));
+                }
+            }
+        }
+
         groups.entry(line.layer.value).or_default().push(LeadLine {
             id: line.id,
             row: *row,
@@ -962,11 +1021,11 @@ pub(crate) fn op_timing_apply_lead(
             shifted_end,
             start,
             end,
+            immutable_next_start,
             text: line.text.clone(),
         });
     }
 
-    let required_gap = min_gap_ms.unwrap_or(0);
     let mut all_lines: Vec<LeadLine> = Vec::with_capacity(targets.len());
 
     for (_, mut track) in groups {
@@ -983,29 +1042,58 @@ pub(crate) fn op_timing_apply_lead(
             {
                 let prev_min = min_duration_ms.min((prev.orig_end - prev.orig_start).max(10));
                 let next_min = min_duration_ms.min((next.orig_end - next.orig_start).max(10));
-                let prev_expanded = prev.end > prev.shifted_end;
-                let next_expanded = next.start < next.shifted_start;
+                let prev_wanted = prev.end;
+                let next_wanted = next.start;
+                let prev_expanded = prev_wanted > prev.shifted_end;
+                let next_expanded = next_wanted < next.shifted_start;
+                let min_prev_end = snap_cs(prev.start + prev_min);
+                let max_next_start = snap_cs(next.end - next_min);
 
                 if prev_expanded && next_expanded && prev.shifted_end <= next.shifted_start {
                     let mid = (prev.shifted_end + next.shifted_start) / 2;
                     let half = required_gap / 2;
-                    prev.end = snap_cs(mid - half).max(snap_cs(prev.start + prev_min));
-                    next.start = snap_cs(prev.end + required_gap).min(snap_cs(next.end - next_min));
+                    let cand_prev = snap_cs(mid - half);
+                    let cand_next = snap_cs(cand_prev + required_gap);
+
+                    if cand_next < next_wanted {
+                        next.start = next_wanted;
+                        prev.end = snap_cs(next.start - required_gap)
+                            .min(prev_wanted)
+                            .max(min_prev_end);
+                    } else if cand_prev > prev_wanted {
+                        prev.end = prev_wanted;
+                        next.start = snap_cs(prev.end + required_gap)
+                            .max(next_wanted)
+                            .min(max_next_start);
+                    } else {
+                        prev.end = cand_prev.min(prev_wanted).max(min_prev_end);
+                        next.start = snap_cs(prev.end + required_gap)
+                            .max(next_wanted)
+                            .min(max_next_start);
+                    }
                 } else if prev_expanded {
-                    prev.end =
-                        snap_cs(next.start - required_gap).max(snap_cs(prev.start + prev_min));
+                    prev.end = snap_cs(next.start - required_gap)
+                        .min(prev_wanted)
+                        .max(min_prev_end);
                 } else if next_expanded {
-                    next.start = snap_cs(prev.end + required_gap).min(snap_cs(next.end - next_min));
+                    next.start = snap_cs(prev.end + required_gap)
+                        .max(next_wanted)
+                        .min(max_next_start);
                 } else {
-                    prev.end =
-                        snap_cs(next.start - required_gap).max(snap_cs(prev.start + prev_min));
+                    prev.end = snap_cs(next.start - required_gap)
+                        .min(prev_wanted)
+                        .max(min_prev_end);
                 }
             }
 
             if let Some(close_max) = max_gap_close_ms {
-                let gap = next.start - prev.end;
+                let bound_start = match prev.immutable_next_start {
+                    Some(imm) if imm < next.start => imm,
+                    _ => next.start,
+                };
+                let gap = bound_start - prev.end;
                 if gap > required_gap && gap <= close_max {
-                    prev.end = snap_cs(next.start - required_gap);
+                    prev.end = snap_cs(bound_start - required_gap);
                 }
             }
         }
@@ -1196,9 +1284,14 @@ fn map_words_to_lines(
         if remaining_lines > 0 && !tokens.is_empty() {
             let mut matched_end = start_idx;
             let mut probe = start_idx;
-            let lookahead_limit = (start_idx + tokens.len() + 3).min(max_end_idx);
+            let lookahead_limit = (start_idx + tokens.len() + 3)
+                .min(max_end_idx.max(start_idx + 1))
+                .min(word_norms.len());
             let mut hits = 0usize;
             for tok in tokens {
+                if probe >= lookahead_limit {
+                    break;
+                }
                 if let Some(rel) = word_norms[probe..lookahead_limit].iter().position(|w| {
                     !w.is_empty()
                         && (w == tok || w.contains(tok.as_str()) || tok.contains(w.as_str()))
@@ -1209,9 +1302,7 @@ fn map_words_to_lines(
                 }
             }
             if hits > 0 {
-                end_idx = matched_end
-                    .max(start_idx + 1)
-                    .min(max_end_idx.max(start_idx + 1));
+                end_idx = matched_end.max(start_idx + 1).min(lookahead_limit);
             }
         }
 
@@ -1423,10 +1514,12 @@ pub(crate) fn op_align_run(
         .words
         .iter()
         .map(|w| {
+            let start_ms = w.start_ms.max(0);
+            let end_ms = w.end_ms.max(start_ms);
             json!({
                 "text": w.text,
-                "startMs": w.start_ms,
-                "endMs": w.end_ms,
+                "startMs": start_ms,
+                "endMs": end_ms,
             })
         })
         .collect();

@@ -429,7 +429,9 @@ impl MediaHost for MediaPort<'_> {
         if rate <= 0 {
             return None;
         }
-        let first = (i128::from(start_ms) * rate / 1000).max(0) as i64;
+        let total_samples = audio.sample_count().max(0);
+        let first_wide = (i128::from(start_ms) * rate / 1000).clamp(0, i128::from(total_samples));
+        let first = i64::try_from(first_wide).unwrap_or(total_samples);
         let span = i128::from(end_ms) - i128::from(start_ms);
         let count_wide = (span * rate / 1000).max(1);
         if count_wide > i128::from(MAX_RMS_SAMPLES) {
