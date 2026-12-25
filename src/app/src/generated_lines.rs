@@ -1018,8 +1018,23 @@ animations: bake
                 video_size: Some((1920, 1080)),
                 ..Inputs::default()
             };
-            let made = generators.run_job(&hss, None, |job| {
-                hikari_hss_compile::compile_file(job).unwrap().bytes
+            let made = generators.run(&hss, |generators| {
+                hikari_hss_compile::compile_file(&CompileJob {
+                    file: &hss,
+                    project: None,
+                    output: &ass,
+                    target: hikari_hss_compile::Target::Ass {
+                        include_sources: false,
+                        embed_fonts: false,
+                    },
+                    forced_only: false,
+                    no_sdh: false,
+                    app_version: &crate::app_version(),
+                    export: hikari_export::ExportOptions::default(),
+                    generators,
+                })
+                .unwrap()
+                .bytes
             });
             let by_hand = String::from_utf8(made).unwrap().replace("Split", "Hand");
             fs::write(&ass, &by_hand).unwrap();
