@@ -10,11 +10,11 @@ use hikari_shell::{CommandRegistry, active_theme, colour_to_rgba};
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFont, UiFontStyled};
 use serde_json::Value;
 
+use super::clear;
 use super::component::{ComponentResult, progress_text};
 use super::sub_agent::scope_text;
 use super::threads::chip;
-use super::timeline::{card, link_button, money_text, token_text};
-use super::{AgentPanelView, clear};
+use super::timeline::{TimelineView, card, link_button, money_text, token_text};
 use crate::direction::{flow_row, padded};
 use crate::widgets::ScrollBox;
 use crate::{tr_cx, tr_fmt_cx};
@@ -205,7 +205,7 @@ fn mono_box(text: String, cx: &App) -> Div {
         .child(text)
 }
 
-impl AgentPanelView {
+impl TimelineView {
     fn expanded_has(&self, index: usize, tag: u32) -> bool {
         self.expanded.contains(&(index, tag))
     }

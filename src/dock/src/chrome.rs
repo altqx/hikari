@@ -342,12 +342,26 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
         panel: AnyView,
         group: &TabGroupContext,
         _window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> AnyElement {
         if group.is_collapsed() {
             return Empty.into_any_element();
         }
-        cached_panel_view(panel)
+        let self_cached = group
+            .active_panel()
+            .and_then(|active| self.a11y.catalog.get(active.panel_name(cx)))
+            .is_some_and(|entry| entry.self_cached());
+        if self_cached {
+            div()
+                .size_full()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(panel)
+                .into_any_element()
+        } else {
+            cached_panel_view(panel)
+        }
     }
 
     fn render_drop_indicator(

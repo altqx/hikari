@@ -27,7 +27,7 @@ use crate::thread::{
 use crate::{AiApiHost, ApiCaller, ApiError, SettledCall, api_errors};
 use hikari_document::DocumentId;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
@@ -266,6 +266,7 @@ struct Inner {
     host: Option<WeakSidecarHost>,
     live: BTreeSet<String>,
     on_thread_changed: Option<ThreadChangedCb>,
+    on_stream_chunk: Option<ThreadChangedCb>,
     on_threads_changed: Option<ThreadsChangedCb>,
     on_asked: Option<AskedCb>,
     on_summarised: Option<SummarisedCb>,
@@ -723,6 +724,7 @@ impl AgentThreads {
                     host: None,
                     live: BTreeSet::new(),
                     on_thread_changed: None,
+                    on_stream_chunk: None,
                     on_threads_changed: None,
                     on_asked: None,
                     on_summarised: None,
@@ -733,6 +735,88 @@ impl AgentThreads {
 
     pub fn on_thread_changed(&self, cb: ThreadChangedCb) {
         self.state.inner.lock().expect("threads").on_thread_changed = Some(cb);
+    }
+
+    pub fn on_stream_chunk(&self, cb: ThreadChangedCb) {
+        self.state.inner.lock().expect("threads").on_stream_chunk = Some(cb);
+    }
+
+    pub fn handle_session_update(&self, params: &Value) {
+        self.session_update(params);
+    }
+
+    pub fn begin_session_stream(&self, id: &str) -> bool {
+        let cb = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            if !inner.threads.contains_key(id) {
+                return false;
+            }
+            inner
+                .runs
+                .entry(id.to_owned())
+                .or_insert_with(|| Run::new(0, false));
+            inner.on_thread_changed.clone()
+        };
+        if let Some(cb) = cb {
+            cb(id);
+        }
+        true
+    }
+
+    pub fn end_session_stream(&self, id: &str) {
+        let cb = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            inner.runs.remove(id);
+            inner.on_thread_changed.clone()
+        };
+        if let Some(cb) = cb {
+            cb(id);
+        }
+    }
+
+    pub fn streaming_tail(&self, id: &str) -> Option<(String, String)> {
+        let inner = self.state.inner.lock().expect("threads");
+        if !inner.runs.contains_key(id) {
+            return None;
+        }
+        let t = inner.threads.get(id)?;
+        let last = t.items.last()?;
+        let kind = string_at(last, "kind");
+        if !matches!(kind, "text" | "thought")
+            || last.get("citations").is_some()
+            || last.get("searchSuggestions").is_some()
+        {
+            return None;
+        }
+        Some((kind.to_owned(), string_at(last, "text").to_owned()))
+    }
+
+    pub fn attention_counts(&self) -> (usize, usize) {
+        let inner = self.state.inner.lock().expect("threads");
+        let mut ask_parents: HashSet<&str> = HashSet::new();
+        for ask in inner.asks.values() {
+            if let Some(t) = inner.threads.get(&ask.thread) {
+                if let Some(task) = &t.task {
+                    ask_parents.insert(task.parent.as_str());
+                } else {
+                    ask_parents.insert(ask.thread.as_str());
+                }
+            }
+        }
+        let mut needs_approval = 0usize;
+        let mut running = 0usize;
+        for (id, t) in &inner.threads {
+            if t.task.is_some() || t.archived {
+                continue;
+            }
+            if ask_parents.contains(id.as_str()) {
+                needs_approval += 1;
+            }
+            if inner.runs.contains_key(id) {
+                running += 1;
+            }
+        }
+        (needs_approval, running)
     }
 
     pub fn on_threads_changed(&self, cb: ThreadsChangedCb) {
@@ -1308,6 +1392,12 @@ impl AgentThreads {
         let hits = self.search_in_memory(&query, &filter);
         cb(hits);
         true
+    }
+
+    pub fn flush_store(&self) {
+        if let Some(ref store) = self.state.store {
+            store.lock().expect("store").flush();
+        }
     }
 
     fn search_in_memory(&self, query: &str, filter: &ThreadFilter) -> Vec<ThreadSearchHit> {
@@ -2283,6 +2373,24 @@ impl AgentThreads {
         }
     }
 
+    fn touch_stream_chunk(&self, id: &str) {
+        let now = self.now_ms();
+        let cb = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let Some(t) = inner.threads.get_mut(id) else {
+                return;
+            };
+            t.updated = now;
+            inner
+                .on_stream_chunk
+                .clone()
+                .or_else(|| inner.on_thread_changed.clone())
+        };
+        if let Some(cb) = cb {
+            cb(id);
+        }
+    }
+
     fn touch_id(&self, id: &str) {
         let now = self.now_ms();
         let (snap, cb) = {
@@ -3065,9 +3173,15 @@ impl AgentThreads {
             return;
         }
 
+        enum UpdateEmit {
+            None,
+            StreamChunk,
+            Full,
+        }
+
         let search_service = self.requests().and_then(|r| r.search_service());
         let cfg = self.config();
-        let should_touch = {
+        let emit = {
             let mut inner = self.state.inner.lock().expect("threads");
             if !inner.threads.contains_key(&session_id) {
                 return;
@@ -3079,7 +3193,7 @@ impl AgentThreads {
                         .map(|c| string_at(c, "text"))
                         .unwrap_or("");
                     if text.is_empty() {
-                        false
+                        UpdateEmit::None
                     } else {
                         let item_kind = if kind == "agent_thought_chunk" {
                             "thought"
@@ -3087,6 +3201,11 @@ impl AgentThreads {
                             "text"
                         };
                         let t = inner.threads.get_mut(&session_id).expect("thread");
+                        let prev_was_tail = t.items.last().is_some_and(|last| {
+                            matches!(string_at(last, "kind"), "text" | "thought")
+                                && last.get("citations").is_none()
+                                && last.get("searchSuggestions").is_none()
+                        });
                         let append_to_last = t
                             .items
                             .last()
@@ -3108,13 +3227,20 @@ impl AgentThreads {
                             t.items.push(json!({ "kind": item_kind, "text": text }));
                             (t.items.len() - 1, 0)
                         };
+                        let plain_tail = t.items[idx].get("citations").is_none()
+                            && t.items[idx].get("searchSuggestions").is_none();
                         if item_kind == "text"
                             && let Some(run) = inner.runs.get_mut(&session_id)
                             && run.answer_start.is_none()
                         {
                             run.answer_start = Some((idx, start_offset));
                         }
-                        true
+                        let tail_qualifies = inner.runs.contains_key(&session_id) && plain_tail;
+                        if tail_qualifies && (append_to_last == prev_was_tail) {
+                            UpdateEmit::StreamChunk
+                        } else {
+                            UpdateEmit::Full
+                        }
                     }
                 }
                 "tool_call" => {
@@ -3149,7 +3275,7 @@ impl AgentThreads {
                             .items
                             .push(item);
                     }
-                    true
+                    UpdateEmit::Full
                 }
                 "tool_call_update" => {
                     let call_id = string_at(update, "toolCallId").to_owned();
@@ -3198,7 +3324,7 @@ impl AgentThreads {
                             "output": clipped(&output, OUTPUT_CHARS),
                         }));
                     }
-                    true
+                    UpdateEmit::Full
                 }
                 "plan" => {
                     let entries = update.get("entries").cloned().unwrap_or_else(|| json!([]));
@@ -3211,7 +3337,7 @@ impl AgentThreads {
                     } else {
                         t.items.push(json!({ "kind": "plan", "entries": entries }));
                     }
-                    true
+                    UpdateEmit::Full
                 }
                 "sources" => {
                     let answer_start = inner.runs.get(&session_id).and_then(|r| r.answer_start);
@@ -3306,7 +3432,7 @@ impl AgentThreads {
                     if reset_start && let Some(run) = inner.runs.get_mut(&session_id) {
                         run.answer_start = None;
                     }
-                    true
+                    UpdateEmit::Full
                 }
                 "search_failed" => {
                     let already = inner
@@ -3334,9 +3460,9 @@ impl AgentThreads {
                                 "service": string_at(update, "service"),
                                 "status": status,
                             }));
-                        true
+                        UpdateEmit::Full
                     } else {
-                        false
+                        UpdateEmit::None
                     }
                 }
                 "compacted" => {
@@ -3359,13 +3485,13 @@ impl AgentThreads {
                         t.context_tokens = a;
                     }
                     t.items.push(item);
-                    true
+                    UpdateEmit::Full
                 }
                 "compaction_failed" => {
                     if let Some(run) = inner.runs.get_mut(&session_id) {
                         run.compaction_failure = clipped(string_at(update, "reason"), OUTPUT_CHARS);
                     }
-                    false
+                    UpdateEmit::None
                 }
                 "history" => {
                     if let Some(msg) = update.get("message").filter(|v| v.is_object()) {
@@ -3376,13 +3502,15 @@ impl AgentThreads {
                             .history
                             .push(without_images(msg.clone()));
                     }
-                    false
+                    UpdateEmit::None
                 }
-                _ => false,
+                _ => UpdateEmit::None,
             }
         };
-        if should_touch {
-            self.touch_id(&session_id);
+        match emit {
+            UpdateEmit::None => {}
+            UpdateEmit::StreamChunk => self.touch_stream_chunk(&session_id),
+            UpdateEmit::Full => self.touch_id(&session_id),
         }
     }
 

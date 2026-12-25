@@ -1,57 +1,61 @@
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Pixels, Point, Rems, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, accesskit, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Point, Rems, Render, SharedString, Size, StyleRefinement,
+    Styled as _, Subscription, Task, Window, canvas, div, prelude::FluentBuilder as _, px,
     relative, rems, size,
 };
-use gpui_component::Sizable as _;
-use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, TextareaState};
 use hikari_ai::agent_controller::{
     AgentController, AgentPickerText, AttachedDoc, OpenThreadView, ThreadListItem,
 };
 use hikari_ai::model_picker::ModelPickerItem;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{
-    BODY_TEXT, Button, ButtonKind, ControlColours, ToolButton, ToolFill, focus_outline,
-    tab_focused, with_tooltip,
-};
+use hikari_shell::controls::{Button, ButtonKind};
 use hikari_shell::{
     CommandRegistry, EmptyStateView, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, I18nEntity, I18nHandle, LastDirMemory, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle, TextMenu,
-    ToastHandle, ToastLevel, active_theme, colour_to_rgba, panel_padding_px, program_direction,
+    FileFilter, I18nEntity, I18nHandle, LastDirMemory, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged,
+    SettingsHandle, ToastHandle, ToastLevel, active_theme, colour_to_rgba, program_direction,
 };
-use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
+use hikari_theme::{TypeRole, UiFontStyled};
 use serde_json::Value;
 
-use crate::direction::{flow_row, padded};
+use crate::direction::flow_row;
 use crate::model_picker::{ModelPickerEvent, ModelPickerView, model_picker_texts};
 use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
 mod answer;
 mod component;
+mod composer;
 mod controller_events;
+mod header;
+mod inspector;
 mod items;
 mod menus;
 mod popups;
+mod streaming_tail;
 mod sub_agent;
 mod threads;
 mod timeline;
 
+pub use composer::ComposerView;
+pub use header::PanelHeaderView;
+pub use inspector::StudioInspectorView;
 pub use items::{about_name, git_question};
+pub use streaming_tail::StreamingTailView;
+pub use threads::{ThreadRailView, ThreadScope, ThreadStatusFilter};
+pub use timeline::TimelineView;
 
-use popups::{
-    PopupAnchors, chip_remove_button, chooser_button, file_chip, mode_name_id, track_bounds,
-};
+use popups::PopupAnchors;
 
 pub const PANEL_AGENT: &str = "Agent";
 pub const CMD_SHOW_AI_AGENT: &str = "GLOBAL_SHOW_AI_AGENT";
@@ -65,9 +69,44 @@ pub const AGENT_COMPOSER_MAX_LINES: usize = 6;
 pub const AGENT_COMPOSER_LINE_HEIGHT_PX: f32 = 18.0;
 pub const AGENT_TIMELINE_MIN_HEIGHT_PX: f32 = 80.0;
 pub const AGENT_CHIP_FOLD_THRESHOLD: usize = 3;
-const COMPOSER_TEXT_INSET: f32 = 8.0;
-const COMPOSER_LINE_HEIGHT: Rems = rems(1.25);
+pub const COMPACT_MAX_WIDTH_PX: f32 = 480.0;
+pub const STUDIO_MIN_WIDTH_PX: f32 = 840.0;
+pub const SPLIT_RAIL_WIDTH_PX: f32 = 228.0;
+pub const STUDIO_RAIL_WIDTH_PX: f32 = 240.0;
+pub const STUDIO_INSPECTOR_WIDTH_PX: f32 = 260.0;
+pub const STUDIO_CONVERSATION_MAX_WIDTH_PX: f32 = 760.0;
+pub(super) const COMPOSER_TEXT_INSET: f32 = 8.0;
+pub(super) const COMPOSER_LINE_HEIGHT: Rems = rems(1.25);
 const EXPORT_TOAST_TTL: Duration = Duration::from_secs(6);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PanelLayoutTier {
+    #[default]
+    Compact,
+    Split,
+    Studio,
+}
+
+impl PanelLayoutTier {
+    pub fn from_width(width: Pixels) -> Self {
+        let w: f32 = width.into();
+        if w >= STUDIO_MIN_WIDTH_PX {
+            Self::Studio
+        } else if w >= COMPACT_MAX_WIDTH_PX {
+            Self::Split
+        } else {
+            Self::Compact
+        }
+    }
+}
+
+fn streaming_tail_height(panel_height: f32) -> f32 {
+    if panel_height <= 0.0 {
+        96.0
+    } else {
+        (panel_height - 180.0).clamp(56.0, 128.0)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComposerMetrics {
@@ -190,43 +229,45 @@ impl PanelRegistration for AgentPanelRegistration {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let controller = self.controller.clone();
         let entity = cx.new(|cx| AgentPanelView::new(controller, window, cx));
-        DockPanelEntry::new(meta, entity)
+        DockPanelEntry::new(meta, entity).with_self_cached(true)
     }
 }
 
-type RestoreCheckpointCb = Arc<dyn Fn(i64) + Send + Sync>;
+pub(super) type RestoreCheckpointCb = Arc<dyn Fn(i64) + Send + Sync>;
 
 pub struct AgentPanelView {
     focus_handle: FocusHandle,
     controller: AgentController,
     composer: Entity<TextareaState>,
     composer_placeholder: SharedString,
-    threads_list_open: bool,
+    header: Entity<PanelHeaderView>,
+    thread_rail: Entity<ThreadRailView>,
+    timeline: Entity<TimelineView>,
+    streaming_tail: Entity<StreamingTailView>,
+    composer_view: Entity<ComposerView>,
+    inspector: Entity<StudioInspectorView>,
+    layout_tier: PanelLayoutTier,
+    observed_tier: Rc<Cell<PanelLayoutTier>>,
+    last_panel_width: Rc<Cell<f32>>,
+    last_panel_height: Rc<Cell<f32>>,
+    forced_studio: bool,
+    compact_drawer_open: bool,
+    side_rail_open: bool,
+    inspector_open: bool,
     thread_search: Entity<InputState>,
     renaming_thread: Option<String>,
     rename: Entity<InputState>,
+    creating_group_for: Option<String>,
+    group_name: Entity<InputState>,
     confirm_delete_thread: Option<(String, String)>,
     model_picker: Entity<ModelPickerView>,
-    timeline_scroll: ScrollHandle,
-    threads_scroll: ScrollHandle,
-    timeline_count: usize,
-    timeline_unfolds: bool,
-    timeline_thread: String,
-    expanded: BTreeSet<(usize, u32)>,
-    replying: Option<u64>,
-    reply: Entity<InputState>,
-    restore_checkpoint_cb: Option<RestoreCheckpointCb>,
+    model_picker_refreshes: Cell<usize>,
     full_access_prompt: Option<bool>,
     anchors: Rc<PopupAnchors>,
-    expanded_details: BTreeSet<u64>,
-    answer: answer::AnswerState,
-    proposal_focus: FocusHandle,
-    proposal_wants_focus: bool,
-    download: component::ComponentDownload,
     _controller_events: Task<()>,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
-    _field_subs: [Subscription; 6],
+    _field_subs: [Subscription; 5],
 }
 
 impl EventEmitter<PanelEvent> for AgentPanelView {}
@@ -254,13 +295,19 @@ impl AgentPanelView {
         let _i18n_sub = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
-            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            .map(|i18n| {
+                cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
+                    this.notify_all_sub_views(cx);
+                    cx.notify();
+                })
+            });
         let _settings_sub =
             cx.try_global::<SettingsHandle>()
                 .map(|h| h.0.clone())
                 .map(|settings| {
-                    cx.subscribe(&settings, |_, _, event: &SettingsChanged, cx| {
+                    cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
                         if !event.is_only_about("audio.") {
+                            this.notify_all_sub_views(cx);
                             cx.notify();
                         }
                     })
@@ -270,8 +317,52 @@ impl AgentPanelView {
                 .auto_grow(1, AGENT_COMPOSER_MAX_LINES)
                 .submit_on_enter(true)
         });
-        let [thread_search, rename, reply] =
+        let [thread_search, rename, group_name] =
             std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
+        let anchors = Rc::new(PopupAnchors::default());
+        let weak_self = cx.entity().downgrade();
+        let focus_handle = cx.focus_handle();
+
+        let header = cx.new(|_| {
+            PanelHeaderView::new(
+                weak_self.clone(),
+                controller.clone(),
+                Rc::clone(&anchors),
+                PanelLayoutTier::Compact,
+                false,
+                false,
+            )
+        });
+        let thread_rail = cx.new(|cx| {
+            ThreadRailView::new(
+                weak_self.clone(),
+                controller.clone(),
+                thread_search.clone(),
+                window,
+                cx,
+            )
+        });
+        let timeline = cx.new(|cx| {
+            TimelineView::new(
+                weak_self.clone(),
+                focus_handle.clone(),
+                controller.clone(),
+                Rc::clone(&anchors),
+                window,
+                cx,
+            )
+        });
+        let streaming_tail = cx.new(|_| StreamingTailView::new());
+        let composer_view = cx.new(|_| {
+            ComposerView::new(
+                weak_self.clone(),
+                controller.clone(),
+                composer.clone(),
+                Rc::clone(&anchors),
+            )
+        });
+        let inspector = cx.new(|_| StudioInspectorView::new(weak_self, controller.clone()));
+
         let model_picker = {
             let controller = controller.clone();
             cx.new(|cx| {
@@ -282,17 +373,16 @@ impl AgentPanelView {
                 )
             })
         };
-        let focus_handle = cx.focus_handle();
         let _field_subs = [
             cx.on_focus(&focus_handle, window, |this, window, cx| {
-                if this.full_access_prompt.is_none() && this.confirm_delete_thread.is_none() {
+                if this.full_access_prompt.is_none()
+                    && this.confirm_delete_thread.is_none()
+                    && this.creating_group_for.is_none()
+                {
                     this.focus_field(window, cx);
                 }
             }),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
-            cx.subscribe_in(&thread_search, window, |_, _, _: &InputEvent, _, cx| {
-                cx.notify()
-            }),
             cx.subscribe_in(
                 &rename,
                 window,
@@ -302,44 +392,47 @@ impl AgentPanelView {
                     }
                 },
             ),
+            cx.subscribe_in(
+                &group_name,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.commit_create_group(window, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(&model_picker, window, Self::on_model_picker_event),
-            cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. })
-                    && let Some(ask) = this.replying
-                {
-                    this.send_reply(ask, this.reply_answer_for(ask), window, cx);
-                }
-            }),
         ];
         let _controller_events = controller_events::follow(&controller, window, cx);
-        let download = component::ComponentDownload::new(controller.features());
         Self {
             focus_handle,
             controller,
             composer,
             composer_placeholder: SharedString::default(),
-            threads_list_open: false,
+            header,
+            thread_rail,
+            timeline,
+            streaming_tail,
+            composer_view,
+            inspector,
+            layout_tier: PanelLayoutTier::Compact,
+            observed_tier: Rc::new(Cell::new(PanelLayoutTier::Compact)),
+            last_panel_width: Rc::new(Cell::new(0.0)),
+            last_panel_height: Rc::new(Cell::new(0.0)),
+            forced_studio: false,
+            compact_drawer_open: false,
+            side_rail_open: true,
+            inspector_open: false,
             thread_search,
             renaming_thread: None,
             rename,
+            creating_group_for: None,
+            group_name,
             confirm_delete_thread: None,
             model_picker,
-            timeline_scroll: ScrollHandle::new(),
-            threads_scroll: ScrollHandle::new(),
-            timeline_count: 0,
-            timeline_unfolds: false,
-            timeline_thread: String::new(),
-            expanded: BTreeSet::new(),
-            replying: None,
-            reply,
-            restore_checkpoint_cb: None,
+            model_picker_refreshes: Cell::new(0),
             full_access_prompt: None,
-            anchors: Rc::default(),
-            expanded_details: BTreeSet::new(),
-            answer: answer::AnswerState::default(),
-            proposal_focus: cx.focus_handle(),
-            proposal_wants_focus: false,
-            download,
+            anchors,
             _controller_events,
             _i18n_sub,
             _settings_sub,
@@ -347,9 +440,129 @@ impl AgentPanelView {
         }
     }
 
+    fn notify_all_sub_views(&self, cx: &mut Context<Self>) {
+        self.header.update(cx, |_, cx| cx.notify());
+        self.thread_rail
+            .update(cx, |rail, cx| rail.sync_from_controller(cx));
+        self.timeline.update(cx, |_, cx| cx.notify());
+        self.streaming_tail.update(cx, |_, cx| cx.notify());
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        self.inspector.update(cx, |_, cx| cx.notify());
+    }
+
+    pub(super) fn sync_header(&self, cx: &mut Context<Self>) {
+        let rail_open = self.is_threads_list_open();
+        let tier = self.layout_tier;
+        let inspector_open = self.inspector_open;
+        self.header.update(cx, |header, cx| {
+            header.sync_state(tier, rail_open, inspector_open, cx);
+        });
+        self.thread_rail.update(cx, |rail, cx| {
+            rail.set_compact_drawer(tier == PanelLayoutTier::Compact, cx);
+        });
+    }
+
+    fn apply_layout_tier(&mut self, tier: PanelLayoutTier, cx: &mut Context<Self>) {
+        if self.layout_tier == tier {
+            return;
+        }
+        self.layout_tier = tier;
+        self.observed_tier.set(tier);
+        if tier != PanelLayoutTier::Compact {
+            self.compact_drawer_open = false;
+        }
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        self.sync_header(cx);
+        cx.notify();
+    }
+
+    fn on_panel_resized(
+        &mut self,
+        next_tier: PanelLayoutTier,
+        width_changed: bool,
+        height_changed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.layout_tier != next_tier {
+            self.apply_layout_tier(next_tier, cx);
+            return;
+        }
+        if width_changed {
+            self.composer_view
+                .update(cx, |composer, cx| composer.notify_changed(cx));
+        }
+        if width_changed || height_changed {
+            cx.notify();
+        }
+    }
+
+    pub fn layout_tier(&self) -> PanelLayoutTier {
+        self.layout_tier
+    }
+
+    pub fn set_center_overlay_mode(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.forced_studio == active {
+            return;
+        }
+        self.forced_studio = active;
+        let next = if active {
+            PanelLayoutTier::Studio
+        } else {
+            PanelLayoutTier::from_width(px(self.last_panel_width.get()))
+        };
+        self.apply_layout_tier(next, cx);
+    }
+
+    pub fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
+        self.inspector_open = !self.inspector_open;
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        self.sync_header(cx);
+        cx.notify();
+    }
+
+    pub fn is_inspector_open(&self) -> bool {
+        self.layout_tier == PanelLayoutTier::Studio && self.inspector_open
+    }
+
+    pub fn header_view(&self) -> &Entity<PanelHeaderView> {
+        &self.header
+    }
+
+    pub fn thread_rail_view(&self) -> &Entity<ThreadRailView> {
+        &self.thread_rail
+    }
+
+    pub fn timeline_view(&self) -> &Entity<TimelineView> {
+        &self.timeline
+    }
+
+    pub fn streaming_tail_view(&self) -> &Entity<StreamingTailView> {
+        &self.streaming_tail
+    }
+
+    pub fn composer_sub_view(&self) -> &Entity<ComposerView> {
+        &self.composer_view
+    }
+
+    pub fn inspector_view(&self) -> &Entity<StudioInspectorView> {
+        &self.inspector
+    }
+
+    pub fn model_picker_refresh_count(&self) -> usize {
+        self.model_picker_refreshes.get()
+    }
+
     /// Shows "Restore checkpoint" under user messages and calls `cb` with the message's turn.
-    pub fn set_restore_checkpoint(&mut self, cb: Arc<dyn Fn(i64) + Send + Sync>) {
-        self.restore_checkpoint_cb = Some(cb);
+    pub fn set_restore_checkpoint(
+        &mut self,
+        cb: Arc<dyn Fn(i64) + Send + Sync>,
+        cx: &mut Context<Self>,
+    ) {
+        self.timeline
+            .update(cx, |tv, _| tv.set_restore_checkpoint(cb));
     }
 
     pub fn controller(&self) -> &AgentController {
@@ -369,34 +582,46 @@ impl AgentPanelView {
     }
 
     pub fn filtered_threads(&self, cx: &App) -> Vec<ThreadListItem> {
-        let q = self
-            .thread_search
-            .read(cx)
-            .value()
-            .trim()
-            .to_ascii_lowercase();
-        let all = self.controller.threads();
-        if q.is_empty() {
-            return all;
-        }
-        all.into_iter()
-            .filter(|t| {
-                t.title.to_ascii_lowercase().contains(&q)
-                    || t.files.iter().any(|f| f.to_ascii_lowercase().contains(&q))
-            })
-            .collect()
+        self.thread_rail.read(cx).filtered_threads()
     }
 
     pub fn items(&self) -> Vec<Value> {
         self.controller.items()
     }
 
-    fn set_composer_text(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_new_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.controller.new_thread();
+        self.compact_drawer_open = false;
+        self.sync_header(cx);
+        self.focus_composer(window, cx);
+    }
+
+    pub(super) fn detach_document(
+        &mut self,
+        doc_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_composer(window, cx);
+        self.controller.detach(doc_id);
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        cx.notify();
+    }
+
+    pub(super) fn set_composer_text(
+        &self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.composer.update(cx, |composer, cx| {
             let end = text.len();
             composer.set_value(text, window, cx);
             composer.set_selected_range(end..end, cx);
         });
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
         cx.notify();
     }
 
@@ -409,49 +634,58 @@ impl AgentPanelView {
     ) {
         match event {
             InputEvent::Change => {
-                self.answer.blur();
+                self.timeline.update(cx, |tv, _| tv.blur_answer());
                 let typed = composer.read(cx).value();
                 if typed.ends_with('@') {
                     self.open_attach_menu(true, window, cx);
                 } else if typed == "/" {
                     self.open_slash_menu(window, cx);
                 }
-                cx.notify();
+                self.composer_view
+                    .update(cx, |view, cx| view.notify_changed(cx));
             }
-            InputEvent::Focus => self.answer.blur(),
+            InputEvent::Focus => {
+                self.timeline.update(cx, |tv, _| tv.blur_answer());
+                self.composer_view.update(cx, |_, cx| cx.notify());
+            }
             InputEvent::PressEnter { shift: false, .. } => {
                 self.send_composer(window, cx);
             }
-            InputEvent::PressEnter { .. } | InputEvent::Blur => {}
+            InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                self.composer_view.update(cx, |_, cx| cx.notify());
+            }
         }
         cx.notify();
     }
 
-    fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.full_access_prompt.take().is_some()
             || self.renaming_thread.take().is_some()
+            || self.creating_group_for.take().is_some()
             || self.confirm_delete_thread.take().is_some()
-            || self.replying.take().is_some()
+            || self.timeline.update(cx, |tv, cx| tv.cancel_reply(cx))
         {
             self.focus_panel(window, cx);
             return true;
         }
-        if self.answer.close_popups() {
-            cx.notify();
+        if self
+            .timeline
+            .update(cx, |tv, cx| tv.close_answer_popups(cx))
+        {
+            return true;
+        }
+        if self.layout_tier == PanelLayoutTier::Compact && self.compact_drawer_open {
+            if self.thread_search.read(cx).value().is_empty() {
+                self.close_compact_drawer(window, cx);
+            } else {
+                self.thread_rail
+                    .update(cx, |rail, cx| rail.clear_search(window, cx));
+            }
             return true;
         }
         if self.composer_focused(window, cx) && self.controller.thread().is_some_and(|t| t.running)
         {
             self.controller.stop();
-            return true;
-        }
-        if self.threads_list_open {
-            if self.thread_search.read(cx).value().is_empty() {
-                self.toggle_threads_list(window, cx);
-            } else {
-                clear(&self.thread_search, window, cx);
-                cx.notify();
-            }
             return true;
         }
         if self.in_sub_agent() {
@@ -465,27 +699,46 @@ impl AgentPanelView {
         if !self.on() || !self.controller.ready() {
             return;
         }
-        if self.in_sub_agent() && !self.threads_list_open {
+        if self.in_sub_agent() && !self.compact_drawer_open {
             return;
         }
-        let field = if self.threads_list_open {
-            self.thread_search.read(cx).focus_handle(cx)
+        let field = if self.layout_tier == PanelLayoutTier::Compact && self.compact_drawer_open {
+            self.thread_rail.read(cx).search_focus_handle(cx)
         } else {
             self.composer.read(cx).focus_handle(cx)
         };
         window.focus(&field, cx);
     }
 
-    fn toggle_threads_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.threads_list_open = !self.threads_list_open;
+    pub fn toggle_threads_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout_tier == PanelLayoutTier::Compact {
+            self.compact_drawer_open = !self.compact_drawer_open;
+        } else {
+            self.side_rail_open = !self.side_rail_open;
+            self.composer_view
+                .update(cx, |composer, cx| composer.notify_changed(cx));
+        }
+        self.sync_header(cx);
         self.focus_panel(window, cx);
     }
 
-    pub fn is_threads_list_open(&self) -> bool {
-        self.threads_list_open
+    pub(super) fn close_compact_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compact_drawer_open {
+            self.compact_drawer_open = false;
+            self.sync_header(cx);
+            self.focus_panel(window, cx);
+        }
     }
 
-    fn start_rename(
+    pub fn is_threads_list_open(&self) -> bool {
+        if self.layout_tier == PanelLayoutTier::Compact {
+            self.compact_drawer_open
+        } else {
+            self.side_rail_open
+        }
+    }
+
+    pub(super) fn start_rename(
         &mut self,
         thread_id: &str,
         current_title: &str,
@@ -512,11 +765,34 @@ impl AgentPanelView {
         }
     }
 
-    fn send_reply(&mut self, ask: u64, answer: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.reply.read(cx).value();
-        self.controller.answer(ask, answer, &text);
-        self.replying = None;
-        self.focus_panel(window, cx);
+    pub(super) fn start_create_group_for_thread(
+        &mut self,
+        thread_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.creating_group_for = Some(thread_id.to_owned());
+        self.group_name.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn commit_create_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.group_name.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(thread_id) = self.creating_group_for.take() {
+            let project = self.controller.active_project();
+            if let Some(group) = self.controller.create_group(&name, &project, None, true) {
+                self.controller.assign_group(&thread_id, Some(&group.id));
+            }
+            self.thread_rail
+                .update(cx, |rail, cx| rail.sync_from_controller(cx));
+            self.focus_panel(window, cx);
+        }
     }
 
     pub fn request_delete_thread(&mut self, id: &str, title: &str, cx: &mut Context<Self>) {
@@ -541,7 +817,7 @@ impl AgentPanelView {
         false
     }
 
-    fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for agent in self.controller.agents() {
             self.controller.load_agent_models(&agent.agent);
         }
@@ -551,7 +827,9 @@ impl AgentPanelView {
         self.refresh_model_picker(cx);
     }
 
-    fn refresh_model_picker(&self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_model_picker(&self, cx: &mut Context<Self>) {
+        self.model_picker_refreshes
+            .set(self.model_picker_refreshes.get() + 1);
         let busy = self.controller.agent_models_loading();
         self.model_picker.update(cx, |picker, cx| {
             picker.set_busy(busy, cx);
@@ -611,6 +889,8 @@ impl AgentPanelView {
         } else {
             self.controller.set_mode(mode);
         }
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
         cx.notify();
     }
 
@@ -629,6 +909,8 @@ impl AgentPanelView {
             }
             self.controller.set_mode("full");
         }
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
         self.focus_composer(window, cx);
     }
 
@@ -637,6 +919,8 @@ impl AgentPanelView {
             self.controller.new_thread();
         }
         self.controller.set_model(value);
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
         cx.notify();
     }
 
@@ -702,15 +986,27 @@ impl AgentPanelView {
         );
     }
 
-    fn focus_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
         self.focus_field(window, cx);
         cx.notify();
     }
 
-    fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer
             .update(cx, |composer, cx| composer.focus(window, cx));
+        cx.notify();
+    }
+
+    fn focus_thread_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout_tier == PanelLayoutTier::Compact {
+            self.compact_drawer_open = true;
+        } else {
+            self.side_rail_open = true;
+        }
+        self.sync_header(cx);
+        let focus = self.thread_rail.read(cx).search_focus_handle(cx);
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -719,18 +1015,37 @@ impl AgentPanelView {
         let mods = &event.keystroke.modifiers;
         let handled = if key == "escape" {
             self.handle_escape(window, cx)
+        } else if key == "tab"
+            && self.layout_tier == PanelLayoutTier::Compact
+            && self.compact_drawer_open
+        {
+            let search_focus = self.thread_rail.read(cx).search_focus_handle(cx);
+            if !search_focus.is_focused(window) {
+                window.focus(&search_focus, cx);
+            }
+            true
         } else if key == "enter" && self.full_access_prompt.is_some() {
             self.confirm_full_access(false, window, cx);
             true
         } else if key == "enter" && self.confirm_delete_thread.take().is_some() {
             self.focus_panel(window, cx);
             true
+        } else if (mods.control && mods.shift && !mods.alt && key.eq_ignore_ascii_case("h"))
+            || (mods.control && !mods.alt && !mods.shift && key == "\\")
+        {
+            self.toggle_threads_list(window, cx);
+            true
+        } else if mods.control && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("k") {
+            self.focus_thread_search(window, cx);
+            true
         } else {
             mods.control
                 && !mods.alt
                 && match key {
-                    "c" => self.copy_answer_selection(cx),
-                    "a" => self.select_all_answer(cx),
+                    "c" => self
+                        .timeline
+                        .update(cx, |tv, cx| tv.copy_answer_selection(cx)),
+                    "a" => self.timeline.update(cx, |tv, cx| tv.select_all_answer(cx)),
                     _ => false,
                 }
         };
@@ -740,17 +1055,15 @@ impl AgentPanelView {
     }
 
     pub fn toggle_details(&mut self, ask_id: u64, cx: &mut Context<Self>) {
-        if !self.expanded_details.remove(&ask_id) {
-            self.expanded_details.insert(ask_id);
-        }
-        cx.notify();
+        self.timeline
+            .update(cx, |tv, cx| tv.toggle_details(ask_id, cx));
     }
 
-    pub fn details_expanded(&self, ask_id: u64) -> bool {
-        self.expanded_details.contains(&ask_id)
+    pub fn details_expanded(&self, ask_id: u64, cx: &App) -> bool {
+        self.timeline.read(cx).details_expanded(ask_id)
     }
 
-    fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value();
         let text = text.trim();
         if text.is_empty() || !self.controller.ready() || self.in_sub_agent() {
@@ -774,15 +1087,21 @@ impl AgentPanelView {
         if composer == self.composer_placeholder {
             return;
         }
-        self.composer_placeholder = composer;
+        self.composer_placeholder = composer.clone();
+        self.composer_view
+            .update(cx, |view, cx| view.set_placeholder(composer, cx));
         for (field, text) in [
             (&self.thread_search, "agent-search-threads"),
             (&self.rename, "agent-thread-name"),
-            (&self.reply, "agent-what-should-it-do-instead"),
+            (&self.group_name, "agent-group-name"),
         ] {
             let text = tr_cx(cx, text);
             field.update(cx, |field, cx| field.set_placeholder(text, window, cx));
         }
+        let reply_hint = tr_cx(cx, "agent-what-should-it-do-instead");
+        self.timeline.update(cx, |tv, cx| {
+            tv.set_reply_placeholder(reply_hint, window, cx)
+        });
     }
 
     pub fn model_button_label(&self) -> String {
@@ -809,363 +1128,224 @@ impl Render for AgentPanelView {
         }
         self.refresh_placeholders(window, cx);
         let ready = self.controller.ready();
-
         let open_thread = self.controller.thread();
         let in_sub_agent = open_thread.as_ref().is_some_and(|t| t.child.is_some());
-        let mode = self.current_mode();
-        let title_text = if self.threads_list_open {
-            tr_cx(cx, "agent-threads")
-        } else {
-            open_thread
-                .as_ref()
-                .filter(|t| !t.title.is_empty())
-                .map_or_else(
-                    || tr_cx(cx, "agent-new-thread"),
-                    |t| SharedString::from(t.title.clone()),
-                )
-        };
-        let attached = open_thread
-            .as_ref()
-            .map(|t| t.attached.clone())
-            .unwrap_or_default();
-        let (shown_chips, hidden_chips) = visible_file_chips(&attached);
+        let line = colour_to_rgba(roles.line());
 
-        let colours = ControlColours::active(cx);
-        let header = flow_row(cx)
-            .id("agentHeader")
-            .flex_none()
-            .h(px(AGENT_HEADER_HEIGHT_PX))
-            .items_center()
-            .gap(px(4.0))
-            .px(panel_padding_px())
-            .when(ready && in_sub_agent && !self.threads_list_open, |d| {
-                d.child(self.render_parent_button(cx))
-            })
-            .children((ready && !in_sub_agent).then(|| {
-                ToolButton::new("agentThreadsButton", "history", tr_cx(cx, "agent-threads"))
-                    .checked(self.threads_list_open)
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.toggle_threads_list(window, cx);
-                    }))
-            }))
-            .child(
-                div()
-                    .id("agentTitle")
-                    .flex_1()
-                    .min_w_0()
-                    .type_role(TypeRole::SMALL, cx)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(title_text),
-            )
-            .when(
-                !self.threads_list_open && mode == "full" && open_thread.is_some(),
-                |d| {
-                    d.child(threads::chip(
-                        tr_cx(cx, "agent-full-access"),
-                        roles.danger(),
-                    ))
-                },
-            )
-            .when(ready && !self.threads_list_open && !in_sub_agent, |d| {
-                let has_thread = open_thread.is_some();
-                d.child(
-                    div()
-                        .relative()
-                        .child(track_bounds(&self.anchors, |a| &a.thread_menu))
-                        .child(
-                            ToolButton::new(
-                                "agentThreadMenuButton",
-                                "panel-menu",
-                                tr_cx(cx, "workspace-more-options"),
-                            )
-                            .disabled(!has_thread)
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    this.open_thread_menu(window, cx);
-                                },
-                            )),
-                        ),
-                )
-            })
-            .children(ready.then(|| {
-                ToolButton::new("agentNewThread", "add", tr_cx(cx, "agent-new-thread")).on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.controller.new_thread();
-                        this.threads_list_open = false;
-                        this.focus_composer(window, cx);
-                    }),
-                )
-            }));
-
-        let body = if !ready {
-            self.render_no_provider(cx)
-        } else if self.threads_list_open {
-            self.render_threads_view(cx)
-        } else {
-            self.render_timeline(window, cx)
-        };
-        let ready_timeline = !self.threads_list_open && ready;
-        let compact_offer = open_thread
-            .as_ref()
-            .filter(|_| ready_timeline && !in_sub_agent)
-            .and_then(|t| self.render_compact_offer(t, window, cx));
-        let queued = open_thread
-            .as_ref()
-            .filter(|_| ready_timeline && !in_sub_agent)
-            .and_then(|t| self.render_queued(t, window, cx));
-        let meter = (ready_timeline && self.controller.cost_meter())
-            .then(|| {
-                open_thread
-                    .as_ref()
-                    .map(|t| self.render_meter(t, window, cx))
-            })
-            .flatten();
-
-        let component_strip = self.render_component_strip(window, cx);
-        let sub_agent = open_thread
-            .as_ref()
-            .filter(|_| ready_timeline)
-            .and_then(|thread| Some((thread, thread.child.as_ref()?)));
-        let sub_agent_banner =
-            sub_agent.map(|(_, child)| self.render_sub_agent_banner(child, window, cx));
-        let sub_agent_footer =
-            sub_agent.map(|(thread, child)| self.render_sub_agent_footer(thread, child, cx));
-        let project_instructions = open_thread
-            .as_ref()
-            .is_some_and(|t| ready_timeline && t.project_instructions)
-            .then(|| self.render_project_instructions(window, cx));
-
-        let active_title = self.controller.active_title();
-        let show_chips = !active_title.is_empty() || !attached.is_empty();
-        let mut chips_row = flow_row(cx).flex_wrap().gap(px(4.0));
-        if !active_title.is_empty() {
-            let note = attached.is_empty().then(|| tr_cx(cx, "agent-active-tab"));
-            chips_row = chips_row.child(file_chip(
-                "agentActiveTab",
-                active_title,
-                note,
-                true,
-                window,
-                cx,
-            ));
-        }
-        for chip in shown_chips {
-            let doc_id = chip.id;
-            chips_row = chips_row.child(
-                padded(
-                    file_chip(
-                        ("agentChip", doc_id as usize),
-                        chip.title.clone(),
-                        None,
-                        false,
-                        window,
-                        cx,
-                    ),
-                    6.0,
-                    2.0,
-                    cx,
-                )
-                .child(chip_remove_button(&chip.title, window, cx).on_click(
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.focus_composer(window, cx);
-                        this.controller.detach(doc_id);
-                        cx.notify();
-                    }),
-                )),
-            );
-        }
-        if hidden_chips > 0 {
-            let mut args = FluentArgs::new();
-            args.set("count", hidden_chips as i64);
-            chips_row = chips_row.child(
-                flow_row(cx)
-                    .id("agentMoreFiles")
-                    .role(accesskit::Role::Button)
-                    .aria_label(tr_fmt_cx(cx, "agent-more-attached-file-s", &args))
-                    .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
-                    .px(px(6.0))
-                    .items_center()
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(colour_to_rgba(roles.raised()))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.line()))
-                    .type_role(TypeRole::SMALL, cx)
-                    .cursor_pointer()
-                    .child(tr_fmt_cx(cx, "agent-more", &args))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_attach_menu(false, window, cx);
-                    })),
-            );
-        }
-
-        let composer_focus = self.composer.read(cx).focus_handle(cx);
-        let composer_menu = TextMenu::new(&self.composer, window, cx);
-        let composer_focused = composer_focus.is_focused(window) && !composer_menu.is_open(cx);
-        let composer_border = if composer_focused {
-            colour_to_rgba(roles.accent())
-        } else {
-            colour_to_rgba(hikari_shell::controls::ControlColours::active(cx).field_border())
-        };
-        let can_attach = ready && !self.controller.attachable().is_empty();
-        let running = open_thread.as_ref().is_some_and(|t| t.running);
-        let has_text = ready && !self.composer.read(cx).value().trim().is_empty();
-        let stops = running && !has_text;
-        let send_enabled = running || has_text;
-        let composer_ink = if ready {
-            roles.text()
-        } else {
-            roles.disabled()
-        };
-        let shows_hint = self.composer.read(cx).value().is_empty();
-        let hint = shows_hint.then(|| {
-            let ink = if ready {
-                roles.muted()
-            } else {
-                roles.disabled()
-            };
-            div()
-                .px(px(COMPOSER_TEXT_INSET))
-                .text_size(px(BODY_TEXT))
-                .line_height(COMPOSER_LINE_HEIGHT)
-                .text_color(colour_to_rgba(ink))
-                .child(self.composer_placeholder.clone())
-        });
-        let composer_field = Textarea::new(&self.composer)
-            .small()
-            .appearance(false)
-            .disabled(!ready)
-            .aria_label(tr_cx(cx, "agent-message"))
-            .aria_description(self.composer_placeholder.clone())
-            .when(shows_hint, |field| field.h(relative(1.0)).items_start())
-            .px(px(0.0))
-            .py(px(0.0))
-            .text_size(px(BODY_TEXT))
-            .selection_colors(
-                colour_to_rgba(roles.accent()),
-                colour_to_rgba(roles.on_accent()),
-            )
-            .text_color(colour_to_rgba(composer_ink));
-        let send = if stops {
-            ToolButton::new("agentStop", "media-stop", tr_cx(cx, "agent-stop"))
-                .fill(ToolFill::Raised)
-        } else {
-            ToolButton::new("agentSend", "ai-send", tr_cx(cx, "agent-send")).fill(ToolFill::Accent)
-        };
-        let send = send.disabled(!send_enabled).on_click(cx.listener(
-            move |this, _: &ClickEvent, window, cx| {
-                if stops {
-                    this.controller.stop();
-                    cx.notify();
+        let panel_weak = cx.entity().downgrade();
+        let anchors = Rc::clone(&self.anchors);
+        let observed_tier = Rc::clone(&self.observed_tier);
+        let last_width = Rc::clone(&self.last_panel_width);
+        let last_height = Rc::clone(&self.last_panel_height);
+        let forced_studio = self.forced_studio;
+        let bounds_tracker = canvas(
+            move |bounds, window, cx| {
+                anchors.panel.set(bounds);
+                let width: f32 = bounds.size.width.into();
+                let height: f32 = bounds.size.height.into();
+                if width <= 0.0 {
+                    return;
+                }
+                let prev_width = last_width.get();
+                let prev_height = last_height.get();
+                let width_changed = prev_width > 0.0 && (width - prev_width).abs() > 1.0;
+                let height_changed = prev_height > 0.0
+                    && (streaming_tail_height(height) - streaming_tail_height(prev_height)).abs()
+                        > 0.5;
+                if (width - prev_width).abs() > 1.0 {
+                    last_width.set(width);
+                }
+                if (height - prev_height).abs() > 1.0 {
+                    last_height.set(height);
+                }
+                let next_tier = if forced_studio {
+                    PanelLayoutTier::Studio
                 } else {
-                    this.send_composer(window, cx);
+                    PanelLayoutTier::from_width(bounds.size.width)
+                };
+                let tier_changed = next_tier != observed_tier.get();
+                if tier_changed {
+                    observed_tier.set(next_tier);
+                }
+                if tier_changed || width_changed || height_changed {
+                    let panel_weak = panel_weak.clone();
+                    window.defer(cx, move |_, cx| {
+                        let _ = panel_weak.update(cx, |panel, cx| {
+                            panel.on_panel_resized(next_tier, width_changed, height_changed, cx);
+                        });
+                    });
                 }
             },
-        ));
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
 
-        let mode_ink = if !ready {
-            colour_to_rgba(roles.disabled())
-        } else if mode == "full" {
-            colour_to_rgba(roles.danger())
-        } else {
-            colour_to_rgba(roles.text())
-        };
-        let model = SharedString::from(self.model_button_label());
-        let button_row = flow_row(cx)
-            .flex_wrap()
-            .items_center()
-            .gap(px(4.0))
-            .child(
-                ToolButton::new("agentAttach", "attach", tr_cx(cx, "agent-attach-a-file"))
-                    .disabled(!can_attach)
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_attach_menu(false, window, cx);
-                    })),
-            )
-            .child(
-                with_tooltip(
-                    chooser_button(
-                        "agentModelButton",
-                        model.clone(),
-                        colour_to_rgba(composer_ink),
-                        window,
-                        cx,
-                    )
-                    .aria_label(tr_cx(cx, "agent-model"))
-                    .aria_description(model),
-                    Some(tr_cx(cx, "agent-model")),
-                )
-                .child(track_bounds(&self.anchors, |a| &a.model))
-                .when(ready, |d| {
-                    d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_model_picker(window, cx);
-                    }))
-                }),
-            )
-            .child(
-                chooser_button(
-                    "agentModeButton",
-                    tr_cx(cx, mode_name_id(&mode)),
-                    mode_ink,
-                    window,
-                    cx,
-                )
-                .child(track_bounds(&self.anchors, |a| &a.mode))
-                .when(ready, |d| {
-                    d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_mode_menu(window, cx);
-                    }))
-                }),
-            )
-            .child(
-                div()
-                    .map(|d| {
-                        if program_direction(cx).is_rtl() {
-                            d.mr_auto()
-                        } else {
-                            d.ml_auto()
-                        }
-                    })
-                    .child(send),
-            );
+        let header = self.header.clone().cached(
+            StyleRefinement::default()
+                .flex_none()
+                .w_full()
+                .h(px(AGENT_HEADER_HEIGHT_PX)),
+        );
 
-        let mut composer = div()
-            .id("agentComposer")
-            .relative()
-            .when(running, |d| {
-                d.key_context(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT)
+        let timeline_stage = self.timeline.clone().cached(
+            StyleRefinement::default()
+                .flex_1()
+                .min_h(px(AGENT_TIMELINE_MIN_HEIGHT_PX))
+                .min_w_0()
+                .w_full(),
+        );
+
+        let tail_active = ready && self.streaming_tail.read(cx).is_active();
+        let tail_height = streaming_tail_height(self.last_panel_height.get());
+        let streaming_tail = tail_active.then(|| {
+            self.streaming_tail.clone().cached(
+                StyleRefinement::default()
+                    .flex_none()
+                    .w_full()
+                    .h(px(tail_height)),
+            )
+        });
+
+        let show_composer = !ready || !in_sub_agent;
+        let composer_el = show_composer.then(|| {
+            if let Some(h) = self.composer_view.read(cx).measured_height() {
+                self.composer_view.read(cx).set_measuring(false);
+                self.composer_view
+                    .clone()
+                    .cached(StyleRefinement::default().flex_none().w_full().h(h))
+                    .into_any_element()
+            } else {
+                self.composer_view.read(cx).set_measuring(true);
+                self.composer_view.clone().into_any_element()
+            }
+        });
+
+        let conversation_inner = div()
+            .id("agentConversationColumn")
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .w_full()
+            .when(self.layout_tier == PanelLayoutTier::Studio, |d| {
+                d.max_w(px(STUDIO_CONVERSATION_MAX_WIDTH_PX)).mx_auto()
             })
-            .children(hint)
-            .child(
-                div()
-                    .when(shows_hint, |field| field.absolute().inset_0())
-                    .child(composer_field),
-            );
-        if ready {
-            composer = composer_menu.attach(composer, cx);
-        }
-        let composer_box = div()
-            .id("agentComposerBox")
-            .relative()
-            .flex_none()
             .flex()
             .flex_col()
-            .gap(px(4.0))
-            .p(px(8.0))
-            .m(panel_padding_px())
-            .rounded(px(AGENT_COMPOSER_RADIUS_PX))
-            .bg(colour_to_rgba(roles.field()))
-            .border_1()
-            .border_color(composer_border)
-            .when(
-                composer_focused && tab_focused(&composer_focus, window, cx),
-                |d| d.child(focus_outline(AGENT_COMPOSER_RADIUS_PX, 1.0, &colours)),
+            .child(timeline_stage)
+            .children(streaming_tail)
+            .children(composer_el);
+
+        let conversation_stage = div()
+            .id("agentConversationStage")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(conversation_inner);
+
+        let vertical_divider = || div().flex_none().w(px(1.0)).h_full().bg(line);
+
+        let show_side_rail = ready
+            && !in_sub_agent
+            && self.layout_tier != PanelLayoutTier::Compact
+            && self.side_rail_open;
+        let side_rail_width = if self.layout_tier == PanelLayoutTier::Studio {
+            STUDIO_RAIL_WIDTH_PX
+        } else {
+            SPLIT_RAIL_WIDTH_PX
+        };
+        let show_inspector =
+            ready && self.layout_tier == PanelLayoutTier::Studio && self.inspector_open;
+        let show_compact_drawer = ready
+            && !in_sub_agent
+            && self.layout_tier == PanelLayoutTier::Compact
+            && self.compact_drawer_open;
+
+        let drawer_width = {
+            let panel_w = self.last_panel_width.get();
+            if panel_w > 0.0 {
+                (panel_w - 24.0).clamp(240.0, 320.0)
+            } else {
+                280.0
+            }
+        };
+        let rtl = program_direction(cx) == LayoutDirection::Rtl;
+        let scrim = colour_to_rgba(roles.background().with_alpha(120));
+
+        let body = div()
+            .id("agentBody")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(
+                flow_row(cx)
+                    .size_full()
+                    .when(show_side_rail, |d| {
+                        d.child(
+                            self.thread_rail.clone().cached(
+                                StyleRefinement::default()
+                                    .flex_none()
+                                    .w(px(side_rail_width))
+                                    .h_full(),
+                            ),
+                        )
+                        .child(vertical_divider())
+                    })
+                    .child(conversation_stage)
+                    .when(show_inspector, |d| {
+                        d.child(vertical_divider()).child(
+                            self.inspector.clone().cached(
+                                StyleRefinement::default()
+                                    .flex_none()
+                                    .w(px(STUDIO_INSPECTOR_WIDTH_PX))
+                                    .h_full(),
+                            ),
+                        )
+                    }),
             )
-            .child(track_bounds(&self.anchors, |a| &a.composer))
-            .when(show_chips, |d| d.child(chips_row))
-            .child(composer)
-            .child(button_row);
+            .when(show_compact_drawer, |d| {
+                d.child(
+                    div()
+                        .id("agentCompactDrawerBackdrop")
+                        .occlude()
+                        .absolute()
+                        .inset_0()
+                        .bg(scrim)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.close_compact_drawer(window, cx);
+                            }),
+                        )
+                        .child(
+                            div()
+                                .id("agentCompactDrawer")
+                                .occlude()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .when(!rtl, |d| d.left_0().border_r_1())
+                                .when(rtl, |d| d.right_0().border_l_1())
+                                .w(px(drawer_width))
+                                .bg(colour_to_rgba(roles.panel()))
+                                .border_color(line)
+                                .shadow_md()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    self.thread_rail
+                                        .clone()
+                                        .cached(StyleRefinement::default().size_full()),
+                                ),
+                        ),
+                )
+            });
 
         let full_access_prompt = self.full_access_prompt;
         let delete_title = self
@@ -1184,24 +1364,17 @@ impl Render for AgentPanelView {
             .type_role(TypeRole::BODY, cx)
             .line_height(relative(1.22))
             .text_align_for(program_direction(cx))
-            .bg(colour_to_rgba(roles.field()))
+            .bg(colour_to_rgba(roles.panel()))
             .text_color(colour_to_rgba(roles.text()))
-            .child(track_bounds(&self.anchors, |a| &a.panel))
+            .child(bounds_tracker)
             .child(header)
-            .children(component_strip)
-            .children(sub_agent_banner)
-            .children(project_instructions)
             .child(body)
-            .children(compact_offer)
-            .children(queued)
-            .children(meter)
-            .children(sub_agent_footer)
-            .when(!ready || !(self.threads_list_open || in_sub_agent), |d| {
-                d.child(composer_box)
-            })
             .child(self.model_picker.clone())
             .when(self.renaming_thread.is_some(), |d| {
                 d.child(self.render_rename_prompt(window, cx))
+            })
+            .when(self.creating_group_for.is_some(), |d| {
+                d.child(self.render_create_group_prompt(window, cx))
             })
             .when_some(delete_title, |d, title| {
                 d.child(self.render_delete_prompt(&title, window, cx))
@@ -1209,7 +1382,6 @@ impl Render for AgentPanelView {
             .when_some(full_access_prompt, |d, dont_warn| {
                 d.child(self.render_full_access_prompt(dont_warn, window, cx))
             })
-            .children(self.render_citation_hover(window, cx))
             .into_any_element()
     }
 }
@@ -1257,4 +1429,634 @@ fn render_ai_off(cx: &App) -> EmptyStateView {
         .with_detail(tr_cx(cx, "agent-turn-it-on-to-use"))
         .with_icon("ai-assistant")
         .with_button(turn_on)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use gpui::{TestAppContext, VisualTestContext};
+    use hikari_ai::agent_controller::AgentWorkspaceHost;
+    use hikari_ai::config_store::JsonConfigStore;
+    use hikari_ai::features::{AiFeaturePorts, AiFeatures};
+    use hikari_ai::providers::{Model, Preset, preset_provider};
+    use hikari_ai::thread::ThreadKind;
+    use hikari_dock::{
+        DockLayout, DockPanelMeta, DockWorkspace, FloatingWindowConfig, PanelCatalog,
+        SideBarFrameState, WorkspaceEnvelope,
+    };
+    use hikari_settings::{Defaults, ids as setting_ids};
+    use hikari_shell::{SettingsEntity, ensure_theme_initialized};
+    use hikari_theme::{BuiltinTheme, ThemePicks, apply_to_gpui, builtin_resolved};
+    use serde_json::json;
+
+    use super::*;
+    use crate::new_ai_settings_store;
+
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "hikari-ai-panel-{tag}-{}-{seq}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("temp dir");
+            Self(path)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct TestHost {
+        project: Mutex<Option<String>>,
+    }
+
+    impl TestHost {
+        fn new(project: Option<&str>) -> Self {
+            Self {
+                project: Mutex::new(project.map(str::to_owned)),
+            }
+        }
+
+        fn set_project(&self, project: Option<&str>) {
+            *self.project.lock().expect("project") = project.map(str::to_owned);
+        }
+    }
+
+    impl AgentWorkspaceHost for TestHost {
+        fn project_folder(&self) -> Option<String> {
+            self.project.lock().expect("project").clone()
+        }
+    }
+
+    struct SiblingPanel {
+        focus: FocusHandle,
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl EventEmitter<PanelEvent> for SiblingPanel {}
+
+    impl Focusable for SiblingPanel {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl BasePanel for SiblingPanel {
+        fn panel_name(&self) -> &'static str {
+            "Sibling"
+        }
+    }
+
+    impl Panel for SiblingPanel {
+        fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            "Sibling"
+        }
+    }
+
+    impl Render for SiblingPanel {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div()
+                .id("siblingPanel")
+                .size_full()
+                .track_focus(&self.focus)
+        }
+    }
+
+    fn build_ready_controller(
+        host: Arc<dyn AgentWorkspaceHost>,
+        user_folder: PathBuf,
+        cx: &mut TestAppContext,
+    ) -> AgentController {
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let store = cx.read(|cx| new_ai_settings_store(settings.read(cx)));
+        store
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_OFF, false)
+            .expect("ai on");
+        let cfg_path = user_folder.join("providers.json");
+        let ports = AiFeaturePorts {
+            config_store: Some(Arc::new(move || {
+                Box::new(JsonConfigStore::new(cfg_path.clone()))
+            })),
+            ..AiFeaturePorts::default()
+        };
+        let features = AiFeatures::new(Arc::clone(&store), ports);
+        if let Some(providers) = features.providers() {
+            let mut provider = preset_provider(Preset::OpenAI, "openai", "OpenAI");
+            provider.needs_key = false;
+            provider.models.push(Model {
+                id: "gpt-test".to_owned(),
+                name: "GPT Test".to_owned(),
+                ..Model::default()
+            });
+            providers
+                .lock()
+                .expect("providers")
+                .add(provider, "")
+                .expect("add provider");
+        }
+        AgentController::new(features, store, host, Some(user_folder))
+    }
+
+    #[gpui::test]
+    fn streaming_token_chunks_invalidate_only_streaming_tail_without_rebuilding_rail_chrome_or_siblings(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("stream-cache");
+        let host = Arc::new(TestHost::new(Some("/shows/ep04")));
+        let controller = build_ready_controller(host, temp.0.clone(), cx);
+        let thread_id = controller.new_thread().expect("thread");
+        controller.rename(&thread_id, "OP Sign Timing");
+
+        let sibling_renders = Rc::new(Cell::new(0usize));
+        let sibling_renders_ref = Rc::clone(&sibling_renders);
+        let controller_for_view = controller.clone();
+        let mut agent_slot = None;
+        let mut sibling_slot = None;
+
+        let window = cx.add_window(|window, cx| {
+            let agent = cx.new(|cx| AgentPanelView::new(controller_for_view, window, cx));
+            let sibling = cx.new(|cx| SiblingPanel {
+                focus: cx.focus_handle(),
+                renders: sibling_renders_ref,
+            });
+            agent_slot = Some(agent.clone());
+            sibling_slot = Some(sibling.clone());
+
+            let agent_entry =
+                DockPanelEntry::new(DockPanelMeta::new(PANEL_AGENT, PANEL_AGENT), agent)
+                    .with_self_cached(true);
+            let sibling_entry =
+                DockPanelEntry::new(DockPanelMeta::new("Sibling", "Sibling"), sibling);
+
+            let catalog = PanelCatalog::new();
+            catalog.insert(agent_entry.clone());
+            catalog.insert(sibling_entry.clone());
+
+            let agent_view = agent_entry.panel_view();
+            let sibling_view = sibling_entry.panel_view();
+            DockWorkspace::new(
+                "agent-cache-test",
+                catalog,
+                move |area, window, cx| {
+                    area.update(cx, |area, cx| {
+                        let layout = DockLayout::h_split()
+                            .child(DockLayout::tabs().panel_view(sibling_view, cx), None)
+                            .child(DockLayout::tabs().panel_view(agent_view, cx), None);
+                        area.set_center(layout, window, cx);
+                    });
+                    WorkspaceEnvelope::new("test", area.read(cx).dump(cx))
+                },
+                SideBarFrameState::with_defaults(&[], &[], 1280.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+
+        let panel = agent_slot.expect("agent panel");
+        let sibling = sibling_slot.expect("sibling panel");
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(size(px(1280.0), px(640.0)));
+        for _ in 0..4 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+
+        let (tier, rail_open) = vcx.read(|cx| {
+            let p = panel.read(cx);
+            (p.layout_tier(), p.is_threads_list_open())
+        });
+        assert_eq!(tier, PanelLayoutTier::Split);
+        assert!(rail_open);
+
+        let engine = controller.engine().expect("engine");
+        assert!(engine.begin_session_stream(&thread_id));
+        vcx.run_until_parked();
+        engine.handle_session_update(&json!({
+            "sessionId": thread_id,
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Matched" }
+            }
+        }));
+        vcx.run_until_parked();
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+
+        let snapshot = |vcx: &VisualTestContext| {
+            vcx.read(|cx| {
+                let p = panel.read(cx);
+                (
+                    p.streaming_tail_view().read(cx).render_count(),
+                    p.timeline_view().read(cx).render_count(),
+                    p.thread_rail_view().read(cx).render_count(),
+                    p.header_view().read(cx).render_count(),
+                    p.composer_sub_view().read(cx).render_count(),
+                    sibling_renders.get(),
+                    p.model_picker_refresh_count(),
+                )
+            })
+        };
+
+        let (
+            tail_before,
+            timeline_before,
+            rail_before,
+            header_before,
+            composer_before,
+            sibling_before,
+            picker_before,
+        ) = snapshot(&vcx);
+        assert!(tail_before >= 1);
+        assert!(timeline_before >= 1);
+        assert!(rail_before >= 1);
+        assert!(header_before >= 1);
+        assert!(composer_before >= 1);
+        assert!(sibling_before >= 1);
+
+        let chunks = [
+            " the",
+            " neon",
+            " sign",
+            " at",
+            " 04:12.40",
+            " on",
+            " line",
+            " 142.",
+        ];
+        for chunk in chunks {
+            engine.handle_session_update(&json!({
+                "sessionId": thread_id,
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": chunk }
+                }
+            }));
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+
+        let (
+            tail_after,
+            timeline_after,
+            rail_after,
+            header_after,
+            composer_after,
+            sibling_after,
+            picker_after,
+        ) = snapshot(&vcx);
+        let streamed_text = vcx.read(|cx| {
+            panel
+                .read(cx)
+                .streaming_tail_view()
+                .read(cx)
+                .text()
+                .map(str::to_owned)
+        });
+        assert_eq!(
+            streamed_text.as_deref(),
+            Some("Matched the neon sign at 04:12.40 on line 142.")
+        );
+        assert!(
+            tail_after >= tail_before + chunks.len(),
+            "expected StreamingTailView to render every chunk ({tail_before} -> {tail_after})"
+        );
+        assert_eq!(
+            timeline_after, timeline_before,
+            "streaming token chunks must not rebuild cached TimelineView"
+        );
+        assert_eq!(
+            rail_after, rail_before,
+            "streaming token chunks must not rebuild ThreadRailView"
+        );
+        assert_eq!(
+            header_after, header_before,
+            "streaming token chunks must not rebuild PanelHeaderView"
+        );
+        assert_eq!(
+            composer_after, composer_before,
+            "streaming token chunks must not rebuild ComposerView"
+        );
+        assert_eq!(
+            sibling_after, sibling_before,
+            "streaming token chunks must not rebuild sibling dock panels"
+        );
+        assert_eq!(
+            picker_after, picker_before,
+            "streaming token chunks must not call refresh_model_picker"
+        );
+
+        for _ in 0..5 {
+            vcx.update(|_, cx| sibling.update(cx, |_, cx| cx.notify()));
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let (
+            tail_after_sibling,
+            timeline_after_sibling,
+            rail_after_sibling,
+            header_after_sibling,
+            composer_after_sibling,
+            sibling_after_notify,
+            _,
+        ) = snapshot(&vcx);
+        assert!(sibling_after_notify >= sibling_after + 5);
+        assert_eq!(
+            timeline_after_sibling, timeline_after,
+            "sibling panel redraws must not rebuild cached TimelineView"
+        );
+        assert_eq!(
+            rail_after_sibling, rail_after,
+            "sibling panel redraws must not rebuild ThreadRailView"
+        );
+        assert_eq!(
+            header_after_sibling, header_after,
+            "sibling panel redraws must not rebuild PanelHeaderView"
+        );
+        assert_eq!(
+            composer_after_sibling, composer_after,
+            "sibling panel redraws must not rebuild ComposerView"
+        );
+        assert_eq!(
+            tail_after_sibling, tail_after,
+            "sibling panel redraws must not rebuild StreamingTailView"
+        );
+
+        engine.end_session_stream(&thread_id);
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            vcx.read(|cx| panel
+                .read(cx)
+                .streaming_tail_view()
+                .read(cx)
+                .text()
+                .is_none()),
+            "ending stream must settle the tail into TimelineView"
+        );
+
+        controller.notify_providers_changed();
+        vcx.run_until_parked();
+        let picker_after_models = vcx.read(|cx| panel.read(cx).model_picker_refresh_count());
+        assert_eq!(
+            picker_after_models,
+            picker_before + 1,
+            "ModelsChanged topic must refresh model picker"
+        );
+    }
+
+    #[gpui::test]
+    fn adaptive_width_tiers_and_thread_rail_fts_filters_pin_archive_and_groups(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("adaptive-rail");
+        let host = Arc::new(TestHost::new(Some("/shows/frieren")));
+        let controller = build_ready_controller(host.clone(), temp.0.clone(), cx);
+
+        let ep4_honya = controller.new_thread().expect("t1");
+        let engine = controller.engine().expect("engine");
+        engine.handle_session_update(&json!({
+            "sessionId": ep4_honya,
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Locked glossary term 結界 barrier for Ep 04" }
+            }
+        }));
+        controller.rename(&ep4_honya, "Ep 04 Translation");
+        controller.set_kind(&ep4_honya, ThreadKind::Honya);
+
+        let ep4_typeset = controller.new_thread().expect("t2");
+        controller.rename(&ep4_typeset, "Ep 04 Billboard Sign");
+        controller.set_kind(&ep4_typeset, ThreadKind::Typeset);
+        controller.set_pinned(&ep4_typeset, true);
+
+        host.set_project(Some("/shows/other"));
+        let other_swarm = controller.new_thread().expect("t3");
+        controller.rename(&other_swarm, "Other Show Swarm");
+        controller.set_kind(&other_swarm, ThreadKind::Swarm);
+
+        host.set_project(Some("/shows/frieren"));
+        controller.project_changed();
+
+        let group = controller
+            .create_group(
+                "Episode 04",
+                "/shows/frieren",
+                Some("ep04.ass".to_owned()),
+                true,
+            )
+            .expect("group");
+        assert!(controller.assign_group(&ep4_honya, Some(&group.id)));
+
+        let controller_for_view = controller.clone();
+        let (panel, vcx) = cx.add_window_view(move |window, cx| {
+            AgentPanelView::new(controller_for_view, window, cx)
+        });
+
+        let resize_and_settle = |vcx: &mut VisualTestContext, width: f32| {
+            vcx.simulate_resize(size(px(width), px(620.0)));
+            for _ in 0..3 {
+                vcx.update(|window, cx| window.draw(cx).clear(cx));
+                vcx.run_until_parked();
+            }
+        };
+
+        resize_and_settle(vcx, 340.0);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).layout_tier()),
+            PanelLayoutTier::Compact
+        );
+        assert!(!vcx.read(|cx| panel.read(cx).is_threads_list_open()));
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.toggle_threads_list(window, cx));
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(vcx.read(|cx| panel.read(cx).is_threads_list_open()));
+
+        assert!(engine.begin_session_stream(&ep4_honya));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            assert!(panel.update(cx, |p, cx| p.handle_escape(window, cx)));
+        });
+        assert!(
+            !vcx.read(|cx| panel.read(cx).is_threads_list_open()),
+            "Esc must close compact overlay drawer before stopping a running turn"
+        );
+        assert!(
+            engine.running(&ep4_honya),
+            "Esc closing compact drawer must not stop the running turn"
+        );
+        engine.end_session_stream(&ep4_honya);
+        vcx.run_until_parked();
+
+        resize_and_settle(vcx, 680.0);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).layout_tier()),
+            PanelLayoutTier::Split
+        );
+        let composer_renders_before_resize =
+            vcx.read(|cx| panel.read(cx).composer_sub_view().read(cx).render_count());
+        resize_and_settle(vcx, 540.0);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).layout_tier()),
+            PanelLayoutTier::Split
+        );
+        assert!(
+            vcx.read(|cx| panel.read(cx).composer_sub_view().read(cx).render_count())
+                > composer_renders_before_resize,
+            "within-tier resize must re-measure ComposerView"
+        );
+        assert!(
+            vcx.read(|cx| panel
+                .read(cx)
+                .composer_sub_view()
+                .read(cx)
+                .measured_height()
+                .is_some()),
+            "ComposerView must re-capture measured height after within-tier resize"
+        );
+        resize_and_settle(vcx, 680.0);
+        assert!(vcx.read(|cx| panel.read(cx).is_threads_list_open()));
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.toggle_threads_list(window, cx));
+        });
+        assert!(!vcx.read(|cx| panel.read(cx).is_threads_list_open()));
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.toggle_threads_list(window, cx));
+        });
+        assert!(vcx.read(|cx| panel.read(cx).is_threads_list_open()));
+
+        resize_and_settle(vcx, 1000.0);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).layout_tier()),
+            PanelLayoutTier::Studio
+        );
+        assert!(!vcx.read(|cx| panel.read(cx).is_inspector_open()));
+        vcx.update(|_, cx| {
+            panel.update(cx, |p, cx| p.toggle_inspector(cx));
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(vcx.read(|cx| panel.read(cx).is_inspector_open()));
+
+        for builtin in [
+            BuiltinTheme::Light,
+            BuiltinTheme::Dark,
+            BuiltinTheme::HighContrastWhite,
+            BuiltinTheme::HighContrastBlack,
+        ] {
+            vcx.update(|_, cx| {
+                apply_to_gpui(
+                    "test",
+                    builtin_resolved(builtin, &ThemePicks::default()),
+                    cx,
+                );
+            });
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+
+        let rail = vcx.read(|cx| panel.read(cx).thread_rail_view().clone());
+        let visible_project = vcx.read(|cx| rail.read(cx).visible_thread_ids());
+        assert!(visible_project.contains(&ep4_honya));
+        assert!(visible_project.contains(&ep4_typeset));
+        assert!(
+            !visible_project.contains(&other_swarm),
+            "Project scope must hide other-project threads"
+        );
+
+        vcx.update(|_, cx| rail.update(cx, |r, cx| r.set_scope(ThreadScope::Global, cx)));
+        let visible_global = vcx.read(|cx| rail.read(cx).visible_thread_ids());
+        assert!(visible_global.contains(&other_swarm));
+
+        vcx.update(|_, cx| rail.update(cx, |r, cx| r.set_kind_filter(Some(ThreadKind::Honya), cx)));
+        assert_eq!(
+            vcx.read(|cx| rail.read(cx).visible_thread_ids()),
+            vec![ep4_honya.clone()]
+        );
+
+        vcx.update(|_, cx| {
+            rail.update(cx, |r, cx| {
+                r.set_kind_filter(None, cx);
+                r.set_status_filter(ThreadStatusFilter::Pinned, cx);
+            })
+        });
+        assert_eq!(
+            vcx.read(|cx| rail.read(cx).visible_thread_ids()),
+            vec![ep4_typeset.clone()]
+        );
+
+        vcx.update(|_, cx| {
+            rail.update(cx, |r, cx| r.set_status_filter(ThreadStatusFilter::All, cx))
+        });
+        assert!(
+            vcx.read(|cx| rail.read(cx).visible_group_ids())
+                .contains(&group.id)
+        );
+
+        assert!(controller.set_archived(&ep4_honya, true));
+        vcx.run_until_parked();
+        assert!(
+            !vcx.read(|cx| rail.read(cx).visible_group_ids())
+                .contains(&group.id),
+            "auto-tuck group must tuck out of All when all members are archived"
+        );
+
+        vcx.update(|_, cx| {
+            rail.update(cx, |r, cx| {
+                r.set_status_filter(ThreadStatusFilter::Archived, cx)
+            })
+        });
+        assert!(
+            vcx.read(|cx| rail.read(cx).visible_group_ids())
+                .contains(&group.id)
+        );
+        assert_eq!(
+            vcx.read(|cx| rail.read(cx).visible_thread_ids()),
+            vec![ep4_honya.clone()]
+        );
+
+        assert!(controller.set_archived(&ep4_honya, false));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            rail.update(cx, |r, cx| r.set_status_filter(ThreadStatusFilter::All, cx))
+        });
+        assert!(
+            vcx.read(|cx| rail.read(cx).visible_group_ids())
+                .contains(&group.id),
+            "auto-tuck group must resurface when a member is unarchived"
+        );
+
+        vcx.update(|window, cx| {
+            rail.update(cx, |r, cx| r.set_search_query("結界", window, cx));
+        });
+        controller.flush_store();
+        vcx.run_until_parked();
+        assert_eq!(
+            vcx.read(|cx| rail.read(cx).visible_thread_ids()),
+            vec![ep4_honya]
+        );
+    }
 }

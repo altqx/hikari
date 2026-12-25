@@ -1,12 +1,15 @@
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FontWeight, Rgba, SharedString,
-    Stateful, Window, accesskit, canvas, div, prelude::*, px, relative,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Entity,
+    FocusHandle, FontWeight, Render, Rgba, ScrollHandle, SharedString, Stateful, Subscription,
+    WeakEntity, Window, accesskit, canvas, div, prelude::*, px, relative,
 };
-use hikari_ai::agent_controller::OpenThreadView;
+use gpui_component::input::{InputEvent, InputState};
+use hikari_ai::agent_controller::{AgentController, OpenThreadView};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
     Button, ButtonKind, ScrollBar, ToolButton, scroll_area, theme_icon, tinted_icon,
@@ -20,9 +23,11 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::Value;
 
-use super::AgentPanelView;
-use super::answer::answer_text;
+use super::answer::{self, answer_text};
+use super::component::ComponentDownload;
 use super::items::TAG_SOURCES;
+use super::popups::PopupAnchors;
+use super::{AgentPanelView, RestoreCheckpointCb};
 use crate::commands::CMD_SHOW_AI_REVIEW;
 use crate::direction::{flow_row, padded};
 use crate::{tr_cx, tr_fmt_cx};
@@ -113,7 +118,7 @@ pub(super) fn card(id: impl Into<ElementId>, edge: Colour, cx: &App) -> Stateful
         .gap(px(8.0))
         .overflow_hidden()
         .rounded(px(ThemeMetrics::POPUP_RADIUS))
-        .bg(colour_to_rgba(roles.panel()))
+        .bg(colour_to_rgba(roles.raised()))
         .border_1()
         .border_color(colour_to_rgba(edge))
         .when(edged, |d| {
@@ -132,7 +137,223 @@ pub(super) fn card(id: impl Into<ElementId>, edge: Colour, cx: &App) -> Stateful
         })
 }
 
-impl AgentPanelView {
+pub struct TimelineView {
+    pub(super) panel: WeakEntity<AgentPanelView>,
+    pub(super) panel_focus: FocusHandle,
+    pub(super) controller: AgentController,
+    pub(super) anchors: Rc<PopupAnchors>,
+    timeline_scroll: ScrollHandle,
+    timeline_count: usize,
+    pub(super) timeline_unfolds: bool,
+    timeline_thread: String,
+    tail_index: Option<usize>,
+    pub(super) expanded: BTreeSet<(usize, u32)>,
+    pub(super) expanded_details: BTreeSet<u64>,
+    pub(super) replying: Option<u64>,
+    pub(super) reply: Entity<InputState>,
+    restore_checkpoint_cb: Option<RestoreCheckpointCb>,
+    pub(super) answer: answer::AnswerState,
+    pub(super) proposal_focus: FocusHandle,
+    proposal_wants_focus: bool,
+    pub(super) download: ComponentDownload,
+    render_count: Cell<usize>,
+    _reply_sub: Subscription,
+}
+
+impl TimelineView {
+    pub(super) fn new(
+        panel: WeakEntity<AgentPanelView>,
+        panel_focus: FocusHandle,
+        controller: AgentController,
+        anchors: Rc<PopupAnchors>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let reply = cx.new(|cx| InputState::new(window, cx));
+        let _reply_sub =
+            cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(ask) = this.replying
+                {
+                    this.send_reply(ask, this.reply_answer_for(ask), window, cx);
+                }
+            });
+        let download = ComponentDownload::new(controller.features());
+        let tail_index = controller.streaming_tail().map(|t| t.item_index);
+        Self {
+            panel,
+            panel_focus,
+            controller,
+            anchors,
+            timeline_scroll: ScrollHandle::new(),
+            timeline_count: 0,
+            timeline_unfolds: false,
+            timeline_thread: String::new(),
+            tail_index,
+            expanded: BTreeSet::new(),
+            expanded_details: BTreeSet::new(),
+            replying: None,
+            reply,
+            restore_checkpoint_cb: None,
+            answer: answer::AnswerState::default(),
+            proposal_focus: cx.focus_handle(),
+            proposal_wants_focus: false,
+            download,
+            render_count: Cell::new(0),
+            _reply_sub,
+        }
+    }
+
+    pub fn render_count(&self) -> usize {
+        self.render_count.get()
+    }
+
+    pub(super) fn items(&self) -> Vec<Value> {
+        self.controller.items()
+    }
+
+    pub(super) fn in_sub_agent(&self) -> bool {
+        self.controller
+            .thread()
+            .is_some_and(|thread| thread.child.is_some())
+    }
+
+    pub(super) fn sync_tail_index(
+        &mut self,
+        tail_index: Option<usize>,
+        force_notify: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tail_index != tail_index || force_notify {
+            self.tail_index = tail_index;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_restore_checkpoint(&mut self, cb: RestoreCheckpointCb) {
+        self.restore_checkpoint_cb = Some(cb);
+    }
+
+    pub(super) fn set_reply_placeholder(
+        &self,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.reply
+            .update(cx, |field, cx| field.set_placeholder(text, window, cx));
+    }
+
+    pub(super) fn toggle_details(&mut self, ask_id: u64, cx: &mut Context<Self>) {
+        if !self.expanded_details.remove(&ask_id) {
+            self.expanded_details.insert(ask_id);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn details_expanded(&self, ask_id: u64) -> bool {
+        self.expanded_details.contains(&ask_id)
+    }
+
+    pub(super) fn blur_answer(&mut self) {
+        self.answer.blur();
+    }
+
+    pub(super) fn close_answer_popups(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.answer.close_popups() {
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn cancel_reply(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.replying.take().is_some() {
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn follow_download(&mut self) {
+        self.download.follow(self.controller.features());
+    }
+
+    pub(super) fn mark_proposal_wants_focus(&mut self, wants: bool) {
+        self.proposal_wants_focus = wants;
+    }
+
+    pub(super) fn newest_open_proposal(&self) -> Option<usize> {
+        self.items().iter().rposition(|item| {
+            str_of(item, "kind") == "proposal" && str_of(item, "status") == "open"
+        })
+    }
+
+    pub(super) fn focus_new_proposal(
+        &mut self,
+        composer_focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.proposal_wants_focus && !composer_focused && self.newest_open_proposal().is_some() {
+            self.proposal_wants_focus = false;
+            window.focus(&self.proposal_focus, cx);
+        }
+    }
+
+    pub(super) fn send_reply(
+        &mut self,
+        ask: u64,
+        answer: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.reply.read(cx).value();
+        self.controller.answer(ask, answer, &text);
+        self.replying = None;
+        cx.notify();
+        let panel = self.panel.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = panel.update(cx, |panel, cx| panel.focus_panel(window, cx));
+        });
+    }
+
+    pub(super) fn open_settings(&self, setting: &str, window: &mut Window, cx: &mut App) {
+        let _ = CommandRegistry::dispatch_global(
+            "GLOBAL_SETTINGS",
+            &serde_json::json!({ "link": format!("hikarisub://settings/{setting}") }),
+            Some(window),
+            cx,
+        );
+    }
+
+    pub(super) fn focus_composer(&self, window: &mut Window, cx: &mut App) {
+        let panel = self.panel.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
+        });
+    }
+
+    pub(super) fn set_composer_text(&self, text: String, window: &mut Window, cx: &mut App) {
+        let panel = self.panel.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = panel.update(cx, |panel, cx| {
+                panel.set_composer_text(text, window, cx);
+                panel.focus_composer(window, cx);
+            });
+        });
+    }
+
+    pub(super) fn show_thread(&self, id: &str, window: &mut Window, cx: &mut App) {
+        let id = id.to_owned();
+        let panel = self.panel.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = panel.update(cx, |panel, cx| panel.show_thread(&id, window, cx));
+        });
+    }
+
     pub(super) fn render_no_provider(&self, cx: &mut Context<Self>) -> AnyElement {
         let open_settings = Button::new("agentOpenSettings", tr_cx(cx, "agent-open-settings-ai"))
             .icon("settings")
@@ -203,6 +424,7 @@ impl AgentPanelView {
             self.timeline_scroll.scroll_to_bottom();
         }
         let running = self.controller.thread().is_some_and(|t| t.running);
+        let tail_index = self.tail_index;
         let last = items.len().saturating_sub(1);
         let mut timeline = div()
             .id("agentTimeline")
@@ -214,6 +436,9 @@ impl AgentPanelView {
             .gap(px(8.0))
             .p(panel_padding_px());
         for (index, item) in items.iter().enumerate() {
+            if tail_index == Some(index) {
+                continue;
+            }
             let row = match str_of(item, "kind") {
                 "user" => self.render_user_item(index, item, window, cx),
                 "text" => self.render_text_item(index, item, index == last && running, window, cx),
@@ -675,9 +900,8 @@ impl AgentPanelView {
                 .child(
                     ToolButton::new("agentQueuedEdit", "edit", tr_cx(cx, "agent-edit")).on_click(
                         cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.set_composer_text(edit_text.clone(), window, cx);
                             this.controller.set_queued("");
-                            this.focus_composer(window, cx);
+                            this.set_composer_text(edit_text.clone(), window, cx);
                         }),
                     ),
                 )
@@ -801,5 +1025,63 @@ impl AgentPanelView {
                     .child(SharedString::from(cost)),
             )
             .into_any_element()
+    }
+}
+
+impl Render for TimelineView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_count.set(self.render_count.get() + 1);
+        let ready = self.controller.ready();
+        let open_thread = self.controller.thread();
+        let in_sub_agent = open_thread.as_ref().is_some_and(|t| t.child.is_some());
+
+        let timeline_body = if !ready {
+            self.render_no_provider(cx)
+        } else {
+            self.render_timeline(window, cx)
+        };
+        let compact_offer = open_thread
+            .as_ref()
+            .filter(|_| ready && !in_sub_agent)
+            .and_then(|t| self.render_compact_offer(t, window, cx));
+        let queued = open_thread
+            .as_ref()
+            .filter(|_| ready && !in_sub_agent)
+            .and_then(|t| self.render_queued(t, window, cx));
+        let meter = (ready && self.controller.cost_meter())
+            .then(|| {
+                open_thread
+                    .as_ref()
+                    .map(|t| self.render_meter(t, window, cx))
+            })
+            .flatten();
+        let component_strip = self.render_component_strip(window, cx);
+        let sub_agent = open_thread
+            .as_ref()
+            .filter(|_| ready)
+            .and_then(|thread| Some((thread, thread.child.as_ref()?)));
+        let sub_agent_banner =
+            sub_agent.map(|(_, child)| self.render_sub_agent_banner(child, window, cx));
+        let sub_agent_footer =
+            sub_agent.map(|(thread, child)| self.render_sub_agent_footer(thread, child, cx));
+        let project_instructions = open_thread
+            .as_ref()
+            .is_some_and(|t| ready && t.project_instructions)
+            .then(|| self.render_project_instructions(window, cx));
+
+        div()
+            .id("agentTimelineStage")
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(component_strip)
+            .children(sub_agent_banner)
+            .children(project_instructions)
+            .child(timeline_body)
+            .children(compact_offer)
+            .children(queued)
+            .children(meter)
+            .children(sub_agent_footer)
+            .children(self.render_citation_hover(window, cx))
     }
 }

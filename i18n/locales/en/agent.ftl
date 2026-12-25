@@ -620,3 +620,81 @@ agent-turn-on-ai-9c04d45d = Turn on AI
 agent-search-models = Search models
 
 agent-no-matching-models = No matching models
+
+agent-scope-all-threads = All threads
+
+agent-filter-all = All
+
+agent-filter-running = Running
+
+agent-filter-needs-attention = Needs attention
+
+agent-filter-pinned = Pinned
+
+agent-filter-archived = Archived
+
+agent-kind-chat = Chat
+
+agent-kind-honya = Honya
+
+agent-kind-typeset = Typeset
+
+agent-kind-swarm = Swarm
+
+agent-section-pinned = Pinned
+
+agent-section-archived = Archived
+
+agent-section-tucked = Tucked
+
+agent-no-threads-in-filter = No threads here
+
+agent-pin-thread = Pin thread
+
+agent-unpin-thread = Unpin thread
+
+agent-archive-thread = Archive thread
+
+agent-unarchive-thread = Unarchive thread
+
+agent-fork-thread = Fork thread
+
+agent-group-thread = Group
+
+agent-group-none = No group
+
+agent-group-new = New group…
+
+agent-group-auto-episodes = Auto-group episodes
+
+agent-group-name = Group name
+
+agent-create-group = Create group
+
+agent-group-count = { $arg1 } ({ $count })
+
+agent-collapse-group = Collapse { $arg1 }
+
+agent-expand-group = Expand { $arg1 }
+
+agent-toggle-thread-rail = Toggle threads rail
+
+agent-toggle-inspector = Toggle context inspector
+
+agent-close-threads-drawer = Close threads
+
+agent-inspector-title = Context
+
+agent-inspector-active-document = Active document
+
+agent-inspector-attached-files = Attached files
+
+agent-inspector-thread-details = Thread details
+
+agent-inspector-empty = Open or start a thread to inspect its context.
+
+agent-inspector-branch-of = Branched from turn { $arg1 }
+
+agent-streaming-reply = Streaming reply…
+
+agent-streaming-thought = Thinking…

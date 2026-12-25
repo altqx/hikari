@@ -4,7 +4,7 @@ use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, theme_icon};
 use hikari_shell::{active_theme, colour_to_rgba, panel_padding_px};
 
-use super::AgentPanelView;
+use super::timeline::TimelineView;
 use crate::direction::flow_row;
 use crate::{tr_cx, tr_fmt_cx};
 
@@ -72,7 +72,7 @@ pub(super) fn progress_text(features: &AiFeatures, cx: &App) -> SharedString {
     tr_fmt_cx(cx, "agent-getting-the-ai-component-of", &args)
 }
 
-impl AgentPanelView {
+impl TimelineView {
     pub(super) fn get_component(&mut self, cx: &mut Context<Self>) {
         self.download.start(self.controller.features());
         cx.notify();
