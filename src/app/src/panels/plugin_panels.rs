@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+
 use gpui::{App, BorrowAppContext as _, Entity};
-use hikari_dock::PanelCatalog;
+use hikari_dock::{DockPanelMeta, PanelCatalog};
 use hikari_i18n::FluentArgs;
 use hikari_plugins_ui::{on_plugins_changed, plugin_panels};
 use hikari_shell::{CommandRegistry, I18nEntity, MenuItem, register_submenu_additions};
@@ -36,6 +38,19 @@ pub(super) fn name_in(catalog: &PanelCatalog, i18n: &Entity<I18nEntity>, cx: &Ap
         let tip = i18n.read(cx).runtime().format("plugins-from", &args);
         catalog.set_title(&panel.dock_id, panel.title.into());
         catalog.set_tip(&panel.dock_id, Some(tip.into()));
+    }
+}
+
+pub(super) fn apply_meta(metas: &mut [DockPanelMeta], cx: &App) {
+    let plugins: HashMap<String, _> = plugin_panels(cx)
+        .into_iter()
+        .map(|panel| (panel.dock_id.clone(), panel))
+        .collect();
+    for meta in metas {
+        if let Some(panel) = plugins.get(&meta.name) {
+            meta.title = panel.title.clone().into();
+            meta.icon = Some(panel.icon.clone().into());
+        }
     }
 }
 
