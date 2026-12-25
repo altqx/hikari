@@ -19,7 +19,11 @@ use crate::tasks::{
     AgentTask, MAX_RUNNING_CHILDREN, TaskAsk, TaskRefusal, TaskScope, TaskStatus, check_task,
     child_system, outside_scope, task_refusal_id, task_status_id,
 };
-use crate::thread::{AgentThread, ThreadRepository};
+use crate::thread::{
+    AgentThread, EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode,
+    ThreadFilter, ThreadGroup, ThreadKind, ThreadRepository, ThreadSearchHit, WorkflowMode,
+    derive_preview, is_group_tucked, is_valid_group_id, plan_episode_auto_grouping,
+};
 use crate::{AiApiHost, ApiCaller, ApiError, SettledCall, api_errors};
 use hikari_document::DocumentId;
 use serde_json::{Map, Value, json};
@@ -243,11 +247,11 @@ struct Estimate {
 
 struct Inner {
     threads: BTreeMap<String, AgentThread>,
+    groups: Vec<ThreadGroup>,
     runs: HashMap<String, Run>,
     attached: HashMap<String, Vec<DocumentId>>,
     asks: BTreeMap<u64, AgentAsk>,
     waiting: HashMap<u64, SessionAdmit>,
-    queued: HashMap<String, String>,
     compact_after: HashMap<String, String>,
     task_waits: Vec<TaskWait>,
     estimates: BTreeMap<u64, Estimate>,
@@ -257,6 +261,8 @@ struct Inner {
     next_ask: u64,
     next_wait: u64,
     next_id: u64,
+    next_queued_id: u64,
+    next_group_id: u64,
     host: Option<WeakSidecarHost>,
     live: BTreeSet<String>,
     on_thread_changed: Option<ThreadChangedCb>,
@@ -579,6 +585,72 @@ fn current_turn(thread: &AgentThread) -> u64 {
     0
 }
 
+fn history_end_for_turn(history: &[Value], turn_index: usize) -> usize {
+    let mut user_turns = 0usize;
+    for (idx, msg) in history.iter().enumerate() {
+        if string_at(msg, "author") == "user" {
+            if user_turns == turn_index + 1 {
+                return idx;
+            }
+            user_turns += 1;
+        }
+    }
+    history.len()
+}
+
+fn slice_thread_up_to_turn(
+    src: &AgentThread,
+    turn_index: usize,
+) -> Option<(Vec<Value>, Vec<Value>)> {
+    let user_items: Vec<(usize, Option<usize>)> = src
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| string_at(item, "kind") == "user" && item.get("steered").is_none())
+        .map(|(idx, item)| {
+            let hist = item
+                .get("history")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok());
+            (idx, hist)
+        })
+        .collect();
+
+    if !user_items.is_empty() {
+        if turn_index >= user_items.len() {
+            return None;
+        }
+        if turn_index + 1 < user_items.len() {
+            let items_end = user_items[turn_index + 1].0;
+            let history_end = user_items[turn_index + 1]
+                .1
+                .filter(|&h| h <= src.history.len())
+                .unwrap_or_else(|| history_end_for_turn(&src.history, turn_index));
+            return Some((
+                src.items[..items_end].to_vec(),
+                src.history[..history_end].to_vec(),
+            ));
+        }
+        return Some((src.items.clone(), src.history.clone()));
+    }
+
+    let user_hist: Vec<usize> = src
+        .history
+        .iter()
+        .enumerate()
+        .filter(|(_, msg)| string_at(msg, "author") == "user")
+        .map(|(idx, _)| idx)
+        .collect();
+    if turn_index >= user_hist.len() {
+        return None;
+    }
+    let history_end = user_hist
+        .get(turn_index + 1)
+        .copied()
+        .unwrap_or(src.history.len());
+    Some((Vec::new(), src.history[..history_end].to_vec()))
+}
+
 fn default_now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -614,10 +686,16 @@ struct ProposedEdits {
 impl AgentThreads {
     pub fn new(wiring: AgentWiring, store: Option<ThreadRepository>) -> Self {
         let mut threads = BTreeMap::new();
+        let mut groups = Vec::new();
+        let mut max_queued_id = 0u64;
         if let Some(ref repo) = store {
             for t in repo.load_all() {
+                for msg in &t.queued_messages {
+                    max_queued_id = max_queued_id.max(msg.id);
+                }
                 threads.insert(t.id.clone(), t);
             }
+            groups = repo.load_groups();
         }
         Self {
             state: Arc::new(AgentThreadsState {
@@ -626,11 +704,11 @@ impl AgentThreads {
                 store: store.map(Mutex::new),
                 inner: Mutex::new(Inner {
                     threads,
+                    groups,
                     runs: HashMap::new(),
                     attached: HashMap::new(),
                     asks: BTreeMap::new(),
                     waiting: HashMap::new(),
-                    queued: HashMap::new(),
                     compact_after: HashMap::new(),
                     task_waits: Vec::new(),
                     estimates: BTreeMap::new(),
@@ -640,6 +718,8 @@ impl AgentThreads {
                     next_ask: 1,
                     next_wait: 1,
                     next_id: 1,
+                    next_queued_id: max_queued_id.saturating_add(1),
+                    next_group_id: 1,
                     host: None,
                     live: BTreeSet::new(),
                     on_thread_changed: None,
@@ -719,30 +799,581 @@ impl AgentThreads {
         inner.compact_after.contains_key(id) || inner.runs.get(id).is_some_and(|r| r.compaction)
     }
 
+    pub fn queued_messages(&self, id: &str) -> Vec<QueuedMessage> {
+        self.state
+            .inner
+            .lock()
+            .expect("threads")
+            .threads
+            .get(id)
+            .map(|t| t.queued_messages.clone())
+            .unwrap_or_default()
+    }
+
     pub fn queued(&self, id: &str) -> String {
         self.state
             .inner
             .lock()
             .expect("threads")
-            .queued
+            .threads
             .get(id)
-            .cloned()
+            .and_then(|t| t.queued_messages.first())
+            .map(|m| m.text.clone())
             .unwrap_or_default()
     }
 
     pub fn set_queued(&self, id: &str, text: impl Into<String>) {
         let text = text.into();
-        let cb = {
+        if text.is_empty() {
+            self.clear_queued(id);
+            return;
+        }
+        let now = self.now_ms();
+        let (snap, cb) = {
             let mut inner = self.state.inner.lock().expect("threads");
-            if text.is_empty() {
-                inner.queued.remove(id);
-            } else {
-                inner.queued.insert(id.to_owned(), text);
-            }
-            inner.on_thread_changed.clone()
+            let msg_id = Self::alloc_queued_id(&mut inner);
+            let Some(t) = inner.threads.get_mut(id) else {
+                return;
+            };
+            t.queued_messages.clear();
+            t.queued_messages.push(QueuedMessage {
+                id: msg_id,
+                text,
+                attachments: Vec::new(),
+                mode: QueuedMessageMode::Queue,
+                created_at: now,
+            });
+            t.updated = now;
+            (t.clone(), inner.on_thread_changed.clone())
         };
+        self.save_snapshot(&snap);
         if let Some(cb) = cb {
             cb(id);
+        }
+    }
+
+    pub fn push_queued(
+        &self,
+        id: &str,
+        text: impl Into<String>,
+        attachments: Vec<QueuedAttachment>,
+        mode: QueuedMessageMode,
+    ) -> Option<QueuedMessage> {
+        let text = text.into();
+        if text.is_empty() {
+            return None;
+        }
+        let now = self.now_ms();
+        let (msg, snap, cb) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let msg_id = Self::alloc_queued_id(&mut inner);
+            let t = inner.threads.get_mut(id)?;
+            let msg = QueuedMessage {
+                id: msg_id,
+                text,
+                attachments,
+                mode,
+                created_at: now,
+            };
+            t.queued_messages.push(msg.clone());
+            t.updated = now;
+            (msg, t.clone(), inner.on_thread_changed.clone())
+        };
+        self.save_snapshot(&snap);
+        if let Some(cb) = cb {
+            cb(id);
+        }
+        Some(msg)
+    }
+
+    pub fn pop_queued(&self, id: &str) -> Option<QueuedMessage> {
+        let now = self.now_ms();
+        let (msg, snap, cb) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let t = inner.threads.get_mut(id)?;
+            if t.queued_messages.is_empty() {
+                return None;
+            }
+            let msg = t.queued_messages.remove(0);
+            t.updated = now;
+            (msg, t.clone(), inner.on_thread_changed.clone())
+        };
+        self.save_snapshot(&snap);
+        if let Some(cb) = cb {
+            cb(id);
+        }
+        Some(msg)
+    }
+
+    pub fn remove_queued(&self, id: &str, message_id: u64) -> Option<QueuedMessage> {
+        let now = self.now_ms();
+        let (msg, snap, cb) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let t = inner.threads.get_mut(id)?;
+            let pos = t.queued_messages.iter().position(|m| m.id == message_id)?;
+            let msg = t.queued_messages.remove(pos);
+            t.updated = now;
+            (msg, t.clone(), inner.on_thread_changed.clone())
+        };
+        self.save_snapshot(&snap);
+        if let Some(cb) = cb {
+            cb(id);
+        }
+        Some(msg)
+    }
+
+    pub fn reorder_queued(&self, id: &str, message_id: u64, to_index: usize) -> bool {
+        let now = self.now_ms();
+        let (snap, cb) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let Some(t) = inner.threads.get_mut(id) else {
+                return false;
+            };
+            let Some(from_index) = t.queued_messages.iter().position(|m| m.id == message_id) else {
+                return false;
+            };
+            let target = to_index.min(t.queued_messages.len().saturating_sub(1));
+            if from_index != target {
+                let msg = t.queued_messages.remove(from_index);
+                t.queued_messages.insert(target, msg);
+                t.updated = now;
+            }
+            (t.clone(), inner.on_thread_changed.clone())
+        };
+        self.save_snapshot(&snap);
+        if let Some(cb) = cb {
+            cb(id);
+        }
+        true
+    }
+
+    pub fn set_queued_mode(&self, id: &str, message_id: u64, mode: QueuedMessageMode) -> bool {
+        let now = self.now_ms();
+        let (snap, cb) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let Some(t) = inner.threads.get_mut(id) else {
+                return false;
+            };
+            let Some(msg) = t.queued_messages.iter_mut().find(|m| m.id == message_id) else {
+                return false;
+            };
+            msg.mode = mode;
+            t.updated = now;
+            (t.clone(), inner.on_thread_changed.clone())
+        };
+        self.save_snapshot(&snap);
+        if let Some(cb) = cb {
+            cb(id);
+        }
+        true
+    }
+
+    pub fn clear_queued(&self, id: &str) {
+        let now = self.now_ms();
+        let (snap, cb) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let Some(t) = inner.threads.get_mut(id) else {
+                return;
+            };
+            if t.queued_messages.is_empty() {
+                return;
+            }
+            t.queued_messages.clear();
+            t.updated = now;
+            (t.clone(), inner.on_thread_changed.clone())
+        };
+        self.save_snapshot(&snap);
+        if let Some(cb) = cb {
+            cb(id);
+        }
+    }
+
+    /// Creates a new child thread copying turns `0..=turn_index` without mutating the parent.
+    pub fn fork_from_turn(&self, thread_id: &str, turn_index: usize) -> Option<String> {
+        let now = self.now_ms();
+        let (child_id, child_snap, cb_all) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let src = inner.threads.get(thread_id)?.clone();
+            let (items, history) = slice_thread_up_to_turn(&src, turn_index)?;
+            let child_id = Self::alloc_id(&mut inner);
+            let title = if src.title.is_empty() {
+                String::new()
+            } else {
+                clipped(&format!("{} (branch)", src.title), 200)
+            };
+            let preview = derive_preview(&json!({
+                "items": items,
+                "history": history,
+            }));
+            let child = AgentThread {
+                id: child_id.clone(),
+                title,
+                renamed: src.renamed,
+                created: now,
+                updated: now,
+                mode: src.mode,
+                model: src.model.clone(),
+                history,
+                items,
+                files: src.files.clone(),
+                cost: 0.0,
+                cost_unknown: false,
+                context_tokens: 0,
+                cap: src.cap,
+                allowed: src.allowed.clone(),
+                project: src.project.clone(),
+                task: None,
+                pinned: false,
+                archived: false,
+                unread: false,
+                group_id: src.group_id.clone(),
+                kind: src.kind,
+                workflow_mode: src.workflow_mode,
+                parent_id: Some(src.id.clone()),
+                forked_from_turn: Some(turn_index),
+                preview,
+                swarm_workers: 0,
+                queued_messages: Vec::new(),
+            };
+            inner.threads.insert(child_id.clone(), child.clone());
+            (child_id, child, inner.on_threads_changed.clone())
+        };
+        self.save_snapshot(&child_snap);
+        if let Some(cb) = cb_all {
+            cb();
+        }
+        Some(child_id)
+    }
+
+    pub fn set_pinned(&self, id: &str, pinned: bool) -> bool {
+        self.mutate_thread_meta(id, |t| t.pinned = pinned)
+    }
+
+    pub fn set_archived(&self, id: &str, archived: bool) -> bool {
+        self.mutate_thread_meta(id, |t| t.archived = archived)
+    }
+
+    pub fn set_unread(&self, id: &str, unread: bool) -> bool {
+        self.mutate_thread_meta(id, |t| t.unread = unread)
+    }
+
+    pub fn set_kind(&self, id: &str, kind: ThreadKind) -> bool {
+        self.mutate_thread_meta(id, |t| t.kind = kind)
+    }
+
+    pub fn set_workflow_mode(&self, id: &str, workflow_mode: WorkflowMode) -> bool {
+        self.mutate_thread_meta(id, |t| t.workflow_mode = workflow_mode)
+    }
+
+    pub fn assign_group(&self, id: &str, group_id: Option<&str>) -> bool {
+        let gid = match group_id.filter(|s| !s.is_empty()) {
+            Some(s) if is_valid_group_id(s) => Some(s.to_owned()),
+            Some(_) => return false,
+            None => None,
+        };
+        self.mutate_thread_meta(id, |t| t.group_id = gid)
+    }
+
+    fn mutate_thread_meta(&self, id: &str, edit: impl FnOnce(&mut AgentThread)) -> bool {
+        let now = self.now_ms();
+        let (snap, cb_one, cb_all) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let Some(t) = inner.threads.get_mut(id) else {
+                return false;
+            };
+            edit(t);
+            t.updated = now;
+            (
+                t.clone(),
+                inner.on_thread_changed.clone(),
+                inner.on_threads_changed.clone(),
+            )
+        };
+        self.save_snapshot(&snap);
+        if let Some(cb) = cb_one {
+            cb(id);
+        }
+        if let Some(cb) = cb_all {
+            cb();
+        }
+        true
+    }
+
+    pub fn groups(&self) -> Vec<ThreadGroup> {
+        self.state.inner.lock().expect("threads").groups.clone()
+    }
+
+    pub fn is_group_tucked(&self, group_id: &str) -> bool {
+        let inner = self.state.inner.lock().expect("threads");
+        let Some(group) = inner.groups.iter().find(|g| g.id == group_id) else {
+            return false;
+        };
+        let rows: Vec<_> = inner
+            .threads
+            .values()
+            .filter(|t| t.task.is_none() && t.group_id.as_deref() == Some(group_id))
+            .map(AgentThread::to_index_row)
+            .collect();
+        let refs: Vec<&_> = rows.iter().collect();
+        is_group_tucked(group, &refs)
+    }
+
+    pub fn create_group(
+        &self,
+        name: impl Into<String>,
+        project_root: impl Into<String>,
+        linked_episode: Option<String>,
+        auto_tuck: bool,
+    ) -> Option<ThreadGroup> {
+        let name = name.into().trim().to_owned();
+        if name.is_empty() {
+            return None;
+        }
+        let project_root = project_root.into();
+        let now = self.now_ms();
+        let (group, all_groups, cb_all) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let gid = Self::alloc_group_id(&mut inner);
+            let sort_order = inner
+                .groups
+                .iter()
+                .map(|g| g.sort_order)
+                .max()
+                .map_or(0, |n| n.saturating_add(1));
+            let group = ThreadGroup {
+                id: gid,
+                name,
+                project_root,
+                linked_episode,
+                auto_tuck,
+                collapsed: false,
+                sort_order,
+                created_at: now,
+                updated_at: now,
+            };
+            inner.groups.push(group.clone());
+            (
+                group,
+                inner.groups.clone(),
+                inner.on_threads_changed.clone(),
+            )
+        };
+        self.persist_groups(&all_groups);
+        if let Some(cb) = cb_all {
+            cb();
+        }
+        Some(group)
+    }
+
+    pub fn rename_group(&self, group_id: &str, name: impl Into<String>) -> bool {
+        let name = name.into().trim().to_owned();
+        if name.is_empty() {
+            return false;
+        }
+        self.mutate_group(group_id, |g| g.name = name).is_some()
+    }
+
+    pub fn set_group_collapsed(&self, group_id: &str, collapsed: bool) -> bool {
+        self.mutate_group(group_id, |g| g.collapsed = collapsed)
+            .is_some()
+    }
+
+    pub fn toggle_group_collapsed(&self, group_id: &str) -> Option<bool> {
+        self.mutate_group(group_id, |g| g.collapsed = !g.collapsed)
+            .map(|g| g.collapsed)
+    }
+
+    pub fn set_group_auto_tuck(&self, group_id: &str, auto_tuck: bool) -> bool {
+        self.mutate_group(group_id, |g| g.auto_tuck = auto_tuck)
+            .is_some()
+    }
+
+    fn mutate_group(
+        &self,
+        group_id: &str,
+        edit: impl FnOnce(&mut ThreadGroup),
+    ) -> Option<ThreadGroup> {
+        let now = self.now_ms();
+        let (updated, all_groups, cb_all) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let group = inner.groups.iter_mut().find(|g| g.id == group_id)?;
+            edit(group);
+            group.updated_at = now;
+            let updated = group.clone();
+            (
+                updated,
+                inner.groups.clone(),
+                inner.on_threads_changed.clone(),
+            )
+        };
+        self.persist_groups(&all_groups);
+        if let Some(cb) = cb_all {
+            cb();
+        }
+        Some(updated)
+    }
+
+    pub fn delete_group(&self, group_id: &str) -> bool {
+        let now = self.now_ms();
+        let (all_groups, snaps, cb_all) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let before = inner.groups.len();
+            inner.groups.retain(|g| g.id != group_id);
+            if inner.groups.len() == before {
+                return false;
+            }
+            let mut snaps = Vec::new();
+            for t in inner.threads.values_mut() {
+                if t.group_id.as_deref() == Some(group_id) {
+                    t.group_id = None;
+                    t.updated = now;
+                    snaps.push(t.clone());
+                }
+            }
+            (
+                inner.groups.clone(),
+                snaps,
+                inner.on_threads_changed.clone(),
+            )
+        };
+        self.persist_groups(&all_groups);
+        for snap in snaps {
+            self.save_snapshot(&snap);
+        }
+        if let Some(cb) = cb_all {
+            cb();
+        }
+        true
+    }
+
+    pub fn auto_group_episodes(&self) -> EpisodeGroupingPlan {
+        let now = self.now_ms();
+        let (plan, all_groups, snaps, cb_all) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let rows: Vec<_> = inner
+                .threads
+                .values()
+                .filter(|t| t.task.is_none())
+                .map(AgentThread::to_index_row)
+                .collect();
+            let plan = plan_episode_auto_grouping(&rows, &inner.groups, now);
+            if plan.created_groups.is_empty() && plan.assignments.is_empty() {
+                return plan;
+            }
+            inner.groups.extend(plan.created_groups.iter().cloned());
+            let mut snaps = Vec::with_capacity(plan.assignments.len());
+            for (tid, gid) in &plan.assignments {
+                if let Some(t) = inner.threads.get_mut(tid) {
+                    t.group_id = Some(gid.clone());
+                    t.updated = now;
+                    snaps.push(t.clone());
+                }
+            }
+            (
+                plan,
+                inner.groups.clone(),
+                snaps,
+                inner.on_threads_changed.clone(),
+            )
+        };
+        if !plan.created_groups.is_empty() {
+            self.persist_groups(&all_groups);
+        }
+        for snap in snaps {
+            self.save_snapshot(&snap);
+        }
+        if let Some(cb) = cb_all {
+            cb();
+        }
+        plan
+    }
+
+    pub fn search(&self, query: &str, filter: &ThreadFilter) -> Vec<ThreadSearchHit> {
+        if let Some(ref store) = self.state.store {
+            return store.lock().expect("store").search(query, filter);
+        }
+        self.search_in_memory(query, filter)
+    }
+
+    pub fn search_async(
+        &self,
+        query: impl Into<String>,
+        filter: ThreadFilter,
+        cb: impl FnOnce(Vec<ThreadSearchHit>) + Send + 'static,
+    ) -> bool {
+        let query = query.into();
+        if let Some(ref store) = self.state.store {
+            return store.lock().expect("store").search_async(query, filter, cb);
+        }
+        let hits = self.search_in_memory(&query, &filter);
+        cb(hits);
+        true
+    }
+
+    fn search_in_memory(&self, query: &str, filter: &ThreadFilter) -> Vec<ThreadSearchHit> {
+        let q = query.trim().to_lowercase();
+        let inner = self.state.inner.lock().expect("threads");
+        let mut hits = Vec::new();
+        for t in inner.threads.values() {
+            let row = t.to_index_row();
+            if !filter.matches(&row) {
+                continue;
+            }
+            if q.is_empty() {
+                hits.push(ThreadSearchHit {
+                    matched_excerpt: if row.preview.is_empty() {
+                        row.title.clone()
+                    } else {
+                        row.preview.clone()
+                    },
+                    row,
+                    score: 0,
+                    matched_title: false,
+                    matched_file: false,
+                    matched_body: false,
+                    turn_index: None,
+                });
+                continue;
+            }
+            let in_title = row.title.to_lowercase().contains(&q);
+            let in_file = row.files.iter().any(|f| f.to_lowercase().contains(&q));
+            let in_body = row.preview.to_lowercase().contains(&q)
+                || t.items
+                    .iter()
+                    .any(|item| string_at(item, "text").to_lowercase().contains(&q));
+            if !in_title && !in_file && !in_body {
+                continue;
+            }
+            let score = (if in_title { 1000 } else { 0 })
+                + (if in_file { 400 } else { 0 })
+                + (if in_body { 150 } else { 0 });
+            hits.push(ThreadSearchHit {
+                matched_excerpt: if row.preview.is_empty() {
+                    row.title.clone()
+                } else {
+                    row.preview.clone()
+                },
+                row,
+                score,
+                matched_title: in_title,
+                matched_file: in_file,
+                matched_body: in_body,
+                turn_index: None,
+            });
+        }
+        hits.sort_by(|a, b| {
+            b.matched_title
+                .cmp(&a.matched_title)
+                .then_with(|| b.score.cmp(&a.score))
+                .then_with(|| b.row.updated.cmp(&a.row.updated))
+                .then_with(|| a.row.id.cmp(&b.row.id))
+        });
+        hits
+    }
+
+    fn persist_groups(&self, groups: &[ThreadGroup]) {
+        if let Some(ref store) = self.state.store {
+            store.lock().expect("store").save_groups(groups);
         }
     }
 
@@ -969,38 +1600,58 @@ impl AgentThreads {
             inner.runs.contains_key(id)
         };
         if is_running {
-            self.set_queued(id, text);
+            self.push_queued(id, text, Vec::new(), QueuedMessageMode::Queue);
             return;
         }
         self.start_turn(id, text, extra_parts);
     }
 
     pub fn steer(&self, id: &str) {
-        let (text, host, cb) = {
+        self.steer_queued(id, None);
+    }
+
+    pub fn steer_queued(&self, id: &str, message_id: Option<u64>) {
+        let now = self.now_ms();
+        let (msg, snap, host, cb) = {
             let mut inner = self.state.inner.lock().expect("threads");
             if !inner.runs.contains_key(id) {
                 return;
             }
-            let Some(text) = inner.queued.remove(id) else {
-                return;
-            };
             let Some(host) = inner.host.clone() else {
-                inner.queued.insert(id.to_owned(), text);
                 return;
             };
-            (text, host, inner.on_thread_changed.clone())
+            let Some(t) = inner.threads.get_mut(id) else {
+                return;
+            };
+            let pos = if let Some(mid) = message_id {
+                t.queued_messages.iter().position(|m| m.id == mid)
+            } else {
+                t.queued_messages
+                    .iter()
+                    .position(|m| m.mode == QueuedMessageMode::Steer)
+                    .or_else(|| (!t.queued_messages.is_empty()).then_some(0))
+            };
+            let Some(pos) = pos else {
+                return;
+            };
+            let msg = t.queued_messages.remove(pos);
+            t.updated = now;
+            (msg, t.clone(), host, inner.on_thread_changed.clone())
         };
+        self.save_snapshot(&snap);
         if let Some(cb) = cb {
             cb(id);
         }
         let weak = Arc::downgrade(&self.state);
         let id_owned = id.to_owned();
-        let text_clone = text.clone();
+        let text_clone = msg.text.clone();
+        let attachments_clone = msg.attachments.clone();
+        let mode_clone = msg.mode;
         host.request(
             "_hikari/session.steer",
             json!({
                 "sessionId": id,
-                "prompt": [{ "type": "text", "text": text }],
+                "prompt": [{ "type": "text", "text": msg.text }],
             }),
             Box::new(move |result| {
                 let Some(state) = weak.upgrade() else {
@@ -1016,8 +1667,10 @@ impl AgentThreads {
                         &id_owned,
                         json!({ "kind": "user", "text": text_clone, "steered": true }),
                     );
+                } else if threads.running(&id_owned) {
+                    threads.push_queued(&id_owned, text_clone, attachments_clone, mode_clone);
                 } else {
-                    threads.send(&id_owned, text_clone);
+                    threads.start_turn(&id_owned, text_clone, Vec::new());
                 }
             }),
         );
@@ -1502,6 +2155,23 @@ impl AgentThreads {
         }
     }
 
+    fn alloc_queued_id(inner: &mut Inner) -> u64 {
+        let id = inner.next_queued_id;
+        inner.next_queued_id = inner.next_queued_id.saturating_add(1);
+        id
+    }
+
+    fn alloc_group_id(inner: &mut Inner) -> String {
+        loop {
+            let n = inner.next_group_id;
+            inner.next_group_id += 1;
+            let id = format!("grp-{n:08x}");
+            if !inner.groups.iter().any(|g| g.id == id) {
+                return id;
+            }
+        }
+    }
+
     fn defaults(&self) -> AgentDefaults {
         self.state
             .wiring
@@ -1603,6 +2273,7 @@ impl AgentThreads {
                 return;
             };
             t.items.push(item);
+            t.preview = t.effective_preview();
             t.updated = now;
             (t.clone(), inner.on_thread_changed.clone())
         };
@@ -1940,6 +2611,7 @@ impl AgentThreads {
                 obj.insert("brief".to_owned(), json!(true));
             }
             t.items.push(item);
+            t.preview = t.effective_preview();
             t.updated = now;
             (t.clone(), inner.on_thread_changed.clone())
         };
@@ -2212,9 +2884,8 @@ impl AgentThreads {
     }
 
     fn run_queued(&self, id: &str) {
-        let next = self.state.inner.lock().expect("threads").queued.remove(id);
-        if let Some(text) = next {
-            self.start_turn(id, text, Vec::new());
+        if let Some(msg) = self.pop_queued(id) {
+            self.start_turn(id, msg.text, Vec::new());
         }
     }
 
@@ -2311,6 +2982,7 @@ impl AgentThreads {
             if let Some(ref item) = notice_item {
                 s.items.push(item.clone());
             }
+            s.preview = s.effective_preview();
             s.updated = now;
             s
         };
@@ -2327,6 +2999,7 @@ impl AgentThreads {
                 if let Some(item) = notice_item {
                     t.items.push(item);
                 }
+                t.preview = t.effective_preview();
                 t.updated = now;
                 t.task.is_some()
             } else {
@@ -4977,5 +5650,337 @@ impl Drop for AgentThreadsState {
             h.on_session_update(None);
             h.on_lost(None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicI64;
+
+    static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let n = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("hikari-ai-v2-{tag}-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("temp dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn deterministic_wiring(clock: Arc<AtomicI64>) -> AgentWiring {
+        AgentWiring {
+            now_ms: Some(Arc::new(move || clock.fetch_add(100, Ordering::SeqCst))),
+            ..AgentWiring::default()
+        }
+    }
+
+    #[test]
+    fn fork_from_turn_copies_prefix_without_mutating_parent_and_persists() {
+        let dir = TempDir::new("fork");
+        let clock = Arc::new(AtomicI64::new(10_000));
+        let repo = ThreadRepository::open(&dir.0);
+
+        let parent = AgentThread {
+            id: "parent01".to_owned(),
+            title: "Ep 04 Honya".to_owned(),
+            renamed: true,
+            created: 1_000,
+            updated: 2_000,
+            mode: AgentMode::Auto,
+            model: Some(ModelRef::new("anthropic", "claude-sonnet")),
+            history: vec![
+                json!({"author": "user", "parts": [{"type": "text", "text": "Turn 0"}]}),
+                json!({"author": "assistant", "parts": [{"type": "text", "text": "Reply 0"}]}),
+                json!({"author": "user", "parts": [{"type": "text", "text": "Turn 1"}]}),
+                json!({"author": "assistant", "parts": [{"type": "text", "text": "Reply 1"}]}),
+                json!({"author": "user", "parts": [{"type": "text", "text": "Turn 2"}]}),
+                json!({"author": "assistant", "parts": [{"type": "text", "text": "Reply 2"}]}),
+            ],
+            items: vec![
+                json!({"kind": "user", "text": "Turn 0", "turn": 1, "history": 0}),
+                json!({"kind": "text", "text": "Reply 0"}),
+                json!({"kind": "user", "text": "Turn 1", "turn": 2, "history": 2}),
+                json!({"kind": "tool", "name": "read_lines", "output": "ok"}),
+                json!({"kind": "text", "text": "Reply 1"}),
+                json!({"kind": "user", "text": "Turn 2", "turn": 3, "history": 4}),
+                json!({"kind": "text", "text": "Reply 2"}),
+            ],
+            files: vec!["ep04.ass".to_owned()],
+            cost: 0.45,
+            cap: 3.0,
+            project: "/shows/frieren".to_owned(),
+            kind: ThreadKind::Honya,
+            workflow_mode: WorkflowMode::Honya,
+            group_id: Some("ep-04".to_owned()),
+            queued_messages: vec![QueuedMessage {
+                id: 1,
+                text: "Parent queued item".to_owned(),
+                attachments: Vec::new(),
+                mode: QueuedMessageMode::Queue,
+                created_at: 2_050,
+            }],
+            ..AgentThread::default()
+        };
+        assert!(repo.save(&parent));
+
+        let threads = AgentThreads::new(deterministic_wiring(Arc::clone(&clock)), Some(repo));
+        let parent_before = threads.thread("parent01").expect("parent loaded");
+        assert_eq!(threads.fork_from_turn("parent01", 3), None);
+        assert_eq!(threads.fork_from_turn("missing", 0), None);
+
+        let child_id = threads
+            .fork_from_turn("parent01", 1)
+            .expect("fork at turn 1");
+        assert_ne!(child_id, "parent01");
+
+        let child = threads.thread(&child_id).expect("child exists");
+        assert_eq!(child.parent_id.as_deref(), Some("parent01"));
+        assert_eq!(child.forked_from_turn, Some(1));
+        assert_eq!(child.title, "Ep 04 Honya (branch)");
+        assert_eq!(child.kind, ThreadKind::Honya);
+        assert_eq!(child.workflow_mode, WorkflowMode::Honya);
+        assert_eq!(child.group_id.as_deref(), Some("ep-04"));
+        assert_eq!(child.items.len(), 5);
+        assert_eq!(child.history.len(), 4);
+        assert_eq!(child.preview, "Reply 1");
+        assert!(child.queued_messages.is_empty());
+        assert!((child.cost - 0.0).abs() < 1e-12);
+
+        let parent_after = threads.thread("parent01").expect("parent intact");
+        assert_eq!(parent_after, parent_before);
+
+        threads.rename(&child_id, "Literal Register Branch");
+        threads.set_archived(&child_id, true);
+        assert_eq!(
+            threads.thread("parent01").expect("still intact"),
+            parent_before
+        );
+        drop(threads);
+
+        let reopened = AgentThreads::new(
+            deterministic_wiring(clock),
+            Some(ThreadRepository::open(&dir.0)),
+        );
+        let persisted_child = reopened.thread(&child_id).expect("child persisted");
+        assert_eq!(persisted_child.title, "Literal Register Branch");
+        assert!(persisted_child.archived);
+        assert_eq!(persisted_child.parent_id.as_deref(), Some("parent01"));
+        assert_eq!(persisted_child.forked_from_turn, Some(1));
+        assert_eq!(persisted_child.items.len(), 5);
+        assert_eq!(persisted_child.history.len(), 4);
+
+        let persisted_parent = reopened.thread("parent01").expect("parent persisted");
+        assert_eq!(persisted_parent.items.len(), 7);
+        assert_eq!(persisted_parent.history.len(), 6);
+        assert_eq!(persisted_parent.queued_messages.len(), 1);
+    }
+
+    #[test]
+    fn multi_item_queued_messages_support_push_reorder_remove_pop_and_persist() {
+        let dir = TempDir::new("queue");
+        let clock = Arc::new(AtomicI64::new(50_000));
+        let threads = AgentThreads::new(
+            deterministic_wiring(Arc::clone(&clock)),
+            Some(ThreadRepository::open(&dir.0)),
+        );
+
+        let id = threads.create();
+        let m1 = threads
+            .push_queued(
+                &id,
+                "Check L10-L40 CPS",
+                vec![QueuedAttachment {
+                    kind: "lines".to_owned(),
+                    label: "L10-L40".to_owned(),
+                    metadata: json!({"start": 10, "end": 40}),
+                }],
+                QueuedMessageMode::Queue,
+            )
+            .expect("push m1");
+        let m2 = threads
+            .push_queued(
+                &id,
+                "Soften neon sign blur",
+                vec![QueuedAttachment {
+                    kind: "frame".to_owned(),
+                    label: "04:12.40".to_owned(),
+                    metadata: json!({"ms": 252_400}),
+                }],
+                QueuedMessageMode::Steer,
+            )
+            .expect("push m2");
+        let m3 = threads
+            .push_queued(
+                &id,
+                "Run final QC pass",
+                Vec::new(),
+                QueuedMessageMode::Queue,
+            )
+            .expect("push m3");
+
+        assert!(m1.id < m2.id && m2.id < m3.id);
+        assert_eq!(threads.queued(&id), "Check L10-L40 CPS");
+        assert_eq!(threads.queued_messages(&id).len(), 3);
+
+        assert!(threads.reorder_queued(&id, m3.id, 0));
+        assert_eq!(
+            threads
+                .queued_messages(&id)
+                .iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>(),
+            vec![m3.id, m1.id, m2.id]
+        );
+        assert_eq!(threads.queued(&id), "Run final QC pass");
+
+        assert!(threads.set_queued_mode(&id, m1.id, QueuedMessageMode::Steer));
+        let removed = threads.remove_queued(&id, m2.id).expect("remove m2");
+        assert_eq!(removed.text, "Soften neon sign blur");
+
+        let popped = threads.pop_queued(&id).expect("pop front");
+        assert_eq!(popped.id, m3.id);
+        assert_eq!(threads.queued_messages(&id).len(), 1);
+        drop(threads);
+
+        let reopened = AgentThreads::new(
+            deterministic_wiring(clock),
+            Some(ThreadRepository::open(&dir.0)),
+        );
+        let persisted = reopened.queued_messages(&id);
+        assert_eq!(persisted.len(), 1);
+        assert_eq!(persisted[0].id, m1.id);
+        assert_eq!(persisted[0].text, "Check L10-L40 CPS");
+        assert_eq!(persisted[0].mode, QueuedMessageMode::Steer);
+        assert_eq!(persisted[0].attachments.len(), 1);
+        assert_eq!(persisted[0].attachments[0].label, "L10-L40");
+
+        let m4 = reopened
+            .push_queued(
+                &id,
+                "Post-restart item",
+                Vec::new(),
+                QueuedMessageMode::Queue,
+            )
+            .expect("push m4");
+        assert!(m4.id > m1.id);
+        reopened.clear_queued(&id);
+        assert!(reopened.queued_messages(&id).is_empty());
+    }
+
+    #[test]
+    fn agent_threads_groups_tucking_metadata_and_fts_survive_restart() {
+        let dir = TempDir::new("groups-fts");
+        let clock = Arc::new(AtomicI64::new(80_000));
+        let repo = ThreadRepository::open(&dir.0);
+
+        for (id, title, body, kind) in [
+            (
+                "ep4a",
+                "OP Sign",
+                "看板の遠近を合わせた",
+                ThreadKind::Typeset,
+            ),
+            (
+                "ep4b",
+                "Dialogue TLC",
+                "魔王城の結界を統一",
+                ThreadKind::Honya,
+            ),
+        ] {
+            let t = AgentThread {
+                id: id.to_owned(),
+                title: title.to_owned(),
+                files: vec!["ep04.ass".to_owned()],
+                project: "/shows/frieren".to_owned(),
+                kind,
+                items: vec![json!({"kind": "user", "text": body})],
+                ..AgentThread::default()
+            };
+            assert!(repo.save(&t));
+        }
+
+        let threads = AgentThreads::new(deterministic_wiring(Arc::clone(&clock)), Some(repo));
+        let plan = threads.auto_group_episodes();
+        assert_eq!(plan.created_groups.len(), 1);
+        let gid = plan.created_groups[0].id.clone();
+
+        assert!(!threads.is_group_tucked(&gid));
+        assert!(threads.set_archived("ep4a", true));
+        assert!(!threads.is_group_tucked(&gid));
+        assert!(threads.set_archived("ep4b", true));
+        assert!(threads.is_group_tucked(&gid));
+        assert!(threads.set_archived("ep4a", false));
+        assert!(!threads.is_group_tucked(&gid));
+
+        assert!(threads.set_pinned("ep4a", true));
+        assert!(threads.set_unread("ep4b", true));
+        assert!(threads.set_workflow_mode("ep4a", WorkflowMode::Plan));
+        assert_eq!(threads.toggle_group_collapsed(&gid), Some(true));
+        assert!(threads.rename_group(&gid, "Episode 04"));
+
+        let hits = threads.search(
+            "結界",
+            &ThreadFilter {
+                group_id: Some(gid.clone()),
+                kind: Some(ThreadKind::Honya),
+                ..ThreadFilter::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].row.id, "ep4b");
+        drop(threads);
+
+        let reopened = AgentThreads::new(
+            deterministic_wiring(clock),
+            Some(ThreadRepository::open(&dir.0)),
+        );
+        let groups = reopened.groups();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "Episode 04");
+        assert!(groups[0].collapsed);
+        let ep4a = reopened.thread("ep4a").expect("ep4a");
+        assert!(ep4a.pinned);
+        assert_eq!(ep4a.workflow_mode, WorkflowMode::Plan);
+        assert!(reopened.delete_group(&gid));
+        assert!(reopened.groups().is_empty());
+        assert_eq!(reopened.thread("ep4a").unwrap().group_id, None);
+        assert!(!reopened.assign_group("ep4a", Some("../bad")));
+        assert_eq!(reopened.thread("ep4a").unwrap().group_id, None);
+
+        reopened.push_and_touch("ep4a", json!({"kind": "user", "text": "Second turn"}));
+        reopened.push_and_touch(
+            "ep4a",
+            json!({"kind": "text", "text": "Updated preview after reload"}),
+        );
+        let updated_ep4a = reopened.thread("ep4a").expect("ep4a updated");
+        assert_eq!(updated_ep4a.preview, "Updated preview after reload");
+        assert_eq!(
+            updated_ep4a.effective_preview(),
+            "Updated preview after reload"
+        );
+        assert_eq!(updated_ep4a.turn_count(), 2);
+        drop(reopened);
+
+        let verify_repo = ThreadRepository::open(&dir.0);
+        let idx_rows = verify_repo.load_index();
+        let idx_ep4a = idx_rows
+            .iter()
+            .find(|r| r.id == "ep4a")
+            .expect("ep4a index");
+        assert_eq!(idx_ep4a.preview, "Updated preview after reload");
+        assert_eq!(idx_ep4a.turn_count, 2);
     }
 }

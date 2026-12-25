@@ -25,7 +25,10 @@ use crate::providers::{
     AGENT_PROVIDER_PREFIX, Config, Model, ModelRef, Preset, context_window_of, external_agent_of,
 };
 use crate::tasks::{TaskScope, TaskStatus, task_status_id};
-use crate::thread::{AgentThread, ThreadRepository};
+use crate::thread::{
+    AgentThread, EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode,
+    ThreadFilter, ThreadGroup, ThreadKind, ThreadRepository, ThreadSearchHit, WorkflowMode,
+};
 use crate::{AiApiHost, ApiCaller};
 
 const RECENT_MODELS_KEPT: usize = 5;
@@ -114,6 +117,17 @@ pub struct ThreadListItem {
     pub updated_ms: i64,
     pub project: String,
     pub in_active_project: bool,
+    pub pinned: bool,
+    pub archived: bool,
+    pub unread: bool,
+    pub group_id: Option<String>,
+    pub kind: ThreadKind,
+    pub workflow_mode: WorkflowMode,
+    pub parent_id: Option<String>,
+    pub forked_from_turn: Option<usize>,
+    pub preview: String,
+    pub turn_count: u32,
+    pub swarm_workers: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +156,7 @@ pub struct OpenThreadView {
     pub compacting: bool,
     pub external: bool,
     pub queued: String,
+    pub queued_messages: Vec<QueuedMessage>,
     pub cost: f64,
     pub cap: f64,
     pub cost_unknown: bool,
@@ -152,6 +167,16 @@ pub struct OpenThreadView {
     pub model_text: String,
     pub attached: Vec<AttachedDoc>,
     pub project_instructions: bool,
+    pub pinned: bool,
+    pub archived: bool,
+    pub unread: bool,
+    pub group_id: Option<String>,
+    pub kind: ThreadKind,
+    pub workflow_mode: WorkflowMode,
+    pub parent_id: Option<String>,
+    pub forked_from_turn: Option<usize>,
+    pub preview: String,
+    pub swarm_workers: u16,
 }
 
 pub trait AgentWorkspaceHost: Send + Sync {
@@ -636,6 +661,7 @@ impl AgentController {
             let a_in = !active_project.is_empty() && a.project == active_project;
             let b_in = !active_project.is_empty() && b.project == active_project;
             b_in.cmp(&a_in)
+                .then_with(|| b.pinned.cmp(&a.pinned))
                 .then_with(|| b.updated.cmp(&a.updated))
                 .then_with(|| a.id.cmp(&b.id))
         });
@@ -653,6 +679,8 @@ impl AgentController {
                     .map(|m| self.model_text_of(&m))
                     .unwrap_or_default();
                 let in_active_project = !active_project.is_empty() && t.project == active_project;
+                let turn_count = t.turn_count();
+                let preview = t.effective_preview();
                 ThreadListItem {
                     id: t.id,
                     title: t.title,
@@ -664,6 +692,17 @@ impl AgentController {
                     updated_ms: t.updated,
                     project: t.project,
                     in_active_project,
+                    pinned: t.pinned,
+                    archived: t.archived,
+                    unread: t.unread,
+                    group_id: t.group_id,
+                    kind: t.kind,
+                    workflow_mode: t.workflow_mode,
+                    parent_id: t.parent_id,
+                    forked_from_turn: t.forked_from_turn,
+                    preview,
+                    turn_count,
+                    swarm_workers: t.swarm_workers,
                 }
             })
             .collect()
@@ -732,6 +771,12 @@ impl AgentController {
             }
         });
         let project_instructions = self.project_instructions_file(&t).is_some();
+        let preview = t.effective_preview();
+        let queued = t
+            .queued_messages
+            .first()
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
 
         Some(OpenThreadView {
             id: t.id.clone(),
@@ -741,7 +786,8 @@ impl AgentController {
             running: threads.running(&t.id),
             compacting: threads.compacting(&t.id),
             external,
-            queued: threads.queued(&t.id),
+            queued,
+            queued_messages: t.queued_messages,
             cost: t.cost,
             cap: t.cap,
             cost_unknown: t.cost_unknown,
@@ -752,6 +798,16 @@ impl AgentController {
             model_text,
             attached,
             project_instructions,
+            pinned: t.pinned,
+            archived: t.archived,
+            unread: t.unread,
+            group_id: t.group_id,
+            kind: t.kind,
+            workflow_mode: t.workflow_mode,
+            parent_id: t.parent_id,
+            forked_from_turn: t.forked_from_turn,
+            preview,
+            swarm_workers: t.swarm_workers,
         })
     }
 
@@ -1231,6 +1287,15 @@ impl AgentController {
         }
     }
 
+    pub fn steer_queued(&self, message_id: u64) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.steer_queued(&current, Some(message_id));
+        }
+    }
+
     pub fn set_queued(&self, text: &str) {
         let current = self.current();
         if let Some(threads) = self.engine()
@@ -1238,6 +1303,165 @@ impl AgentController {
         {
             threads.set_queued(&current, text);
         }
+    }
+
+    pub fn queued_messages(&self) -> Vec<QueuedMessage> {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.queued_messages(&current)
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn push_queued(
+        &self,
+        text: &str,
+        attachments: Vec<QueuedAttachment>,
+        mode: QueuedMessageMode,
+    ) -> Option<QueuedMessage> {
+        let current = self.current();
+        let threads = self.engine()?;
+        (!current.is_empty()).then(|| threads.push_queued(&current, text, attachments, mode))?
+    }
+
+    pub fn pop_queued(&self) -> Option<QueuedMessage> {
+        let current = self.current();
+        let threads = self.engine()?;
+        (!current.is_empty()).then(|| threads.pop_queued(&current))?
+    }
+
+    pub fn remove_queued(&self, message_id: u64) -> Option<QueuedMessage> {
+        let current = self.current();
+        let threads = self.engine()?;
+        (!current.is_empty()).then(|| threads.remove_queued(&current, message_id))?
+    }
+
+    pub fn reorder_queued(&self, message_id: u64, to_index: usize) -> bool {
+        let current = self.current();
+        let Some(threads) = self.engine() else {
+            return false;
+        };
+        !current.is_empty() && threads.reorder_queued(&current, message_id, to_index)
+    }
+
+    pub fn set_queued_mode(&self, message_id: u64, mode: QueuedMessageMode) -> bool {
+        let current = self.current();
+        let Some(threads) = self.engine() else {
+            return false;
+        };
+        !current.is_empty() && threads.set_queued_mode(&current, message_id, mode)
+    }
+
+    pub fn clear_queued(&self) {
+        let current = self.current();
+        if let Some(threads) = self.engine()
+            && !current.is_empty()
+        {
+            threads.clear_queued(&current);
+        }
+    }
+
+    pub fn fork_from_turn(&self, thread_id: &str, turn_index: usize) -> Option<String> {
+        let threads = self.engine()?;
+        let child_id = threads.fork_from_turn(thread_id, turn_index)?;
+        self.select(child_id.clone());
+        Some(child_id)
+    }
+
+    pub fn set_pinned(&self, thread_id: &str, pinned: bool) -> bool {
+        self.engine()
+            .is_some_and(|t| t.set_pinned(thread_id, pinned))
+    }
+
+    pub fn set_archived(&self, thread_id: &str, archived: bool) -> bool {
+        self.engine()
+            .is_some_and(|t| t.set_archived(thread_id, archived))
+    }
+
+    pub fn set_unread(&self, thread_id: &str, unread: bool) -> bool {
+        self.engine()
+            .is_some_and(|t| t.set_unread(thread_id, unread))
+    }
+
+    pub fn set_kind(&self, thread_id: &str, kind: ThreadKind) -> bool {
+        self.engine().is_some_and(|t| t.set_kind(thread_id, kind))
+    }
+
+    pub fn set_workflow_mode(&self, thread_id: &str, workflow_mode: WorkflowMode) -> bool {
+        self.engine()
+            .is_some_and(|t| t.set_workflow_mode(thread_id, workflow_mode))
+    }
+
+    pub fn assign_group(&self, thread_id: &str, group_id: Option<&str>) -> bool {
+        self.engine()
+            .is_some_and(|t| t.assign_group(thread_id, group_id))
+    }
+
+    pub fn groups(&self) -> Vec<ThreadGroup> {
+        self.engine().map(|t| t.groups()).unwrap_or_default()
+    }
+
+    pub fn is_group_tucked(&self, group_id: &str) -> bool {
+        self.engine().is_some_and(|t| t.is_group_tucked(group_id))
+    }
+
+    pub fn create_group(
+        &self,
+        name: &str,
+        project_root: &str,
+        linked_episode: Option<String>,
+        auto_tuck: bool,
+    ) -> Option<ThreadGroup> {
+        self.engine()?
+            .create_group(name, project_root, linked_episode, auto_tuck)
+    }
+
+    pub fn rename_group(&self, group_id: &str, name: &str) -> bool {
+        self.engine()
+            .is_some_and(|t| t.rename_group(group_id, name))
+    }
+
+    pub fn set_group_collapsed(&self, group_id: &str, collapsed: bool) -> bool {
+        self.engine()
+            .is_some_and(|t| t.set_group_collapsed(group_id, collapsed))
+    }
+
+    pub fn toggle_group_collapsed(&self, group_id: &str) -> Option<bool> {
+        self.engine()?.toggle_group_collapsed(group_id)
+    }
+
+    pub fn set_group_auto_tuck(&self, group_id: &str, auto_tuck: bool) -> bool {
+        self.engine()
+            .is_some_and(|t| t.set_group_auto_tuck(group_id, auto_tuck))
+    }
+
+    pub fn delete_group(&self, group_id: &str) -> bool {
+        self.engine().is_some_and(|t| t.delete_group(group_id))
+    }
+
+    pub fn auto_group_episodes(&self) -> EpisodeGroupingPlan {
+        self.engine()
+            .map(|t| t.auto_group_episodes())
+            .unwrap_or_default()
+    }
+
+    pub fn search_threads(&self, query: &str, filter: &ThreadFilter) -> Vec<ThreadSearchHit> {
+        self.engine()
+            .map(|t| t.search(query, filter))
+            .unwrap_or_default()
+    }
+
+    pub fn search_threads_async(
+        &self,
+        query: impl Into<String>,
+        filter: ThreadFilter,
+        cb: impl FnOnce(Vec<ThreadSearchHit>) + Send + 'static,
+    ) -> bool {
+        self.engine()
+            .is_some_and(|t| t.search_async(query, filter, cb))
     }
 
     pub fn retry(&self) {
