@@ -871,7 +871,7 @@ mod playing {
             let limits = if expected == Stop::TooSlow {
                 Limits {
                     open: Duration::from_secs(60),
-                    picture: Duration::from_millis(500),
+                    picture: Duration::from_secs(60),
                     catch_up: Duration::ZERO,
                 }
             } else {
