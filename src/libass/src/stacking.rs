@@ -309,6 +309,13 @@ unsafe fn has_own_place_raw(effect: *const c_char, text: *const c_char) -> bool 
         if b == 0 {
             return false;
         }
+        if b == b'\\' {
+            // SAFETY: `p` is before the NUL terminator, so `p.add(1)` is in-bounds.
+            let next = unsafe { *p.add(1) };
+            // SAFETY: skips `\{` (literal `{` in libass `ass_get_next_char`) or a single literal `\`.
+            p = unsafe { p.add(if next == b'{' { 2 } else { 1 }) };
+            continue;
+        }
         if b == b'{' {
             // SAFETY: `p` points to '{' before the NUL terminator.
             let open = unsafe { p.add(1) };
@@ -457,6 +464,18 @@ mod tests {
             ("", "{\\pos(100)}One-arg pos collides", false),
             ("", "{\\move(0,0,10)}Short move collides", false),
             ("", "{\\pos(100,200)Unclosed brace collides", false),
+            ("", "\\{\\pos(100,200)}Escaped brace collides", false),
+            (
+                "",
+                "\\\\{\\pos(100,200)}Double backslash then escaped brace",
+                false,
+            ),
+            (
+                "",
+                "\\{\\pos(100,200)}{\\pos(10,20)}Escaped then real pos",
+                true,
+            ),
+            ("", "Line\\N{\\pos(10,20)}After newline escape", true),
             (
                 "",
                 "{\\fnArial (Unclosed\\pos(10,20)}Swallowed by fn",

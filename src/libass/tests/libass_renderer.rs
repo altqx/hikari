@@ -971,6 +971,57 @@ fn overlapping_chain_past_sixteen_lines_keeps_play_order() {
 }
 
 #[test]
+fn escaped_brace_pos_line_participates_in_overlap_stacking() {
+    for prefix in ["\\{\\pos(100,200)}", "\\\\{\\pos(100,200)}"] {
+        let events = format!(
+            "Dialogue: 0,0:00:01.00,0:00:05.00,D,,0,0,0,,{prefix}{{\\p1}}m 0 0 l 50 0 50 9 0 9\n\
+             Dialogue: 0,0:00:03.00,0:00:08.00,D,,0,0,0,,{{\\p1}}m 0 0 l 30 0 30 9 0 9\n"
+        );
+        let new = |ev: &str| {
+            let mut renderer = LibassRenderer::new();
+            renderer.prepare(snapshot(ev)).expect("script");
+            renderer
+        };
+        let draw = |renderer: &mut LibassRenderer, ms: i64| {
+            renderer
+                .render(ms * 1000, 96, 64)
+                .expect("frame")
+                .pixels
+                .as_slice()
+                .to_vec()
+        };
+
+        let mut player = new(&events);
+        let mut played = std::collections::HashMap::new();
+        for step in 0..=18 {
+            let ms = step * 500;
+            played.insert(ms, draw(&mut player, ms));
+        }
+
+        let second_alone = events.lines().nth(1).unwrap();
+        assert_ne!(
+            draw(&mut new(second_alone), 5_500),
+            played[&5_500],
+            "escaped brace line {prefix:?} collides and lifts the overlapping line"
+        );
+
+        let mut seeker = new(&events);
+        for ms in [5_500, 4_000, 2_000, 5_500, 4_000] {
+            assert_eq!(
+                draw(&mut seeker, ms),
+                played[&ms],
+                "{prefix:?} seek at {ms}ms"
+            );
+            assert_eq!(
+                draw(&mut new(&events), ms),
+                played[&ms],
+                "{prefix:?} reload at {ms}ms"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_track_cache_keeps_the_three_latest_scripts() {
     let _fonts_stay = SYSTEM_FONTS.read().unwrap();
     let font = test_font();
