@@ -1006,7 +1006,7 @@ impl Render for AgentPanelView {
         let composer_border = if composer_focused {
             colour_to_rgba(roles.accent())
         } else {
-            colour_to_rgba(roles.control())
+            colour_to_rgba(hikari_shell::controls::ControlColours::active(cx).field_border())
         };
         let can_attach = ready && !self.controller.attachable().is_empty();
         let running = open_thread.as_ref().is_some_and(|t| t.running);
