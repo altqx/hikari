@@ -826,7 +826,7 @@ pub fn apply_problem_fix(
             let mut updated = (**line).clone();
             match field {
                 ProblemField::Text => updated.text = new_text,
-                ProblemField::Translation => updated.translation = new_text,
+                ProblemField::Translation => updated.set_translation(new_text),
             }
             let mut touches = BTreeSet::new();
             touches.insert(line_id);

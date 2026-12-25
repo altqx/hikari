@@ -876,9 +876,9 @@ impl<'a> Context<'a> {
                 }
             }
             if let Some(ref a) = active {
-                editor_is_translation = translation_mode(s) && !a.translation.is_empty();
+                editor_is_translation = translation_mode(s) && !a.translation().is_empty();
                 let raw = if editor_is_translation {
-                    &a.translation
+                    a.translation()
                 } else {
                     &a.text
                 };

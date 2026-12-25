@@ -69,9 +69,9 @@ fn neighbour<'a>(
 fn blank_copy(line: &Line) -> Line {
     let mut copy = line.clone();
     copy.text.clear();
-    copy.translation.clear();
-    copy.extradata_ids.clear();
-    copy.extra.clear();
+    copy.clear_translation();
+    copy.clear_extradata_ids();
+    copy.clear_extra();
     copy
 }
 
@@ -281,11 +281,8 @@ pub fn delete_lines(session: &mut DocumentSession) -> Result<(), CommandRefusal>
             }
             if doc.lines().next().is_none() {
                 let default_line = Line {
-                    style: b"Default".to_vec(),
-                    end: TimeField {
-                        value: ms(5_000),
-                        lexeme: Vec::new(),
-                    },
+                    style: b"Default".into(),
+                    end: TimeField::empty(ms(5_000)),
                     ..Line::default()
                 };
                 return append_shared(doc, default_line).is_some();
@@ -390,12 +387,12 @@ fn joined_text(parts: &[&Line], translation: bool) -> Vec<u8> {
     let mut out = Vec::new();
     for line in parts {
         let t = if translation {
-            &line.translation
+            line.translation()
         } else {
-            &line.text
+            line.text.as_slice()
         };
         if out.is_empty() {
-            out = t.clone();
+            out = t.to_vec();
         } else if !t.is_empty() {
             out.extend_from_slice(b"\\N");
             out.extend_from_slice(t);
@@ -409,7 +406,7 @@ fn centiseconds_of(t: DocumentTime) -> i64 {
 }
 
 fn as_karaoke(parts: &[&Line], start: DocumentTime, translation: bool) -> Vec<u8> {
-    if translation && parts.iter().all(|l| l.translation.is_empty()) {
+    if translation && parts.iter().all(|l| l.translation().is_empty()) {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -423,7 +420,7 @@ fn as_karaoke(parts: &[&Line], start: DocumentTime, translation: bool) -> Vec<u8
         let duration = (centiseconds_of(line.end.value) - from).max(0);
         out.extend_from_slice(format!("{{\\k{duration}}}").as_bytes());
         out.extend_from_slice(if translation {
-            &line.translation
+            line.translation()
         } else {
             &line.text
         });
@@ -484,7 +481,7 @@ pub fn join_lines(
                 && let Some(last) = parts.last()
             {
                 result.text = last.text.clone();
-                result.translation = last.translation.clone();
+                result.set_translation(last.translation().to_vec());
             }
         }
         _ => {
@@ -498,10 +495,10 @@ pub fn join_lines(
             result.end.value = end;
             if kind == JoinKind::AsKaraoke {
                 result.text = as_karaoke(&parts, start, false);
-                result.translation = as_karaoke(&parts, start, true);
+                result.set_translation(as_karaoke(&parts, start, true));
             } else {
                 result.text = joined_text(&parts, false);
-                result.translation = joined_text(&parts, true);
+                result.set_translation(joined_text(&parts, true));
             }
         }
     }
@@ -525,9 +522,10 @@ pub fn join_lines(
         move |doc| {
             if !edit_line(doc, survivor, |l| {
                 l.start.value = result.start.value;
+                let tr = result.translation().to_vec();
                 l.end.value = result.end.value;
                 l.text = result.text;
-                l.translation = result.translation;
+                l.set_translation(tr);
             }) {
                 return false;
             }
@@ -977,8 +975,12 @@ fn retime_all(
         |doc| {
             for &(id, start, end) in &times {
                 if !edit_line(doc, id, |l| {
-                    set_new_time(&mut l.start, &mut l.start_frame, start, fps);
-                    set_new_time(&mut l.end, &mut l.end_frame, end, fps);
+                    let mut sf = l.start_frame();
+                    let mut ef = l.end_frame();
+                    set_new_time(&mut l.start, &mut sf, start, fps);
+                    set_new_time(&mut l.end, &mut ef, end, fps);
+                    l.set_start_frame(sf);
+                    l.set_end_frame(ef);
                 }) {
                     return false;
                 }

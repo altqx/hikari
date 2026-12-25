@@ -156,7 +156,7 @@ impl Dump {
         self.field("group");
         self.raw(marker_name(l.group));
         self.field("outer-groups");
-        let outer: Vec<&str> = l.outer_groups.iter().map(|m| marker_name(*m)).collect();
+        let outer: Vec<&str> = l.outer_groups().iter().map(|m| marker_name(*m)).collect();
         self.raw(&format!("[{}]", outer.join(",")));
         self.text("margin-l", &l.margin_left.lexeme);
         self.number("margin-l-value", l.margin_left.value);
@@ -169,29 +169,29 @@ impl Dump {
         self.span("span", &l.span);
         self.flag("edited", l.edited);
         self.flag("inserted", l.inserted);
-        if let Some(cue) = &l.cue_number {
+        if let Some(cue) = l.cue_number() {
             self.text("cue", cue);
         }
-        if let Some(frame) = l.start_frame {
+        if let Some(frame) = l.start_frame() {
             self.number("start-frame", frame);
         }
-        if let Some(frame) = l.end_frame {
+        if let Some(frame) = l.end_frame() {
             self.number("end-frame", frame);
         }
-        if let Some(span) = &l.original_span {
-            self.span("original-span", span);
+        if let Some(span) = l.original_span() {
+            self.span("original-span", &span);
         }
-        self.text("translation", &l.translation);
+        self.text("translation", l.translation());
         self.flag("unconfirmed", l.unconfirmed);
         let change = self.numbered_in_order_of_appearance(l.change_version);
         self.number("change", change);
-        self.number("generated-from", l.generated_from.0);
+        self.number("generated-from", l.generated_from().0);
         self.field("extradata-ids");
-        let ids: Vec<String> = l.extradata_ids.iter().map(u32::to_string).collect();
+        let ids: Vec<String> = l.extradata_ids().iter().map(u32::to_string).collect();
         self.raw(&format!("[{}]", ids.join(",")));
         self.field("extra");
         self.out.push(b'[');
-        for (i, e) in l.extra.iter().enumerate() {
+        for (i, e) in l.extra().iter().enumerate() {
             if i > 0 {
                 self.out.push(b',');
             }

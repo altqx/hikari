@@ -22,7 +22,7 @@ type SharedDocument = Document<SharedLine>;
 
 fn new_line(words: &str, start_ms: i64, versions: &mut Versions) -> SharedLine {
     let mut line = Line {
-        style: b"Default".to_vec(),
+        style: b"Default".into(),
         text: words.as_bytes().to_vec(),
         ..Line::default()
     };
@@ -127,15 +127,15 @@ fn run_edit_script(document: &mut SharedDocument, v: &mut Versions) -> String {
             "editLine",
             edit(document, lines[1], Some(version), |line| {
                 line.comment = !line.comment;
-                line.layer.lexeme = b"3".to_vec();
+                line.layer.lexeme = b"3".into();
                 line.layer.value = 3;
-                line.style = b"Golden".to_vec();
+                line.style = b"Golden".into();
                 line.actor = b"Gate".to_vec();
-                line.margin_left.lexeme = b"12".to_vec();
+                line.margin_left.lexeme = b"12".into();
                 line.margin_left.value = 12;
                 line.effect = b"Banner;10".to_vec();
                 line.start.value = DocumentTime::from_microseconds(61_230_000);
-                line.translation = b"Traduit".to_vec();
+                line.set_translation(b"Traduit".to_vec());
             }),
         );
         note(

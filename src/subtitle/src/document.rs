@@ -1,5 +1,6 @@
 use crate::attachments::{AttachmentKind, encode_ass_attachment};
 use crate::chunked::{ChunkSet, Chunked};
+use crate::fxhash::{FxBuildHasher, FxHashMap, FxHashSet};
 use crate::line::{Line, LineFields, LineId, SharedLine, same_line};
 use crate::native::NativeSource;
 use crate::parts::DocumentParts;
@@ -9,8 +10,7 @@ use crate::records::{
 };
 use crate::time::FrameRate;
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{BuildHasher, Hasher};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// A Line payload the Document can place. Field changes are the caller's; the Document stamps where a new Line goes
@@ -27,18 +27,17 @@ pub trait LinePayload: LineFields + Clone {
 
 impl LinePayload for Line {
     fn inserted_as(&self, id: LineId, offset: usize) -> Self {
-        Line {
-            id,
-            inserted: true,
-            edited: true,
-            original_span: None,
-            span: SourceSpan {
-                offset,
-                length: 0,
-                terminator_length: 0,
-            },
-            ..self.clone()
-        }
+        let mut line = self.clone();
+        line.id = id;
+        line.inserted = true;
+        line.edited = true;
+        line.set_original_span(None);
+        line.span = SourceSpan {
+            offset,
+            length: 0,
+            terminator_length: 0,
+        };
+        line
     }
 
     fn into_edited(self) -> Self {
@@ -49,29 +48,18 @@ impl LinePayload for Line {
     }
 
     fn heap_bytes(&self) -> usize {
-        let texts = [
-            &self.layer.lexeme,
-            &self.start.lexeme,
-            &self.end.lexeme,
-            &self.style,
-            &self.actor,
-            &self.effect,
-        ]
-        .into_iter()
-        .chain([
-            &self.margin_left.lexeme,
-            &self.margin_right.lexeme,
-            &self.margin_vertical.lexeme,
-        ])
-        .chain([&self.text, &self.translation])
-        .map(Vec::capacity)
-        .sum::<usize>();
-        let extra = self
-            .extra
-            .iter()
-            .map(|e| e.key.capacity() + e.value.capacity())
-            .sum::<usize>();
-        std::mem::size_of::<Line>() + texts + extra + self.extradata_ids.capacity() * 4
+        let lexemes = self.layer.lexeme.heap_bytes()
+            + self.start.lexeme.heap_bytes()
+            + self.end.lexeme.heap_bytes()
+            + self.margin_left.lexeme.heap_bytes()
+            + self.margin_right.lexeme.heap_bytes()
+            + self.margin_vertical.lexeme.heap_bytes();
+        let texts = self.style.heap_bytes()
+            + self.actor.capacity()
+            + self.effect.capacity()
+            + self.text.capacity();
+        let rare = self.rare().map_or(0, crate::line::LineRare::heap_bytes);
+        std::mem::size_of::<Line>() + lexemes + texts + rare
     }
 }
 
@@ -169,41 +157,7 @@ struct Place {
     row: usize,
 }
 
-#[derive(Default)]
-struct LineIdHasher(u64);
-
-impl Hasher for LineIdHasher {
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x517cc1b727220a95);
-        }
-    }
-
-    #[inline]
-    fn write_u64(&mut self, value: u64) {
-        self.0 = value.wrapping_mul(0x517cc1b727220a95);
-    }
-
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-#[derive(Default, Clone, Copy)]
-struct LineIdBuildHasher;
-
-impl BuildHasher for LineIdBuildHasher {
-    type Hasher = LineIdHasher;
-
-    #[inline]
-    fn build_hasher(&self) -> LineIdHasher {
-        LineIdHasher(0)
-    }
-}
-
-type Index = HashMap<LineId, Place, LineIdBuildHasher>;
+type Index = FxHashMap<LineId, Place>;
 
 enum NonLineRecords<L: Clone> {
     Whole(Arc<Section<L>>),
@@ -429,7 +383,7 @@ impl<L: LinePayload> Document<L> {
             .map(|section| section.records.items_outside(&shared))
             .sum::<usize>()
             * std::mem::size_of::<Record<L>>();
-        let shared_sections: HashSet<usize> = before
+        let shared_sections: FxHashSet<usize> = before
             .parts
             .sections
             .iter()
@@ -502,7 +456,7 @@ impl<L: LinePayload> Document<L> {
                 .filter(|s| s.kind == SectionKind::Events)
                 .map(|s| s.records.len())
                 .sum();
-            let mut index = Index::with_capacity_and_hasher(estimate, LineIdBuildHasher);
+            let mut index = Index::with_capacity_and_hasher(estimate, FxBuildHasher);
             for (section, records) in self.parts.sections.iter().enumerate() {
                 for (record, item) in records.records.iter().enumerate() {
                     if let Record::Line(line) = item {
@@ -1213,7 +1167,7 @@ impl<L: LinePayload> Document<L> {
             Record::Property(p) => Some((**p).clone()),
             Record::Opaque(o) => {
                 let line = self.source_of(&o.span);
-                let colon = line.iter().position(|&c| c == b':')?;
+                let colon = memchr::memchr(b':', line)?;
                 if line.first() == Some(&b';') {
                     return None;
                 }

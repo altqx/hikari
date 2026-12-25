@@ -67,7 +67,7 @@ pub struct ExportOptions {
 impl ExportOptions {
     pub(crate) fn layout_of(&self, cue: &Flat<'_>) -> TextLayout {
         self.text_layouts
-            .get(&cue.line.style)
+            .get(cue.line.style.as_slice())
             .copied()
             .unwrap_or_default()
     }

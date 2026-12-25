@@ -125,7 +125,10 @@ fn an_ass_file_without_script_info_gets_the_section() {
         pasted.document().script_info(b"TLMode Showtl"),
         Some(&b"Yes"[..])
     );
-    assert_eq!(pasted.document().lines().next().unwrap().translation, b"a");
+    assert_eq!(
+        pasted.document().lines().next().unwrap().translation(),
+        b"a"
+    );
     assert!(
         saved(pasted.document()).starts_with(
             "[Script Info]\nTLMode Style: TLmode\nTLMode: Yes\nTLMode Showtl: Yes\n\n"
@@ -161,8 +164,8 @@ fn turning_off_and_on_round_trips_the_tl_mode_file() {
         let lines: Vec<_> = session.document().lines().collect();
         assert_eq!(lines.len(), 3);
         assert!(lines[0].unconfirmed);
-        assert_eq!(lines[1].translation, b"Wieza");
-        assert!(lines[2].translation.is_empty());
+        assert_eq!(lines[1].translation(), b"Wieza");
+        assert!(lines[2].translation().is_empty());
         assert_eq!(saved(session.document()), pairs);
     }
 
@@ -188,7 +191,7 @@ fn turning_off_and_on_round_trips_the_tl_mode_file() {
         assert_eq!(reloaded.lines().count(), 3);
         for l in reloaded.lines() {
             assert!(!l.unconfirmed);
-            assert!(l.translation.is_empty());
+            assert!(l.translation().is_empty());
         }
     }
 
@@ -309,7 +312,7 @@ fn pasted(text: &str, extension: &str) -> Vec<String> {
     lines
         .map(|l| {
             let text = |t: &[u8]| String::from_utf8(t.to_vec()).unwrap();
-            format!("{}/{}", text(&l.text), text(&l.translation))
+            format!("{}/{}", text(&l.text), text(l.translation()))
         })
         .collect()
 }

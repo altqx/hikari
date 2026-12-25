@@ -616,7 +616,7 @@ mod tests {
         fn translations(&self) -> Vec<String> {
             self.session.read_with(&self.cx, |s, _| {
                 let translation = |line: &hikari_subtitle::SharedLine| {
-                    String::from_utf8(line.translation.clone()).expect("text")
+                    String::from_utf8(line.translation().to_vec()).expect("text")
                 };
                 s.document().lines().map(translation).collect()
             })

@@ -45,7 +45,7 @@ pub fn replace_in_editor(
             .ok_or(CommandRefusal::UnknownLine)?
     };
     let raw_bytes = if translation {
-        &record.translation
+        record.translation()
     } else {
         &record.text
     };
@@ -119,7 +119,7 @@ fn line_text(document: &SubtitleDocument, row: usize) -> String {
         return String::new();
     };
     let bytes = if spells_translation(document) {
-        &line.translation
+        line.translation()
     } else {
         &line.text
     };
@@ -311,7 +311,7 @@ impl SpellCheckWalk {
                 };
                 let mut updated = (**existing).clone();
                 if translation {
-                    updated.translation = value;
+                    updated.set_translation(value);
                 } else {
                     updated.text = value;
                 }
@@ -358,8 +358,8 @@ impl SpellCheckWalk {
             if line.comment && options.ignore_comments {
                 continue;
             }
-            let raw = if translation_mode && !line.translation.is_empty() {
-                &line.translation
+            let raw = if translation_mode && !line.translation().is_empty() {
+                line.translation()
             } else {
                 &line.text
             };
@@ -395,7 +395,7 @@ impl SpellCheckWalk {
                         };
                         let mut updated = (**existing).clone();
                         if translation_mode {
-                            updated.translation = value;
+                            updated.set_translation(value);
                         } else {
                             updated.text = value;
                         }
@@ -505,7 +505,7 @@ impl SpellCheckWalk {
                 continue;
             }
             let bytes = if translation {
-                &line.translation
+                line.translation()
             } else {
                 &line.text
             };

@@ -698,7 +698,7 @@ impl Gesture {
         }
         for (&(id, tl), text) in &self.staged {
             if let Some(line) = self.before.get(&id) {
-                let prev = if tl { &line.translation } else { &line.text };
+                let prev = if tl { line.translation() } else { &line.text };
                 if prev != text {
                     return true;
                 }
@@ -706,7 +706,7 @@ impl Gesture {
         }
         for (&id, extra) in &self.staged_extra {
             if let Some(line) = self.before.get(&id)
-                && line.extra != *extra
+                && line.extra() != extra.as_slice()
             {
                 return true;
             }
@@ -754,7 +754,7 @@ impl Gesture {
         for (&(id, tl), text) in &self.staged {
             if let Some(mut line) = document.line(id).map(|l| (**l).clone()) {
                 if tl {
-                    line.translation = text.clone();
+                    line.set_translation(text.clone());
                 } else {
                     line.text = text.clone();
                 }
@@ -764,7 +764,7 @@ impl Gesture {
         }
         for (&id, extra) in &self.staged_extra {
             if let Some(mut line) = document.line(id).map(|l| (**l).clone()) {
-                line.extra = extra.clone();
+                line.set_extra(extra.clone());
                 line.edited = true;
                 document.replace_line(SharedLine::new(line));
             }
@@ -875,7 +875,7 @@ impl Gesture {
                 return false;
             };
             if tl {
-                line.translation = text.clone();
+                line.set_translation(text.clone());
             } else {
                 line.text = text.clone();
             }
@@ -888,7 +888,7 @@ impl Gesture {
             let Some(mut line) = document.line(id).map(|l| (**l).clone()) else {
                 return false;
             };
-            line.extra = extra.clone();
+            line.set_extra(extra.clone());
             line.edited = true;
             if !document.replace_line(SharedLine::new(line)) {
                 return false;

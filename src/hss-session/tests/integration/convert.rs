@@ -30,7 +30,7 @@ fn with_fixed_ids(hss: &[u8]) -> String {
 
 fn events(lines: impl Iterator<Item = Line>) -> BTreeSet<(bool, Vec<u8>, Vec<u8>)> {
     lines
-        .map(|l| (l.comment, l.style.clone(), l.text.clone()))
+        .map(|l| (l.comment, l.style.to_vec(), l.text.clone()))
         .collect()
 }
 
@@ -81,8 +81,8 @@ fn convert_gives_the_expected_hss_and_compiles_back_every_line_and_style() {
     let original = load_ass(&ass).document;
     let kept = events(original.lines().map(|l| {
         let mut line: Line = (**l).clone();
-        if !line.translation.is_empty() {
-            line.text = std::mem::take(&mut line.translation);
+        if !line.translation().is_empty() {
+            line.text = std::mem::take(line.translation_mut());
         }
         line
     }));

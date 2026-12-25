@@ -69,7 +69,7 @@ fn tl_texts(session: &DocumentSession) -> Vec<String> {
             format!(
                 "{}/{}",
                 String::from_utf8_lossy(&l.text),
-                String::from_utf8_lossy(&l.translation)
+                String::from_utf8_lossy(l.translation())
             )
         })
         .collect()
@@ -239,16 +239,16 @@ fn pasted_rows_take_the_copied_values_into_another_document() {
     assert_eq!(common::line_count(to.document()), 3);
     assert_eq!(common::line_at(to.document(), 0).text, b"a");
     assert_eq!(
-        common::line_at(to.document(), 0).extra,
-        vec![Extradata {
+        common::line_at(to.document(), 0).extra(),
+        &[Extradata {
             key: b"k".to_vec(),
             value: b"a,b".to_vec(),
         }]
     );
-    assert!(common::line_at(to.document(), 1).extra.is_empty());
+    assert!(common::line_at(to.document(), 1).extra().is_empty());
     assert_eq!(
-        common::line_at(to.document(), 2).extra,
-        vec![Extradata {
+        common::line_at(to.document(), 2).extra(),
+        &[Extradata {
             key: b"other".to_vec(),
             value: b"x".to_vec(),
         }]
@@ -259,7 +259,7 @@ fn pasted_rows_take_the_copied_values_into_another_document() {
     paste_rows(&mut to, &rows, None, &PasteConversion::default(), b"k:v\n")
         .expect("paste with mismatched extradata count");
     assert_eq!(common::line_count(to.document()), 3);
-    assert!(common::line_at(to.document(), 0).extra.is_empty());
+    assert!(common::line_at(to.document(), 0).extra().is_empty());
 }
 
 #[test]
@@ -378,7 +378,7 @@ fn translation_counts_skip_comments_and_track_updates() {
 
     let untranslated_id = common::line_at(&doc, 2).id;
     let mut edited = (**doc.line(untranslated_id).unwrap()).clone();
-    edited.translation = b"tr2".to_vec();
+    edited.set_translation(b"tr2".to_vec());
     assert!(doc.replace_line(SharedLine::new(edited)));
     model.set_document(&doc, None);
     assert_eq!(model.translation_counts(), (2, 2));
@@ -386,7 +386,7 @@ fn translation_counts_skip_comments_and_track_updates() {
 
     let comment_id = common::line_at(&doc, 0).id;
     let mut edited_comment = (**doc.line(comment_id).unwrap()).clone();
-    edited_comment.translation = b"comment-tr".to_vec();
+    edited_comment.set_translation(b"comment-tr".to_vec());
     assert!(doc.replace_line(SharedLine::new(edited_comment)));
     model.set_document(&doc, None);
     assert_eq!(model.translation_counts(), (2, 2));

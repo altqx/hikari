@@ -228,18 +228,329 @@ impl PartialOrd for Rational {
     }
 }
 
+const INLINE_LEXEME_CAP: usize = 14;
+
+#[derive(Clone)]
+enum CompactLexemeRepr {
+    Inline {
+        len: u8,
+        bytes: [u8; INLINE_LEXEME_CAP],
+    },
+    Heap(Box<Box<[u8]>>),
+}
+
+/// Authored field bytes stored inline up to 14 bytes (covering canonical ints, ASS and SRT times)
+/// and on the heap only for longer non-canonical lexemes.
+#[derive(Clone)]
+pub struct CompactLexeme(CompactLexemeRepr);
+
+impl Default for CompactLexeme {
+    #[inline]
+    fn default() -> Self {
+        Self(CompactLexemeRepr::Inline {
+            len: 0,
+            bytes: [0; INLINE_LEXEME_CAP],
+        })
+    }
+}
+
+impl CompactLexeme {
+    #[inline]
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        if bytes.len() <= INLINE_LEXEME_CAP {
+            let mut buf = [0u8; INLINE_LEXEME_CAP];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Self(CompactLexemeRepr::Inline {
+                len: bytes.len() as u8,
+                bytes: buf,
+            })
+        } else {
+            Self(CompactLexemeRepr::Heap(Box::new(bytes.into())))
+        }
+    }
+
+    #[inline]
+    pub fn from_vec(vec: Vec<u8>) -> Self {
+        if vec.len() <= INLINE_LEXEME_CAP {
+            Self::from_bytes(&vec)
+        } else {
+            Self(CompactLexemeRepr::Heap(Box::new(vec.into_boxed_slice())))
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        match &self.0 {
+            CompactLexemeRepr::Inline { len, bytes } => &bytes[..usize::from(*len)],
+            CompactLexemeRepr::Heap(boxed) => boxed,
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[inline]
+    pub fn is_inline(&self) -> bool {
+        matches!(self.0, CompactLexemeRepr::Inline { .. })
+    }
+
+    #[inline]
+    pub fn heap_bytes(&self) -> usize {
+        match &self.0 {
+            CompactLexemeRepr::Inline { .. } => 0,
+            CompactLexemeRepr::Heap(boxed) => std::mem::size_of::<Box<[u8]>>() + boxed.len(),
+        }
+    }
+}
+
+impl std::ops::Deref for CompactLexeme {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[u8]> for CompactLexeme {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl std::borrow::Borrow<[u8]> for CompactLexeme {
+    #[inline]
+    fn borrow(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl std::fmt::Debug for CompactLexeme {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_slice(), f)
+    }
+}
+
+impl PartialEq for CompactLexeme {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for CompactLexeme {}
+
+impl std::hash::Hash for CompactLexeme {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl PartialEq<[u8]> for CompactLexeme {
+    #[inline]
+    fn eq(&self, other: &[u8]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl PartialEq<&[u8]> for CompactLexeme {
+    #[inline]
+    fn eq(&self, other: &&[u8]) -> bool {
+        self.as_slice() == *other
+    }
+}
+
+impl<const N: usize> PartialEq<[u8; N]> for CompactLexeme {
+    #[inline]
+    fn eq(&self, other: &[u8; N]) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<const N: usize> PartialEq<&[u8; N]> for CompactLexeme {
+    #[inline]
+    fn eq(&self, other: &&[u8; N]) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl PartialEq<Vec<u8>> for CompactLexeme {
+    #[inline]
+    fn eq(&self, other: &Vec<u8>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl From<&[u8]> for CompactLexeme {
+    #[inline]
+    fn from(bytes: &[u8]) -> Self {
+        Self::from_bytes(bytes)
+    }
+}
+
+impl<const N: usize> From<&[u8; N]> for CompactLexeme {
+    #[inline]
+    fn from(bytes: &[u8; N]) -> Self {
+        Self::from_bytes(bytes)
+    }
+}
+
+impl From<Vec<u8>> for CompactLexeme {
+    #[inline]
+    fn from(vec: Vec<u8>) -> Self {
+        Self::from_vec(vec)
+    }
+}
+
+impl From<&str> for CompactLexeme {
+    #[inline]
+    fn from(s: &str) -> Self {
+        Self::from_bytes(s.as_bytes())
+    }
+}
+
+impl From<String> for CompactLexeme {
+    #[inline]
+    fn from(s: String) -> Self {
+        Self::from_vec(s.into_bytes())
+    }
+}
+
+fn format_i64_inline(value: i64) -> CompactLexeme {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    let mut mag = value.unsigned_abs();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    CompactLexeme::from_bytes(&buf[i..])
+}
+
+fn format_ass_time_inline(milliseconds: i64) -> CompactLexeme {
+    if milliseconds < 0 {
+        let (csec, sec, min, hours) = (
+            milliseconds / 10,
+            milliseconds / 1000,
+            milliseconds / 60_000,
+            milliseconds / 3_600_000,
+        );
+        return CompactLexeme::from(format!(
+            "{hours}:{:02}:{:02}.{:02}",
+            min % 60,
+            sec % 60,
+            csec % 100
+        ));
+    }
+    let ms = milliseconds as u64;
+    let csec = ((ms / 10) % 100) as u8;
+    let sec = ((ms / 1000) % 60) as u8;
+    let min = ((ms / 60_000) % 60) as u8;
+    let mut hours = ms / 3_600_000;
+    let mut buf = [0u8; 32];
+    let mut i = buf.len();
+    buf[i - 1] = b'0' + csec % 10;
+    buf[i - 2] = b'0' + csec / 10;
+    buf[i - 3] = b'.';
+    buf[i - 4] = b'0' + sec % 10;
+    buf[i - 5] = b'0' + sec / 10;
+    buf[i - 6] = b':';
+    buf[i - 7] = b'0' + min % 10;
+    buf[i - 8] = b'0' + min / 10;
+    buf[i - 9] = b':';
+    i -= 9;
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (hours % 10) as u8;
+        hours /= 10;
+        if hours == 0 {
+            break;
+        }
+    }
+    CompactLexeme::from_bytes(&buf[i..])
+}
+
 /// A time read positionally; the authored lexeme is kept for byte-exact saves.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TimeField {
-    pub lexeme: Vec<u8>,
+    pub lexeme: CompactLexeme,
     pub value: DocumentTime,
+}
+
+impl TimeField {
+    #[inline]
+    pub fn new(value: DocumentTime, lexeme: impl Into<CompactLexeme>) -> Self {
+        Self {
+            lexeme: lexeme.into(),
+            value,
+        }
+    }
+
+    #[inline]
+    pub fn empty(value: DocumentTime) -> Self {
+        Self {
+            lexeme: CompactLexeme::default(),
+            value,
+        }
+    }
+
+    #[inline]
+    pub fn canonical(milliseconds: i64) -> Self {
+        Self {
+            lexeme: format_ass_time_inline(milliseconds),
+            value: DocumentTime::from_microseconds(milliseconds.saturating_mul(1000)),
+        }
+    }
 }
 
 /// An integer read like C `atoi`; the authored lexeme is kept for byte-exact saves.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IntField {
-    pub lexeme: Vec<u8>,
+    pub lexeme: CompactLexeme,
     pub value: i64,
+}
+
+impl IntField {
+    #[inline]
+    pub fn new(value: i64, lexeme: impl Into<CompactLexeme>) -> Self {
+        Self {
+            lexeme: lexeme.into(),
+            value,
+        }
+    }
+
+    #[inline]
+    pub fn empty(value: i64) -> Self {
+        Self {
+            lexeme: CompactLexeme::default(),
+            value,
+        }
+    }
+
+    #[inline]
+    pub fn canonical(value: i64) -> Self {
+        Self {
+            lexeme: format_i64_inline(value),
+            value,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

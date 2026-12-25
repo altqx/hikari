@@ -323,24 +323,24 @@ pub fn load_srt(bytes: &[u8]) -> Loaded {
             .map(|idx| trim_right(lines[idx].text).to_vec());
         let line = Line {
             id,
-            style: b"Default".to_vec(),
-            start: TimeField {
-                lexeme: cue.legacy.start_lexeme.clone(),
-                value: DocumentTime::from_microseconds(start_ms.saturating_mul(1_000)),
-            },
-            end: TimeField {
-                lexeme: cue.legacy.end_lexeme.clone(),
-                value: DocumentTime::from_microseconds(end_ms.saturating_mul(1_000)),
-            },
+            style: hikari_subtitle::SharedBytes::from_bytes(b"Default"),
+            start: TimeField::new(
+                DocumentTime::from_microseconds(start_ms.saturating_mul(1_000)),
+                cue.legacy.start_lexeme.as_slice(),
+            ),
+            end: TimeField::new(
+                DocumentTime::from_microseconds(end_ms.saturating_mul(1_000)),
+                cue.legacy.end_lexeme.as_slice(),
+            ),
             text: cue.legacy.text.clone(),
             span: SourceSpan {
                 offset: a.offset,
                 length: z.offset + z.length - a.offset,
                 terminator_length: z.terminator_length,
             },
-            cue_number,
             ..Line::default()
-        };
+        }
+        .with_cue_number(cue_number);
         records.push(Record::Line(SharedLine::new(line)));
         next = last;
     }
@@ -414,7 +414,7 @@ pub fn encode_srt(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
             }
             newlines.see(span);
             if let Record::Line(line) = record
-                && let Some(ref cue_number) = line.cue_number
+                && let Some(cue_number) = line.cue_number()
             {
                 last_number = Some(atoi(cue_number));
             }
@@ -431,7 +431,7 @@ pub fn encode_srt(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
             } else {
                 b"\r\n"
             };
-            if let Some(ref cue_number) = line.cue_number {
+            if let Some(cue_number) = line.cue_number() {
                 out.extend_from_slice(cue_number);
                 out.extend_from_slice(nl);
             }

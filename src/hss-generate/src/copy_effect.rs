@@ -56,7 +56,7 @@ pub fn copy_effect(document: &SubtitleDocument, line: LineId) -> Option<CopiedEf
     let (name, mut makers) = match binding.karaoke_block(line) {
         Some(karaoke) => (karaoke.style.clone(), makers),
         None => {
-            let name = String::from_utf8(document.line(line)?.style.clone()).ok()?;
+            let name = String::from_utf8(document.line(line)?.style.to_vec()).ok()?;
             let runs = |block: &&HssBlock| is_graph(block) && runs_on(block, &name);
             let graphs = binding.hss().blocks.iter().filter(runs).collect();
             (name, graphs)
@@ -274,7 +274,7 @@ fn paste_style(
         } else {
             sources.push(binding.id_for(line).ok()?);
             restyled.push(Line {
-                style: name.clone().into_bytes(),
+                style: name.clone().into_bytes().into(),
                 edited: true,
                 ..Line::clone(document.line(line)?)
             });

@@ -17,9 +17,9 @@ pub(crate) fn unplaced_runs_rule(document: &SubtitleDocument) -> Option<Unplaced
 fn line_has_unplaced_runs(line: &Line, styles: &[StyleValues]) -> bool {
     let readable = |text: &[u8]| text.len() <= 3 * MAX_TAG_TRANSFER_UNITS;
     if line.comment
-        || line.translation.is_empty()
+        || line.translation().is_empty()
         || !readable(&line.text)
-        || !readable(&line.translation)
+        || !readable(line.translation())
     {
         return false;
     }
@@ -31,7 +31,7 @@ fn line_has_unplaced_runs(line: &Line, styles: &[StyleValues]) -> bool {
         .find(|style| style.name == name)
         .or_else(|| styles.first());
     let tags = read_original_tags(&units(&line.text), base, styles);
-    has_unplaced_runs(&tags, &units(&line.translation))
+    has_unplaced_runs(&tags, &units(line.translation()))
 }
 
 #[cfg(test)]
@@ -76,7 +76,7 @@ mod tests {
         assert_eq!(marks(&model), [true, false]);
 
         let mut draft = model.record_at(0).unwrap().clone();
-        draft.translation = b"{\\i1}Mur {\\b1}wysoki".to_vec();
+        draft.set_translation(b"{\\i1}Mur {\\b1}wysoki".to_vec());
         model.set_draft(Some(draft));
         assert_eq!(marks(&model), [false, false]);
         model.set_draft(None);

@@ -10,10 +10,10 @@ use crate::state::{
 };
 use hikari_ass::{Loaded, load_ass};
 use hikari_subtitle::{
-    Document, DocumentParts, DocumentTime, History, Jump, Line, LineId, LinesTouched, LockReason,
-    LockedLine, NativeSource, STEP_CAPACITY, SharedLine, same_line,
+    Document, DocumentParts, DocumentTime, FxHashMap, History, Jump, Line, LineId, LinesTouched,
+    LockReason, LockedLine, NativeSource, STEP_CAPACITY, SharedLine, same_line,
 };
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -139,7 +139,7 @@ pub struct DocumentSession {
     draft: Option<Draft>,
     transaction: Option<Transaction>,
     next_change_version: u64,
-    prepared_versions: HashMap<u64, Vec<u64>>,
+    prepared_versions: FxHashMap<u64, Vec<u64>>,
     saved_versions: Arc<HashSet<u64>>,
     last_group_break: Vec<LineId>,
     group_break_count: usize,
@@ -169,7 +169,7 @@ impl DocumentSession {
             draft: None,
             transaction: None,
             next_change_version: 1,
-            prepared_versions: HashMap::new(),
+            prepared_versions: FxHashMap::default(),
             saved_versions: Arc::default(),
             last_group_break: Vec::new(),
             group_break_count: 0,
@@ -653,7 +653,7 @@ impl DocumentSession {
             if draft.change.translation.is_some()
                 && !(other && (draft.own.translation.is_some() || draft.change.translation_carried))
             {
-                updated.translation = record.translation.clone();
+                updated.set_translation(record.translation().to_vec());
             }
             if draft.change.start.is_some() && !(other && draft.own.start.is_some()) {
                 updated.start.value = record.start.value;
@@ -688,13 +688,13 @@ impl DocumentSession {
                 updated.effect = record.effect.clone();
             }
             if draft.change.start_frame.is_some() && !(other && draft.own.start_frame.is_some()) {
-                updated.start_frame = record.start_frame;
+                updated.set_start_frame(record.start_frame());
             }
             if draft.change.end_frame.is_some() && !(other && draft.own.end_frame.is_some()) {
-                updated.end_frame = record.end_frame;
+                updated.set_end_frame(record.end_frame());
             }
             if draft.change.extra.is_some() && !other {
-                updated.extra = record.extra.clone();
+                updated.set_extra(record.extra().to_vec());
             }
             if other {
                 (draft.change.details.without(&draft.own.details)).apply(&mut updated.details);

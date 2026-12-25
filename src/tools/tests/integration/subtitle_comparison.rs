@@ -345,7 +345,7 @@ fn the_translation_is_compared_in_translation_mode() {
         ..Line::default()
     };
     assert_eq!(compared_text(&line, true), u16s("original"));
-    line.translation = b"translated".to_vec();
+    line.set_translation(b"translated".to_vec());
     assert_eq!(compared_text(&line, true), u16s("translated"));
     assert_eq!(compared_text(&line, false), u16s("original"));
 }

@@ -61,7 +61,7 @@ fn parse_fold_int(bytes: &[u8]) -> Option<i32> {
 }
 
 fn parse_delimiter(line: &Line, row: usize) -> Option<Delimiter> {
-    let entry = line.extra.iter().find(|e| e.key.as_slice() == FOLD_KEY)?;
+    let entry = line.extra().iter().find(|e| e.key.as_slice() == FOLD_KEY)?;
     let fields: Vec<&[u8]> = entry.value.split(|&b| b == b';').collect();
     if fields.len() != 3 {
         return None;
@@ -247,7 +247,13 @@ pub fn convert_folds_to_groups(
             for (f, fold) in plan.folds.iter().enumerate() {
                 for r in [fold.from, fold.to] {
                     if !edit_line(doc, lines[r].id, |l| {
-                        l.extra.retain(|e| e.key.as_slice() != FOLD_KEY);
+                        let kept = l
+                            .extra()
+                            .iter()
+                            .filter(|e| e.key.as_slice() != FOLD_KEY)
+                            .cloned()
+                            .collect();
+                        l.set_extra(kept);
                     }) {
                         return false;
                     }

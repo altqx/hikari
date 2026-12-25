@@ -491,7 +491,7 @@ pub fn blank_tags(text: &str) -> String {
 fn field_bytes(line: &Line, field: LanguageField) -> Vec<u8> {
     match field {
         LanguageField::Text => line.text.clone(),
-        LanguageField::Translation => line.translation.clone(),
+        LanguageField::Translation => line.translation().to_vec(),
     }
 }
 

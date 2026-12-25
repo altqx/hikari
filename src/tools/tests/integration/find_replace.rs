@@ -472,7 +472,7 @@ fn translation_mode_marks_the_original_or_the_translation() {
     fr.replace(&mut host, &window);
     let line = host.session_at(1).document().lines().next().unwrap();
     assert_eq!(s(&line.text), "aaa orig");
-    assert_eq!(s(&line.translation), "translated b");
+    assert_eq!(s(line.translation()), "translated b");
 }
 
 #[test]

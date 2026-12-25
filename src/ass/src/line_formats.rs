@@ -237,7 +237,7 @@ pub fn load_line_formats(bytes: &[u8]) -> Loaded {
         }
 
         let mut line = Line {
-            style: b"Default".to_vec(),
+            style: hikari_subtitle::SharedBytes::from_bytes(b"Default"),
             span,
             ..Line::default()
         };
@@ -246,29 +246,29 @@ pub fn load_line_formats(bytes: &[u8]) -> Loaded {
             format = SubtitleFormat::MicroDvd;
             let s = atoi(m.start);
             let e = atoi(m.end);
-            line.start.lexeme = m.start.to_vec();
-            line.end.lexeme = m.end.to_vec();
-            line.start_frame = Some(s.max(0));
-            line.end_frame = Some(e.max(0));
+            line.start.lexeme = m.start.into();
+            line.end.lexeme = m.end.into();
+            line.set_start_frame(Some(s.max(0)));
+            line.set_end_frame(Some(e.max(0)));
             line.text = trim_left(m.text).to_vec();
         } else if let Some(m) = match_bracketed(token, b'[', b']') {
             format = SubtitleFormat::Mpl2;
-            line.start = TimeField {
-                lexeme: m.start.to_vec(),
-                value: DocumentTime::from_microseconds(atoi(m.start).saturating_mul(100_000)),
-            };
-            line.end = TimeField {
-                lexeme: m.end.to_vec(),
-                value: DocumentTime::from_microseconds(atoi(m.end).saturating_mul(100_000)),
-            };
+            line.start = TimeField::new(
+                DocumentTime::from_microseconds(atoi(m.start).saturating_mul(100_000)),
+                m.start,
+            );
+            line.end = TimeField::new(
+                DocumentTime::from_microseconds(atoi(m.end).saturating_mul(100_000)),
+                m.end,
+            );
             line.text = trim_left(m.text).to_vec();
         } else if let Some(t) = match_tmp(token) {
             format = SubtitleFormat::TmPlayer;
             let ms = tmp_milliseconds(&t.start_lexeme);
-            line.start = TimeField {
-                lexeme: t.start_lexeme,
-                value: DocumentTime::from_microseconds(ms.saturating_mul(1_000)),
-            };
+            line.start = TimeField::new(
+                DocumentTime::from_microseconds(ms.saturating_mul(1_000)),
+                t.start_lexeme,
+            );
             line.text = trim_left(t.text).to_vec();
         } else if is_non_dialogue(token) {
             records.push(Record::Opaque(OpaqueRecord {
@@ -338,12 +338,12 @@ pub fn apply_frame_rate(document: &mut Document<SharedLine>, rate: FrameRate) {
         }
     };
     document.restore_lines(|line| {
-        if line.start_frame.is_none() && line.end_frame.is_none() {
+        if line.start_frame().is_none() && line.end_frame().is_none() {
             return None;
         }
         let mut updated = (**line).clone();
-        resolve(updated.start_frame, &mut updated.start);
-        resolve(updated.end_frame, &mut updated.end);
+        resolve(updated.start_frame(), &mut updated.start);
+        resolve(updated.end_frame(), &mut updated.end);
         Some(SharedLine::new(updated))
     });
 }
@@ -376,9 +376,9 @@ pub fn encode_line_format(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
             match parts.format {
                 SubtitleFormat::MicroDvd => {
                     body.push(b'{');
-                    body.extend_from_slice(line.start_frame.unwrap_or(0).to_string().as_bytes());
+                    body.extend_from_slice(line.start_frame().unwrap_or(0).to_string().as_bytes());
                     body.extend_from_slice(b"}{");
-                    if let Some(end_frame) = line.end_frame {
+                    if let Some(end_frame) = line.end_frame() {
                         body.extend_from_slice(end_frame.to_string().as_bytes());
                     }
                     body.push(b'}');

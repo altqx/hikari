@@ -42,11 +42,11 @@ fn parse_fields(data: &[u8]) -> BTreeMap<String, Vec<u8>> {
     let mut fields = BTreeMap::new();
     let mut pos = 0usize;
     while pos < data.len() {
-        let Some(rel_nl) = data[pos..].iter().position(|&b| b == b'\n') else {
+        let Some(rel_nl) = memchr::memchr(b'\n', &data[pos..]) else {
             break;
         };
         let header = &data[pos..pos + rel_nl];
-        let Some(rel_sp) = header.iter().position(|&b| b == b' ') else {
+        let Some(rel_sp) = memchr::memchr(b' ', header) else {
             break;
         };
         let Ok(name) = std::str::from_utf8(&header[..rel_sp]) else {

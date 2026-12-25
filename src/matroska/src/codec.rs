@@ -499,7 +499,7 @@ fn format_ass_line(line: &Line) -> Vec<u8> {
 
 fn parse_legacy_dialogue(ldial: &[u8]) -> LegacyDialogue {
     let mut line = Line {
-        style: b"Default".to_vec(),
+        style: b"Default".into(),
         end: hikari_subtitle::TimeField {
             value: DocumentTime::from_microseconds(5_000 * 1_000),
             ..Default::default()
@@ -528,7 +528,7 @@ fn parse_legacy_dialogue(ldial: &[u8]) -> LegacyDialogue {
                 DocumentTime::from_microseconds(legacy::ass_time_milliseconds(tokens[1]) * 1_000);
             line.end.value =
                 DocumentTime::from_microseconds(legacy::ass_time_milliseconds(tokens[2]) * 1_000);
-            line.style = tokens[3].to_vec();
+            line.style = tokens[3].into();
             line.actor = legacy::actor_markers(tokens[4], &mut line);
             line.margin_left.value = legacy::atoi(tokens[5]);
             line.margin_right.value = legacy::atoi(tokens[6]);
@@ -657,13 +657,13 @@ fn copy_fields(to: &mut Line, from: &Line) {
     to.bookmark = from.bookmark;
     to.visibility = from.visibility;
     to.group = from.group;
-    to.outer_groups = from.outer_groups.clone();
+    to.set_outer_groups(from.outer_groups().to_vec());
     to.margin_left = from.margin_left.clone();
     to.margin_right = from.margin_right.clone();
     to.margin_vertical = from.margin_vertical.clone();
     to.effect = from.effect.clone();
     to.text = from.text.clone();
-    to.translation = from.translation.clone();
+    to.set_translation(from.translation().to_vec());
 }
 
 /// Loads an SRT byte buffer into a [`Document<SharedLine>`] with [`SubtitleFormat::Srt`].

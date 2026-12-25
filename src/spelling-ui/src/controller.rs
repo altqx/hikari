@@ -982,7 +982,7 @@ impl SpellingServiceEntity {
         }
         let line = session.document().line(line_id)?;
         let raw = if spells_translation(session.document()) {
-            String::from_utf8_lossy(&line.translation)
+            String::from_utf8_lossy(line.translation())
         } else {
             String::from_utf8_lossy(&line.text)
         };
@@ -1013,7 +1013,7 @@ impl SpellingServiceEntity {
                     let row = doc.row(cur.line).unwrap_or(0);
                     let sel = doc.line(cur.line).map(|line| {
                         let raw = if spells_translation(doc) {
-                            String::from_utf8_lossy(&line.translation)
+                            String::from_utf8_lossy(line.translation())
                         } else {
                             String::from_utf8_lossy(&line.text)
                         };

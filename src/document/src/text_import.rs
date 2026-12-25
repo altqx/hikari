@@ -17,7 +17,7 @@ fn line_records(lines: &[TextImportLine], style: &[u8], change_version: u64) -> 
 fn line_record(line: &TextImportLine, style: &[u8], change_version: u64) -> Line {
     Line {
         comment: line.comment,
-        style: style.to_vec(),
+        style: style.into(),
         actor: line.actor.as_bytes().to_vec(),
         text: line.text.as_bytes().to_vec(),
         change_version,
@@ -27,10 +27,8 @@ fn line_record(line: &TextImportLine, style: &[u8], change_version: u64) -> Line
 
 /// Builds a new untitled ASS document (as File > New starts it) holding `lines` untimed in style `Default`.
 pub fn text_import_file(lines: &[TextImportLine]) -> Loaded {
-    let header_len = DEFAULT_ASS_SCRIPT
-        .windows(b"Dialogue:".len())
-        .rposition(|window| window == b"Dialogue:")
-        .unwrap_or(DEFAULT_ASS_SCRIPT.len());
+    let header_len =
+        memchr::memmem::rfind(DEFAULT_ASS_SCRIPT, b"Dialogue:").unwrap_or(DEFAULT_ASS_SCRIPT.len());
     let mut loaded = load_ass(&DEFAULT_ASS_SCRIPT[..header_len]);
     let mut doc = SubtitleDocument::new(loaded.document);
     doc.append_lines(&line_records(lines, b"Default", 0));

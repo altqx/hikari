@@ -156,7 +156,7 @@ fn the_translation_is_what_changes() {
     );
     resize_subtitles(&mut d, 2.0, 2.0, false, None, Edges::default());
     assert_eq!(line_text(&d, 0), "{\\pos(1,1)}o");
-    assert_eq!(d.lines().next().unwrap().translation, b"{\\pos(2,2)}t");
+    assert_eq!(d.lines().next().unwrap().translation(), b"{\\pos(2,2)}t");
 }
 
 #[test]

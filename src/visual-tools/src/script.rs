@@ -68,12 +68,12 @@ pub fn script_line<'a>(state: &'a ScriptState<'a>, id: LineId) -> Option<&'a Lin
 }
 
 pub fn edits_translation(line: &Line) -> bool {
-    !line.translation.is_empty()
+    !line.translation().is_empty()
 }
 
 pub fn line_text(line: &Line) -> String {
     let bytes = if edits_translation(line) {
-        &line.translation
+        line.translation()
     } else {
         &line.text
     };

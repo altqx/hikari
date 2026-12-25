@@ -433,31 +433,22 @@ pub(crate) fn push_generated(
     next: &mut u64,
 ) {
     shown.extend(lines.iter().map(|made| {
-        let line = Line {
-            generated_from: source(made),
-            ..shown_line(made, LineId(*next))
-        };
+        let line = shown_line(made, LineId(*next)).with_generated_from(source(made));
         *next += 1;
         Record::Line(SharedLine::new(line))
     }));
 }
 
 fn shown_line(made: &GeneratedAssLine, id: LineId) -> Line {
-    let number = |value: i64| IntField {
-        lexeme: value.to_string().into_bytes(),
-        value,
-    };
-    let time = |value| TimeField {
-        lexeme: Vec::new(),
-        value,
-    };
+    let number = IntField::canonical;
+    let time = TimeField::empty;
     Line {
         id,
         comment: made.comment,
         layer: number(made.layer),
         start: time(made.start),
         end: time(made.end),
-        style: made.style.clone().into_bytes(),
+        style: made.style.clone().into_bytes().into(),
         actor: made.actor.clone().into_bytes(),
         margin_left: number(made.margin_left),
         margin_right: number(made.margin_right),

@@ -458,8 +458,8 @@ pub fn editor_time_texts(
             duration: ((end_frame - start_frame).max(0) + 1).to_string(),
         };
     }
-    let start_frame = line.start_frame.unwrap_or(0);
-    let end_frame = line.end_frame.unwrap_or(0);
+    let start_frame = line.start_frame().unwrap_or(0);
+    let end_frame = line.end_frame().unwrap_or(0);
     EditorTimeTexts {
         start: raw_time_text(format, start_ms, start_frame),
         end: raw_time_text(format, end_ms, end_frame),
@@ -481,7 +481,7 @@ pub fn edited_duration_text(
     if let Some(tb) = frames.filter(|tb| tb.exact()) {
         return tb.frame_at(clamp_i32(ms)).to_string();
     }
-    let frame = (line.end_frame.unwrap_or(0) - line.start_frame.unwrap_or(0)).max(0);
+    let frame = (line.end_frame().unwrap_or(0) - line.start_frame().unwrap_or(0)).max(0);
     raw_time_text(format, ms, frame)
 }
 
@@ -1059,8 +1059,8 @@ pub fn layer_value(text: &str) -> Option<i64> {
 
 /// Extracts the first `\an<digits>` alignment from `line`'s translation (or text), falling back to `style_alignment`.
 pub fn legacy_alignment(line: &Line, style_alignment: i32) -> i32 {
-    let bytes = if !line.translation.is_empty() {
-        &line.translation
+    let bytes = if !line.translation().is_empty() {
+        line.translation()
     } else {
         &line.text
     };

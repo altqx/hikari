@@ -1,9 +1,8 @@
 use std::borrow::Borrow;
-use std::collections::HashMap;
 
 use hikari_subtitle::{
-    Document, DocumentTime, GroupMarker, Line, LineFields, LineId, LinePayload, LineVisibility,
-    SubtitleFormat,
+    Document, DocumentTime, FxHashMap, GroupMarker, Line, LineFields, LineId, LinePayload,
+    LineVisibility, SubtitleFormat,
 };
 
 use crate::legacy::{actor_markers, atoi};
@@ -393,7 +392,7 @@ pub(crate) fn set_raw(ldial: &[u8]) -> Dialogue {
             d.bookmark = markers.bookmark;
             d.visibility = markers.visibility;
             d.group = markers.group;
-            d.outer_groups = markers.outer_groups;
+            d.outer_groups = markers.outer_groups().to_vec();
             d.margin_left = atoi(tokens[5]);
             d.margin_right = atoi(tokens[6]);
             d.margin_vertical = atoi(tokens[7]);
@@ -727,49 +726,49 @@ pub(crate) fn from_line(line: &Line, format: SubtitleFormat) -> Dialogue {
         layer: line.layer.value,
         start: LegacyTime {
             ms: line.start.value.microseconds() / 1000,
-            frame: line.start_frame.unwrap_or(0),
+            frame: line.start_frame().unwrap_or(0),
             form,
         },
         end: LegacyTime {
             ms: line.end.value.microseconds() / 1000,
-            frame: line.end_frame.unwrap_or(0),
+            frame: line.end_frame().unwrap_or(0),
             form,
         },
-        style: line.style.clone(),
+        style: line.style.to_vec(),
         actor: line.actor.clone(),
         bookmark: line.bookmark,
         visibility: line.visibility,
         group: line.group,
-        outer_groups: line.outer_groups.clone(),
+        outer_groups: line.outer_groups().to_vec(),
         margin_left: line.margin_left.value,
         margin_right: line.margin_right.value,
         margin_vertical: line.margin_vertical.value,
         effect: line.effect.clone(),
         text: line.text.clone(),
-        translation: line.translation.clone(),
+        translation: line.translation().to_vec(),
     }
 }
 
 pub(crate) fn to_line(d: &Dialogue, format: SubtitleFormat) -> Line {
     let mut line = Line {
         comment: d.comment,
-        style: d.style.clone(),
+        style: d.style.clone().into(),
         actor: d.actor.clone(),
         bookmark: d.bookmark,
         visibility: d.visibility,
         group: d.group,
-        outer_groups: d.outer_groups.clone(),
         effect: d.effect.clone(),
         text: d.text.clone(),
-        translation: d.translation.clone(),
         ..Line::default()
     };
+    line.set_outer_groups(d.outer_groups.clone());
+    line.set_translation(d.translation.clone());
     line.layer.value = d.layer;
     line.start.value = DocumentTime::from_microseconds(d.start.ms.saturating_mul(1000));
     line.end.value = DocumentTime::from_microseconds(d.end.ms.saturating_mul(1000));
     if format == SubtitleFormat::MicroDvd {
-        line.start_frame = Some(d.start.frame);
-        line.end_frame = Some(d.end.frame);
+        line.set_start_frame(Some(d.start.frame));
+        line.set_end_frame(Some(d.end.frame));
     }
     line.margin_left.value = d.margin_left;
     line.margin_right.value = d.margin_right;
@@ -782,7 +781,7 @@ pub(crate) fn get_raw(mut d: Dialogue, line: &Line, translation: bool) -> Vec<u8
     if (d.format as i32) < (LegacyFormat::Srt as i32) {
         let mut view = line.view();
         if translation {
-            view.text = &line.translation;
+            view.text = line.translation();
         }
         ass_line_text(line, &view, b"", &mut out);
     } else if d.format == LegacyFormat::Mdvd {
@@ -927,7 +926,7 @@ pub fn clipboard_rows<L: Borrow<Line> + Clone + LinePayload>(
     translation_mode: bool,
     number_srt_cues: bool,
 ) -> Vec<u8> {
-    let mut rows: HashMap<u64, usize> = HashMap::new();
+    let mut rows: FxHashMap<u64, usize> = FxHashMap::default();
     for (idx, line) in document.lines().enumerate() {
         rows.insert(line.borrow().id.0, idx);
     }
@@ -945,7 +944,7 @@ pub fn clipboard_rows<L: Borrow<Line> + Clone + LinePayload>(
             out.extend_from_slice((row + 1).to_string().as_bytes());
             out.extend_from_slice(b"\r\n");
         }
-        let translation = translation_mode && !line.translation.is_empty();
+        let translation = translation_mode && !line.translation().is_empty();
         out.extend_from_slice(&get_raw(from_line(line, format), line, translation));
     }
     out
@@ -964,7 +963,7 @@ pub fn clipboard_columns<L: Borrow<Line> + Clone + LinePayload>(
             continue;
         };
         let line = entry.borrow();
-        let translation = translation_mode && !line.translation.is_empty();
+        let translation = translation_mode && !line.translation().is_empty();
         out.extend_from_slice(&get_cols(from_line(line, format), columns, translation));
     }
     out

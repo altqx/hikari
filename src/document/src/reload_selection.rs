@@ -1,6 +1,4 @@
-use std::collections::HashMap;
-
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::{FxHashMap, Line, LineId};
 
 use crate::{Selection, SubtitleDocument};
 
@@ -26,7 +24,7 @@ impl Selection {
             .zip(&new)
             .take_while(|(a, b)| is_same(a, b))
             .count();
-        let rows: HashMap<LineId, usize> = old
+        let rows: FxHashMap<LineId, usize> = old
             .iter()
             .enumerate()
             .map(|(row, it)| (it.id, row))

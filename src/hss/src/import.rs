@@ -12,8 +12,8 @@ use crate::time::{canonical_ass_colour, extract_episode_from_filename, parse_hss
 use crate::tool_info::{qc_note_of, srv3_of};
 use hikari_ass::{KARA_FROM_KEY, load_ass};
 use hikari_subtitle::{
-    AttachmentKind, Extradata, GroupMarker, Line, LineFields, LineView, Record, Section,
-    SectionKind, StyleRecord, TextEncoding, names_windows_device,
+    AttachmentKind, GroupMarker, Line, LineFields, LineView, Record, Section, SectionKind,
+    StyleRecord, TextEncoding, names_windows_device,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -404,13 +404,19 @@ pub fn import_ass(
                 margin_vertical: v.margin_vertical,
                 group: current_group,
                 comment: sung.is_comment(&v),
-                kanji_skip: line.extra().any(|(k, _)| k == b"_hikari_kanji_skip"),
+                kanji_skip: line
+                    .extra()
+                    .iter()
+                    .any(|e| e.key.as_slice() == b"_hikari_kanji_skip"),
                 ..KaraokeBlock::from_source_text(kid, v.start, v.end, &text)
             }));
             continue;
         }
 
-        if line.extra().any(|(k, _)| k == KARA_FROM_KEY)
+        if line
+            .extra()
+            .iter()
+            .any(|e| e.key.as_slice() == KARA_FROM_KEY)
             && (effect == "fx" || effect.starts_with("fx "))
         {
             let lid = next_unique_id(&mut used_ids)?;
@@ -739,9 +745,9 @@ fn line_from_ass(
     let mut motion_set = None;
     let mut motion_original = None;
 
-    for (k, val) in line.extra() {
-        let key_str = String::from_utf8_lossy(k).into_owned();
-        let val_str = String::from_utf8_lossy(val).into_owned();
+    for extra in line.extra() {
+        let key_str = String::from_utf8_lossy(&extra.key).into_owned();
+        let val_str = String::from_utf8_lossy(&extra.value).into_owned();
         match key_str.as_str() {
             "_hikari_tm_order" if val_str.starts_with(RUN_ORDER_VERSION) => {
                 run_order = Some(val_str[RUN_ORDER_VERSION.len()..].to_owned());
@@ -774,15 +780,9 @@ fn line_from_ass(
                     }
                 }
             }
-            _ if is_generated_link(k) => {}
+            _ if is_generated_link(&extra.key) => {}
             _ => {
-                ass_data.push(AssExtraDataEntry::encode(
-                    id.clone(),
-                    &Extradata {
-                        key: k.to_vec(),
-                        value: val.to_vec(),
-                    },
-                ));
+                ass_data.push(AssExtraDataEntry::encode(id.clone(), extra));
             }
         }
     }

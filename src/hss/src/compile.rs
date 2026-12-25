@@ -132,7 +132,7 @@ impl GeneratedAssLine {
 impl From<&Line> for GeneratedAssLine {
     fn from(line: &Line) -> Self {
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-        let extra = line.extra.iter();
+        let extra = line.extra().iter();
         Self {
             comment: line.comment,
             layer: line.layer.value,
@@ -1221,10 +1221,10 @@ fn number_lines(events: &mut [PlannedEvent]) -> Vec<ExtradataEntry> {
     for (line_id, ev) in (1u64..).zip(events) {
         ev.line.id = LineId(line_id);
 
-        if !ev.line.extra.is_empty() {
-            let mut ids = Vec::with_capacity(ev.line.extra.len());
+        if !ev.line.extra().is_empty() {
+            let mut ids = Vec::with_capacity(ev.line.extra().len());
             let mut seen_on_line: HashSet<u32> = HashSet::new();
-            for extra in &ev.line.extra {
+            for extra in ev.line.extra() {
                 let key = (extra.key.clone(), extra.value.clone());
                 let id = if let Some(&existing) = extradata_lookup.get(&key) {
                     existing
@@ -1243,7 +1243,7 @@ fn number_lines(events: &mut [PlannedEvent]) -> Vec<ExtradataEntry> {
                 }
             }
             ids.sort_unstable();
-            ev.line.extradata_ids = ids;
+            ev.line.set_extradata_ids(ids);
         }
     }
     extradata_table
@@ -1726,32 +1726,26 @@ fn build_ass_line(
         layer: int_field(line.layer),
         start: time_field(line.start),
         end: time_field(line.end),
-        style: sanitize_ass_str(&line.style),
+        style: sanitize_ass_str(&line.style).into(),
         actor: sanitize_ass_str(&line.actor),
         margin_left: int_field(line.margin_left),
         margin_right: int_field(line.margin_right),
         margin_vertical: int_field(line.margin_vertical),
         effect: sanitize_ass_str(&line.effect),
         text: text.into_bytes(),
-        extra: extradata,
         edited: true,
         inserted: true,
         ..Line::default()
     }
+    .with_extra(extradata)
 }
 
 fn int_field(value: i64) -> IntField {
-    IntField {
-        lexeme: value.to_string().into_bytes(),
-        value,
-    }
+    IntField::canonical(value)
 }
 
 fn time_field(value: DocumentTime) -> TimeField {
-    TimeField {
-        lexeme: Vec::new(),
-        value,
-    }
+    TimeField::empty(value)
 }
 
 fn map_generated_lines(
@@ -1789,18 +1783,18 @@ fn map_generated_lines(
                     layer: int_field(g.layer),
                     start: time_field(g.start),
                     end: time_field(g.end),
-                    style: sanitize_ass_str(&g.style),
+                    style: sanitize_ass_str(&g.style).into(),
                     actor: sanitize_ass_str(&g.actor),
                     margin_left: int_field(g.margin_left),
                     margin_right: int_field(g.margin_right),
                     margin_vertical: int_field(g.margin_vertical),
                     effect: sanitize_ass_str(&g.effect),
                     text: text.into_bytes(),
-                    extra: extradata,
                     edited: true,
                     inserted: true,
                     ..Line::default()
-                },
+                }
+                .with_extra(extradata),
                 source: source_id.clone(),
                 generated: true,
                 is_for_aegisub: false,
@@ -1972,11 +1966,11 @@ impl KaraokeBlock {
     pub fn template_sources(&self) -> Vec<Line> {
         let mut lines: Vec<Line> = compile_karaoke_builtin(self, &HashMap::new())
             .into_iter()
-            .map(|(_, line)| Line {
-                comment: true,
-                effect: b"karaoke".to_vec(),
-                extra: Vec::new(),
-                ..line
+            .map(|(_, mut line)| {
+                line.comment = true;
+                line.effect = b"karaoke".to_vec();
+                line.clear_extra();
+                line
             })
             .collect();
         lines[0].text = self.sung_text().into_bytes();
@@ -2021,7 +2015,7 @@ fn compile_karaoke_builtin<'a>(
         layer: int_field(kara.layer),
         start: time_field(kara.start),
         end: time_field(kara.end),
-        style: sanitize_ass_str(&kara.style),
+        style: sanitize_ass_str(&kara.style).into(),
         actor: sanitize_ass_str(&kara.actor),
         margin_left: int_field(kara.margin_left),
         margin_right: int_field(kara.margin_right),
@@ -2054,18 +2048,18 @@ fn compile_karaoke_builtin<'a>(
             layer: int_field(kara.layer),
             start: time_field(kara.start),
             end: time_field(kara.end),
-            style: sanitize_ass_str(k_style),
+            style: sanitize_ass_str(k_style).into(),
             actor: sanitize_ass_str(&kara.actor),
             margin_left: int_field(kara.margin_left),
             margin_right: int_field(kara.margin_right),
             margin_vertical: int_field(kara.margin_vertical),
             effect: Vec::new(),
             text: kanji_text.into_bytes(),
-            extra: extradata,
             edited: true,
             inserted: true,
             ..Line::default()
-        };
+        }
+        .with_extra(extradata);
         out.push((k_style, kanji));
     }
 
@@ -2082,7 +2076,7 @@ fn compile_karaoke_builtin<'a>(
             layer: int_field(kara.layer),
             start: time_field(kara.start),
             end: time_field(kara.end),
-            style: sanitize_ass_str(t_style),
+            style: sanitize_ass_str(t_style).into(),
             actor: sanitize_ass_str(&kara.actor),
             margin_left: int_field(kara.margin_left),
             margin_right: int_field(kara.margin_right),
@@ -2106,7 +2100,7 @@ fn karaoke_as_source_comment(kara: &KaraokeBlock) -> Line {
         layer: int_field(kara.layer),
         start: time_field(kara.start),
         end: time_field(kara.end),
-        style: sanitize_ass_str(&kara.style),
+        style: sanitize_ass_str(&kara.style).into(),
         actor: sanitize_ass_str(&kara.actor),
         margin_left: int_field(kara.margin_left),
         margin_right: int_field(kara.margin_right),
@@ -2204,7 +2198,7 @@ fn template_as_comment_line(t: &TemplateBlock, style: &str, name: Option<&str>) 
         layer: int_field(t.layer),
         start: time_field(DocumentTime::from_microseconds(0)),
         end: time_field(DocumentTime::from_microseconds(0)),
-        style: sanitize_ass_str(style),
+        style: sanitize_ass_str(style).into(),
         actor: sanitize_ass_str(actor),
         effect: sanitize_ass_str(&effect),
         text: t.body.join(" ").into_bytes(),
@@ -2221,7 +2215,7 @@ fn graph_as_comment_line(g: &GraphBlock) -> Line {
         layer: int_field(0),
         start: time_field(DocumentTime::from_microseconds(0)),
         end: time_field(DocumentTime::from_microseconds(0)),
-        style: sanitize_ass_str(g.style.as_deref().unwrap_or("Default")),
+        style: sanitize_ass_str(g.style.as_deref().unwrap_or("Default")).into(),
         effect: sanitize_ass_str(&format!("graph {}", g.name)),
         text: g
             .body

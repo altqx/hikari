@@ -12,6 +12,7 @@ layer = "L0"
 
 [dependencies]
 hikari-subtitle.workspace = true
+memchr.workspace = true
 
 [lints]
 workspace = true

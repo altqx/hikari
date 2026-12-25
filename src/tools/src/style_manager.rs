@@ -683,7 +683,7 @@ pub fn set_document_styles(
                         return false;
                     };
                     let mut next = (**line).clone();
-                    next.style = new_name.clone();
+                    next.style = new_name.as_slice().into();
                     next.edited = true;
                     d.replace_line(SharedLine::new(next));
                 }
@@ -702,7 +702,7 @@ pub fn clean_document_styles(session: &mut DocumentSession) -> Result<CleanResul
     let used_set: HashSet<Vec<u8>> = session
         .document()
         .lines()
-        .map(|l| l.style.clone())
+        .map(|l| l.style.to_vec())
         .collect();
     let tl_style = session
         .document()

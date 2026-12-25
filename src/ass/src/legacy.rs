@@ -243,7 +243,7 @@ mod tests {
             b"A"
         );
         assert_eq!(line.group, GroupMarker::Closed);
-        assert_eq!(line.outer_groups, vec![GroupMarker::Opened]);
+        assert_eq!(line.outer_groups(), &[GroupMarker::Opened]);
         assert_eq!(line.visibility, LineVisibility::Hidden);
         assert!(line.bookmark);
     }

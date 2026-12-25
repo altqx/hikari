@@ -694,13 +694,13 @@ impl PositionShifterTool {
                 .filter_map(|&id| {
                     let before = g.before(id)?;
                     let mut edited = before.clone();
-                    let translation = tl_mode && !before.translation.is_empty();
+                    let translation = tl_mode && !before.translation().is_empty();
                     edited.text = if translation {
-                        before.translation.clone()
+                        before.translation().to_vec()
                     } else {
                         before.text.clone()
                     };
-                    edited.translation.clear();
+                    edited.clear_translation();
                     let out = shifted_text(&edited, dx, dy, &geometry, parts);
                     Some((id, out, edits_translation(before)))
                 })
@@ -743,9 +743,9 @@ impl PositionShifterTool {
         };
         let mut staged = Vec::with_capacity(items.len());
         for (id, line) in items {
-            let istexttl = tl_mode && !line.translation.is_empty();
+            let istexttl = tl_mode && !line.translation().is_empty();
             let mut txt = String::from_utf8_lossy(if istexttl {
-                &line.translation
+                line.translation()
             } else {
                 &line.text
             })

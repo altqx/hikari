@@ -1,11 +1,11 @@
-use hikari_ass::{KARA_FROM_KEY, KARA_SOURCE_KEY, ass_line_text, ass_time_text, extradata_value};
+use hikari_ass::{KARA_FROM_KEY, KARA_SOURCE_KEY, ass_line_text, extradata_value};
 use hikari_document::{Command, CommandRefusal, DocumentSession, Selection, SubtitleDocument};
 use hikari_lua_protocol::{
     MacroDialogueLine, MacroInfoLine, MacroResult, MacroSnapshot, MacroStyleLine,
 };
 use hikari_subtitle::{
-    Arranged, DocumentTime, Extradata, IntField, Line, LineFields, LineId, PropertySlot, Record,
-    SectionKind, SharedLine, StyleSlot, TimeField,
+    Arranged, Extradata, IntField, Line, LineFields, LineId, PropertySlot, Record, SectionKind,
+    SharedLine, StyleSlot, TimeField,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -16,18 +16,11 @@ fn lossy(bytes: &[u8]) -> String {
 }
 
 fn time_of(ms: i64) -> TimeField {
-    let ms = ms.max(0);
-    TimeField {
-        lexeme: ass_time_text(ms).into_bytes(),
-        value: DocumentTime::from_microseconds(ms.saturating_mul(1000)),
-    }
+    TimeField::canonical(ms.max(0))
 }
 
 fn int_of(value: i64) -> IntField {
-    IntField {
-        lexeme: value.to_string().into_bytes(),
-        value,
-    }
+    IntField::canonical(value)
 }
 
 pub fn extradata_by_key(extra: &[Extradata]) -> Vec<Extradata> {
@@ -98,16 +91,16 @@ pub fn mark_generated_lines_with(
     let mut generated_refs: Vec<LineId> = Vec::new();
 
     for line in document.lines() {
-        by_id.insert(line.id, line.extra.clone());
-        if let Some(token) = kara_token(&line.extra, KARA_FROM_KEY) {
+        by_id.insert(line.id, line.extra().to_vec());
+        if let Some(token) = kara_token(line.extra(), KARA_FROM_KEY) {
             held.insert(token);
         }
-        if let Some(token) = kara_token(&line.extra, KARA_SOURCE_KEY) {
+        if let Some(token) = kara_token(line.extra(), KARA_SOURCE_KEY) {
             held.insert(token.clone());
             first_holder.entry(token).or_insert(line.id);
         }
-        if line.generated_from.0 != 0 {
-            generated_refs.push(line.generated_from);
+        if line.generated_from().0 != 0 {
+            generated_refs.push(line.generated_from());
         }
     }
 
@@ -143,15 +136,15 @@ pub fn mark_generated_lines_with(
     }
 
     document.update_lines(|line| {
-        let mut extra = line.extra.clone();
+        let mut extra = line.extra().to_vec();
         if let Some(own) = tokens.get(&line.id) {
             let mut tagged = Vec::with_capacity(2 + own.len());
             tagged.extend_from_slice(b"1;");
             tagged.extend_from_slice(own);
             extra = with_extradata(extra, KARA_SOURCE_KEY, tagged);
         }
-        if line.generated_from.0 != 0
-            && let Some(from) = tokens.get(&line.generated_from)
+        if line.generated_from().0 != 0
+            && let Some(from) = tokens.get(&line.generated_from())
         {
             let mut tagged = Vec::with_capacity(2 + from.len());
             tagged.extend_from_slice(b"1;");
@@ -162,11 +155,11 @@ pub fn mark_generated_lines_with(
                 tagged,
             );
         }
-        if extra == line.extra {
+        if extra.as_slice() == line.extra() {
             return None;
         }
         let mut updated = (**line).clone();
-        updated.extra = extra;
+        updated.set_extra(extra);
         updated.edited = true;
         Some(SharedLine::new(updated))
     });
@@ -176,18 +169,18 @@ pub fn macro_line_of(line: &Line) -> MacroDialogueLine {
     let mut raw_bytes = Vec::new();
     let view = line.view();
     ass_line_text(line, &view, b"", &mut raw_bytes);
-    let (text, translation) = if !line.translation.is_empty() {
-        (lossy(&line.translation), lossy(&line.text))
+    let (text, translation) = if !line.translation().is_empty() {
+        (lossy(line.translation()), lossy(&line.text))
     } else {
         (lossy(&line.text), String::new())
     };
-    let extra = extradata_by_key(&line.extra)
+    let extra = extradata_by_key(line.extra())
         .into_iter()
         .map(|e| (lossy(&e.key), lossy(&e.value)))
         .collect();
     MacroDialogueLine {
         id: line.id.0,
-        generated_from: line.generated_from.0,
+        generated_from: line.generated_from().0,
         comment: line.comment,
         layer: line.layer.value as i32,
         start_ms: line.start.value.microseconds() / 1000,
@@ -211,18 +204,18 @@ fn assign_line(line: &mut Line, d: &MacroDialogueLine) {
     line.layer = int_of(i64::from(d.layer));
     line.start = time_of(d.start_ms);
     line.end = time_of(d.end_ms);
-    line.style = d.style.as_bytes().to_vec();
+    line.style = d.style.as_bytes().into();
     line.actor = d.actor.as_bytes().to_vec();
     line.margin_left = int_of(i64::from(d.margin_l));
     line.margin_right = int_of(i64::from(d.margin_r));
     line.margin_vertical = int_of(i64::from(d.margin_v));
     line.effect = d.effect.as_bytes().to_vec();
-    line.generated_from = LineId(d.generated_from);
+    line.set_generated_from(LineId(d.generated_from));
     if d.translation.is_empty() {
         line.text = d.text.as_bytes().to_vec();
-        line.translation.clear();
+        line.clear_translation();
     } else {
-        line.translation = d.text.as_bytes().to_vec();
+        line.set_translation(d.text.as_bytes().to_vec());
         line.text = d.translation.as_bytes().to_vec();
     }
     let extra: Vec<Extradata> = d
@@ -233,8 +226,8 @@ fn assign_line(line: &mut Line, d: &MacroDialogueLine) {
             value: v.as_bytes().to_vec(),
         })
         .collect();
-    if extradata_by_key(&line.extra) != extra {
-        line.extra = extra;
+    if extradata_by_key(line.extra()) != extra {
+        line.set_extra(extra);
     }
     line.unparsed = false;
     line.edited = true;

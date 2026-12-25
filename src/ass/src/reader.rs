@@ -7,9 +7,9 @@ use crate::text::{
     eq_ignore_ascii_case, find_byte, split_all, trim, trim_left, trim_right, valid_utf8,
 };
 use hikari_subtitle::{
-    Chunked, Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, IntField, Line,
-    LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity, SharedLine,
-    SourceSpan, StyleRecord, SubtitleFormat, TextEncoding, TimeField,
+    Chunked, Diagnostic, DiagnosticKind, DocumentParts, DocumentTime, FormatRecord, FxHashMap,
+    IntField, Line, LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, Severity,
+    SharedBytes, SharedLine, SourceSpan, StyleRecord, SubtitleFormat, TextEncoding, TimeField,
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -81,10 +81,7 @@ fn fields(rest: &[u8]) -> Vec<Vec<u8>> {
 }
 
 fn int_field(lexeme: &[u8]) -> IntField {
-    IntField {
-        lexeme: lexeme.to_vec(),
-        value: atoi(lexeme),
-    }
+    IntField::new(atoi(lexeme), lexeme)
 }
 
 fn split_event_prefix(view: &[u8]) -> Option<([&[u8]; 9], &[u8])> {
@@ -119,6 +116,7 @@ struct Loader {
     spans: Vec<SourceSpan>,
     next: usize,
     tl_style: Option<Vec<u8>>,
+    style_pool: FxHashMap<Box<[u8]>, SharedBytes>,
 }
 
 impl Loader {
@@ -135,7 +133,21 @@ impl Loader {
             spans: Vec::with_capacity(bytes.len() / 64),
             next: 0,
             tl_style: None,
+            style_pool: FxHashMap::default(),
         }
+    }
+
+    #[inline]
+    fn intern_style(&mut self, style: &[u8]) -> SharedBytes {
+        if style.is_empty() || style == b"Default" {
+            return SharedBytes::from_bytes(style);
+        }
+        if let Some(shared) = self.style_pool.get(style) {
+            return shared.clone();
+        }
+        let shared = SharedBytes::from_bytes(style);
+        self.style_pool.insert(style.into(), shared.clone());
+        shared
     }
 
     fn run(mut self, cancel: Option<&AtomicBool>, progress: Option<&AtomicU64>) -> Option<Loaded> {
@@ -246,10 +258,11 @@ impl Loader {
         for (s_idx, section) in self.sections.iter_mut().enumerate() {
             for (r_idx, record) in section.records.iter_mut().enumerate() {
                 if let Record::Line(line) = record
-                    && !line.extradata_ids.is_empty()
+                    && !line.extradata_ids().is_empty()
                 {
                     let inner = line.make_mut();
-                    inner.extra = resolve_extradata(&by_id, &inner.extradata_ids);
+                    let extra = resolve_extradata(&by_id, inner.extradata_ids());
+                    inner.set_extra(extra);
                     touched.push((s_idx, r_idx));
                 }
             }
@@ -259,7 +272,7 @@ impl Loader {
             .iter_mut()
             .flat_map(|s| s.records.iter_mut())
             .filter_map(|record| match record {
-                Record::Line(line) if !line.extradata_ids.is_empty() => Some(line.make_mut()),
+                Record::Line(line) if !line.extradata_ids().is_empty() => Some(line.make_mut()),
                 _ => None,
             });
         link_generated_lines(lines);
@@ -422,10 +435,7 @@ impl Loader {
                 lexeme,
             );
         }
-        TimeField {
-            lexeme: lexeme.to_vec(),
-            value: DocumentTime::from_microseconds(ms * 1000),
-        }
+        TimeField::new(DocumentTime::from_microseconds(ms * 1000), lexeme)
     }
 
     fn event(&mut self, source: &[u8], view: &[u8], span: SourceSpan, all_utf8: bool) {
@@ -456,7 +466,7 @@ impl Loader {
         };
         let Some((parts, rest)) = split_event_prefix(view) else {
             line.unparsed = true;
-            line.style = b"Default".to_vec();
+            line.style = SharedBytes::from_bytes(b"Default");
             line.text = trim_right(view)
                 .iter()
                 .copied()
@@ -466,7 +476,7 @@ impl Loader {
         };
         if !(view.starts_with(b"Dialogue") || view.starts_with(b"Comment")) {
             line.unparsed = true;
-            line.style = b"Default".to_vec();
+            line.style = SharedBytes::from_bytes(b"Default");
             line.text = trim_right(view)
                 .iter()
                 .copied()
@@ -480,16 +490,13 @@ impl Loader {
             if find_byte(first, b'=').is_none() || crate::text::find(first, b"arked=").is_none() {
                 find_byte(first, b' ').map_or(&[], |space| &first[space + 1..])
             } else {
-                let equals = first
-                    .iter()
-                    .rposition(|&c| c == b'=')
-                    .expect("\"arked=\" holds an '='");
+                let equals = memchr::memrchr(b'=', first).expect("\"arked=\" holds an '='");
                 &first[equals + 1..]
             };
         line.layer = int_field(layer);
         line.start = self.time(parts[1], span.offset);
         line.end = self.time(parts[2], span.offset);
-        line.style = parts[3].to_vec();
+        line.style = self.intern_style(parts[3]);
         line.actor = actor_markers(parts[4], &mut line);
         line.margin_left = int_field(parts[5]);
         line.margin_right = int_field(parts[6]);
@@ -498,7 +505,7 @@ impl Loader {
         let mut text = rest;
         if let Some((ids, length)) = extradata_prefix(text) {
             self.has_extradata_refs = true;
-            line.extradata_ids = ids;
+            line.set_extradata_ids(ids);
             text = &text[length..];
         }
         line.text = trim(text).to_vec();
@@ -552,7 +559,7 @@ impl Loader {
             }
             None => Line {
                 unparsed: true,
-                style: b"Default".to_vec(),
+                style: SharedBytes::from_bytes(b"Default"),
                 span: original.span,
                 ..Line::default()
             },
@@ -566,11 +573,13 @@ impl Loader {
             );
         }
         merged.id = self.new_line_id();
-        merged.original_span = Some(original.span);
-        merged.translation = std::mem::take(&mut merged.text);
+        merged.set_original_span(Some(original.span));
+        let translated_text = std::mem::take(&mut merged.text);
+        merged.set_translation(translated_text);
         merged.text = std::mem::take(&mut original.text);
-        if merged.extradata_ids.is_empty() {
-            merged.extradata_ids = std::mem::take(&mut original.extradata_ids);
+        if merged.extradata_ids().is_empty() && !original.extradata_ids().is_empty() {
+            let ids = std::mem::take(&mut original.rare_mut().extradata_ids);
+            merged.set_extradata_ids(ids);
         }
         merged.unconfirmed = split_event_prefix(original_view)
             .is_some_and(|(parts, _)| is_unconfirmed_effect(parts[8]));

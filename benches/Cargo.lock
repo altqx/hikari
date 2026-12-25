@@ -632,6 +632,7 @@ name = "hikari-ass"
 version = "0.1.0"
 dependencies = [
  "hikari-subtitle",
+ "memchr",
 ]
 
 [[package]]
@@ -739,6 +740,7 @@ dependencies = [
  "hikari-file-port",
  "hikari-subtitle",
  "hikari-task-pool",
+ "memchr",
 ]
 
 [[package]]
@@ -997,6 +999,9 @@ dependencies = [
 [[package]]
 name = "hikari-subtitle"
 version = "0.1.0"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "hikari-task-pool"

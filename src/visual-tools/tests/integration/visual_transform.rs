@@ -484,7 +484,7 @@ fn set_up(host: &mut TestHost<'_>, c: &Case) {
                         return false;
                     };
                     let mut updated = (**existing).clone();
-                    updated.translation = translations[i].as_bytes().to_vec();
+                    updated.set_translation(translations[i].as_bytes().to_vec());
                     if !d.replace_line(SharedLine::new(updated)) {
                         return false;
                     }

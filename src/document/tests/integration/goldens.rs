@@ -123,7 +123,7 @@ fn apply_golden_session_edits(session: &mut DocumentSession) {
                         let _ = doc.replace_line(SharedLine::new(updated));
                     }
                     let mut inserted = Line {
-                        style: b"Default".to_vec(),
+                        style: b"Default".into(),
                         text: b"Inserted after".to_vec(),
                         ..Line::default()
                     };
@@ -132,7 +132,7 @@ fn apply_golden_session_edits(session: &mut DocumentSession) {
                     let _ = doc.insert_line_after(id, &SharedLine::new(inserted));
                 } else {
                     let mut appended = Line {
-                        style: b"Default".to_vec(),
+                        style: b"Default".into(),
                         text: b"Appended to an empty script".to_vec(),
                         ..Line::default()
                     };

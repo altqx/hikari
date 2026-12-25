@@ -165,7 +165,7 @@ fn line_references_round_trip_and_find_their_lines_by_times_style_and_text() {
     let line_at = |id: u64, start_ms: i64, style: &str, text: &str| -> Line {
         let mut l = Line {
             id: LineId(id),
-            style: style.as_bytes().to_vec(),
+            style: style.as_bytes().into(),
             text: text.as_bytes().to_vec(),
             ..Line::default()
         };

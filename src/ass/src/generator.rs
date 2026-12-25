@@ -8,11 +8,7 @@ fn text_lines(text: &[u8], from: usize) -> Vec<TextLine> {
     let mut lines = Vec::new();
     let mut pos = from;
     while pos < text.len() {
-        let Some(end) = text[pos..]
-            .iter()
-            .position(|&c| c == b'\r' || c == b'\n')
-            .map(|n| pos + n)
-        else {
+        let Some(end) = memchr::memchr2(b'\r', b'\n', &text[pos..]).map(|n| pos + n) else {
             lines.push(TextLine {
                 begin: pos,
                 end: text.len(),

@@ -2046,7 +2046,7 @@ impl InlineAiController {
                 continue;
             };
             let line_text = utf8(&line.text);
-            let line_translation = utf8(&line.translation);
+            let line_translation = utf8(line.translation());
             index_by_key.insert(key, run_lines.len());
             run_lines.push(RunLine {
                 key,
@@ -2463,8 +2463,8 @@ fn translations_before(doc: &SubtitleDocument, first: Option<LineId>) -> Vec<Str
     let translated: Vec<String> = doc
         .lines()
         .take(row)
-        .filter(|line| !line.comment && !line.translation.is_empty())
-        .map(|line| stripped(&utf8(&line.translation)))
+        .filter(|line| !line.comment && !line.translation().is_empty())
+        .map(|line| stripped(&utf8(line.translation())))
         .collect();
     translated[translated.len().saturating_sub(BEFORE_KEPT)..].to_vec()
 }

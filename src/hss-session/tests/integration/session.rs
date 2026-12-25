@@ -65,7 +65,7 @@ fn edits_lay_out_only_the_changed_blocks_and_keep_ids() {
     let mut doc = SubtitleDocument::new(open_hss(&source, None).document);
 
     let mut hana = line_of(&doc, "p7d4n2ce", 0);
-    hana.translation = b"{\\an8}To the temple.".to_vec();
+    hana.set_translation(b"{\\an8}To the temple.".to_vec());
     replace(&mut doc, hana);
     let saved = encode(&doc).unwrap();
 

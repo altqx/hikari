@@ -113,17 +113,11 @@ fn format_record(fields: &[&str]) -> Record<SharedLine> {
 }
 
 pub(crate) fn int_field(value: i64) -> IntField {
-    IntField {
-        lexeme: value.to_string().into_bytes(),
-        value,
-    }
+    IntField::canonical(value)
 }
 
 pub(crate) fn time_field(value: DocumentTime) -> TimeField {
-    TimeField {
-        lexeme: Vec::new(),
-        value,
-    }
+    TimeField::empty(value)
 }
 
 /// The styles a Document shows: included ones in include order, overridden in place by the file's own.
@@ -184,7 +178,7 @@ pub(crate) fn karaoke_lines(kara: &KaraokeBlock) -> Vec<(Line, Option<KaraokePar
         layer: int_field(kara.layer),
         start: time_field(kara.start),
         end: time_field(kara.end),
-        style: shown_style_name(style).into_bytes(),
+        style: shown_style_name(style).into_bytes().into(),
         actor: kara.actor.as_bytes().to_vec(),
         margin_left: int_field(kara.margin_left),
         margin_right: int_field(kara.margin_right),
@@ -212,7 +206,7 @@ pub(crate) fn karaoke_lines(kara: &KaraokeBlock) -> Vec<(Line, Option<KaraokePar
     }
     if kara.kanji_skip {
         for (line, _) in &mut out {
-            line.extra.push(Extradata {
+            line.extra_mut().push(Extradata {
                 key: KANJI_SKIP_KEY.to_vec(),
                 value: b"1".to_vec(),
             });
@@ -240,10 +234,13 @@ pub(crate) fn line_data<'a>(blocks: impl Iterator<Item = &'a HssBlock>) -> LineD
 
 pub(crate) fn projected_line(block: &LineBlock, data: &LineData) -> Line {
     let mut line = block.to_subtitle_line(LineId(0));
-    line.style = shown_style_name(&block.style).into_bytes();
+    line.style = shown_style_name(&block.style).into_bytes().into();
     line.span = SourceSpan::default();
-    line.extra
-        .extend(data.get(&block.id).into_iter().flatten().cloned());
+    if let Some(entries) = data.get(&block.id)
+        && !entries.is_empty()
+    {
+        line.extra_mut().extend(entries.iter().cloned());
+    }
     line
 }
 
@@ -320,7 +317,7 @@ fn in_groups(line: &mut Line, depth: usize, names_one: bool) {
 fn group_line(group: &GroupBlock, style: &str, depth: usize) -> Line {
     let mut line = Line {
         comment: true,
-        style: shown_style_name(style).into_bytes(),
+        style: shown_style_name(style).into_bytes().into(),
         text: group.name.as_bytes().to_vec(),
         edited: true,
         inserted: true,

@@ -92,8 +92,8 @@ fn unless_edited(before: &SharedLine, shown: &Line, now: &Line) -> SharedLine {
     if now.effect == shown.effect {
         line.effect.clone_from(&before.effect);
     }
-    if now.extra == shown.extra {
-        line.extra.clone_from(&before.extra);
+    if now.extra() == shown.extra() {
+        line.set_extra(before.extra().to_vec());
     }
     SharedLine::new(line)
 }

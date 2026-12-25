@@ -67,8 +67,9 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
         .document()
         .lines()
         .filter(|line| {
-            let translated =
-                !line.translation.is_empty() || line.unconfirmed || line.original_span.is_some();
+            let translated = !line.translation().is_empty()
+                || line.unconfirmed
+                || line.original_span().is_some();
             translated && session.edit_lock(line.id).is_none()
         })
         .map(|line| line.id)
@@ -92,8 +93,10 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
                     return false;
                 };
                 let mut next = (**existing).clone();
-                if !next.translation.is_empty() {
-                    next.text = std::mem::take(&mut next.translation);
+                if !next.translation().is_empty() {
+                    let moved = std::mem::take(next.translation_mut());
+                    next.text = moved;
+                    next.clear_translation();
                 }
                 next.unconfirmed = false;
                 next.edited = true;
@@ -240,8 +243,9 @@ pub fn paste_translation(
         } else {
             parsed.start.value = DocumentTime::default();
             parsed.end.value = DocumentTime::default();
-            parsed.style = style_name.clone();
-            parsed.translation = std::mem::take(&mut parsed.text);
+            parsed.style = style_name.as_slice().into();
+            let text = std::mem::take(&mut parsed.text);
+            parsed.set_translation(text);
             appended.push(parsed);
         }
     }
@@ -267,7 +271,7 @@ pub fn paste_translation(
                     return false;
                 };
                 let mut next = (**existing).clone();
-                next.translation = text;
+                next.set_translation(text);
                 next.edited = true;
                 next.change_version = change_version;
                 if !d.replace_line(SharedLine::new(next)) {
@@ -537,26 +541,29 @@ pub fn move_translation(
             if i < first + span {
                 if mode == 1 {
                     if let Some(n) = next {
-                        let mut combined = rows[first].line.translation.clone();
-                        if !combined.is_empty() && !rows[n].line.translation.is_empty() {
+                        let mut combined = rows[first].line.translation().to_vec();
+                        if !combined.is_empty() && !rows[n].line.translation().is_empty() {
                             combined.extend_from_slice(b"\\N");
                         }
-                        combined.extend_from_slice(&rows[n].line.translation);
-                        rows[first].line.translation = combined;
+                        combined.extend_from_slice(rows[n].line.translation());
+                        rows[first].line.set_translation(combined);
                         rows[first].changed = true;
                         if i != first
                             && let Some(l) = last
                         {
-                            rows[i].line.translation = rows[l].line.translation.clone();
+                            let tr = rows[l].line.translation().to_vec();
+                            rows[i].line.set_translation(tr);
                             rows[i].changed = true;
                         }
                     }
                 } else if let Some(l) = last {
-                    rows[i].line.translation = rows[l].line.translation.clone();
+                    let tr = rows[l].line.translation().to_vec();
+                    rows[i].line.set_translation(tr);
                     rows[i].changed = true;
                 }
             } else if let Some(l) = last {
-                rows[i].line.translation = rows[l].line.translation.clone();
+                let tr = rows[l].line.translation().to_vec();
+                rows[i].line.set_translation(tr);
                 rows[i].changed = true;
             } else if !rows[i].line.text.is_empty() {
                 count -= 1;
@@ -576,7 +583,7 @@ pub fn move_translation(
         blank.line.style = document
             .script_info(b"TLMode Style")
             .unwrap_or_default()
-            .to_vec();
+            .into();
         for _ in 0..count.max(0) {
             rows.push(blank.clone());
         }
@@ -587,7 +594,7 @@ pub fn move_translation(
             let span = count.max(0) as usize;
             if i < first + span {
                 if mode == 3 {
-                    rows[i].line.translation.clear();
+                    rows[i].line.clear_translation();
                     rows[i].changed = true;
                 } else {
                     if mode == 4 {
@@ -606,8 +613,8 @@ pub fn move_translation(
                     rows.remove(i);
                 }
             } else {
-                let src = rows[i - span].line.translation.clone();
-                rows[i].line.translation = src;
+                let src = rows[i - span].line.translation().to_vec();
+                rows[i].line.set_translation(src);
                 rows[i].changed = true;
             }
         }
@@ -651,7 +658,7 @@ pub fn move_translation(
                             return false;
                         };
                         let mut next = (**existing).clone();
-                        next.translation = r.line.translation.clone();
+                        next.set_translation(r.line.translation().to_vec());
                         next.text = r.line.text.clone();
                         next.start = r.line.start.clone();
                         next.edited = true;

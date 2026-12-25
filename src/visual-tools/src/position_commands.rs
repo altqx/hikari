@@ -266,18 +266,18 @@ fn put_start_tag(text: &mut Vec<u8>, name: &[u8], tag: &[u8]) {
 }
 
 fn edited(line: &Line) -> &[u8] {
-    if line.translation.is_empty() {
+    if line.translation().is_empty() {
         &line.text
     } else {
-        &line.translation
+        line.translation()
     }
 }
 
 fn edited_mut(line: &mut Line) -> &mut Vec<u8> {
-    if line.translation.is_empty() {
+    if line.translation().is_empty() {
         &mut line.text
     } else {
-        &mut line.translation
+        line.translation_mut()
     }
 }
 
@@ -1027,7 +1027,7 @@ pub fn cycle_text(source: &[u8], tag: CycleTag, values: &[Vec<u8>], back: bool) 
 
 fn same_line_fields(a: &Line, b: &Line) -> bool {
     a.text == b.text
-        && a.translation == b.translation
+        && a.translation() == b.translation()
         && a.margin_left.value == b.margin_left.value
         && a.margin_right.value == b.margin_right.value
         && a.margin_vertical.value == b.margin_vertical.value
@@ -1063,7 +1063,7 @@ fn commit_changes(
                 return false;
             };
             record.text = c.text.clone();
-            record.translation = c.translation.clone();
+            record.set_translation(c.translation().to_vec());
             record.margin_left = c.margin_left.clone();
             record.margin_right = c.margin_right.clone();
             record.margin_vertical = c.margin_vertical.clone();

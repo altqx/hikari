@@ -194,7 +194,7 @@ fn run_on_the_translation_and_leave_both_texts_of_their_source() {
     let mut doc = typesetting_document(WHOLE_MIN);
     let sign = line_with_text(&doc, "ab");
     let mut translated = (**doc.line(sign).unwrap()).clone();
-    translated.translation = b"{\\an7\\pos(300,400)\\fs20}cd".to_vec();
+    translated.set_translation(b"{\\an7\\pos(300,400)\\fs20}cd".to_vec());
     assert!(doc.replace_line(SharedLine::new(translated.clone())));
 
     let run = run_graph(&doc, "ts", only_line(sign));
@@ -204,12 +204,12 @@ fn run_on_the_translation_and_leave_both_texts_of_their_source() {
             "Dialogue: 0,0:00:01.00,0:00:02.00,Other,,0,0,0,fx ts,{\\pos(300,400)}{\\an7\\fs20}cd"
         ]
     );
-    assert!(run.lines[0].translation.is_empty());
+    assert!(run.lines[0].translation().is_empty());
 
     assert!(apply_node_effect(&mut doc, &run, None));
     let source = doc.line(sign).unwrap();
     assert_eq!(source.text, translated.text);
-    assert_eq!(source.translation, translated.translation);
+    assert_eq!(source.translation(), translated.translation());
 }
 
 #[test]

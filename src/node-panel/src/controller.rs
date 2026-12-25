@@ -1311,10 +1311,10 @@ impl NodeEffectsController {
         }
         let line = session.document().line(active)?;
         if is_generated_by(line, &g.name)
-            && line.generated_from.0 != 0
-            && self.sources.contains(&line.generated_from)
+            && line.generated_from().0 != 0
+            && self.sources.contains(&line.generated_from())
         {
-            return Some(line.generated_from);
+            return Some(line.generated_from());
         }
         let may_run = is_typesetting_source(line) && !(self.applies_itself && line.comment);
         if self.sources.is_empty() && may_run {
@@ -1941,8 +1941,8 @@ impl NodeEffectsController {
             if !is_generated_by(l, &name) {
                 return false;
             }
-            if l.generated_from.0 != 0 {
-                return is_same_source(own, l.generated_from, source_id);
+            if l.generated_from().0 != 0 {
+                return is_same_source(own, l.generated_from(), source_id);
             }
             l.start.value.microseconds() / 1_000 < to && l.end.value.microseconds() / 1_000 > from
         });
@@ -5007,12 +5007,14 @@ mod tests {
         let source = c.source.expect("the karaoke Line");
         let mut shown = own.clone();
         shown.remove_lines_if(|line| line.id == source);
-        shown.append_lines(&[SharedLine::new(Line {
-            effect: format!("fx {}", c.name()).into_bytes(),
-            text: b"made before the edit".to_vec(),
-            generated_from: source,
-            ..Line::default()
-        })]);
+        shown.append_lines(&[SharedLine::new(
+            Line {
+                effect: format!("fx {}", c.name()).into_bytes(),
+                text: b"made before the edit".to_vec(),
+                ..Line::default()
+            }
+            .with_generated_from(source),
+        )]);
         let picture = c.video_document(&shown, &own).expect("it previews");
         let previewed = c.preview.as_ref().map(|run| run.lines.len());
         assert_eq!(Some(picture.lines().count()), previewed);

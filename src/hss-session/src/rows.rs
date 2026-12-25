@@ -323,10 +323,10 @@ pub fn infer_ass_rows(document: &SubtitleDocument) -> Vec<RowFacts> {
     document
         .lines()
         .filter_map(|line| {
-            let depth = line.outer_groups.len() + usize::from(line.group != GroupMarker::None);
+            let depth = line.outer_groups().len() + usize::from(line.group != GroupMarker::None);
             let (kind, lock, depth) = match kinds.kind(line) {
                 LineKind::Template => return None,
-                LineKind::Group => (HssRowKind::GroupHeader, None, line.outer_groups.len()),
+                LineKind::Group => (HssRowKind::GroupHeader, None, line.outer_groups().len()),
                 LineKind::Generated => (
                     HssRowKind::GeneratedLine,
                     Some(LockReason::Generated),

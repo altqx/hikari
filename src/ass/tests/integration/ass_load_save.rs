@@ -125,7 +125,7 @@ fn script_view(doc: &Document<SharedLine>) -> String {
     for line in doc.lines() {
         out.push_str(std::str::from_utf8(&line.text).expect("utf-8"));
         let mut by_key: BTreeMap<&[u8], &[u8]> = BTreeMap::new();
-        for e in &line.extra {
+        for e in line.extra() {
             by_key.insert(e.key.as_slice(), e.value.as_slice());
         }
         for (k, v) in by_key {
@@ -329,19 +329,19 @@ fn ass_load_stacked_tree_markers_read_as_nested_groups() {
     let l: Vec<_> = result.document.lines().collect();
     assert_eq!(l.len(), 4);
     assert_eq!(l[0].group, GroupMarker::Description);
-    assert_eq!(l[0].outer_groups, vec![GroupMarker::Opened]);
+    assert_eq!(l[0].outer_groups(), &[GroupMarker::Opened]);
     assert_eq!(l[0].visibility, LineVisibility::Visible);
     assert_eq!(l[0].actor, b"Car");
     assert_eq!(l[1].group, GroupMarker::Closed);
-    assert_eq!(l[1].outer_groups, vec![GroupMarker::Opened]);
+    assert_eq!(l[1].outer_groups(), &[GroupMarker::Opened]);
     assert_eq!(l[1].visibility, LineVisibility::Hidden);
     assert!(l[1].bookmark);
     assert_eq!(l[1].actor, b"Ann");
     assert_eq!(l[2].group, GroupMarker::Closed);
-    assert!(l[2].outer_groups.is_empty());
+    assert!(l[2].outer_groups().is_empty());
     assert_eq!(l[2].actor, b"[tree_opened]Bob");
     assert_eq!(l[3].group, GroupMarker::Opened);
-    assert_eq!(l[3].outer_groups, vec![GroupMarker::Opened]);
+    assert_eq!(l[3].outer_groups(), &[GroupMarker::Opened]);
     assert_eq!(l[3].visibility, LineVisibility::Visible);
     assert_eq!(l[3].actor, b"[hidden]");
 }
@@ -565,7 +565,7 @@ fn a_change_to_any_saved_field_is_saved_without_the_caller_marking_it() {
             ),
             (
                 "style",
-                |l| l.style = b"Sign".to_vec(),
+                |l| l.style = b"Sign".into(),
                 "Dialogue: 0,0:00:01.00,0:00:02.00,Sign,Ann,0,0,0,,a",
             ),
             (
@@ -623,7 +623,7 @@ fn a_change_to_any_saved_field_is_saved_without_the_caller_marking_it() {
         "Brama",
         &[(
             "translation",
-            |l| l.translation = b"Drzwi".to_vec(),
+            |l| l.set_translation(b"Drzwi".to_vec()),
             "Drzwi",
         )],
     );
@@ -654,8 +654,8 @@ fn a_change_to_any_saved_field_is_saved_without_the_caller_marking_it() {
         |cue| format!("{cue}\n{{030}}{{40}}Second\n"),
         "{010}{20}a",
         &[
-            ("start frame", |l| l.start_frame = Some(11), "{11}{20}a"),
-            ("end frame", |l| l.end_frame = Some(21), "{10}{21}a"),
+            ("start frame", |l| l.set_start_frame(Some(11)), "{11}{20}a"),
+            ("end frame", |l| l.set_end_frame(Some(21)), "{10}{21}a"),
         ],
     );
 }
@@ -771,12 +771,12 @@ fn ass_load_tlmode_pairs_read_as_one_line() {
     let lines: Vec<_> = doc.lines().collect();
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].text, b"Gate");
-    assert_eq!(lines[0].translation, b"");
+    assert_eq!(lines[0].translation(), b"");
     assert_eq!(lines[0].style, b"Default");
     assert!(!lines[0].comment);
-    assert!(lines[0].original_span.is_some());
+    assert!(lines[0].original_span().is_some());
     assert_eq!(lines[1].text, b"Harbor");
-    assert_eq!(lines[1].translation, "港".as_bytes());
+    assert_eq!(lines[1].translation(), "港".as_bytes());
     assert_eq!(encode_ass(doc.parts(), SaveOptions::default()), input);
 }
 
@@ -865,13 +865,13 @@ fn ass_load_tlmode_pairing_edges() {
     );
     let lines: Vec<_> = loaded.document.lines().collect();
     assert_eq!(lines.len(), 3);
-    assert_eq!(lines[0].translation, b"uno");
+    assert_eq!(lines[0].translation(), b"uno");
     assert_eq!(
         lines[0].span.length,
         "Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,,one\n\nDialogue: 0,0:00:01.00,0:00:02.00,T,,0,0,0,,uno"
             .len()
     );
-    assert!(lines[1].original_span.is_none());
+    assert!(lines[1].original_span().is_none());
     assert_eq!(lines[2].text, b"last");
     assert_eq!(lines[2].style, b"Default");
     assert_eq!(lines[2].start.value, DocumentTime::from_microseconds(0));
@@ -903,7 +903,7 @@ fn ass_load_unconfirmed_round_trips_c87() {
     let lines: Vec<_> = reloaded.lines().collect();
     assert_eq!(lines.len(), 3);
     assert!(lines[0].unconfirmed);
-    assert_eq!(lines[0].translation, b"A");
+    assert_eq!(lines[0].translation(), b"A");
 }
 
 #[test]
@@ -921,7 +921,7 @@ fn ass_unconfirmed_reads_backslash_f_d_and_legacy_form_feed_and_writes_backslash
     assert_eq!(save_str(&doc), real_file);
 
     let first = lines[0].id;
-    assert!(edit_line(&mut doc, first, |l| l.translation = b"edited".to_vec()));
+    assert!(edit_line(&mut doc, first, |l| l.set_translation(b"edited".to_vec())));
     let saved = save_str(&doc);
     assert!(saved.contains("Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\\fD,orig\n"));
     assert!(!saved.contains('\x0c'));
@@ -934,8 +934,9 @@ fn ass_unconfirmed_reads_backslash_f_d_and_legacy_form_feed_and_writes_backslash
     let mut legacy = doc_from(legacy_file.as_bytes());
     assert!(legacy.lines().next().unwrap().unconfirmed);
     let legacy_first = legacy.lines().next().unwrap().id;
-    assert!(edit_line(&mut legacy, legacy_first, |l| l.translation =
-        b"migrated".to_vec()));
+    assert!(edit_line(&mut legacy, legacy_first, |l| {
+        l.set_translation(b"migrated".to_vec());
+    }));
     let migrated = save_str(&legacy);
     assert!(migrated.contains("Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,\\fD,orig\n"));
     assert!(!migrated.contains('\x0c'));
@@ -955,7 +956,7 @@ fn ass_load_comment_after_an_original_is_not_its_translation_c87() {
         let pairs: Vec<(LineId, Vec<u8>)> = doc.lines().map(|l| (l.id, l.text.clone())).collect();
         assert_eq!(pairs.len(), 2);
         let first = doc.line(pairs[0].0).unwrap();
-        assert!(first.original_span.is_none());
+        assert!(first.original_span().is_none());
         assert_eq!(first.style, b"O");
         assert_eq!(
             first.start.value,
@@ -1235,7 +1236,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one\n";
 fn with_extra(input: &str, extra: Vec<Extradata>) -> String {
     let mut doc = doc_from(input.as_bytes());
     let id = line_with(&doc, b"one");
-    assert!(edit_line(&mut doc, id, |l| l.extra = extra));
+    assert!(edit_line(&mut doc, id, |l| l.set_extra(extra)));
     save_str(&doc)
 }
 
@@ -1333,9 +1334,9 @@ fn extradata_keeps_the_section_and_every_id_as_loaded() {
         SectionKind::AegisubExtradata
     );
     let lines: Vec<_> = doc.lines().collect();
-    assert_eq!(lines[8].extradata_ids, vec![7, 8]);
-    assert_eq!(lines[10].extradata_ids, vec![42]);
-    assert!(lines[10].extra.is_empty());
+    assert_eq!(lines[8].extradata_ids(), &[7, 8]);
+    assert_eq!(lines[10].extradata_ids(), &[42]);
+    assert!(lines[10].extra().is_empty());
 }
 
 #[test]
@@ -1391,7 +1392,7 @@ fn extradata_the_edits_aegisub_made_save_the_same_values() {
     let mut doc = doc_from(&folds);
     let inside = line_with(&doc, b"Inside both");
     edit_line(&mut doc, inside, |l| {
-        l.extra.push(Extradata {
+        l.extra_mut().push(Extradata {
             key: b"hikari.added".to_vec(),
             value: b"x,y:z|w#".to_vec(),
         });
@@ -1400,13 +1401,13 @@ fn extradata_the_edits_aegisub_made_save_the_same_values() {
     set_line_text(&mut doc, shares, b"Shares the script value (edited)");
     let second = line_with(&doc, b"Second adjacent fold ends");
     edit_line(&mut doc, second, |l| {
-        l.extra.push(Extradata {
+        l.extra_mut().push(Extradata {
             key: b"hikari.big".to_vec(),
             value: b"1,2,3,4,5:6|7#8,9".to_vec(),
         });
     });
     let first_end = line_with(&doc, b"First adjacent fold ends");
-    edit_line(&mut doc, first_end, |l| l.extra.clear());
+    edit_line(&mut doc, first_end, Line::clear_extra);
     let mut copy = (**doc.lines().next().unwrap()).clone();
     copy.text = b"Copied fold line".to_vec();
     doc.append_line(&SharedLine::new(copy));
@@ -1442,8 +1443,8 @@ fn extradata_a_value_already_in_the_table_reuses_its_entry() {
     let unused = doc.parts().extradata[9].data.clone();
     let no_entry = line_with(&doc, b"no entry");
     let inside = line_with(&doc, b"Inside both");
-    edit_line(&mut doc, no_entry, |l| l.extra = vec![unused.clone()]);
-    edit_line(&mut doc, inside, |l| l.extra = vec![unused]);
+    edit_line(&mut doc, no_entry, |l| l.set_extra(vec![unused.clone()]));
+    edit_line(&mut doc, inside, |l| l.set_extra(vec![unused]));
     let saved = save_str(&doc);
     assert!(saved.contains(",,{=9}Names an id with no entry\r\n"));
     assert!(saved.contains(",,{=9}{\\i1}Inside both"));
@@ -1462,10 +1463,10 @@ fn extradata_lines_sharing_a_new_value_share_one_entry() {
     for part in [&b"one"[..], b"two"] {
         let id = line_with(&doc, part);
         edit_line(&mut doc, id, |l| {
-            l.extra = vec![Extradata {
+            l.set_extra(vec![Extradata {
                 key: b"k".to_vec(),
                 value: b"v".to_vec(),
-            }];
+            }]);
         });
     }
     assert_eq!(
@@ -1522,10 +1523,10 @@ fn karaoke_marks_only_well_formed_tokens_link() {
         let doc = doc_from(script.as_bytes());
         let lines: Vec<_> = doc.lines().collect();
         assert_eq!(
-            extradata_value(&lines[2].extra, KARA_FROM_KEY),
+            extradata_value(lines[2].extra(), KARA_FROM_KEY),
             Some(bad.as_bytes())
         );
-        assert_eq!(lines[2].generated_from, LineId(0), "{bad}");
+        assert_eq!(lines[2].generated_from(), LineId(0), "{bad}");
     }
 }
 
@@ -1541,8 +1542,8 @@ fn karaoke_marks_aegisub_keeps_hikaris_marks() {
     let doc = doc_from(&extradata_fixture("kara-marks-hikari.aegisub.ass"));
     let lines: Vec<_> = doc.lines().collect();
     assert_eq!(lines.len(), 5);
-    assert_eq!(lines[2].generated_from, lines[1].id);
-    assert_eq!(lines[3].generated_from, lines[1].id);
+    assert_eq!(lines[2].generated_from(), lines[1].id);
+    assert_eq!(lines[3].generated_from(), lines[1].id);
 }
 
 const HIKARI_HEAD: &str = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
@@ -2115,4 +2116,77 @@ fn hikari_section_other_formats_have_none() {
         String::from_utf8(encode_subtitle(doc.parts(), SaveOptions::default())).expect("utf8"),
         srt
     );
+}
+
+#[test]
+fn canonical_and_noncanonical_lexemes_and_rare_fields_roundtrip_byte_exact() {
+    let script = concat!(
+        "[Script Info]\n",
+        "ScriptType: v4.00+\n\n",
+        "[Events]\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,canonical\n",
+        "Dialogue: +00, 00:00:01.00 ,000:00:02.50,CustomStyle,,0007, -0 ,0000000000000042,,noncanonical\n",
+        "Dialogue: 0,0:00:03.00,0:00:04.00,CustomStyle,,0,0,0,,{=1}with extra\n\n",
+        "[Aegisub Extradata]\n",
+        "Data: 1,_tool,evalue\n",
+    );
+    let loaded = load_ass(script.as_bytes());
+    let lines: Vec<_> = loaded.document.lines().collect();
+    assert_eq!(lines.len(), 3);
+
+    assert!(lines[0].rare.is_none());
+    assert_eq!(lines[0].layer.lexeme.heap_bytes(), 0);
+    assert_eq!(lines[0].start.lexeme.heap_bytes(), 0);
+    assert_eq!(lines[0].end.lexeme.heap_bytes(), 0);
+    assert_eq!(lines[0].style.heap_bytes(), 0);
+
+    assert!(lines[1].rare.is_none());
+    assert_eq!(lines[1].layer.value, 0);
+    assert_eq!(lines[1].layer.lexeme.as_slice(), b"+00");
+    assert_eq!(lines[1].start.lexeme.as_slice(), b" 00:00:01.00 ");
+    assert_eq!(lines[1].end.lexeme.as_slice(), b"000:00:02.50");
+    assert_eq!(lines[1].margin_left.value, 7);
+    assert_eq!(lines[1].margin_left.lexeme.as_slice(), b"0007");
+    assert_eq!(lines[1].margin_right.value, 0);
+    assert_eq!(lines[1].margin_right.lexeme.as_slice(), b" -0 ");
+    assert_eq!(lines[1].margin_vertical.value, 42);
+    assert_eq!(
+        lines[1].margin_vertical.lexeme.as_slice(),
+        b"0000000000000042"
+    );
+    assert!(lines[1].margin_vertical.lexeme.heap_bytes() > 0);
+    assert_eq!(
+        lines[1].style.as_slice().as_ptr(),
+        lines[2].style.as_slice().as_ptr()
+    );
+
+    assert!(lines[2].rare.is_some());
+    assert_eq!(lines[2].extra().len(), 1);
+    assert_eq!(
+        encode_ass(&loaded.document, SaveOptions::default()),
+        script.as_bytes()
+    );
+
+    let mut doc = Document::new(loaded.document);
+    let second_id = doc.lines().nth(1).unwrap().id;
+    let mut edited = (**doc.line(second_id).unwrap()).clone();
+    edited.text = b"updated".to_vec();
+    edited.edited = true;
+    assert!(doc.replace_line(SharedLine::new(edited)));
+    let kept = doc.line(second_id).unwrap();
+    assert_eq!(kept.layer.lexeme.as_slice(), b"+00");
+    assert_eq!(kept.margin_vertical.lexeme.as_slice(), b"0000000000000042");
+    let saved = String::from_utf8(encode_ass(doc.parts(), SaveOptions::default())).unwrap();
+    assert!(saved.contains("Dialogue: 0,0:00:01.00,0:00:02.50,CustomStyle,,7,0,42,,updated\n"));
+    assert!(saved.contains("Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,canonical\n"));
+    assert!(
+        saved.contains("Dialogue: 0,0:00:03.00,0:00:04.00,CustomStyle,,0,0,0,,{=1}with extra\n")
+    );
+
+    let third_id = doc.lines().nth(2).unwrap().id;
+    let mut cleared = (**doc.line(third_id).unwrap()).clone();
+    cleared.clear_extra();
+    cleared.clear_extradata_ids();
+    assert!(cleared.rare.is_none());
 }

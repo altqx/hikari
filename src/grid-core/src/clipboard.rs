@@ -322,7 +322,7 @@ pub fn copy_rows_extradata(session: &DocumentSession) -> Vec<u8> {
     let mut any = false;
     for line in session.document().lines() {
         if session.selection().selected.contains(&line.id) {
-            let mut extra = line.extra.clone();
+            let mut extra = line.extra().to_vec();
             extra.extend(details_to_extradata(&line.details));
             any = any || !extra.is_empty();
             rows.push(extra);
@@ -349,8 +349,8 @@ pub fn copy_columns(session: &DocumentSession, columns: u32, tag_names: &[Vec<u8
     let mut tagged = session.document().clone();
     for &id in &ids {
         edit_line(&mut tagged, id, |l| {
-            let target = if tl && !l.translation.is_empty() {
-                &mut l.translation
+            let target = if tl && !l.translation().is_empty() {
+                l.translation_mut()
             } else {
                 &mut l.text
             };
@@ -381,7 +381,7 @@ pub fn paste_rows(
         let keeps_details = session.document().keeps_line_details();
         for (line, mut extra) in pasted.iter_mut().zip(extras) {
             let details = take_details(&mut extra);
-            line.extra = extra;
+            line.set_extra(extra);
             if keeps_details {
                 line.details = details.into();
             }
@@ -479,8 +479,8 @@ pub fn paste_columns(
                     let from = &pasted[i];
                     if !edit_line(doc, id, |l| {
                         if tags != 0 {
-                            let target = if tl && !l.translation.is_empty() {
-                                &mut l.translation
+                            let target = if tl && !l.translation().is_empty() {
+                                l.translation_mut()
                             } else {
                                 &mut l.text
                             };
@@ -491,11 +491,11 @@ pub fn paste_columns(
                         }
                         if columns & column::START != 0 {
                             l.start.value = from.start.value;
-                            l.start_frame = from.start_frame;
+                            l.set_start_frame(from.start_frame());
                         }
                         if columns & column::END != 0 {
                             l.end.value = from.end.value;
-                            l.end_frame = from.end_frame;
+                            l.set_end_frame(from.end_frame());
                         }
                         if columns & column::STYLE != 0 {
                             l.style = from.style.clone();
@@ -519,7 +519,7 @@ pub fn paste_columns(
                             l.text = from.text.clone();
                         }
                         if columns & column::TRANSLATION != 0 {
-                            l.translation = from.translation.clone();
+                            l.set_translation(from.translation().to_vec());
                         }
                     }) {
                         return false;

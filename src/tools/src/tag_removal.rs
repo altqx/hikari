@@ -300,11 +300,10 @@ pub fn remove_tags_with(
             }
             if d.lines().next().is_none() {
                 let line = Line {
-                    style: b"Default".to_vec(),
-                    end: hikari_subtitle::TimeField {
-                        value: DocumentTime::from_microseconds(5_000_000),
-                        lexeme: Vec::new(),
-                    },
+                    style: b"Default".into(),
+                    end: hikari_subtitle::TimeField::empty(DocumentTime::from_microseconds(
+                        5_000_000,
+                    )),
                     ..Line::default()
                 };
                 return d.append_line(&SharedLine::new(line)).is_some();

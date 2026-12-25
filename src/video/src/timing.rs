@@ -203,21 +203,25 @@ fn retime_lines(
             let before = (
                 updated.start.value,
                 updated.end.value,
-                updated.start_frame,
-                updated.end_frame,
+                updated.start_frame(),
+                updated.end_frame(),
             );
             if let Some(s) = t.start_ms {
-                set_time_field(&mut updated.start, &mut updated.start_frame, s, fps);
+                let mut frame = updated.start_frame();
+                set_time_field(&mut updated.start, &mut frame, s, fps);
+                updated.set_start_frame(frame);
             }
             if let Some(e) = t.end_ms {
-                set_time_field(&mut updated.end, &mut updated.end_frame, e, fps);
+                let mut frame = updated.end_frame();
+                set_time_field(&mut updated.end, &mut frame, e, fps);
+                updated.set_end_frame(frame);
             }
             if before
                 != (
                     updated.start.value,
                     updated.end.value,
-                    updated.start_frame,
-                    updated.end_frame,
+                    updated.start_frame(),
+                    updated.end_frame(),
                 )
             {
                 changed = true;
@@ -403,7 +407,7 @@ pub fn line_at_video_time(
         if !shown(dial.id) {
             continue;
         }
-        if !dial.comment && (!dial.text.is_empty() || !dial.translation.is_empty()) {
+        if !dial.comment && (!dial.text.is_empty() || !dial.translation().is_empty()) {
             let start = ms_of(dial.start.value);
             let end = ms_of(dial.end.value);
             if tell_ms >= start && tell_ms <= end {

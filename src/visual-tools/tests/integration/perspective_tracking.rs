@@ -212,7 +212,7 @@ fn expect_corpus_output(d: &SubtitleDocument) {
         assert!(out.ends_with("}fbf"), "{out}");
         let line = d.lines().nth(i).unwrap();
         assert!((line.start.value.microseconds() as f64 / 1000.0 - starts[i]).abs() < 10.0);
-        let plane = parse_plane(extradata_value(&line.extra, PLANE_KEY).unwrap_or(b"")).unwrap();
+        let plane = parse_plane(extradata_value(line.extra(), PLANE_KEY).unwrap_or(b"")).unwrap();
         let x = 600.0 + 10.0 * i as f32;
         assert_eq!(plane[0].x, x);
         assert_eq!(plane[0].y, 300.0);
@@ -238,7 +238,9 @@ fn set_plane(session: &mut DocumentSession, row: usize, plane: &[u8]) {
                     let Some(mut line) = d.line(id).map(|l| (**l).clone()) else {
                         return false;
                     };
-                    line.extra = with_extradata(line.extra, PLANE_KEY, plane_vec.clone());
+                    let next_extra =
+                        with_extradata(line.extra().to_vec(), PLANE_KEY, plane_vec.clone());
+                    line.set_extra(next_extra);
                     d.replace_line(SharedLine::new(line))
                 }
             ))
@@ -374,7 +376,7 @@ fn perspective_tracking_power_pin_from_tracked_lines_reads_back_as_their_planes(
     assert_eq!(back.frames.len(), session.document().lines().count());
     for (i, frame) in back.frames.iter().enumerate() {
         let line = session.document().lines().nth(i).unwrap();
-        let plane = parse_plane(extradata_value(&line.extra, PLANE_KEY).unwrap()).unwrap();
+        let plane = parse_plane(extradata_value(line.extra(), PLANE_KEY).unwrap()).unwrap();
         for c in 0..4 {
             assert_eq!(frame[c].x, plane[c].x);
             assert_eq!(frame[c].y, plane[c].y);

@@ -511,7 +511,7 @@ pub fn derive_power_pin_track(
     let mut styles = StyleCache::default();
     let mut quads: BTreeMap<i32, Corners> = BTreeMap::new();
     for l in lines {
-        let corners = extradata_value(&l.extra, PLANE_KEY)
+        let corners = extradata_value(l.extra(), PLANE_KEY)
             .and_then(plane_corners)
             .map_or_else(
                 || {
@@ -769,10 +769,10 @@ pub fn apply_tracking(
                 let fit = fit_to_plane(&state, &plane, options.org_mode, z)
                     .ok_or(CommandRefusal::Invalid)?;
                 let text = write_transform_line(&reader, &mut styles, rel_line, &fit).into_bytes();
-                if rel_line.translation.is_empty() {
+                if rel_line.translation().is_empty() {
                     rel_line.text = text;
                 } else {
-                    rel_line.translation = text;
+                    rel_line.set_translation(text);
                 }
                 state = read_line(&reader, rel_line, &mut styles).ok_or(CommandRefusal::Invalid)?;
             }
@@ -809,16 +809,17 @@ pub fn apply_tracking(
                     });
                 }
                 let bytes = text.into_bytes();
-                if part.line.translation.is_empty() {
+                if part.line.translation().is_empty() {
                     part.line.text = bytes;
                 } else {
-                    part.line.translation = bytes;
+                    part.line.set_translation(bytes);
                 }
-                part.line.extra = with_extradata(
-                    std::mem::take(&mut part.line.extra),
+                let next_extra = with_extradata(
+                    part.line.extra().to_vec(),
                     PLANE_KEY,
                     plane_value(&frame_quad),
                 );
+                part.line.set_extra(next_extra);
             }
         }
         let touched: BTreeSet<LineId> = plans.iter().map(|p| p.id).collect();
@@ -844,10 +845,10 @@ pub fn apply_tracking(
                     return false;
                 };
                 line.text = first.line.text.clone();
-                line.translation = first.line.translation.clone();
+                line.set_translation(first.line.translation().to_vec());
                 line.start.value = first.line.start.value;
                 line.end.value = first.line.end.value;
-                line.extra = first.line.extra.clone();
+                line.set_extra(first.line.extra().to_vec());
                 line.edited = true;
                 if !d.replace_line(SharedLine::new(line)) {
                     return false;

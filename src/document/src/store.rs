@@ -8,9 +8,8 @@ use crate::state::{
     ContentId, DocumentId, LoadError, PermitId, SaveError, SaveRefusal, SaveStatus, WriteOutcome,
 };
 use hikari_ass::{SaveOptions, encode_ass, with_generator_comment};
-use hikari_subtitle::{Document, DocumentParts, SharedLine, SubtitleFormat};
+use hikari_subtitle::{Document, DocumentParts, FxHashMap, SharedLine, SubtitleFormat};
 use hikari_task_pool::TaskPool;
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -166,8 +165,8 @@ fn execute_save_io(
 /// Owns open document sessions, their file associations, external-change baselines and save permits.
 #[derive(Default)]
 pub struct DocumentStore {
-    documents: HashMap<DocumentId, Entry>,
-    pending: HashMap<PermitId, PendingSave>,
+    documents: FxHashMap<DocumentId, Entry>,
+    pending: FxHashMap<PermitId, PendingSave>,
     next_document: u64,
     next_permit: u64,
     save_options: SaveOptions,
@@ -177,8 +176,8 @@ pub struct DocumentStore {
 impl DocumentStore {
     pub fn new() -> Self {
         Self {
-            documents: HashMap::new(),
-            pending: HashMap::new(),
+            documents: FxHashMap::default(),
+            pending: FxHashMap::default(),
             next_document: 1,
             next_permit: 1,
             save_options: SaveOptions::default(),

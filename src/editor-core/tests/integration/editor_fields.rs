@@ -55,8 +55,8 @@ fn each_format_shows_its_own_field_text() {
     assert_eq!(t.end, "57");
     assert_eq!(t.duration, "45");
     let mut m = l;
-    m.start_frame = Some(30);
-    m.end_frame = Some(136);
+    m.set_start_frame(Some(30));
+    m.set_end_frame(Some(136));
     let t = editor_time_texts(&m, SubtitleFormat::MicroDvd, None);
     assert_eq!(t.start, "30");
     assert_eq!(t.end, "136");

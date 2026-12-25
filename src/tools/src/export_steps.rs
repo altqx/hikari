@@ -403,7 +403,7 @@ pub fn fix_unknown_styles(document: &mut SubtitleDocument) -> usize {
             return None;
         }
         let mut next = (**line).clone();
-        next.style = b"Default".to_vec();
+        next.style = b"Default".into();
         next.edited = true;
         changed += 1;
         Some(SharedLine::new(next))

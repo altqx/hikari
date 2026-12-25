@@ -19,7 +19,7 @@ pub fn add_lyrics_lines(
             SharedLine::new(Line {
                 start: line.start.clone(),
                 end: line.end.clone(),
-                style: style.to_vec(),
+                style: style.into(),
                 actor: line.actor.clone(),
                 text: line.text.clone(),
                 ..Line::default()
@@ -67,7 +67,7 @@ mod tests {
             .lines()
             .map(|l| Row {
                 start: l.start.value.microseconds() / 1000,
-                style: l.style.clone(),
+                style: l.style.to_vec(),
                 text: l.text.clone(),
             })
             .collect()

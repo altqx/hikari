@@ -370,7 +370,7 @@ fn a_generated_line_names_the_line_of_its_own_part() {
         ..GeneratedView::default()
     };
     let shown = with_generated_lines(session.document(), &view, &BTreeSet::new());
-    let sources: Vec<LineId> = shown.lines().map(|line| line.generated_from).collect();
+    let sources: Vec<LineId> = shown.lines().map(|line| line.generated_from()).collect();
     assert_eq!(sources[..3], ids(&session));
 }
 

@@ -608,11 +608,8 @@ impl HssBinding {
             .iter()
             .find(|(_, part)| *part == Some(KaraokePart::Kanji));
         let holds_all = part.is_some_and(|(part, _)| {
-            let same_marks = Line {
-                extra: line.extra.clone(),
-                ..part.clone()
-            };
-            let has_only_skip = line.extra.iter().all(|entry| entry.key == KANJI_SKIP_KEY);
+            let same_marks = part.clone().with_extra(line.extra().to_vec());
+            let has_only_skip = line.extra().iter().all(|entry| entry.key == KANJI_SKIP_KEY);
             has_only_skip && same_locked_line(&same_marks, &line)
         });
         let Some(main) = document.line(karaoke).filter(|_| holds_all) else {
@@ -739,7 +736,7 @@ fn has_notes(meta: &BlockMeta) -> bool {
 }
 
 fn is_skipped(line: &Line) -> bool {
-    line.extra.iter().any(|entry| entry.key == KANJI_SKIP_KEY)
+    line.extra().iter().any(|entry| entry.key == KANJI_SKIP_KEY)
 }
 
 fn apply_main(block: &mut KaraokeBlock, was: &Line, now: &Line, names: &StyleNames) {
@@ -768,22 +765,24 @@ fn apply_main(block: &mut KaraokeBlock, was: &Line, now: &Line, names: &StyleNam
 }
 
 fn in_groups_of(main: &Line, line: &Line) -> SharedLine {
-    SharedLine::new(Line {
+    let mut out = Line {
         group: main.group,
-        outer_groups: main.outer_groups.clone(),
         visibility: main.visibility,
         ..line.clone()
-    })
+    };
+    out.set_outer_groups(main.outer_groups().to_vec());
+    SharedLine::new(out)
 }
 
 /// `line` as `present` stands in the Document: with its id, and in its groups.
 fn in_place_of(present: &Line, line: Line) -> SharedLine {
-    SharedLine::new(Line {
+    let mut out = Line {
         id: present.id,
         group: present.group,
-        outer_groups: present.outer_groups.clone(),
         visibility: present.visibility,
         change_version: present.change_version,
         ..line
-    })
+    };
+    out.set_outer_groups(present.outer_groups().to_vec());
+    SharedLine::new(out)
 }

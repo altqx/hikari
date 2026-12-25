@@ -68,7 +68,7 @@ fn staged_record(gesture: &Gesture, id: LineId) -> Option<Line> {
     let tl = edits_translation(&rec);
     if let Some(staged) = gesture.staged(id, tl) {
         if tl {
-            rec.translation = staged.to_vec();
+            rec.set_translation(staged.to_vec());
         } else {
             rec.text = staged.to_vec();
         }
@@ -1448,7 +1448,7 @@ impl MoveTool {
                     let tl = edits_translation(before);
                     if gesture.staged(before.id, tl).is_none() {
                         let raw = if tl {
-                            before.translation.clone()
+                            before.translation().to_vec()
                         } else {
                             before.text.clone()
                         };

@@ -457,7 +457,7 @@ impl StyleManagerView {
                                     return None;
                                 }
                                 let mut next = Line::clone(line);
-                                next.style.clone_from(&to);
+                                next.style = to.as_slice().into();
                                 Some(SharedLine::new(next))
                             }) > 0
                         },

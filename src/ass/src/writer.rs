@@ -141,7 +141,7 @@ fn record_span<L: LineFields + Clone>(record: &Record<L>) -> SourceSpan {
 }
 
 fn source_newline(source: &[u8]) -> &'static [u8] {
-    match source.iter().position(|&c| c == b'\n') {
+    match memchr::memchr(b'\n', source) {
         Some(i) if i > 0 && source[i - 1] == b'\r' => b"\r\n",
         _ => b"\n",
     }

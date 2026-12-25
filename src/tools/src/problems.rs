@@ -99,7 +99,7 @@ pub struct HeldProblem {
 pub fn problem_field_text(line: &Line, field: ProblemField) -> &[u8] {
     match field {
         ProblemField::Text => &line.text,
-        ProblemField::Translation => &line.translation,
+        ProblemField::Translation => line.translation(),
     }
 }
 

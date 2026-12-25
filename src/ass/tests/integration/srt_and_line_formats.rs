@@ -33,7 +33,7 @@ fn srt_load_cues_numbers_times_and_joined_text() {
     let lines: Vec<_> = doc.lines().collect();
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].text, b"Hello\\Nworld");
-    assert_eq!(lines[0].cue_number.as_deref(), Some(b"1".as_slice()));
+    assert_eq!(lines[0].cue_number(), Some(b"1".as_slice()));
     assert_eq!(
         lines[0].start.value,
         DocumentTime::from_microseconds(1_000_000)
@@ -81,7 +81,7 @@ fn srt_load_whitespace_only_lines_add_no_break_c82() {
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].text, b"A");
     assert_eq!(lines[1].text, b"B\\NC");
-    assert_eq!(lines[1].cue_number.as_deref(), Some(b"2".as_slice()));
+    assert_eq!(lines[1].cue_number(), Some(b"2".as_slice()));
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn srt_load_cue_without_number_and_numeric_text_quirk() {
     let lines: Vec<_> = doc.lines().collect();
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].text, b"A");
-    assert!(lines[1].cue_number.is_none());
+    assert!(lines[1].cue_number().is_none());
 
     let doc = Document::new(
         load_srt(
@@ -121,7 +121,7 @@ fn srt_load_cue_without_number_and_numeric_text_quirk() {
     );
     let lines: Vec<_> = doc.lines().collect();
     assert_eq!(lines[0].text, b"The answer");
-    assert_eq!(lines[1].cue_number.as_deref(), Some(b"42".as_slice()));
+    assert_eq!(lines[1].cue_number(), Some(b"42".as_slice()));
 }
 
 #[test]
@@ -199,10 +199,10 @@ fn microdvd_keeps_raw_frames_until_the_document_has_a_rate() {
     assert_eq!(doc.parts().format, SubtitleFormat::MicroDvd);
     let lines: Vec<_> = doc.lines().collect();
     assert_eq!(lines.len(), 2);
-    assert_eq!(lines[0].start_frame, Some(24));
-    assert_eq!(lines[0].end_frame, Some(48));
+    assert_eq!(lines[0].start_frame(), Some(24));
+    assert_eq!(lines[0].end_frame(), Some(48));
     assert_eq!(lines[0].text, b"Hello|world");
-    assert_eq!(lines[1].start_frame, Some(0));
+    assert_eq!(lines[1].start_frame(), Some(0));
     assert_eq!(lines[0].start.value, DocumentTime::from_microseconds(0));
     assert!(doc.parts().frame_rate.is_none());
 }
@@ -254,7 +254,7 @@ fn microdvd_c01_fps_isolation_rates_are_per_document() {
         a.lines().next().unwrap().start.value,
         DocumentTime::from_microseconds(1_000_000)
     );
-    assert_eq!(b.lines().next().unwrap().start_frame, Some(24));
+    assert_eq!(b.lines().next().unwrap().start_frame(), Some(24));
 }
 
 #[test]

@@ -899,10 +899,10 @@ pub fn plan_shift(
                         start: line_start,
                         end: line_end,
                         text: if s.tag_times {
-                            if line.translation.is_empty() {
+                            if line.translation().is_empty() {
                                 line.text.clone()
                             } else {
-                                line.translation.clone()
+                                line.translation().to_vec()
                             }
                         } else {
                             Vec::new()
@@ -1268,13 +1268,17 @@ pub fn shift_times(
                         *frame_field = Some(((ms as f32) * ((fps as f32) / 1000.0)).ceil() as i64);
                     }
                 };
-                set(&mut updated.start, &mut updated.start_frame, l.start);
-                set(&mut updated.end, &mut updated.end_frame, l.end);
+                let mut sf = updated.start_frame();
+                let mut ef = updated.end_frame();
+                set(&mut updated.start, &mut sf, l.start);
+                set(&mut updated.end, &mut ef, l.end);
+                updated.set_start_frame(sf);
+                updated.set_end_frame(ef);
                 if l.text_changed {
-                    if updated.translation.is_empty() {
+                    if updated.translation().is_empty() {
                         updated.text = l.text.clone();
                     } else {
-                        updated.translation = l.text.clone();
+                        updated.set_translation(l.text.clone());
                     }
                 }
                 updated.edited = true;

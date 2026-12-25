@@ -979,10 +979,7 @@ pub fn apply_layer_plan(doc: &mut Document<SharedLine>, plan: &LayerPlan) -> boo
     for line in doc.lines() {
         originals.insert(line.id, (**line).clone());
     }
-    let layer_field = |v: i64| IntField {
-        lexeme: v.to_string().into_bytes(),
-        value: v,
-    };
+    let layer_field = IntField::canonical;
     for s in &plan.sources {
         let Some(orig) = originals.get(&s.id) else {
             return false;
@@ -993,9 +990,9 @@ pub fn apply_layer_plan(doc: &mut Document<SharedLine>, plan: &LayerPlan) -> boo
             copy.layer = layer_field(s.layer + (n as i64));
             copy.bookmark = false;
             copy.group = GroupMarker::None;
-            copy.extra.clear();
-            copy.extradata_ids.clear();
-            copy.generated_from = LineId::default();
+            copy.clear_extra();
+            copy.clear_extradata_ids();
+            copy.set_generated_from(LineId::default());
             if doc
                 .insert_line_before(s.id, &SharedLine::new(copy))
                 .is_none()

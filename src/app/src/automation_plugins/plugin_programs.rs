@@ -1026,8 +1026,8 @@ fn sync_documents(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut
 
 fn field_text(line: &hikari_document::Line, field: LanguageField) -> &[u8] {
     match field {
-        LanguageField::Text => &line.text,
-        LanguageField::Translation => &line.translation,
+        LanguageField::Text => line.text.as_slice(),
+        LanguageField::Translation => line.translation(),
     }
 }
 

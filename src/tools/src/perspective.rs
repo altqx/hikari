@@ -1099,10 +1099,10 @@ fn scrolls(line: &Line) -> bool {
 }
 
 fn line_text(line: &Line) -> String {
-    let raw = if line.translation.is_empty() {
+    let raw = if line.translation().is_empty() {
         &line.text
     } else {
-        &line.translation
+        line.translation()
     };
     String::from_utf8_lossy(raw).into_owned()
 }
@@ -1735,10 +1735,10 @@ pub fn read_line(
     styles: &StyleCache,
 ) -> Option<LineState> {
     let mut budget = MeasureBudget::default();
-    let raw_size = if line.translation.is_empty() {
+    let raw_size = if line.translation().is_empty() {
         line.text.len()
     } else {
-        line.translation.len()
+        line.translation().len()
     };
     if scrolls(line) || raw_size > budget.parsed {
         return None;

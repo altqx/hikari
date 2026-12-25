@@ -3930,6 +3930,7 @@ name = "hikari-ass"
 version = "0.1.0"
 dependencies = [
  "hikari-subtitle",
+ "memchr",
 ]
 
 [[package]]
@@ -4097,6 +4098,7 @@ dependencies = [
  "hikari-perf",
  "hikari-subtitle",
  "hikari-task-pool",
+ "memchr",
 ]
 
 [[package]]
@@ -5129,6 +5131,7 @@ dependencies = [
 name = "hikari-subtitle"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "serde_json",
 ]
 

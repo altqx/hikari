@@ -234,7 +234,7 @@ pub fn convert_colours(
             return None;
         }
         let mut text = line.text.clone();
-        let mut translation = line.translation.clone();
+        let mut translation = line.translation().to_vec();
         let changed_text = convert_tags(&mut text, conversion);
         let changed_tl = convert_tags(&mut translation, conversion);
         if !changed_text && !changed_tl {
@@ -242,7 +242,7 @@ pub fn convert_colours(
         }
         let mut next = (**line).clone();
         next.text = text;
-        next.translation = translation;
+        next.set_translation(translation);
         next.edited = true;
         if change_version != 0 {
             next.change_version = change_version;

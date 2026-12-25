@@ -550,7 +550,7 @@ mod tests {
                 value: DocumentTime::from_microseconds(end_ms * 1000),
                 ..TimeField::default()
             },
-            style: b"Default".to_vec(),
+            style: b"Default".as_slice().into(),
             actor: b"Mio".to_vec(),
             ..Line::default()
         }

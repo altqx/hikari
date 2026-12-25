@@ -188,12 +188,12 @@ fn active_record(host: &dyn VisualHost) -> Option<Line> {
 
 fn edits_translation(host: &dyn VisualHost, line: &Line) -> bool {
     host.session()
-        .is_some_and(|s| translation_mode(s) && !line.translation.is_empty())
+        .is_some_and(|s| translation_mode(s) && !line.translation().is_empty())
 }
 
 fn edited_text(host: &dyn VisualHost, line: &Line) -> String {
     let bytes = if edits_translation(host, line) {
-        &line.translation
+        line.translation()
     } else {
         &line.text
     };
