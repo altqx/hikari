@@ -1,6 +1,10 @@
 import type { OperationName } from "./api.gen";
 import reference from "./api.json";
+import { kDocumentScriptTool } from "./code_mode";
 import { inline, type JsonSchema } from "./schema";
+import { defaultAnnotations, tool, type Tool, type ToolAnnotations, type ToolOptions } from "./tool_def";
+
+export { defaultAnnotations, tool, type Tool, type ToolAnnotations, type ToolOptions };
 
 /** The core tools are always offered; the others come through search_tools. */
 export const kGroups = {
@@ -13,6 +17,7 @@ export const kGroups = {
     karaoke: "Karaoke: audio peaks and vocal onsets; splitting, timing and snapping syllables; the kanji timer and " +
         "furigana; the karaoke check; the templater's preview and apply; the user's own forced aligner.",
     automation: "Automation macros and AI-written Lua.",
+    hss: ".hss check and patch.",
     effects: "The node-effect editor's node types and graphs, and a .hss's generated lines.",
     plugins: "Plugins: the installed ones, their manifests, commands and subtitle formats; installing a " +
         "package the user granted, once they approve.",
@@ -21,14 +26,6 @@ export const kGroups = {
     app: "Workspace panels and settings, and the Problems list with its quick fixes.",
 } as const;
 export type Group = keyof typeof kGroups;
-
-export interface ToolAnnotations {
-    title?: string;
-    readOnlyHint: boolean;
-    destructiveHint: boolean;
-    idempotentHint: boolean;
-    openWorldHint: boolean;
-}
 
 interface Placement {
     group: Group;
@@ -75,6 +72,8 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "lines.get": { group: "core" },
     "lines.find": { group: "core" },
     "blocks.list": { group: "core" },
+    "hss.check": { group: "hss" },
+    "hss.patch": { group: "hss", annotations: { destructiveHint: false, idempotentHint: false } },
     "generated.bake": { group: "effects", annotations: { destructiveHint: false, idempotentHint: false } },
     "generated.remove": { group: "effects", annotations: { destructiveHint: true, idempotentHint: true } },
     "generated.reroll": { group: "effects", annotations: { destructiveHint: false, idempotentHint: false } },
@@ -222,17 +221,6 @@ const kUnoffered: readonly OperationName[] = ["commands.list", "skills.list", "s
     "vcs.stash_drop", "vcs.init", "vcs.clone", "vcs.merge_resolve", "hosts.instances", "hosts.comment",
     "hosts.review_submit", "hosts.thread_resolve", "hosts.merge", "hosts.checks", "hosts.checks_rerun"];
 
-/** MCP's Tool, as `tools/list` gives it. */
-export interface Tool {
-    name: string;
-    description: string;
-    inputSchema: JsonSchema;
-    outputSchema?: JsonSchema;
-    annotations: ToolAnnotations;
-    /** A catalogue group, or a ToolSource's. */
-    _meta: { "hikari/group": string };
-}
-
 export interface Entry {
     tool: Tool;
     group: Group;
@@ -258,18 +246,6 @@ export interface Reference {
 
 export const kOwnReference = reference as unknown as Reference;
 
-export function defaultAnnotations(access: "read" | "write",
-    overrides?: Partial<Omit<ToolAnnotations, "readOnlyHint">>): ToolAnnotations {
-    const readOnlyHint = access === "read";
-    return {
-        ...(overrides?.title ? { title: overrides.title } : {}),
-        readOnlyHint,
-        destructiveHint: overrides?.destructiveHint ?? !readOnlyHint,
-        idempotentHint: overrides?.idempotentHint ?? readOnlyHint,
-        openWorldHint: overrides?.openWorldHint ?? false,
-    };
-}
-
 export function compactOutputSchema(schema: JsonSchema): JsonSchema {
     const properties = (schema.properties ?? {}) as Record<string, JsonSchema>;
     const compactProperties: Record<string, JsonSchema> = {};
@@ -285,23 +261,6 @@ export function compactOutputSchema(schema: JsonSchema): JsonSchema {
     if (Array.isArray(schema.required) && schema.required.length > 0)
         out.required = schema.required;
     return out;
-}
-
-export interface ToolOptions {
-    outputSchema?: JsonSchema;
-    annotations?: Partial<Omit<ToolAnnotations, "readOnlyHint">>;
-}
-
-export function tool(name: string, description: string, inputSchema: JsonSchema, access: "read" | "write",
-    group: string, options?: ToolOptions): Tool {
-    return {
-        name,
-        description,
-        inputSchema,
-        ...(options?.outputSchema ? { outputSchema: options.outputSchema } : {}),
-        annotations: defaultAnnotations(access, options?.annotations),
-        _meta: { "hikari/group": group },
-    };
 }
 
 function entry(name: string, description: string, inputSchema: JsonSchema, access: "read" | "write", group: Group,
@@ -417,7 +376,7 @@ export class Catalogue {
     }
 
     private build(): Entry[] {
-        const entries = [this.searchTools()];
+        const entries: Entry[] = [this.searchTools(), { tool: kDocumentScriptTool, group: "core" }];
         const list = this.operations.get("commands.list");
         if (list)
             entries.push(this.searchCommands(list));

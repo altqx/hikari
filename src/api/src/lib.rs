@@ -14,6 +14,7 @@ pub mod formats;
 mod generated_ops;
 pub mod guarded_places;
 pub mod host;
+mod hss_patch_ops;
 mod karaoke_ops;
 mod kept_files;
 mod mark_ops;

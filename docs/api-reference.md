@@ -145,6 +145,8 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `fonts.attach` | write | 1 | 0.1.0 | Attaches discovered or workspace-confined font files to the active Document and/or prunes unused or named font attachments in a single atomic undo step recorded in AI review. |
 | `hss.inspect` | read | 1 | 0.1.0 | The live serialized .hss source, parsed blocks, and compile diagnostics of an open Document. |
 | `media.active` | read | 1 | 0.1.0 | Active video and audio state: path, resolution, fps, duration, streams, keyframes, and subtitle renderer. |
+| `hss.check` | read | 1 | 0.1.0 | Compiles and validates the active .hss document (or candidate source), returning line/column diagnostics. |
+| `hss.patch` | write | 1 | 0.1.0 | Applies targeted .hss edits, compile-verifies them, rolls back on errors unless allow_errors is true, and commits atomically. |
 
 ### `documents.list`
 
@@ -3477,6 +3479,58 @@ Active video and audio state: path, resolution, fps, duration, streams, keyframe
 | `audio.sampleRate` | integer |  | At least 1. |
 | `audio.channels` | integer |  | At least 1. |
 
+### `hss.check`
+
+Read. Since version 1.
+
+Compiles and validates the active .hss document (or candidate source), returning line/column diagnostics.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `source` | string |  | Optional candidate .hss source to validate instead of the open Document. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `revision` | [Revision](#revision) |  |  |
+| `valid` | boolean | yes |  |
+| `diagnostics` | array of [HssDiagnostic](#hssdiagnostic) | yes |  |
+| `blockCount` | integer | yes | At least 0. |
+| `compiledLines` | integer |  | At least 0. |
+
+### `hss.patch`
+
+Write. Since version 1.
+
+Applies targeted .hss edits, compile-verifies them, rolls back on errors unless allow_errors is true, and commits atomically.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `revision` | [Revision](#revision) |  | Expected revision; defaults to current. |
+| `name` | string |  | Undo step label. 1 to 200 characters. |
+| `edits` | array of [HssPatchEdit](#hsspatchedit) | yes | Ordered block, line-range, or text edits. 1 to 1000 items. |
+| `allow_errors` | boolean |  | Apply even when compile diagnostics contain errors. |
+| `dry_run` | boolean |  | Validate and return diagnostics without mutating the Document. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `revision` | [Revision](#revision) | yes |  |
+| `applied` | boolean | yes |  |
+| `changed` | boolean | yes |  |
+| `valid` | boolean | yes |  |
+| `diagnostics` | array of [HssDiagnostic](#hssdiagnostic) | yes |  |
+| `blockCount` | integer | yes | At least 0. |
+| `compiledLines` | integer |  | At least 0. |
+
 ## Events
 
 ### `project.changed`
@@ -3991,3 +4045,68 @@ Type: one of `accent`, `warning`, `danger`, `success` or `muted`. A theme role, 
 ### ProgramProcess
 
 Type: string. A started program, such as p1. `pattern`: `"^p[0-9]{1,9}$"`.
+
+### HssDiagnostic
+
+A parse or compile diagnostic in a .hss document.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `line` | integer | yes | At least 1. |
+| `column` | integer | yes | At least 1. |
+| `severity` | one of `error`, `warning` or `info` | yes |  |
+| `code` | string | yes |  |
+| `message` | string | yes |  |
+| `excerpt` | string |  |  |
+
+### HssPatchEdit
+
+One of:
+
+- `op` `replace_block`
+- `op` `upsert_block`
+- `op` `delete_block`
+- `op` `replace_lines`
+- `op` `replace_text`
+
+*`op` `replace_block`*
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `op` | `"replace_block"` | yes |  |
+| `id` | string | yes | 1 to 128 characters. |
+| `source` | string | yes |  |
+
+*`op` `upsert_block`*
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `op` | `"upsert_block"` | yes |  |
+| `source` | string | yes |  |
+| `id` | string |  | 1 to 128 characters. |
+| `afterId` | string |  | 1 to 128 characters. |
+
+*`op` `delete_block`*
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `op` | `"delete_block"` | yes |  |
+| `id` | string | yes | 1 to 128 characters. |
+
+*`op` `replace_lines`*
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `op` | `"replace_lines"` | yes |  |
+| `startLine` | integer | yes | At least 1. |
+| `endLine` | integer | yes | At least 0. |
+| `text` | string | yes |  |
+
+*`op` `replace_text`*
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `op` | `"replace_text"` | yes |  |
+| `search` | string | yes | Not empty. |
+| `replace` | string | yes |  |
+| `all` | boolean |  |  |

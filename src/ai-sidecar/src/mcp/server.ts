@@ -32,21 +32,25 @@ export const kCodeModeTools: ReadonlySet<string> = new Set([
     "search_tools",
     "documents_list",
     "documents_get",
-    "lines_list",
     "lines_find",
     "blocks_list",
+    "document_script",
     "document_apply",
+    "hss_patch",
+    "hss_check",
     "video_info",
     "audio_info",
-    "files_list",
     "files_read",
 ]);
 
 const kInstructions = "Tools, resources, prompts, skills, and async tasks for the subtitle Documents open in HikariSub. "
-    + "Core tools (documents_list, lines_find, lines_list, styles_list, info_list, document_apply) are offered up front; "
-    + "call search_tools to discover and activate specialized groups (typeset, fonts, translate, karaoke, automation, effects, "
-    + "plugins, git, app), which emits notifications/tools/list_changed. "
-    + "Edits through document_apply land in HikariSub's review queue against the current revision. "
+    + "Core tools (documents_list, lines_find, lines_list, styles_list, info_list, document_apply, document_script) "
+    + "are offered up front; "
+    + "call search_tools to discover and activate specialized groups (typeset, fonts, translate, karaoke, automation, hss, "
+    + "effects, plugins, git, app), which emits notifications/tools/list_changed. "
+    + "Prefer document_script for bulk programmatic edits (>5 lines) with dry_run preview, and search_tools({ group: \"hss\" }) "
+    + "(or the code-mode profile) for hss_patch/hss_check structured .hss edits; writes land in HikariSub's review queue "
+    + "against the current revision. "
     + "Read live hikari:// resources (hikari://document/hss, hikari://nodes/catalogue, hikari://media/active, "
     + "hikari://fonts/active, hikari://app/commands, hikari://app/panels, hikari://documents/<id>/*) and authoritative "
     + "hikari://spec/* reference docs; discover domain playbooks via SEP-2640 skills/list, skills/get, and skill://<name>/<path> "
@@ -199,6 +203,9 @@ function compactInputSchema(schema: JsonSchema, depth = 0): JsonSchema {
         if (key === "additionalProperties" && value === false)
             continue;
         if (key === "description" && depth >= 2)
+            continue;
+        if (depth >= 1 && (key === "minLength" || key === "maxLength" || key === "minItems" || key === "maxItems"
+            || key === "minimum" || key === "maximum"))
             continue;
         if (key === "properties" && isObject(value)) {
             out.properties = Object.fromEntries(Object.entries(value)

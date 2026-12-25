@@ -1,11 +1,15 @@
 #![forbid(unsafe_code)]
 
+mod check;
 mod fonts;
 mod live;
 mod problem;
 mod source_lines;
 mod tries;
 
+pub use check::{
+    CheckDiagnostic, CheckReport, CheckSeverity, check_source, check_source_with_resolver,
+};
 pub use fonts::own_fonts;
 pub use live::LiveLines;
 pub use problem::{CompileFailure, Problem, ProblemKind};
@@ -338,7 +342,7 @@ fn compile_what_runs(
         ..options
     };
     let mut ass = compile_to_ass(&document, Some(files), job.generators, &options)
-        .map_err(|error| Problem::of_compile_error(job.file, source, error, files))
+        .map_err(|error| Problem::of_compile_error(job.file, source, error, Some(files)))
         .map_err(|problem| refused(vec![problem]))?;
     let mut warnings: Vec<Problem> = warnings
         .into_iter()

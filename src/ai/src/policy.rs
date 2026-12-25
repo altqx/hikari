@@ -198,6 +198,7 @@ pub const READ_OPERATIONS: &[&str] = &[
     "hosts.instances",
     "hosts.pull_request",
     "hosts.pull_requests",
+    "hss.check",
     "hss.inspect",
     "info.list",
     "karaoke.check",

@@ -331,7 +331,7 @@ export class Sidecar {
     }
 
     private kindOf(tool: string): ToolCallKind {
-        if (tool === "document_apply")
+        if (tool === "document_apply" || tool === "document_script" || tool === "hss_patch")
             return "edit";
         if (tool === kReadSkillTool.name)
             return "read";

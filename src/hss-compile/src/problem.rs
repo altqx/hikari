@@ -75,7 +75,7 @@ impl Problem {
         root: &Path,
         source: &[u8],
         error: CompileError,
-        files: &SourceFiles<'_>,
+        files: Option<&SourceFiles<'_>>,
     ) -> Self {
         let in_root = |line, kind| Self {
             file: root.to_path_buf(),
@@ -103,9 +103,13 @@ impl Problem {
                     ProblemKind::File(error),
                 )
             }
-            CompileError::Generator { block, failure, .. } => {
-                Self::of_block(root, source, &block, failure, files)
-            }
+            CompileError::Generator { block, failure, .. } => match files {
+                Some(files) => Self::of_block(root, source, &block, failure, files),
+                None => in_root(
+                    block_line(source, &block).unwrap_or(1),
+                    ProblemKind::Generator(failure),
+                ),
+            },
             CompileError::CannotCompile(reasons) => in_root(1, ProblemKind::CannotCompile(reasons)),
             CompileError::IncludeResolverRequired => in_root(1, ProblemKind::IncludesNotLoaded),
         }

@@ -181,6 +181,8 @@ pub(crate) enum OpKind {
     LinesFind,
     BlocksList,
     HssInspect,
+    HssCheck,
+    HssPatch,
     GeneratedBake,
     GeneratedRemove,
     GeneratedReroll,
@@ -295,6 +297,8 @@ impl OpKind {
             "lines.find" => Self::LinesFind,
             "blocks.list" => Self::BlocksList,
             "hss.inspect" => Self::HssInspect,
+            "hss.check" => Self::HssCheck,
+            "hss.patch" => Self::HssPatch,
             "generated.bake" => Self::GeneratedBake,
             "generated.remove" => Self::GeneratedRemove,
             "generated.reroll" => Self::GeneratedReroll,
@@ -602,6 +606,8 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "fonts.attach" => Some(136),
         "hss.inspect" => Some(137),
         "media.active" => Some(138),
+        "hss.check" => Some(139),
+        "hss.patch" => Some(140),
         _ => None,
     }
 }
@@ -1482,7 +1488,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 139);
+        assert_eq!(reg.operations().len(), 141);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);

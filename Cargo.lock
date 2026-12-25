@@ -3831,6 +3831,7 @@ dependencies = [
  "hikari-fonts",
  "hikari-hotkeys",
  "hikari-hss",
+ "hikari-hss-compile",
  "hikari-hss-session",
  "hikari-lua-protocol",
  "hikari-media-helper",

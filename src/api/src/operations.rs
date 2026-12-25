@@ -24,6 +24,7 @@ use crate::generated_ops::{
     op_generated_bake, op_generated_remove, op_generated_reroll, op_generated_update_rules,
 };
 use crate::host::{ApiHost, DocumentHost};
+use crate::hss_patch_ops::{op_hss_check, op_hss_patch};
 use crate::karaoke_ops::{
     op_karaoke_align, op_karaoke_apply_template, op_karaoke_check, op_karaoke_furigana,
     op_karaoke_kanji, op_karaoke_onsets, op_karaoke_snap, op_karaoke_split, op_karaoke_syllables,
@@ -75,6 +76,8 @@ pub(crate) fn dispatch_operation(
         OpKind::LinesFind => op_lines_find(host, caller, params),
         OpKind::BlocksList => op_blocks_list(api, host, caller, params),
         OpKind::HssInspect => op_hss_inspect(api, host, caller, params),
+        OpKind::HssCheck => op_hss_check(api, host, caller, params),
+        OpKind::HssPatch => op_hss_patch(api, host, caller, params),
         OpKind::GeneratedBake => op_generated_bake(api, host, caller, params),
         OpKind::GeneratedRemove => op_generated_remove(api, host, caller, params),
         OpKind::GeneratedReroll => op_generated_reroll(api, host, caller, params),
