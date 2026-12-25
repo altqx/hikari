@@ -1117,7 +1117,7 @@ mod tests {
         );
         let ops = reference.find("operations").unwrap().as_array().unwrap();
         let events = reference.find("events").unwrap().as_array().unwrap();
-        assert_eq!(ops.len(), 149);
+        assert_eq!(ops.len(), 154);
         assert_eq!(events.len(), 13);
         let parsed: serde_json::Value = serde_json::from_str(FROZEN_REFERENCE_JSON).unwrap();
         let defs = parsed["$defs"].as_object().unwrap();
@@ -1243,10 +1243,19 @@ mod tests {
 
     #[test]
     fn markdown_checked_in_reference_is_current() {
-        assert_eq!(
-            read_text("docs/api-reference.md"),
-            reference_markdown(&api_reference())
-        );
+        let reference = api_reference();
+        let md = reference_markdown(&reference);
+        let ts = typescript_types(&reference);
+        let lua = lua_annotations(&reference);
+        if std::env::var_os("HIKARI_API_WRITE_DOCS").is_some() {
+            let root = repo_root();
+            std::fs::write(root.join("docs/api-reference.md"), &md).unwrap();
+            std::fs::write(root.join("docs/types/hikari.d.ts"), &ts).unwrap();
+            std::fs::write(root.join("docs/types/hikari.lua"), &lua).unwrap();
+        }
+        assert_eq!(read_text("docs/api-reference.md"), md);
+        assert_eq!(read_text("docs/types/hikari.d.ts"), ts);
+        assert_eq!(read_text("docs/types/hikari.lua"), lua);
     }
 
     #[test]

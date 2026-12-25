@@ -211,6 +211,12 @@ export class ToolSet {
                 return await this.burnClip(params, context);
             if (entry!.operation === "mux.cut" || entry!.operation === "mux.run")
                 return await this.runMux(entry!.operation, params, context);
+            if (entry!.operation === "align.run") {
+                context?.reportProgress(0, 1, "Running forced aligner...");
+                const aligned = await this.api.call("align.run", params as never, context?.signal);
+                context?.reportProgress(1, 1, "Forced alignment complete.");
+                return text(aligned);
+            }
             return text(await this.api.call(entry!.operation!, params as never, context?.signal));
         } catch (error) {
             return failure(worded(name, error, this.catalogue));

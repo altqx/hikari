@@ -101,7 +101,7 @@ pub(crate) fn call_for_plugin(
     if is_git_operation(operation) {
         return PluginAnswer::Slow(Box::new(caller), params);
     }
-    if operation == "karaoke.align" {
+    if matches!(operation, "karaoke.align" | "align.run") {
         let why = "The user approves every run of an aligner, and a plugin can't ask for that.";
         return PluginAnswer::Now(fail(errors::REFUSED, why));
     }

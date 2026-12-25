@@ -780,12 +780,24 @@ export type VideoKeyframesParams = {
     from?: number;
     /** Milliseconds. Default: the end. */
     to?: number;
+    /** Window start in milliseconds (alias for from). */
+    startMs?: number;
+    /** Window end in milliseconds (alias for to). */
+    endMs?: number;
+    /** Maximum keyframes to return (default 500). */
+    limit?: number;
+    /** Include ptsMs and type fields on each keyframe entry. */
+    includeDetails?: boolean;
 };
 
 export type VideoKeyframesResult = {
     keyframes: ({
         frame: number;
         time: number;
+        /** Exact PTS timestamp in milliseconds. */
+        ptsMs?: number;
+        /** Keyframe classification. */
+        type?: "keyframe" | "scene_cut";
     })[];
     /** Every keyframe in the range; the first 500 are listed. */
     total: number;
@@ -841,10 +853,16 @@ export type AudioInfoResult = {
 
 /** The lowest and highest 16-bit sample in each of `buckets` equal slices of a time range. */
 export type AudioPeaksParams = {
-    start: number;
-    end: number;
+    start?: number;
+    end?: number;
     /** Default 256. */
     buckets?: number;
+    /** Window start in milliseconds (alias for start). */
+    startMs?: number;
+    /** Window end in milliseconds (alias for end). */
+    endMs?: number;
+    /** Include peakDb and rmsDb dBFS arrays in the result. */
+    includeDb?: boolean;
 };
 
 export type AudioPeaksResult = {
@@ -852,6 +870,10 @@ export type AudioPeaksResult = {
     end: number;
     min: number[];
     max: number[];
+    /** Per-bucket peak amplitude in dBFS (floor -96). */
+    peakDb?: number[];
+    /** Per-bucket RMS level in dBFS (floor -96). */
+    rmsDb?: number[];
 };
 
 /** The files and folders the user granted this caller; with folder, also what that folder holds. */
@@ -3414,6 +3436,289 @@ export type ClipsReadResult = {
     data: string;
 };
 
+/** Detects speech and silence intervals over a time window from the open audio peak pyramid. */
+export type AudioSilenceSegmentsParams = {
+    /** Window start in milliseconds; defaults to 0. */
+    startMs?: number;
+    /** Window end in milliseconds; defaults to audio duration. */
+    endMs?: number;
+    /** Silence threshold in dBFS; defaults to -40. */
+    thresholdDb?: number;
+    /** Minimum silence interval duration in milliseconds; defaults to 300. */
+    minSilenceMs?: number;
+    /** Minimum speech interval duration in milliseconds; defaults to 100. */
+    minSpeechMs?: number;
+    /** Analysis bucket duration in milliseconds; defaults to 20. */
+    windowMs?: number;
+    /** Filter returned segments; defaults to all. */
+    kind?: "all" | "silence" | "speech";
+    /** Maximum segments to return; defaults to 500. */
+    limit?: number;
+};
+
+export type AudioSilenceSegmentsResult = {
+    startMs: number;
+    endMs: number;
+    thresholdDb: number;
+    minSilenceMs: number;
+    minSpeechMs: number;
+    windowMs: number;
+    segments: ({
+        kind: "silence" | "speech";
+        startMs: number;
+        endMs: number;
+        durationMs: number;
+        peakDb: number;
+        rmsDb: number;
+    })[];
+    total: number;
+    truncated: boolean;
+};
+
+/** Snaps selected or filtered Lines to nearby video keyframes within configurable lead-in, lead-out, and max-snap thresholds in one atomic undo step. */
+export type TimingSnapToKeyframesParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional concurrency check against the current revision. */
+    revision?: Revision;
+    /** History and AI review label for the undo step. */
+    name?: string;
+    /** Preview changes without modifying the Document; defaults to false. */
+    dryRun?: boolean;
+    /** Explicit Line ids to target. */
+    lines?: LineId[];
+    /** Target selected Lines or all Lines when lines is omitted. */
+    scope?: "selected" | "all";
+    /** Optional style names filter. */
+    styles?: string[];
+    /** Optional actor names filter. */
+    actors?: string[];
+    /** Include commented Lines; defaults to false. */
+    includeComments?: boolean;
+    /** Only include Lines overlapping at or after this millisecond timestamp. */
+    startMs?: number;
+    /** Only include Lines overlapping at or before this millisecond timestamp. */
+    endMs?: number;
+    /** Symmetric default keyframe snap distance in ms; defaults to 250. */
+    maxSnapMs?: number;
+    /** Max ms before start to snap; defaults to maxSnapMs. */
+    beforeStartMs?: number;
+    /** Max ms after start to snap; defaults to maxSnapMs. */
+    afterStartMs?: number;
+    /** Max ms before end to snap; defaults to maxSnapMs. */
+    beforeEndMs?: number;
+    /** Max ms after end to snap; defaults to maxSnapMs. */
+    afterEndMs?: number;
+    /** Extra lead-in search window before start in ms; defaults to 0. */
+    leadInMs?: number;
+    /** Extra lead-out search window after end in ms; defaults to 0. */
+    leadOutMs?: number;
+    /** Which edges to snap; defaults to both. */
+    edges?: "both" | "start" | "end";
+    /** Minimum preserved Line duration in ms; defaults to 100. */
+    minDurationMs?: number;
+};
+
+export type TimingSnapToKeyframesResult = {
+    document: DocumentId;
+    revision: Revision;
+    dryRun: boolean;
+    changed: boolean;
+    scannedCount: number;
+    affectedCount: number;
+    snappedStarts: number;
+    snappedEnds: number;
+    truncated: boolean;
+    changes: ({
+        line: LineId;
+        beforeStartMs: number;
+        beforeEndMs: number;
+        afterStartMs: number;
+        afterEndMs: number;
+        startKeyframe?: number;
+        endKeyframe?: number;
+    })[];
+};
+
+/** Resolves unintentional dialogue overlaps across selected or filtered Lines in one atomic undo step. */
+export type TimingFixOverlapsParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional concurrency check against the current revision. */
+    revision?: Revision;
+    /** History and AI review label for the undo step. */
+    name?: string;
+    /** Preview changes without modifying the Document; defaults to false. */
+    dryRun?: boolean;
+    /** Explicit Line ids to target. */
+    lines?: LineId[];
+    /** Target selected Lines or all Lines when lines is omitted. */
+    scope?: "selected" | "all";
+    /** Optional style names filter. */
+    styles?: string[];
+    /** Optional actor names filter. */
+    actors?: string[];
+    /** Include commented Lines; defaults to false. */
+    includeComments?: boolean;
+    /** Only include Lines overlapping at or after this millisecond timestamp. */
+    startMs?: number;
+    /** Only include Lines overlapping at or before this millisecond timestamp. */
+    endMs?: number;
+    /** Overlap resolution strategy; defaults to trim_previous. */
+    strategy?: "trim_previous" | "trim_next" | "midpoint" | "shift_next";
+    /** Minimum gap to enforce between consecutive Lines in ms; defaults to 0. */
+    minGapMs?: number;
+    /** Only fix overlaps up to this duration in ms, leaving larger simultaneous overlaps untouched. */
+    maxOverlapMs?: number;
+    /** Minimum preserved Line duration in ms; defaults to 100. */
+    minDurationMs?: number;
+    /** Only resolve overlaps between Lines sharing the same style; defaults to false. */
+    sameStyleOnly?: boolean;
+    /** Only resolve overlaps on the same layer; defaults to true. */
+    sameLayerOnly?: boolean;
+};
+
+export type TimingFixOverlapsResult = {
+    document: DocumentId;
+    revision: Revision;
+    dryRun: boolean;
+    changed: boolean;
+    scannedCount: number;
+    overlapsFound: number;
+    overlapsFixed: number;
+    overlapsSkipped: number;
+    affectedCount: number;
+    truncated: boolean;
+    changes: ({
+        line: LineId;
+        beforeStartMs: number;
+        beforeEndMs: number;
+        afterStartMs: number;
+        afterEndMs: number;
+    })[];
+};
+
+/** Applies lead-in, lead-out, minimum gap enforcement, gap closing, or uniform time shift across selected or filtered Lines in one atomic undo step. */
+export type TimingApplyLeadParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional concurrency check against the current revision. */
+    revision?: Revision;
+    /** History and AI review label for the undo step. */
+    name?: string;
+    /** Preview changes without modifying the Document; defaults to false. */
+    dryRun?: boolean;
+    /** Explicit Line ids to target. */
+    lines?: LineId[];
+    /** Target selected Lines or all Lines when lines is omitted. */
+    scope?: "selected" | "all";
+    /** Optional style names filter. */
+    styles?: string[];
+    /** Optional actor names filter. */
+    actors?: string[];
+    /** Include commented Lines; defaults to false. */
+    includeComments?: boolean;
+    /** Only include Lines overlapping at or after this millisecond timestamp. */
+    startMs?: number;
+    /** Only include Lines overlapping at or before this millisecond timestamp. */
+    endMs?: number;
+    /** Milliseconds to extend start earlier (negative trims later); defaults to 0. */
+    leadInMs?: number;
+    /** Milliseconds to extend end later (negative trims earlier); defaults to 0. */
+    leadOutMs?: number;
+    /** Uniform shift applied to both start and end in ms; defaults to 0. */
+    shiftMs?: number;
+    /** Minimum gap to enforce between consecutive Lines in ms. */
+    minGapMs?: number;
+    /** Close gaps between consecutive Lines up to this duration in ms. */
+    maxGapCloseMs?: number;
+    /** Clamp lead-in and lead-out against non-overlapping neighbours; defaults to true. */
+    preventOverlaps?: boolean;
+    /** Minimum preserved Line duration in ms; defaults to 100. */
+    minDurationMs?: number;
+    /** Adjust \move, \t, and \fad tag timings when lead-in shifts line start; defaults to false. */
+    shiftTagTimes?: boolean;
+};
+
+export type TimingApplyLeadResult = {
+    document: DocumentId;
+    revision: Revision;
+    dryRun: boolean;
+    changed: boolean;
+    scannedCount: number;
+    affectedCount: number;
+    truncated: boolean;
+    changes: ({
+        line: LineId;
+        beforeStartMs: number;
+        beforeEndMs: number;
+        afterStartMs: number;
+        afterEndMs: number;
+    })[];
+};
+
+/** Runs a configured external forced aligner (WhisperX or MFA) off the UI thread with cancellation, dry-run preview, and single-step atomic undo commit. */
+export type AlignRunParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional concurrency check against the current revision. */
+    revision?: Revision;
+    /** History and AI review label for the undo step. */
+    name?: string;
+    /** Preview changes without modifying the Document; defaults to false. */
+    dryRun?: boolean;
+    /** Explicit Line ids to target. */
+    lines?: LineId[];
+    /** Target selected Lines or all Lines when lines is omitted. */
+    scope?: "selected" | "all";
+    /** Optional style names filter. */
+    styles?: string[];
+    /** Optional actor names filter. */
+    actors?: string[];
+    /** Include commented Lines; defaults to false. */
+    includeComments?: boolean;
+    /** Only include Lines overlapping at or after this millisecond timestamp. */
+    startMs?: number;
+    /** Only include Lines overlapping at or before this millisecond timestamp. */
+    endMs?: number;
+    /** External aligner binary to invoke; defaults to auto. */
+    program?: "auto" | "whisperx" | "mfa";
+    /** WhisperX language code such as ja or en. */
+    language?: string;
+    /** MFA pronunciation dictionary name. */
+    dictionary?: string;
+    /** MFA acoustic model name. */
+    acousticModel?: string;
+    /** Optional padding added before start and after end in ms; defaults to 0. */
+    paddingMs?: number;
+    /** Minimum preserved Line duration in ms; defaults to 100. */
+    minDurationMs?: number;
+};
+
+export type AlignRunResult = {
+    document: DocumentId;
+    revision: Revision;
+    program: "whisperx" | "mfa";
+    dryRun: boolean;
+    changed: boolean;
+    scannedCount: number;
+    affectedCount: number;
+    truncated: boolean;
+    words: ({
+        text: string;
+        startMs: number;
+        endMs: number;
+    })[];
+    changes: ({
+        line: LineId;
+        beforeStartMs: number;
+        beforeEndMs: number;
+        afterStartMs: number;
+        afterEndMs: number;
+        matchedWords?: number;
+    })[];
+};
+
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
 export type ProjectChangedEvent = {
     project: Project;
@@ -3663,6 +3968,11 @@ export interface Operations {
     "media.burn_clip": { access: "read"; params: MediaBurnClipParams; result: MediaBurnClipResult };
     "clips.list": { access: "read"; params: ClipsListParams; result: ClipsListResult };
     "clips.read": { access: "read"; params: ClipsReadParams; result: ClipsReadResult };
+    "audio.silence_segments": { access: "read"; params: AudioSilenceSegmentsParams; result: AudioSilenceSegmentsResult };
+    "timing.snap_to_keyframes": { access: "write"; params: TimingSnapToKeyframesParams; result: TimingSnapToKeyframesResult };
+    "timing.fix_overlaps": { access: "write"; params: TimingFixOverlapsParams; result: TimingFixOverlapsResult };
+    "timing.apply_lead": { access: "write"; params: TimingApplyLeadParams; result: TimingApplyLeadResult };
+    "align.run": { access: "write"; params: AlignRunParams; result: AlignRunResult };
 }
 
 export type OperationName = keyof Operations;

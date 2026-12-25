@@ -12,6 +12,40 @@ use crate::operations::resolve_document;
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
 
 const MAX_KEYFRAMES: usize = 500;
+const MAX_PEAK_BUCKETS: usize = 4096;
+const MAX_SILENCE_SEGMENTS: usize = 1000;
+const MAX_SILENCE_SPAN_MS: i64 = 2 * 60 * 60 * 1000;
+const MAX_SILENCE_ANALYSIS_BUCKETS: i64 = 60_000;
+const SILENCE_FLOOR_DB: f64 = -96.0;
+
+fn round_db(db: f64) -> f64 {
+    if !db.is_finite() {
+        return SILENCE_FLOOR_DB;
+    }
+    let clamped = db.clamp(SILENCE_FLOOR_DB, 0.0);
+    (clamped * 100.0).round() / 100.0
+}
+
+fn peak_bucket_amp(lo: i16, hi: i16) -> i32 {
+    i32::from(lo).abs().max(i32::from(hi).abs())
+}
+
+fn amplitude_to_dbfs(amp: i32) -> f64 {
+    if amp <= 0 {
+        return SILENCE_FLOOR_DB;
+    }
+    let norm = (f64::from(amp) / 32768.0).min(1.0);
+    round_db(20.0 * norm.log10())
+}
+
+fn estimate_rms_db(lo: i16, hi: i16) -> f64 {
+    let amp = peak_bucket_amp(lo, hi);
+    if amp <= 0 {
+        return SILENCE_FLOOR_DB;
+    }
+    let norm = (f64::from(amp) / (32768.0 * std::f64::consts::SQRT_2)).min(1.0);
+    round_db(20.0 * norm.log10())
+}
 
 pub(crate) fn no_video() -> ApiResult {
     fail(errors::UNAVAILABLE, "No video is open.")
@@ -580,8 +614,27 @@ pub(crate) fn op_video_keyframes(host: &ApiHost<'_>, params: &Value) -> ApiResul
     if !media.video_open() {
         return no_video();
     }
-    let from = params.get("from").and_then(Value::as_i64).unwrap_or(0);
-    let to = params.get("to").and_then(Value::as_i64).unwrap_or(i64::MAX);
+    let has_window_alias = params.get("startMs").is_some()
+        || params.get("endMs").is_some()
+        || params.get("limit").is_some();
+    let include_details = params
+        .get("includeDetails")
+        .and_then(Value::as_bool)
+        .unwrap_or(has_window_alias);
+    let from = params
+        .get("startMs")
+        .or_else(|| params.get("from"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let to = params
+        .get("endMs")
+        .or_else(|| params.get("to"))
+        .and_then(Value::as_i64)
+        .unwrap_or(i64::MAX);
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(MAX_KEYFRAMES, |n| (n as usize).clamp(1, MAX_KEYFRAMES));
     let mut keyframes = Vec::new();
     let mut total = 0u64;
     for frame in media.keyframes().unwrap_or_default() {
@@ -592,11 +645,20 @@ pub(crate) fn op_video_keyframes(host: &ApiHost<'_>, params: &Value) -> ApiResul
         if time < from || time > to {
             continue;
         }
-        if (total as usize) < MAX_KEYFRAMES {
-            keyframes.push(json!({
-                "frame": frame,
-                "time": time,
-            }));
+        if (total as usize) < limit {
+            if include_details {
+                keyframes.push(json!({
+                    "frame": frame,
+                    "time": time,
+                    "ptsMs": time,
+                    "type": media.keyframe_type(frame),
+                }));
+            } else {
+                keyframes.push(json!({
+                    "frame": frame,
+                    "time": time,
+                }));
+            }
         }
         total += 1;
     }
@@ -745,23 +807,82 @@ pub(crate) fn op_audio_peaks(host: &ApiHost<'_>, params: &Value) -> ApiResult {
             );
         }
     }
-    let start = params["start"].as_i64().unwrap_or(0);
-    let end = params["end"].as_i64().unwrap_or(0);
+    let uses_ms_alias = params.get("startMs").is_some() || params.get("endMs").is_some();
+    let Some(start) = params
+        .get("startMs")
+        .or_else(|| params.get("start"))
+        .and_then(Value::as_i64)
+    else {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Parameter /start: provide start (or startMs).",
+            json!({ "pointer": "/start" }),
+        );
+    };
+    let end_ptr = if params.get("endMs").is_some() {
+        "/endMs"
+    } else {
+        "/end"
+    };
+    let Some(end) = params
+        .get("endMs")
+        .or_else(|| params.get("end"))
+        .and_then(Value::as_i64)
+    else {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Parameter /end: provide end (or endMs).",
+            json!({ "pointer": "/end" }),
+        );
+    };
     if end <= start {
         return fail_with(
             errors::INVALID_PARAMS,
-            "Parameter /end: it must be after start.",
-            json!({ "pointer": "/end" }),
+            format!("Parameter {end_ptr}: it must be after start."),
+            json!({ "pointer": end_ptr }),
         );
     }
-    let buckets = params.get("buckets").and_then(Value::as_u64).unwrap_or(256) as usize;
+    let buckets = params
+        .get("buckets")
+        .and_then(Value::as_u64)
+        .unwrap_or(256)
+        .clamp(1, MAX_PEAK_BUCKETS as u64) as usize;
+    let include_db = params
+        .get("includeDb")
+        .and_then(Value::as_bool)
+        .unwrap_or(uses_ms_alias);
     match media.audio_peaks(start, end, buckets) {
-        Ok(peaks) => Ok(json!({
-            "start": start,
-            "end": end,
-            "min": peaks.min,
-            "max": peaks.max,
-        })),
+        Ok(peaks) => {
+            if !include_db {
+                return Ok(json!({
+                    "start": start,
+                    "end": end,
+                    "min": peaks.min,
+                    "max": peaks.max,
+                }));
+            }
+            let len = peaks.min.len().min(peaks.max.len());
+            let peak_db: Vec<f64> = (0..len)
+                .map(|i| amplitude_to_dbfs(peak_bucket_amp(peaks.min[i], peaks.max[i])))
+                .collect();
+            let rms_db = media
+                .audio_rms_db(start, end, len)
+                .filter(|v| v.len() == len)
+                .map(|v| v.into_iter().map(round_db).collect::<Vec<f64>>())
+                .unwrap_or_else(|| {
+                    (0..len)
+                        .map(|i| estimate_rms_db(peaks.min[i], peaks.max[i]))
+                        .collect()
+                });
+            Ok(json!({
+                "start": start,
+                "end": end,
+                "min": peaks.min,
+                "max": peaks.max,
+                "peakDb": peak_db,
+                "rmsDb": rms_db,
+            }))
+        }
         Err(AudioPeaksError::Loading) => fail_with(
             errors::REFUSED,
             "The audio is still loading; ask for a shorter range or wait.",
@@ -769,6 +890,242 @@ pub(crate) fn op_audio_peaks(host: &ApiHost<'_>, params: &Value) -> ApiResult {
         ),
         Err(AudioPeaksError::Unavailable) => no_audio(),
     }
+}
+
+#[derive(Clone, Debug)]
+struct AudioSegmentRun {
+    is_silence: bool,
+    start_ms: i64,
+    end_ms: i64,
+    max_amp: i32,
+    energy_sum: f64,
+    bucket_count: usize,
+}
+
+impl AudioSegmentRun {
+    fn duration_ms(&self) -> i64 {
+        self.end_ms.saturating_sub(self.start_ms)
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.end_ms = other.end_ms;
+        self.max_amp = self.max_amp.max(other.max_amp);
+        self.energy_sum += other.energy_sum;
+        self.bucket_count += other.bucket_count;
+    }
+
+    fn peak_db(&self) -> f64 {
+        amplitude_to_dbfs(self.max_amp)
+    }
+
+    fn rms_db(&self) -> f64 {
+        if self.bucket_count == 0 || self.energy_sum <= 0.0 {
+            return SILENCE_FLOOR_DB;
+        }
+        let rms = (self.energy_sum / self.bucket_count as f64).sqrt().min(1.0);
+        round_db(20.0 * rms.log10())
+    }
+}
+
+fn coalesce_runs(runs: Vec<AudioSegmentRun>) -> Vec<AudioSegmentRun> {
+    let mut merged: Vec<AudioSegmentRun> = Vec::with_capacity(runs.len());
+    for run in runs {
+        if let Some(last) = merged.last_mut()
+            && last.is_silence == run.is_silence
+        {
+            last.merge(&run);
+        } else {
+            merged.push(run);
+        }
+    }
+    merged
+}
+
+pub(crate) fn op_audio_silence_segments(host: &ApiHost<'_>, params: &Value) -> ApiResult {
+    let Some(media) = host.media.as_deref() else {
+        return no_audio();
+    };
+    if !media.audio_open() {
+        return no_audio();
+    }
+    let Some(info) = media.audio_info().filter(|i| i.sample_rate > 0) else {
+        return fail_with(
+            errors::REFUSED,
+            "The audio is still loading.",
+            json!({ "reason": "loading" }),
+        );
+    };
+
+    let start_ms = params.get("startMs").and_then(Value::as_i64).unwrap_or(0);
+    let end_ms = params
+        .get("endMs")
+        .and_then(Value::as_i64)
+        .unwrap_or(info.duration_ms);
+    if end_ms <= start_ms {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Parameter /endMs: it must be after startMs.",
+            json!({ "pointer": "/endMs" }),
+        );
+    }
+    let effective_end = if info.duration_ms > 0 {
+        end_ms.min(info.duration_ms)
+    } else {
+        end_ms
+    };
+    let threshold_db = params
+        .get("thresholdDb")
+        .and_then(Value::as_f64)
+        .unwrap_or(-40.0);
+    let min_silence_ms = params
+        .get("minSilenceMs")
+        .and_then(Value::as_i64)
+        .unwrap_or(300);
+    let min_speech_ms = params
+        .get("minSpeechMs")
+        .and_then(Value::as_i64)
+        .unwrap_or(100);
+    let requested_window_ms = params.get("windowMs").and_then(Value::as_i64).unwrap_or(20);
+    let kind_filter = params.get("kind").and_then(Value::as_str).unwrap_or("all");
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(500, |n| (n as usize).clamp(1, MAX_SILENCE_SEGMENTS));
+
+    if effective_end <= start_ms {
+        return Ok(json!({
+            "startMs": start_ms,
+            "endMs": end_ms,
+            "thresholdDb": round_db(threshold_db),
+            "minSilenceMs": min_silence_ms,
+            "minSpeechMs": min_speech_ms,
+            "windowMs": requested_window_ms,
+            "segments": [],
+            "total": 0,
+            "truncated": false,
+        }));
+    }
+
+    let span = effective_end - start_ms;
+    if span > MAX_SILENCE_SPAN_MS {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Parameter /endMs: range exceeds the 2-hour maximum per call.",
+            json!({ "pointer": "/endMs" }),
+        );
+    }
+
+    let window_ms = ((span as u64).div_ceil(MAX_SILENCE_ANALYSIS_BUCKETS as u64) as i64)
+        .max(requested_window_ms)
+        .max(1);
+    let total_buckets = (span as u64).div_ceil(window_ms as u64) as usize;
+
+    let mut runs: Vec<AudioSegmentRun> = Vec::new();
+    let mut offset = 0usize;
+    while offset < total_buckets {
+        let count = (total_buckets - offset).min(MAX_PEAK_BUCKETS);
+        let chunk_start = start_ms + (offset as i64) * window_ms;
+        let chunk_end = (start_ms + ((offset + count) as i64) * window_ms).min(effective_end);
+        let peaks = match media.audio_peaks(chunk_start, chunk_end, count) {
+            Ok(peaks) => peaks,
+            Err(AudioPeaksError::Loading) => {
+                return fail_with(
+                    errors::REFUSED,
+                    "The audio is still loading; ask for a shorter range or wait.",
+                    json!({ "reason": "loading" }),
+                );
+            }
+            Err(AudioPeaksError::Unavailable) => return no_audio(),
+        };
+        let got = peaks.min.len().min(peaks.max.len());
+        for i in 0..got {
+            let b_start = start_ms + ((offset + i) as i64) * window_ms;
+            let b_end = (b_start + window_ms).min(effective_end);
+            let amp = peak_bucket_amp(peaks.min[i], peaks.max[i]);
+            let peak_db = amplitude_to_dbfs(amp);
+            let is_silence = peak_db < threshold_db;
+            let rms_norm = (f64::from(amp) / (32768.0 * std::f64::consts::SQRT_2)).min(1.0);
+            let energy = rms_norm * rms_norm;
+            if let Some(last) = runs.last_mut()
+                && last.is_silence == is_silence
+            {
+                last.end_ms = b_end;
+                last.max_amp = last.max_amp.max(amp);
+                last.energy_sum += energy;
+                last.bucket_count += 1;
+            } else {
+                runs.push(AudioSegmentRun {
+                    is_silence,
+                    start_ms: b_start,
+                    end_ms: b_end,
+                    max_amp: amp,
+                    energy_sum: energy,
+                    bucket_count: 1,
+                });
+            }
+        }
+        offset += count;
+    }
+
+    let run_count = runs.len();
+    if run_count >= 3 && min_silence_ms > 0 {
+        for (idx, run) in runs.iter_mut().enumerate() {
+            if idx > 0
+                && idx + 1 < run_count
+                && run.is_silence
+                && run.duration_ms() < min_silence_ms
+            {
+                run.is_silence = false;
+            }
+        }
+        runs = coalesce_runs(runs);
+    }
+
+    if min_speech_ms > 0 {
+        for run in &mut runs {
+            if !run.is_silence && run.duration_ms() < min_speech_ms {
+                run.is_silence = true;
+            }
+        }
+        runs = coalesce_runs(runs);
+    }
+
+    let filtered: Vec<&AudioSegmentRun> = runs
+        .iter()
+        .filter(|r| match kind_filter {
+            "silence" => r.is_silence,
+            "speech" => !r.is_silence,
+            _ => true,
+        })
+        .collect();
+    let total = filtered.len();
+    let truncated = total > limit;
+    let segments: Vec<Value> = filtered
+        .into_iter()
+        .take(limit)
+        .map(|r| {
+            json!({
+                "kind": if r.is_silence { "silence" } else { "speech" },
+                "startMs": r.start_ms,
+                "endMs": r.end_ms,
+                "durationMs": r.duration_ms(),
+                "peakDb": r.peak_db(),
+                "rmsDb": r.rms_db(),
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "startMs": start_ms,
+        "endMs": effective_end,
+        "thresholdDb": round_db(threshold_db),
+        "minSilenceMs": min_silence_ms,
+        "minSpeechMs": min_speech_ms,
+        "windowMs": window_ms,
+        "segments": segments,
+        "total": total,
+        "truncated": truncated,
+    }))
 }
 
 const MOST_FRAMES: u64 = 256;

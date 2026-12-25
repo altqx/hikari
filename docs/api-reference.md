@@ -155,6 +155,11 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `media.burn_clip` | read | 1 | 0.1.0 | Hardsubs a bounded preview clip (up to 60 s default, 180 s max) into ai/clips/ using HikariSub's exact libass/VSFilterMod viewport renderer or the clean ASCII-staged ffmpeg libass fast path. |
 | `clips.list` | read | 1 | 0.1.0 | Lists clips currently stored in the confined ai/clips/ scratch store. |
 | `clips.read` | read | 1 | 0.1.0 | Reads a clip from the confined ai/clips/ scratch store by clipId as base64. |
+| `audio.silence_segments` | read | 1 | 0.1.0 | Detects speech and silence intervals over a time window from the open audio peak pyramid. |
+| `timing.snap_to_keyframes` | write | 1 | 0.1.0 | Snaps selected or filtered Lines to nearby video keyframes within configurable lead-in, lead-out, and max-snap thresholds in one atomic undo step. |
+| `timing.fix_overlaps` | write | 1 | 0.1.0 | Resolves unintentional dialogue overlaps across selected or filtered Lines in one atomic undo step. |
+| `timing.apply_lead` | write | 1 | 0.1.0 | Applies lead-in, lead-out, minimum gap enforcement, gap closing, or uniform time shift across selected or filtered Lines in one atomic undo step. |
+| `align.run` | write | 1 | 0.1.0 | Runs a configured external forced aligner (WhisperX or MFA) off the UI thread with cancellation, dry-run preview, and single-step atomic undo commit. |
 
 ### `documents.list`
 
@@ -806,6 +811,10 @@ The keyframes from one time to another, each with its start time.
 | --- | --- | --- | --- |
 | `from` | integer |  | Milliseconds. Default 0. At least 0. |
 | `to` | integer |  | Milliseconds. Default: the end. At least 0. |
+| `startMs` | integer |  | Window start in milliseconds (alias for from). At least 0. |
+| `endMs` | integer |  | Window end in milliseconds (alias for to). At least 0. |
+| `limit` | integer |  | Maximum keyframes to return (default 500). From 1 to 500. |
+| `includeDetails` | boolean |  | Include ptsMs and type fields on each keyframe entry. |
 
 **Result**
 
@@ -814,6 +823,8 @@ The keyframes from one time to another, each with its start time.
 | `keyframes` | array of objects | yes | At most 500 items. |
 | `keyframes[].frame` | integer | yes | At least 0. |
 | `keyframes[].time` | integer | yes |  |
+| `keyframes[].ptsMs` | integer |  | Exact PTS timestamp in milliseconds. At least 0. |
+| `keyframes[].type` | one of `keyframe` or `scene_cut` |  | Keyframe classification. |
 | `total` | integer | yes | Every keyframe in the range; the first 500 are listed. At least 0. |
 
 ### `video.frames`
@@ -892,9 +903,12 @@ The lowest and highest 16-bit sample in each of `buckets` equal slices of a time
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `start` | integer | yes | At least 0. |
-| `end` | integer | yes | At least 1. |
+| `start` | integer |  | At least 0. |
+| `end` | integer |  | At least 1. |
 | `buckets` | integer |  | Default 256. From 1 to 4096. |
+| `startMs` | integer |  | Window start in milliseconds (alias for start). At least 0. |
+| `endMs` | integer |  | Window end in milliseconds (alias for end). At least 1. |
+| `includeDb` | boolean |  | Include peakDb and rmsDb dBFS arrays in the result. |
 
 **Result**
 
@@ -904,6 +918,8 @@ The lowest and highest 16-bit sample in each of `buckets` equal slices of a time
 | `end` | integer | yes |  |
 | `min` | array of integer | yes |  |
 | `max` | array of integer | yes |  |
+| `peakDb` | array of number |  | Per-bucket peak amplitude in dBFS (floor -96). |
+| `rmsDb` | array of number |  | Per-bucket RMS level in dBFS (floor -96). |
 
 ### `files.list`
 
@@ -3856,6 +3872,247 @@ Reads a clip from the confined ai/clips/ scratch store by clipId as base64.
 | `width` | integer |  |  |
 | `height` | integer |  |  |
 | `data` | string | yes |  |
+
+### `audio.silence_segments`
+
+Read. Since version 1.
+
+Detects speech and silence intervals over a time window from the open audio peak pyramid.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `startMs` | integer |  | Window start in milliseconds; defaults to 0. At least 0. |
+| `endMs` | integer |  | Window end in milliseconds; defaults to audio duration. At least 1. |
+| `thresholdDb` | number |  | Silence threshold in dBFS; defaults to -40. From -96 to 0. |
+| `minSilenceMs` | integer |  | Minimum silence interval duration in milliseconds; defaults to 300. From 10 to 60000. |
+| `minSpeechMs` | integer |  | Minimum speech interval duration in milliseconds; defaults to 100. From 0 to 60000. |
+| `windowMs` | integer |  | Analysis bucket duration in milliseconds; defaults to 20. From 10 to 500. |
+| `kind` | one of `all`, `silence` or `speech` |  | Filter returned segments; defaults to all. |
+| `limit` | integer |  | Maximum segments to return; defaults to 500. From 1 to 1000. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `startMs` | integer | yes | At least 0. |
+| `endMs` | integer | yes | At least 0. |
+| `thresholdDb` | number | yes |  |
+| `minSilenceMs` | integer | yes | At least 0. |
+| `minSpeechMs` | integer | yes | At least 0. |
+| `windowMs` | integer | yes | At least 1. |
+| `segments` | array of objects | yes |  |
+| `segments[].kind` | one of `silence` or `speech` | yes |  |
+| `segments[].startMs` | integer | yes | At least 0. |
+| `segments[].endMs` | integer | yes | At least 0. |
+| `segments[].durationMs` | integer | yes | At least 0. |
+| `segments[].peakDb` | number | yes |  |
+| `segments[].rmsDb` | number | yes |  |
+| `total` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+
+### `timing.snap_to_keyframes`
+
+Write. Since version 1.
+
+Snaps selected or filtered Lines to nearby video keyframes within configurable lead-in, lead-out, and max-snap thresholds in one atomic undo step.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `revision` | [Revision](#revision) |  | Optional concurrency check against the current revision. |
+| `name` | string |  | History and AI review label for the undo step. 1 to 120 characters. |
+| `dryRun` | boolean |  | Preview changes without modifying the Document; defaults to false. |
+| `lines` | array of [LineId](#lineid) |  | Explicit Line ids to target. 1 to 5000 items. |
+| `scope` | one of `selected` or `all` |  | Target selected Lines or all Lines when lines is omitted. |
+| `styles` | array of string |  | Optional style names filter. |
+| `actors` | array of string |  | Optional actor names filter. |
+| `includeComments` | boolean |  | Include commented Lines; defaults to false. |
+| `startMs` | integer |  | Only include Lines overlapping at or after this millisecond timestamp. At least 0. |
+| `endMs` | integer |  | Only include Lines overlapping at or before this millisecond timestamp. At least 0. |
+| `maxSnapMs` | integer |  | Symmetric default keyframe snap distance in ms; defaults to 250. From 0 to 5000. |
+| `beforeStartMs` | integer |  | Max ms before start to snap; defaults to maxSnapMs. From 0 to 5000. |
+| `afterStartMs` | integer |  | Max ms after start to snap; defaults to maxSnapMs. From 0 to 5000. |
+| `beforeEndMs` | integer |  | Max ms before end to snap; defaults to maxSnapMs. From 0 to 5000. |
+| `afterEndMs` | integer |  | Max ms after end to snap; defaults to maxSnapMs. From 0 to 5000. |
+| `leadInMs` | integer |  | Extra lead-in search window before start in ms; defaults to 0. From 0 to 2000. |
+| `leadOutMs` | integer |  | Extra lead-out search window after end in ms; defaults to 0. From 0 to 2000. |
+| `edges` | one of `both`, `start` or `end` |  | Which edges to snap; defaults to both. |
+| `minDurationMs` | integer |  | Minimum preserved Line duration in ms; defaults to 100. From 10 to 10000. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `dryRun` | boolean | yes |  |
+| `changed` | boolean | yes |  |
+| `scannedCount` | integer | yes | At least 0. |
+| `affectedCount` | integer | yes | At least 0. |
+| `snappedStarts` | integer | yes | At least 0. |
+| `snappedEnds` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+| `changes` | array of objects | yes |  |
+| `changes[].line` | [LineId](#lineid) | yes |  |
+| `changes[].beforeStartMs` | integer | yes | At least 0. |
+| `changes[].beforeEndMs` | integer | yes | At least 0. |
+| `changes[].afterStartMs` | integer | yes | At least 0. |
+| `changes[].afterEndMs` | integer | yes | At least 0. |
+| `changes[].startKeyframe` | integer |  | At least 0. |
+| `changes[].endKeyframe` | integer |  | At least 0. |
+
+### `timing.fix_overlaps`
+
+Write. Since version 1.
+
+Resolves unintentional dialogue overlaps across selected or filtered Lines in one atomic undo step.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `revision` | [Revision](#revision) |  | Optional concurrency check against the current revision. |
+| `name` | string |  | History and AI review label for the undo step. 1 to 120 characters. |
+| `dryRun` | boolean |  | Preview changes without modifying the Document; defaults to false. |
+| `lines` | array of [LineId](#lineid) |  | Explicit Line ids to target. 1 to 5000 items. |
+| `scope` | one of `selected` or `all` |  | Target selected Lines or all Lines when lines is omitted. |
+| `styles` | array of string |  | Optional style names filter. |
+| `actors` | array of string |  | Optional actor names filter. |
+| `includeComments` | boolean |  | Include commented Lines; defaults to false. |
+| `startMs` | integer |  | Only include Lines overlapping at or after this millisecond timestamp. At least 0. |
+| `endMs` | integer |  | Only include Lines overlapping at or before this millisecond timestamp. At least 0. |
+| `strategy` | one of `trim_previous`, `trim_next`, `midpoint` or `shift_next` |  | Overlap resolution strategy; defaults to trim_previous. |
+| `minGapMs` | integer |  | Minimum gap to enforce between consecutive Lines in ms; defaults to 0. From 0 to 5000. |
+| `maxOverlapMs` | integer |  | Only fix overlaps up to this duration in ms, leaving larger simultaneous overlaps untouched. From 1 to 60000. |
+| `minDurationMs` | integer |  | Minimum preserved Line duration in ms; defaults to 100. From 10 to 10000. |
+| `sameStyleOnly` | boolean |  | Only resolve overlaps between Lines sharing the same style; defaults to false. |
+| `sameLayerOnly` | boolean |  | Only resolve overlaps on the same layer; defaults to true. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `dryRun` | boolean | yes |  |
+| `changed` | boolean | yes |  |
+| `scannedCount` | integer | yes | At least 0. |
+| `overlapsFound` | integer | yes | At least 0. |
+| `overlapsFixed` | integer | yes | At least 0. |
+| `overlapsSkipped` | integer | yes | At least 0. |
+| `affectedCount` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+| `changes` | array of objects | yes |  |
+| `changes[].line` | [LineId](#lineid) | yes |  |
+| `changes[].beforeStartMs` | integer | yes | At least 0. |
+| `changes[].beforeEndMs` | integer | yes | At least 0. |
+| `changes[].afterStartMs` | integer | yes | At least 0. |
+| `changes[].afterEndMs` | integer | yes | At least 0. |
+
+### `timing.apply_lead`
+
+Write. Since version 1.
+
+Applies lead-in, lead-out, minimum gap enforcement, gap closing, or uniform time shift across selected or filtered Lines in one atomic undo step.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `revision` | [Revision](#revision) |  | Optional concurrency check against the current revision. |
+| `name` | string |  | History and AI review label for the undo step. 1 to 120 characters. |
+| `dryRun` | boolean |  | Preview changes without modifying the Document; defaults to false. |
+| `lines` | array of [LineId](#lineid) |  | Explicit Line ids to target. 1 to 5000 items. |
+| `scope` | one of `selected` or `all` |  | Target selected Lines or all Lines when lines is omitted. |
+| `styles` | array of string |  | Optional style names filter. |
+| `actors` | array of string |  | Optional actor names filter. |
+| `includeComments` | boolean |  | Include commented Lines; defaults to false. |
+| `startMs` | integer |  | Only include Lines overlapping at or after this millisecond timestamp. At least 0. |
+| `endMs` | integer |  | Only include Lines overlapping at or before this millisecond timestamp. At least 0. |
+| `leadInMs` | integer |  | Milliseconds to extend start earlier (negative trims later); defaults to 0. From -10000 to 10000. |
+| `leadOutMs` | integer |  | Milliseconds to extend end later (negative trims earlier); defaults to 0. From -10000 to 10000. |
+| `shiftMs` | integer |  | Uniform shift applied to both start and end in ms; defaults to 0. From -3600000 to 3600000. |
+| `minGapMs` | integer |  | Minimum gap to enforce between consecutive Lines in ms. From 0 to 5000. |
+| `maxGapCloseMs` | integer |  | Close gaps between consecutive Lines up to this duration in ms. From 0 to 5000. |
+| `preventOverlaps` | boolean |  | Clamp lead-in and lead-out against non-overlapping neighbours; defaults to true. |
+| `minDurationMs` | integer |  | Minimum preserved Line duration in ms; defaults to 100. From 10 to 10000. |
+| `shiftTagTimes` | boolean |  | Adjust \move, \t, and \fad tag timings when lead-in shifts line start; defaults to false. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `dryRun` | boolean | yes |  |
+| `changed` | boolean | yes |  |
+| `scannedCount` | integer | yes | At least 0. |
+| `affectedCount` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+| `changes` | array of objects | yes |  |
+| `changes[].line` | [LineId](#lineid) | yes |  |
+| `changes[].beforeStartMs` | integer | yes | At least 0. |
+| `changes[].beforeEndMs` | integer | yes | At least 0. |
+| `changes[].afterStartMs` | integer | yes | At least 0. |
+| `changes[].afterEndMs` | integer | yes | At least 0. |
+
+### `align.run`
+
+Write. Since version 1.
+
+Runs a configured external forced aligner (WhisperX or MFA) off the UI thread with cancellation, dry-run preview, and single-step atomic undo commit.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `revision` | [Revision](#revision) |  | Optional concurrency check against the current revision. |
+| `name` | string |  | History and AI review label for the undo step. 1 to 120 characters. |
+| `dryRun` | boolean |  | Preview changes without modifying the Document; defaults to false. |
+| `lines` | array of [LineId](#lineid) |  | Explicit Line ids to target. 1 to 1000 items. |
+| `scope` | one of `selected` or `all` |  | Target selected Lines or all Lines when lines is omitted. |
+| `styles` | array of string |  | Optional style names filter. |
+| `actors` | array of string |  | Optional actor names filter. |
+| `includeComments` | boolean |  | Include commented Lines; defaults to false. |
+| `startMs` | integer |  | Only include Lines overlapping at or after this millisecond timestamp. At least 0. |
+| `endMs` | integer |  | Only include Lines overlapping at or before this millisecond timestamp. At least 0. |
+| `program` | one of `auto`, `whisperx` or `mfa` |  | External aligner binary to invoke; defaults to auto. |
+| `language` | string |  | WhisperX language code such as ja or en. At most 32 characters. |
+| `dictionary` | string |  | MFA pronunciation dictionary name. At most 200 characters. |
+| `acousticModel` | string |  | MFA acoustic model name. At most 200 characters. |
+| `paddingMs` | integer |  | Optional padding added before start and after end in ms; defaults to 0. From 0 to 1000. |
+| `minDurationMs` | integer |  | Minimum preserved Line duration in ms; defaults to 100. From 10 to 10000. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `program` | one of `whisperx` or `mfa` | yes |  |
+| `dryRun` | boolean | yes |  |
+| `changed` | boolean | yes |  |
+| `scannedCount` | integer | yes | At least 0. |
+| `affectedCount` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+| `words` | array of objects | yes |  |
+| `words[].text` | string | yes |  |
+| `words[].startMs` | integer | yes | At least 0. |
+| `words[].endMs` | integer | yes | At least 0. |
+| `changes` | array of objects | yes |  |
+| `changes[].line` | [LineId](#lineid) | yes |  |
+| `changes[].beforeStartMs` | integer | yes | At least 0. |
+| `changes[].beforeEndMs` | integer | yes | At least 0. |
+| `changes[].afterStartMs` | integer | yes | At least 0. |
+| `changes[].afterEndMs` | integer | yes | At least 0. |
+| `changes[].matchedWords` | integer |  | At least 0. |
 
 ## Events
 

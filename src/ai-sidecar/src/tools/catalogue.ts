@@ -14,6 +14,7 @@ export const kGroups = {
     translate: "Translation passes, the glossary, characters and tag rules.",
     karaoke: "Karaoke: audio peaks and vocal onsets; splitting, timing and snapping syllables; the kanji timer and " +
         "furigana; the karaoke check; the templater's preview and apply; the user's own forced aligner.",
+    timing: "Timing & alignment: silence detection, keyframe snapping, overlap fixing, lead/shift and forced alignment.",
     automation: "Automation macros and AI-written Lua.",
     hss: ".hss check and patch.",
     effects: "The node-effect editor's node types and graphs, and a .hss's generated lines.",
@@ -221,6 +222,11 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "mux.cut": { group: "media", annotations: { destructiveHint: false, idempotentHint: false } },
     "mux.run": { group: "media", annotations: { destructiveHint: false, idempotentHint: false } },
     "media.burn_clip": { group: "media" },
+    "audio.silence_segments": { group: "timing" },
+    "timing.snap_to_keyframes": { group: "timing", annotations: { destructiveHint: false, idempotentHint: true } },
+    "timing.fix_overlaps": { group: "timing", annotations: { destructiveHint: false, idempotentHint: true } },
+    "timing.apply_lead": { group: "timing", annotations: { destructiveHint: false, idempotentHint: false } },
+    "align.run": { group: "timing", annotations: { destructiveHint: false, idempotentHint: false } },
 };
 
 /**

@@ -250,6 +250,7 @@ pub(crate) enum OpKind {
     VideoSetKeyframes,
     AudioInfo,
     AudioPeaks,
+    AudioSilenceSegments,
     MediaActive,
     MediaInspect,
     MediaExtractAudio,
@@ -291,6 +292,10 @@ pub(crate) enum OpKind {
     FontsSearch,
     FontsCollect,
     FontsAttach,
+    TimingSnapToKeyframes,
+    TimingFixOverlaps,
+    TimingApplyLead,
+    AlignRun,
     Delegate,
 }
 
@@ -405,6 +410,7 @@ impl OpKind {
             "video.set_keyframes" => Self::VideoSetKeyframes,
             "audio.info" => Self::AudioInfo,
             "audio.peaks" => Self::AudioPeaks,
+            "audio.silence_segments" => Self::AudioSilenceSegments,
             "media.active" => Self::MediaActive,
             "media.inspect" => Self::MediaInspect,
             "media.extract_audio" => Self::MediaExtractAudio,
@@ -446,6 +452,10 @@ impl OpKind {
             "fonts.search" => Self::FontsSearch,
             "fonts.collect" => Self::FontsCollect,
             "fonts.attach" => Self::FontsAttach,
+            "timing.snap_to_keyframes" => Self::TimingSnapToKeyframes,
+            "timing.fix_overlaps" => Self::TimingFixOverlaps,
+            "timing.apply_lead" => Self::TimingApplyLead,
+            "align.run" => Self::AlignRun,
             _ => Self::Delegate,
         }
     }
@@ -632,6 +642,11 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "media.burn_clip" => Some(146),
         "clips.list" => Some(147),
         "clips.read" => Some(148),
+        "audio.silence_segments" => Some(149),
+        "timing.snap_to_keyframes" => Some(150),
+        "timing.fix_overlaps" => Some(151),
+        "timing.apply_lead" => Some(152),
+        "align.run" => Some(153),
         _ => None,
     }
 }
@@ -1512,7 +1527,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 149);
+        assert_eq!(reg.operations().len(), 154);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);

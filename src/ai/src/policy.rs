@@ -178,6 +178,7 @@ pub const READ_OPERATIONS: &[&str] = &[
     "api.version",
     "audio.info",
     "audio.peaks",
+    "audio.silence_segments",
     "automation.macros",
     "blocks.list",
     "clips.list",
@@ -406,15 +407,15 @@ where
             };
         }
     }
-    if operation == "karaoke.align" {
-        let program = if string_at(params, "program") == "mfa" {
-            "the Montreal Forced Aligner"
-        } else {
-            "WhisperX"
+    if matches!(operation, "karaoke.align" | "align.run") {
+        let program = match string_at(params, "program") {
+            "mfa" => "the Montreal Forced Aligner",
+            "whisperx" => "WhisperX",
+            _ => "your configured forced aligner",
         };
         return RiskCheck {
             risk: Risk::Programs,
-            reason: format!("It runs {program}, a program you installed, on the song's audio."),
+            reason: format!("It runs {program}, a program you installed, on the audio."),
         };
     }
     if operation == "commands.run" {
@@ -894,6 +895,16 @@ mod tests {
                 Risk::Programs
             );
         }
+        for prog in ["auto", "whisperx", "mfa"] {
+            assert_eq!(
+                risk_of("align.run", json!({"program": prog})),
+                Risk::Programs
+            );
+        }
+        assert!(!asks_permission("audio.silence_segments"));
+        assert!(asks_permission("timing.snap_to_keyframes"));
+        assert!(asks_permission("timing.fix_overlaps"));
+        assert!(asks_permission("timing.apply_lead"));
         assert_eq!(risk_of("karaoke.apply_template", json!({})), Risk::Programs);
         assert_eq!(
             risk_of(

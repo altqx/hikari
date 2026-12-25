@@ -643,10 +643,14 @@ function Change:set_info(key, value) end
 ---@class hikari.VideoKeyframesParams
 ---@field from? integer Milliseconds. Default 0.
 ---@field to? integer Milliseconds. Default: the end.
+---@field startMs? integer Window start in milliseconds (alias for from).
+---@field endMs? integer Window end in milliseconds (alias for to).
+---@field limit? integer Maximum keyframes to return (default 500).
+---@field includeDetails? boolean Include ptsMs and type fields on each keyframe entry.
 
 ---The result of video.keyframes.
 ---@class hikari.VideoKeyframesResult
----@field keyframes { frame: integer, time: integer }[]
+---@field keyframes { frame: integer, time: integer, ptsMs?: integer, type?: "keyframe"|"scene_cut" }[]
 ---@field total integer Every keyframe in the range; the first 500 are listed.
 
 ---The params of video.frames.
@@ -688,9 +692,12 @@ function Change:set_info(key, value) end
 
 ---The params of audio.peaks.
 ---@class hikari.AudioPeaksParams
----@field start integer
----@field end integer
+---@field start? integer
+---@field end? integer
 ---@field buckets? integer Default 256.
+---@field startMs? integer Window start in milliseconds (alias for start).
+---@field endMs? integer Window end in milliseconds (alias for end).
+---@field includeDb? boolean Include peakDb and rmsDb dBFS arrays in the result.
 
 ---The result of audio.peaks.
 ---@class hikari.AudioPeaksResult
@@ -698,6 +705,8 @@ function Change:set_info(key, value) end
 ---@field end integer
 ---@field min integer[]
 ---@field max integer[]
+---@field peakDb? number[] Per-bucket peak amplitude in dBFS (floor -96).
+---@field rmsDb? number[] Per-bucket RMS level in dBFS (floor -96).
 
 ---The params of files.list.
 ---@class hikari.FilesListParams
@@ -1983,6 +1992,359 @@ function Change:set_info(key, value) end
 ---@field blockCount integer
 ---@field compiledLines? integer
 
+---The params of media.inspect.
+---@class hikari.MediaInspectParams
+---@field file? string A granted file handle.
+---@field folder? string A granted folder handle.
+---@field path? string A relative file path inside folder.
+---@field includeKeyframes? boolean Include active video keyframes when available.
+---@field includeChapters? boolean Include container chapters (default true).
+
+---The result of media.inspect.
+---@class hikari.MediaInspectResult
+---@field source string
+---@field container string
+---@field title? string|hikari.Null
+---@field durationMs? integer|hikari.Null
+---@field width? integer|hikari.Null
+---@field height? integer|hikari.Null
+---@field fps? number|hikari.Null
+---@field tracks { id: integer, type: string, codec: string, name?: string, language?: string, default?: boolean, forced?: boolean, width?: integer, height?: integer, fps?: number, sampleRate?: integer, channels?: integer, bytes?: integer }[]
+---@field chapters { startMs: integer, endMs?: integer|hikari.Null, title?: string }[]
+---@field attachments { id: integer, fileName: string, contentType: string, size: integer, description?: string }[]
+---@field embeddedSubtitles { id: integer, type: string, codec: string, name?: string, language?: string, default?: boolean, forced?: boolean }[]
+---@field keyframes? integer[]
+
+---The params of media.extract_audio.
+---@class hikari.MediaExtractAudioParams
+---@field startMs integer Clip start timestamp in milliseconds.
+---@field endMs integer Clip end timestamp in milliseconds.
+---@field format? "wav"|"mp3"|"opus" Output audio format (default wav).
+---@field track? integer Zero-based audio stream index.
+---@field sampleRate? integer Optional output sample rate in Hz.
+---@field channels? integer Optional channel count (1 or 2).
+---@field inlineAudio? boolean Include base64 audio bytes when clip size is at most 8 MiB.
+---@field file? string Optional granted media file handle.
+---@field folder? string Optional granted folder handle.
+---@field path? string Relative media path inside folder.
+
+---The result of media.extract_audio.
+---@class hikari.MediaExtractAudioResult
+---@field clipId string
+---@field uri string
+---@field mimeType string
+---@field durationMs integer
+---@field bytes integer
+---@field format "wav"|"mp3"|"opus"
+---@field data? string
+
+---The params of mux.plan.
+---@class hikari.MuxPlanParams
+---@field folder? string Optional granted output folder handle.
+---@field path? string Optional relative output .mkv/.webm path inside folder.
+---@field document? hikari.DocumentId Subtitle Document to include (defaults to active).
+---@field videoFile? string Optional granted source video file handle.
+---@field videoFolder? string Optional granted folder handle for the source video.
+---@field videoPath? string Relative source video path inside videoFolder.
+---@field subtitleLanguage? string BCP 47 / ISO 639 subtitle track language.
+---@field subtitleName? string Subtitle track name.
+---@field title? string Output Matroska segment title.
+---@field includeFonts? boolean Collect and attach fonts used by the subtitles (default true).
+---@field chapters? "video"|"none" Chapter source selection.
+---@field startMs? integer Optional cut start timestamp in milliseconds.
+---@field endMs? integer Optional cut end timestamp in milliseconds.
+---@field split? string Optional mkvmerge --split expression.
+---@field keepSourceSubtitles? boolean Keep existing subtitle tracks from source video.
+---@field trackIds? integer[] Explicit source track IDs to keep.
+
+---The result of mux.plan.
+---@class hikari.MuxPlanResult
+---@field outputPath string
+---@field container string
+---@field sourceContainer? string
+---@field isCut boolean
+---@field split? string|hikari.Null
+---@field tracks { sourceTrackId: integer, type: string, codec: string, keep: boolean, fromSource: boolean, language?: string, name?: string }[]
+---@field attachments { name: string, mimeType: string, isFont: boolean, keep: boolean }[]
+---@field missingFonts string[]
+---@field warnings string[]
+---@field argv string[]
+
+---The params of mux.cut.
+---@class hikari.MuxCutParams
+---@field folder string Granted writable output folder handle.
+---@field path string Relative output .mkv/.webm path inside folder.
+---@field startMs integer Segment start timestamp in milliseconds.
+---@field endMs integer Segment end timestamp in milliseconds.
+---@field document? hikari.DocumentId Subtitle Document to include (defaults to active).
+---@field videoFile? string Optional granted source video file handle.
+---@field videoFolder? string Optional granted folder handle for the source video.
+---@field videoPath? string Relative source video path inside videoFolder.
+---@field subtitleLanguage? string BCP 47 / ISO 639 subtitle track language.
+---@field subtitleName? string Subtitle track name.
+---@field title? string Output Matroska segment title.
+---@field includeFonts? boolean Collect and attach fonts used by the subtitles (default true).
+---@field chapters? "video"|"none" Chapter source selection.
+---@field keepSourceSubtitles? boolean Keep existing subtitle tracks from source video.
+---@field trackIds? integer[] Explicit source track IDs to keep.
+---@field overwrite? boolean Allow replacing an existing output file (default false).
+
+---The result of mux.cut.
+---@class hikari.MuxCutResult
+---@field outputPath string
+---@field outputs string[]
+---@field bytes integer
+---@field durationMs? integer
+---@field split? string
+---@field warnings string[]
+---@field crc32? string|hikari.Null
+---@field trackCount integer
+---@field attachmentCount integer
+
+---The params of mux.run.
+---@class hikari.MuxRunParams
+---@field folder string Granted writable output folder handle.
+---@field path string Relative output .mkv/.webm path inside folder.
+---@field document? hikari.DocumentId Subtitle Document to include (defaults to active).
+---@field videoFile? string Optional granted source video file handle.
+---@field videoFolder? string Optional granted folder handle for the source video.
+---@field videoPath? string Relative source video path inside videoFolder.
+---@field subtitleLanguage? string BCP 47 / ISO 639 subtitle track language.
+---@field subtitleName? string Subtitle track name.
+---@field title? string Output Matroska segment title.
+---@field includeFonts? boolean Collect and attach fonts used by the subtitles (default true).
+---@field chapters? "video"|"none" Chapter source selection.
+---@field startMs? integer Optional cut start timestamp in milliseconds.
+---@field endMs? integer Optional cut end timestamp in milliseconds.
+---@field split? string Optional mkvmerge --split expression.
+---@field keepSourceSubtitles? boolean Keep existing subtitle tracks from source video.
+---@field trackIds? integer[] Explicit source track IDs to keep.
+---@field overwrite? boolean Allow replacing an existing output file (default false).
+
+---The result of mux.run.
+---@class hikari.MuxRunResult
+---@field outputPath string
+---@field outputs string[]
+---@field bytes integer
+---@field durationMs? integer
+---@field split? string
+---@field warnings string[]
+---@field crc32? string|hikari.Null
+---@field trackCount integer
+---@field attachmentCount integer
+
+---The params of media.burn_clip.
+---@class hikari.MediaBurnClipParams
+---@field startMs integer Clip start timestamp in milliseconds.
+---@field endMs integer Clip end timestamp in milliseconds.
+---@field maxDurationMs? integer Optional duration cap override up to 180000 ms (default 60000).
+---@field document? hikari.DocumentId Subtitle Document to burn (defaults to active).
+---@field line? hikari.LineId Burn only this Line when given.
+---@field renderer? "active"|"libass"|"vsfiltermod"|"ffmpeg-libass" Subtitle renderer to use (default active).
+---@field mode? "exact"|"fast" exact pipes HikariSub's renderer into ffmpeg for 100% viewport parity; fast uses ASCII-staged ffmpeg ass filter (libass only).
+---@field format? "mp4"|"webm" Output container format (default mp4).
+---@field maxHeight? integer Maximum output height in pixels (default 720).
+---@field includeAudio? boolean Include sliced source audio in the clip (default true).
+---@field file? string Optional granted video file handle.
+---@field folder? string Optional granted folder handle.
+---@field path? string Relative video path inside folder.
+
+---The result of media.burn_clip.
+---@class hikari.MediaBurnClipResult
+---@field clipId string
+---@field uri string
+---@field mimeType string
+---@field durationMs integer
+---@field bytes integer
+---@field width? integer
+---@field height? integer
+---@field fps? number
+---@field renderer string
+---@field mode "exact"|"fast"
+---@field format "mp4"|"webm"
+
+---The params of clips.list.
+---@alias hikari.ClipsListParams table<string, any>
+
+---The result of clips.list.
+---@class hikari.ClipsListResult
+---@field clips { clipId: string, uri: string, mimeType: string, durationMs: integer, bytes: integer, renderer?: string, width?: integer, height?: integer }[]
+
+---The params of clips.read.
+---@class hikari.ClipsReadParams
+---@field clipId string Clip identifier from ai/clips/.
+
+---The result of clips.read.
+---@class hikari.ClipsReadResult
+---@field clipId string
+---@field uri string
+---@field mimeType string
+---@field durationMs integer
+---@field bytes integer
+---@field renderer? string
+---@field width? integer
+---@field height? integer
+---@field data string
+
+---The params of audio.silence_segments.
+---@class hikari.AudioSilenceSegmentsParams
+---@field startMs? integer Window start in milliseconds; defaults to 0.
+---@field endMs? integer Window end in milliseconds; defaults to audio duration.
+---@field thresholdDb? number Silence threshold in dBFS; defaults to -40.
+---@field minSilenceMs? integer Minimum silence interval duration in milliseconds; defaults to 300.
+---@field minSpeechMs? integer Minimum speech interval duration in milliseconds; defaults to 100.
+---@field windowMs? integer Analysis bucket duration in milliseconds; defaults to 20.
+---@field kind? "all"|"silence"|"speech" Filter returned segments; defaults to all.
+---@field limit? integer Maximum segments to return; defaults to 500.
+
+---The result of audio.silence_segments.
+---@class hikari.AudioSilenceSegmentsResult
+---@field startMs integer
+---@field endMs integer
+---@field thresholdDb number
+---@field minSilenceMs integer
+---@field minSpeechMs integer
+---@field windowMs integer
+---@field segments { kind: "silence"|"speech", startMs: integer, endMs: integer, durationMs: integer, peakDb: number, rmsDb: number }[]
+---@field total integer
+---@field truncated boolean
+
+---The params of timing.snap_to_keyframes.
+---@class hikari.TimingSnapToKeyframesParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field revision? hikari.Revision Optional concurrency check against the current revision.
+---@field name? string History and AI review label for the undo step.
+---@field dryRun? boolean Preview changes without modifying the Document; defaults to false.
+---@field lines? hikari.LineId[] Explicit Line ids to target.
+---@field scope? "selected"|"all" Target selected Lines or all Lines when lines is omitted.
+---@field styles? string[] Optional style names filter.
+---@field actors? string[] Optional actor names filter.
+---@field includeComments? boolean Include commented Lines; defaults to false.
+---@field startMs? integer Only include Lines overlapping at or after this millisecond timestamp.
+---@field endMs? integer Only include Lines overlapping at or before this millisecond timestamp.
+---@field maxSnapMs? integer Symmetric default keyframe snap distance in ms; defaults to 250.
+---@field beforeStartMs? integer Max ms before start to snap; defaults to maxSnapMs.
+---@field afterStartMs? integer Max ms after start to snap; defaults to maxSnapMs.
+---@field beforeEndMs? integer Max ms before end to snap; defaults to maxSnapMs.
+---@field afterEndMs? integer Max ms after end to snap; defaults to maxSnapMs.
+---@field leadInMs? integer Extra lead-in search window before start in ms; defaults to 0.
+---@field leadOutMs? integer Extra lead-out search window after end in ms; defaults to 0.
+---@field edges? "both"|"start"|"end" Which edges to snap; defaults to both.
+---@field minDurationMs? integer Minimum preserved Line duration in ms; defaults to 100.
+
+---The result of timing.snap_to_keyframes.
+---@class hikari.TimingSnapToKeyframesResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field dryRun boolean
+---@field changed boolean
+---@field scannedCount integer
+---@field affectedCount integer
+---@field snappedStarts integer
+---@field snappedEnds integer
+---@field truncated boolean
+---@field changes { line: hikari.LineId, beforeStartMs: integer, beforeEndMs: integer, afterStartMs: integer, afterEndMs: integer, startKeyframe?: integer, endKeyframe?: integer }[]
+
+---The params of timing.fix_overlaps.
+---@class hikari.TimingFixOverlapsParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field revision? hikari.Revision Optional concurrency check against the current revision.
+---@field name? string History and AI review label for the undo step.
+---@field dryRun? boolean Preview changes without modifying the Document; defaults to false.
+---@field lines? hikari.LineId[] Explicit Line ids to target.
+---@field scope? "selected"|"all" Target selected Lines or all Lines when lines is omitted.
+---@field styles? string[] Optional style names filter.
+---@field actors? string[] Optional actor names filter.
+---@field includeComments? boolean Include commented Lines; defaults to false.
+---@field startMs? integer Only include Lines overlapping at or after this millisecond timestamp.
+---@field endMs? integer Only include Lines overlapping at or before this millisecond timestamp.
+---@field strategy? "trim_previous"|"trim_next"|"midpoint"|"shift_next" Overlap resolution strategy; defaults to trim_previous.
+---@field minGapMs? integer Minimum gap to enforce between consecutive Lines in ms; defaults to 0.
+---@field maxOverlapMs? integer Only fix overlaps up to this duration in ms, leaving larger simultaneous overlaps untouched.
+---@field minDurationMs? integer Minimum preserved Line duration in ms; defaults to 100.
+---@field sameStyleOnly? boolean Only resolve overlaps between Lines sharing the same style; defaults to false.
+---@field sameLayerOnly? boolean Only resolve overlaps on the same layer; defaults to true.
+
+---The result of timing.fix_overlaps.
+---@class hikari.TimingFixOverlapsResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field dryRun boolean
+---@field changed boolean
+---@field scannedCount integer
+---@field overlapsFound integer
+---@field overlapsFixed integer
+---@field overlapsSkipped integer
+---@field affectedCount integer
+---@field truncated boolean
+---@field changes { line: hikari.LineId, beforeStartMs: integer, beforeEndMs: integer, afterStartMs: integer, afterEndMs: integer }[]
+
+---The params of timing.apply_lead.
+---@class hikari.TimingApplyLeadParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field revision? hikari.Revision Optional concurrency check against the current revision.
+---@field name? string History and AI review label for the undo step.
+---@field dryRun? boolean Preview changes without modifying the Document; defaults to false.
+---@field lines? hikari.LineId[] Explicit Line ids to target.
+---@field scope? "selected"|"all" Target selected Lines or all Lines when lines is omitted.
+---@field styles? string[] Optional style names filter.
+---@field actors? string[] Optional actor names filter.
+---@field includeComments? boolean Include commented Lines; defaults to false.
+---@field startMs? integer Only include Lines overlapping at or after this millisecond timestamp.
+---@field endMs? integer Only include Lines overlapping at or before this millisecond timestamp.
+---@field leadInMs? integer Milliseconds to extend start earlier (negative trims later); defaults to 0.
+---@field leadOutMs? integer Milliseconds to extend end later (negative trims earlier); defaults to 0.
+---@field shiftMs? integer Uniform shift applied to both start and end in ms; defaults to 0.
+---@field minGapMs? integer Minimum gap to enforce between consecutive Lines in ms.
+---@field maxGapCloseMs? integer Close gaps between consecutive Lines up to this duration in ms.
+---@field preventOverlaps? boolean Clamp lead-in and lead-out against non-overlapping neighbours; defaults to true.
+---@field minDurationMs? integer Minimum preserved Line duration in ms; defaults to 100.
+---@field shiftTagTimes? boolean Adjust \move, \t, and \fad tag timings when lead-in shifts line start; defaults to false.
+
+---The result of timing.apply_lead.
+---@class hikari.TimingApplyLeadResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field dryRun boolean
+---@field changed boolean
+---@field scannedCount integer
+---@field affectedCount integer
+---@field truncated boolean
+---@field changes { line: hikari.LineId, beforeStartMs: integer, beforeEndMs: integer, afterStartMs: integer, afterEndMs: integer }[]
+
+---The params of align.run.
+---@class hikari.AlignRunParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field revision? hikari.Revision Optional concurrency check against the current revision.
+---@field name? string History and AI review label for the undo step.
+---@field dryRun? boolean Preview changes without modifying the Document; defaults to false.
+---@field lines? hikari.LineId[] Explicit Line ids to target.
+---@field scope? "selected"|"all" Target selected Lines or all Lines when lines is omitted.
+---@field styles? string[] Optional style names filter.
+---@field actors? string[] Optional actor names filter.
+---@field includeComments? boolean Include commented Lines; defaults to false.
+---@field startMs? integer Only include Lines overlapping at or after this millisecond timestamp.
+---@field endMs? integer Only include Lines overlapping at or before this millisecond timestamp.
+---@field program? "auto"|"whisperx"|"mfa" External aligner binary to invoke; defaults to auto.
+---@field language? string WhisperX language code such as ja or en.
+---@field dictionary? string MFA pronunciation dictionary name.
+---@field acousticModel? string MFA acoustic model name.
+---@field paddingMs? integer Optional padding added before start and after end in ms; defaults to 0.
+---@field minDurationMs? integer Minimum preserved Line duration in ms; defaults to 100.
+
+---The result of align.run.
+---@class hikari.AlignRunResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field program "whisperx"|"mfa"
+---@field dryRun boolean
+---@field changed boolean
+---@field scannedCount integer
+---@field affectedCount integer
+---@field truncated boolean
+---@field words { text: string, startMs: integer, endMs: integer }[]
+---@field changes { line: hikari.LineId, beforeStartMs: integer, beforeEndMs: integer, afterStartMs: integer, afterEndMs: integer, matchedWords?: integer }[]
+
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
 ---@field project hikari.Project
@@ -2458,7 +2820,7 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "video.frames", params: hikari.VideoFramesParams): hikari.VideoFramesResult?, hikari.Error?
 ---@overload fun(operation: "video.set_keyframes", params: hikari.VideoSetKeyframesParams): hikari.VideoSetKeyframesResult?, hikari.Error?
 ---@overload fun(operation: "audio.info", params?: hikari.AudioInfoParams): hikari.AudioInfoResult?, hikari.Error?
----@overload fun(operation: "audio.peaks", params: hikari.AudioPeaksParams): hikari.AudioPeaksResult?, hikari.Error?
+---@overload fun(operation: "audio.peaks", params?: hikari.AudioPeaksParams): hikari.AudioPeaksResult?, hikari.Error?
 ---@overload fun(operation: "files.list", params?: hikari.FilesListParams): hikari.FilesListResult?, hikari.Error?
 ---@overload fun(operation: "files.read", params?: hikari.FilesReadParams): hikari.FilesReadResult?, hikari.Error?
 ---@overload fun(operation: "files.write", params: hikari.FilesWriteParams): hikari.FilesWriteResult?, hikari.Error?
@@ -2566,6 +2928,19 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "media.active", params?: hikari.MediaActiveParams): hikari.MediaActiveResult?, hikari.Error?
 ---@overload fun(operation: "hss.check", params?: hikari.HssCheckParams): hikari.HssCheckResult?, hikari.Error?
 ---@overload fun(operation: "hss.patch", params: hikari.HssPatchParams): hikari.HssPatchResult?, hikari.Error?
+---@overload fun(operation: "media.inspect", params?: hikari.MediaInspectParams): hikari.MediaInspectResult?, hikari.Error?
+---@overload fun(operation: "media.extract_audio", params: hikari.MediaExtractAudioParams): hikari.MediaExtractAudioResult?, hikari.Error?
+---@overload fun(operation: "mux.plan", params?: hikari.MuxPlanParams): hikari.MuxPlanResult?, hikari.Error?
+---@overload fun(operation: "mux.cut", params: hikari.MuxCutParams): hikari.MuxCutResult?, hikari.Error?
+---@overload fun(operation: "mux.run", params: hikari.MuxRunParams): hikari.MuxRunResult?, hikari.Error?
+---@overload fun(operation: "media.burn_clip", params: hikari.MediaBurnClipParams): hikari.MediaBurnClipResult?, hikari.Error?
+---@overload fun(operation: "clips.list", params?: hikari.ClipsListParams): hikari.ClipsListResult?, hikari.Error?
+---@overload fun(operation: "clips.read", params: hikari.ClipsReadParams): hikari.ClipsReadResult?, hikari.Error?
+---@overload fun(operation: "audio.silence_segments", params?: hikari.AudioSilenceSegmentsParams): hikari.AudioSilenceSegmentsResult?, hikari.Error?
+---@overload fun(operation: "timing.snap_to_keyframes", params?: hikari.TimingSnapToKeyframesParams): hikari.TimingSnapToKeyframesResult?, hikari.Error?
+---@overload fun(operation: "timing.fix_overlaps", params?: hikari.TimingFixOverlapsParams): hikari.TimingFixOverlapsResult?, hikari.Error?
+---@overload fun(operation: "timing.apply_lead", params?: hikari.TimingApplyLeadParams): hikari.TimingApplyLeadResult?, hikari.Error?
+---@overload fun(operation: "align.run", params?: hikari.AlignRunParams): hikari.AlignRunResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result
