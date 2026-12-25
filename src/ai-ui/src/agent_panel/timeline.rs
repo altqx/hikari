@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -10,6 +10,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::agent_controller::{AgentController, OpenThreadView};
+use hikari_api::{ClipMetadata, ClipStore};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
     Button, ButtonKind, LazyRows, ScrollBar, ToolButton, follow_rows, scroll_area, theme_icon,
@@ -26,11 +27,15 @@ use serde_json::Value;
 
 use super::action_dock::pending_action_index_set;
 use super::answer::{self, answer_text, has_inline_citations};
+use super::batch_edit_card::parse_batch_edit_item;
 use super::component::ComponentDownload;
+use super::diff_card::ChangeCardState;
 use super::items::TAG_SOURCES;
 use super::popups::PopupAnchors;
-use super::{AgentPanelView, RestoreCheckpointCb, TimelineAction, TimelineActionCb};
-use crate::commands::CMD_SHOW_AI_REVIEW;
+use super::visual_review::{
+    VisualCompareState, VisualReviewCache, parse_burned_clip_item, parse_visual_compare_item,
+};
+use super::{AgentPanelView, TimelineAction, TimelineActionCb};
 use crate::direction::{flow_row, padded};
 use crate::{tr_cx, tr_fmt_cx};
 
@@ -49,6 +54,12 @@ pub enum TimelineRow {
 
 pub fn is_groupable_read_tool(item: &Value) -> bool {
     if str_of(item, "kind") != "tool" || str_of(item, "status") == "failed" {
+        return false;
+    }
+    if parse_batch_edit_item(item).is_some()
+        || parse_burned_clip_item(item).is_some()
+        || parse_visual_compare_item(item).is_some()
+    {
         return false;
     }
     if let Some(read) = item.get("read").and_then(Value::as_bool) {
@@ -110,6 +121,11 @@ pub fn build_timeline_rows(
                 | "estimate"
                 | "install"
                 | "compaction"
+                | "visual"
+                | "visual_qa"
+                | "artifact"
+                | "clip"
+                | "batch_edit"
         ) {
             continue;
         }
@@ -243,12 +259,20 @@ pub struct TimelineView {
     pub(super) copied_code_block: Option<(usize, usize)>,
     pub(super) replying: Option<u64>,
     pub(super) reply: Entity<InputState>,
-    restore_checkpoint_cb: Option<RestoreCheckpointCb>,
-    timeline_action_cb: Option<TimelineActionCb>,
+    has_restore_checkpoint: bool,
+    pub(super) timeline_action_cb: Option<TimelineActionCb>,
+    pub(super) clip_store: Option<ClipStore>,
+    pub(super) clip_meta_cache: HashMap<String, Option<ClipMetadata>>,
+    pub(super) visual_cache: VisualReviewCache,
+    pub(super) visual_compare_states: HashMap<usize, VisualCompareState>,
+    pub(super) playing_clips: HashSet<String>,
+    pub(super) change_card_states: HashMap<usize, ChangeCardState>,
+    pub(super) batch_undone: BTreeSet<usize>,
     pub(super) answer: answer::AnswerState,
     pub(super) download: ComponentDownload,
     render_count: Cell<usize>,
     _reply_sub: Subscription,
+    _release_sub: Subscription,
 }
 
 impl TimelineView {
@@ -270,6 +294,9 @@ impl TimelineView {
                     this.send_reply(ask, this.reply_answer_for(ask), window, cx);
                 }
             });
+        let _release_sub = cx.on_release(|this: &mut Self, cx| {
+            this.clear_visual_cache(None, cx);
+        });
         let download = ComponentDownload::new(controller.features());
         let tail_index = controller.streaming_tail().map(|t| t.item_index);
         Self {
@@ -288,12 +315,20 @@ impl TimelineView {
             copied_code_block: None,
             replying: None,
             reply,
-            restore_checkpoint_cb: None,
+            has_restore_checkpoint: false,
             timeline_action_cb,
+            clip_store: None,
+            clip_meta_cache: HashMap::new(),
+            visual_cache: VisualReviewCache::new(),
+            visual_compare_states: HashMap::new(),
+            playing_clips: HashSet::new(),
+            change_card_states: HashMap::new(),
+            batch_undone: BTreeSet::new(),
             answer: answer::AnswerState::default(),
             download,
             render_count: Cell::new(0),
             _reply_sub,
+            _release_sub,
         }
     }
 
@@ -313,9 +348,11 @@ impl TimelineView {
         self.timeline_action_cb = Some(cb);
     }
 
-    pub(super) fn dispatch_timeline_action(&self, action: TimelineAction, cx: &mut App) {
+    pub(super) fn dispatch_timeline_action(&self, action: TimelineAction, cx: &mut App) -> bool {
         if let Some(cb) = &self.timeline_action_cb {
-            cb(action, cx);
+            cb(action, cx)
+        } else {
+            false
         }
     }
 
@@ -341,8 +378,12 @@ impl TimelineView {
         }
     }
 
-    pub(super) fn set_restore_checkpoint(&mut self, cb: RestoreCheckpointCb) {
-        self.restore_checkpoint_cb = Some(cb);
+    pub(super) fn set_has_restore_checkpoint(&mut self, enabled: bool) {
+        self.has_restore_checkpoint = enabled;
+    }
+
+    pub(super) fn set_clip_store(&mut self, store: ClipStore) {
+        self.clip_store = Some(store);
     }
 
     pub(super) fn set_reply_placeholder(
@@ -493,7 +534,7 @@ impl TimelineView {
 
     pub(super) fn render_timeline(
         &mut self,
-        _window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let items = self.items();
@@ -505,6 +546,9 @@ impl TimelineView {
             self.answer.clear();
             self.copied_code_block = None;
             self.replying = None;
+            self.change_card_states.clear();
+            self.batch_undone.clear();
+            self.clear_visual_cache(Some(window), cx);
             self.shown_rows.clear();
             self.timeline_list.reset(0);
         }
@@ -570,29 +614,62 @@ impl TimelineView {
                 indices,
             } => self.render_tool_group_item(first_index, &indices, &self.cached_items, window, cx),
             TimelineRow::Item(index) => {
-                let Some(item) = self.cached_items.get(index) else {
+                let Some(item) = self.cached_items.get(index).cloned() else {
                     return div().into_any_element();
                 };
-                match str_of(item, "kind") {
-                    "user" => self.render_user_item(index, item, window, cx),
+                match str_of(&item, "kind") {
+                    "user" => self.render_user_item(index, &item, window, cx),
                     "text" => {
-                        self.render_text_item(index, item, index == last && running, window, cx)
+                        self.render_text_item(index, &item, index == last && running, window, cx)
                     }
                     "thought" | "thinking" | "reasoning" => {
-                        self.render_thought_item(index, item, window, cx)
+                        self.render_thought_item(index, &item, window, cx)
                     }
-                    "change" => self.render_change_item(index, item, window, cx),
-                    "proposal" => self.render_proposal_item(index, item, window, cx),
-                    "tool" => self.render_tool_item(index, item, window, cx),
-                    "plan" => self.render_plan_item(index, item, cx),
-                    "ask" => self.render_ask_item(index, item, window, cx),
-                    "notice" => self.render_notice_item(index, item, index == last, window, cx),
-                    "search" => self.render_search_item(index, item, window, cx),
-                    "script" => self.render_script_item(index, item, window, cx),
-                    "tasks" => self.render_tasks_item(index, item, window, cx),
-                    "estimate" => self.render_estimate_item(index, item, window, cx),
-                    "install" => self.render_install_item(index, item, window, cx),
-                    "compaction" => self.render_compaction_item(index, item, window, cx),
+                    "change" => self.render_inline_change_card(index, &item, window, cx),
+                    "proposal" => self.render_proposal_item(index, &item, window, cx),
+                    "tool" => {
+                        if let Some(batch) = parse_batch_edit_item(&item) {
+                            self.render_batch_edit_card(index, &batch, &item, window, cx)
+                        } else if let Some(clip) = parse_burned_clip_item(&item) {
+                            self.render_burned_clip_card(index, &clip, window, cx)
+                        } else if let Some(visual) = parse_visual_compare_item(&item) {
+                            self.render_visual_compare_card(index, &visual, window, cx)
+                        } else {
+                            self.render_tool_item(index, &item, window, cx)
+                        }
+                    }
+                    "visual" | "visual_qa" | "artifact" => {
+                        if let Some(visual) = parse_visual_compare_item(&item) {
+                            self.render_visual_compare_card(index, &visual, window, cx)
+                        } else if let Some(clip) = parse_burned_clip_item(&item) {
+                            self.render_burned_clip_card(index, &clip, window, cx)
+                        } else {
+                            div().into_any_element()
+                        }
+                    }
+                    "clip" => {
+                        if let Some(clip) = parse_burned_clip_item(&item) {
+                            self.render_burned_clip_card(index, &clip, window, cx)
+                        } else {
+                            div().into_any_element()
+                        }
+                    }
+                    "batch_edit" => {
+                        if let Some(batch) = parse_batch_edit_item(&item) {
+                            self.render_batch_edit_card(index, &batch, &item, window, cx)
+                        } else {
+                            div().into_any_element()
+                        }
+                    }
+                    "plan" => self.render_plan_item(index, &item, cx),
+                    "ask" => self.render_ask_item(index, &item, window, cx),
+                    "notice" => self.render_notice_item(index, &item, index == last, window, cx),
+                    "search" => self.render_search_item(index, &item, window, cx),
+                    "script" => self.render_script_item(index, &item, window, cx),
+                    "tasks" => self.render_tasks_item(index, &item, window, cx),
+                    "estimate" => self.render_estimate_item(index, &item, window, cx),
+                    "install" => self.render_install_item(index, &item, window, cx),
+                    "compaction" => self.render_compaction_item(index, &item, window, cx),
                     _ => div().into_any_element(),
                 }
             }
@@ -670,24 +747,27 @@ impl TimelineView {
             if let Some(ms) = item.get("time").and_then(Value::as_i64) {
                 meta.push_str(&short_time(ms));
             }
-            let turn = item.get("turn").and_then(Value::as_i64).unwrap_or(0);
-            let restore = (turn > 0
-                && self.restore_checkpoint_cb.is_some()
-                && !self.in_sub_agent())
-            .then(|| {
-                link_button(
-                    ("agentRestore", index),
-                    "checkpoint",
-                    tr_cx(cx, "agent-restore-checkpoint"),
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
-                    if let Some(cb) = &this.restore_checkpoint_cb {
-                        cb(turn);
-                    }
-                }))
-            });
+            let turn = item.get("turn").and_then(Value::as_u64).unwrap_or(0);
+            let restore =
+                (turn > 0 && self.has_restore_checkpoint && !self.in_sub_agent()).then(|| {
+                    link_button(
+                        ("agentRestore", index),
+                        "checkpoint",
+                        tr_cx(cx, "agent-restore-checkpoint"),
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            let panel = this.panel.clone();
+                            window.defer(cx, move |window, cx| {
+                                let _ = panel.update(cx, |panel, cx| {
+                                    panel.open_rewind_for_review_turn(turn, window, cx);
+                                });
+                            });
+                        },
+                    ))
+                });
             column = column.child(
                 flow_row(cx)
                     .items_center()
@@ -852,61 +932,6 @@ impl TimelineView {
         }
         answer = answer.child(sources);
         answer.into_any_element()
-    }
-
-    fn render_change_item(
-        &self,
-        index: usize,
-        item: &Value,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let name = str_of(item, "name");
-        let title = str_of(item, "title");
-        let label = if title.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{name} · {title}")
-        };
-        let judged = flag(item, "judged")
-            .then(|| super::threads::chip(tr_cx(cx, "agent-judge-approved"), roles.success()));
-        card(("agentChange", index), roles.accent(), cx)
-            .child(
-                flow_row(cx)
-                    .w_full()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(theme_icon("run-applied", 14.0, true, window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(SharedString::from(label)),
-                    )
-                    .children(judged)
-                    .child(
-                        link_button(
-                            ("agentChangeReview", index),
-                            "review-keep",
-                            tr_cx(cx, "agent-review"),
-                            window,
-                            cx,
-                        )
-                        .on_click(|_, window, cx| {
-                            let _ = CommandRegistry::dispatch_global(
-                                CMD_SHOW_AI_REVIEW,
-                                &Value::Null,
-                                Some(window),
-                                cx,
-                            );
-                        }),
-                    ),
-            )
-            .into_any_element()
     }
 
     pub(super) fn render_compact_offer(

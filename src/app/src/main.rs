@@ -115,8 +115,10 @@ use hikari_ai::providers::{KeyError, KeyStore};
 use hikari_ai::review_controller::ReviewController;
 use hikari_ai::settings_controller::AiSettingsController;
 use hikari_ai_ui::{
-    AgentPanelRegistration, AiSettingsBridge, AiSettingsBridgeHandle, AiSettingsPageRegistration,
-    AiSettingsTargets, TimelineAction, new_ai_settings_store, register_ai_commands,
+    AgentPanelRegistration, AiReviewHub, AiSettingsBridge, AiSettingsBridgeHandle,
+    AiSettingsPageRegistration, AiSettingsTargets, RestoreCheckpointOutcome,
+    RestoreCheckpointRequest, TimelineAction, new_ai_settings_store, register_ai_commands,
+    restore_checkpoint_via_review_hub,
 };
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_automation::{AutomationReset, LuaNodeHelper, LuaNodeHelperOptions};
@@ -594,11 +596,14 @@ fn install_ai_runtime(
             .with_skills_folder(user_folder.map(|folder| folder.join("ai").join("skills"))),
         );
     });
+    let clips_dir = user_folder
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .map(|folder| folder.join("ai").join("clips"));
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
-        panels.register(
-            AgentPanelRegistration::new(agent_controller.clone())
-                .with_timeline_action(Arc::new(handle_agent_timeline_action)),
-        );
+        panels.register(build_agent_panel_registration(
+            agent_controller.clone(),
+            clips_dir.clone(),
+        ));
     });
     project_key_providers::install(&features, cx);
     let features_on = features;
@@ -612,7 +617,34 @@ fn install_ai_runtime(
     });
 }
 
-fn handle_agent_timeline_action(action: TimelineAction, cx: &mut App) {
+fn build_agent_panel_registration(
+    agent_controller: AgentController,
+    clips_dir: Option<PathBuf>,
+) -> AgentPanelRegistration {
+    let clips_for_action = clips_dir.clone();
+    let mut reg = AgentPanelRegistration::new(agent_controller)
+        .with_restore_checkpoint(Arc::new(handle_agent_restore_checkpoint))
+        .with_timeline_action(Arc::new(move |action, cx| {
+            handle_agent_timeline_action(action, clips_for_action.as_deref(), cx)
+        }));
+    if let Some(dir) = clips_dir {
+        reg = reg.with_clip_store(hikari_api::ClipStore::new(dir));
+    }
+    reg
+}
+
+fn handle_agent_restore_checkpoint(
+    request: RestoreCheckpointRequest,
+    cx: &mut App,
+) -> RestoreCheckpointOutcome {
+    restore_checkpoint_via_review_hub(request, cx)
+}
+
+fn handle_agent_timeline_action(
+    action: TimelineAction,
+    clips_dir: Option<&Path>,
+    cx: &mut App,
+) -> bool {
     match action {
         TimelineAction::SeekVideoMs(ms) => {
             let window = window_media::media_window(cx);
@@ -621,6 +653,7 @@ fn handle_agent_timeline_action(action: TimelineAction, cx: &mut App) {
                     video.update(cx, |video, cx| video.seek_to_ms(ms, cx));
                 }
             });
+            true
         }
         TimelineAction::SelectGridLine { line_number } => {
             let active_doc = cx
@@ -632,7 +665,57 @@ fn handle_agent_timeline_action(action: TimelineAction, cx: &mut App) {
                     i64::from(line_number.saturating_sub(1)),
                     cx,
                 );
+                true
+            } else {
+                false
             }
+        }
+        TimelineAction::KeepChange {
+            change_id,
+            document,
+        } => AiReviewHub::global(cx).is_some_and(|hub| {
+            hub.update(cx, |hub, cx| {
+                hub.keep_change(change_id, document.map(hikari_document::DocumentId), cx)
+            })
+        }),
+        TimelineAction::UndoChange {
+            change_id,
+            document,
+        }
+        | TimelineAction::UndoBatchEdit {
+            change_id,
+            document,
+        } => AiReviewHub::global(cx).is_some_and(|hub| {
+            hub.update(cx, |hub, cx| {
+                hub.undo_change(
+                    change_id,
+                    document.map(hikari_document::DocumentId),
+                    false,
+                    cx,
+                )
+            })
+        }),
+        TimelineAction::OpenClip {
+            clip_id, start_ms, ..
+        } => {
+            if let Some(ms) = start_ms {
+                let window = window_media::media_window(cx);
+                window_media::for_window(window, cx, |cx| {
+                    if let Some(video) = window_media::window_video_panel(cx) {
+                        video.update(cx, |video, cx| video.seek_to_ms(ms, cx));
+                    }
+                });
+            }
+            if let Some(dir) = clips_dir {
+                let store = hikari_api::ClipStore::new(dir.to_path_buf());
+                if let Ok((_, path)) = store.get(&clip_id)
+                    && let Ok(url) = url::Url::from_file_path(&path)
+                {
+                    cx.open_url(url.as_str());
+                    return true;
+                }
+            }
+            false
         }
     }
 }
@@ -2388,6 +2471,205 @@ mod tests {
             Config::from_args_and_env(compile, Path::new("/tmp"), None, None, None, None, None);
         let args = ["in.hss", "-o", "out.ass"].map(String::from);
         assert_eq!(compile, AppMode::Compile(args.to_vec()));
+    }
+
+    #[gpui::test]
+    fn agent_panel_registration_wires_restore_checkpoint_and_reverts_subtitles_atomically(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use hikari_shell::PanelRegistration as _;
+
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            hikari_shell::ensure_theme_initialized(cx);
+        });
+
+        let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+        let doc_id = workspace.update(cx, |ws, cx| {
+            let loaded = hikari_ass::load_ass(
+                b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Original dialogue\nDialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Second original\n",
+            );
+            ws.create_unsaved(hikari_document::SubtitleDocument::new(loaded.document), cx)
+        });
+        cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
+
+        let review = Arc::new(ReviewController::new());
+        let turn_id = review.with_review_mut(|r| r.begin_turn("ai:agent", "Rewrite line 1", 0));
+        let session = workspace
+            .read_with(cx, |ws, _| ws.session_entity(doc_id))
+            .expect("session");
+        session.update(cx, |entity, cx| {
+            entity
+                .update_session(cx, |s| {
+                    let ids: Vec<_> = s.document().lines().map(|l| l.id).collect();
+                    let before1 = s.document().clone();
+                    let prev1 = s.content_id();
+                    let line1_id = ids[0];
+                    let cmd1 = hikari_document::Command::new(
+                        b"AI edit 1".to_vec(),
+                        s.revision(),
+                        std::collections::BTreeSet::new(),
+                        false,
+                        move |doc| {
+                            let mut line = (**doc.line(line1_id).expect("line")).clone();
+                            line.text = b"AI rewritten dialogue".to_vec();
+                            doc.replace_line(hikari_subtitle::SharedLine::new(line))
+                        },
+                    );
+                    s.run(cmd1)?;
+                    review.with_review_mut(|r| {
+                        r.record(
+                            doc_id,
+                            "ai:agent",
+                            "AI",
+                            "Rewrite line 1",
+                            &before1,
+                            prev1,
+                            s,
+                        );
+                    });
+
+                    let before2 = s.document().clone();
+                    let prev2 = s.content_id();
+                    let line2_id = ids[1];
+                    let cmd2 = hikari_document::Command::new(
+                        b"AI edit 2".to_vec(),
+                        s.revision(),
+                        std::collections::BTreeSet::new(),
+                        false,
+                        move |doc| {
+                            let mut line = (**doc.line(line2_id).expect("line")).clone();
+                            line.text = b"Second rewritten".to_vec();
+                            doc.replace_line(hikari_subtitle::SharedLine::new(line))
+                        },
+                    );
+                    s.run(cmd2)?;
+                    review.with_review_mut(|r| {
+                        r.record(
+                            doc_id,
+                            "ai:agent",
+                            "AI",
+                            "Rewrite line 2",
+                            &before2,
+                            prev2,
+                            s,
+                        );
+                    });
+                    Ok::<(), hikari_document::CommandRefusal>(())
+                })
+                .expect("ai edits applied");
+        });
+        let change_ids: Vec<u64> =
+            review.with_review(|r| r.changes(doc_id).iter().map(|c| c.id).collect());
+        assert_eq!(change_ids.len(), 2);
+
+        let settings = cx
+            .new(|_| hikari_shell::SettingsEntity::in_memory(hikari_settings::Defaults::default()));
+        let store = cx.read(|cx| new_ai_settings_store(settings.read(cx)));
+        store
+            .lock()
+            .expect("settings")
+            .set(hikari_settings::ids::AI_OFF, false)
+            .expect("ai on");
+        let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
+        let _hub = cx.update(|cx| AiReviewHub::install(Arc::clone(&review), features.clone(), cx));
+
+        struct EmptyHost;
+        impl hikari_ai::agent_controller::AgentWorkspaceHost for EmptyHost {}
+        let controller = AgentController::new(features, store, Arc::new(EmptyHost), None);
+
+        let reg = build_agent_panel_registration(controller, None);
+        let i18n = cx.new(|_| hikari_shell::I18nEntity::new(hikari_i18n::I18n::bundled()));
+        struct PanelHost(Entity<hikari_ai_ui::AgentPanelView>);
+        impl Render for PanelHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.0.clone())
+            }
+        }
+        let mut agent_panel: Option<Entity<hikari_ai_ui::AgentPanelView>> = None;
+        let window = cx.add_window(|window, cx| {
+            let entry = reg.build_entry(&i18n, window, cx);
+            let panel = entry
+                .any_view()
+                .downcast::<hikari_ai_ui::AgentPanelView>()
+                .expect("AgentPanelView");
+            agent_panel = Some(panel.clone());
+            PanelHost(panel)
+        });
+        let _vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let panel = agent_panel.expect("panel built");
+        assert!(
+            cx.read(|cx| panel.read(cx).has_restore_checkpoint()),
+            "hikari-app must wire AgentPanelView::set_restore_checkpoint"
+        );
+
+        let wrong_doc_undo = cx.update(|cx| {
+            handle_agent_timeline_action(
+                TimelineAction::UndoChange {
+                    change_id: change_ids[1],
+                    document: Some(doc_id.0 + 999),
+                },
+                None,
+                cx,
+            )
+        });
+        assert!(!wrong_doc_undo);
+        let missing_undo = cx.update(|cx| {
+            handle_agent_timeline_action(
+                TimelineAction::UndoBatchEdit {
+                    change_id: 999_999,
+                    document: Some(doc_id.0),
+                },
+                None,
+                cx,
+            )
+        });
+        assert!(!missing_undo);
+
+        let scoped_undo = cx.update(|cx| {
+            handle_agent_timeline_action(
+                TimelineAction::UndoChange {
+                    change_id: change_ids[1],
+                    document: Some(doc_id.0),
+                },
+                None,
+                cx,
+            )
+        });
+        assert!(scoped_undo);
+        let lines_after_scoped = cx.read(|cx| {
+            let ws = workspace.read(cx);
+            let s = ws.session(doc_id, cx).expect("session");
+            s.document()
+                .lines()
+                .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            lines_after_scoped,
+            vec!["AI rewritten dialogue", "Second original"]
+        );
+
+        let outcome = cx.update(|cx| {
+            handle_agent_restore_checkpoint(
+                RestoreCheckpointRequest {
+                    turn: turn_id,
+                    include_my_edits: false,
+                    include_changed_files: false,
+                },
+                cx,
+            )
+        });
+        assert_eq!(outcome, RestoreCheckpointOutcome::Restored);
+        let restored_lines = cx.read(|cx| {
+            let ws = workspace.read(cx);
+            let s = ws.session(doc_id, cx).expect("session");
+            s.document()
+                .lines()
+                .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(restored_lines, vec!["Original dialogue", "Second original"]);
     }
 
     #[test]

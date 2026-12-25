@@ -16,6 +16,7 @@ const NEW: &str = "/new";
 const MODE: &str = "/mode";
 const WORKFLOW: &str = "/workflow";
 const FORK: &str = "/fork";
+const REWIND: &str = "/rewind";
 const CLEAR_QUEUE: &str = "/clear-queue";
 const DEFAULT_MODE: &str = "default";
 
@@ -48,6 +49,7 @@ pub(super) enum SlashCommand<'a> {
     Mode,
     Workflow(Option<WorkflowMode>),
     Fork,
+    Rewind,
     ClearQueue,
 }
 
@@ -56,6 +58,7 @@ pub(super) fn slash_command(text: &str) -> Option<SlashCommand<'_>> {
         NEW => Some(SlashCommand::NewThread),
         MODE => Some(SlashCommand::Mode),
         FORK => Some(SlashCommand::Fork),
+        REWIND => Some(SlashCommand::Rewind),
         CLEAR_QUEUE => Some(SlashCommand::ClearQueue),
         WORKFLOW => Some(SlashCommand::Workflow(None)),
         _ => {
@@ -188,6 +191,7 @@ impl AgentPanelView {
             row(WORKFLOW, "ai-assistant", "agent-slash-workflow").into(),
             row(MODE, "plugin-sandbox", "agent-change-mode").into(),
             row(FORK, "branch", "agent-slash-fork").into(),
+            row(REWIND, "checkpoint", "agent-slash-rewind").into(),
             row(CLEAR_QUEUE, "clear", "agent-slash-clear-queue")
                 .enabled(has_queue)
                 .into(),
@@ -224,6 +228,9 @@ impl AgentPanelView {
             }
             Some(SlashCommand::Workflow(None)) => self.open_workflow_mode_menu(window, cx),
             Some(SlashCommand::Fork) => self.fork_current_thread(window, cx),
+            Some(SlashCommand::Rewind) => {
+                self.open_rewind_bar_for_latest(window, cx);
+            }
             Some(SlashCommand::ClearQueue) => {
                 self.controller.clear_queued();
                 self.composer_view

@@ -1077,3 +1077,41 @@ fn stop_withdraws_open_proposal_with_nothing_written() {
         "withdrawn"
     );
 }
+
+#[test]
+fn rewind_before_turn_closes_live_sidecar_session_and_reopens_with_truncated_history() {
+    let h = Harness::new("rewind-session-close");
+    let id = h.threads.create();
+    h.threads.send(&id, "First prompt");
+    assert!(h.idle(&id));
+    h.threads.send(&id, "Second prompt");
+    assert!(h.idle(&id));
+    assert_eq!(h.received_as("session/new").len(), 1);
+    assert!(h.received_as("_hikari/session.close").is_empty());
+
+    let prompt = h
+        .threads
+        .rewind_before_turn(&id, 1)
+        .expect("rewind before turn 1");
+    assert_eq!(prompt, "Second prompt");
+    assert!(wait_for(|| {
+        h.received_as("_hikari/session.close")
+            .iter()
+            .any(|msg| string_at(msg, "sessionId") == id)
+    }));
+
+    h.threads.send(&id, "Revised second prompt");
+    assert!(h.idle(&id));
+    let opened = h.received_as("session/new");
+    assert_eq!(opened.len(), 2);
+    let history = opened[1]["history"]
+        .as_array()
+        .expect("reopened history array");
+    assert_eq!(history.len(), 2);
+    assert!(
+        !serde_json::to_string(history)
+            .unwrap()
+            .contains("Second prompt"),
+        "re-opened sidecar session must not retain rewound turns"
+    );
+}

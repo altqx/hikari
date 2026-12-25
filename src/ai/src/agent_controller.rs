@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::agent_threads::{
     AgentAnswer, AgentDefaults, AgentModelsFailure, AgentModelsFailureKind, AgentModelsResult,
-    AgentRequestsPort, AgentThreads, AgentWiring,
+    AgentRequestsPort, AgentThreads, AgentWiring, RewindError, RewindTurnInfo,
 };
 use crate::cited_answer::{CitationSpan, cited_answer_html, site_of};
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
@@ -1742,6 +1742,36 @@ impl AgentController {
         let child_id = threads.fork_from_turn(thread_id, turn_index)?;
         self.select(child_id.clone());
         Some(child_id)
+    }
+
+    pub fn rewindable_turns(&self, thread_id: &str) -> Vec<RewindTurnInfo> {
+        self.engine()
+            .map(|t| t.rewindable_turns(thread_id))
+            .unwrap_or_default()
+    }
+
+    pub fn turn_info_for_review_turn(
+        &self,
+        thread_id: &str,
+        review_turn: u64,
+    ) -> Option<RewindTurnInfo> {
+        self.engine()?
+            .turn_info_for_review_turn(thread_id, review_turn)
+    }
+
+    pub fn latest_rewindable_turn(&self, thread_id: &str) -> Option<RewindTurnInfo> {
+        self.engine()?.latest_rewindable_turn(thread_id)
+    }
+
+    pub fn rewind_before_turn(
+        &self,
+        thread_id: &str,
+        turn_index: usize,
+    ) -> Result<String, RewindError> {
+        let Some(threads) = self.engine() else {
+            return Err(RewindError::ThreadNotFound);
+        };
+        threads.rewind_before_turn(thread_id, turn_index)
     }
 
     pub fn set_pinned(&self, thread_id: &str, pinned: bool) -> bool {

@@ -250,8 +250,7 @@ impl ClipStore {
         self.commit_file(&clip_id, &target, input)
     }
 
-    /// Looks up a clip by ID, verifies confinement (rejecting traversal/symlinks), and touches LRU.
-    pub fn get(&self, clip_id: &str) -> Result<(ClipMetadata, PathBuf), ClipStoreError> {
+    fn lookup(&self, clip_id: &str) -> Result<(PathBuf, ClipMetadata, PathBuf), ClipStoreError> {
         if !is_valid_clip_id(clip_id) {
             return Err(ClipStoreError::InvalidClipId(clip_id.to_owned()));
         }
@@ -267,7 +266,7 @@ impl ClipStore {
         let canon_meta = Self::check_confined(&canon_root, &meta_path)?;
         let raw = fs::read(&canon_meta)
             .map_err(|e| ClipStoreError::Io(format!("{}: {e}", canon_meta.display())))?;
-        let mut meta: ClipMetadata = serde_json::from_slice(&raw)
+        let meta: ClipMetadata = serde_json::from_slice(&raw)
             .map_err(|e| ClipStoreError::Io(format!("corrupt clip metadata: {e}")))?;
         if meta.clip_id != clip_id {
             return Err(ClipStoreError::InvalidClipId(meta.clip_id));
@@ -278,6 +277,18 @@ impl ClipStore {
             return Err(ClipStoreError::NotFound(clip_id.to_owned()));
         }
         let canon_data = Self::check_confined(&canon_root, &data_path)?;
+        Ok((canon_root, meta, canon_data))
+    }
+
+    /// Read-only clip lookup verifying confinement without touching `.meta.json` on disk.
+    pub fn peek(&self, clip_id: &str) -> Result<(ClipMetadata, PathBuf), ClipStoreError> {
+        let (_, meta, canon_data) = self.lookup(clip_id)?;
+        Ok((meta, canon_data))
+    }
+
+    /// Looks up a clip by ID, verifies confinement (rejecting traversal/symlinks), and touches LRU.
+    pub fn get(&self, clip_id: &str) -> Result<(ClipMetadata, PathBuf), ClipStoreError> {
+        let (canon_root, mut meta, canon_data) = self.lookup(clip_id)?;
         meta.last_accessed_ms = now_ms();
         let _ = write_meta_atomic(&canon_root, &meta);
         Ok((meta, canon_data))
@@ -550,5 +561,39 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn clip_store_peek_reads_without_mutating_metadata_on_disk() {
+        let dir = temp_store_dir("peek-readonly");
+        let store = ClipStore::with_limit(dir.clone(), 4096);
+        let commit = ClipCommit {
+            extension: "mp4".to_owned(),
+            mime_type: "video/mp4".to_owned(),
+            duration_ms: 1800,
+            renderer: Some("libass".to_owned()),
+            width: Some(1280),
+            height: Some(720),
+        };
+        let created = store.put_bytes(b"mp4-demo", commit).expect("put clip");
+        let meta_path = dir.join(format!("{}.meta.json", created.clip_id));
+        let raw_before = fs::read(&meta_path).expect("read meta before peek");
+
+        let (peeked1, path1) = store.peek(&created.clip_id).expect("peek 1");
+        let (peeked2, path2) = store.peek(&created.clip_id).expect("peek 2");
+        assert_eq!(peeked1, created);
+        assert_eq!(peeked2, created);
+        assert_eq!(path1, path2);
+        let raw_after = fs::read(&meta_path).expect("read meta after peek");
+        assert_eq!(
+            raw_before, raw_after,
+            "ClipStore::peek must not rewrite .meta.json on disk"
+        );
+        assert!(matches!(
+            store.peek("../../etc/passwd"),
+            Err(ClipStoreError::InvalidClipId(_))
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

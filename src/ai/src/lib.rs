@@ -196,3 +196,24 @@ pub trait SignatureVerifier: Send + Sync {
 pub trait HttpFetcher: Send + Sync {
     fn get(&self, url: &str, max_bytes: usize, timeout_ms: u64) -> Result<Vec<u8>, String>;
 }
+
+/// Encodes `bytes` as standard base64.
+pub fn encode_base64(bytes: &[u8]) -> String {
+    let mut out = vec![0u8; hikari_base64::encoded_len(bytes.len())];
+    hikari_base64::encode_into(bytes, &mut out);
+    String::from_utf8(out).expect("base64 output is ASCII")
+}
+
+/// Decodes a standard base64 string (optionally stripping a `data:...;base64,` prefix and ASCII whitespace).
+pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let payload = input.split_once(";base64,").map_or(input, |(_, rest)| rest);
+    if payload.bytes().any(|b| b.is_ascii_whitespace()) {
+        let cleaned: Vec<u8> = payload
+            .bytes()
+            .filter(|b| !b.is_ascii_whitespace())
+            .collect();
+        hikari_base64::decode(&cleaned)
+    } else {
+        hikari_base64::decode(payload.as_bytes())
+    }
+}

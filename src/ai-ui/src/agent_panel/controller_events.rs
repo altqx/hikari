@@ -238,6 +238,10 @@ impl AgentPanelView {
             self.header.update(cx, |_, cx| cx.notify());
         }
         if dirty.current_changed {
+            self.rewind_bar = None;
+            self.double_escape.reset();
+            self.timeline
+                .update(cx, |tv, cx| tv.clear_visual_cache(Some(window), cx));
             self.composer_view
                 .update(cx, |composer, cx| composer.clear_draft_state(cx));
         }
