@@ -17,9 +17,11 @@ use hikari_video::subtitle_render::{
 use std::ffi::{CString, c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use std::{fs, ptr, thread};
+
+static SYSTEM_FONTS: RwLock<()> = RwLock::new(());
 
 const TEST_FONT_FAMILY: &str = "ForkTest Sym0020";
 
@@ -585,6 +587,7 @@ fn an_unchanged_frame_shares_the_shown_buffer() {
 
 #[test]
 fn prepare_keeps_the_renderer_while_the_fonts_stay() {
+    let _fonts_stay = SYSTEM_FONTS.read().unwrap();
     let font = test_font();
     let snap = |events: &str| RenderSnapshot {
         script: script_of(events),
@@ -624,6 +627,7 @@ fn prepare_keeps_the_renderer_while_the_fonts_stay() {
 
 #[test]
 fn edits_keep_the_renderer_while_the_fonts_stay() {
+    let _fonts_stay = SYSTEM_FONTS.read().unwrap();
     let font = test_font();
     let mut renderer = LibassRenderer::new();
     let mut edit = |text: &str| {
@@ -639,6 +643,7 @@ fn edits_keep_the_renderer_while_the_fonts_stay() {
 
 #[test]
 fn a_reload_of_the_system_fonts_makes_the_renderer_anew() {
+    let _reloads = SYSTEM_FONTS.write().unwrap();
     let font = test_font();
     let snap = || RenderSnapshot {
         script: heavy_test_script(640, 360, "&H00F0F0F0").into_bytes(),
@@ -675,6 +680,7 @@ fn a_reload_of_the_system_fonts_makes_the_renderer_anew() {
 
 #[test]
 fn kept_renderer_draws_edits_styles_and_resolutions_as_a_new_one() {
+    let _fonts_stay = SYSTEM_FONTS.read().unwrap();
     let font = test_font();
     let snap = |script: &str| RenderSnapshot {
         script: script.as_bytes().to_vec(),
@@ -723,7 +729,250 @@ fn kept_renderer_draws_edits_styles_and_resolutions_as_a_new_one() {
 }
 
 #[test]
+fn overlapping_lines_stack_as_when_played_from_the_start() {
+    const EVENTS: &str = "Dialogue: 0,0:00:01.00,0:00:05.00,D,,0,0,0,,{\\p1}m 0 0 l 50 0 50 9 0 9\n\
+         Dialogue: 0,0:00:03.00,0:00:08.00,D,,0,0,0,,{\\p1}m 0 0 l 30 0 30 9 0 9\n\
+         Dialogue: 0,0:00:06.00,0:00:09.00,D,,0,0,0,,{\\p1}m 0 0 l 10 0 10 9 0 9\n\
+         Dialogue: 0,0:00:00.00,0:00:10.00,D,,0,0,0,,{\\pos(10,8)\\p1}m 0 0 l 8 0 8 8 0 8\n\
+         Dialogue: 1,0:00:01.50,0:00:04.50,D,,0,0,0,,{\\an8\\p1}m 0 0 l 24 0 24 6 0 6\n\
+         Dialogue: 1,0:00:03.50,0:00:07.50,D,,0,0,0,,{\\an8\\p1}m 0 0 l 16 0 16 6 0 6\n\
+         Dialogue: 0,0:00:12.00,0:00:13.00,D,,0,0,0,,{\\p1}m 0 0 l 70 0 70 9 0 9\n";
+    let draw = |renderer: &mut LibassRenderer, ms: i64| {
+        let frame = renderer.render(ms * 1000, 96, 64).expect("frame");
+        frame.pixels.as_slice().to_vec()
+    };
+    let new = |events: &str| {
+        let mut renderer = LibassRenderer::new();
+        renderer.prepare(snapshot(events)).expect("script");
+        renderer
+    };
+    let times = [2_000, 4_000, 5_500, 7_000, 8_500, 12_500];
+    let mut player = new(EVENTS);
+    let played: Vec<_> = (0..325)
+        .map(|frame| draw(&mut player, frame * 40))
+        .collect();
+    let played_at = |ms: i64| &played[usize::try_from(ms / 40).unwrap()];
+
+    let alone = EVENTS.lines().nth(1).unwrap();
+    assert_ne!(
+        &draw(&mut new(alone), 5_520),
+        played_at(5_520),
+        "a line stays where it was when the one below it ends"
+    );
+
+    let mut seeking = new(EVENTS);
+    for &ms in times
+        .iter()
+        .rev()
+        .chain(&times)
+        .chain(&[7_000, 7_000, 4_000, 5_500, 2_000, 8_500])
+    {
+        assert_eq!(
+            &draw(&mut seeking, ms),
+            played_at(ms),
+            "after a seek to {ms}"
+        );
+        assert_eq!(
+            &draw(&mut new(EVENTS), ms),
+            played_at(ms),
+            "reloaded at {ms}"
+        );
+    }
+
+    let edited = format!(
+        "{EVENTS}Dialogue: 0,0:00:20.00,0:00:21.00,D,,0,0,0,,{{\\p1}}m 0 0 l 4 0 4 4 0 4\n"
+    );
+    seeking.prepare(snapshot(&edited)).expect("edited");
+    assert_eq!(&draw(&mut seeking, 5_500), played_at(5_500), "after edit");
+    assert_eq!(
+        &draw(&mut seeking, 7_000),
+        played_at(7_000),
+        "after edit forward"
+    );
+
+    seeking.render(4_000_000, 48, 32).expect("smaller");
+    assert_eq!(
+        &draw(&mut seeking, 7_000),
+        played_at(7_000),
+        "after a resize"
+    );
+
+    let mut inplace = new(EVENTS);
+    inplace.render(7_000_000, 96, 64).expect("initial");
+    assert!(inplace.edit_event_start_in_place(0, 6_500));
+    inplace.notify_events_modified(0);
+    let moved_events = EVENTS.replacen("0:00:01.00,0:00:05.00", "0:00:06.50,0:00:10.50", 1);
+    let mut moved_player = new(&moved_events);
+    for frame in 0..200 {
+        moved_player.render(frame * 40_000, 96, 64).expect("moved");
+    }
+    assert_eq!(
+        draw(&mut inplace, 7_000),
+        draw(&mut moved_player, 7_000),
+        "after notify_events_modified"
+    );
+
+    let mut surface_player = LibassRenderer::new();
+    let cfg = SubtitleRenderConfig {
+        frame_width: 96,
+        frame_height: 64,
+        storage_width: 96,
+        storage_height: 64,
+        system_fonts: false,
+        ..SubtitleRenderConfig::default()
+    };
+    surface_player.configure(&cfg).expect("cfg");
+    surface_player
+        .set_script(&script_of(EVENTS))
+        .expect("script");
+    let mut played_rgba = vec![0u8; 96 * 64 * 4];
+    let mut prev_dirty = None;
+    for frame in 0..=175 {
+        let mut s = SubtitleSurface {
+            width: 96,
+            height: 64,
+            stride_bytes: 96 * 4,
+            rgba8_premul: &mut played_rgba,
+        };
+        if let SubtitleRenderStatus::Rendered { drawn_bounds, .. } = surface_player
+            .render_into(frame * 40, prev_dirty, &mut s)
+            .expect("play render_into")
+        {
+            prev_dirty = Some(drawn_bounds);
+        }
+    }
+
+    let mut surface_seeker = LibassRenderer::new();
+    surface_seeker.configure(&cfg).expect("cfg");
+    surface_seeker
+        .set_script(&script_of(EVENTS))
+        .expect("script");
+    let mut seek_rgba = vec![0u8; 96 * 64 * 4];
+    let mut s = SubtitleSurface {
+        width: 96,
+        height: 64,
+        stride_bytes: 96 * 4,
+        rgba8_premul: &mut seek_rgba,
+    };
+    surface_seeker
+        .render_into(7_000, None, &mut s)
+        .expect("seek render_into");
+    assert_eq!(seek_rgba, played_rgba, "render_into seek matches playback");
+
+    let mut atlas_player = LibassRenderer::new();
+    atlas_player.configure(&cfg).expect("cfg");
+    atlas_player.set_script(&script_of(EVENTS)).expect("script");
+    let mut atlas_a = SubtitleAtlas::default();
+    for frame in 0..=175 {
+        atlas_player
+            .render_atlas_into(frame * 40, 256, 1, 2, &mut atlas_a)
+            .expect("play atlas");
+    }
+    let mut atlas_seeker = LibassRenderer::new();
+    atlas_seeker.configure(&cfg).expect("cfg");
+    atlas_seeker.set_script(&script_of(EVENTS)).expect("script");
+    let mut atlas_b = SubtitleAtlas::default();
+    atlas_seeker
+        .render_atlas_into(7_000, 256, 1, 2, &mut atlas_b)
+        .expect("seek atlas");
+    assert_eq!(
+        atlas_b.quads, atlas_a.quads,
+        "render_atlas_into seek matches playback"
+    );
+
+    let packed_seek = atlas_seeker
+        .with_packed_atlas(5_500, 256, 1, 2, |_, _, _, _, q| {
+            q.iter()
+                .map(|i| (i.dst_x, i.dst_y, i.w, i.h, i.color))
+                .collect::<Vec<_>>()
+        })
+        .expect("with_packed_atlas seek");
+    let packed_play = atlas_player
+        .with_packed_atlas(5_500, 256, 1, 2, |_, _, _, _, q| {
+            q.iter()
+                .map(|i| (i.dst_x, i.dst_y, i.w, i.h, i.color))
+                .collect::<Vec<_>>()
+        })
+        .expect("with_packed_atlas play");
+    assert_eq!(
+        packed_seek, packed_play,
+        "with_packed_atlas seek matches playback"
+    );
+}
+
+#[test]
+fn overlapping_chain_past_sixteen_lines_keeps_play_order() {
+    let mut events = String::new();
+    let count = 24;
+    for i in 0..count {
+        let start_s = i * 2;
+        let end_s = start_s + 3;
+        let width = 12 + (i % 5) * 8;
+        events.push_str(&format!(
+            "Dialogue: 0,0:{:02}:{:02}.00,0:{:02}:{:02}.00,D,,0,0,0,,{{\\p1}}m 0 0 l {width} 0 {width} 9 0 9\n",
+            start_s / 60,
+            start_s % 60,
+            end_s / 60,
+            end_s % 60
+        ));
+    }
+    let new = |ev: &str| {
+        let mut renderer = LibassRenderer::new();
+        renderer.prepare(snapshot(ev)).expect("script");
+        renderer
+    };
+    let draw = |renderer: &mut LibassRenderer, ms: i64| {
+        renderer
+            .render(ms * 1000, 96, 64)
+            .expect("frame")
+            .pixels
+            .as_slice()
+            .to_vec()
+    };
+
+    let mut player = new(&events);
+    let mut played = std::collections::HashMap::new();
+    let end_ms = ((count - 1) * 2 + 3) as i64 * 1000;
+    for step in 0..=(end_ms / 500) {
+        let ms = step * 500;
+        played.insert(ms, draw(&mut player, ms));
+    }
+
+    let tail_alone_ms = ((count - 1) * 2) as i64 * 1000 + 1_500;
+    let last_line = events.lines().last().unwrap();
+    assert_ne!(
+        draw(&mut new(last_line), tail_alone_ms),
+        played[&tail_alone_ms],
+        "line 23 depends on the full 24-line chain"
+    );
+
+    let probe_times = [
+        tail_alone_ms,
+        ((count - 1) * 2) as i64 * 1000 + 500,
+        35_500,
+        19_500,
+        5_500,
+        1_500,
+        tail_alone_ms,
+    ];
+    let mut seeker = new(&events);
+    for &ms in &probe_times {
+        assert_eq!(
+            draw(&mut seeker, ms),
+            played[&ms],
+            "chain>16 seek at {ms}ms"
+        );
+        assert_eq!(
+            draw(&mut new(&events), ms),
+            played[&ms],
+            "chain>16 fresh reload at {ms}ms"
+        );
+    }
+}
+
+#[test]
 fn the_track_cache_keeps_the_three_latest_scripts() {
+    let _fonts_stay = SYSTEM_FONTS.read().unwrap();
     let font = test_font();
     let mut renderer = LibassRenderer::new();
     let make_snap = |n: i32| RenderSnapshot {

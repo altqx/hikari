@@ -32,6 +32,7 @@ pub struct ASS_ParserPriv {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct ASS_Event {
     pub start: c_longlong,
     pub duration: c_longlong,
@@ -48,6 +49,7 @@ pub struct ASS_Event {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct ASS_Track {
     pub n_styles: c_int,
     pub max_styles: c_int,
@@ -190,6 +192,7 @@ unsafe extern "C" {
         config: *const c_char,
         update: c_int,
     );
+    pub fn ass_new_track(library: *mut ASS_Library) -> *mut ASS_Track;
     pub fn ass_read_memory(
         library: *mut ASS_Library,
         buf: *mut c_char,
@@ -203,6 +206,7 @@ unsafe extern "C" {
         now: c_longlong,
         detect_change: *mut c_int,
     ) -> *mut ASS_Image;
+    pub fn ass_track_reset_layout_state(track: *mut ASS_Track);
     pub fn ass_track_events_modified(track: *mut ASS_Track, first_eid: c_int);
     pub fn ass_frame_pack_atlas(
         priv_: *mut ASS_Renderer,
