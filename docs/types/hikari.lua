@@ -1918,6 +1918,27 @@ function Change:set_info(key, value) end
 ---@field missingFamilies string[]
 ---@field warnings string[]
 
+---The params of hss.inspect.
+---@class hikari.HssInspectParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+
+---The result of hss.inspect.
+---@class hikari.HssInspectResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field isHss boolean
+---@field source string|hikari.Null
+---@field blocks hikari.Block[]
+---@field diagnostics { severity: "error"|"warning"|"info", kind: string, message: string, file?: string, line?: integer, column?: integer }[]
+
+---The params of media.active.
+---@alias hikari.MediaActiveParams table<string, any>
+
+---The result of media.active.
+---@class hikari.MediaActiveResult
+---@field video { open: boolean, path?: string, width?: integer, height?: integer, aspect?: integer[], fps?: number, frameCount?: integer, duration?: integer, frameShown?: integer, keyframes?: integer[], renderer?: string, streams: { index: integer, kind: string, codec?: string, language?: string, title?: string }[] }
+---@field audio { open: boolean, ready?: boolean, path?: string, duration?: integer, sampleRate?: integer, channels?: integer }
+
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
 ---@field project hikari.Project
@@ -2497,6 +2518,8 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "fonts.search", params?: hikari.FontsSearchParams): hikari.FontsSearchResult?, hikari.Error?
 ---@overload fun(operation: "fonts.collect", params?: hikari.FontsCollectParams): hikari.FontsCollectResult?, hikari.Error?
 ---@overload fun(operation: "fonts.attach", params?: hikari.FontsAttachParams): hikari.FontsAttachResult?, hikari.Error?
+---@overload fun(operation: "hss.inspect", params?: hikari.HssInspectParams): hikari.HssInspectResult?, hikari.Error?
+---@overload fun(operation: "media.active", params?: hikari.MediaActiveParams): hikari.MediaActiveResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result

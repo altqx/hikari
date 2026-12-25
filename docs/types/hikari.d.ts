@@ -3115,6 +3115,64 @@ export interface FontsAttachResult {
     warnings: string[];
 }
 
+/** The params of `hss.inspect`: The live serialized .hss source, parsed blocks, and compile diagnostics of an open Document. */
+export interface HssInspectParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+}
+
+/** The result of `hss.inspect`. */
+export interface HssInspectResult {
+    document: DocumentId;
+    revision: Revision;
+    isHss: boolean;
+    source: string | null;
+    blocks: Block[];
+    diagnostics: {
+        severity: "error" | "warning" | "info";
+        kind: string;
+        message: string;
+        file?: string;
+        line?: number;
+        column?: number;
+    }[];
+}
+
+/** The params of `media.active`: Active video and audio state: path, resolution, fps, duration, streams, keyframes, and subtitle renderer. */
+export type MediaActiveParams = Record<string, never>;
+
+/** The result of `media.active`. */
+export interface MediaActiveResult {
+    video: {
+        open: boolean;
+        path?: string;
+        width?: number;
+        height?: number;
+        aspect?: number[];
+        fps?: number;
+        frameCount?: number;
+        duration?: number;
+        frameShown?: number;
+        keyframes?: number[];
+        renderer?: string;
+        streams: {
+            index: number;
+            kind: string;
+            codec?: string;
+            language?: string;
+            title?: string;
+        }[];
+    };
+    audio: {
+        open: boolean;
+        ready?: boolean;
+        path?: string;
+        duration?: number;
+        sampleRate?: number;
+        channels?: number;
+    };
+}
+
 /** Every Hikari API operation: a method of its own name, with its params and result. */
 export interface Operations {
     "documents.list": { params: DocumentsListParams; result: DocumentsListResult };
@@ -3254,6 +3312,8 @@ export interface Operations {
     "fonts.search": { params: FontsSearchParams; result: FontsSearchResult };
     "fonts.collect": { params: FontsCollectParams; result: FontsCollectResult };
     "fonts.attach": { params: FontsAttachParams; result: FontsAttachResult };
+    "hss.inspect": { params: HssInspectParams; result: HssInspectResult };
+    "media.active": { params: MediaActiveParams; result: MediaActiveResult };
 }
 
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */

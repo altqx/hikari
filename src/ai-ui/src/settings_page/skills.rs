@@ -32,20 +32,45 @@ struct BuiltInSkill {
     files: usize,
 }
 
-const BUILT_IN: [BuiltInSkill; 3] = [
+const BUILT_IN: [BuiltInSkill; 8] = [
+    BuiltInSkill {
+        name: "bulk-code-edit",
+        text: include_str!("../../../ai-sidecar/skills/bulk-code-edit/SKILL.md"),
+        files: 2,
+    },
+    BuiltInSkill {
+        name: "fonts-and-typography",
+        text: include_str!("../../../ai-sidecar/skills/fonts-and-typography/SKILL.md"),
+        files: 2,
+    },
+    BuiltInSkill {
+        name: "hss-authoring",
+        text: include_str!("../../../ai-sidecar/skills/hss-authoring/SKILL.md"),
+        files: 2,
+    },
     BuiltInSkill {
         name: "karaoke-templater",
         text: include_str!("../../../ai-sidecar/skills/karaoke-templater/SKILL.md"),
         files: 2,
     },
     BuiltInSkill {
+        name: "node-editor",
+        text: include_str!("../../../ai-sidecar/skills/node-editor/SKILL.md"),
+        files: 2,
+    },
+    BuiltInSkill {
         name: "translation",
         text: include_str!("../../../ai-sidecar/skills/translation/SKILL.md"),
-        files: 1,
+        files: 2,
     },
     BuiltInSkill {
         name: "typesetting",
         text: include_str!("../../../ai-sidecar/skills/typesetting/SKILL.md"),
+        files: 3,
+    },
+    BuiltInSkill {
+        name: "video-cut-mux-burn",
+        text: include_str!("../../../ai-sidecar/skills/video-cut-mux-burn/SKILL.md"),
         files: 2,
     },
 ];
@@ -530,9 +555,14 @@ mod tests {
         assert_eq!(
             hidden(&groups, Group::BuiltIn),
             [
+                ("bulk-code-edit", None),
+                ("fonts-and-typography", None),
+                ("hss-authoring", None),
                 ("karaoke-templater", None),
+                ("node-editor", None),
                 ("translation", Some(HiddenBy::Project)),
                 ("typesetting", Some(HiddenBy::Mine)),
+                ("video-cut-mux-burn", None),
             ]
         );
     }

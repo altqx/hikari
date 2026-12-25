@@ -180,6 +180,7 @@ pub(crate) enum OpKind {
     LinesGet,
     LinesFind,
     BlocksList,
+    HssInspect,
     GeneratedBake,
     GeneratedRemove,
     GeneratedReroll,
@@ -247,6 +248,7 @@ pub(crate) enum OpKind {
     VideoSetKeyframes,
     AudioInfo,
     AudioPeaks,
+    MediaActive,
     NodesCatalogue,
     NodesValidate,
     EffectsGraphs,
@@ -292,6 +294,7 @@ impl OpKind {
             "lines.get" => Self::LinesGet,
             "lines.find" => Self::LinesFind,
             "blocks.list" => Self::BlocksList,
+            "hss.inspect" => Self::HssInspect,
             "generated.bake" => Self::GeneratedBake,
             "generated.remove" => Self::GeneratedRemove,
             "generated.reroll" => Self::GeneratedReroll,
@@ -390,6 +393,7 @@ impl OpKind {
             "video.set_keyframes" => Self::VideoSetKeyframes,
             "audio.info" => Self::AudioInfo,
             "audio.peaks" => Self::AudioPeaks,
+            "media.active" => Self::MediaActive,
             "nodes.catalogue" => Self::NodesCatalogue,
             "nodes.validate" => Self::NodesValidate,
             "effects.graphs" => Self::EffectsGraphs,
@@ -596,6 +600,8 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "fonts.search" => Some(134),
         "fonts.collect" => Some(135),
         "fonts.attach" => Some(136),
+        "hss.inspect" => Some(137),
+        "media.active" => Some(138),
         _ => None,
     }
 }
@@ -1476,7 +1482,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 137);
+        assert_eq!(reg.operations().len(), 139);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);

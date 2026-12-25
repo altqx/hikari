@@ -146,3 +146,34 @@ pub(crate) fn op_nodes_validate(params: &Value) -> ApiResult {
         "problems": problems_json(&problems),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nodes_catalogue_matches_engine_and_includes_textures_image_defaults() {
+        let out = op_nodes_catalogue(&json!({})).expect("catalogue");
+        let nodes = out["nodes"].as_array().expect("nodes array");
+        let engine = engine_node_catalogue();
+        assert_eq!(nodes.len(), engine.len());
+        let img = nodes
+            .iter()
+            .find(|n| n["id"].as_str() == Some("textures.image"))
+            .expect("textures.image present");
+        assert_eq!(img["category"], "textures");
+        assert_eq!(
+            img["inputs"],
+            json!([{ "name": "offset", "type": "Point" }])
+        );
+        assert_eq!(
+            img["outputs"],
+            json!([{ "name": "texture", "type": "Texture" }])
+        );
+        let props = &img["params"]["properties"];
+        assert_eq!(props["scale"]["default"], 100);
+        assert_eq!(props["channel"]["default"], "luma");
+        assert_eq!(props["repeat"]["default"], "none");
+        assert_eq!(props["space"]["default"], "screen");
+    }
+}

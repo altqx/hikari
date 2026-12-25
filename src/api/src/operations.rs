@@ -6,7 +6,7 @@ use crate::application_ops::{
     op_project_info, op_settings_get, op_settings_list, op_settings_open, op_settings_set,
 };
 use crate::automation_ops::{op_automation_macros, op_automation_run, op_automation_run_macro};
-use crate::block_ops::op_blocks_list;
+use crate::block_ops::{op_blocks_list, op_hss_inspect};
 use crate::document_ops::{
     op_documents_get, op_documents_list, op_info_list, op_lines_find, op_lines_get, op_lines_list,
     op_selection_get, op_styles_list,
@@ -31,9 +31,9 @@ use crate::karaoke_ops::{
 };
 use crate::mark_ops::{op_marks_clear, op_marks_list, op_marks_set};
 use crate::media_ops::{
-    op_audio_info, op_audio_peaks, op_video_colours, op_video_frame, op_video_frame_at_time,
-    op_video_frames, op_video_info, op_video_ink_bounds, op_video_keyframes,
-    op_video_set_keyframes, op_video_time_of_frame,
+    op_audio_info, op_audio_peaks, op_media_active, op_video_colours, op_video_frame,
+    op_video_frame_at_time, op_video_frames, op_video_info, op_video_ink_bounds,
+    op_video_keyframes, op_video_set_keyframes, op_video_time_of_frame,
 };
 use crate::nodes::{op_nodes_catalogue, op_nodes_validate};
 use crate::plugin_ops::{
@@ -74,6 +74,7 @@ pub(crate) fn dispatch_operation(
         OpKind::LinesGet => op_lines_get(host, caller, params),
         OpKind::LinesFind => op_lines_find(host, caller, params),
         OpKind::BlocksList => op_blocks_list(api, host, caller, params),
+        OpKind::HssInspect => op_hss_inspect(api, host, caller, params),
         OpKind::GeneratedBake => op_generated_bake(api, host, caller, params),
         OpKind::GeneratedRemove => op_generated_remove(api, host, caller, params),
         OpKind::GeneratedReroll => op_generated_reroll(api, host, caller, params),
@@ -140,6 +141,7 @@ pub(crate) fn dispatch_operation(
         OpKind::VideoSetKeyframes => op_video_set_keyframes(api, host, caller, params),
         OpKind::AudioInfo => op_audio_info(host),
         OpKind::AudioPeaks => op_audio_peaks(host, params),
+        OpKind::MediaActive => op_media_active(host),
         OpKind::NodesCatalogue => op_nodes_catalogue(params),
         OpKind::NodesValidate => op_nodes_validate(params),
         OpKind::EffectsGraphs => op_effects_graphs(host, caller, params),

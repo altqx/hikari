@@ -628,6 +628,106 @@ pub(crate) fn op_audio_info(host: &ApiHost<'_>) -> ApiResult {
     }
 }
 
+pub(crate) fn op_media_active(host: &ApiHost<'_>) -> ApiResult {
+    let Some(media) = host.media.as_deref() else {
+        return Ok(json!({
+            "video": { "open": false, "streams": [] },
+            "audio": { "open": false },
+        }));
+    };
+
+    let video = if media.video_open() {
+        let (width, height) = media.video_size();
+        let (ar_x, ar_y) = media.video_aspect();
+        let keyframes = media.keyframes().unwrap_or_default();
+        let frame_count = media.video_frame_count();
+        let duration = media.video_duration_ms().or_else(|| {
+            frame_count
+                .and_then(|c| c.checked_sub(1))
+                .and_then(|last| media.ms_from_frame(last))
+        });
+        let raw_streams = media.media_streams();
+        let streams: Vec<Value> = if !raw_streams.is_empty() {
+            raw_streams
+                .into_iter()
+                .map(|s| {
+                    let mut entry = json!({ "index": s.index, "kind": s.kind });
+                    if let Some(codec) = s.codec {
+                        entry["codec"] = json!(codec);
+                    }
+                    if let Some(lang) = s.language {
+                        entry["language"] = json!(lang);
+                    }
+                    if let Some(title) = s.title {
+                        entry["title"] = json!(title);
+                    }
+                    entry
+                })
+                .collect()
+        } else {
+            let mut synthesized = vec![json!({ "index": 0, "kind": "video" })];
+            if media.audio_open() {
+                synthesized.push(json!({ "index": 1, "kind": "audio" }));
+            }
+            synthesized
+        };
+        let mut obj = json!({
+            "open": true,
+            "width": width,
+            "height": height,
+            "aspect": [ar_x, ar_y],
+            "frameShown": media.frame_shown(),
+            "keyframes": keyframes,
+            "streams": streams,
+        });
+        if let Some(path) = media.video_path() {
+            obj["path"] = json!(path);
+        }
+        if let Some(fps) = media.video_fps().filter(|f| f.is_finite() && *f > 0.0) {
+            obj["fps"] = json!(fps);
+        }
+        if let Some(count) = frame_count {
+            obj["frameCount"] = json!(count);
+        }
+        if let Some(ms) = duration.filter(|&ms| ms >= 0) {
+            obj["duration"] = json!(ms);
+        }
+        if let Some(renderer) = media.subtitle_renderer() {
+            obj["renderer"] = json!(renderer);
+        }
+        obj
+    } else {
+        json!({ "open": false, "streams": [] })
+    };
+
+    let audio = if media.audio_open() {
+        let mut obj = match media.audio_info() {
+            Some(info) if info.sample_rate > 0 => json!({
+                "open": true,
+                "ready": info.ready,
+                "duration": info.duration_ms,
+                "sampleRate": info.sample_rate,
+                "channels": info.channels,
+            }),
+            _ => json!({
+                "open": true,
+                "ready": false,
+            }),
+        };
+        if let Some(path) = media.audio_path() {
+            obj["path"] = json!(path);
+        }
+        obj
+    } else {
+        json!({ "open": false })
+    };
+
+    Ok(json!({
+        "video": video,
+        "audio": audio,
+    }))
+}
+
 pub(crate) fn op_audio_peaks(host: &ApiHost<'_>, params: &Value) -> ApiResult {
     let Some(media) = host.media.as_deref() else {
         return no_audio();
@@ -817,4 +917,120 @@ pub(crate) fn op_video_set_keyframes(
         result["file"] = Value::from(handle);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::{AudioInfo, MediaStreamInfo};
+
+    struct RichMedia;
+
+    impl MediaHost for RichMedia {
+        fn video_open(&self) -> bool {
+            true
+        }
+        fn video_size(&self) -> (u32, u32) {
+            (1920, 1080)
+        }
+        fn video_path(&self) -> Option<String> {
+            Some("ep04.mkv".to_owned())
+        }
+        fn video_fps(&self) -> Option<f64> {
+            Some(23.976)
+        }
+        fn video_frame_count(&self) -> Option<u64> {
+            Some(34560)
+        }
+        fn video_duration_ms(&self) -> Option<i64> {
+            Some(1_441_440)
+        }
+        fn subtitle_renderer(&self) -> Option<String> {
+            Some("vsfiltermod".to_owned())
+        }
+        fn media_streams(&self) -> Vec<MediaStreamInfo> {
+            vec![
+                MediaStreamInfo {
+                    index: 0,
+                    kind: "video".to_owned(),
+                    codec: Some("hevc".to_owned()),
+                    language: None,
+                    title: None,
+                },
+                MediaStreamInfo {
+                    index: 1,
+                    kind: "audio".to_owned(),
+                    codec: Some("flac".to_owned()),
+                    language: Some("ja".to_owned()),
+                    title: Some("Japanese".to_owned()),
+                },
+            ]
+        }
+        fn keyframes(&self) -> Option<Vec<i64>> {
+            Some(vec![0, 240])
+        }
+        fn frame_bgra(&mut self, _frame: u64, _with_subtitles: bool) -> Option<VideoFrameData> {
+            None
+        }
+        fn audio_open(&self) -> bool {
+            true
+        }
+        fn audio_path(&self) -> Option<String> {
+            Some("ep04.mkv".to_owned())
+        }
+        fn audio_info(&self) -> Option<AudioInfo> {
+            Some(AudioInfo {
+                ready: true,
+                duration_ms: 1_441_440,
+                sample_rate: 48_000,
+                channels: 2,
+            })
+        }
+    }
+
+    #[test]
+    fn media_active_reports_closed_and_rich_open_media_state() {
+        let empty = op_media_active(&ApiHost::default()).expect("closed");
+        assert_eq!(empty["video"]["open"], false);
+        assert_eq!(empty["audio"]["open"], false);
+
+        let mut media = RichMedia;
+        let host = ApiHost {
+            media: Some(&mut media),
+            ..ApiHost::default()
+        };
+        let active = op_media_active(&host).expect("open");
+        assert_eq!(active["video"]["path"], "ep04.mkv");
+        assert_eq!(active["video"]["width"], 1920);
+        assert_eq!(active["video"]["height"], 1080);
+        assert_eq!(active["video"]["fps"], 23.976);
+        assert_eq!(active["video"]["duration"], 1_441_440);
+        assert_eq!(active["video"]["renderer"], "vsfiltermod");
+        assert_eq!(active["video"]["streams"].as_array().unwrap().len(), 2);
+        assert_eq!(active["audio"]["sampleRate"], 48_000);
+        assert_eq!(active["audio"]["path"], "ep04.mkv");
+
+        struct NegativeDurationMedia;
+        impl MediaHost for NegativeDurationMedia {
+            fn video_open(&self) -> bool {
+                true
+            }
+            fn video_size(&self) -> (u32, u32) {
+                (640, 360)
+            }
+            fn video_duration_ms(&self) -> Option<i64> {
+                Some(-5)
+            }
+            fn frame_bgra(&mut self, _frame: u64, _with_subtitles: bool) -> Option<VideoFrameData> {
+                None
+            }
+        }
+        let mut neg = NegativeDurationMedia;
+        let neg_host = ApiHost {
+            media: Some(&mut neg),
+            ..ApiHost::default()
+        };
+        let neg_out = op_media_active(&neg_host).expect("negative duration omitted");
+        assert!(neg_out["video"].get("duration").is_none());
+    }
 }

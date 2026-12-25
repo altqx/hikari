@@ -147,7 +147,13 @@ describe("McpServer, 2026-07-28", () => {
                 resources: {},
                 prompts: { listChanged: false },
                 tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
-                extensions: { "io.modelcontextprotocol/tasks": {} },
+                extensions: {
+                    "io.modelcontextprotocol/tasks": {},
+                    "io.modelcontextprotocol/skills": { directoryRead: true },
+                },
+                experimental: {
+                    "io.modelcontextprotocol/skills": { directoryRead: true },
+                },
             },
             _meta: { [kMeta.serverInfo]: info },
         });
@@ -685,7 +691,13 @@ describe("McpServer, before 2026-07-28", () => {
                 resources: {},
                 prompts: { listChanged: false },
                 tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
-                extensions: { "io.modelcontextprotocol/tasks": {} },
+                extensions: {
+                    "io.modelcontextprotocol/tasks": {},
+                    "io.modelcontextprotocol/skills": { directoryRead: true },
+                },
+                experimental: {
+                    "io.modelcontextprotocol/skills": { directoryRead: true },
+                },
             },
             serverInfo: info,
             instructions: expect.any(String),
@@ -746,19 +758,189 @@ describe("McpServer messages", () => {
 describe("McpServer resources", () => {
     const documents = { documents: [{ document: 1, title: "ep01.ass", revision: 7 }, { document: 4, title: "ep02.ass" }] };
 
-    test("lists each open Document's state and the templates for it", async () => {
+    test("lists each open Document's state, workspace resources, hikari://spec/* docs and templates", async () => {
         const { send } = server({ "documents.list": documents });
         const { reply } = await send(request(1, "resources/list"));
         const uris = reply.result.resources.map((r: { uri: string }) => r.uri);
-        expect(uris).toEqual(["hikari://documents", "hikari://fonts/active", "hikari://documents/1",
-            "hikari://documents/1/lines", "hikari://documents/1/styles", "hikari://documents/1/info",
-            "hikari://documents/4", "hikari://documents/4/lines", "hikari://documents/4/styles",
-            "hikari://documents/4/info"]);
-        expect(reply.result.resources[3]).toMatchObject({ name: "document-1-lines", title: "ep01.ass: Lines",
+        expect(uris).toEqual([
+            "hikari://documents",
+            "hikari://documents/1",
+            "hikari://documents/1/lines",
+            "hikari://documents/1/styles",
+            "hikari://documents/1/info",
+            "hikari://documents/1/hss",
+            "hikari://documents/1/blocks",
+            "hikari://documents/1/diagnostics",
+            "hikari://documents/1/selection",
+            "hikari://documents/4",
+            "hikari://documents/4/lines",
+            "hikari://documents/4/styles",
+            "hikari://documents/4/info",
+            "hikari://documents/4/hss",
+            "hikari://documents/4/blocks",
+            "hikari://documents/4/diagnostics",
+            "hikari://documents/4/selection",
+            "hikari://document/hss",
+            "hikari://nodes/catalogue",
+            "hikari://media/active",
+            "hikari://fonts/active",
+            "hikari://app/commands",
+            "hikari://app/panels",
+            "hikari://spec/hss",
+            "hikari://spec/node-editor",
+            "hikari://spec/motion-and-perspective",
+            "hikari://spec/karaoke-templates",
+            "hikari://spec/fonts-and-styles",
+            "hikari://spec/mux-and-burn",
+        ]);
+        expect(reply.result.resources[2]).toMatchObject({ name: "document-1-lines", title: "ep01.ass: Lines",
             mimeType: "application/json" });
         const templates = await send(request(2, "resources/templates/list"));
-        expect(templates.reply.result.resourceTemplates.map((t: { uriTemplate: string }) => t.uriTemplate)).toContain(
-            "hikari://documents/{document}/lines");
+        const templateUris = templates.reply.result.resourceTemplates.map((t: { uriTemplate: string }) => t.uriTemplate);
+        expect(templateUris).toContain("hikari://documents/{document}/lines");
+        expect(templateUris).toContain("hikari://documents/{document}/hss");
+        expect(templateUris).toContain("hikari://spec/{topic}");
+        expect(templateUris).toContain("hikari://clips/{id}");
+        expect(templateUris).toContain("skill://{name}/{path}");
+    });
+
+    test("reads live hikari:// workspace resources, hikari://spec/* docs and hikari://clips/{id}", async () => {
+        const { send } = server({
+            "hss.inspect": {
+                document: 1,
+                revision: 5,
+                isHss: true,
+                source: "HikariSub Source 1\nfont-file: fonts/Gandhi.otf 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n\n[style Default]\nfont: 72 Gandhi Sans\n",
+                blocks: [{ id: null, kind: "style", name: "Default", start: null, end: null, line: null, includedFrom: null }],
+                diagnostics: [{ severity: "warning", kind: "source", message: "Example warning", line: 4, column: 1 }],
+            },
+            "nodes.catalogue": {
+                nodes: [
+                    {
+                        id: "textures.image",
+                        category: "textures",
+                        summary: "An image file beside the script.",
+                        inputs: [{ name: "offset", type: "Point" }],
+                        outputs: [{ name: "texture", type: "Texture" }],
+                        params: {
+                            type: "object",
+                            properties: {
+                                file: { type: "string", default: "" },
+                                scale: { type: "number", default: 100 },
+                                channel: { enum: ["luma", "alpha", "red", "green", "blue"], default: "luma" },
+                            },
+                        },
+                        since: 1,
+                    },
+                ],
+            },
+            "media.active": {
+                video: {
+                    open: true,
+                    path: "ep04.mkv",
+                    width: 1920,
+                    height: 1080,
+                    aspect: [16, 9],
+                    fps: 23.976,
+                    frameCount: 34560,
+                    duration: 1441440,
+                    frameShown: 120,
+                    keyframes: [0, 240],
+                    renderer: "vsfiltermod",
+                    streams: [{ index: 0, kind: "video" }, { index: 1, kind: "audio" }],
+                },
+                audio: { open: true, ready: true, duration: 1441440, sampleRate: 48000, channels: 2 },
+            },
+            "documents.get": { document: 1, title: "ep04.hss", format: "hss", revision: 5 },
+            "styles.list": { revision: 5, styles: [{ name: "Default", fontname: "Gandhi Sans" }] },
+            "lines.list": { revision: 5, total: 2, lines: [
+                { id: 1, row: 1, comment: false, text: "{\\fnNoto Serif JP}Sign" },
+                { id: 2, row: 2, comment: false, text: "{\\p1\\fnIgnoredDrawingFont}m 0 0 l 10 10" },
+            ] },
+            "commands.list": { commands: [{ command: "GLOBAL_SAVE", name: "Save", window: "global", enabled: true, keys: ["Ctrl+S"], kind: "hotkey" }] },
+            "panels.list": { panels: [{ id: "grid", title: "Subtitles", open: true, floating: false, focused: true }] },
+            "problems.list": { document: 1, revision: 5, problems: [] },
+            "blocks.list": { revision: 5, total: 1, blocks: [{ id: null, kind: "style", name: "Default" }] },
+            "selection.get": { document: 1, revision: 5, active: 1, selected: [1] },
+        }, [], {
+            clips: (id) => id === "qa-clip-1"
+                ? { uri: `hikari://clips/${id}`, mimeType: "video/mp4", blob: Buffer.from("mp4").toString("base64") }
+                : undefined,
+        });
+
+        const activeHss = await send(request(1, "resources/read", { uri: "hikari://document/hss" }));
+        expect(JSON.parse(activeHss.reply.result.contents[0].text)).toMatchObject({
+            isHss: true,
+            diagnostics: [{ severity: "warning", kind: "source" }],
+        });
+
+        const docHss = await send(request(2, "resources/read", { uri: "hikari://documents/1/hss" }));
+        expect(JSON.parse(docHss.reply.result.contents[0].text).isHss).toBe(true);
+
+        const nodes = await send(request(3, "resources/read", { uri: "hikari://nodes/catalogue" }));
+        const parsedNodes = JSON.parse(nodes.reply.result.contents[0].text);
+        expect(parsedNodes.count).toBe(1);
+        expect(parsedNodes.nodes[0]).toMatchObject({
+            id: "textures.image",
+            example: { id: "textures_image", type: "textures.image", fields: { file: "", scale: 100, channel: "luma" } },
+        });
+
+        const media = await send(request(4, "resources/read", { uri: "hikari://media/active" }));
+        expect(JSON.parse(media.reply.result.contents[0].text)).toMatchObject({
+            video: { path: "ep04.mkv", width: 1920, height: 1080, fps: 23.976, renderer: "vsfiltermod" },
+            audio: { sampleRate: 48000, channels: 2 },
+        });
+
+        const fonts = await send(request(5, "resources/read", { uri: "hikari://fonts/active" }));
+        expect(JSON.parse(fonts.reply.result.contents[0].text)).toMatchObject({
+            fonts: [
+                { family: "Gandhi Sans", styles: ["Default"], inlineLineCount: 0 },
+                { family: "Noto Serif JP", styles: [], inlineLineCount: 1 },
+            ],
+            attachedFiles: [{ path: "fonts/Gandhi.otf" }],
+        });
+
+        const cmds = await send(request(6, "resources/read", { uri: "hikari://app/commands" }));
+        expect(JSON.parse(cmds.reply.result.contents[0].text).commands[0].command).toBe("GLOBAL_SAVE");
+
+        const panels = await send(request(7, "resources/read", { uri: "hikari://app/panels" }));
+        expect(JSON.parse(panels.reply.result.contents[0].text).panels[0].id).toBe("grid");
+
+        const diag = await send(request(8, "resources/read", { uri: "hikari://documents/1/diagnostics" }));
+        expect(JSON.parse(diag.reply.result.contents[0].text).hssDiagnostics).toHaveLength(1);
+
+        const sel = await send(request(9, "resources/read", { uri: "hikari://documents/1/selection" }));
+        expect(JSON.parse(sel.reply.result.contents[0].text).selected).toEqual([1]);
+
+        const blocks = await send(request(10, "resources/read", { uri: "hikari://documents/1/blocks" }));
+        expect(JSON.parse(blocks.reply.result.contents[0].text).total).toBe(1);
+
+        const specChecks: [string, string][] = [
+            ["hikari://spec/hss", "HikariSub Source 1"],
+            ["hikari://spec/node-editor", "textures.image"],
+            ["hikari://spec/motion-and-perspective", "typeset_perspective"],
+            ["hikari://spec/karaoke-templates", "inline_fx"],
+            ["hikari://spec/fonts-and-styles", "ADR 0007"],
+            ["hikari://spec/mux-and-burn", "VSFilterMod"],
+        ];
+        for (const [uri, needle] of specChecks) {
+            const res = await send(request(11, "resources/read", { uri }));
+            expect(res.status).toBe(200);
+            expect(res.reply.result.contents[0].mimeType).toBe("text/markdown");
+            expect(res.reply.result.contents[0].text).toContain(needle);
+        }
+
+        const clipOk = await send(request(12, "resources/read", { uri: "hikari://clips/qa-clip-1" }));
+        expect(clipOk.status).toBe(200);
+        expect(clipOk.reply.result.contents[0].mimeType).toBe("video/mp4");
+
+        const clipMissing = await send(request(13, "resources/read", { uri: "hikari://clips/absent-clip" }));
+        expect(clipMissing.status).toBe(404);
+        expect(clipMissing.reply.error).toEqual({
+            code: McpError.invalidParams,
+            message: "Resource not found",
+            data: { uri: "hikari://clips/absent-clip" },
+        });
     });
 
     test("reads hikari://fonts/active and serves structured font tool results", async () => {
@@ -820,9 +1002,66 @@ describe("McpServer resources", () => {
     test("a missing Document or an unknown uri is not found", async () => {
         const { send } = server({ "styles.list": new RpcError(ErrorCode.hikariApi, "No open Document has id 9.",
             { code: "not_found", data: { document: 9 } }) });
-        for (const uri of ["hikari://documents/9/styles", "hikari://documents/1/fonts", "file:///etc/passwd"]) {
-            const { reply } = await send(request(1, "resources/read", { uri }));
+        for (const uri of ["hikari://documents/9/styles", "hikari://documents/1/styles?", "hikari://documents/1/fonts", "hikari://spec/nope", "file:///etc/passwd"]) {
+            const { status, reply } = await send(request(1, "resources/read", { uri }));
+            expect(status).toBe(404);
             expect(reply.error).toEqual({ code: McpError.invalidParams, message: "Resource not found", data: { uri } });
         }
+    });
+});
+
+describe("McpServer SEP-2640 io.modelcontextprotocol/skills", () => {
+    test("lists all 8 bundled skills, verifies SHA-256 manifests and reads skill:// files", async () => {
+        const { send } = server(mySkillAnswers);
+        const listed = await send(request(1, "skills/list"));
+        const names = listed.reply.result.skills.map((s: { name: string }) => s.name);
+        expect(names).toEqual([
+            "bulk-code-edit",
+            "fonts-and-typography",
+            "hss-authoring",
+            "karaoke-templater",
+            kMySkill.name,
+            "node-editor",
+            "translation",
+            "typesetting",
+            "video-cut-mux-burn",
+        ]);
+
+        for (const name of ["hss-authoring", "node-editor", "typesetting", kMySkill.name]) {
+            const got = await send(request(2, "skills/get", { name }), "http:sk1", http("skills/get", name));
+            expect(got.status).toBe(200);
+            expect(got.reply.result.name).toBe(name);
+            expect(got.reply.result.sha256).toMatch(/^[0-9a-f]{64}$/);
+            for (const entry of got.reply.result.files as { path: string; uri: string; size: number; sha256: string }[]) {
+                const read = await send(request(3, "resources/read", { uri: entry.uri }), "http:sk1", http("resources/read", entry.uri));
+                expect(read.status).toBe(200);
+                const content = read.reply.result.contents[0];
+                expect(Buffer.byteLength(content.text, "utf8")).toBe(entry.size);
+                const digest = new Bun.CryptoHasher("sha256").update(content.text).digest("hex");
+                expect(digest).toBe(entry.sha256);
+                expect(content._meta["hikari/grantsPermission"]).toBe(false);
+            }
+        }
+    });
+
+    test("strictly rejects skill:// path traversal without calling HA1 skills.read", async () => {
+        const { ha1, send } = server(mySkillAnswers);
+        for (const uri of [
+            "skill://typesetting/../secret.md",
+            "skill://typesetting/references/../../etc/passwd",
+            "skill://typesetting/%2e%2e/SKILL.md",
+            "skill://typesetting/references\\tags.md",
+            "skill://../etc/passwd",
+            "skill://typesetting//SKILL.md",
+        ]) {
+            const res = await send(request(1, "resources/read", { uri }));
+            expect(res.status).toBe(400);
+            expect(res.reply.error.code).toBe(McpError.invalidParams);
+        }
+        expect(ha1.calls.filter((c) => c.operation === "skills.read")).toHaveLength(0);
+
+        const missing = await send(request(2, "skills/get", { name: "does-not-exist" }));
+        expect(missing.status).toBe(404);
+        expect(missing.reply.error.code).toBe(McpError.invalidParams);
     });
 });

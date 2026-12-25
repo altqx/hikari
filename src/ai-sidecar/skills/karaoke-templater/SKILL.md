@@ -1,33 +1,33 @@
 ---
 name: karaoke-templater
-description: Writing, explaining and fixing karaoke templates for the karaoke templater, and timing the karaoke Lines they run on. Use it for template and code Lines (Effect "template syl", "code once" and the like), their modifiers, $variables, !expressions!, for applying templates to timed karaoke Lines with \k tags, and for splitting and timing syllables.
+description: Writing, explaining and fixing karaoke templates for the karaoke templater, and timing the karaoke Lines they run on. Use it for template and code Lines (Effect "template syl", "code once" and the like), .hss [karaoke] and [template] blocks, their modifiers, $variables, !expressions!, applying templates to timed karaoke Lines with \k tags, and splitting and timing syllables.
 ---
 
 # Karaoke templater
 
-The karaoke templater turns timed karaoke Lines into effect Lines. Template and code Lines are Comment Lines whose Effect field starts with `template` or `code`. Each karaoke Line, a Dialogue Line timed with `\k` tags whose Effect is empty or holds `karaoke`, is run through every template of its Style. The [language reference](references/language.md) has the classes, modifiers, variables and functions.
+The karaoke templater turns timed karaoke Lines into effect Lines. Template and code Lines are Comment Lines whose Effect starts with `template` or `code` (or `[template]` blocks in `.hss`). Each karaoke Line (timed with `\k`/`\kf`/`\ko`, or a `[karaoke]` block in `.hss`) runs through every template matching its Style. See [language reference](references/language.md) and `hikari://spec/karaoke-templates` for full syntax; consider `node-editor` (`hikari://spec/node-editor`) for deterministic visual/texture effects without Lua trust.
 
 ## Steps
 
-1. **Read the karaoke.** Find the karaoke Lines and their Styles with `lines_find`. Run `karaoke_check`; when Lines aren't timed yet, time them first (below).
-2. **Write the template** as a Comment Line with the karaoke Lines' Style, using `document_apply`. Start from the simplest template that does what the user wants, such as one `template syl` Line, and add `code` Lines only for values used more than once.
-3. **Preview it.** `karaoke_template_preview` on one karaoke Line answers the Lines the templater would generate from it, without changing anything. A `templater_failed` error carries the templater's message, with the `Template Line: N` or `Code Line: N` to fix. A `lua_not_trusted` error means the templates hold Lua the user hasn't allowed: tell the user to choose Preview in the Template editor's bar, then try again. Don't retry before that.
-4. **Apply it.** `karaoke_apply_template` with the Document's revision runs the templater on every karaoke Line, or the Lines you name, as one undo step that waits in the user's review.
-5. **Check the result.** Read a few generated Lines and look at a frame in the middle of a syllable with `video_frame`. Fix the template, not the generated Lines, and apply again.
+1. **Read the karaoke.** Inspect karaoke Lines and Styles with `lines_find` (and `hikari://document/hss` for `.hss` `[karaoke]` blocks). Activate `karaoke` via `search_tools` and run `karaoke_check`; time untimed Lines first (below).
+2. **Write the template** as a Comment Line with the karaoke Lines' Style via `document_apply` (or a `[template]` block in `.hss`). Start from one `template syl` Line and add `code` Lines only for shared helpers.
+3. **Preview it.** `karaoke_template_preview` on one karaoke Line returns generated Lines without mutating the Document. Fix any `Template Line: N` or `Code Line: N` reported by `templater_failed`. On `lua_not_trusted`, ask the user to click Preview in the Template editor bar before retrying.
+4. **Apply it.** `karaoke_apply_template` with the Document's revision runs the templater as one reviewable undo step (on `.hss`, templates recompile automatically).
+5. **Check the result.** Inspect generated Lines and check a mid-syllable frame with `video_frame`. Always edit the template, never the generated Lines.
 
 ## Timing
 
-1. **Split.** `karaoke_split` answers each Line split into syllables with the user's language rules, the Line's time shared by character; `bySyllable: false` splits at spaces. Write the texts with `document_apply`. Lines that already have `\k` tags keep them.
-2. **Time.** `karaoke_onsets` lists where sung notes start in the audio. `karaoke_snap` moves each syllable boundary to the nearest onset; `karaoke_time` sets each syllable's end in ms yourself. Both answer texts to write with `document_apply`.
-3. **Align, only when asked.** `karaoke_align` runs WhisperX or the Montreal Forced Aligner, if the user installed one, on the Lines' audio and answers each word's start and end. The user approves every run. A `missing` error means the program isn't installed: tell the user, don't retry.
-4. **Kanji.** With a timed romaji Line, `karaoke_kanji` copies its syllables onto the kanji Line; check any answer whose `clean` is false. `karaoke_furigana` suggests readings for a Line's kanji when a dictionary is installed.
-5. Run `karaoke_check` again before the templates.
+1. **Split.** `karaoke_split` splits into syllables (`bySyllable: false` splits at spaces); write with `document_apply`.
+2. **Time.** `karaoke_onsets` detects vocal onsets; `karaoke_snap` snaps syllable boundaries to onsets; `karaoke_time` sets exact ms ends.
+3. **Align (only when asked).** `karaoke_align` invokes user-installed WhisperX or Montreal Forced Aligner (user approves every run; do not retry `missing`).
+4. **Kanji & furigana.** `karaoke_kanji` transfers timed romaji syllables onto kanji (inspect any `clean: false` result); `karaoke_furigana` suggests readings.
+5. Re-run `karaoke_check` before applying templates.
 
 ## Rules
 
-- Applying again replaces the Lines the last run generated, so change the template, not the generated Lines.
-- Templates run Lua. Write only what the effect needs, and never use `io`, `os` or `require` in them.
-- `!…!` expressions and `code` Lines see the code environment: `line`, `syl`, `orgline`, `meta`, `string`, `math`, and the functions in the reference.
-- Keep `\pos` in template text, built from the syllable's position variables, so each syllable sits where the karaoke Line put it.
-- A template's effect times are relative: `\t` and `\move` times count from the generated Line's start, which `retime` moves.
-- Name each edit for the user, such as "Added a syllable glow template".
+- Applying again replaces the previous generated Lines — always fix the template, not generated Lines.
+- Never use `io`, `os`, or `require` in template Lua; stay within the 500,000-iteration / 64 MB output limit.
+- Keep `\pos` built from syllable position variables (`$scenter`/`$smiddle` or `$x`/`$y`) so syllables stay anchored.
+- `\t` and `\move` times inside template text are relative to the generated Line's start after `retime()`.
+- Note templater flavor (`aegisub` 2.1.7 rounds to integer px and drops 0-duration syllables; `karaok` rounds to 0.1 px and keeps 0-duration syllables).
+- Name each edit clearly, such as `"Added syllable glow template"`.

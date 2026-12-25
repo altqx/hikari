@@ -471,12 +471,42 @@ pub trait RenderHost {
     ) -> Option<OverlayFrame>;
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MediaStreamInfo {
+    pub index: u32,
+    pub kind: String,
+    pub codec: Option<String>,
+    pub language: Option<String>,
+    pub title: Option<String>,
+}
+
 pub trait MediaHost {
     fn video_open(&self) -> bool;
     fn video_size(&self) -> (u32, u32);
     fn video_aspect(&self) -> (u32, u32) {
         let (w, h) = self.video_size();
         if w == 0 || h == 0 { (1, 1) } else { (w, h) }
+    }
+    fn video_path(&self) -> Option<String> {
+        None
+    }
+    fn video_fps(&self) -> Option<f64> {
+        None
+    }
+    fn video_frame_count(&self) -> Option<u64> {
+        None
+    }
+    fn video_duration_ms(&self) -> Option<i64> {
+        None
+    }
+    fn subtitle_renderer(&self) -> Option<String> {
+        None
+    }
+    fn media_streams(&self) -> Vec<MediaStreamInfo> {
+        Vec::new()
+    }
+    fn audio_path(&self) -> Option<String> {
+        None
     }
     fn frame_shown(&self) -> u64 {
         0

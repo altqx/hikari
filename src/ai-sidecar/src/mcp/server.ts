@@ -1,11 +1,11 @@
 import { RpcError } from "../rpc";
-import { kReadSkillTool, Skills } from "../skills/skills";
+import { kReadSkillTool, parseSkillUri, Skills } from "../skills/skills";
 import { kCatalogue, type Catalogue, type Tool } from "../tools/catalogue";
 import type { JsonSchema } from "../tools/schema";
 import { ToolSet, type CallToolResult, type HikariCalls, type ToolCallContext, type ToolSource } from "../tools/toolset";
 import { httpStatus, McpError } from "./errors";
 import { Prompts } from "./prompts";
-import { Resources } from "./resources";
+import { Resources, type ClipResolver } from "./resources";
 import { kRelatedTaskMeta, TaskManager, type TaskRuntimeOptions } from "./tasks";
 
 export const kProtocolVersion = "2026-07-28";
@@ -42,14 +42,16 @@ export const kCodeModeTools: ReadonlySet<string> = new Set([
     "files_read",
 ]);
 
-const kInstructions = "Tools, resources, prompts, and async tasks for the subtitle Documents open in HikariSub. "
+const kInstructions = "Tools, resources, prompts, skills, and async tasks for the subtitle Documents open in HikariSub. "
     + "Core tools (documents_list, lines_find, lines_list, styles_list, info_list, document_apply) are offered up front; "
     + "call search_tools to discover and activate specialized groups (typeset, fonts, translate, karaoke, automation, effects, "
     + "plugins, git, app), which emits notifications/tools/list_changed. "
     + "Edits through document_apply land in HikariSub's review queue against the current revision. "
-    + "Read hikari://documents/<id>/lines, /styles, /info, and hikari://fonts/active resources for live document and font state; "
-    + "use prompts/list for guided workflows, read_skill (when offered) for domain guidance (grants no permission), and pass "
-    + "task:{} on tools/call for async io.modelcontextprotocol/tasks execution.";
+    + "Read live hikari:// resources (hikari://document/hss, hikari://nodes/catalogue, hikari://media/active, "
+    + "hikari://fonts/active, hikari://app/commands, hikari://app/panels, hikari://documents/<id>/*) and authoritative "
+    + "hikari://spec/* reference docs; discover domain playbooks via SEP-2640 skills/list, skills/get, and skill://<name>/<path> "
+    + "(or read_skill fallback; skills grant no permission); use prompts/list for guided workflows and pass task:{} on "
+    + "tools/call for async io.modelcontextprotocol/tasks execution.";
 
 /** The Streamable HTTP headers that must agree with the message. */
 export interface HttpHeaders {
@@ -75,6 +77,7 @@ export interface McpServerOptions {
     defaultConfig?: McpConfig;
     prompts?: Prompts;
     tasks?: TaskRuntimeOptions;
+    clips?: ClipResolver;
     onNotify?: (connection: string, message: string) => void;
 }
 
@@ -236,6 +239,10 @@ function capabilities(): Record<string, unknown> {
         },
         extensions: {
             "io.modelcontextprotocol/tasks": {},
+            "io.modelcontextprotocol/skills": { directoryRead: true },
+        },
+        experimental: {
+            "io.modelcontextprotocol/skills": { directoryRead: true },
         },
     };
 }
@@ -251,6 +258,7 @@ export class McpServer {
     private readonly prompts: Prompts;
     private readonly defaultConfig?: McpConfig;
     private readonly taskOptions?: TaskRuntimeOptions;
+    private readonly clipResolver?: ClipResolver;
     private readonly onNotify?: (connection: string, message: string) => void;
 
     constructor(private readonly callsFor: CallsFor, private readonly info: ServerInfo,
@@ -261,6 +269,7 @@ export class McpServer {
         this.prompts = options.prompts ?? new Prompts();
         this.defaultConfig = options.defaultConfig;
         this.taskOptions = options.tasks;
+        this.clipResolver = options.clips;
         this.onNotify = options.onNotify;
     }
 
@@ -368,7 +377,7 @@ export class McpServer {
                 name,
                 calls,
                 tools,
-                resources: new Resources(calls),
+                resources: new Resources(calls, this.clipResolver),
                 tasks: new TaskManager((payload) => this.emit(created, payload), this.taskOptions),
                 profile,
                 extraGroups,
@@ -486,7 +495,7 @@ export class McpServer {
         if (http.method !== method)
             throw new Failure(McpError.headerMismatch, "Mcp-Method differs from the request's method");
         const named = method === "resources/read" ? params.uri
-            : method === "tools/call" || method === "prompts/get" ? params.name : undefined;
+            : method === "tools/call" || method === "prompts/get" || method === "skills/get" ? params.name : undefined;
         if (named !== undefined && (http.name === undefined || decodedHeader(http.name) !== named))
             throw new Failure(McpError.headerMismatch, "Mcp-Name differs from the request's params");
     }
@@ -609,7 +618,22 @@ export class McpServer {
             const uri = params?.uri;
             if (typeof uri !== "string")
                 throw new Failure(McpError.invalidParams, "resources/read needs a uri");
-            return { ...await this.read(state, uri) };
+            return { ...await this.read(state, uri, signal) };
+        }
+        case "skills/list": {
+            this.firstPage(params);
+            state.skills = this.skillsFor(state.calls);
+            return { skills: await state.skills.listManifestSummaries() };
+        }
+        case "skills/get": {
+            const name = params?.name;
+            if (typeof name !== "string" || name.length === 0)
+                throw new Failure(McpError.invalidParams, "skills/get needs a skill name", undefined, 400);
+            state.skills ??= this.skillsFor(state.calls);
+            const manifest = await state.skills.getManifest(name, signal);
+            if (!manifest)
+                throw new Failure(McpError.invalidParams, `Unknown skill: ${name}`, { name }, 404);
+            return { ...manifest };
         }
         case "prompts/list":
             this.firstPage(params);
@@ -680,12 +704,35 @@ export class McpServer {
         return state.skills.read(isObject(args) ? args : {}, signal);
     }
 
-    private async read(state: Connection, uri: string) {
+    private async read(state: Connection, uri: string, signal?: AbortSignal) {
+        const parsedSkill = parseSkillUri(uri);
+        if (parsedSkill === "invalid")
+            throw new Failure(McpError.invalidParams, "Invalid skill URI", { uri }, 400);
+        if (parsedSkill !== undefined) {
+            state.skills ??= this.skillsFor(state.calls);
+            const file = await state.skills.readFileRaw(parsedSkill.name, parsedSkill.path, signal);
+            if (!file)
+                throw new Failure(McpError.invalidParams, "Resource not found", { uri }, 404);
+            return {
+                contents: [{
+                    uri: file.uri,
+                    mimeType: file.mimeType,
+                    text: file.text,
+                    _meta: {
+                        "hikari/origin": file.origin,
+                        "hikari/grantsPermission": false,
+                        "hikari/sha256": file.sha256,
+                    },
+                }],
+            };
+        }
         try {
             return await state.resources.read(uri);
         } catch (error) {
-            if (error instanceof RpcError && error.code === McpError.invalidParams)
-                throw new Failure(error.code, error.message, error.data);
+            if (error instanceof RpcError && error.code === McpError.invalidParams) {
+                const status = error.message === "Resource not found" ? 404 : httpStatus(error.code);
+                throw new Failure(error.code, error.message, error.data, status);
+            }
             throw error;
         }
     }
