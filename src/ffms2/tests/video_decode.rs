@@ -926,6 +926,15 @@ mod playing {
                 "{clip}: expected '{expected_err}' in '{reason}'"
             );
 
+            let lender = Arc::new(HeapLender::default());
+            let mut ahead = open_ahead(&path, &exact, Device::Nvdec, &lender);
+            let mut pool = FramePool::default();
+            let answer = ahead.take_waiting(0, |bytes| pool.take(bytes));
+            assert!(
+                matches!(&answer, Answer::Stopped(Stop::Failed(msg)) if msg.contains(expected_err)),
+                "{clip}: unexpected decode-ahead stop state {answer:?}"
+            );
+
             let mut playing = PlayingDecoder::new(
                 Ffms2VideoDecoder::open(&path, 1).expect("playing exact decoder"),
                 &path,
@@ -933,7 +942,6 @@ mod playing {
                 PATIENT,
             );
             let count = exact.metadata().frame_count;
-            let mut pool = FramePool::default();
             for frame in [0i64, 1, 10, 23, 35, count - 1] {
                 let shown = playing
                     .decode_playing_frame(frame, &mut pool, &mut |_| false)
@@ -945,11 +953,6 @@ mod playing {
                     "{clip} frame {frame}: fallback picture diverged from FFMS2"
                 );
             }
-            assert!(
-                matches!(playing.stopped(), Some(Stop::Failed(msg)) if msg.contains(expected_err)),
-                "{clip}: unexpected stop state {:?}",
-                playing.stopped()
-            );
         }
 
         let tmp = TempClipDir::new("mpeg4-guards");
