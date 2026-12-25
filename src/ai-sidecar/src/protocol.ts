@@ -79,6 +79,7 @@ export const Method = {
     swarmEvent: "_hikari/swarm.event",
     swarmCommand: "_hikari/swarm.command",
     swarmSnapshot: "_hikari/swarm.snapshot",
+    uiFocus: "_hikari/ui.focus",
 } as const;
 
 export interface InitializeParams {
@@ -514,4 +515,17 @@ export interface McpAdmitParams {
     server: string;
     tool: string;
     arguments: Record<string, unknown>;
+}
+
+/** Lightweight focus hint emitted while the AI inspects or edits project targets. */
+export type UiFocusHint =
+    | { kind: "seekVideo"; timeMs: number; label: string; worker?: string }
+    | { kind: "highlightLines"; lineIds: number[]; scrollTo?: number; label: string; worker?: string }
+    | { kind: "focusAudioRange"; startMs: number; endMs: number; label: string; worker?: string }
+    | { kind: "focusNodeGraph"; graphId: string; nodeId?: string; label: string; worker?: string }
+    | { kind: "focusStyle"; styleName: string; label: string; worker?: string };
+
+export interface UiFocusParams {
+    sessionId?: string;
+    hint: UiFocusHint;
 }

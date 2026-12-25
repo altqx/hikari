@@ -1509,6 +1509,7 @@ impl NodeGraphView {
     }
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::NodeGraph, cx);
         window.focus(&self.focus, cx);
         let at = self.local(ev.position);
         self.close_overlays();
@@ -1985,6 +1986,7 @@ impl NodeGraphView {
     }
 
     fn scroll(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
+        hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::NodeGraph, cx);
         let at = self.local(ev.position);
         let angle = match ev.delta {
             ScrollDelta::Lines(l) => f64::from(l.y) * ROTATION_PER_LINE,
@@ -2182,6 +2184,9 @@ impl NodeGraphView {
     }
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !ev.keystroke.is_modifier_key() {
+            hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::NodeGraph, cx);
+        }
         let ks = &ev.keystroke;
         if self.typing_in().is_some() || self.typing_on_card(window, cx) {
             if self.run_global_key(ks, true, window, cx) {

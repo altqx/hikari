@@ -3115,6 +3115,22 @@ impl StyleManagerView {
     }
 }
 
+/// Focuses `style_name` in the Style manager when its window is already open.
+pub fn focus_open_style_manager(style_name: &str, cx: &mut App) -> bool {
+    if let Some(handle) = open_dialog_of::<StyleManagerView>(STYLE_MANAGER_DIALOG_ID, cx) {
+        return handle
+            .update(cx, |view, window, cx| {
+                view.handle_request(
+                    StyleManagerRequest::EditStyleNamed(style_name.to_owned()),
+                    window,
+                    cx,
+                );
+            })
+            .is_ok();
+    }
+    false
+}
+
 /// Opens the Style manager window, or brings the open one forward, and shows `request` in it.
 pub fn request_style_manager(
     request: StyleManagerRequest,

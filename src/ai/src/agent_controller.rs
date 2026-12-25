@@ -15,6 +15,9 @@ use crate::agent_threads::{
 };
 use crate::cited_answer::{CitationSpan, cited_answer_html, site_of};
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
+use crate::follow::{
+    FollowClock, FollowController, FollowDispatch, FollowMode, FollowOutcome, UiFocusHint,
+};
 use crate::instructions::agent_instructions;
 use crate::mentions::{
     ContextAttachment, ContextPayload, MAX_DROPPED_FILE_BYTES, MentionCandidate, MentionCatalog,
@@ -271,6 +274,15 @@ struct AgentModelList {
 
 type VoidCb = Arc<dyn Fn() + Send + Sync>;
 type AskedCb = Arc<dyn Fn(&str) + Send + Sync>;
+pub type FollowDispatchCb = Arc<dyn Fn(FollowDispatch) + Send + Sync>;
+
+#[derive(Default)]
+struct FollowState {
+    controller: FollowController,
+    on_changed: Vec<VoidCb>,
+    on_dispatch: Vec<FollowDispatchCb>,
+    was_running: bool,
+}
 
 #[derive(Default)]
 struct Callbacks {
@@ -306,6 +318,7 @@ pub struct AgentController {
     host: Arc<dyn AgentWorkspaceHost>,
     user_folder: Option<PathBuf>,
     state: Arc<Mutex<ControllerState>>,
+    follow: Arc<Mutex<FollowState>>,
 }
 
 impl Clone for AgentController {
@@ -316,6 +329,7 @@ impl Clone for AgentController {
             host: Arc::clone(&self.host),
             user_folder: self.user_folder.clone(),
             state: Arc::clone(&self.state),
+            follow: Arc::clone(&self.follow),
         }
     }
 }
@@ -326,6 +340,7 @@ struct WeakAgentController {
     host: Arc<dyn AgentWorkspaceHost>,
     user_folder: Option<PathBuf>,
     state: Weak<Mutex<ControllerState>>,
+    follow: Weak<Mutex<FollowState>>,
 }
 
 impl WeakAgentController {
@@ -336,6 +351,7 @@ impl WeakAgentController {
             host: Arc::clone(&self.host),
             user_folder: self.user_folder.clone(),
             state: self.state.upgrade()?,
+            follow: self.follow.upgrade()?,
         })
     }
 }
@@ -348,6 +364,7 @@ impl AgentController {
             host: Arc::clone(&self.host),
             user_folder: self.user_folder.clone(),
             state: Arc::downgrade(&self.state),
+            follow: Arc::downgrade(&self.follow),
         }
     }
 
@@ -400,6 +417,7 @@ impl AgentController {
             host,
             user_folder,
             state,
+            follow: Arc::new(Mutex::new(FollowState::default())),
         };
 
         let weak_busy = Arc::downgrade(&ctrl.state);
@@ -553,6 +571,130 @@ impl AgentController {
             .push(cb);
     }
 
+    pub fn on_follow_changed(&self, cb: VoidCb) {
+        self.follow.lock().expect("follow").on_changed.push(cb);
+    }
+
+    pub fn on_follow_dispatch(&self, cb: FollowDispatchCb) {
+        self.follow.lock().expect("follow").on_dispatch.push(cb);
+    }
+
+    pub fn follow_mode(&self) -> FollowMode {
+        self.follow
+            .lock()
+            .expect("follow")
+            .controller
+            .mode()
+            .clone()
+    }
+
+    pub fn active_follow_hint(&self) -> Option<UiFocusHint> {
+        self.follow
+            .lock()
+            .expect("follow")
+            .controller
+            .active_hint()
+            .cloned()
+    }
+
+    pub fn set_follow_clock(&self, clock: FollowClock) {
+        self.follow
+            .lock()
+            .expect("follow")
+            .controller
+            .set_clock(clock);
+    }
+
+    pub fn toggle_follow(&self) {
+        let outcome = self.follow.lock().expect("follow").controller.toggle();
+        self.emit_follow_outcome(outcome);
+    }
+
+    pub fn disable_follow(&self) {
+        let outcome = self.follow.lock().expect("follow").controller.set_off();
+        self.emit_follow_outcome(outcome);
+    }
+
+    pub fn set_follow_worker(&self, worker: Option<String>) {
+        let outcome = self
+            .follow
+            .lock()
+            .expect("follow")
+            .controller
+            .follow_worker(worker);
+        self.emit_follow_outcome(outcome);
+    }
+
+    pub fn pause_follow_by_user(&self) -> bool {
+        let outcome = self
+            .follow
+            .lock()
+            .expect("follow")
+            .controller
+            .pause_by_user();
+        let changed = outcome.mode_changed;
+        self.emit_follow_outcome(outcome);
+        changed
+    }
+
+    pub fn resume_follow(&self) {
+        let outcome = self.follow.lock().expect("follow").controller.resume();
+        self.emit_follow_outcome(outcome);
+    }
+
+    pub fn submit_ui_focus_hint(&self, hint: UiFocusHint) {
+        let outcome = self.follow.lock().expect("follow").controller.on_hint(hint);
+        self.emit_follow_outcome(outcome);
+    }
+
+    fn emit_follow_outcome(&self, outcome: FollowOutcome) {
+        if !outcome.mode_changed && outcome.dispatch.is_none() {
+            return;
+        }
+        let (changed_cbs, dispatch_cbs) = {
+            let follow = self.follow.lock().expect("follow");
+            let changed = if outcome.mode_changed {
+                follow.on_changed.clone()
+            } else {
+                Vec::new()
+            };
+            let dispatch = if outcome.dispatch.is_some() {
+                follow.on_dispatch.clone()
+            } else {
+                Vec::new()
+            };
+            (changed, dispatch)
+        };
+        for cb in changed_cbs {
+            cb();
+        }
+        if let Some(dispatch) = outcome.dispatch {
+            for cb in dispatch_cbs {
+                cb(dispatch.clone());
+            }
+        }
+    }
+
+    fn sync_follow_running_state(&self) {
+        let any_running = self.running_count() > 0;
+        let dispatch = {
+            let mut follow = self.follow.lock().expect("follow");
+            let was_running = follow.was_running;
+            follow.was_running = any_running;
+            if was_running && !any_running {
+                follow.controller.on_run_ended()
+            } else {
+                None
+            }
+        };
+        if let Some(dispatch) = dispatch {
+            self.emit_follow_outcome(FollowOutcome {
+                mode_changed: false,
+                dispatch: Some(dispatch),
+            });
+        }
+    }
+
     pub fn notify_providers_changed(&self) {
         self.emit_models_changed();
     }
@@ -621,7 +763,15 @@ impl AgentController {
                     if is_current {
                         c.refresh_thread();
                     }
+                    c.sync_follow_running_state();
                     c.emit_threads_changed();
+                }));
+
+                let ctrl_focus = self.downgrade();
+                threads.on_ui_focus(Arc::new(move |_session, hint| {
+                    if let Some(c) = ctrl_focus.upgrade() {
+                        c.submit_ui_focus_hint(hint);
+                    }
                 }));
 
                 let ctrl_sc = self.downgrade();
@@ -692,6 +842,9 @@ impl AgentController {
                 latest = threads.threads().first().map(|t| t.id.clone());
                 st.threads = Some(threads);
             }
+        }
+        if !want_on {
+            self.disable_follow();
         }
         if let Some(id) = latest {
             self.select(id);

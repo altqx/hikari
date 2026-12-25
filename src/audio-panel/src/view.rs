@@ -993,6 +993,26 @@ impl AudioPanelView {
         cx.notify();
     }
 
+    /// Focuses an audio time range only if audio is loaded and the range differs from the current selection.
+    pub fn follow_focus_range_ms(
+        &mut self,
+        start_ms: i32,
+        end_ms: i32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.view.has_source() {
+            return false;
+        }
+        let start = start_ms.max(0);
+        let end = end_ms.max(start);
+        if self.selection_start_ms == start && self.selection_end_ms == end {
+            return false;
+        }
+        self.set_selection_ms(start, end, cx);
+        self.show_time(start, false, cx);
+        true
+    }
+
     pub fn scroll_to_sample(&mut self, sample: i64, cx: &mut Context<Self>) {
         self.view
             .update_position(sample.max(0), true, SCROLLBAR_THICKNESS);
@@ -1945,6 +1965,9 @@ impl AudioPanelView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !event.keystroke.is_modifier_key() {
+            hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::Audio, cx);
+        }
         if self.is_typing_in_a_field() || self.tap_key_down(event, cx) {
             return;
         }

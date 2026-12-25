@@ -1950,6 +1950,9 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !event.keystroke.is_modifier_key() {
+            hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::Editor, cx);
+        }
         if self.controls_focus.is_focused(window) && self.control_key(event, window, cx) {
             cx.stop_propagation();
             return;

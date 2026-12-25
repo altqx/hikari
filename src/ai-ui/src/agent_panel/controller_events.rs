@@ -15,6 +15,7 @@ const DOWNLOAD_PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ControllerEvent {
     StreamChunk,
+    FollowChanged,
     ThreadsChanged,
     CurrentChanged,
     ModelsChanged,
@@ -27,6 +28,7 @@ enum ControllerEvent {
 #[derive(Default)]
 struct DirtyTopics {
     stream_chunk: bool,
+    follow_changed: bool,
     threads_changed: bool,
     current_changed: bool,
     models_changed: bool,
@@ -40,6 +42,7 @@ impl DirtyTopics {
     fn mark(&mut self, event: ControllerEvent) {
         match event {
             ControllerEvent::StreamChunk => self.stream_chunk = true,
+            ControllerEvent::FollowChanged => self.follow_changed = true,
             ControllerEvent::ThreadsChanged => self.threads_changed = true,
             ControllerEvent::CurrentChanged => self.current_changed = true,
             ControllerEvent::ModelsChanged => self.models_changed = true,
@@ -52,6 +55,19 @@ impl DirtyTopics {
 
     fn is_stream_chunk_only(&self) -> bool {
         self.stream_chunk
+            && !self.follow_changed
+            && !self.threads_changed
+            && !self.current_changed
+            && !self.models_changed
+            && !self.run_state_changed
+            && !self.settings_changed
+            && !self.components_changed
+            && !self.asked
+    }
+
+    fn is_follow_changed_only(&self) -> bool {
+        self.follow_changed
+            && !self.stream_chunk
             && !self.threads_changed
             && !self.current_changed
             && !self.models_changed
@@ -71,10 +87,14 @@ pub(super) fn follow(
     cx: &mut Context<AgentPanelView>,
 ) -> Task<()> {
     let (events, mut received) = unbounded();
-    let hooks: [(ControllerHook, ControllerEvent); 8] = [
+    let hooks: [(ControllerHook, ControllerEvent); 9] = [
         (
             AgentController::on_stream_chunk,
             ControllerEvent::StreamChunk,
+        ),
+        (
+            AgentController::on_follow_changed,
+            ControllerEvent::FollowChanged,
         ),
         (
             AgentController::on_threads_changed,
@@ -171,6 +191,11 @@ impl AgentPanelView {
             return;
         }
 
+        if dirty.is_follow_changed_only() {
+            self.header.update(cx, |_, cx| cx.notify());
+            return;
+        }
+
         if dirty.components_changed {
             self.timeline.update(cx, |tv, _| tv.follow_download());
         }
@@ -202,7 +227,8 @@ impl AgentPanelView {
             tv.sync_tail_index(tail_index, timeline_dirty, cx)
         });
 
-        if dirty.run_state_changed
+        if dirty.follow_changed
+            || dirty.run_state_changed
             || dirty.current_changed
             || dirty.threads_changed
             || dirty.models_changed

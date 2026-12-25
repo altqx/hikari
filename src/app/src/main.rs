@@ -9,6 +9,7 @@ mod agent_host;
 mod agent_scripts;
 mod ai_agents;
 mod ai_channel;
+mod ai_follow;
 mod ai_mcp_project;
 mod ai_ports;
 mod ai_questions;
@@ -558,6 +559,7 @@ fn install_ai_runtime(
     );
     agent_host::bind_agent_host(agent_host, agent_controller.clone(), agent_requests, cx);
     api_host::watch_proposals(agent_controller.clone(), cx);
+    ai_follow::install(agent_controller.clone(), cx);
     ai_questions::install(features.clone(), agent_controller.clone(), cx);
     let ai_review = ai_review::install_ai_review(
         features.clone(),

@@ -38,16 +38,17 @@ use hikari_shell::{
     ContextMenuSpec, CurrentMisspellGlobal, DocumentSessionChanged, DocumentSessionEntity,
     EditorFocusHandle, EmptyStateView, GRID_AI_SUBMENU, GeneratedLinesChanged, GeneratedLinesStore,
     HotkeyWindow, I18nEntity, InlineAiHandle, KeymapHandle, LineJump, LineJumpGlobal,
-    LinesToReviewHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
-    MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration, ProblemsChanged,
-    ProblemsHandle, SHOW_GENERATED_LINES, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged,
-    SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu, ShownLines,
-    SlowLinesChanged, SlowLinesStore, WindowDocumentChanged, WindowSpelling, WorkspaceHandle,
-    active_theme,
+    LinesToReviewHandle, LocaleChanged, ManualInputSurface, MediaSessionChanged,
+    MediaSessionEntity, MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration,
+    ProblemsChanged, ProblemsHandle, SHOW_GENERATED_LINES, SearchHitsGlobal, ServiceRegistryGlobal,
+    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
+    ShownLines, SlowLinesChanged, SlowLinesStore, WindowDocumentChanged, WindowSpelling,
+    WorkspaceHandle, active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
-    generated_lines, hotkey_id_of, hotkey_window_of, note_command_use, shell_window_of,
-    show_context_menu, shown_lines_changed, shows_generated_lines, slow_line_choices,
-    slow_line_menu, slow_sources, status_bar_in, unseen_generated_sources, window_spell_checker,
+    generated_lines, hotkey_id_of, hotkey_window_of, note_command_use, note_manual_user_input,
+    shell_window_of, show_context_menu, shown_lines_changed, shows_generated_lines,
+    slow_line_choices, slow_line_menu, slow_sources, status_bar_in, unseen_generated_sources,
+    window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
@@ -281,6 +282,8 @@ pub struct GridView {
     settings_managed: bool,
     syncing_settings: bool,
     pending_self_writes: usize,
+    ai_active_lines: HashSet<LineId>,
+    ai_active_label: Option<SharedString>,
 }
 
 impl EventEmitter<GridClickEvent> for GridView {}
@@ -359,7 +362,38 @@ impl GridView {
             settings_managed: false,
             syncing_settings: false,
             pending_self_writes: 0,
+            ai_active_lines: HashSet::new(),
+            ai_active_label: None,
         }
+    }
+
+    /// Sets the rows highlighted by Follow AI; returns `false` without invalidating if unchanged.
+    pub fn set_ai_active_lines(
+        &mut self,
+        lines: HashSet<LineId>,
+        label: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.ai_active_lines == lines && self.ai_active_label == label {
+            return false;
+        }
+        self.ai_active_lines = lines;
+        self.ai_active_label = label;
+        cx.notify();
+        true
+    }
+
+    /// Clears any Follow AI row highlights; no-op when already empty.
+    pub fn clear_ai_active_lines(&mut self, cx: &mut Context<Self>) -> bool {
+        self.set_ai_active_lines(HashSet::new(), None, cx)
+    }
+
+    pub fn ai_active_lines(&self) -> &HashSet<LineId> {
+        &self.ai_active_lines
+    }
+
+    pub fn ai_active_label(&self) -> Option<&SharedString> {
+        self.ai_active_label.as_ref()
     }
 
     /// Binds live [`SettingsEntity`] updates for `window`, syncing immediately and on every [`SettingsChanged`].
@@ -1986,6 +2020,7 @@ impl GridView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        note_manual_user_input(ManualInputSurface::Grid, cx);
         let (_, y) = self.local_point(event.position);
         if self.layout.on_horizontal_bar(y) {
             window.prevent_default();
@@ -2366,6 +2401,7 @@ impl GridView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        note_manual_user_input(ManualInputSurface::Grid, cx);
         let (x, y) = self.local_point(event.position);
         let double_click = event.click_count >= 2;
         if self.layout.on_horizontal_bar(y) {
@@ -2464,6 +2500,7 @@ impl GridView {
     }
 
     fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        note_manual_user_input(ManualInputSurface::Grid, cx);
         let row_height = self.layout.geometry.row_height;
         let dy = wheel_rows_distance(event.delta, event.modifiers.shift, row_height);
         if dy != 0.0 {
@@ -2493,6 +2530,9 @@ impl GridView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !event.keystroke.is_modifier_key() {
+            note_manual_user_input(ManualInputSurface::Grid, cx);
+        }
         let ks = &event.keystroke;
         if (ks.modifiers.control || ks.modifiers.platform)
             && !ks.modifiers.alt
@@ -2820,6 +2860,7 @@ pub(crate) struct PreparedRow {
     pub(crate) current_spell_span: Option<(f32, f32)>,
     pub(crate) review: ReviewState,
     pub(crate) review_spans: Vec<(f32, f32)>,
+    pub(crate) ai_active: bool,
     pub(crate) cells: Vec<Arc<ShapedLine>>,
 }
 
@@ -2857,6 +2898,7 @@ impl PreparedRow {
             current_spell_span: None,
             review: ReviewState::None,
             review_spans: Vec::new(),
+            ai_active: false,
             cells: Vec::new(),
         }
     }
@@ -3387,6 +3429,7 @@ impl Element for SubtitleGridElement {
                     current_spell_span,
                     review: view.model.review_state(src),
                     review_spans,
+                    ai_active: view.ai_active_lines.contains(&line_id),
                     cells,
                 });
             }
@@ -3541,6 +3584,24 @@ impl Element for SubtitleGridElement {
                     let row_bounds = Bounds::new(point(px(ox), px(row_y)), size(px(vw), px(rh)));
 
                     window.paint_quad(fill(row_bounds, colour_to_hsla(row.background)));
+                    if row.ai_active {
+                        if palette.is_high_contrast {
+                            window.paint_quad(outline(
+                                row_bounds,
+                                colour_to_hsla(palette.accent),
+                                gpui::BorderStyle::Solid,
+                            ));
+                        } else {
+                            window.paint_quad(fill(
+                                row_bounds,
+                                colour_to_hsla(palette.accent.with_alpha(28)),
+                            ));
+                        }
+                        window.paint_quad(fill(
+                            Bounds::new(point(px(ox), px(row_y)), size(px(3.0), px(rh))),
+                            colour_to_hsla(palette.accent),
+                        ));
+                    }
                     if let Some(comp) = row.comparison_bg {
                         let from = columns_left
                             + if prepaint.columns.first() == Some(&GridColumn::Number) {
@@ -4669,6 +4730,29 @@ impl GridPanelView {
         &self.grid
     }
 
+    pub fn set_ai_active_lines(
+        &mut self,
+        lines: HashSet<LineId>,
+        label: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let changed = self
+            .grid
+            .update(cx, |g, cx| g.set_ai_active_lines(lines, label, cx));
+        if changed {
+            cx.notify();
+        }
+        changed
+    }
+
+    pub fn clear_ai_active_lines(&mut self, cx: &mut Context<Self>) -> bool {
+        let changed = self.grid.update(cx, |g, cx| g.clear_ai_active_lines(cx));
+        if changed {
+            cx.notify();
+        }
+        changed
+    }
+
     /// Localized accessible description (`"Editing: <file>"` or `"No document open"`).
     pub fn accessible_description(&self, cx: &App) -> SharedString {
         let filename = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
@@ -5461,8 +5545,30 @@ impl Panel for GridPanelView {
                 width.min(CHIP_MAX_WIDTH) + HEADER_TOOLS_GAP
             })
             .sum();
-        let field_width = filter_field_width(header_room, progress_room + chips_room + switch_room);
-        if field_width.is_none() && chips.is_empty() && switch.is_none() {
+        let ai_badge = {
+            let grid = self.grid.read(cx);
+            (!grid.ai_active_lines().is_empty()).then(|| {
+                let text = grid.ai_active_label().cloned().unwrap_or_else(|| {
+                    SharedString::from(self.i18n.read(cx).get("agent-ai-active").into_owned())
+                });
+                let accent = colour_to_hsla(active_theme(cx).roles.accent());
+                let shaped = shape_one_line(
+                    window.text_system(),
+                    &text,
+                    &chip_font,
+                    accent,
+                    program_font.size,
+                );
+                let width = f32::from(shaped.width).ceil() + 2.0 * CHIP_PADDING + 4.0;
+                (text, accent, width.min(CHIP_MAX_WIDTH) + HEADER_TOOLS_GAP)
+            })
+        };
+        let ai_badge_room = ai_badge.as_ref().map_or(0.0, |(_, _, w)| *w);
+        let field_width = filter_field_width(
+            header_room,
+            progress_room + chips_room + switch_room + ai_badge_room,
+        );
+        if field_width.is_none() && chips.is_empty() && switch.is_none() && ai_badge.is_none() {
             return None;
         }
         let grid = self.grid.clone();
@@ -5476,6 +5582,22 @@ impl Panel for GridPanelView {
                 .flex_row()
                 .items_center()
                 .gap(px(HEADER_TOOLS_GAP))
+                .when_some(ai_badge, |row, (text, accent, _)| {
+                    row.child(
+                        div()
+                            .id("grid-ai-active-pill")
+                            .flex_none()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(accent)
+                            .text_size(px(11.0))
+                            .text_color(accent)
+                            .whitespace_nowrap()
+                            .child(text),
+                    )
+                })
                 .children(switch)
                 .children(chips)
                 .when_some(field_width, |row, width| {
@@ -5997,5 +6119,111 @@ mod prefix_shaping_tests {
                 }
             });
         }
+    }
+
+    #[gpui::test]
+    fn ai_active_lines_highlight_only_invalidates_on_change_and_manual_input_notifies(
+        cx: &mut TestAppContext,
+    ) {
+        use hikari_shell::{ManualInputSurface, register_manual_user_input_observer};
+        use std::sync::Mutex;
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install_shell_globals(cx);
+        });
+        let ass = concat!(
+            "[Script Info]\nScriptType: v4.00+\n\n",
+            "[V4+ Styles]\n",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, ",
+            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, ",
+            "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+            "[Events]\n",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+            "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,First line\n",
+            "Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,Second line\n",
+        );
+        let doc = Document::new(load_ass(ass.as_bytes()).document);
+        let line0 = doc.lines().next().expect("line 0").id;
+        let line1 = doc.lines().nth(1).expect("line 1").id;
+
+        let surfaces: Arc<Mutex<Vec<ManualInputSurface>>> = Arc::new(Mutex::new(Vec::new()));
+        let surfaces_cb = Arc::clone(&surfaces);
+        cx.update(|cx| {
+            register_manual_user_input_observer(
+                Arc::new(move |surface| surfaces_cb.lock().expect("surfaces").push(surface)),
+                cx,
+            );
+        });
+
+        let grid = cx.new(GridView::new);
+        let grid_in_root = grid.clone();
+        let (_, vcx) = cx.add_window_view(move |_, _| TestRoot { grid: grid_in_root });
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| g.set_document(doc.clone(), None, gcx));
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let notifies = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let notifies_cb = Arc::clone(&notifies);
+        let _obs = vcx.update(|_, cx| {
+            cx.observe(&grid, move |_, _| {
+                notifies_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+        });
+
+        let cleared_when_empty =
+            vcx.update(|_, cx| grid.update(cx, |g, gcx| g.clear_ai_active_lines(gcx)));
+        assert!(!cleared_when_empty);
+        assert_eq!(notifies.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        let set1 = HashSet::from([line0]);
+        let changed1 = vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_ai_active_lines(set1.clone(), Some(SharedString::from("AI active")), gcx)
+            })
+        });
+        assert!(changed1);
+        assert_eq!(notifies.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let changed_dup = vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_ai_active_lines(set1, Some(SharedString::from("AI active")), gcx)
+            })
+        });
+        assert!(
+            !changed_dup,
+            "identical highlight set must not re-invalidate GridView"
+        );
+        assert_eq!(notifies.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let changed2 = vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_ai_active_lines(
+                    HashSet::from([line0, line1]),
+                    Some(SharedString::from("AI active")),
+                    gcx,
+                )
+            })
+        });
+        assert!(changed2);
+        assert_eq!(notifies.load(std::sync::atomic::Ordering::SeqCst), 2);
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let cleared = vcx.update(|_, cx| grid.update(cx, |g, gcx| g.clear_ai_active_lines(gcx)));
+        assert!(cleared);
+        assert!(vcx.read(|cx| grid.read(cx).ai_active_lines().is_empty()));
+        assert_eq!(notifies.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+        vcx.simulate_mouse_down(
+            point(px(60.0), px(40.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        assert_eq!(
+            *surfaces.lock().expect("surfaces"),
+            vec![ManualInputSurface::Grid]
+        );
     }
 }

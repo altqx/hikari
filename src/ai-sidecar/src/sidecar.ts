@@ -11,7 +11,7 @@ import { McpServer, type ServerInfo } from "./mcp/server";
 import { ErrorCode, kProtocolVersion, kRequiredApiVersion, Method, type AgentModeId, type ApiCallParams, type InitializeParams,
     type InitializeResult, type McpClosedParams, type McpMessageParams, type McpServerConfig, type McpServersSetParams, type McpMessageResult, type McpVia,
     type SessionCompactParams, type SessionIdParams, type SessionModelsResult, type SessionNewParams, type SessionPromptParams, type SessionSteerParams,
-    type ToolCallKind, type ToolsCallParams, type ToolsListParams } from "./protocol";
+    type ToolCallKind, type ToolsCallParams, type ToolsListParams, type UiFocusParams } from "./protocol";
 import { ProviderError } from "./providers/errors";
 import { LinkRelay, relayFetch } from "./providers/relay";
 import { kSchemas } from "./providers/schema";
@@ -22,6 +22,7 @@ import type { OperationName, Operations } from "./tools/api.gen";
 import { kReadSkillTool, Skills } from "./skills/skills";
 import { SwarmManager, SwarmTools, type SwarmCommand, type SwarmRuntime } from "./swarm";
 import { Catalogue, kCatalogue, type Reference } from "./tools/catalogue";
+import { FocusHintEmitter } from "./tools/focus";
 import { ToolSet, type HikariCalls, type ToolSource } from "./tools/toolset";
 import { checkedPluginTools, PluginTools } from "./tools/plugins";
 import { WebSearch, whileOn } from "./tools/web";
@@ -194,8 +195,11 @@ export class Sidecar {
             { onNotify: (connection, text) => peer.notify(Method.mcpNotify, { connection, text }) });
         this.sessions = new AgentSessions((id, webSearch, params) => {
             const tasks = this.taskTools(id, params);
+            const focusEmitter = new FocusHintEmitter((hint) =>
+                peer.notify(Method.uiFocus, { sessionId: id, hint } satisfies UiFocusParams));
             return new ToolSet(sessionCalls(new HikariApi(peer, undefined, id), params), this.catalogue,
-                () => [whileOn(this.web, webSearch), ...this.mcpClients.sources(id), this.pluginTools.source(id), ...tasks]);
+                () => [whileOn(this.web, webSearch), ...this.mcpClients.sources(id), this.pluginTools.source(id), ...tasks],
+                { onFocusHint: (hint) => focusEmitter.emit(hint), worker: params?.task?.taskId });
         },
             (params, signal, emit) => this.providers.complete(params, signal, emit),
             (method, params) => peer.notify(method, params),
