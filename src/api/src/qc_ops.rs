@@ -334,23 +334,19 @@ fn parse_paren_numbers(raw: &[u8]) -> Option<Vec<f64>> {
 }
 
 fn is_drawing_line(raw: &[u8]) -> bool {
-    for tok in tokenize_bytes(raw) {
-        if let TokenKind::Tag {
-            name: TagName::P,
-            value_span,
-            ..
-        } = tok.kind
-        {
-            let val = value_span.as_bytes(raw);
-            if let Ok(s) = std::str::from_utf8(val)
-                && let Ok(level) = s.trim().parse::<u64>()
-                && level > 0
-            {
-                return true;
-            }
-        }
+    let text = String::from_utf8_lossy(raw);
+    let proj = project(&text);
+    let has_drawing = proj
+        .spans
+        .iter()
+        .any(|s| s.kind == SpanKind::DrawingPayload);
+    if !has_drawing {
+        return false;
     }
-    false
+    !proj
+        .spans
+        .iter()
+        .any(|s| s.kind == SpanKind::Text && !text[s.raw_start..s.raw_end].trim().is_empty())
 }
 
 fn check_malformed_tags(raw: &str) -> Vec<String> {
@@ -365,25 +361,27 @@ fn check_malformed_tags(raw: &str) -> Vec<String> {
                 if inner.contains('{') {
                     issues.push(format!("nested '{{' inside override block at byte {i}"));
                 }
-                let mut depth = 0i32;
-                let mut unbalanced_close = false;
-                for b in inner.bytes() {
-                    match b {
-                        b'(' => depth += 1,
-                        b')' => {
-                            depth -= 1;
-                            if depth < 0 {
-                                unbalanced_close = true;
-                                break;
+                if let Some(first_tag) = inner.find('\\') {
+                    let mut depth = 0i32;
+                    let mut unbalanced_close = false;
+                    for b in inner[first_tag..].bytes() {
+                        match b {
+                            b'(' => depth += 1,
+                            b')' => {
+                                depth -= 1;
+                                if depth < 0 {
+                                    unbalanced_close = true;
+                                    break;
+                                }
                             }
+                            _ => {}
                         }
-                        _ => {}
                     }
-                }
-                if unbalanced_close || depth != 0 {
-                    issues.push(format!(
-                        "unbalanced parentheses in override block at byte {i}"
-                    ));
+                    if unbalanced_close || depth != 0 {
+                        issues.push(format!(
+                            "unbalanced parentheses in override block at byte {i}"
+                        ));
+                    }
                 }
                 i = close + 1;
             } else {
@@ -1111,17 +1109,46 @@ pub(crate) fn op_spelling_check(host: &ApiHost<'_>, caller: &Caller, params: &Va
             continue;
         }
         let vis_map = VisibleTextMap::from_raw(&raw, format);
+        struct MergedMisspell {
+            char_start: usize,
+            char_end: usize,
+            byte_start: usize,
+            byte_end: usize,
+            raw_start: usize,
+            raw_end: usize,
+        }
+        let mut merged: Vec<MergedMisspell> = Vec::new();
         for mark in &marks {
             if mark.kind != SpellMarkKind::Misspelled {
                 continue;
             }
-            let Some((word, char_start, char_end, byte_start, byte_end)) =
+            let Some((_, char_start, char_end, byte_start, byte_end)) =
                 vis_map.map_raw_range(mark.range.start, mark.range.end)
             else {
                 continue;
             };
+            if let Some(prev) = merged.last_mut()
+                && char_start == prev.char_end
+            {
+                prev.char_end = char_end;
+                prev.byte_end = byte_end;
+                prev.raw_end = mark.range.end;
+            } else {
+                merged.push(MergedMisspell {
+                    char_start,
+                    char_end,
+                    byte_start,
+                    byte_end,
+                    raw_start: mark.range.start,
+                    raw_end: mark.range.end,
+                });
+            }
+        }
+
+        for span in merged {
+            let word = &vis_map.visible[span.byte_start..span.byte_end];
             if word.is_empty()
-                || (ignore_uppercase && is_all_upper_case(&word, legacy_case_mapping(true)))
+                || (ignore_uppercase && is_all_upper_case(word, legacy_case_mapping(true)))
             {
                 continue;
             }
@@ -1130,18 +1157,18 @@ pub(crate) fn op_spelling_check(host: &ApiHost<'_>, caller: &Caller, params: &Va
                 let suggestions = if max_suggestions == 0 {
                     Vec::new()
                 } else {
-                    checker.suggestions(&word, &[], max_suggestions)
+                    checker.suggestions(word, &[], max_suggestions)
                 };
                 findings.push(json!({
                     "lineId": line.id.0,
                     "lineIndex": line_index as u64,
                     "word": word,
-                    "start": char_start as u64,
-                    "end": char_end as u64,
-                    "byteStart": byte_start as u64,
-                    "byteEnd": byte_end as u64,
-                    "rawByteStart": mark.range.start as u64,
-                    "rawByteEnd": mark.range.end as u64,
+                    "start": span.char_start as u64,
+                    "end": span.char_end as u64,
+                    "byteStart": span.byte_start as u64,
+                    "byteEnd": span.byte_end as u64,
+                    "rawByteStart": span.raw_start as u64,
+                    "rawByteEnd": span.raw_end as u64,
                     "ruleId": "spelling.misspelled",
                     "suggestions": suggestions,
                 }));
@@ -1415,6 +1442,10 @@ fn tokenize_visible_text(
     let mut furigana_json = Vec::with_capacity(runs.len());
     let mut syllables_json = Vec::new();
 
+    let utf16_to_char = |u16_offset: usize| -> usize {
+        utf16_to_byte(visible, u16_offset)
+            .map_or_else(|| visible.chars().count(), |b| visible[..b].chars().count())
+    };
     for run in &runs {
         let base_str = String::from_utf16_lossy(&run.base);
         let reading_str = String::from_utf16_lossy(run.reading());
@@ -1427,8 +1458,8 @@ fn tokenize_visible_text(
         furigana_json.push(json!({
             "base": base_str,
             "reading": reading_str,
-            "start": run.begin as u64,
-            "end": run.end as u64,
+            "start": utf16_to_char(run.begin) as u64,
+            "end": utf16_to_char(run.end) as u64,
             "karaoke": karaoke_parts,
         }));
     }
@@ -1661,6 +1692,63 @@ fn resolve_confined_compare_file(
         }));
     }
 
+    if candidate
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(err_with(
+            errors::NOT_GRANTED,
+            format!("\"{other_path}\" must not contain parent-directory traversal."),
+            json!({ "path": other_path }),
+        ));
+    }
+
+    let mut folders: Vec<GrantedFolder> = Vec::new();
+    if let Some(proj) = project_folder(host, caller) {
+        folders.push(proj);
+    }
+    if let Some(grants) = api.caller_grants(&caller.id) {
+        folders.extend(grants.folders.iter().cloned());
+    }
+    for folder in &folders {
+        let raw_root = Path::new(&folder.path);
+        let canon_root = fs::canonicalize(raw_root).ok();
+        let rel = candidate.strip_prefix(raw_root).ok().or_else(|| {
+            canon_root
+                .as_deref()
+                .and_then(|root| candidate.strip_prefix(root).ok())
+        });
+        if let Some(rel_path) = rel {
+            let rel_str = rel_path.to_string_lossy().replace('\\', "/");
+            if rel_str.is_empty() {
+                return Err(err_with(
+                    errors::REFUSED,
+                    format!("\"{other_path}\" is not a regular file."),
+                    json!({ "path": other_path, "reason": "not_regular_file" }),
+                ));
+            }
+            let (real, _) = resolve_in_folder(folder, &rel_str)?;
+            return Ok((real, other_path.to_owned()));
+        }
+    }
+
+    let granted_match = api
+        .caller_grants(&caller.id)
+        .and_then(|grants| {
+            grants
+                .files
+                .iter()
+                .find(|granted| Path::new(&granted.path) == candidate)
+        })
+        .map(|granted| granted.path.clone());
+    let Some(granted_path) = granted_match else {
+        return Err(err_with(
+            errors::NOT_GRANTED,
+            format!("\"{other_path}\" is outside granted folders or excluded by ai.exclude."),
+            json!({ "path": other_path }),
+        ));
+    };
+
     let sym = fs::symlink_metadata(candidate).map_err(|_| {
         err_with(
             errors::NOT_FOUND,
@@ -1682,7 +1770,9 @@ fn resolve_confined_compare_file(
             json!({ "path": other_path }),
         )
     })?;
-    if !may_read(api, host, caller, candidate) {
+    if !fs::canonicalize(&granted_path).is_ok_and(|p| p == real)
+        || !may_read(api, host, caller, candidate)
+    {
         return Err(err_with(
             errors::NOT_GRANTED,
             format!("\"{other_path}\" is outside granted folders or excluded by ai.exclude."),
@@ -1781,25 +1871,17 @@ struct LineKey {
     margin_v: i64,
     effect: Vec<u8>,
     text: String,
+    translation: String,
 }
 
-fn line_key(
-    line: &Line,
-    format: SubtitleFormat,
-    translation_mode: bool,
-    ignore_tags: bool,
-) -> LineKey {
-    let raw_bytes = if translation_mode && !line.translation().is_empty() {
-        line.translation()
-    } else {
-        &line.text
-    };
-    let raw_str = String::from_utf8_lossy(raw_bytes);
+fn line_key(line: &Line, format: SubtitleFormat, ignore_tags: bool) -> LineKey {
+    let raw_str = String::from_utf8_lossy(&line.text);
     let text = if ignore_tags {
         visible_plain_text(&raw_str, format)
     } else {
         raw_str.into_owned()
     };
+    let translation = String::from_utf8_lossy(line.translation()).into_owned();
     LineKey {
         comment: line.comment,
         layer: line.layer.value,
@@ -1812,6 +1894,7 @@ fn line_key(
         margin_v: line.margin_vertical.value,
         effect: line.effect.to_vec(),
         text,
+        translation,
     }
 }
 
@@ -1910,6 +1993,14 @@ fn myers_core<T: PartialEq>(a: &[T], b: &[T]) -> Vec<DiffOp> {
 fn backtrack_myers(trace: &[Vec<usize>], mut x: usize, mut y: usize, offset: isize) -> Vec<DiffOp> {
     let mut rev = Vec::new();
     for (d, v) in trace.iter().enumerate().rev() {
+        if d == 0 {
+            while x > 0 && y > 0 {
+                x -= 1;
+                y -= 1;
+                rev.push(DiffOp::Equal(x, y));
+            }
+            break;
+        }
         let d_isize = d as isize;
         let k = x as isize - y as isize;
         let prev_k = if k == -d_isize
@@ -1926,14 +2017,12 @@ fn backtrack_myers(trace: &[Vec<usize>], mut x: usize, mut y: usize, offset: isi
             y -= 1;
             rev.push(DiffOp::Equal(x, y));
         }
-        if d > 0 {
-            if x == prev_x {
-                y -= 1;
-                rev.push(DiffOp::Insert(y));
-            } else {
-                x -= 1;
-                rev.push(DiffOp::Delete(x));
-            }
+        if x == prev_x {
+            y -= 1;
+            rev.push(DiffOp::Insert(y));
+        } else {
+            x -= 1;
+            rev.push(DiffOp::Delete(x));
         }
     }
     rev.reverse();
@@ -2046,14 +2135,12 @@ fn field_deltas(
         text_diff = Some(text_diff_spans(&base_cmp, &other_cmp));
     }
 
-    if translation_mode || base.translation() != other.translation() {
-        let base_tr = String::from_utf8_lossy(base.translation());
-        let other_tr = String::from_utf8_lossy(other.translation());
-        if base_tr != other_tr {
-            push("translation", json!(base_tr), json!(other_tr));
-            if translation_mode && text_diff.is_none() {
-                text_diff = Some(text_diff_spans(&base_tr, &other_tr));
-            }
+    let base_tr = String::from_utf8_lossy(base.translation());
+    let other_tr = String::from_utf8_lossy(other.translation());
+    if base_tr != other_tr {
+        push("translation", json!(base_tr), json!(other_tr));
+        if translation_mode && text_diff.is_none() {
+            text_diff = Some(text_diff_spans(&base_tr, &other_tr));
         }
     }
 
@@ -2174,11 +2261,11 @@ fn build_compare_changes_myers(
 
     let base_keys: Vec<LineKey> = base_rows
         .iter()
-        .map(|(_, l)| line_key(l, base_fmt, translation_mode, ignore_tags))
+        .map(|(_, l)| line_key(l, base_fmt, ignore_tags))
         .collect();
     let other_keys: Vec<LineKey> = other_rows
         .iter()
-        .map(|(_, l)| line_key(l, other_fmt, translation_mode, ignore_tags))
+        .map(|(_, l)| line_key(l, other_fmt, ignore_tags))
         .collect();
 
     let ops = myers_diff(&base_keys, &other_keys);

@@ -557,6 +557,49 @@ Dialogue: 0,0:00:35.00,0:00:37.00,Default,,0,0,0,,{\\i1}Repeated dialogue{\\i0}
         .map(|f| f["category"].as_str().unwrap())
         .collect();
     assert_eq!(filtered_cats, vec!["missing_style", "out_of_frame"]);
+
+    let comment_and_clip_ass = "\
+[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{TL: :) }Clean dialogue
+Dialogue: 0,0:00:04.00,0:00:07.00,Default,,0,0,0,,{\\clip(0,0}Broken clip
+Dialogue: 0,0:00:08.00,0:00:08.10,Default,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}Mixed drawing and text
+Dialogue: 0,0:00:09.00,0:00:09.10,Default,,0,0,0,,{\\p1}m 0 0 l 100 0 100 100
+";
+    let mut edge_docs = TestDocs::from_ass(9, "edges.ass", comment_and_clip_ass);
+    let mut edge_host = ApiHost {
+        documents: Some(&mut edge_docs),
+        ..ApiHost::default()
+    };
+    let edge_res = api
+        .call(
+            &mut edge_host,
+            &caller,
+            "qc.audit",
+            &json!({ "categories": ["malformed_tags", "flash_duration"] }),
+        )
+        .expect("edge qc.audit succeeds");
+    assert_result_matches_schema("qc.audit", &edge_res);
+    let edge_findings = edge_res["findings"].as_array().unwrap();
+    let malformed: Vec<u64> = edge_findings
+        .iter()
+        .filter(|f| f["category"] == "malformed_tags")
+        .map(|f| f["lineIndex"].as_u64().unwrap())
+        .collect();
+    assert_eq!(malformed, vec![1]);
+    let flashes: Vec<u64> = edge_findings
+        .iter()
+        .filter(|f| f["category"] == "flash_duration")
+        .map(|f| f["lineIndex"].as_u64().unwrap())
+        .collect();
+    assert_eq!(flashes, vec![2]);
 }
 
 #[test]
@@ -569,6 +612,7 @@ ScriptType: v4.00+
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\i1}café{\\i0} {\\b1}helo{\\b0}\\Nwrld
 Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,NASA hello world
+Dialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,he{\\b1}lo world
 ";
     let mut docs = TestDocs::from_ass(1, "spell.ass", ass);
     let spelling = FixtureSpellingHost::with_words("en_US", &["café", "hello", "world"]);
@@ -592,9 +636,8 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,NASA hello world
     assert_eq!(res["language"], "en_US");
 
     let findings = res["findings"].as_array().unwrap();
-    assert_eq!(findings.len(), 2, "findings: {findings:?}");
+    assert_eq!(findings.len(), 3, "findings: {findings:?}");
 
-    // Visible text is "café helo\nwrld" -> "café " is 5 chars, 6 UTF-8 bytes ('é' is 2 bytes).
     let f0 = &findings[0];
     assert_eq!(f0["word"], "helo");
     assert_eq!(f0["start"], 5);
@@ -624,6 +667,24 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,NASA hello world
             .any(|s| s == "world")
     );
 
+    let f2 = &findings[2];
+    assert_eq!(f2["lineIndex"], 2);
+    assert_eq!(f2["word"], "helo");
+    assert_eq!(f2["start"], 0);
+    assert_eq!(f2["end"], 4);
+    assert_eq!(f2["byteStart"], 0);
+    assert_eq!(f2["byteEnd"], 4);
+    assert_eq!(f2["rawByteStart"], 0);
+    assert_eq!(f2["rawByteEnd"], 9);
+    assert!(
+        f2["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "hello"),
+        "expected 'hello' in merged mid-tag suggestions: {f2:?}"
+    );
+
     let unknown_lang = api
         .call(
             &mut host,
@@ -650,9 +711,6 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,NASA hello world
 
 #[test]
 fn grammar_check_maps_utf16_and_multibyte_utf8_offsets_and_handles_unavailable() {
-    // Raw: "{\\i1}🎵{\\i0} an apple" -> checked text: "🎵 an apple"
-    // '🎵' is 1 char, 4 UTF-8 bytes, 2 UTF-16 code units.
-    // "an" is UTF-16 [3..5), char [2..4), UTF-8 byte [5..7), raw byte [15..17).
     let ass = "\
 [Script Info]
 ScriptType: v4.00+
@@ -795,6 +853,20 @@ Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\k20}永遠{\\k10}に続い
     assert_eq!(item["furigana"][0]["reading"], "えいえん");
     assert!(!item["syllables"].as_array().unwrap().is_empty());
 
+    let astral = api
+        .call(
+            &mut host,
+            &caller,
+            "japanese.tokenize",
+            &json!({ "text": "🎵永遠" }),
+        )
+        .expect("japanese.tokenize with non-BMP prefix succeeds");
+    assert_result_matches_schema("japanese.tokenize", &astral);
+    assert_eq!(astral["items"][0]["tokens"][1]["start"], 1);
+    assert_eq!(astral["items"][0]["tokens"][1]["end"], 3);
+    assert_eq!(astral["items"][0]["furigana"][0]["start"], 1);
+    assert_eq!(astral["items"][0]["furigana"][0]["end"], 3);
+
     let from_lines = api
         .call(
             &mut host,
@@ -855,6 +927,7 @@ Dialogue: 0,0:00:06.00,0:00:08.00,Default,,0,0,0,,Line four added
     dir.write("other.ass", other_ass.as_bytes());
     dir.write(".env", other_ass.as_bytes());
     dir.write("secret.ass", other_ass.as_bytes());
+    dir.write("excluded_dir/inside.ass", other_ass.as_bytes());
     dir.write("subdir/placeholder.txt", b"x");
     let external_file = outside.write("escape.ass", other_ass.as_bytes());
 
@@ -863,6 +936,11 @@ Dialogue: 0,0:00:06.00,0:00:08.00,Default,,0,0,0,,Line four added
     #[cfg(unix)]
     std::os::unix::fs::symlink(dir.path.join("other.ass"), dir.path.join("local_link.ass"))
         .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside.path, dir.path.join("dirlink_out")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path.join("excluded_dir"), dir.path.join("dirlink_excl"))
+        .unwrap();
 
     let mut docs = TestDocs::from_ass(1, "base.ass", base_ass);
     docs.add_ass(2, "other_tab.ass", other_ass);
@@ -870,7 +948,7 @@ Dialogue: 0,0:00:06.00,0:00:08.00,Default,,0,0,0,,Line four added
     let mut files = RealFiles;
     let project = TestProject {
         root: dir.path.clone(),
-        kept: ProjectList::Globs(vec!["secret.ass".to_owned()]),
+        kept: ProjectList::Globs(vec!["secret.ass".to_owned(), "excluded_dir/".to_owned()]),
     };
     let mut settings = TestSettings {
         entries: Vec::new(),
@@ -998,7 +1076,69 @@ Dialogue: 0,0:00:06.00,0:00:08.00,Default,,0,0,0,,Line four added
             .expect_err("leaf symlink refused");
         assert_eq!(local_symlink.code, errors::REFUSED);
         assert_eq!(local_symlink.data["reason"], "symlink");
+
+        let abs_dir_symlink_escape = api
+            .call(
+                &mut host,
+                &unattached_caller,
+                "document.compare",
+                &json!({
+                    "otherPath": dir.path.join("dirlink_out").join("escape.ass").to_string_lossy()
+                }),
+            )
+            .expect_err("absolute path via intermediate escaping symlink refused");
+        assert!(matches!(
+            abs_dir_symlink_escape.code.as_str(),
+            errors::NOT_GRANTED | errors::REFUSED
+        ));
+
+        let abs_dir_symlink_excl = api
+            .call(
+                &mut host,
+                &unattached_caller,
+                "document.compare",
+                &json!({
+                    "otherPath": dir.path.join("dirlink_excl").join("inside.ass").to_string_lossy()
+                }),
+            )
+            .expect_err("absolute path via intermediate symlink to excluded dir refused");
+        assert_eq!(abs_dir_symlink_excl.code, errors::REFUSED);
+        assert_eq!(abs_dir_symlink_excl.data["reason"], "symlink");
     }
+
+    let abs_excluded = api
+        .call(
+            &mut host,
+            &unattached_caller,
+            "document.compare",
+            &json!({
+                "otherPath": dir.path.join("excluded_dir").join("inside.ass").to_string_lossy()
+            }),
+        )
+        .expect_err("absolute path inside excluded dir refused");
+    assert_eq!(abs_excluded.code, errors::REFUSED);
+
+    let abs_parent_traversal = api
+        .call(
+            &mut host,
+            &unattached_caller,
+            "document.compare",
+            &json!({
+                "otherPath": format!("{}/subdir/../other.ass", dir.path.display())
+            }),
+        )
+        .expect_err("absolute path with .. component refused");
+    assert_eq!(abs_parent_traversal.code, errors::NOT_GRANTED);
+
+    let abs_allowed = api
+        .call(
+            &mut host,
+            &unattached_caller,
+            "document.compare",
+            &json!({ "otherPath": dir.path.join("other.ass").to_string_lossy() }),
+        )
+        .expect("absolute path directly inside project succeeds");
+    assert_result_matches_schema("document.compare", &abs_allowed);
 
     let abs_outside = api
         .call(

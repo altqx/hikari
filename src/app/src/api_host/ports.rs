@@ -357,15 +357,39 @@ impl SpellingHost for SpellingPort<'_, '_> {
         &self,
         language: Option<&str>,
     ) -> Result<Arc<dyn SeamsSpellChecker>, SpellingHostError> {
-        let (has_backend, ready, active, available, adapter, user_folder) = self.cx.read(|cx| {
+        let (
+            has_backend,
+            ready,
+            active,
+            available,
+            adapter,
+            user_folder,
+            project_words,
+            plugin_dicts,
+        ) = self.cx.read(|cx| {
             let user_folder = cx
                 .try_global::<AppApi>()
                 .and_then(|a| a.user_folder.clone());
             let Some(handle) = cx.try_global::<SpellingServiceHandle>() else {
-                return (false, false, None, Vec::new(), None, user_folder);
+                return (
+                    false,
+                    false,
+                    None,
+                    Vec::new(),
+                    None,
+                    user_folder,
+                    PathBuf::new(),
+                    Vec::new(),
+                );
             };
             let entity = handle.0.read(cx);
             let adapter = entity.service_adapter();
+            let (project_words, plugin_dicts) = entity.shared().with_lock(|c| {
+                (
+                    c.project_words().to_path_buf(),
+                    c.plugin_dictionaries().to_vec(),
+                )
+            });
             (
                 entity.has_backend(),
                 entity.ready(),
@@ -373,6 +397,8 @@ impl SpellingHost for SpellingPort<'_, '_> {
                 entity.available_languages(),
                 Some(adapter),
                 user_folder,
+                project_words,
+                plugin_dicts,
             )
         });
         if !has_backend {
@@ -396,6 +422,8 @@ impl SpellingHost for SpellingPort<'_, '_> {
             }
             let folders = dictionary_folders(user_folder.as_deref());
             let mut checker = CoreSpellChecker::new(folders, Some(hunspell_spelling_loader()));
+            checker.set_project_words(project_words);
+            checker.set_plugin_dictionaries(plugin_dicts);
             if checker.initialize(requested) != SpellStatus::Ready {
                 return Err(SpellingHostError::UnknownLanguage {
                     requested: requested.to_owned(),
@@ -412,6 +440,17 @@ impl SpellingHost for SpellingPort<'_, '_> {
             ));
         }
         Ok(adapter)
+    }
+}
+
+fn canonical_grammar_dialect(raw: &str) -> Option<&'static str> {
+    let normalized = raw.trim().replace('-', "_").to_ascii_lowercase();
+    match normalized.as_str() {
+        "american" | "en_us" | "us" => Some("American"),
+        "british" | "en_gb" | "en_uk" | "uk" | "gb" => Some("British"),
+        "canadian" | "en_ca" | "ca" => Some("Canadian"),
+        "australian" | "en_au" | "au" => Some("Australian"),
+        _ => None,
     }
 }
 
@@ -466,12 +505,18 @@ impl GrammarHost for GrammarPort<'_, '_> {
                 "Grammar checking is turned off in Settings.".to_owned(),
             ));
         }
-        if let Some(requested) = dialect
-            && !requested.eq_ignore_ascii_case(&current_dialect)
-        {
-            return Err(GrammarHostError::Unavailable(format!(
-                "Grammar checker is configured for dialect \"{current_dialect}\", not \"{requested}\"."
-            )));
+        if let Some(requested) = dialect {
+            let requested_canon = canonical_grammar_dialect(requested);
+            let current_canon = canonical_grammar_dialect(&current_dialect);
+            let matches = match (requested_canon, current_canon) {
+                (Some(req), Some(cur)) => req == cur,
+                _ => requested.eq_ignore_ascii_case(&current_dialect),
+            };
+            if !matches {
+                return Err(GrammarHostError::Unavailable(format!(
+                    "Grammar checker is configured for dialect \"{current_dialect}\", not \"{requested}\"."
+                )));
+            }
         }
         if texts.is_empty() {
             return Ok(Some(Vec::new()));
@@ -484,6 +529,30 @@ impl GrammarHost for GrammarPort<'_, '_> {
             Some(Done::Grammar(Ok(findings))) => Ok(Some(findings)),
             Some(Done::Grammar(Err(msg))) => Err(GrammarHostError::Failed(msg)),
             _ => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod dialect_tests {
+    use super::canonical_grammar_dialect;
+
+    #[test]
+    fn canonical_grammar_dialect_maps_bcp47_posix_and_harper_names() {
+        for (input, expected) in [
+            ("en_US", Some("American")),
+            ("en-US", Some("American")),
+            ("American", Some("American")),
+            ("en_GB", Some("British")),
+            ("en-gb", Some("British")),
+            ("British", Some("British")),
+            ("en_CA", Some("Canadian")),
+            ("en-CA", Some("Canadian")),
+            ("en_AU", Some("Australian")),
+            ("en-AU", Some("Australian")),
+            ("fr_FR", None),
+        ] {
+            assert_eq!(canonical_grammar_dialect(input), expected, "input={input}");
         }
     }
 }
