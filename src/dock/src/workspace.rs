@@ -2438,7 +2438,7 @@ fn sidebar_resize_tracker(workspace: Entity<DockWorkspace>) -> impl IntoElement 
                     let Some(resize) = this.sidebar_resize else {
                         return false;
                     };
-                    if !event.dragging() {
+                    if event.pressed_button != Some(MouseButton::Left) {
                         this.sidebar_resize = None;
                         cx.emit(DockWorkspaceEvent::SideBarsChanged);
                         cx.notify();
@@ -3870,64 +3870,98 @@ pub(crate) mod tests {
         }
     }
 
+    struct TopBarHost {
+        top_bar_clicks: Rc<Cell<usize>>,
+        workspace: Entity<DockWorkspace>,
+    }
+
+    impl Render for TopBarHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let clicks = Rc::clone(&self.top_bar_clicks);
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(
+                    div()
+                        .id("test-top-bar")
+                        .flex_none()
+                        .w_full()
+                        .h(px(30.0))
+                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                            clicks.set(clicks.get() + 1);
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(self.workspace.clone()),
+                )
+        }
+    }
+
     #[gpui::test]
-    fn sidebars_resize_smoothly_across_an_occluding_center_overlay(cx: &mut TestAppContext) {
+    fn sidebars_and_exposed_splits_resize_across_an_occluding_center_overlay(
+        cx: &mut TestAppContext,
+    ) {
         let left_bounds = Rc::new(Cell::new(Bounds::default()));
         let right_bounds = Rc::new(Cell::new(Bounds::default()));
+        let top_bar_clicks = Rc::new(Cell::new(0usize));
         let left_bounds_for_panel = Rc::clone(&left_bounds);
         let right_bounds_for_panel = Rc::clone(&right_bounds);
-        let (ws, vcx) = cx.add_window_view(|window, cx| {
+        let top_bar_clicks_for_host = Rc::clone(&top_bar_clicks);
+        let mut ws_slot = None;
+        let (_host, vcx) = cx.add_window_view(|window, cx| {
             gpui_component::init(cx);
             let catalog = PanelCatalog::new();
-            for name in ["video", "Editor"] {
-                let panel = cx.new(|cx| StubPanel {
+            for (name, bounds) in [
+                ("video", Rc::new(Cell::new(Bounds::default()))),
+                ("Editor", Rc::new(Cell::new(Bounds::default()))),
+                ("Grid", Rc::new(Cell::new(Bounds::default()))),
+                ("Explorer", Rc::new(Cell::new(Bounds::default()))),
+                ("Agent", left_bounds_for_panel),
+                ("Search", right_bounds_for_panel),
+            ] {
+                let panel = cx.new(|cx| BoundsPanel {
                     name,
                     focus: cx.focus_handle(),
-                    heard: Rc::default(),
+                    bounds,
                 });
                 catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
             }
-            let agent = cx.new(|cx| BoundsPanel {
-                name: "Agent",
-                focus: cx.focus_handle(),
-                bounds: left_bounds_for_panel,
-            });
-            catalog.insert(DockPanelEntry::new(
-                DockPanelMeta::new("Agent", "Agent"),
-                agent,
-            ));
-            let explorer = cx.new(|cx| BoundsPanel {
-                name: "Explorer",
-                focus: cx.focus_handle(),
-                bounds: right_bounds_for_panel,
-            });
-            catalog.insert(DockPanelEntry::new(
-                DockPanelMeta::new("Explorer", "Explorer"),
-                explorer,
-            ));
             let panels = catalog.clone();
-            DockWorkspace::new(
-                "test-dock",
-                catalog,
-                move |area, window, cx| {
-                    area.update(cx, |area, cx| {
-                        let group = |name| {
-                            let view = panels.get(name).unwrap().panel_view();
-                            crate::DockLayout::tabs().panel_view(view, cx)
-                        };
-                        let split = crate::DockLayout::h_split()
-                            .child(group("video"), Some(px(560.0)))
-                            .child(group("Editor"), Some(px(440.0)));
-                        area.set_center(split, window, cx);
-                    });
-                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
-                },
-                SideBarFrameState::with_defaults(&["Agent"], &["Explorer"], 2400.0),
-                FloatingWindowConfig::default(),
-                window,
-                cx,
-            )
+            let ws = cx.new(|cx| {
+                DockWorkspace::new(
+                    "test-dock",
+                    catalog,
+                    move |area, window, cx| {
+                        area.update(cx, |area, cx| {
+                            let group = |name| {
+                                let view = panels.get(name).unwrap().panel_view();
+                                crate::DockLayout::tabs().panel_view(view, cx)
+                            };
+                            let split = crate::DockLayout::h_split()
+                                .child(group("video"), Some(px(560.0)))
+                                .child(group("Editor"), Some(px(440.0)));
+                            area.set_center(split, window, cx);
+                        });
+                        WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                    },
+                    SideBarFrameState::with_defaults(&["Agent"], &["Search"], 2400.0),
+                    FloatingWindowConfig::default(),
+                    window,
+                    cx,
+                )
+            });
+            ws_slot = Some(ws.clone());
+            TopBarHost {
+                top_bar_clicks: top_bar_clicks_for_host,
+                workspace: ws,
+            }
         });
+        let ws = ws_slot.expect("workspace");
 
         let changed = Rc::new(Cell::new(0usize));
         vcx.simulate_resize(gpui::size(px(1200.0), px(800.0)));
@@ -3956,14 +3990,14 @@ pub(crate) mod tests {
         vcx.run_until_parked();
 
         let none = gpui::Modifiers::default();
-        let drag = |vcx: &mut gpui::VisualTestContext, from_x: f32, steps: &[f32]| {
-            vcx.simulate_mouse_down(point(px(from_x), px(200.0)), MouseButton::Left, none);
+        let drag_x = |vcx: &mut gpui::VisualTestContext, from_x: f32, steps: &[f32]| {
+            vcx.simulate_mouse_down(point(px(from_x), px(230.0)), MouseButton::Left, none);
             for &x in steps {
-                vcx.simulate_mouse_move(point(px(x), px(200.0)), MouseButton::Left, none);
+                vcx.simulate_mouse_move(point(px(x), px(230.0)), MouseButton::Left, none);
                 vcx.run_until_parked();
             }
             let end_x = *steps.last().unwrap_or(&from_x);
-            vcx.simulate_mouse_up(point(px(end_x), px(200.0)), MouseButton::Left, none);
+            vcx.simulate_mouse_up(point(px(end_x), px(230.0)), MouseButton::Left, none);
             vcx.run_until_parked();
         };
 
@@ -3974,7 +4008,7 @@ pub(crate) mod tests {
         );
 
         let before_changes = changed.get();
-        drag(vcx, 323.0, &[363.0, 403.0]);
+        drag_x(vcx, 323.0, &[363.0, 403.0]);
         assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().left.width), 400.0);
         assert!(ws.read_with(vcx, |ws, _| ws.sidebars().left.open));
         assert!(
@@ -3984,9 +4018,9 @@ pub(crate) mod tests {
         );
         assert_eq!(changed.get(), before_changes + 1);
 
-        drag(vcx, 398.0, &[338.0]);
+        drag_x(vcx, 398.0, &[338.0]);
         assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().left.width), 340.0);
-        drag(vcx, 342.0, &[260.0, 200.0]);
+        drag_x(vcx, 342.0, &[260.0, 200.0]);
         assert!(!ws.read_with(vcx, |ws, _| ws.sidebars().left.open));
         assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().left.width), 258.0);
         assert_eq!(changed.get(), before_changes + 3);
@@ -3999,7 +4033,7 @@ pub(crate) mod tests {
         vcx.run_until_parked();
         let before_right_body = right_bounds.get().size.width;
         let before_changes = changed.get();
-        drag(
+        drag_x(
             vcx,
             1200.0 - 320.0 - 3.0,
             &[1200.0 - 370.0 - 3.0, 1200.0 - 420.0 - 3.0],
@@ -4012,13 +4046,13 @@ pub(crate) mod tests {
         );
         assert_eq!(changed.get(), before_changes + 1);
 
-        drag(vcx, 1200.0 - 420.0 + 2.0, &[1200.0 - 360.0 + 2.0]);
+        drag_x(vcx, 1200.0 - 420.0 + 2.0, &[1200.0 - 360.0 + 2.0]);
         assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 360.0);
         assert_eq!(changed.get(), before_changes + 2);
 
         let before_out_changes = changed.get();
         vcx.simulate_mouse_down(
-            point(px(1200.0 - 360.0 - 3.0), px(200.0)),
+            point(px(1200.0 - 360.0 - 3.0), px(230.0)),
             MouseButton::Left,
             none,
         );
@@ -4039,13 +4073,16 @@ pub(crate) mod tests {
 
         ws.update(vcx, |ws, cx| ws.set_rtl(true, cx));
         vcx.run_until_parked();
-        drag(vcx, 393.0, &[423.0]);
+        drag_x(vcx, 393.0, &[423.0]);
         assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 420.0);
-        drag(vcx, 1200.0 - 320.0 - 3.0, &[1200.0 - 370.0 - 3.0]);
+        drag_x(vcx, 1200.0 - 320.0 - 3.0, &[1200.0 - 370.0 - 3.0]);
         assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().left.width), 370.0);
 
         vcx.update(|window, cx| {
-            ws.update(cx, |ws, cx| ws.set_center_overlay(None, window, cx));
+            ws.update(cx, |ws, cx| {
+                ws.set_rtl(false, cx);
+                ws.set_center_overlay(None, window, cx);
+            });
         });
         vcx.run_until_parked();
         assert!(
@@ -4053,59 +4090,35 @@ pub(crate) mod tests {
             "uncovering dock panels restores document minimum clamping: {:?}",
             left_bounds.get()
         );
-    }
 
-    #[gpui::test]
-    fn panel_beside_home_overlay_and_sidebars_both_resize_cleanly(cx: &mut TestAppContext) {
-        let (ws, vcx) = cx.add_window_view(|window, cx| {
-            gpui_component::init(cx);
-            let catalog = PanelCatalog::new();
-            for name in ["Explorer", "Editor", "Grid", "Search"] {
-                let panel = cx.new(|cx| StubPanel {
-                    name,
-                    focus: cx.focus_handle(),
-                    heard: Rc::default(),
-                });
-                catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
-            }
-            let panels = catalog.clone();
-            DockWorkspace::new(
-                "test-dock",
-                catalog,
-                move |area, window, cx| {
-                    area.update(cx, |area, cx| {
-                        let group = |name| {
-                            let view = panels.get(name).unwrap().panel_view();
-                            crate::DockLayout::tabs().panel_view(view, cx)
-                        };
-                        let right = crate::DockLayout::v_split()
-                            .child(group("Editor"), Some(px(500.0)))
-                            .child(group("Grid"), Some(px(300.0)));
-                        let split = crate::DockLayout::h_split()
-                            .child(group("Explorer"), Some(px(260.0)))
-                            .child(right, Some(px(620.0)));
-                        area.set_center(split, window, cx);
-                    });
-                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
-                },
-                SideBarFrameState::with_defaults(&[], &["Search"], 1200.0),
-                FloatingWindowConfig::default(),
-                window,
-                cx,
-            )
-        });
-
-        let changed = Rc::new(Cell::new(0usize));
-        vcx.simulate_resize(gpui::size(px(1200.0), px(800.0)));
         vcx.update(|window, cx| {
-            let changed_slot = Rc::clone(&changed);
-            cx.subscribe(&ws, move |_, event: &DockWorkspaceEvent, _| {
-                if matches!(event, DockWorkspaceEvent::SideBarsChanged) {
-                    changed_slot.set(changed_slot.get() + 1);
-                }
-            })
-            .detach();
             ws.update(cx, |ws, cx| {
+                ws.set_panel_min_size("Editor", None, window, cx);
+                ws.sidebars_mut().left.open = false;
+                ws.sidebars_mut().right.open = true;
+                ws.sidebars_mut().right.width = 320.0;
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let panels = ws.catalog.clone();
+                let area = ws.dock_area.clone();
+                area.update(cx, |area, cx| {
+                    let group = |name| {
+                        let view = panels.get(name).unwrap().panel_view();
+                        crate::DockLayout::tabs().panel_view(view, cx)
+                    };
+                    let right = crate::DockLayout::v_split()
+                        .child(group("Editor"), Some(px(500.0)))
+                        .child(group("Grid"), Some(px(270.0)));
+                    let split = crate::DockLayout::h_split()
+                        .child(group("Explorer"), Some(px(260.0)))
+                        .child(right, Some(px(620.0)));
+                    area.set_center(split, window, cx);
+                });
                 let home = cx.new(|cx| OccludingOverlay {
                     focus: cx.focus_handle(),
                 });
@@ -4127,21 +4140,54 @@ pub(crate) mod tests {
             "{initial_inset:?}"
         );
 
-        let none = gpui::Modifiers::default();
+        let before_top_clicks = top_bar_clicks.get();
+        vcx.simulate_mouse_down(point(initial_inset, px(28.0)), MouseButton::Left, none);
+        vcx.simulate_mouse_up(point(initial_inset, px(28.0)), MouseButton::Left, none);
+        vcx.run_until_parked();
+        assert_eq!(
+            top_bar_clicks.get(),
+            before_top_clicks + 1,
+            "exposed border hitbox must not protrude above middle into the tab bar"
+        );
+
+        let right_split_heights = |vcx: &mut gpui::VisualTestContext| {
+            ws.read_with(vcx, |ws, cx| {
+                let center = ws.dock_area.read(cx).dump(cx).center;
+                match &center.children[1].info {
+                    PanelInfo::Stack { sizes, .. } => sizes
+                        .iter()
+                        .map(|s| f32::from(*s).round())
+                        .collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                }
+            })
+        };
+        let hidden_before = right_split_heights(vcx);
+        vcx.simulate_mouse_down(point(px(450.0), px(530.0)), MouseButton::Left, none);
+        vcx.simulate_mouse_move(point(px(450.0), px(570.0)), MouseButton::Left, none);
+        vcx.simulate_mouse_move(point(px(450.0), px(610.0)), MouseButton::Left, none);
+        vcx.simulate_mouse_up(point(px(450.0), px(610.0)), MouseButton::Left, none);
+        vcx.run_until_parked();
+        assert_eq!(
+            right_split_heights(vcx),
+            hidden_before,
+            "hidden split behind Home must stay unexposed"
+        );
+
         let start_x = f32::from(initial_inset) + 3.0;
-        vcx.simulate_mouse_down(point(px(start_x), px(200.0)), MouseButton::Left, none);
+        vcx.simulate_mouse_down(point(px(start_x), px(230.0)), MouseButton::Left, none);
         vcx.simulate_mouse_move(
-            point(px(start_x + 20.0), px(200.0)),
+            point(px(start_x + 20.0), px(230.0)),
             MouseButton::Left,
             none,
         );
         vcx.simulate_mouse_move(
-            point(px(start_x + 80.0), px(200.0)),
+            point(px(start_x + 80.0), px(230.0)),
             MouseButton::Left,
             none,
         );
         vcx.simulate_mouse_up(
-            point(px(start_x + 80.0), px(200.0)),
+            point(px(start_x + 80.0), px(230.0)),
             MouseButton::Left,
             none,
         );
@@ -4155,47 +4201,40 @@ pub(crate) mod tests {
             "expected Explorer width ~340, got {resized_inset:?}"
         );
 
-        let before_changes = changed.get();
-        vcx.simulate_mouse_down(
-            point(px(1200.0 - 320.0 - 3.0), px(200.0)),
-            MouseButton::Left,
-            none,
-        );
-        vcx.simulate_mouse_move(
-            point(px(1200.0 - 380.0 - 3.0), px(200.0)),
-            MouseButton::Left,
-            none,
-        );
-        vcx.simulate_mouse_up(
-            point(px(1200.0 - 380.0 - 3.0), px(200.0)),
-            MouseButton::Left,
-            none,
-        );
-        vcx.run_until_parked();
-        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 380.0);
-        assert_eq!(changed.get(), before_changes + 1);
-
         ws.update(vcx, |ws, cx| ws.uncover_panel("Grid", cx));
         vcx.run_until_parked();
-        assert!(ws.read_with(vcx, |ws, cx| ws.cover(cx).is_some()));
-        let before_changes = changed.get();
-        vcx.simulate_mouse_down(
-            point(px(1200.0 - 380.0 - 3.0), px(200.0)),
+        let cover_before = ws
+            .read_with(vcx, |ws, cx| ws.cover(cx).map(|cover| cover.overlay))
+            .expect("Cover::beside active");
+        let split_y = 30.0 + f32::from(cover_before.size.height);
+        vcx.simulate_mouse_down(point(px(500.0), px(split_y - 3.0)), MouseButton::Left, none);
+        vcx.simulate_mouse_move(
+            point(px(500.0), px(split_y + 17.0)),
             MouseButton::Left,
             none,
         );
         vcx.simulate_mouse_move(
-            point(px(1200.0 - 340.0 - 3.0), px(200.0)),
+            point(px(500.0), px(split_y + 37.0)),
             MouseButton::Left,
             none,
         );
         vcx.simulate_mouse_up(
-            point(px(1200.0 - 340.0 - 3.0), px(200.0)),
+            point(px(500.0), px(split_y + 37.0)),
             MouseButton::Left,
             none,
         );
         vcx.run_until_parked();
-        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 340.0);
+        let cover_after = ws
+            .read_with(vcx, |ws, cx| ws.cover(cx).map(|cover| cover.overlay))
+            .expect("Cover::beside still active");
+        assert!(
+            (f32::from(cover_after.size.height - cover_before.size.height) - 40.0).abs() < 2.0,
+            "Cover::beside exposed border should move +40px: before={cover_before:?} after={cover_after:?}"
+        );
+
+        let before_changes = changed.get();
+        drag_x(vcx, 1200.0 - 320.0 - 3.0, &[1200.0 - 380.0 - 3.0]);
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 380.0);
         assert_eq!(changed.get(), before_changes + 1);
     }
 }

@@ -33,6 +33,17 @@ impl Border {
         self.line.dilate(REACH)
     }
 
+    fn band(&self) -> Bounds<Pixels> {
+        Bounds::new(
+            self.line
+                .origin
+                .apply_along(self.axis, |start| start - REACH),
+            self.line
+                .size
+                .apply_along(self.axis, |extent| extent + REACH * 2.0),
+        )
+    }
+
     /// The split's sizes with the border moved `by`. The nearest neighbours give their room first,
     /// each down to its least size.
     fn moved(&self, by: f32) -> Vec<f32> {
@@ -279,6 +290,7 @@ pub(crate) fn border_layer(
         div()
             .absolute()
             .inset_0()
+            .overflow_hidden()
             .children(lines)
             .children(handles)
             .on_drag_move(move |moved: &DragMoveEvent<BorderDrag>, window, cx| {
@@ -343,7 +355,7 @@ pub(crate) fn exposed_border_layer(
             borders: vec![border.clone()],
             cursor,
         };
-        covering(border.reach())
+        covering(border.band())
             .id(("hikari-exposed-border", ix))
             .occlude()
             .cursor(cursor)
@@ -392,6 +404,7 @@ pub(crate) fn exposed_border_layer(
         div()
             .absolute()
             .inset_0()
+            .overflow_hidden()
             .children(lines)
             .children(handles)
             .on_drag_move(move |moved: &DragMoveEvent<BorderDrag>, window, cx| {
