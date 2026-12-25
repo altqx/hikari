@@ -911,6 +911,7 @@ impl LibassRenderer {
             let (gone, old_engine) = if let Some(mut fresh) = fresh_engine.take() {
                 let gone = fresh.show(new_track);
                 let old = guard.engine.replace(fresh);
+                guard.surface_slots.clear();
                 (gone, old)
             } else {
                 let engine = guard.engine.as_mut().expect("existing engine");
@@ -1128,7 +1129,24 @@ impl LibassRenderer {
     pub fn configure(&mut self, cfg: &SubtitleRenderConfig) -> Result<(), RenderError> {
         let mut guard = self.state.lock().expect("libass state lock");
         let prev_cache = (guard.config.bitmap_cache_mib, guard.config.glyph_cache_max);
+        let prev_geometry = (
+            guard.config.frame_width,
+            guard.config.frame_height,
+            guard.config.storage_width,
+            guard.config.storage_height,
+            guard.config.window,
+        );
         guard.config = cfg.clone();
+        if (
+            cfg.frame_width,
+            cfg.frame_height,
+            cfg.storage_width,
+            cfg.storage_height,
+            cfg.window,
+        ) != prev_geometry
+        {
+            guard.surface_slots.clear();
+        }
         if let Some(engine) = guard.engine.as_mut()
             && (cfg.bitmap_cache_mib, cfg.glyph_cache_max) != prev_cache
         {
@@ -1218,6 +1236,10 @@ impl LibassRenderer {
     }
 
     /// Zero-allocation render into a caller-owned premultiplied RGBA8 surface.
+    ///
+    /// Pass the `drawn_bounds` returned by the last render into this surface as `prev_dirty`
+    /// (provided the caller did not dirty pixels outside that rect), or pass a full-surface rect
+    /// to force a full clear.
     pub fn render_into(
         &mut self,
         pts_ms: i64,
@@ -1333,7 +1355,11 @@ impl LibassRenderer {
         let slot = &mut state.surface_slots[slot_idx];
         state.prev_boxes.clear();
         if let Some(prev) = cleared_rect {
-            if slot.union_rect == Some(prev) && !slot.drawn.is_empty() {
+            let covers_full_surface = prev.x == 0
+                && prev.y == 0
+                && prev.width >= surface.width
+                && prev.height >= surface.height;
+            if !covers_full_surface && slot.union_rect == Some(prev) && !slot.drawn.is_empty() {
                 state.prev_boxes.extend_from_slice(slot.drawn.boxes());
             } else {
                 let x0 = prev.x.min(surface.width);

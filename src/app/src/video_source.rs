@@ -43,10 +43,15 @@ const MAX_SUBTITLE_SURFACES: usize = 8;
 const MAX_READY_OVERLAYS: usize = 16;
 const MAX_GPUI_POOLED_PLANES: usize = 16;
 const MAX_RETIRING_FRAMES: usize = 6;
+const MAX_PENDING_SUBTITLE_BOUNDS: usize = 8;
 
 struct SubtitleSurfaceSlot {
     bytes: Arc<Vec<u8>>,
     prev_dirty: Option<SubtitleDirtyRect>,
+    overlay_generation: u64,
+    width: u32,
+    height: u32,
+    stride: u32,
 }
 
 struct ReadyOverlaySurface {
@@ -59,6 +64,7 @@ struct ReadyOverlaySurface {
 }
 
 struct RetiringSubtitle {
+    overlay_generation: u64,
     frame: Arc<VideoFrameData>,
     drawn_bounds: Option<SubtitleDirtyRect>,
 }
@@ -115,15 +121,31 @@ impl SubtitlePoolState {
         self.last_drawn_bounds = None;
     }
 
+    fn push_in_flight(&mut self, slot: SubtitleSurfaceSlot) {
+        if self.in_flight.len() >= MAX_SUBTITLE_SURFACES {
+            self.in_flight.pop_front();
+        }
+        self.in_flight.push_back(slot);
+    }
+
     fn reclaim_retired(&mut self) {
         let mut idx = 0;
         while idx < self.retiring.len() {
             if Arc::strong_count(&self.retiring[idx].frame) == 1 {
                 let retired = self.retiring.remove(idx).expect("valid retiring index");
+                let width = retired.frame.width;
+                let height = retired.frame.height;
                 if let Ok(mut owned) = Arc::try_unwrap(retired.frame)
                     && let Some(plane) = owned.planes[0].take()
                 {
-                    self.return_surface(Arc::new(plane.bytes), retired.drawn_bounds);
+                    self.push_in_flight(SubtitleSurfaceSlot {
+                        bytes: Arc::new(plane.bytes),
+                        prev_dirty: retired.drawn_bounds,
+                        overlay_generation: retired.overlay_generation,
+                        width,
+                        height,
+                        stride: plane.stride,
+                    });
                 }
             } else {
                 idx += 1;
@@ -133,6 +155,7 @@ impl SubtitlePoolState {
 
     fn retire(
         &mut self,
+        overlay_generation: u64,
         frame: Option<Arc<VideoFrameData>>,
         drawn_bounds: Option<SubtitleDirtyRect>,
     ) {
@@ -141,6 +164,7 @@ impl SubtitlePoolState {
                 self.retiring.pop_front();
             }
             self.retiring.push_back(RetiringSubtitle {
+                overlay_generation,
                 frame,
                 drawn_bounds,
             });
@@ -150,19 +174,26 @@ impl SubtitlePoolState {
 
     fn take_surface(&mut self, needed: usize) -> (Vec<u8>, Option<SubtitleDirtyRect>) {
         self.reclaim_retired();
-        if let Some(pos) = self
+        let pos = self
             .in_flight
             .iter()
-            .position(|slot| Arc::strong_count(&slot.bytes) == 1 && slot.bytes.len() == needed)
-        {
+            .position(|slot| {
+                slot.overlay_generation == 0
+                    && Arc::strong_count(&slot.bytes) == 1
+                    && slot.bytes.len() == needed
+            })
+            .or_else(|| {
+                self.in_flight.iter().position(|slot| {
+                    Arc::strong_count(&slot.bytes) == 1 && slot.bytes.len() == needed
+                })
+            });
+        if let Some(pos) = pos {
             let slot = self.in_flight.remove(pos).expect("valid pool index");
             match Arc::try_unwrap(slot.bytes) {
                 Ok(buf) => return (buf, slot.prev_dirty),
                 Err(bytes) => {
-                    self.in_flight.push_back(SubtitleSurfaceSlot {
-                        bytes,
-                        prev_dirty: slot.prev_dirty,
-                    });
+                    self.in_flight
+                        .push_back(SubtitleSurfaceSlot { bytes, ..slot });
                 }
             }
         }
@@ -170,11 +201,14 @@ impl SubtitlePoolState {
     }
 
     fn return_surface(&mut self, bytes: Arc<Vec<u8>>, prev_dirty: Option<SubtitleDirtyRect>) {
-        if self.in_flight.len() >= MAX_SUBTITLE_SURFACES {
-            self.in_flight.pop_front();
-        }
-        self.in_flight
-            .push_back(SubtitleSurfaceSlot { bytes, prev_dirty });
+        self.push_in_flight(SubtitleSurfaceSlot {
+            bytes,
+            prev_dirty,
+            overlay_generation: 0,
+            width: 0,
+            height: 0,
+            stride: 0,
+        });
     }
 
     fn push_ready(&mut self, entry: ReadyOverlaySurface) {
@@ -187,32 +221,105 @@ impl SubtitlePoolState {
     }
 
     fn take_ready(&mut self, generation: u64) -> Option<ReadyOverlaySurface> {
-        let pos = self
+        if let Some(pos) = self
             .ready
             .iter()
-            .position(|entry| entry.generation == generation)?;
-        let chosen = self.ready.remove(pos).expect("valid ready index");
-        let mut idx = 0;
-        while idx < self.ready.len() {
-            if self.ready[idx].generation < generation {
-                let stale = self.ready.remove(idx).expect("valid stale ready index");
-                self.return_surface(Arc::new(stale.bytes), Some(stale.drawn_bounds));
-            } else {
-                idx += 1;
-            }
+            .position(|entry| entry.generation == generation)
+        {
+            return self.ready.remove(pos);
         }
-        Some(chosen)
+        if generation == 0 {
+            return None;
+        }
+        if let Some(pos) = self
+            .retiring
+            .iter()
+            .position(|entry| entry.overlay_generation == generation)
+        {
+            let drawn_bounds = self.retiring[pos].drawn_bounds?;
+            let width = self.retiring[pos].frame.width;
+            let height = self.retiring[pos].frame.height;
+            let bytes_and_stride = if Arc::strong_count(&self.retiring[pos].frame) == 1 {
+                let retired = self.retiring.remove(pos).expect("valid retiring index");
+                match Arc::try_unwrap(retired.frame) {
+                    Ok(mut owned) => owned.planes[0].take().map(|p| (p.bytes, p.stride)),
+                    Err(frame) => {
+                        let copy = frame.planes[0]
+                            .as_ref()
+                            .map(|p| (p.bytes.clone(), p.stride));
+                        self.retiring.push_back(RetiringSubtitle {
+                            overlay_generation: retired.overlay_generation,
+                            frame,
+                            drawn_bounds: retired.drawn_bounds,
+                        });
+                        copy
+                    }
+                }
+            } else {
+                self.retiring[pos].frame.planes[0]
+                    .as_ref()
+                    .map(|p| (p.bytes.clone(), p.stride))
+            };
+            return bytes_and_stride.map(|(bytes, stride)| ReadyOverlaySurface {
+                generation,
+                width,
+                height,
+                stride,
+                bytes,
+                drawn_bounds,
+            });
+        }
+        let pos = self
+            .in_flight
+            .iter()
+            .position(|slot| slot.overlay_generation == generation && slot.prev_dirty.is_some())?;
+        let slot = self.in_flight.remove(pos).expect("valid in_flight index");
+        let drawn_bounds = slot.prev_dirty?;
+        let bytes = match Arc::try_unwrap(slot.bytes) {
+            Ok(buf) => buf,
+            Err(shared) => {
+                let copy = (*shared).clone();
+                self.in_flight.push_back(SubtitleSurfaceSlot {
+                    bytes: shared,
+                    ..slot
+                });
+                copy
+            }
+        };
+        Some(ReadyOverlaySurface {
+            generation,
+            width: slot.width,
+            height: slot.height,
+            stride: slot.stride,
+            bytes,
+            drawn_bounds,
+        })
     }
 
-    fn take_snapshot_bytes(&mut self, generation: u64) -> Option<Vec<u8>> {
-        let pos = self
+    fn copy_ready_bytes(&self, generation: u64) -> Option<Vec<u8>> {
+        if let Some(entry) = self
             .ready
             .iter()
-            .position(|entry| entry.generation == generation)?;
-        let entry = self.ready.remove(pos).expect("valid ready index");
-        let copy = entry.bytes.clone();
-        self.return_surface(Arc::new(entry.bytes), Some(entry.drawn_bounds));
-        Some(copy)
+            .find(|entry| entry.generation == generation)
+        {
+            return Some(entry.bytes.clone());
+        }
+        if generation == 0 {
+            return None;
+        }
+        if let Some(bytes) = self
+            .retiring
+            .iter()
+            .find(|entry| entry.overlay_generation == generation)
+            .and_then(|entry| entry.frame.planes[0].as_ref())
+            .map(|plane| plane.bytes.clone())
+        {
+            return Some(bytes);
+        }
+        self.in_flight
+            .iter()
+            .find(|slot| slot.overlay_generation == generation)
+            .map(|slot| (*slot.bytes).clone())
     }
 }
 
@@ -743,33 +850,56 @@ fn clamp_pixel_rect(rect: PixelRect, width: u32, height: u32) -> PixelRect {
 #[derive(Debug, Default)]
 struct SubtitleDirtyTracker {
     size: Option<(u32, u32)>,
+    gpu_generation: Option<u64>,
     gpu_bounds: Option<PixelRect>,
-    pending_bounds: Option<PixelRect>,
-    fetched: bool,
+    pending: VecDeque<(u64, PixelRect)>,
 }
 
 impl SubtitleDirtyTracker {
     fn reset(&mut self) {
         self.size = None;
+        self.gpu_generation = None;
         self.gpu_bounds = None;
-        self.pending_bounds = None;
-        self.fetched = false;
+        self.pending.clear();
     }
 
-    fn mark_fetched(&mut self) {
-        if !self.fetched && self.pending_bounds.is_some() {
-            self.gpu_bounds = self.pending_bounds;
-            self.fetched = true;
+    fn bounds_for(&self, generation: u64) -> Option<PixelRect> {
+        if self.gpu_generation == Some(generation) {
+            return self.gpu_bounds;
         }
+        self.pending
+            .iter()
+            .rev()
+            .find(|&&(g, _)| g == generation)
+            .map(|&(_, bounds)| bounds)
     }
 
-    fn on_empty(&mut self) {
-        self.pending_bounds = None;
-        self.fetched = false;
+    fn record_pending(&mut self, generation: u64, bounds: PixelRect) {
+        if self.pending.len() >= MAX_PENDING_SUBTITLE_BOUNDS {
+            self.pending.pop_front();
+        }
+        self.pending.push_back((generation, bounds));
     }
+
+    fn mark_painted(&mut self, generation: u64) -> bool {
+        if self.gpu_generation == Some(generation) {
+            return false;
+        }
+        let Some(pos) = self.pending.iter().position(|&(g, _)| g == generation) else {
+            return !self.pending.is_empty();
+        };
+        let (_, bounds) = self.pending[pos];
+        self.gpu_generation = Some(generation);
+        self.gpu_bounds = Some(bounds);
+        self.pending.drain(..=pos);
+        !self.pending.is_empty()
+    }
+
+    fn on_empty(&mut self) {}
 
     fn next_dirty_rect(
         &mut self,
+        generation: u64,
         width: u32,
         height: u32,
         drawn_bounds: Option<PixelRect>,
@@ -781,27 +911,25 @@ impl SubtitleDirtyTracker {
 
         if self.size != Some((width, height)) {
             self.size = Some((width, height));
+            self.gpu_generation = None;
             self.gpu_bounds = None;
-            self.pending_bounds = cur.or(Some(full));
-            self.fetched = false;
+            self.pending.clear();
+            self.record_pending(generation, cur.unwrap_or(full));
             return None;
         }
 
         let Some(cur_rect) = cur else {
-            self.pending_bounds = Some(full);
-            self.fetched = false;
+            self.record_pending(generation, full);
             return None;
         };
 
         let Some(on_gpu) = self.gpu_bounds else {
-            self.pending_bounds = Some(cur_rect);
-            self.fetched = false;
+            self.record_pending(generation, cur_rect);
             return None;
         };
 
         let union = on_gpu.unite(cur_rect);
-        self.pending_bounds = Some(cur_rect);
-        self.fetched = false;
+        self.record_pending(generation, cur_rect);
         if union.x <= 0
             && union.y <= 0
             && union.width >= width as i32
@@ -1204,24 +1332,89 @@ impl LiveState {
         self.shown_pictures.clear();
     }
 
-    fn retire_subtitle(&mut self, frame: Option<Arc<VideoFrameData>>) {
+    fn retire_subtitle(&mut self, frame: Option<Arc<VideoFrameData>>, overlay_generation: u64) {
         let bounds = self.cached_subtitle_bounds.take();
         let from_pool = std::mem::replace(&mut self.cached_subtitle_from_pool, false);
         if from_pool {
             self.subtitle_pool
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .retire(frame, bounds);
+                .retire(overlay_generation, frame, bounds);
         } else {
             self.gpui_pool.retire(frame);
         }
+    }
+
+    fn replace_cached_subtitle_dirty_rect(
+        &mut self,
+        new_generation: Option<u64>,
+        dirty_rect: Option<[u32; 4]>,
+    ) {
+        let Some(existing) = self.cached_subtitle.take() else {
+            return;
+        };
+        let generation = new_generation.unwrap_or(existing.generation);
+        if existing.generation == generation && existing.dirty_rect == dirty_rect {
+            self.cached_subtitle = Some(existing);
+            return;
+        }
+        let updated = match Arc::try_unwrap(existing) {
+            Ok(mut frame) => {
+                frame.generation = generation;
+                frame.dirty_rect = dirty_rect;
+                Arc::new(frame)
+            }
+            Err(shared) => Arc::new(VideoFrameData {
+                generation,
+                width: shared.width,
+                height: shared.height,
+                format: shared.format,
+                color_matrix: shared.color_matrix,
+                color_range: shared.color_range,
+                planes: shared.planes.each_ref().map(|plane| {
+                    plane.as_ref().map(|p| VideoPlane {
+                        bytes: p.bytes.clone(),
+                        stride: p.stride,
+                    })
+                }),
+                upload: shared.upload.clone(),
+                dirty_rect,
+            }),
+        };
+        self.cached_subtitle = Some(updated);
+    }
+
+    fn reset_subtitle_dirty_for_window(&mut self) {
+        let existing_bounds = self
+            .cached_subtitle
+            .as_ref()
+            .and_then(|frame| self.subtitle_dirty.bounds_for(frame.generation))
+            .or_else(|| self.cached_subtitle_bounds.map(dirty_to_pixel_rect));
+        let existing_size = self
+            .cached_subtitle
+            .as_ref()
+            .map(|frame| (frame.width, frame.height));
+        self.subtitle_dirty.reset();
+        let Some((width, height)) = existing_size else {
+            return;
+        };
+        self.subtitle_generation = self.subtitle_generation.saturating_add(1);
+        let generation = self.subtitle_generation;
+        self.subtitle_dirty
+            .next_dirty_rect(generation, width, height, existing_bounds);
+        self.replace_cached_subtitle_dirty_rect(Some(generation), None);
     }
 
     fn sync_cached_frames(&mut self, force_video_rebuild: bool) {
         let Some(presented) = self.session.current_presented() else {
             self.drop_pictures();
             let prev_s = self.cached_subtitle.take();
-            self.retire_subtitle(prev_s);
+            let prev_gen = self.last_overlay_gen;
+            if prev_s.is_some() {
+                self.subtitle_generation = self.subtitle_generation.saturating_add(1);
+            }
+            self.last_overlay_gen = 0;
+            self.retire_subtitle(prev_s, prev_gen);
             self.subtitle_dirty.on_empty();
             return;
         };
@@ -1243,19 +1436,22 @@ impl LiveState {
             Some(overlay) if !overlay.empty && overlay.width > 0 && overlay.height > 0 => {
                 if overlay.generation != self.last_overlay_gen || self.cached_subtitle.is_none() {
                     let prev_s = self.cached_subtitle.take();
-                    self.retire_subtitle(prev_s);
+                    let had_subtitle = prev_s.is_some();
+                    let prev_gen = self.last_overlay_gen;
+                    self.retire_subtitle(prev_s, prev_gen);
                     let ready = self
                         .subtitle_pool
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .take_ready(overlay.generation);
                     if let Some(ready) = ready {
+                        self.subtitle_generation = self.subtitle_generation.saturating_add(1);
                         let dirty_rect = self.subtitle_dirty.next_dirty_rect(
+                            self.subtitle_generation,
                             ready.width,
                             ready.height,
                             Some(dirty_to_pixel_rect(ready.drawn_bounds)),
                         );
-                        self.subtitle_generation = self.subtitle_generation.saturating_add(1);
                         self.last_overlay_gen = overlay.generation;
                         self.cached_subtitle_bounds = Some(ready.drawn_bounds);
                         self.cached_subtitle_from_pool = true;
@@ -1268,12 +1464,13 @@ impl LiveState {
                             dirty_rect,
                         ));
                     } else if !overlay.pixels.is_empty() {
+                        self.subtitle_generation = self.subtitle_generation.saturating_add(1);
                         let dirty_rect = self.subtitle_dirty.next_dirty_rect(
+                            self.subtitle_generation,
                             overlay.width as u32,
                             overlay.height as u32,
                             overlay.bounds,
                         );
-                        self.subtitle_generation = self.subtitle_generation.saturating_add(1);
                         self.last_overlay_gen = overlay.generation;
                         self.cached_subtitle_bounds = None;
                         self.cached_subtitle_from_pool = false;
@@ -1284,6 +1481,9 @@ impl LiveState {
                             &mut self.gpui_pool,
                         );
                     } else {
+                        if had_subtitle {
+                            self.subtitle_generation = self.subtitle_generation.saturating_add(1);
+                        }
                         self.last_overlay_gen = 0;
                         self.subtitle_dirty.on_empty();
                     }
@@ -1291,9 +1491,10 @@ impl LiveState {
             }
             _ => {
                 if let Some(prev_s) = self.cached_subtitle.take() {
+                    let prev_gen = self.last_overlay_gen;
                     self.subtitle_generation = self.subtitle_generation.saturating_add(1);
                     self.last_overlay_gen = 0;
-                    self.retire_subtitle(Some(prev_s));
+                    self.retire_subtitle(Some(prev_s), prev_gen);
                 }
                 self.subtitle_dirty.on_empty();
             }
@@ -1855,11 +2056,18 @@ impl VideoFrameSource for LiveVideoFrameSource {
     }
 
     fn current_subtitle_overlay(&self) -> Option<Arc<VideoFrameData>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cached_subtitle
+            .clone()
+    }
+
+    fn on_subtitle_overlay_painted(&self, generation: u64) {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if s.cached_subtitle.is_some() {
-            s.subtitle_dirty.mark_fetched();
+        if s.subtitle_dirty.mark_painted(generation) {
+            s.replace_cached_subtitle_dirty_rect(None, None);
         }
-        s.cached_subtitle.clone()
     }
 
     fn poll_vsync(&self, now: Instant, pts_us: i64, playing: bool) -> bool {
@@ -1935,8 +2143,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
         self.inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .subtitle_dirty
-            .reset();
+            .reset_subtitle_dirty_for_window();
     }
 
     fn rest(&self) {
@@ -2020,7 +2227,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
                             let bytes = subtitle_pool
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
-                                .take_snapshot_bytes(overlay.generation)
+                                .copy_ready_bytes(overlay.generation)
                                 .or_else(|| {
                                     fallback_overlay
                                         .as_ref()
@@ -3351,28 +3558,28 @@ mod tests {
         let b1 = PixelRect::new(100, 40, 20, 10);
         let b2 = PixelRect::new(50, 80, 25, 20);
 
-        assert_eq!(tracker.next_dirty_rect(200, 120, Some(b0)), None);
-        assert_eq!(tracker.next_dirty_rect(200, 120, Some(b1)), None);
-        tracker.mark_fetched();
+        assert_eq!(tracker.next_dirty_rect(1, 200, 120, Some(b0)), None);
+        assert_eq!(tracker.next_dirty_rect(2, 200, 120, Some(b1)), None);
+        assert!(!tracker.mark_painted(2));
 
         assert_eq!(
-            tracker.next_dirty_rect(200, 120, Some(b2)),
+            tracker.next_dirty_rect(3, 200, 120, Some(b2)),
             Some([50, 40, 70, 60])
         );
         assert_eq!(
-            tracker.next_dirty_rect(200, 120, Some(b0)),
+            tracker.next_dirty_rect(4, 200, 120, Some(b0)),
             Some([10, 20, 110, 30])
         );
-        tracker.mark_fetched();
+        assert!(!tracker.mark_painted(4));
 
         tracker.on_empty();
         assert_eq!(
-            tracker.next_dirty_rect(200, 120, Some(b2)),
+            tracker.next_dirty_rect(5, 200, 120, Some(b2)),
             Some([10, 20, 65, 80])
         );
-        tracker.mark_fetched();
+        assert!(!tracker.mark_painted(5));
 
-        assert_eq!(tracker.next_dirty_rect(320, 180, Some(b0)), None);
+        assert_eq!(tracker.next_dirty_rect(6, 320, 180, Some(b0)), None);
 
         struct MovingSubtitleRenderer {
             script_loaded: bool,
@@ -3448,12 +3655,232 @@ mod tests {
         assert_eq!(f0.dirty_rect, None);
 
         source.seek_at(2, t0 + Duration::from_millis(80));
-        source.seek_at(4, t0 + Duration::from_millis(160));
+        let f2_unpainted = source.current_subtitle_overlay().expect("f2 unpainted");
+        assert_eq!(
+            f2_unpainted.dirty_rect, None,
+            "fetching during render without paint must not advance gpu_bounds"
+        );
+
+        source.seek_at(0, t0 + Duration::from_millis(160));
+        let f0_again = source.current_subtitle_overlay().expect("f0 again");
+        assert_eq!(f0_again.dirty_rect, None);
+        source.on_subtitle_overlay_painted(f0_again.generation);
+
+        source.seek_at(2, t0 + Duration::from_millis(240));
+        let f2 = source.current_subtitle_overlay().expect("f2");
+        assert_eq!(f2.dirty_rect, Some([1, 1, 11, 2]));
+
+        source.seek_at(4, t0 + Duration::from_millis(320));
         let f4 = source.current_subtitle_overlay().expect("f4");
-        assert_eq!(f4.dirty_rect, Some([1, 1, 13, 5]));
+        assert_eq!(
+            f4.dirty_rect,
+            Some([1, 1, 13, 5]),
+            "skipped paint on f2 must retain f0 on GPU for f4 dirty union"
+        );
+
+        source.on_subtitle_overlay_painted(f2.generation);
+        let f4_after_stale_paint = source.current_subtitle_overlay().expect("f4 after stale");
+        assert_eq!(
+            f4_after_stale_paint.dirty_rect, None,
+            "late paint of an older generation must force full upload on newer cached overlay"
+        );
+        source.on_subtitle_overlay_painted(f4_after_stale_paint.generation);
+
+        source.seek_at(2, t0 + Duration::from_millis(400));
+        let f2_partial = source.current_subtitle_overlay().expect("f2 partial");
+        assert_eq!(f2_partial.dirty_rect, Some([8, 1, 6, 5]));
+        source.use_window_memory(None);
+        let f2_after_window_reset = source.current_subtitle_overlay().expect("f2 reset");
+        assert_eq!(f2_after_window_reset.dirty_rect, None);
+        assert!(f2_after_window_reset.generation > f2_partial.generation);
+        source.on_subtitle_overlay_painted(f2_after_window_reset.generation);
+
+        source.seek_at(4, t0 + Duration::from_millis(480));
+        let f4_after_window_reset = source.current_subtitle_overlay().expect("f4 after reset");
+        assert_eq!(f4_after_window_reset.dirty_rect, Some([8, 1, 6, 5]));
 
         let guard = source.inner.lock().unwrap_or_else(|e| e.into_inner());
         assert!(guard.gpui_pool.free.is_empty());
         assert!(guard.gpui_pool.retiring.is_empty());
+    }
+
+    #[test]
+    fn subtitle_handoff_preserves_out_of_order_lookahead_and_repeated_screen_size_snapshots() {
+        let mut pool = SubtitlePoolState::new_handoff();
+        let bounds_ahead = SubtitleDirtyRect {
+            x: 2,
+            y: 2,
+            width: 4,
+            height: 2,
+        };
+        let bounds_shown = SubtitleDirtyRect {
+            x: 8,
+            y: 3,
+            width: 4,
+            height: 2,
+        };
+        pool.push_ready(ReadyOverlaySurface {
+            generation: 1,
+            width: 16,
+            height: 8,
+            stride: 64,
+            bytes: vec![0x11; 16 * 8 * 4],
+            drawn_bounds: bounds_ahead,
+        });
+        pool.push_ready(ReadyOverlaySurface {
+            generation: 2,
+            width: 16,
+            height: 8,
+            stride: 64,
+            bytes: vec![0x22; 16 * 8 * 4],
+            drawn_bounds: bounds_shown,
+        });
+
+        assert_eq!(pool.copy_ready_bytes(2).expect("copy gen 2")[0], 0x22);
+        let shown = pool.take_ready(2).expect("take shown gen 2");
+        assert_eq!(shown.bytes[0], 0x22);
+        let ahead = pool
+            .take_ready(1)
+            .expect("earlier-generation lookahead frame must not be evicted");
+        assert_eq!(ahead.bytes[0], 0x11);
+        assert_eq!(ahead.drawn_bounds, bounds_ahead);
+
+        let retired_frame = overlay_plane_to_gpui(16, 8, 64, shown.bytes, 10, None);
+        pool.retire(2, Some(retired_frame), Some(bounds_shown));
+        let recovered = pool
+            .take_ready(2)
+            .expect("retired overlay generation remains recoverable for out-of-order Unchanged");
+        assert_eq!(recovered.bytes[0], 0x22);
+
+        struct CachingSubtitleRenderer {
+            script_loaded: bool,
+            last_render: Option<(i64, u32, u32)>,
+            renders: Arc<AtomicUsize>,
+        }
+        impl SubtitleRenderer for CachingSubtitleRenderer {
+            fn configure(&mut self, _cfg: &SubtitleRenderConfig) -> Result<(), ServiceError> {
+                self.last_render = None;
+                Ok(())
+            }
+            fn add_memory_font(&mut self, _name: &str, _bytes: &Arc<[u8]>) {}
+            fn clear_memory_fonts(&mut self) {}
+            fn set_script(&mut self, ass_bytes: &[u8]) -> Result<(), ServiceError> {
+                self.script_loaded = !ass_bytes.is_empty();
+                self.last_render = None;
+                Ok(())
+            }
+            fn render_into(
+                &mut self,
+                pts_ms: i64,
+                _prev_dirty: Option<SubtitleDirtyRect>,
+                surface: &mut SubtitleSurface<'_>,
+            ) -> Result<SubtitleRenderStatus, ServiceError> {
+                if !self.script_loaded {
+                    return Ok(SubtitleRenderStatus::Empty { cleared_rect: None });
+                }
+                let key = (pts_ms, surface.width, surface.height);
+                if self.last_render == Some(key) {
+                    return Ok(SubtitleRenderStatus::Unchanged);
+                }
+                self.last_render = Some(key);
+                self.renders.fetch_add(1, Ordering::Relaxed);
+                surface.rgba8_premul.fill(0);
+                surface.rgba8_premul[0] = 0xaa;
+                surface.rgba8_premul[1] = 0xbb;
+                surface.rgba8_premul[2] = 0xcc;
+                surface.rgba8_premul[3] = 0xff;
+                let rect = SubtitleDirtyRect {
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 2,
+                };
+                Ok(SubtitleRenderStatus::Rendered {
+                    drawn_bounds: rect,
+                    upload_rect: rect,
+                    image_count: 1,
+                    cost: None,
+                })
+            }
+            fn font_diagnostics(&self, _out: &mut Vec<FontDiagnostic>) {}
+        }
+        struct CachingFactory(Arc<AtomicUsize>);
+        impl SubtitleRendererFactory for CachingFactory {
+            fn create(&self) -> Result<Box<dyn SubtitleRenderer>, ServiceError> {
+                Ok(Box::new(CachingSubtitleRenderer {
+                    script_loaded: false,
+                    last_render: None,
+                    renders: Arc::clone(&self.0),
+                }))
+            }
+        }
+
+        let renders = Arc::new(AtomicUsize::new(0));
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(CachingFactory(Arc::clone(&renders))),
+        );
+        let t0 = Instant::now();
+        source
+            .open_decoder(Box::new(FakeDecoder::new(20, false)), "snap.mkv", t0)
+            .expect("open");
+        source.set_subtitle_drawing(SubtitleDrawing {
+            at_screen_size: true,
+            count_cost: false,
+        });
+        source.on_viewport_changed(&VideoViewport {
+            image_rect: hikari_seams::Rect2D::new(0.0, 0.0, 32.0, 16.0),
+            ..VideoViewport::default()
+        });
+        source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
+
+        let screen_overlay = source.current_subtitle_overlay().expect("screen overlay");
+        assert_eq!((screen_overlay.width, screen_overlay.height), (32, 16));
+
+        let snap1 = source
+            .snapshot(VideoSnapshotMode::SubtitlesOnly)
+            .expect("snap1")
+            .draw()
+            .expect("draw snap1");
+        let SnapshotPixels::Rgba(rgba1) = snap1.pixels else {
+            panic!("expected RGBA snapshot");
+        };
+        assert_eq!((snap1.width, snap1.height), (16, 8));
+        assert_eq!(&rgba1[..4], &[0xaa, 0xbb, 0xcc, 0xff]);
+        let renders_after_snap1 = renders.load(Ordering::Relaxed);
+
+        let snap2 = source
+            .snapshot(VideoSnapshotMode::SubtitlesOnly)
+            .expect("snap2")
+            .draw()
+            .expect("draw snap2");
+        let SnapshotPixels::Rgba(rgba2) = snap2.pixels else {
+            panic!("expected RGBA snapshot");
+        };
+        assert_eq!(
+            renders.load(Ordering::Relaxed),
+            renders_after_snap1,
+            "second paused snapshot should hit SubtitleRenderStatus::Unchanged"
+        );
+        assert_eq!(rgba2, rgba1);
+
+        let screen_after = source
+            .current_subtitle_overlay()
+            .expect("screen overlay preserved");
+        assert_eq!((screen_after.width, screen_after.height), (32, 16));
+
+        let mut s = source.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let gen_before_miss = s.subtitle_generation;
+        s.subtitle_pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        s.last_overlay_gen = 0;
+        s.sync_cached_frames(false);
+        assert!(s.cached_subtitle.is_none());
+        assert!(
+            s.subtitle_generation > gen_before_miss,
+            "clearing cached_subtitle on ready-queue miss must bump subtitle_generation"
+        );
     }
 }

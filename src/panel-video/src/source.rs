@@ -150,6 +150,9 @@ pub trait VideoFrameSource: Send + Sync + 'static {
 
     fn current_subtitle_overlay(&self) -> Option<Arc<VideoFrameData>>;
 
+    /// Called when [`Self::current_subtitle_overlay`] is submitted to paint [`SUBTITLE_SURFACE_ID`].
+    fn on_subtitle_overlay_painted(&self, _generation: u64) {}
+
     /// Called from `window.on_next_frame` with `MediaSessionEntity::position_us(now)`.
     /// Returns `true` when a new video or subtitle frame is ready to paint.
     fn poll_vsync(&self, _now: Instant, _pts_us: i64, _playing: bool) -> bool {

@@ -1036,7 +1036,9 @@ unsafe impl Send for ClippedBitmap {}
 const BAND_ROWS: usize = 64;
 const MAX_OVERLAY_THREADS: usize = 6;
 const PARALLEL_MIN_HEIGHT: usize = 256;
+#[cfg(target_arch = "x86_64")]
 const PARALLEL_MIN_COMPOSITE_PIXELS: usize = 262_144;
+#[cfg(target_arch = "x86_64")]
 const COMPOSITE_PIXELS_PER_WORKER: usize = 327_680;
 const PARALLEL_MIN_BLEND_PIXELS: usize = 196_608;
 const PARALLEL_MIN_CLEAR_PIXELS: usize = 262_144;
@@ -1486,6 +1488,7 @@ pub(crate) unsafe fn clear_and_blend_bands_ex(
     let work_pixels = blend_pixels.saturating_add(clear_pixels / 2);
     let use_parallel = allow_parallel
         && frame_height >= PARALLEL_MIN_HEIGHT
+        && work_pixels >= PARALLEL_PIXELS_PER_WORKER
         && (blend_pixels >= PARALLEL_MIN_BLEND_PIXELS || clear_pixels >= PARALLEL_MIN_CLEAR_PIXELS);
 
     if use_parallel && let (Some(pool), Some(band_bytes)) = (overlay_pool(), band_bytes) {

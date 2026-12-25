@@ -1772,6 +1772,8 @@ fn render_into_per_slot_drawn_boxes_match_fresh_render_across_shrink_move_empty_
         "Dialogue: 0,0:00:00.00,0:00:01.00,S,,0,0,0,,{\\pos(260,140)\\p1}m 0 0 l 44 0 44 26 0 26{\\p0}\n",
         "Dialogue: 0,0:00:01.00,0:00:03.00,S,,0,0,0,,{\\move(40,120,240,20)\\p1}m 0 0 l 20 0 20 14 0 14{\\p0}\n",
         "Dialogue: 0,0:00:04.00,0:00:05.00,S,,0,0,0,,{\\pos(140,80)\\p1}m 0 0 l 30 0 30 16 0 16{\\p0}\n",
+        "Dialogue: 0,0:00:05.00,0:00:06.00,S,,0,0,0,,{\\pos(0,0)\\p1}m 0 0 l 8 0 8 8 0 8{\\p0}\n",
+        "Dialogue: 0,0:00:05.00,0:00:06.00,S,,0,0,0,,{\\pos(312,172)\\p1}m 0 0 l 8 0 8 8 0 8{\\p0}\n",
     );
 
     let mut pooled = LibassRenderer::new();
@@ -1838,13 +1840,28 @@ fn render_into_per_slot_drawn_boxes_match_fresh_render_across_shrink_move_empty_
         );
     }
 
-    slots[0].fill(0x5a);
     let full_dirty = SubtitleDirtyRect {
         x: 0,
         y: 0,
         width: 320,
         height: 180,
     };
+    {
+        let mut corner_surface = SubtitleSurface {
+            width: 320,
+            height: 180,
+            stride_bytes: 320 * 4,
+            rgba8_premul: &mut slots[0],
+        };
+        let corner_st = pooled
+            .render_into(5200, prev_dirty[0], &mut corner_surface)
+            .expect("corner full-union render");
+        assert!(matches!(
+            corner_st,
+            SubtitleRenderStatus::Rendered { drawn_bounds, .. } if drawn_bounds == full_dirty
+        ));
+    }
+    slots[0].fill(0x5a);
     let mut surface = SubtitleSurface {
         width: 320,
         height: 180,
