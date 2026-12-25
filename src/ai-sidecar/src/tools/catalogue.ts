@@ -9,22 +9,17 @@ export { defaultAnnotations, tool, type Tool, type ToolAnnotations, type ToolOpt
 /** The core tools are always offered; the others come through search_tools. */
 export const kGroups = {
     core: "Documents, Lines, Styles, the selection, video and audio facts, granted files and commands.",
-    typeset: "Typesetting: video frames as images, ink bounds, colours and keyframes; solvers that write the tags for " +
-        "a quad, clip, drawing, shift or Hydra change; a render check before applying.",
-    fonts: "Fonts: listing, searching and checking glyph coverage across system, project and attached fonts; " +
-        "auditing Documents for missing fonts, missing glyphs or faux styles; collecting and attaching fonts.",
+    typeset: "Typesetting: frames, ink bounds, colours, keyframes, tag solvers and render check.",
+    fonts: "Fonts: list, search, coverage, audit, collect and attach.",
     translate: "Translation passes, the glossary, characters and tag rules.",
     karaoke: "Karaoke: audio peaks and vocal onsets; splitting, timing and snapping syllables; the kanji timer and " +
         "furigana; the karaoke check; the templater's preview and apply; the user's own forced aligner.",
     automation: "Automation macros and AI-written Lua.",
     hss: ".hss check and patch.",
     effects: "The node-effect editor's node types and graphs, and a .hss's generated lines.",
-    plugins: "Plugins: the installed ones, their manifests, commands and subtitle formats; installing a " +
-        "package the user granted, once they approve.",
-    git: "Git: a repository's state, changes per Line, commits and a Line's history; staging, committing, branches, " +
-        "stashes, fetching, pulling and pushing; the pull requests at its site.",
-    media: "Media inspection, audio slice extraction, lossless MKV cut-and-mux with font collection, and " +
-        "dual-renderer hardsub preview clips.",
+    plugins: "Plugins: manifests, commands, formats and installing granted packages.",
+    git: "Git: status, diffs, commits, branches, stashes, push/pull and pull requests.",
+    media: "Media inspect, audio clips, MKV cut/mux and hardsub preview clips.",
     app: "Workspace panels and settings, and the Problems list with its quick fixes.",
 } as const;
 export type Group = keyof typeof kGroups;
