@@ -294,6 +294,10 @@ impl SpellChecker {
         changed
     }
 
+    pub fn plugin_dictionaries(&self) -> &[PluginDictionary] {
+        &self.plugin_dictionaries
+    }
+
     /// Sets the project word list path (`.hikari/dictionary.txt`); empty path disables it.
     pub fn set_project_words(&mut self, file: PathBuf) {
         self.project_words = file;

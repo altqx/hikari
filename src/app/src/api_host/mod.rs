@@ -44,6 +44,7 @@ use hikari_shell::{
     MediaSessionHandle, ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsHandle,
     WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, current_generated_lines, lua_trust,
 };
+use hikari_spelling_ui::GrammarAnswer;
 use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
 use hikari_vcs_panel::source_control::{SourceControlHandle, do_thread_work, settle_thread_work};
@@ -73,8 +74,8 @@ pub(crate) use plugin_git::call_slowly;
 use plugins::PluginsPort;
 pub(crate) use ports::project_list;
 use ports::{
-    AppCell, DocumentsPort, FilesPort, FontsPort, PresencePort, ProjectPort, ReviewPort,
-    SettingsPort, TranslationPort,
+    AppCell, DocumentsPort, FilesPort, FontsPort, GrammarPort, PresencePort, ProjectPort,
+    ReviewPort, SettingsPort, SpellingPort, TranslationPort,
 };
 use slow::{Done, SlowWork, Studio, Wanted};
 
@@ -348,6 +349,8 @@ fn with_plugin_reach<R>(
             cx: app,
             service: font_service,
         };
+        let spelling_port = SpellingPort { cx: app };
+        let mut grammar_port = GrammarPort { cx: app, slow };
         let mut presence_port = has_presence.then_some(PresencePort(app));
         let project_port = ProjectPort(app);
         let translation_port = TranslationPort { cx: app, paths };
@@ -412,6 +415,12 @@ fn with_plugin_reach<R>(
             effects: Some(&effects_port),
             typeset: Some(&effects_port),
             fonts: Some(&fonts_port),
+            spelling: Some(&spelling_port),
+            grammar: Some(&mut grammar_port),
+            morph: effects_port
+                .services
+                .as_ref()
+                .map(|services| services.morph_analyzer().as_ref()),
             vcs: Some(&git),
             git: Some(&mut git_port),
             ..ApiHost::default()
@@ -793,6 +802,30 @@ async fn do_wanted(wanted: Wanted, waiting: &StillWaiting, cx: &mut AsyncApp) ->
         }
         Wanted::Git(asked) => Some(Done::Git(do_thread_work(*asked, waiting.clone(), cx).await)),
         Wanted::Script(script) => Some(Done::Script(automation::run_script(script, cx).await)),
+        Wanted::Grammar { texts, backend } => {
+            let mut results = Vec::with_capacity(texts.len());
+            for text in texts {
+                if !waiting() {
+                    return None;
+                }
+                if text.trim().is_empty() {
+                    results.push(Vec::new());
+                    continue;
+                }
+                match backend.check(&text).await {
+                    GrammarAnswer::Found(findings) => results.push(findings),
+                    GrammarAnswer::Stopped(reason) => {
+                        return Some(Done::Grammar(Err(reason)));
+                    }
+                    GrammarAnswer::Dropped => {
+                        return Some(Done::Grammar(Err(
+                            "Grammar checker dropped the request.".to_owned()
+                        )));
+                    }
+                }
+            }
+            Some(Done::Grammar(Ok(results)))
+        }
         wanted => {
             let done = cx.update(studio)?.run(wanted, waiting).await.ok()?;
             waiting().then_some(done)

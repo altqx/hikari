@@ -637,7 +637,7 @@ fn handle_agent_timeline_action(action: TimelineAction, cx: &mut App) {
     }
 }
 
-fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
+pub(crate) fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(root) = user_folder {
         folders.push(root.join("dictionaries"));

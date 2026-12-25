@@ -13246,6 +13246,1131 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "qc.audit",
+      "access": "read",
+      "summary": "Runs deterministic quality checks over a Document (CPS, CPL, max lines, duration, overlaps, malformed tags, missing styles, out-of-frame positioning, duplicate consecutive lines, and open problems).",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "lineIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LineId"
+            },
+            "minItems": 1,
+            "maxItems": 5000,
+            "description": "Restrict reported findings to these Line ids."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Zero-based starting Line index when lineIds is omitted."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5000,
+            "description": "Maximum number of Lines to inspect when lineIds is omitted."
+          },
+          "maxFindings": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Maximum number of findings returned (default 200)."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "cps",
+                "cpl",
+                "max_lines",
+                "flash_duration",
+                "short_duration",
+                "long_duration",
+                "overlap",
+                "malformed_tags",
+                "missing_style",
+                "out_of_frame",
+                "duplicate_consecutive",
+                "problem"
+              ]
+            },
+            "minItems": 1,
+            "description": "Limit checks to these categories."
+          },
+          "minSeverity": {
+            "enum": [
+              "error",
+              "warning",
+              "info",
+              "hint"
+            ],
+            "description": "Return findings at or above this severity."
+          },
+          "includeComments": {
+            "type": "boolean",
+            "description": "Include commented Lines in per-line checks (default false)."
+          },
+          "thresholds": {
+            "type": "object",
+            "properties": {
+              "cpsWarning": {
+                "type": "number",
+                "minimum": 0.1
+              },
+              "cpsError": {
+                "type": "number",
+                "minimum": 0.1
+              },
+              "maxCpl": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxLines": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "flashDurationMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minDurationMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxDurationMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "allCharsForCps": {
+                "type": "boolean"
+              },
+              "allCharsForWraps": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "inspectedLines": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalFindings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "thresholds": {
+            "type": "object",
+            "properties": {
+              "cpsWarning": {
+                "type": "number"
+              },
+              "cpsError": {
+                "type": "number"
+              },
+              "maxCpl": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxLines": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "flashDurationMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minDurationMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxDurationMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "playResX": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "playResY": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "cpsWarning",
+              "cpsError",
+              "maxCpl",
+              "maxLines",
+              "flashDurationMs",
+              "minDurationMs",
+              "maxDurationMs",
+              "playResX",
+              "playResY"
+            ],
+            "additionalProperties": false
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "bySeverity": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "warning": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "info": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "hint": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "error",
+                  "warning",
+                  "info",
+                  "hint"
+                ],
+                "additionalProperties": false
+              },
+              "byCategory": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "required": [
+              "bySeverity",
+              "byCategory"
+            ],
+            "additionalProperties": false
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "lineId": {
+                  "$ref": "#/$defs/LineId"
+                },
+                "lineIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "severity": {
+                  "enum": [
+                    "error",
+                    "warning",
+                    "info",
+                    "hint"
+                  ]
+                },
+                "category": {
+                  "enum": [
+                    "cps",
+                    "cpl",
+                    "max_lines",
+                    "flash_duration",
+                    "short_duration",
+                    "long_duration",
+                    "overlap",
+                    "malformed_tags",
+                    "missing_style",
+                    "out_of_frame",
+                    "duplicate_consecutive",
+                    "problem"
+                  ]
+                },
+                "metric": {
+                  "type": "number"
+                },
+                "threshold": {
+                  "type": "number"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "lineId",
+                "lineIndex",
+                "severity",
+                "category",
+                "metric",
+                "threshold",
+                "detail"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "document",
+          "revision",
+          "inspectedLines",
+          "totalFindings",
+          "truncated",
+          "thresholds",
+          "summary",
+          "findings"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spelling.check",
+      "access": "read",
+      "summary": "Runs Hunspell spell checking over subtitle Lines with ASS override tags stripped, returning visible-text offsets and ranked suggestions.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "lineIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LineId"
+            },
+            "minItems": 1,
+            "maxItems": 500
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Maximum Lines to check (default 200)."
+          },
+          "language": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional installed dictionary code such as en_US."
+          },
+          "field": {
+            "enum": [
+              "text",
+              "translation"
+            ],
+            "description": "Line text field to check (default text)."
+          },
+          "includeComments": {
+            "type": "boolean"
+          },
+          "ignoreUppercase": {
+            "type": "boolean"
+          },
+          "maxSuggestions": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20,
+            "description": "Maximum suggestions per word (default 5)."
+          },
+          "maxFindings": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Maximum findings returned (default 200)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "language": {
+            "type": "string"
+          },
+          "availableLanguages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "inspectedLines": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalFindings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "lineId": {
+                  "$ref": "#/$defs/LineId"
+                },
+                "lineIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "word": {
+                  "type": "string"
+                },
+                "start": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "byteStart": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "byteEnd": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "rawByteStart": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "rawByteEnd": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "ruleId": {
+                  "type": "string"
+                },
+                "suggestions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "lineId",
+                "lineIndex",
+                "word",
+                "start",
+                "end",
+                "byteStart",
+                "byteEnd",
+                "rawByteStart",
+                "rawByteEnd",
+                "ruleId",
+                "suggestions"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "document",
+          "revision",
+          "language",
+          "availableLanguages",
+          "inspectedLines",
+          "totalFindings",
+          "truncated",
+          "findings"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "grammar.check",
+      "access": "read",
+      "summary": "Runs deterministic grammar checks over subtitle Lines with ASS override tags stripped, returning visible-text spans, rule IDs, messages, and ranked suggestions.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "lineIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LineId"
+            },
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "Maximum Lines to check (default 50)."
+          },
+          "dialect": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional grammar dialect code."
+          },
+          "field": {
+            "enum": [
+              "text",
+              "translation"
+            ]
+          },
+          "includeComments": {
+            "type": "boolean"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "description": "Filter findings to these rule IDs."
+          },
+          "maxFindings": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Maximum findings returned (default 200)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "dialect": {
+            "type": "string"
+          },
+          "inspectedLines": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalFindings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "lineId": {
+                  "$ref": "#/$defs/LineId"
+                },
+                "lineIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "ruleId": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "start": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "byteStart": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "byteEnd": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "rawByteStart": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "rawByteEnd": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "suggestions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "lineId",
+                "lineIndex",
+                "ruleId",
+                "message",
+                "text",
+                "start",
+                "end",
+                "byteStart",
+                "byteEnd",
+                "rawByteStart",
+                "rawByteEnd",
+                "suggestions"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "document",
+          "revision",
+          "dialect",
+          "inspectedLines",
+          "totalFindings",
+          "truncated",
+          "findings"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "japanese.tokenize",
+      "access": "read",
+      "summary": "Runs MeCab Japanese morphological analysis over text or Document Lines, returning tokens (surface, katakana reading, hiragana, lemma, POS) plus furigana and karaoke syllable splits.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Japanese text to tokenize directly (mutually exclusive with lineIds)."
+          },
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document when lineIds is given."
+          },
+          "lineIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LineId"
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Lines to tokenize (mutually exclusive with text)."
+          },
+          "field": {
+            "enum": [
+              "text",
+              "translation"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "lineId": {
+                  "$ref": "#/$defs/LineId"
+                },
+                "lineIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "text": {
+                  "type": "string"
+                },
+                "tokens": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "surface": {
+                        "type": "string"
+                      },
+                      "reading": {
+                        "type": "string"
+                      },
+                      "hiragana": {
+                        "type": "string"
+                      },
+                      "lemma": {
+                        "type": "string"
+                      },
+                      "pos": {
+                        "type": "string"
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "end": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "byteStart": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "byteEnd": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "surface",
+                      "reading",
+                      "hiragana",
+                      "lemma",
+                      "pos",
+                      "start",
+                      "end",
+                      "byteStart",
+                      "byteEnd"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "furigana": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "base": {
+                        "type": "string"
+                      },
+                      "reading": {
+                        "type": "string"
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "end": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "karaoke": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "base",
+                      "reading",
+                      "start",
+                      "end",
+                      "karaoke"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "syllables": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "base": {
+                        "type": "string"
+                      },
+                      "reading": {
+                        "type": "string"
+                      },
+                      "karaoke": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "base",
+                      "reading",
+                      "karaoke"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "text",
+                "tokens",
+                "furigana",
+                "syllables"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "document.compare",
+      "access": "read",
+      "summary": "Semantically compares a Document against another open Document or confined workspace subtitle file, returning aligned line-level changes and field deltas.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Base Document (defaults to the active Document)."
+          },
+          "otherDocumentId": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Another open Document to compare against (mutually exclusive with otherPath)."
+          },
+          "otherPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Confined workspace subtitle file path to compare against (mutually exclusive with otherDocumentId)."
+          },
+          "otherFolder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle for relative otherPath (defaults to the active project or granted folders)."
+          },
+          "compareBy": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "times",
+                "styles",
+                "visible"
+              ]
+            },
+            "description": "Optional subtitle alignment constraints; omit for semantic Myers diff."
+          },
+          "translationMode": {
+            "type": "boolean"
+          },
+          "ignoreComments": {
+            "type": "boolean"
+          },
+          "ignoreTagOnly": {
+            "type": "boolean",
+            "description": "Compare visible text without ASS override tags."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Maximum change entries returned (default 100)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": "object",
+            "properties": {
+              "documentId": {
+                "$ref": "#/$defs/DocumentId"
+              },
+              "title": {
+                "type": "string"
+              },
+              "format": {
+                "type": "string"
+              },
+              "lineCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "documentId",
+              "title",
+              "format",
+              "lineCount"
+            ],
+            "additionalProperties": false
+          },
+          "other": {
+            "type": "object",
+            "properties": {
+              "documentId": {
+                "$ref": "#/$defs/DocumentId"
+              },
+              "path": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "format": {
+                "type": "string"
+              },
+              "lineCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "title",
+              "format",
+              "lineCount"
+            ],
+            "additionalProperties": false
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "unchanged": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "added": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "removed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "modified": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "totalChanges": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "unchanged",
+              "added",
+              "removed",
+              "modified",
+              "totalChanges"
+            ],
+            "additionalProperties": false
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "added",
+                    "removed",
+                    "modified"
+                  ]
+                },
+                "baseLineId": {
+                  "$ref": "#/$defs/LineId"
+                },
+                "baseIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "otherLineId": {
+                  "$ref": "#/$defs/LineId"
+                },
+                "otherIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string"
+                      },
+                      "before": {
+                        "type": [
+                          "string",
+                          "integer",
+                          "boolean"
+                        ]
+                      },
+                      "after": {
+                        "type": [
+                          "string",
+                          "integer",
+                          "boolean"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "before",
+                      "after"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "textDiff": {
+                  "type": "object",
+                  "properties": {
+                    "baseSpans": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    },
+                    "otherSpans": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    }
+                  },
+                  "required": [
+                    "baseSpans",
+                    "otherSpans"
+                  ],
+                  "additionalProperties": false
+                },
+                "line": {
+                  "type": "object",
+                  "properties": {
+                    "comment": {
+                      "type": "boolean"
+                    },
+                    "layer": {
+                      "type": "integer"
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "end": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "style": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "comment",
+                    "layer",
+                    "start",
+                    "end",
+                    "style",
+                    "actor",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "base",
+          "other",
+          "summary",
+          "truncated",
+          "changes"
+        ],
+        "additionalProperties": false
+      }
     }
   ],
   "events": [

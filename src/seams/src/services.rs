@@ -583,6 +583,7 @@ impl RegexEngine for NoopRegexEngine {
 pub struct MorphToken {
     pub surface: String,
     pub reading: String,
+    pub lemma: String,
     pub pos: String,
     pub range: Range<usize>,
 }

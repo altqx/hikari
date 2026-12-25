@@ -8,9 +8,10 @@ use futures::channel::oneshot;
 use hikari_ai::StillWaiting;
 use hikari_api::{
     AlignRequest, AlignResult, AlignedWord, ApiError, ApiResult, AskedGit, BurnClipRequest,
-    BurnModeChoice, ClipStore, ExtractAudioRequest, LuaRun, LuaScript, LuaStart, MacroRequest,
-    MacroStart, MediaInspectRequest, MuxJobSpec, OverlayFrame, PixelRect, SmallFrames, VcsFailure,
-    VideoFrameData, VideoFrameRequest, composite_overlay, errors as api_errors,
+    BurnModeChoice, ClipStore, ExtractAudioRequest, GrammarFinding, LuaRun, LuaScript, LuaStart,
+    MacroRequest, MacroStart, MediaInspectRequest, MuxJobSpec, OverlayFrame, PixelRect,
+    SmallFrames, VcsFailure, VideoFrameData, VideoFrameRequest, composite_overlay,
+    errors as api_errors,
     media_mux_ops::{
         check_mux_output_conflict, execute_burn_clip_exact, execute_burn_clip_fast,
         execute_extract_audio, execute_media_inspect, execute_mux_plan, execute_mux_run,
@@ -25,6 +26,7 @@ use hikari_seams::{
     SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory,
     SubtitleSurface,
 };
+use hikari_spelling_ui::GrammarBackend;
 use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::MatrixInput;
@@ -126,6 +128,10 @@ pub(super) enum Wanted {
         mode: BurnModeChoice,
         exact: Option<ExactBurnVideo>,
     },
+    Grammar {
+        texts: Vec<String>,
+        backend: Arc<dyn GrammarBackend>,
+    },
 }
 
 impl Wanted {
@@ -135,6 +141,16 @@ impl Wanted {
         match (self, other) {
             (Self::Video(work), Self::Video(other)) => work == other,
             (Self::Onsets(audio), Self::Onsets(other)) => Arc::ptr_eq(audio, other),
+            (
+                Self::Grammar {
+                    texts: a,
+                    backend: ba,
+                },
+                Self::Grammar {
+                    texts: b,
+                    backend: bb,
+                },
+            ) => a == b && Arc::ptr_eq(ba, bb),
             (Self::Align { .. }, Self::Align { .. })
             | (Self::Macro { .. }, Self::Macro { .. })
             | (Self::Script(_), Self::Script(_))
@@ -161,6 +177,7 @@ pub(super) enum Done {
     Script(Result<LuaRun, LuaStart>),
     Git(Result<Value, VcsFailure>),
     MediaMux(ApiResult),
+    Grammar(Result<Vec<Vec<GrammarFinding>>, String>),
 }
 
 /// Slow work for one API call: the call asks, stops at the first answer that isn't here yet, and
@@ -388,7 +405,7 @@ impl Studio {
                     Done::MediaMux(res)
                 });
             }
-            Wanted::Macro { .. } | Wanted::Script(_) | Wanted::Git(_) => {}
+            Wanted::Macro { .. } | Wanted::Script(_) | Wanted::Git(_) | Wanted::Grammar { .. } => {}
         }
         done
     }

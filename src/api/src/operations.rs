@@ -48,6 +48,9 @@ use crate::plugin_ops::{
 use crate::presence_ops::op_presence_set_text;
 use crate::problem_ops::{op_problems_clear, op_problems_fix, op_problems_list, op_problems_set};
 use crate::program_ops::{op_programs_run, op_programs_send, op_programs_start, op_programs_stop};
+use crate::qc_ops::{
+    op_document_compare, op_grammar_check, op_japanese_tokenize, op_qc_audit, op_spelling_check,
+};
 use crate::registry::{API_VERSION, Api, ApiError, ApiResult, Caller, OpKind, err, errors, fail};
 use crate::skill_ops::{op_skills_list, op_skills_read};
 use crate::timing_ops::{
@@ -197,6 +200,11 @@ pub(crate) fn dispatch_operation(
         OpKind::TimingFixOverlaps => op_timing_fix_overlaps(api, host, caller, params),
         OpKind::TimingApplyLead => op_timing_apply_lead(api, host, caller, params),
         OpKind::AlignRun => op_align_run(api, host, caller, params),
+        OpKind::QcAudit => op_qc_audit(host, caller, params),
+        OpKind::SpellingCheck => op_spelling_check(host, caller, params),
+        OpKind::GrammarCheck => op_grammar_check(host, caller, params),
+        OpKind::JapaneseTokenize => op_japanese_tokenize(host, caller, params),
+        OpKind::DocumentCompare => op_document_compare(api, host, caller, params),
         OpKind::Delegate => {
             if let Some(delegate) = host.delegate.as_deref_mut()
                 && let Some(result) = delegate.handle(op, caller, params)

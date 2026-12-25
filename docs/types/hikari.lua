@@ -2345,6 +2345,109 @@ function Change:set_info(key, value) end
 ---@field words { text: string, startMs: integer, endMs: integer }[]
 ---@field changes { line: hikari.LineId, beforeStartMs: integer, beforeEndMs: integer, afterStartMs: integer, afterEndMs: integer, matchedWords?: integer }[]
 
+---The params of qc.audit.
+---@class hikari.QcAuditParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field lineIds? hikari.LineId[] Restrict reported findings to these Line ids.
+---@field offset? integer Zero-based starting Line index when lineIds is omitted.
+---@field limit? integer Maximum number of Lines to inspect when lineIds is omitted.
+---@field maxFindings? integer Maximum number of findings returned (default 200).
+---@field categories? ("cps"|"cpl"|"max_lines"|"flash_duration"|"short_duration"|"long_duration"|"overlap"|"malformed_tags"|"missing_style"|"out_of_frame"|"duplicate_consecutive"|"problem")[] Limit checks to these categories.
+---@field minSeverity? "error"|"warning"|"info"|"hint" Return findings at or above this severity.
+---@field includeComments? boolean Include commented Lines in per-line checks (default false).
+---@field thresholds? { cpsWarning?: number, cpsError?: number, maxCpl?: integer, maxLines?: integer, flashDurationMs?: integer, minDurationMs?: integer, maxDurationMs?: integer, allCharsForCps?: boolean, allCharsForWraps?: boolean }
+
+---The result of qc.audit.
+---@class hikari.QcAuditResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field inspectedLines integer
+---@field totalFindings integer
+---@field truncated boolean
+---@field thresholds { cpsWarning: number, cpsError: number, maxCpl: integer, maxLines: integer, flashDurationMs: integer, minDurationMs: integer, maxDurationMs: integer, playResX: integer, playResY: integer }
+---@field summary { bySeverity: { error: integer, warning: integer, info: integer, hint: integer }, byCategory: table<string, integer> }
+---@field findings { lineId: hikari.LineId, lineIndex: integer, severity: "error"|"warning"|"info"|"hint", category: "cps"|"cpl"|"max_lines"|"flash_duration"|"short_duration"|"long_duration"|"overlap"|"malformed_tags"|"missing_style"|"out_of_frame"|"duplicate_consecutive"|"problem", metric: number, threshold: number, detail: string }[]
+
+---The params of spelling.check.
+---@class hikari.SpellingCheckParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field lineIds? hikari.LineId[]
+---@field offset? integer
+---@field limit? integer Maximum Lines to check (default 200).
+---@field language? string Optional installed dictionary code such as en_US.
+---@field field? "text"|"translation" Line text field to check (default text).
+---@field includeComments? boolean
+---@field ignoreUppercase? boolean
+---@field maxSuggestions? integer Maximum suggestions per word (default 5).
+---@field maxFindings? integer Maximum findings returned (default 200).
+
+---The result of spelling.check.
+---@class hikari.SpellingCheckResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field language string
+---@field availableLanguages string[]
+---@field inspectedLines integer
+---@field totalFindings integer
+---@field truncated boolean
+---@field findings { lineId: hikari.LineId, lineIndex: integer, word: string, start: integer, end: integer, byteStart: integer, byteEnd: integer, rawByteStart: integer, rawByteEnd: integer, ruleId: string, suggestions: string[] }[]
+
+---The params of grammar.check.
+---@class hikari.GrammarCheckParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field lineIds? hikari.LineId[]
+---@field offset? integer
+---@field limit? integer Maximum Lines to check (default 50).
+---@field dialect? string Optional grammar dialect code.
+---@field field? "text"|"translation"
+---@field includeComments? boolean
+---@field rules? string[] Filter findings to these rule IDs.
+---@field maxFindings? integer Maximum findings returned (default 200).
+
+---The result of grammar.check.
+---@class hikari.GrammarCheckResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field dialect string
+---@field inspectedLines integer
+---@field totalFindings integer
+---@field truncated boolean
+---@field findings { lineId: hikari.LineId, lineIndex: integer, ruleId: string, message: string, text: string, start: integer, end: integer, byteStart: integer, byteEnd: integer, rawByteStart: integer, rawByteEnd: integer, suggestions: string[] }[]
+
+---The params of japanese.tokenize.
+---@class hikari.JapaneseTokenizeParams
+---@field text? string Japanese text to tokenize directly (mutually exclusive with lineIds).
+---@field document? hikari.DocumentId Defaults to the active Document when lineIds is given.
+---@field lineIds? hikari.LineId[] Lines to tokenize (mutually exclusive with text).
+---@field field? "text"|"translation"
+
+---The result of japanese.tokenize.
+---@class hikari.JapaneseTokenizeResult
+---@field document? hikari.DocumentId
+---@field revision? hikari.Revision
+---@field items { lineId?: hikari.LineId, lineIndex?: integer, text: string, tokens: { surface: string, reading: string, hiragana: string, lemma: string, pos: string, start: integer, end: integer, byteStart: integer, byteEnd: integer }[], furigana: { base: string, reading: string, start: integer, end: integer, karaoke: string[] }[], syllables: { base: string, reading: string, karaoke: string }[] }[]
+
+---The params of document.compare.
+---@class hikari.DocumentCompareParams
+---@field document? hikari.DocumentId Base Document (defaults to the active Document).
+---@field otherDocumentId? hikari.DocumentId Another open Document to compare against (mutually exclusive with otherPath).
+---@field otherPath? string Confined workspace subtitle file path to compare against (mutually exclusive with otherDocumentId).
+---@field otherFolder? string Granted folder handle for relative otherPath (defaults to the active project or granted folders).
+---@field compareBy? ("times"|"styles"|"visible")[] Optional subtitle alignment constraints; omit for semantic Myers diff.
+---@field translationMode? boolean
+---@field ignoreComments? boolean
+---@field ignoreTagOnly? boolean Compare visible text without ASS override tags.
+---@field offset? integer
+---@field limit? integer Maximum change entries returned (default 100).
+
+---The result of document.compare.
+---@class hikari.DocumentCompareResult
+---@field base { documentId: hikari.DocumentId, title: string, format: string, lineCount: integer }
+---@field other { documentId?: hikari.DocumentId, path?: string, title: string, format: string, lineCount: integer }
+---@field summary { unchanged: integer, added: integer, removed: integer, modified: integer, totalChanges: integer }
+---@field truncated boolean
+---@field changes { kind: "added"|"removed"|"modified", baseLineId?: hikari.LineId, baseIndex?: integer, otherLineId?: hikari.LineId, otherIndex?: integer, fields?: { field: string, before: string|integer|boolean, after: string|integer|boolean }[], textDiff?: { baseSpans: integer[][], otherSpans: integer[][] }, line?: { comment: boolean, layer: integer, start: integer, end: integer, style: string, actor: string, text: string } }[]
+
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
 ---@field project hikari.Project
@@ -2941,6 +3044,11 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "timing.fix_overlaps", params?: hikari.TimingFixOverlapsParams): hikari.TimingFixOverlapsResult?, hikari.Error?
 ---@overload fun(operation: "timing.apply_lead", params?: hikari.TimingApplyLeadParams): hikari.TimingApplyLeadResult?, hikari.Error?
 ---@overload fun(operation: "align.run", params?: hikari.AlignRunParams): hikari.AlignRunResult?, hikari.Error?
+---@overload fun(operation: "qc.audit", params?: hikari.QcAuditParams): hikari.QcAuditResult?, hikari.Error?
+---@overload fun(operation: "spelling.check", params?: hikari.SpellingCheckParams): hikari.SpellingCheckResult?, hikari.Error?
+---@overload fun(operation: "grammar.check", params?: hikari.GrammarCheckParams): hikari.GrammarCheckResult?, hikari.Error?
+---@overload fun(operation: "japanese.tokenize", params?: hikari.JapaneseTokenizeParams): hikari.JapaneseTokenizeResult?, hikari.Error?
+---@overload fun(operation: "document.compare", params?: hikari.DocumentCompareParams): hikari.DocumentCompareResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result

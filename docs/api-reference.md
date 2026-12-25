@@ -160,6 +160,11 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `timing.fix_overlaps` | write | 1 | 0.1.0 | Resolves unintentional dialogue overlaps across selected or filtered Lines in one atomic undo step. |
 | `timing.apply_lead` | write | 1 | 0.1.0 | Applies lead-in, lead-out, minimum gap enforcement, gap closing, or uniform time shift across selected or filtered Lines in one atomic undo step. |
 | `align.run` | write | 1 | 0.1.0 | Runs a configured external forced aligner (WhisperX or MFA) off the UI thread with cancellation, dry-run preview, and single-step atomic undo commit. |
+| `qc.audit` | read | 1 | 0.1.0 | Runs deterministic quality checks over a Document (CPS, CPL, max lines, duration, overlaps, malformed tags, missing styles, out-of-frame positioning, duplicate consecutive lines, and open problems). |
+| `spelling.check` | read | 1 | 0.1.0 | Runs Hunspell spell checking over subtitle Lines with ASS override tags stripped, returning visible-text offsets and ranked suggestions. |
+| `grammar.check` | read | 1 | 0.1.0 | Runs deterministic grammar checks over subtitle Lines with ASS override tags stripped, returning visible-text spans, rule IDs, messages, and ranked suggestions. |
+| `japanese.tokenize` | read | 1 | 0.1.0 | Runs MeCab Japanese morphological analysis over text or Document Lines, returning tokens (surface, katakana reading, hiragana, lemma, POS) plus furigana and karaoke syllable splits. |
+| `document.compare` | read | 1 | 0.1.0 | Semantically compares a Document against another open Document or confined workspace subtitle file, returning aligned line-level changes and field deltas. |
 
 ### `documents.list`
 
@@ -4113,6 +4118,270 @@ Runs a configured external forced aligner (WhisperX or MFA) off the UI thread wi
 | `changes[].afterStartMs` | integer | yes | At least 0. |
 | `changes[].afterEndMs` | integer | yes | At least 0. |
 | `changes[].matchedWords` | integer |  | At least 0. |
+
+### `qc.audit`
+
+Read. Since version 1.
+
+Runs deterministic quality checks over a Document (CPS, CPL, max lines, duration, overlaps, malformed tags, missing styles, out-of-frame positioning, duplicate consecutive lines, and open problems).
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `lineIds` | array of [LineId](#lineid) |  | Restrict reported findings to these Line ids. 1 to 5000 items. |
+| `offset` | integer |  | Zero-based starting Line index when lineIds is omitted. At least 0. |
+| `limit` | integer |  | Maximum number of Lines to inspect when lineIds is omitted. From 1 to 5000. |
+| `maxFindings` | integer |  | Maximum number of findings returned (default 200). From 1 to 500. |
+| `categories` | array of one of `cps`, `cpl`, `max_lines`, `flash_duration`, `short_duration`, `long_duration`, `overlap`, `malformed_tags`, `missing_style`, `out_of_frame`, `duplicate_consecutive` or `problem` |  | Limit checks to these categories. At least 1 items. |
+| `minSeverity` | one of `error`, `warning`, `info` or `hint` |  | Return findings at or above this severity. |
+| `includeComments` | boolean |  | Include commented Lines in per-line checks (default false). |
+| `thresholds` | object |  |  |
+| `thresholds.cpsWarning` | number |  | At least 0.1. |
+| `thresholds.cpsError` | number |  | At least 0.1. |
+| `thresholds.maxCpl` | integer |  | At least 1. |
+| `thresholds.maxLines` | integer |  | At least 1. |
+| `thresholds.flashDurationMs` | integer |  | At least 1. |
+| `thresholds.minDurationMs` | integer |  | At least 1. |
+| `thresholds.maxDurationMs` | integer |  | At least 1. |
+| `thresholds.allCharsForCps` | boolean |  |  |
+| `thresholds.allCharsForWraps` | boolean |  |  |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `inspectedLines` | integer | yes | At least 0. |
+| `totalFindings` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+| `thresholds` | object | yes |  |
+| `thresholds.cpsWarning` | number | yes |  |
+| `thresholds.cpsError` | number | yes |  |
+| `thresholds.maxCpl` | integer | yes | At least 1. |
+| `thresholds.maxLines` | integer | yes | At least 1. |
+| `thresholds.flashDurationMs` | integer | yes | At least 1. |
+| `thresholds.minDurationMs` | integer | yes | At least 1. |
+| `thresholds.maxDurationMs` | integer | yes | At least 1. |
+| `thresholds.playResX` | integer | yes | At least 1. |
+| `thresholds.playResY` | integer | yes | At least 1. |
+| `summary` | object | yes |  |
+| `summary.bySeverity` | object | yes |  |
+| `summary.bySeverity.error` | integer | yes | At least 0. |
+| `summary.bySeverity.warning` | integer | yes | At least 0. |
+| `summary.bySeverity.info` | integer | yes | At least 0. |
+| `summary.bySeverity.hint` | integer | yes | At least 0. |
+| `summary.byCategory` | object of integer by name | yes |  |
+| `findings` | array of objects | yes |  |
+| `findings[].lineId` | [LineId](#lineid) | yes |  |
+| `findings[].lineIndex` | integer | yes | At least 0. |
+| `findings[].severity` | one of `error`, `warning`, `info` or `hint` | yes |  |
+| `findings[].category` | one of `cps`, `cpl`, `max_lines`, `flash_duration`, `short_duration`, `long_duration`, `overlap`, `malformed_tags`, `missing_style`, `out_of_frame`, `duplicate_consecutive` or `problem` | yes |  |
+| `findings[].metric` | number | yes |  |
+| `findings[].threshold` | number | yes |  |
+| `findings[].detail` | string | yes |  |
+
+### `spelling.check`
+
+Read. Since version 1.
+
+Runs Hunspell spell checking over subtitle Lines with ASS override tags stripped, returning visible-text offsets and ranked suggestions.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `lineIds` | array of [LineId](#lineid) |  | 1 to 500 items. |
+| `offset` | integer |  | At least 0. |
+| `limit` | integer |  | Maximum Lines to check (default 200). From 1 to 500. |
+| `language` | string |  | Optional installed dictionary code such as en_US. Not empty. |
+| `field` | one of `text` or `translation` |  | Line text field to check (default text). |
+| `includeComments` | boolean |  |  |
+| `ignoreUppercase` | boolean |  |  |
+| `maxSuggestions` | integer |  | Maximum suggestions per word (default 5). From 0 to 20. |
+| `maxFindings` | integer |  | Maximum findings returned (default 200). From 1 to 500. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `language` | string | yes |  |
+| `availableLanguages` | array of string | yes |  |
+| `inspectedLines` | integer | yes | At least 0. |
+| `totalFindings` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+| `findings` | array of objects | yes |  |
+| `findings[].lineId` | [LineId](#lineid) | yes |  |
+| `findings[].lineIndex` | integer | yes | At least 0. |
+| `findings[].word` | string | yes |  |
+| `findings[].start` | integer | yes | At least 0. |
+| `findings[].end` | integer | yes | At least 0. |
+| `findings[].byteStart` | integer | yes | At least 0. |
+| `findings[].byteEnd` | integer | yes | At least 0. |
+| `findings[].rawByteStart` | integer | yes | At least 0. |
+| `findings[].rawByteEnd` | integer | yes | At least 0. |
+| `findings[].ruleId` | string | yes |  |
+| `findings[].suggestions` | array of string | yes |  |
+
+### `grammar.check`
+
+Read. Since version 1.
+
+Runs deterministic grammar checks over subtitle Lines with ASS override tags stripped, returning visible-text spans, rule IDs, messages, and ranked suggestions.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `lineIds` | array of [LineId](#lineid) |  | 1 to 200 items. |
+| `offset` | integer |  | At least 0. |
+| `limit` | integer |  | Maximum Lines to check (default 50). From 1 to 200. |
+| `dialect` | string |  | Optional grammar dialect code. Not empty. |
+| `field` | one of `text` or `translation` |  |  |
+| `includeComments` | boolean |  |  |
+| `rules` | array of string |  | Filter findings to these rule IDs. At least 1 items. |
+| `maxFindings` | integer |  | Maximum findings returned (default 200). From 1 to 500. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `dialect` | string | yes |  |
+| `inspectedLines` | integer | yes | At least 0. |
+| `totalFindings` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+| `findings` | array of objects | yes |  |
+| `findings[].lineId` | [LineId](#lineid) | yes |  |
+| `findings[].lineIndex` | integer | yes | At least 0. |
+| `findings[].ruleId` | string | yes |  |
+| `findings[].message` | string | yes |  |
+| `findings[].text` | string | yes |  |
+| `findings[].start` | integer | yes | At least 0. |
+| `findings[].end` | integer | yes | At least 0. |
+| `findings[].byteStart` | integer | yes | At least 0. |
+| `findings[].byteEnd` | integer | yes | At least 0. |
+| `findings[].rawByteStart` | integer | yes | At least 0. |
+| `findings[].rawByteEnd` | integer | yes | At least 0. |
+| `findings[].suggestions` | array of string | yes |  |
+
+### `japanese.tokenize`
+
+Read. Since version 1.
+
+Runs MeCab Japanese morphological analysis over text or Document Lines, returning tokens (surface, katakana reading, hiragana, lemma, POS) plus furigana and karaoke syllable splits.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `text` | string |  | Japanese text to tokenize directly (mutually exclusive with lineIds). Not empty. |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document when lineIds is given. |
+| `lineIds` | array of [LineId](#lineid) |  | Lines to tokenize (mutually exclusive with text). 1 to 200 items. |
+| `field` | one of `text` or `translation` |  |  |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  |  |
+| `revision` | [Revision](#revision) |  |  |
+| `items` | array of objects | yes |  |
+| `items[].lineId` | [LineId](#lineid) |  |  |
+| `items[].lineIndex` | integer |  | At least 0. |
+| `items[].text` | string | yes |  |
+| `items[].tokens` | array of objects | yes |  |
+| `items[].tokens[].surface` | string | yes |  |
+| `items[].tokens[].reading` | string | yes |  |
+| `items[].tokens[].hiragana` | string | yes |  |
+| `items[].tokens[].lemma` | string | yes |  |
+| `items[].tokens[].pos` | string | yes |  |
+| `items[].tokens[].start` | integer | yes | At least 0. |
+| `items[].tokens[].end` | integer | yes | At least 0. |
+| `items[].tokens[].byteStart` | integer | yes | At least 0. |
+| `items[].tokens[].byteEnd` | integer | yes | At least 0. |
+| `items[].furigana` | array of objects | yes |  |
+| `items[].furigana[].base` | string | yes |  |
+| `items[].furigana[].reading` | string | yes |  |
+| `items[].furigana[].start` | integer | yes | At least 0. |
+| `items[].furigana[].end` | integer | yes | At least 0. |
+| `items[].furigana[].karaoke` | array of string | yes |  |
+| `items[].syllables` | array of objects | yes |  |
+| `items[].syllables[].base` | string | yes |  |
+| `items[].syllables[].reading` | string | yes |  |
+| `items[].syllables[].karaoke` | string | yes |  |
+
+### `document.compare`
+
+Read. Since version 1.
+
+Semantically compares a Document against another open Document or confined workspace subtitle file, returning aligned line-level changes and field deltas.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Base Document (defaults to the active Document). |
+| `otherDocumentId` | [DocumentId](#documentid) |  | Another open Document to compare against (mutually exclusive with otherPath). |
+| `otherPath` | string |  | Confined workspace subtitle file path to compare against (mutually exclusive with otherDocumentId). Not empty. |
+| `otherFolder` | string |  | Granted folder handle for relative otherPath (defaults to the active project or granted folders). Not empty. |
+| `compareBy` | array of one of `times`, `styles` or `visible` |  | Optional subtitle alignment constraints; omit for semantic Myers diff. |
+| `translationMode` | boolean |  |  |
+| `ignoreComments` | boolean |  |  |
+| `ignoreTagOnly` | boolean |  | Compare visible text without ASS override tags. |
+| `offset` | integer |  | At least 0. |
+| `limit` | integer |  | Maximum change entries returned (default 100). From 1 to 500. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `base` | object | yes |  |
+| `base.documentId` | [DocumentId](#documentid) | yes |  |
+| `base.title` | string | yes |  |
+| `base.format` | string | yes |  |
+| `base.lineCount` | integer | yes | At least 0. |
+| `other` | object | yes |  |
+| `other.documentId` | [DocumentId](#documentid) |  |  |
+| `other.path` | string |  |  |
+| `other.title` | string | yes |  |
+| `other.format` | string | yes |  |
+| `other.lineCount` | integer | yes | At least 0. |
+| `summary` | object | yes |  |
+| `summary.unchanged` | integer | yes | At least 0. |
+| `summary.added` | integer | yes | At least 0. |
+| `summary.removed` | integer | yes | At least 0. |
+| `summary.modified` | integer | yes | At least 0. |
+| `summary.totalChanges` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+| `changes` | array of objects | yes |  |
+| `changes[].kind` | one of `added`, `removed` or `modified` | yes |  |
+| `changes[].baseLineId` | [LineId](#lineid) |  |  |
+| `changes[].baseIndex` | integer |  | At least 0. |
+| `changes[].otherLineId` | [LineId](#lineid) |  |  |
+| `changes[].otherIndex` | integer |  | At least 0. |
+| `changes[].fields` | array of objects |  |  |
+| `changes[].fields[].field` | string | yes |  |
+| `changes[].fields[].before` | string, integer or boolean | yes |  |
+| `changes[].fields[].after` | string, integer or boolean | yes |  |
+| `changes[].textDiff` | object |  |  |
+| `changes[].textDiff.baseSpans` | array of array of integer | yes |  |
+| `changes[].textDiff.otherSpans` | array of array of integer | yes |  |
+| `changes[].line` | object |  |  |
+| `changes[].line.comment` | boolean | yes |  |
+| `changes[].line.layer` | integer | yes |  |
+| `changes[].line.start` | integer | yes | At least 0. |
+| `changes[].line.end` | integer | yes | At least 0. |
+| `changes[].line.style` | string | yes |  |
+| `changes[].line.actor` | string | yes |  |
+| `changes[].line.text` | string | yes |  |
 
 ## Events
 

@@ -5,9 +5,13 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-// UniDic 2.1.2 CSV column 17 holds the written kana reading; column 0 holds POS.
+// UniDic 2.1.2 CSV columns: 0 POS, 7 lemma, 10 written base form (orthBase), 17 written kana reading.
 #[cfg(any(feature = "vcpkg", test))]
 const UNIDIC_KANA_FIELD: usize = 17;
+#[cfg(any(feature = "vcpkg", test))]
+const UNIDIC_LEMMA_FIELD: usize = 7;
+#[cfg(any(feature = "vcpkg", test))]
+const UNIDIC_ORTH_BASE_FIELD: usize = 10;
 #[cfg(feature = "vcpkg")]
 const UNIDIC_POS_FIELD: usize = 0;
 
@@ -63,9 +67,25 @@ fn feature_field(feature: &str, index: usize) -> &str {
     ""
 }
 
+#[cfg(any(feature = "vcpkg", test))]
+fn extract_lemma(feature: &str, surface: &str, is_unknown: bool) -> String {
+    if is_unknown {
+        return surface.to_owned();
+    }
+    let orth_base = feature_field(feature, UNIDIC_ORTH_BASE_FIELD);
+    if !orth_base.is_empty() && orth_base != "*" {
+        return orth_base.to_owned();
+    }
+    let raw_lemma = feature_field(feature, UNIDIC_LEMMA_FIELD);
+    if !raw_lemma.is_empty() && raw_lemma != "*" {
+        return raw_lemma.split('-').next().unwrap_or(raw_lemma).to_owned();
+    }
+    surface.to_owned()
+}
+
 #[cfg(feature = "vcpkg")]
 mod imp {
-    use super::{MecabError, UNIDIC_KANA_FIELD, UNIDIC_POS_FIELD, feature_field};
+    use super::{MecabError, UNIDIC_KANA_FIELD, UNIDIC_POS_FIELD, extract_lemma, feature_field};
     use hikari_seams::{MorphAnalyzer, MorphToken};
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
     use std::path::Path;
@@ -162,6 +182,7 @@ mod imp {
         } else {
             String::new()
         };
+        let lemma = extract_lemma(feature_str, surface_str, is_unknown != 0);
         let pos_raw = feature_field(feature_str, UNIDIC_POS_FIELD);
         let pos = if pos_raw == "*" {
             String::new()
@@ -172,6 +193,7 @@ mod imp {
         state.out.push(MorphToken {
             surface: surface_str.to_owned(),
             reading,
+            lemma,
             pos,
             range,
         });
@@ -320,11 +342,18 @@ mod tests {
 
     #[test]
     fn feature_field_handles_quoted_commas_and_wildcards() {
-        let feat = r#"名詞,普通名詞,一般,*,*,"a,b",*,*,*,*,*,*,*,*,*,*,*,エイエン"#;
+        let feat = r#"名詞,普通名詞,一般,*,*,"a,b",*,永遠,永遠,エイエン,永遠,エイエン,漢,*,*,*,*,エイエン"#;
         assert_eq!(feature_field(feat, 0), "名詞");
         assert_eq!(feature_field(feat, 5), "a,b");
         assert_eq!(feature_field(feat, UNIDIC_KANA_FIELD), "エイエン");
+        assert_eq!(extract_lemma(feat, "永遠", false), "永遠");
         assert_eq!(feature_field(feat, 99), "");
+
+        let verb_feat = "動詞,一般,*,*,五段-カ行,連用形-イ音便,ツヅク,続く-動詞,続い,ツズイ,続く,ツズク,和,*,*,*,*,ツヅイ";
+        assert_eq!(extract_lemma(verb_feat, "続い", false), "続く");
+        let lemma_only = "動詞,一般,*,*,*,*,スル,為る-動詞,し,シ,*,*";
+        assert_eq!(extract_lemma(lemma_only, "し", false), "為る");
+        assert_eq!(extract_lemma(verb_feat, "続い", true), "続い");
     }
 
     #[test]

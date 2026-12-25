@@ -516,6 +516,10 @@ impl GrammarServiceEntity {
         self.backend.is_running()
     }
 
+    pub fn backend(&self) -> Arc<dyn GrammarBackend> {
+        Arc::clone(&self.backend)
+    }
+
     /// Checks for the active shell `window`: with its settings, its project's dictionary and
     /// `spelling`, its spelling service.
     pub fn follow_window(

@@ -3719,6 +3719,272 @@ export type AlignRunResult = {
     })[];
 };
 
+/** Runs deterministic quality checks over a Document (CPS, CPL, max lines, duration, overlaps, malformed tags, missing styles, out-of-frame positioning, duplicate consecutive lines, and open problems). */
+export type QcAuditParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Restrict reported findings to these Line ids. */
+    lineIds?: LineId[];
+    /** Zero-based starting Line index when lineIds is omitted. */
+    offset?: number;
+    /** Maximum number of Lines to inspect when lineIds is omitted. */
+    limit?: number;
+    /** Maximum number of findings returned (default 200). */
+    maxFindings?: number;
+    /** Limit checks to these categories. */
+    categories?: ("cps" | "cpl" | "max_lines" | "flash_duration" | "short_duration" | "long_duration" | "overlap" | "malformed_tags" | "missing_style" | "out_of_frame" | "duplicate_consecutive" | "problem")[];
+    /** Return findings at or above this severity. */
+    minSeverity?: "error" | "warning" | "info" | "hint";
+    /** Include commented Lines in per-line checks (default false). */
+    includeComments?: boolean;
+    thresholds?: {
+        cpsWarning?: number;
+        cpsError?: number;
+        maxCpl?: number;
+        maxLines?: number;
+        flashDurationMs?: number;
+        minDurationMs?: number;
+        maxDurationMs?: number;
+        allCharsForCps?: boolean;
+        allCharsForWraps?: boolean;
+    };
+};
+
+export type QcAuditResult = {
+    document: DocumentId;
+    revision: Revision;
+    inspectedLines: number;
+    totalFindings: number;
+    truncated: boolean;
+    thresholds: {
+        cpsWarning: number;
+        cpsError: number;
+        maxCpl: number;
+        maxLines: number;
+        flashDurationMs: number;
+        minDurationMs: number;
+        maxDurationMs: number;
+        playResX: number;
+        playResY: number;
+    };
+    summary: {
+        bySeverity: {
+            error: number;
+            warning: number;
+            info: number;
+            hint: number;
+        };
+        byCategory: Record<string, unknown>;
+    };
+    findings: ({
+        lineId: LineId;
+        lineIndex: number;
+        severity: "error" | "warning" | "info" | "hint";
+        category: "cps" | "cpl" | "max_lines" | "flash_duration" | "short_duration" | "long_duration" | "overlap" | "malformed_tags" | "missing_style" | "out_of_frame" | "duplicate_consecutive" | "problem";
+        metric: number;
+        threshold: number;
+        detail: string;
+    })[];
+};
+
+/** Runs Hunspell spell checking over subtitle Lines with ASS override tags stripped, returning visible-text offsets and ranked suggestions. */
+export type SpellingCheckParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    lineIds?: LineId[];
+    offset?: number;
+    /** Maximum Lines to check (default 200). */
+    limit?: number;
+    /** Optional installed dictionary code such as en_US. */
+    language?: string;
+    /** Line text field to check (default text). */
+    field?: "text" | "translation";
+    includeComments?: boolean;
+    ignoreUppercase?: boolean;
+    /** Maximum suggestions per word (default 5). */
+    maxSuggestions?: number;
+    /** Maximum findings returned (default 200). */
+    maxFindings?: number;
+};
+
+export type SpellingCheckResult = {
+    document: DocumentId;
+    revision: Revision;
+    language: string;
+    availableLanguages: string[];
+    inspectedLines: number;
+    totalFindings: number;
+    truncated: boolean;
+    findings: ({
+        lineId: LineId;
+        lineIndex: number;
+        word: string;
+        start: number;
+        end: number;
+        byteStart: number;
+        byteEnd: number;
+        rawByteStart: number;
+        rawByteEnd: number;
+        ruleId: string;
+        suggestions: string[];
+    })[];
+};
+
+/** Runs deterministic grammar checks over subtitle Lines with ASS override tags stripped, returning visible-text spans, rule IDs, messages, and ranked suggestions. */
+export type GrammarCheckParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    lineIds?: LineId[];
+    offset?: number;
+    /** Maximum Lines to check (default 50). */
+    limit?: number;
+    /** Optional grammar dialect code. */
+    dialect?: string;
+    field?: "text" | "translation";
+    includeComments?: boolean;
+    /** Filter findings to these rule IDs. */
+    rules?: string[];
+    /** Maximum findings returned (default 200). */
+    maxFindings?: number;
+};
+
+export type GrammarCheckResult = {
+    document: DocumentId;
+    revision: Revision;
+    dialect: string;
+    inspectedLines: number;
+    totalFindings: number;
+    truncated: boolean;
+    findings: ({
+        lineId: LineId;
+        lineIndex: number;
+        ruleId: string;
+        message: string;
+        text: string;
+        start: number;
+        end: number;
+        byteStart: number;
+        byteEnd: number;
+        rawByteStart: number;
+        rawByteEnd: number;
+        suggestions: string[];
+    })[];
+};
+
+/** Runs MeCab Japanese morphological analysis over text or Document Lines, returning tokens (surface, katakana reading, hiragana, lemma, POS) plus furigana and karaoke syllable splits. */
+export type JapaneseTokenizeParams = {
+    /** Japanese text to tokenize directly (mutually exclusive with lineIds). */
+    text?: string;
+    /** Defaults to the active Document when lineIds is given. */
+    document?: DocumentId;
+    /** Lines to tokenize (mutually exclusive with text). */
+    lineIds?: LineId[];
+    field?: "text" | "translation";
+};
+
+export type JapaneseTokenizeResult = {
+    document?: DocumentId;
+    revision?: Revision;
+    items: ({
+        lineId?: LineId;
+        lineIndex?: number;
+        text: string;
+        tokens: ({
+            surface: string;
+            reading: string;
+            hiragana: string;
+            lemma: string;
+            pos: string;
+            start: number;
+            end: number;
+            byteStart: number;
+            byteEnd: number;
+        })[];
+        furigana: ({
+            base: string;
+            reading: string;
+            start: number;
+            end: number;
+            karaoke: string[];
+        })[];
+        syllables: ({
+            base: string;
+            reading: string;
+            karaoke: string;
+        })[];
+    })[];
+};
+
+/** Semantically compares a Document against another open Document or confined workspace subtitle file, returning aligned line-level changes and field deltas. */
+export type DocumentCompareParams = {
+    /** Base Document (defaults to the active Document). */
+    document?: DocumentId;
+    /** Another open Document to compare against (mutually exclusive with otherPath). */
+    otherDocumentId?: DocumentId;
+    /** Confined workspace subtitle file path to compare against (mutually exclusive with otherDocumentId). */
+    otherPath?: string;
+    /** Granted folder handle for relative otherPath (defaults to the active project or granted folders). */
+    otherFolder?: string;
+    /** Optional subtitle alignment constraints; omit for semantic Myers diff. */
+    compareBy?: ("times" | "styles" | "visible")[];
+    translationMode?: boolean;
+    ignoreComments?: boolean;
+    /** Compare visible text without ASS override tags. */
+    ignoreTagOnly?: boolean;
+    offset?: number;
+    /** Maximum change entries returned (default 100). */
+    limit?: number;
+};
+
+export type DocumentCompareResult = {
+    base: {
+        documentId: DocumentId;
+        title: string;
+        format: string;
+        lineCount: number;
+    };
+    other: {
+        documentId?: DocumentId;
+        path?: string;
+        title: string;
+        format: string;
+        lineCount: number;
+    };
+    summary: {
+        unchanged: number;
+        added: number;
+        removed: number;
+        modified: number;
+        totalChanges: number;
+    };
+    truncated: boolean;
+    changes: ({
+        kind: "added" | "removed" | "modified";
+        baseLineId?: LineId;
+        baseIndex?: number;
+        otherLineId?: LineId;
+        otherIndex?: number;
+        fields?: ({
+            field: string;
+            before: string | number | boolean;
+            after: string | number | boolean;
+        })[];
+        textDiff?: {
+            baseSpans: (number[])[];
+            otherSpans: (number[])[];
+        };
+        line?: {
+            comment: boolean;
+            layer: number;
+            start: number;
+            end: number;
+            style: string;
+            actor: string;
+            text: string;
+        };
+    })[];
+};
+
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
 export type ProjectChangedEvent = {
     project: Project;
@@ -3973,6 +4239,11 @@ export interface Operations {
     "timing.fix_overlaps": { access: "write"; params: TimingFixOverlapsParams; result: TimingFixOverlapsResult };
     "timing.apply_lead": { access: "write"; params: TimingApplyLeadParams; result: TimingApplyLeadResult };
     "align.run": { access: "write"; params: AlignRunParams; result: AlignRunResult };
+    "qc.audit": { access: "read"; params: QcAuditParams; result: QcAuditResult };
+    "spelling.check": { access: "read"; params: SpellingCheckParams; result: SpellingCheckResult };
+    "grammar.check": { access: "read"; params: GrammarCheckParams; result: GrammarCheckResult };
+    "japanese.tokenize": { access: "read"; params: JapaneseTokenizeParams; result: JapaneseTokenizeResult };
+    "document.compare": { access: "read"; params: DocumentCompareParams; result: DocumentCompareResult };
 }
 
 export type OperationName = keyof Operations;
