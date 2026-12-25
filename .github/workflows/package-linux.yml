@@ -45,7 +45,7 @@ on:
     outputs:
       version:
         description: The packaged version
-        value: ${{ jobs.build.outputs.version }}
+        value: ${{ jobs.build-app.outputs.version }}
     secrets:
       # The PostHog project key; release builds only.
       HIKARI_POSTHOG_KEY:
@@ -71,6 +71,8 @@ jobs:
       run:
         shell: bash
     timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
     steps:
       - name: Install build prerequisites and WebKitGTK 4.1
         run: |
@@ -95,10 +97,12 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
           restore-keys: |
+            cargo-v2-Linux-
             cargo-Linux-
 
       - name: Normalize ownership of restored Cargo cache
@@ -133,17 +137,21 @@ jobs:
           name: hikarisub-linux-webview-addon
           path: out/webview-addon/libhikari_webview.so
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
 
-  build:
-    name: Floor build and packages (AlmaLinux 9)
-    needs: webview-addon
+  build-app:
+    name: Build app and media helper (AlmaLinux 9)
     runs-on: ubuntu-26.04
     container:
       image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
-    timeout-minutes: 180
+    timeout-minutes: 120
     outputs:
       version: ${{ steps.version.outputs.version }}
+    env:
+      CARGO_INCREMENTAL: '0'
+      SCCACHE_DIR: ${{ github.workspace }}/out/sccache
+      SCCACHE_CACHE_SIZE: '1G'
     steps:
       - name: Git for the checkout
         run: dnf -y -q install git-core > /dev/null
@@ -174,6 +182,180 @@ jobs:
           version=$core${SUFFIX:+-$SUFFIX}
           case "$version" in 0.0.*) echo "Current versions start at 0.1.0" >&2; exit 1 ;; esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install sccache
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL --retry 3 -o "$tmp/sccache.tar.gz" \
+            https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-x86_64-unknown-linux-musl.tar.gz
+          echo "14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb  $tmp/sccache.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/sccache.tar.gz" -C "$tmp" --strip-components=1 sccache-v0.23.0-x86_64-unknown-linux-musl/sccache
+          echo "6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28  $tmp/sccache" | sha256sum -c -
+          install -m 0755 "$tmp/sccache" /usr/local/bin/sccache
+          echo "RUSTC_WRAPPER=/usr/local/bin/sccache" >> "$GITHUB_ENV"
+
+      - name: Restore vcpkg tool cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: Normalize ownership of restored vcpkg tool cache
+        run: |
+          if [ -d out/sdk/vcpkg ]; then
+            chown -R "$(id -u):$(id -g)" out/sdk/vcpkg
+          fi
+
+      - name: Restore vcpkg binary cache (AlmaLinux 9 floor)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
+          restore-keys: |
+            vcpkg-archives-${{ env.FLOOR_IMAGE }}-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          . /etc/profile.d/hikari-floor.sh
+          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
+
+      - name: Restore Cargo registry cache
+        id: cargo-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
+          restore-keys: |
+            cargo-v2-Linux-
+            cargo-Linux-
+
+      - name: Normalize ownership of restored Cargo cache
+        run: |
+          if [ -d ~/.cargo ]; then
+            chown -R "$(id -u):$(id -g)" ~/.cargo
+          fi
+
+      - name: Restore sccache cache
+        id: sccache-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: sccache-package-linux-app-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-package-linux-app-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            sccache-package-linux-app-${{ env.FLOOR_IMAGE }}-
+
+      - name: Normalize ownership of restored sccache cache
+        run: |
+          if [ -d "$SCCACHE_DIR" ]; then
+            chown -R "$(id -u):$(id -g)" "$SCCACHE_DIR"
+          fi
+
+      - name: Build hikarisub and hikari-media-helper on the floor
+        env:
+          HIKARI_VERSION_SUFFIX: ${{ inputs.version_suffix }}
+          HIKARI_POSTHOG_KEY: ${{ inputs.release && secrets.HIKARI_POSTHOG_KEY || '' }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          . /etc/profile.d/hikari-floor.sh
+          cargo fetch --locked
+          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen -p hikari-app --no-default-features --features vcpkg
+          if ldd target/dist/hikarisub | grep -qiE 'webkit|libgtk'; then
+            echo "::error::hikarisub on AlmaLinux 9 links WebKitGTK or GTK"
+            exit 1
+          fi
+          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
+          rm -rf out/docs out/rust-notices
+          target/dist/hikarisub --export-docs out/docs
+          python3.11 packaging/notices.py linux-x86_64 out/rust-notices
+
+      - name: Print sccache stats and prepare caches for save
+        run: |
+          sccache --show-stats || true
+          sccache --stop-server || true
+          chmod -R a+rX "$SCCACHE_DIR" 2>/dev/null || true
+          chmod -R a+rX ~/.cargo/registry/index ~/.cargo/registry/cache ~/.cargo/git/db 2>/dev/null || true
+
+      - name: Save Cargo registry cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      - name: Save sccache cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-linux-app-bin
+          path: |
+            target/dist/hikarisub
+            target/dist/hikari-media-helper
+            out/docs/
+            out/rust-notices/
+            out/evidence/floor-packages.tsv
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  build-helpers:
+    name: Build plugin and Lua helpers (AlmaLinux 9)
+    runs-on: ubuntu-26.04
+    container:
+      image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      SCCACHE_DIR: ${{ github.workspace }}/out/sccache
+      SCCACHE_CACHE_SIZE: '1G'
+    steps:
+      - name: Git for the checkout
+        run: dnf -y -q install git-core > /dev/null
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Floor prerequisites
+        run: |
+          set -euo pipefail
+          sh packaging/linux/floor/almalinux9.sh
+          dnf -y -q install \
+            zstd python3.11 libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel > /dev/null
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+
+      - name: Install sccache
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL --retry 3 -o "$tmp/sccache.tar.gz" \
+            https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-x86_64-unknown-linux-musl.tar.gz
+          echo "14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb  $tmp/sccache.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/sccache.tar.gz" -C "$tmp" --strip-components=1 sccache-v0.23.0-x86_64-unknown-linux-musl/sccache
+          echo "6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28  $tmp/sccache" | sha256sum -c -
+          install -m 0755 "$tmp/sccache" /usr/local/bin/sccache
+          echo "RUSTC_WRAPPER=/usr/local/bin/sccache" >> "$GITHUB_ENV"
 
       - name: Restore vcpkg tool cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -208,10 +390,12 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
           restore-keys: |
+            cargo-v2-Linux-
             cargo-Linux-
 
       - name: Normalize ownership of restored Cargo cache
@@ -220,21 +404,28 @@ jobs:
             chown -R "$(id -u):$(id -g)" ~/.cargo
           fi
 
-      - name: Build hikarisub and helpers on the floor
-        env:
-          HIKARI_VERSION_SUFFIX: ${{ inputs.version_suffix }}
-          HIKARI_POSTHOG_KEY: ${{ inputs.release && secrets.HIKARI_POSTHOG_KEY || '' }}
+      - name: Restore sccache cache
+        id: sccache-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: sccache-package-linux-helpers-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-package-linux-helpers-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            sccache-package-linux-helpers-${{ env.FLOOR_IMAGE }}-
+
+      - name: Normalize ownership of restored sccache cache
+        run: |
+          if [ -d "$SCCACHE_DIR" ]; then
+            chown -R "$(id -u):$(id -g)" "$SCCACHE_DIR"
+          fi
+
+      - name: Build helper binaries on the floor
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
           cargo fetch --locked
-          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen -p hikari-app --no-default-features --features vcpkg
-          if ldd target/dist/hikarisub | grep -qiE 'webkit|libgtk'; then
-            echo "::error::hikarisub on AlmaLinux 9 links WebKitGTK or GTK"
-            exit 1
-          fi
-          CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
           CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikari-plugin-host
           plugin_ver=$(readelf -V target/dist/hikari-plugin-host)
           bad_plugin_glibc=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$plugin_ver" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)' || true)
@@ -277,6 +468,92 @@ jobs:
             exit 1
           fi
 
+      - name: Print sccache stats and stop server
+        run: |
+          sccache --show-stats || true
+          sccache --stop-server || true
+          chmod -R a+rX "$SCCACHE_DIR" 2>/dev/null || true
+
+      - name: Save sccache cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-linux-helper-bins
+          path: |
+            target/dist/hikari-plugin-host
+            target/dist/hikari-lua-helper
+            target/dist/automation-native/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  package:
+    name: Stage and build packages (AlmaLinux 9)
+    needs: [build-app, build-helpers, webview-addon]
+    runs-on: ubuntu-26.04
+    container:
+      image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
+    timeout-minutes: 60
+    steps:
+      - name: Git for the checkout
+        run: dnf -y -q install git-core > /dev/null
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Floor and GPUI prerequisites
+        run: |
+          set -euo pipefail
+          sh packaging/linux/floor/almalinux9.sh
+          dnf -y -q install \
+            zstd python3.11 python3.11-pyyaml libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel dejavu-sans-mono-fonts > /dev/null
+
+      - name: Restore vcpkg tool cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: Normalize ownership of restored vcpkg tool cache
+        run: |
+          if [ -d out/sdk/vcpkg ]; then
+            chown -R "$(id -u):$(id -g)" out/sdk/vcpkg
+          fi
+
+      - name: Restore vcpkg binary cache (AlmaLinux 9 floor)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
+          restore-keys: |
+            vcpkg-archives-${{ env.FLOOR_IMAGE }}-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          . /etc/profile.d/hikari-floor.sh
+          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-linux-app-bin
+          path: .
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-linux-helper-bins
+          path: target/dist
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: hikarisub-linux-webview-addon
@@ -285,16 +562,16 @@ jobs:
       - name: Stage payload and build packages
         env:
           RELEASE: ${{ inputs.release && '1' || '0' }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.build-app.outputs.version }}
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
+          chmod +x target/dist/hikarisub target/dist/hikari-media-helper target/dist/hikari-plugin-host target/dist/hikari-lua-helper
           python3.11 -B tests/tools/packaging_tests.py
           python3.11 packaging/linux/render-desktop.py --version "$VERSION" --out out/package-desktop
           python3.11 packaging/fetch-vsfiltermod.py linux-x86_64 out/vsfiltermod
           python3.11 packaging/language_data.py linux-x86_64 out/language-data
-          python3.11 packaging/notices.py linux-x86_64 out/rust-notices
           python3.11 packaging/linux/stage-payload.py \
             --bin-dir target/dist \
             --webview-addon out/webview-addon/libhikari_webview.so \
@@ -319,6 +596,15 @@ jobs:
             exit 1
           fi
 
+          left=0
+          while IFS= read -r -d '' f; do
+            if [[ $(readelf -S --wide "$f" 2>/dev/null) == *' .debug_info '* ]]; then
+              echo "debug info left in $f" >&2
+              left=1
+            fi
+          done < <(find out/package-stage/tree -type f -print0)
+          [ "$left" = 0 ]
+
           core=${VERSION%%-*}
           before=$core-0
           case $VERSION in *-[A-Za-z]*) before=$core-a ;; esac
@@ -329,8 +615,6 @@ jobs:
             --stage out/package-stage-old --formats native $allow
           tests/packaging/linux/make-test-packages.sh --tools out/packaging-tools --out out/dist-old --version "$VERSION"
           out/package-stage/tree/hikarisub --check-libraries
-          rm -rf out/docs
-          target/dist/hikarisub --export-docs out/docs
           python3.11 packaging/linux/pack-docs-zip.py \
             --docs-dir out/docs \
             --out "out/dist/hikarisub-docs-$VERSION.zip" \
@@ -338,40 +622,9 @@ jobs:
           (cd out/dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           ls -la out/dist out/dist-old
 
-      - name: Symbols and PostHog dry-run check
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          # shellcheck disable=SC1091
-          . /etc/profile.d/hikari-floor.sh
-          S=out/package-stage/symbols
-          for dbg in hikarisub.debug hikari-media-helper.debug hikari-plugin-host.debug hikari-lua-helper.debug libhikari_webview.so.debug; do
-            test -f "$S/$dbg" || { echo "no symbols for $dbg" >&2; exit 1; }
-          done
-          left=0
-          while IFS= read -r -d '' f; do
-            if [[ $(readelf -S --wide "$f" 2>/dev/null) == *' .debug_info '* ]]; then
-              echo "debug info left in $f" >&2
-              left=1
-            fi
-          done < <(find out/package-stage/tree -type f -print0)
-          [ "$left" = 0 ]
-
-          mkdir -p out/symbols
-          (cd "$S" && tar -cJf "$OLDPWD/out/symbols/hikarisub-symbols-$VERSION-linux-x86_64.tar.xz" \
-            --sort=name --owner=0 --group=0 --numeric-owner .)
-          ls -la out/symbols
-
-          python3.11 -B tools/crash/check_crash_records.py out/package-stage/tree/hikarisub \
-            --symbols "$S" --evidence out/evidence/crash
-
-          cargo build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml
-          python3.11 tools/crash/posthog_symbols.py "$S" --dry-run
-
       - name: Asset names
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.build-app.outputs.version }}
         run: |
           set -euo pipefail
           cd out/dist
@@ -399,6 +652,7 @@ jobs:
           name: hikarisub-linux-packages
           path: out/dist/
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14
 
       - name: Archive stripped tree for Flatpak job
@@ -411,20 +665,28 @@ jobs:
           name: hikarisub-linux-stripped-tree
           path: out/hikarisub-linux-stripped-tree.tar
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
+
+      - name: Archive raw symbols for Symbols job
+        run: |
+          set -euo pipefail
+          tar -cf out/hikarisub-linux-raw-symbols.tar -C out package-stage/symbols package-stage/tree/hikarisub package-stage/deps/deb.depends
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-linux-symbols
-          path: out/symbols/
+          name: hikarisub-linux-raw-symbols
+          path: out/hikarisub-linux-raw-symbols.tar
           if-no-files-found: error
-          retention-days: 14
+          compression-level: 0
+          retention-days: 1
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hikarisub-linux-test-packages
           path: out/dist-old/
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -435,13 +697,91 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  flatpak:
-    name: Flatpak bundle (Ubuntu)
-    needs: build
+  symbols:
+    name: Symbols and PostHog dry-run (Ubuntu)
+    needs: [build-app, package]
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
-      VERSION: ${{ needs.build.outputs.version }}
+      VERSION: ${{ needs.build-app.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-linux-raw-symbols
+          path: out/raw-symbols
+
+      - name: Unpack raw symbols
+        run: |
+          set -euo pipefail
+          tar -xf out/raw-symbols/hikarisub-linux-raw-symbols.tar -C out
+
+      - name: Install symbol tools and runtime libraries
+        run: |
+          set -euo pipefail
+          tools/ci/apt-install.sh zstd binutils xz-utils
+          deb_deps=$(python3 -c 'import pathlib; print(", ".join(l.strip() for l in pathlib.Path("out/package-stage/deps/deb.depends").read_text().splitlines() if l.strip()))')
+          sudo DEBIAN_FRONTEND=noninteractive apt-get satisfy -y -qq --no-install-recommends -o Acquire::Retries=3 "$deb_deps" > /dev/null
+
+      - name: Restore dwarf-reduce cache
+        id: dwarf-reduce-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tools/crash/dwarf_reduce/target/release/dwarf-reduce
+          key: dwarf-reduce-Linux-${{ hashFiles('tools/crash/dwarf_reduce/Cargo.lock', 'tools/crash/dwarf_reduce/Cargo.toml', 'tools/crash/dwarf_reduce/src/**') }}
+
+      - name: Build dwarf-reduce
+        if: steps.dwarf-reduce-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rust_bin=$(tools/rust/install-rustup.sh)
+          "$rust_bin/cargo" build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml
+
+      - name: Save dwarf-reduce cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.dwarf-reduce-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tools/crash/dwarf_reduce/target/release/dwarf-reduce
+          key: ${{ steps.dwarf-reduce-cache.outputs.cache-primary-key }}
+
+      - name: Symbols and PostHog dry-run check
+        run: |
+          set -euo pipefail
+          S=out/package-stage/symbols
+          for dbg in hikarisub.debug hikari-media-helper.debug hikari-plugin-host.debug hikari-lua-helper.debug libhikari_webview.so.debug; do
+            test -f "$S/$dbg" || { echo "no symbols for $dbg" >&2; exit 1; }
+          done
+
+          mkdir -p out/symbols
+          (cd "$S" && XZ_OPT="-T0" tar -cJf "$OLDPWD/out/symbols/hikarisub-symbols-$VERSION-linux-x86_64.tar.xz" \
+            --sort=name --owner=0 --group=0 --numeric-owner .)
+          ls -la out/symbols
+
+          python3 -B tools/crash/check_crash_records.py out/package-stage/tree/hikarisub \
+            --symbols "$S" --evidence out/evidence/crash
+
+          chmod +x tools/crash/dwarf_reduce/target/release/dwarf-reduce
+          python3 tools/crash/posthog_symbols.py "$S" --dry-run
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hikarisub-linux-symbols
+          path: out/symbols/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  flatpak:
+    name: Flatpak bundle (Ubuntu)
+    needs: [build-app, package]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.build-app.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -453,12 +793,26 @@ jobs:
           name: hikarisub-linux-stripped-tree
           path: out/flatpak-input
 
+      - name: Restore Flatpak runtime cache
+        id: flatpak-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.local/share/flatpak
+          key: flatpak-gnome-48-v1
+
       - name: Install flatpak and GNOME 48 runtime
         run: |
           set -euo pipefail
           tools/ci/apt-install.sh flatpak flatpak-builder elfutils
           flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive flathub org.gnome.Platform//48 org.gnome.Sdk//48
+
+      - name: Save Flatpak runtime cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.flatpak-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.local/share/flatpak
+          key: ${{ steps.flatpak-cache.outputs.cache-primary-key }}
 
       - name: Build Flatpak bundle
         run: |
@@ -477,11 +831,12 @@ jobs:
           name: hikarisub-linux-flatpak
           path: out/flatpak-dist/
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14
 
   test:
     name: ${{ matrix.image }} (${{ matrix.tests }})
-    needs: build
+    needs: [build-app, package]
     runs-on: ubuntu-26.04
     container:
       image: ${{ matrix.digest }}
@@ -517,7 +872,7 @@ jobs:
           path: /tmp/dist-old
       - name: Package tests
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.build-app.outputs.version }}
           TESTS: ${{ matrix.tests }}
         run: |
           bash tests/packaging/linux/container-test.sh --dist /tmp/dist --old /tmp/dist-old --version "$VERSION" \
@@ -525,7 +880,7 @@ jobs:
 
   aur:
     name: AUR hikarisub-beta-bin (archlinux)
-    needs: build
+    needs: [build-app, package]
     runs-on: ubuntu-26.04
     container:
       image: archlinux:latest@sha256:3c64b538588416593f69a1aebd2f2ec0f2541b29159f32556fa7def2167147a0
@@ -541,7 +896,7 @@ jobs:
           path: /tmp/dist
       - name: Render, build, lint, install and remove
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.build-app.outputs.version }}
         run: |
           set -euo pipefail
           bash tests/packaging/linux/aur-test.sh --dist /tmp/dist --version "$VERSION" --expect-version-switch
