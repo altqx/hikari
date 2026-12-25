@@ -105,6 +105,15 @@ pub struct AgentModelsSnapshot {
     pub models: Vec<(String, String)>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StreamingTail {
+    pub thread_id: String,
+    pub item_index: usize,
+    pub kind: String,
+    pub text: String,
+    pub streaming: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThreadListItem {
     pub id: String,
@@ -114,6 +123,7 @@ pub struct ThreadListItem {
     pub cost: f64,
     pub cost_unknown: bool,
     pub state: String,
+    pub needs_approval: bool,
     pub updated_ms: i64,
     pub project: String,
     pub in_active_project: bool,
@@ -254,6 +264,7 @@ struct Callbacks {
     on_threads_changed: Vec<VoidCb>,
     on_current_changed: Vec<VoidCb>,
     on_thread_changed: Vec<VoidCb>,
+    on_stream_chunk: Vec<VoidCb>,
     on_models_changed: Vec<VoidCb>,
     on_agent_models_changed: Vec<VoidCb>,
     on_settings_changed: Vec<VoidCb>,
@@ -268,6 +279,7 @@ struct ControllerState {
     agent_models_revision: usize,
     current: String,
     items: Vec<Value>,
+    streaming_tail: Option<StreamingTail>,
     busy_source_id: u64,
     callbacks: Callbacks,
 }
@@ -361,6 +373,7 @@ impl AgentController {
             agent_models_revision: 0,
             current: String::new(),
             items: Vec::new(),
+            streaming_tail: None,
             busy_source_id: 0,
             callbacks: Callbacks::default(),
         }));
@@ -469,6 +482,15 @@ impl AgentController {
             .push(cb);
     }
 
+    pub fn on_stream_chunk(&self, cb: VoidCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_stream_chunk
+            .push(cb);
+    }
+
     pub fn on_models_changed(&self, cb: VoidCb) {
         self.state
             .lock()
@@ -557,6 +579,7 @@ impl AgentController {
                 st.attached.clear();
                 st.current.clear();
                 st.items.clear();
+                st.streaming_tail = None;
             } else {
                 let store = st.store_dir.as_ref().map(ThreadRepository::open);
                 let wiring = self.build_wiring();
@@ -572,6 +595,17 @@ impl AgentController {
                         c.refresh_thread();
                     }
                     c.emit_threads_changed();
+                }));
+
+                let ctrl_sc = self.downgrade();
+                threads.on_stream_chunk(Arc::new(move |id| {
+                    let Some(c) = ctrl_sc.upgrade() else {
+                        return;
+                    };
+                    let is_current = c.state.lock().expect("agent ctrl").current == id;
+                    if is_current {
+                        c.refresh_streaming_tail(id);
+                    }
                 }));
 
                 let ctrl_tsc = self.downgrade();
@@ -647,11 +681,30 @@ impl AgentController {
         any_model || self.found_agent().is_some()
     }
 
+    pub fn active_project(&self) -> String {
+        self.host.project_folder().unwrap_or_default()
+    }
+
+    pub fn needs_approval_count(&self) -> usize {
+        self.threads()
+            .into_iter()
+            .filter(|t| !t.archived && t.needs_approval)
+            .count()
+    }
+
+    pub fn running_count(&self) -> usize {
+        self.threads()
+            .into_iter()
+            .filter(|t| !t.archived && t.state == "running")
+            .count()
+    }
+
     pub fn threads(&self) -> Vec<ThreadListItem> {
         let Some(threads) = self.engine() else {
             return Vec::new();
         };
         let active_project = self.host.project_folder().unwrap_or_default();
+        let asks = threads.asks();
         let mut all: Vec<AgentThread> = threads
             .threads()
             .into_iter()
@@ -667,6 +720,13 @@ impl AgentController {
         });
         all.into_iter()
             .map(|t| {
+                let needs_approval = asks.values().any(|ask| {
+                    ask.thread == t.id
+                        || threads
+                            .thread(&ask.thread)
+                            .and_then(|child| child.task)
+                            .is_some_and(|task| task.parent == t.id)
+                });
                 let state = if threads.running(&t.id) {
                     "running"
                 } else if t.cap > 0.0 && t.cost >= t.cap {
@@ -689,6 +749,7 @@ impl AgentController {
                     cost: t.cost,
                     cost_unknown: t.cost_unknown,
                     state: state.to_owned(),
+                    needs_approval,
                     updated_ms: t.updated,
                     project: t.project,
                     in_active_project,
@@ -714,6 +775,14 @@ impl AgentController {
 
     pub fn items(&self) -> Vec<Value> {
         self.state.lock().expect("agent ctrl").items.clone()
+    }
+
+    pub fn streaming_tail(&self) -> Option<StreamingTail> {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .streaming_tail
+            .clone()
     }
 
     pub fn thread(&self) -> Option<OpenThreadView> {
@@ -1464,6 +1533,12 @@ impl AgentController {
             .is_some_and(|t| t.search_async(query, filter, cb))
     }
 
+    pub fn flush_store(&self) {
+        if let Some(threads) = self.engine() {
+            threads.flush_store();
+        }
+    }
+
     pub fn retry(&self) {
         let current = self.current();
         if let Some(threads) = self.engine()
@@ -1946,16 +2021,56 @@ impl AgentController {
             if st.current == id {
                 return;
             }
-            st.current = id;
+            st.current = id.clone();
+        }
+        if !id.is_empty()
+            && let Some(threads) = self.engine()
+            && threads.thread(&id).is_some_and(|t| t.unread)
+        {
+            threads.set_unread(&id, false);
         }
         self.refresh_thread();
         self.emit_current_changed();
     }
 
+    fn refresh_streaming_tail(&self, id: &str) {
+        let Some(threads) = self.engine() else {
+            return;
+        };
+        let tail = threads
+            .streaming_tail(id)
+            .map(|(item_index, kind, text)| StreamingTail {
+                thread_id: id.to_owned(),
+                item_index,
+                kind,
+                text,
+                streaming: true,
+            });
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            if st.current != id {
+                return;
+            }
+            if let Some(ref tail) = tail {
+                let value = json!({ "kind": tail.kind, "text": tail.text });
+                if tail.item_index < st.items.len() {
+                    st.items[tail.item_index] = value;
+                } else if tail.item_index == st.items.len() {
+                    st.items.push(value);
+                }
+            }
+            st.streaming_tail = tail;
+        }
+        self.emit_stream_chunk();
+    }
+
     fn refresh_thread(&self) {
-        let items = {
+        let (items, streaming_tail) = {
             let Some(threads) = self.engine() else {
-                self.state.lock().expect("agent ctrl").items.clear();
+                let mut st = self.state.lock().expect("agent ctrl");
+                st.items.clear();
+                st.streaming_tail = None;
+                drop(st);
                 self.emit_thread_changed();
                 return;
             };
@@ -1964,13 +2079,43 @@ impl AgentController {
                 .then(|| threads.thread(&current))
                 .flatten()
             else {
-                self.state.lock().expect("agent ctrl").items.clear();
+                let mut st = self.state.lock().expect("agent ctrl");
+                st.items.clear();
+                st.streaming_tail = None;
+                drop(st);
                 self.emit_thread_changed();
                 return;
             };
-            build_timeline_items(&threads, &t)
+            let items = build_timeline_items(&threads, &t);
+            let tail = threads.running(&current).then(|| {
+                let idx = items.len().checked_sub(1)?;
+                let last = &items[idx];
+                let kind = last.get("kind").and_then(Value::as_str)?;
+                if !matches!(kind, "text" | "thought")
+                    || last.get("citations").is_some()
+                    || last.get("searchSuggestions").is_some()
+                {
+                    return None;
+                }
+                Some(StreamingTail {
+                    thread_id: current.clone(),
+                    item_index: idx,
+                    kind: kind.to_owned(),
+                    text: last
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    streaming: true,
+                })
+            });
+            (items, tail.flatten())
         };
-        self.state.lock().expect("agent ctrl").items = items;
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            st.items = items;
+            st.streaming_tail = streaming_tail;
+        }
         self.emit_thread_changed();
     }
 
@@ -2043,6 +2188,19 @@ impl AgentController {
             .expect("agent ctrl")
             .callbacks
             .on_thread_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
+    fn emit_stream_chunk(&self) {
+        let cbs = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_stream_chunk
             .clone();
         for cb in cbs {
             cb();

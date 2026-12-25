@@ -113,7 +113,7 @@ pub(super) fn card(id: impl Into<ElementId>, edge: Colour, cx: &App) -> Stateful
         .gap(px(8.0))
         .overflow_hidden()
         .rounded(px(ThemeMetrics::POPUP_RADIUS))
-        .bg(colour_to_rgba(roles.panel()))
+        .bg(colour_to_rgba(roles.raised()))
         .border_1()
         .border_color(colour_to_rgba(edge))
         .when(edged, |d| {
@@ -203,6 +203,7 @@ impl AgentPanelView {
             self.timeline_scroll.scroll_to_bottom();
         }
         let running = self.controller.thread().is_some_and(|t| t.running);
+        let tail_index = self.streaming_tail.read(cx).item_index();
         let last = items.len().saturating_sub(1);
         let mut timeline = div()
             .id("agentTimeline")
@@ -214,6 +215,9 @@ impl AgentPanelView {
             .gap(px(8.0))
             .p(panel_padding_px());
         for (index, item) in items.iter().enumerate() {
+            if tail_index == Some(index) {
+                continue;
+            }
             let row = match str_of(item, "kind") {
                 "user" => self.render_user_item(index, item, window, cx),
                 "text" => self.render_text_item(index, item, index == last && running, window, cx),

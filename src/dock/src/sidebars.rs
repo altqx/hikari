@@ -1024,7 +1024,17 @@ impl SideBarFrameState {
                 .p(px(PANEL_BODY_MARGIN))
                 .bg(palette.field)
                 .child(pointer_tracker(entry.name().to_owned()))
-                .child(cached_panel_view(entry.any_view()))
+                .child(if entry.self_cached() {
+                    div()
+                        .size_full()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(entry.any_view())
+                        .into_any_element()
+                } else {
+                    cached_panel_view(entry.any_view())
+                })
                 .into_any_element()
         } else {
             div().flex_1().into_any_element()

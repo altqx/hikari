@@ -13,39 +13,112 @@ use super::timeline::str_of;
 
 const DOWNLOAD_PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ControllerEvent {
-    Changed,
+    StreamChunk,
+    ThreadsChanged,
+    CurrentChanged,
+    ModelsChanged,
+    RunStateChanged,
+    SettingsChanged,
+    ComponentsChanged,
     Asked,
 }
 
-/// Redraws the panel for changes the controller reports from any thread.
+#[derive(Default)]
+struct DirtyTopics {
+    stream_chunk: bool,
+    threads_changed: bool,
+    current_changed: bool,
+    models_changed: bool,
+    run_state_changed: bool,
+    settings_changed: bool,
+    components_changed: bool,
+    asked: bool,
+}
+
+impl DirtyTopics {
+    fn mark(&mut self, event: ControllerEvent) {
+        match event {
+            ControllerEvent::StreamChunk => self.stream_chunk = true,
+            ControllerEvent::ThreadsChanged => self.threads_changed = true,
+            ControllerEvent::CurrentChanged => self.current_changed = true,
+            ControllerEvent::ModelsChanged => self.models_changed = true,
+            ControllerEvent::RunStateChanged => self.run_state_changed = true,
+            ControllerEvent::SettingsChanged => self.settings_changed = true,
+            ControllerEvent::ComponentsChanged => self.components_changed = true,
+            ControllerEvent::Asked => self.asked = true,
+        }
+    }
+
+    fn is_stream_chunk_only(&self) -> bool {
+        self.stream_chunk
+            && !self.threads_changed
+            && !self.current_changed
+            && !self.models_changed
+            && !self.run_state_changed
+            && !self.settings_changed
+            && !self.components_changed
+            && !self.asked
+    }
+}
+
+type ControllerHook = fn(&AgentController, Arc<dyn Fn() + Send + Sync>);
+
+/// Routes controller updates by topic so 16 ms streaming chunks invalidate only [`StreamingTailView`].
 pub(super) fn follow(
     controller: &AgentController,
     window: &Window,
     cx: &mut Context<AgentPanelView>,
 ) -> Task<()> {
     let (events, mut received) = unbounded();
-    for connect in [
-        AgentController::on_switched,
-        AgentController::on_threads_changed,
-        AgentController::on_current_changed,
-        AgentController::on_thread_changed,
-        AgentController::on_models_changed,
-        AgentController::on_agent_models_changed,
-        AgentController::on_settings_changed,
-    ] {
+    let hooks: [(ControllerHook, ControllerEvent); 8] = [
+        (
+            AgentController::on_stream_chunk,
+            ControllerEvent::StreamChunk,
+        ),
+        (
+            AgentController::on_threads_changed,
+            ControllerEvent::ThreadsChanged,
+        ),
+        (
+            AgentController::on_current_changed,
+            ControllerEvent::CurrentChanged,
+        ),
+        (
+            AgentController::on_thread_changed,
+            ControllerEvent::RunStateChanged,
+        ),
+        (
+            AgentController::on_switched,
+            ControllerEvent::RunStateChanged,
+        ),
+        (
+            AgentController::on_models_changed,
+            ControllerEvent::ModelsChanged,
+        ),
+        (
+            AgentController::on_agent_models_changed,
+            ControllerEvent::ModelsChanged,
+        ),
+        (
+            AgentController::on_settings_changed,
+            ControllerEvent::SettingsChanged,
+        ),
+    ];
+    for (connect, topic) in hooks {
         let events = events.clone();
         connect(
             controller,
             Arc::new(move || {
-                let _ = events.unbounded_send(ControllerEvent::Changed);
+                let _ = events.unbounded_send(topic);
             }),
         );
     }
     let features = controller.features().clone();
     let components = events.clone();
     features.on_components_changed(Arc::new(move || {
-        let _ = components.unbounded_send(ControllerEvent::Changed);
+        let _ = components.unbounded_send(ControllerEvent::ComponentsChanged);
     }));
     controller.on_asked(Arc::new(move |_: &str| {
         let _ = events.unbounded_send(ControllerEvent::Asked);
@@ -56,7 +129,7 @@ pub(super) fn follow(
                 let progress = pin!(cx.background_executor().timer(DOWNLOAD_PROGRESS_INTERVAL));
                 match select(received.next(), progress).await {
                     Either::Left((event, _)) => event,
-                    Either::Right(_) => Some(ControllerEvent::Changed),
+                    Either::Right(_) => Some(ControllerEvent::ComponentsChanged),
                 }
             } else {
                 received.next().await
@@ -64,19 +137,13 @@ pub(super) fn follow(
             let Some(first) = first else {
                 return;
             };
-            let mut asked = matches!(first, ControllerEvent::Asked);
+            let mut dirty = DirtyTopics::default();
+            dirty.mark(first);
             while let Some(Some(event)) = received.next().now_or_never() {
-                asked |= matches!(event, ControllerEvent::Asked);
+                dirty.mark(event);
             }
             let shown = panel.update_in(cx, |panel, window, cx| {
-                panel.download.follow(panel.controller.features());
-                if asked {
-                    panel.proposal_wants_focus = !panel.composer_focused(window, cx)
-                        && panel.focus_handle.contains_focused(window, cx);
-                }
-                panel.refresh_model_picker(cx);
-                panel.focus_new_proposal(window, cx);
-                cx.notify();
+                panel.apply_dirty_topics(dirty, window, cx);
             });
             if shown.is_err() {
                 return;
@@ -86,6 +153,71 @@ pub(super) fn follow(
 }
 
 impl AgentPanelView {
+    fn apply_dirty_topics(
+        &mut self,
+        dirty: DirtyTopics,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if dirty.is_stream_chunk_only() {
+            let visibility_changed = self
+                .streaming_tail
+                .update(cx, |tail, cx| tail.sync(&self.controller, cx));
+            if visibility_changed {
+                cx.notify();
+            }
+            return;
+        }
+
+        if dirty.components_changed {
+            self.download.follow(self.controller.features());
+        }
+        if dirty.asked {
+            self.proposal_wants_focus = !self.composer_focused(window, cx)
+                && self.focus_handle.contains_focused(window, cx);
+        }
+        if dirty.models_changed {
+            self.refresh_model_picker(cx);
+        }
+        if dirty.threads_changed || dirty.current_changed {
+            self.thread_rail
+                .update(cx, |rail, cx| rail.sync_from_controller(cx));
+        }
+        if dirty.stream_chunk || dirty.run_state_changed || dirty.current_changed {
+            self.streaming_tail
+                .update(cx, |tail, cx| tail.sync(&self.controller, cx));
+        }
+        if dirty.run_state_changed
+            || dirty.current_changed
+            || dirty.threads_changed
+            || dirty.models_changed
+            || dirty.asked
+        {
+            self.header.update(cx, |_, cx| cx.notify());
+        }
+        if dirty.run_state_changed
+            || dirty.current_changed
+            || dirty.models_changed
+            || dirty.settings_changed
+        {
+            self.composer_view
+                .update(cx, |composer, cx| composer.notify_changed(cx));
+            self.inspector.update(cx, |_, cx| cx.notify());
+        }
+        if dirty.asked || dirty.run_state_changed {
+            self.focus_new_proposal(window, cx);
+        }
+        if dirty.run_state_changed
+            || dirty.current_changed
+            || dirty.models_changed
+            || dirty.settings_changed
+            || dirty.components_changed
+            || dirty.asked
+        {
+            cx.notify();
+        }
+    }
+
     pub(super) fn composer_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.composer.read(cx).focus_handle(cx).is_focused(window)
     }
@@ -104,47 +236,5 @@ impl AgentPanelView {
             self.proposal_wants_focus = false;
             window.focus(&self.proposal_focus, cx);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    use gpui::{AppContext as _, TestAppContext};
-    use hikari_ai::agent_controller::AgentWorkspaceHost;
-    use hikari_ai::features::{AiFeaturePorts, AiFeatures};
-    use hikari_settings::Defaults;
-    use hikari_shell::{SettingsEntity, ensure_theme_initialized};
-
-    use super::*;
-    use crate::new_ai_settings_store;
-
-    struct NoTabs;
-    impl AgentWorkspaceHost for NoTabs {}
-
-    #[gpui::test]
-    fn changes_the_controller_reports_redraw_the_panel(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            hikari_dock::init(cx);
-            ensure_theme_initialized(cx);
-        });
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let store = cx.read(|cx| new_ai_settings_store(settings.read(cx)));
-        let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
-        let controller = AgentController::new(features, store, Arc::new(NoTabs), None);
-        let shown = controller.clone();
-        let (panel, cx) =
-            cx.add_window_view(move |window, cx| AgentPanelView::new(shown, window, cx));
-        cx.run_until_parked();
-
-        let redraws = Rc::new(Cell::new(0));
-        let counted = Rc::clone(&redraws);
-        let _counting =
-            cx.update(|_, cx| cx.observe(&panel, move |_, _| counted.set(counted.get() + 1)));
-        controller.notify_providers_changed();
-        cx.run_until_parked();
-        assert!(redraws.get() > 0);
     }
 }

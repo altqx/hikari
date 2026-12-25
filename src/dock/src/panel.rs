@@ -183,6 +183,7 @@ pub struct DockPanelEntry {
     handle: Arc<dyn BasePanelView>,
     remove_fn: RemoveFn,
     focus_fn: FocusFn,
+    self_cached: bool,
 }
 
 impl DockPanelEntry {
@@ -200,7 +201,17 @@ impl DockPanelEntry {
             handle,
             remove_fn,
             focus_fn,
+            self_cached: false,
         }
+    }
+
+    pub fn with_self_cached(mut self, self_cached: bool) -> Self {
+        self.self_cached = self_cached;
+        self
+    }
+
+    pub fn self_cached(&self) -> bool {
+        self.self_cached
     }
 
     pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {

@@ -259,8 +259,26 @@ impl AgentPanelView {
                 .icon(icon)
                 .enabled(true)
         };
+        let pin_label = if thread.pinned {
+            "agent-unpin-thread"
+        } else {
+            "agent-pin-thread"
+        };
+        let archive_label = if thread.archived {
+            "agent-unarchive-thread"
+        } else {
+            "agent-archive-thread"
+        };
         let rows = vec![
+            row("pin", "checkpoint", pin_label).into(),
             row("rename", "edit", "agent-rename-thread-9db93a22").into(),
+            row("fork", "branch", "agent-fork-thread").into(),
+            row(
+                "archive",
+                if thread.archived { "show" } else { "hide" },
+                archive_label,
+            )
+            .into(),
             row("export", "export", "agent-export-as-markdown-1f89ae59").into(),
             MenuItem::Separator,
             row("compact", "compact", "agent-compact-thread")
@@ -284,6 +302,24 @@ impl AgentPanelView {
             return;
         };
         match action {
+            "pin" => {
+                self.controller.set_pinned(&thread.id, !thread.pinned);
+            }
+            "archive" => {
+                self.controller.set_archived(&thread.id, !thread.archived);
+            }
+            "fork" => {
+                let turn_index = self
+                    .controller
+                    .threads()
+                    .into_iter()
+                    .find(|t| t.id == thread.id)
+                    .map(|t| t.turn_count.saturating_sub(1) as usize)
+                    .unwrap_or(0);
+                if let Some(forked) = self.controller.fork_from_turn(&thread.id, turn_index) {
+                    self.show_thread(&forked, window, cx);
+                }
+            }
             "rename" => self.start_rename(&thread.id, &thread.title, window, cx),
             "export" => self.export_thread(cx),
             "compact" => self.controller.compact(""),

@@ -1,7 +1,7 @@
 use gpui::{App, Context, IntoElement, SharedString, Window, div, prelude::*, px};
 use hikari_ai::agent_controller::{ChildThreadMeta, OpenThreadView};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, ToolButton};
+use hikari_shell::controls::Button;
 use hikari_shell::{active_theme, panel_padding_px};
 
 use super::AgentPanelView;
@@ -30,22 +30,16 @@ impl AgentPanelView {
 
     pub(super) fn show_thread(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.controller.open(id);
-        self.threads_list_open = false;
+        if self.layout_tier == super::PanelLayoutTier::Compact {
+            self.compact_drawer_open = false;
+            self.sync_header(cx);
+        }
         self.focus_panel(window, cx);
     }
 
     pub(super) fn show_parent_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.controller.open_parent();
         self.focus_panel(window, cx);
-    }
-
-    pub(super) fn render_parent_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        ToolButton::new(
-            "agentBackToParent",
-            "chevron-left",
-            tr_cx(cx, "agent-back-to-the-parent-thread"),
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.show_parent_thread(window, cx)))
     }
 
     pub(super) fn render_sub_agent_banner(

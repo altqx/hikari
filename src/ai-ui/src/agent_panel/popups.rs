@@ -303,6 +303,54 @@ impl AgentPanelView {
         .into_any_element()
     }
 
+    pub(super) fn render_create_group_prompt(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let roles = active_theme(cx).roles;
+        let viewport = window.viewport_size();
+        let width = px(320.0).max(px(460.0).min(viewport.width - px(48.0)));
+        let card = div()
+            .id("agentCreateGroupInput")
+            .occlude()
+            .child(hikari_shell::covers_web_views())
+            .w(width)
+            .p(px(6.0))
+            .flex()
+            .flex_col()
+            .rounded(px(ThemeMetrics::POPUP_RADIUS))
+            .bg(colour_to_rgba(roles.panel()))
+            .border_1()
+            .border_color(colour_to_rgba(roles.line()))
+            .shadow_lg()
+            .type_role(TypeRole::BODY, cx)
+            .text_color(colour_to_rgba(roles.text()))
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                this.creating_group_for = None;
+                this.focus_panel(window, cx);
+            }))
+            .child(
+                padded(flow_row(cx), 6.0, 0.0, cx)
+                    .h(px(30.0))
+                    .items_center()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr_cx(cx, "agent-create-group")),
+            )
+            .child(
+                TextField::new("agentGroupNameField", &self.group_name)
+                    .height(28.0)
+                    .aria_label(tr_cx(cx, "agent-group-name")),
+            );
+        deferred(
+            anchored()
+                .position(point((viewport.width - width) / 2.0, px(8.0)))
+                .child(card),
+        )
+        .with_priority(2)
+        .into_any_element()
+    }
+
     pub(super) fn render_delete_prompt(
         &self,
         title: &str,

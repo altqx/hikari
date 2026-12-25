@@ -52,8 +52,12 @@ pub use agent_panel::{
     AGENT_CHIP_FOLD_THRESHOLD, AGENT_CHIP_HEIGHT_PX, AGENT_CHIP_RADIUS_PX,
     AGENT_COMPOSER_LINE_HEIGHT_PX, AGENT_COMPOSER_MAX_LINES, AGENT_COMPOSER_RADIUS_PX,
     AGENT_HEADER_HEIGHT_PX, AGENT_SEND_HEIGHT_PX, AGENT_TIMELINE_MIN_HEIGHT_PX,
-    AgentPanelRegistration, AgentPanelView, ComposerMetrics, PANEL_AGENT, compute_composer_metrics,
-    compute_popup_rect_above, format_approval_summary, quiet_title_point_size, visible_file_chips,
+    AgentPanelRegistration, AgentPanelView, COMPACT_MAX_WIDTH_PX, ComposerMetrics, ComposerView,
+    PANEL_AGENT, PanelHeaderView, PanelLayoutTier, SPLIT_RAIL_WIDTH_PX,
+    STUDIO_CONVERSATION_MAX_WIDTH_PX, STUDIO_INSPECTOR_WIDTH_PX, STUDIO_MIN_WIDTH_PX,
+    STUDIO_RAIL_WIDTH_PX, StreamingTailView, StudioInspectorView, ThreadRailView, ThreadScope,
+    ThreadStatusFilter, compute_composer_metrics, compute_popup_rect_above,
+    format_approval_summary, quiet_title_point_size, visible_file_chips,
 };
 pub use commands::{
     CMD_AI_ACTIONS, CMD_KEEP_AI_CHANGE, CMD_KEEP_ALL_AI_CHANGES, CMD_NEW_AI_THREAD,
