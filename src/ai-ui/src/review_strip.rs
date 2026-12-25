@@ -5,12 +5,12 @@ use gpui::{
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     StrikethroughStyle, Styled as _, StyledText, Subscription, Window, div, px,
 };
-use hikari_editor_core::{DiffKind, word_diff};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, ButtonKind, ToolButton, control_scope};
 use hikari_shell::{I18nHandle, LocaleChanged, active_theme, colour_to_rgba};
 use hikari_theme::{Colour, ThemeMetrics};
 
+use crate::agent_panel::compute_word_diff_runs;
 use crate::review::{
     AiReviewHub, ReviewCurrent, ReviewCurrentChanged, ReviewHubAsk, ReviewHubChanged,
 };
@@ -26,27 +26,7 @@ pub enum DiffRun {
 
 /// The before → now word diff as one string with styled runs: removed words keep their place.
 pub fn word_diff_runs(before: &str, now: &str) -> (String, Vec<(Range<usize>, DiffRun)>) {
-    let a: Vec<u16> = before.encode_utf16().collect();
-    let b: Vec<u16> = now.encode_utf16().collect();
-    let mut text = String::new();
-    let mut runs = Vec::new();
-    for part in word_diff(&a, &b) {
-        let source = if part.kind == DiffKind::Removed {
-            &a
-        } else {
-            &b
-        };
-        let slice = String::from_utf16_lossy(&source[part.start..part.start + part.length]);
-        let start = text.len();
-        text.push_str(&slice);
-        let kind = match part.kind {
-            DiffKind::Same => DiffRun::Same,
-            DiffKind::Removed => DiffRun::Removed,
-            DiffKind::Added => DiffRun::Added,
-        };
-        runs.push((start..text.len(), kind));
-    }
-    (text, runs)
+    compute_word_diff_runs(before, now)
 }
 
 fn diff_text(before: &str, now: &str, danger: Colour, success: Colour) -> StyledText {

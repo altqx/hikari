@@ -20,6 +20,7 @@ use hikari_ai::mentions::ContextAttachment;
 use hikari_ai::model_picker::ModelPickerItem;
 use hikari_ai::providers::ReasoningEffort;
 use hikari_ai::thread::{QueuedMessageMode, WorkflowMode};
+use hikari_api::ClipStore;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, ButtonKind};
@@ -38,25 +39,31 @@ use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
 mod action_dock;
 mod answer;
+mod batch_edit_card;
 mod component;
 mod composer;
 mod controller_events;
+mod diff_card;
 mod header;
 mod inspector;
 mod items;
 mod markdown;
 mod menus;
 mod popups;
+mod rewind;
 mod streaming_tail;
 mod sub_agent;
 mod threads;
 mod timeline;
+mod visual_review;
 
 pub use action_dock::{
     ActionDockView, PendingActionEntry, collect_pending_actions, is_pending_action_item,
     pending_action_index_set,
 };
+pub use batch_edit_card::{BatchEditMode, BatchEditSpec, parse_batch_edit_item};
 pub use composer::ComposerView;
+pub use diff_card::{ChangeCardState, compute_word_diff_runs, word_diff_styled_text};
 pub use header::PanelHeaderView;
 pub use inspector::StudioInspectorView;
 pub use items::{about_name, git_question};
@@ -64,9 +71,18 @@ pub use markdown::{
     InlineSpan, MarkdownBlock, parse_inlines, parse_line_pill_at, parse_markdown,
     parse_timestamp_at,
 };
+pub use rewind::{
+    DOUBLE_ESCAPE_WINDOW_MS, DoubleEscapeTracker, RestoreCheckpointCb, RestoreCheckpointOutcome,
+    RestoreCheckpointRequest, RewindScope, restore_checkpoint_via_review_hub,
+};
 pub use streaming_tail::StreamingTailView;
 pub use threads::{ThreadRailView, ThreadScope, ThreadStatusFilter};
 pub use timeline::{TimelineRow, TimelineView, build_timeline_rows, is_groupable_read_tool};
+pub use visual_review::{
+    BurnedClipSpec, FrameSource, VISUAL_CACHE_MAX_BYTES, VISUAL_CACHE_MAX_ENTRIES,
+    VisualCompareMode, VisualCompareSpec, VisualCompareState, VisualReviewCache,
+    parse_burned_clip_item, parse_confined_clip_id, parse_visual_compare_item,
+};
 
 use popups::PopupAnchors;
 
@@ -210,10 +226,29 @@ pub fn format_approval_summary(item: &Value) -> String {
     tr_bundled("agent-allow-this-action")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimelineAction {
     SeekVideoMs(i64),
-    SelectGridLine { line_number: u32 },
+    SelectGridLine {
+        line_number: u32,
+    },
+    KeepChange {
+        change_id: Option<u64>,
+        document: Option<u64>,
+    },
+    UndoChange {
+        change_id: Option<u64>,
+        document: Option<u64>,
+    },
+    UndoBatchEdit {
+        change_id: Option<u64>,
+        document: Option<u64>,
+    },
+    OpenClip {
+        clip_id: String,
+        start_ms: Option<i64>,
+        end_ms: Option<i64>,
+    },
 }
 
 pub type TimelineActionCb = Arc<dyn Fn(TimelineAction, &mut App) + Send + Sync>;
@@ -221,6 +256,8 @@ pub type TimelineActionCb = Arc<dyn Fn(TimelineAction, &mut App) + Send + Sync>;
 pub struct AgentPanelRegistration {
     controller: AgentController,
     timeline_action: Option<TimelineActionCb>,
+    restore_checkpoint: Option<RestoreCheckpointCb>,
+    clip_store: Option<ClipStore>,
 }
 
 impl AgentPanelRegistration {
@@ -228,11 +265,23 @@ impl AgentPanelRegistration {
         Self {
             controller,
             timeline_action: None,
+            restore_checkpoint: None,
+            clip_store: None,
         }
     }
 
     pub fn with_timeline_action(mut self, cb: TimelineActionCb) -> Self {
         self.timeline_action = Some(cb);
+        self
+    }
+
+    pub fn with_restore_checkpoint(mut self, cb: RestoreCheckpointCb) -> Self {
+        self.restore_checkpoint = Some(cb);
+        self
+    }
+
+    pub fn with_clip_store(mut self, store: ClipStore) -> Self {
+        self.clip_store = Some(store);
         self
     }
 }
@@ -259,10 +308,18 @@ impl PanelRegistration for AgentPanelRegistration {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let controller = self.controller.clone();
         let timeline_action = self.timeline_action.clone();
+        let restore_checkpoint = self.restore_checkpoint.clone();
+        let clip_store = self.clip_store.clone();
         let entity = cx.new(|cx| {
             let mut panel = AgentPanelView::new(controller, window, cx);
             if let Some(cb) = timeline_action {
                 panel.set_timeline_action(cb, cx);
+            }
+            if let Some(cb) = restore_checkpoint {
+                panel.set_restore_checkpoint(cb, cx);
+            }
+            if let Some(store) = clip_store {
+                panel.set_clip_store(store, cx);
             }
             panel
         });
@@ -270,7 +327,7 @@ impl PanelRegistration for AgentPanelRegistration {
     }
 }
 
-pub(super) type RestoreCheckpointCb = Arc<dyn Fn(i64) + Send + Sync>;
+type ClockFn = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 pub struct AgentPanelView {
     focus_handle: FocusHandle,
@@ -301,6 +358,10 @@ pub struct AgentPanelView {
     model_picker: Entity<ModelPickerView>,
     model_picker_refreshes: Cell<usize>,
     full_access_prompt: Option<bool>,
+    restore_checkpoint_cb: Option<RestoreCheckpointCb>,
+    rewind_bar: Option<rewind::RewindBarState>,
+    double_escape: DoubleEscapeTracker,
+    clock: ClockFn,
     anchors: Rc<PopupAnchors>,
     _controller_events: Task<()>,
     _i18n_sub: Option<Subscription>,
@@ -474,6 +535,10 @@ impl AgentPanelView {
             model_picker,
             model_picker_refreshes: Cell::new(0),
             full_access_prompt: None,
+            restore_checkpoint_cb: None,
+            rewind_bar: None,
+            double_escape: DoubleEscapeTracker::default(),
+            clock: Arc::new(rewind::default_clock_ms),
             anchors,
             _controller_events,
             _i18n_sub,
@@ -609,14 +674,25 @@ impl AgentPanelView {
         self.model_picker_refreshes.get()
     }
 
-    /// Shows "Restore checkpoint" under user messages and calls `cb` with the message's turn.
-    pub fn set_restore_checkpoint(
-        &mut self,
-        cb: Arc<dyn Fn(i64) + Send + Sync>,
-        cx: &mut Context<Self>,
-    ) {
-        self.timeline
-            .update(cx, |tv, _| tv.set_restore_checkpoint(cb));
+    /// Shows "Restore checkpoint" under user messages and invokes `cb` when restoring a turn.
+    pub fn set_restore_checkpoint(&mut self, cb: RestoreCheckpointCb, cx: &mut Context<Self>) {
+        self.restore_checkpoint_cb = Some(cb);
+        self.timeline.update(cx, |tv, cx| {
+            tv.set_has_restore_checkpoint(true);
+            cx.notify();
+        });
+    }
+
+    pub fn has_restore_checkpoint(&self) -> bool {
+        self.restore_checkpoint_cb.is_some()
+    }
+
+    pub fn set_clip_store(&mut self, store: ClipStore, cx: &mut Context<Self>) {
+        self.timeline.update(cx, |tv, _| tv.set_clip_store(store));
+    }
+
+    pub fn set_clock(&mut self, clock: Arc<dyn Fn() -> u64 + Send + Sync>) {
+        self.clock = clock;
     }
 
     /// Wires clickable timeline domain pills (`04:12.40` seek, `L142` select line) to the host app.
@@ -742,10 +818,24 @@ impl AgentPanelView {
     }
 
     pub(super) fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let now_ms = (self.clock)();
+        self.handle_escape_at(now_ms, window, cx)
+    }
+
+    pub fn handle_escape_at(
+        &mut self,
+        now_ms: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.close_rewind_bar(window, cx) {
+            return true;
+        }
         if self
             .composer_view
             .update(cx, |view, cx| view.close_mention_popover(cx))
         {
+            self.double_escape.reset();
             cx.notify();
             return true;
         }
@@ -758,6 +848,7 @@ impl AgentPanelView {
                 .update(cx, |dock, cx| dock.cancel_reply(cx))
             || self.timeline.update(cx, |tv, cx| tv.cancel_reply(cx))
         {
+            self.double_escape.reset();
             self.focus_panel(window, cx);
             return true;
         }
@@ -765,9 +856,11 @@ impl AgentPanelView {
             .timeline
             .update(cx, |tv, cx| tv.close_answer_popups(cx))
         {
+            self.double_escape.reset();
             return true;
         }
         if self.layout_tier == PanelLayoutTier::Compact && self.compact_drawer_open {
+            self.double_escape.reset();
             if self.thread_search.read(cx).value().is_empty() {
                 self.close_compact_drawer(window, cx);
             } else {
@@ -778,12 +871,24 @@ impl AgentPanelView {
         }
         if self.composer_focused(window, cx) && self.controller.thread().is_some_and(|t| t.running)
         {
+            self.double_escape.reset();
             self.controller.stop();
             return true;
         }
         if self.in_sub_agent() {
+            self.double_escape.reset();
             self.show_parent_thread(window, cx);
             return true;
+        }
+        let panel_or_composer_focused =
+            self.composer_focused(window, cx) || self.focus_handle.contains_focused(window, cx);
+        let composer_empty = self.composer.read(cx).value().trim().is_empty();
+        if panel_or_composer_focused
+            && composer_empty
+            && !self.controller.thread().is_some_and(|t| t.running)
+            && self.double_escape.record_press(now_ms)
+        {
+            return self.open_rewind_bar_for_latest(window, cx);
         }
         false
     }
@@ -1349,6 +1454,9 @@ impl AgentPanelView {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = &event.keystroke.modifiers;
+        if key != "escape" {
+            self.double_escape.reset();
+        }
         let handled = if key == "escape" {
             self.handle_escape(window, cx)
         } else if key == "tab"
@@ -1599,6 +1707,8 @@ impl Render for AgentPanelView {
             }
         });
 
+        let rewind_bar_el = ready.then(|| self.render_rewind_bar(window, cx)).flatten();
+
         let conversation_inner = div()
             .id("agentConversationColumn")
             .flex_1()
@@ -1613,6 +1723,7 @@ impl Render for AgentPanelView {
             .child(timeline_stage)
             .children(streaming_tail)
             .children(action_dock_el)
+            .children(rewind_bar_el)
             .children(composer_el);
 
         let conversation_stage = div()
@@ -3128,5 +3239,366 @@ mod tests {
                 FollowDispatch::Clear,
             ]
         );
+    }
+
+    #[gpui::test]
+    fn double_escape_three_scope_rewind_dispatches_and_handles_missing_checkpoint(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("rewind-3scope");
+        let thread_id = "rewind-thread-1".to_owned();
+        {
+            let repo = hikari_ai::thread::ThreadRepository::open(temp.0.join("ai").join("threads"));
+            let thread = hikari_ai::thread::AgentThread {
+                id: thread_id.clone(),
+                title: "Ep 04 Rewind".to_owned(),
+                updated: 20,
+                history: vec![
+                    json!({"author": "user", "parts": [{"type": "text", "text": "Fix OP signs"}]}),
+                    json!({"author": "assistant", "parts": [{"type": "text", "text": "Updated OP signs"}]}),
+                    json!({"author": "user", "parts": [{"type": "text", "text": "Adjust ED timing"}]}),
+                    json!({"author": "assistant", "parts": [{"type": "text", "text": "Shifted ED lines"}]}),
+                ],
+                items: vec![
+                    json!({"kind": "user", "text": "Fix OP signs", "turn": 10, "history": 0}),
+                    json!({"kind": "text", "text": "Updated OP signs"}),
+                    json!({"kind": "user", "text": "Adjust ED timing", "turn": 20, "history": 2}),
+                    json!({"kind": "text", "text": "Shifted ED lines"}),
+                ],
+                ..hikari_ai::thread::AgentThread::default()
+            };
+            assert!(repo.save(&thread));
+            repo.flush();
+        }
+        let host = Arc::new(TestHost::new(Some("/shows/ep04")));
+        let controller = build_ready_controller(host, temp.0.clone(), cx);
+        controller.open(&thread_id);
+
+        let restored_turns = Arc::new(Mutex::new(Vec::<RestoreCheckpointRequest>::new()));
+        let restored_ref = Arc::clone(&restored_turns);
+        let fail_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fail_ref = Arc::clone(&fail_next);
+
+        let controller_for_view = controller.clone();
+        let window = cx.add_window(|window, cx| {
+            let mut panel = AgentPanelView::new(controller_for_view, window, cx);
+            panel.set_restore_checkpoint(
+                Arc::new(move |req, _| {
+                    if fail_ref.load(Ordering::Relaxed) {
+                        RestoreCheckpointOutcome::NoCheckpoint
+                    } else {
+                        restored_ref.lock().expect("restored").push(req);
+                        RestoreCheckpointOutcome::Restored
+                    }
+                }),
+                cx,
+            );
+            panel
+        });
+        let panel = window.entity(cx).expect("panel");
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.focus_composer(window, cx));
+            window.draw(cx).clear(cx);
+        });
+        assert!(vcx.read(|cx| panel.read(cx).has_restore_checkpoint()));
+
+        let opened_first = vcx
+            .update(|window, cx| panel.update(cx, |p, cx| p.handle_escape_at(1_000, window, cx)));
+        assert!(!opened_first);
+        assert!(!vcx.read(|cx| panel.read(cx).is_rewind_bar_open()));
+
+        let opened_too_late = vcx
+            .update(|window, cx| panel.update(cx, |p, cx| p.handle_escape_at(2_000, window, cx)));
+        assert!(!opened_too_late);
+        assert!(!vcx.read(|cx| panel.read(cx).is_rewind_bar_open()));
+
+        let opened_double = vcx
+            .update(|window, cx| panel.update(cx, |p, cx| p.handle_escape_at(2_300, window, cx)));
+        assert!(opened_double);
+        assert!(vcx.read(|cx| panel.read(cx).is_rewind_bar_open()));
+
+        fail_next.store(true, Ordering::Relaxed);
+        let missing_err = vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.execute_rewind(RewindScope::SubtitlesOnly, window, cx)
+            })
+        });
+        assert_eq!(
+            missing_err,
+            Err(hikari_ai::agent_threads::RewindError::MissingCheckpoint)
+        );
+        assert_eq!(controller.items().len(), 4);
+
+        fail_next.store(false, Ordering::Relaxed);
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.execute_rewind(RewindScope::SubtitlesOnly, window, cx)
+                    .expect("subtitles only");
+            })
+        });
+        assert!(!vcx.read(|cx| panel.read(cx).is_rewind_bar_open()));
+        assert_eq!(controller.items().len(), 4);
+        assert_eq!(restored_turns.lock().expect("restored").len(), 1);
+        assert_eq!(restored_turns.lock().expect("restored")[0].turn, 20);
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                assert!(p.open_rewind_for_review_turn(10, window, cx));
+                p.execute_rewind(RewindScope::ForkThreadHere, window, cx)
+                    .expect("fork thread here");
+            })
+        });
+        let forked_id = controller.current();
+        assert_ne!(forked_id, thread_id);
+        assert_eq!(controller.items().len(), 2);
+        assert_eq!(restored_turns.lock().expect("restored").len(), 1);
+
+        controller.open(&thread_id);
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                assert!(p.open_rewind_for_review_turn(20, window, cx));
+                p.execute_rewind(RewindScope::SubtitlesAndChat, window, cx)
+                    .expect("subtitles and chat");
+            })
+        });
+        assert_eq!(controller.items().len(), 2);
+        assert_eq!(restored_turns.lock().expect("restored").len(), 2);
+        assert_eq!(restored_turns.lock().expect("restored")[1].turn, 20);
+        let composer_val = vcx.read(|cx| panel.read(cx).composer.read(cx).value().to_string());
+        assert_eq!(composer_val, "Adjust ED timing");
+    }
+
+    #[gpui::test]
+    fn visual_review_cards_clear_cache_on_thread_switch_and_preserve_streaming_isolation(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("visual-qa-cards");
+        let clips_dir = temp.0.join("clips");
+        let clip_store = ClipStore::new(clips_dir);
+        let clip_meta = clip_store
+            .put_bytes(
+                b"fake-mp4-bytes",
+                hikari_api::ClipCommit {
+                    extension: "mp4".to_owned(),
+                    mime_type: "video/mp4".to_owned(),
+                    duration_ms: 2400,
+                    renderer: Some("libass".to_owned()),
+                    width: Some(640),
+                    height: Some(360),
+                },
+            )
+            .expect("commit clip");
+
+        let before_png = visual_review::tests::test_png_bytes(4, 4, [240, 20, 20, 255]);
+        let after_png = visual_review::tests::test_png_bytes(4, 4, [20, 220, 40, 255]);
+        let t1 = "visual-thread-1".to_owned();
+        let t2 = "visual-thread-2".to_owned();
+        {
+            let repo = hikari_ai::thread::ThreadRepository::open(temp.0.join("ai").join("threads"));
+            let thread1 = hikari_ai::thread::AgentThread {
+                id: t1.clone(),
+                title: "Ep 04 Visual QA".to_owned(),
+                updated: 30,
+                items: vec![
+                    json!({
+                        "kind": "visual",
+                        "title": "Billboard sign QA",
+                        "renderer": "libass",
+                        "timestampMs": 252400,
+                        "lineNumber": 142,
+                        "beforePng": hikari_ai::encode_base64(&before_png),
+                        "afterPng": hikari_ai::encode_base64(&after_png),
+                    }),
+                    json!({
+                        "kind": "tool",
+                        "tool": "media.burn_clip",
+                        "status": "done",
+                        "output": json!({
+                            "clipId": clip_meta.clip_id,
+                            "uri": clip_meta.uri,
+                            "mimeType": "video/mp4",
+                            "renderer": "libass",
+                            "durationMs": 2400,
+                            "startMs": 252400,
+                            "endMs": 254800,
+                        }).to_string()
+                    }),
+                    json!({
+                        "kind": "change",
+                        "name": "Match neon sign",
+                        "title": "ep04.ass",
+                        "document": 1,
+                        "changeId": 99,
+                        "rows": [
+                            { "row": 142, "line": 142, "before": "{\\pos(960,540)}OPEN", "after": "{\\pos(812,304)}OPEN", "change": "edited" }
+                        ]
+                    }),
+                    json!({
+                        "kind": "tool",
+                        "tool": "document_script",
+                        "status": "done",
+                        "durationMs": 88,
+                        "input": {
+                            "document": 1,
+                            "summary": "Batch retime OP",
+                            "script": "for (const l of doc.lines) l.start += 50;"
+                        },
+                        "output": json!({
+                            "applied": true,
+                            "changed": true,
+                            "dry_run": false,
+                            "changeId": 105,
+                            "summary": { "updated": 12, "inserted": 0, "deleted": 0, "moved": 0, "styles": 1 },
+                            "sample": [{ "row": 1, "before": "A", "after": "B", "change": "edited" }]
+                        }).to_string()
+                    }),
+                ],
+                ..hikari_ai::thread::AgentThread::default()
+            };
+            let thread2 = hikari_ai::thread::AgentThread {
+                id: t2.clone(),
+                title: "Ep 05 Clean".to_owned(),
+                updated: 20,
+                ..hikari_ai::thread::AgentThread::default()
+            };
+            assert!(repo.save(&thread1));
+            assert!(repo.save(&thread2));
+            repo.flush();
+        }
+
+        let host = Arc::new(TestHost::new(Some("/shows/ep04")));
+        let controller = build_ready_controller(host, temp.0.clone(), cx);
+        controller.open(&t1);
+
+        let engine = controller.engine().expect("engine");
+        let actions = Arc::new(Mutex::new(Vec::<TimelineAction>::new()));
+        let actions_ref = Arc::clone(&actions);
+
+        let controller_for_view = controller.clone();
+        let clip_store_for_view = clip_store.clone();
+        let window = cx.add_window(|window, cx| {
+            let mut panel = AgentPanelView::new(controller_for_view, window, cx);
+            panel.set_clip_store(clip_store_for_view, cx);
+            panel.set_timeline_action(
+                Arc::new(move |action, _| {
+                    actions_ref.lock().expect("actions").push(action);
+                }),
+                cx,
+            );
+            panel
+        });
+        let panel = window.entity(cx).expect("panel");
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        let timeline = vcx.read(|cx| panel.read(cx).timeline_view().clone());
+        let rail = vcx.read(|cx| panel.read(cx).thread_rail_view().clone());
+        let composer = vcx.read(|cx| panel.read(cx).composer_sub_view().clone());
+
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+
+        assert_eq!(vcx.read(|cx| timeline.read(cx).visual_cache_len()), 2);
+        assert_eq!(vcx.read(|cx| timeline.read(cx).visual_cache_bytes()), 128);
+
+        let rail_before = vcx.read(|cx| rail.read(cx).render_count());
+        let composer_before = vcx.read(|cx| composer.read(cx).render_count());
+
+        vcx.update(|_, cx| {
+            timeline.update(cx, |tv, cx| {
+                tv.set_visual_compare_mode(0, VisualCompareMode::Before, cx);
+                tv.set_visual_split_percent(0, 70, cx);
+                tv.toggle_batch_script_expanded(3, cx);
+                tv.keep_inline_change(2, Some(99), Some(1), cx);
+                assert!(tv.undo_batch_edit(3, Some(105), Some(1), cx));
+                assert!(!tv.undo_batch_edit(3, Some(105), Some(1), cx));
+            });
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert_eq!(
+            vcx.read(|cx| timeline.read(cx).visual_compare_state(0)),
+            Some(VisualCompareState {
+                mode: VisualCompareMode::Split,
+                split_percent: 70,
+            })
+        );
+        assert!(vcx.read(|cx| timeline.read(cx).is_batch_script_expanded(3)));
+        assert!(vcx.read(|cx| timeline.read(cx).is_batch_edit_undone(3)));
+        assert_eq!(
+            vcx.read(|cx| timeline.read(cx).inline_change_state(2)),
+            Some(ChangeCardState::Kept)
+        );
+        assert_eq!(vcx.read(|cx| rail.read(cx).render_count()), rail_before);
+        assert_eq!(
+            vcx.read(|cx| composer.read(cx).render_count()),
+            composer_before
+        );
+        let recorded = actions.lock().expect("actions").clone();
+        assert!(recorded.contains(&TimelineAction::KeepChange {
+            change_id: Some(99),
+            document: Some(1),
+        }));
+        assert!(recorded.contains(&TimelineAction::UndoBatchEdit {
+            change_id: Some(105),
+            document: Some(1),
+        }));
+
+        assert!(engine.begin_session_stream(&t1));
+        engine.handle_session_update(&json!({
+            "sessionId": t1,
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Checking " }
+            }
+        }));
+        vcx.run_until_parked();
+        for _ in 0..2 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+        let timeline_before_stream = vcx.read(|cx| timeline.read(cx).render_count());
+        let rail_before_stream = vcx.read(|cx| rail.read(cx).render_count());
+        let composer_before_stream = vcx.read(|cx| composer.read(cx).render_count());
+        for chunk in ["frames ", "and ", "clips ", "complete."] {
+            engine.handle_session_update(&json!({
+                "sessionId": t1,
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": chunk }
+                }
+            }));
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        engine.end_session_stream(&t1);
+        assert_eq!(
+            vcx.read(|cx| timeline.read(cx).render_count()),
+            timeline_before_stream
+        );
+        assert_eq!(
+            vcx.read(|cx| rail.read(cx).render_count()),
+            rail_before_stream
+        );
+        assert_eq!(
+            vcx.read(|cx| composer.read(cx).render_count()),
+            composer_before_stream
+        );
+
+        controller.open(&t2);
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(vcx.read(|cx| timeline.read(cx).visual_cache_len()), 0);
+        assert_eq!(vcx.read(|cx| timeline.read(cx).visual_cache_bytes()), 0);
     }
 }

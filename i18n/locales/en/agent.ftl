@@ -894,3 +894,113 @@ agent-stop-following-ai = Stop following AI
 agent-ai-active = AI active
 
 agent-ai-active-worker = AI active · { $arg1 }
+
+agent-slash-rewind = Rewind checkpoint
+
+agent-diff-kept = Kept
+
+agent-diff-undone = Undone
+
+agent-diff-keep = Keep
+
+agent-diff-undo = Undo
+
+agent-visual-review-title = Frame comparison
+
+agent-visual-before = Before
+
+agent-visual-after = After
+
+agent-visual-split = Split
+
+agent-visual-split-percent = { $percent }%
+
+agent-visual-split-less = Narrower
+
+agent-visual-split-more = Wider
+
+agent-visual-frame-unavailable = Frame preview unavailable
+
+agent-clip-preview-title = Burned preview clip
+
+agent-clip-play = Play
+
+agent-clip-pause = Pause
+
+agent-clip-open = Open preview
+
+agent-clip-jump = Jump to start
+
+agent-clip-missing = Clip is no longer in the scratch store.
+
+agent-batch-edit-title = Batch code edit
+
+agent-batch-mode-script = Script
+
+agent-batch-mode-hss = HSS patch
+
+agent-batch-mode-apply = Batch edit
+
+agent-batch-dry-run = Dry run
+
+agent-batch-affected-lines =
+    { $count ->
+        [one] { $count } line
+       *[other] { $count } lines
+    }
+
+agent-batch-affected-styles =
+    { $count ->
+        [one] { $count } style
+       *[other] { $count } styles
+    }
+
+agent-batch-blocks =
+    { $count ->
+        [one] { $count } block
+       *[other] { $count } blocks
+    }
+
+agent-batch-duration-ms = { $arg1 } ms
+
+agent-batch-duration-seconds = { $arg1 } s
+
+agent-batch-script-preview = Script preview
+
+agent-batch-diff-preview = Diff preview
+
+agent-batch-diff-preview-count =
+    { $count ->
+        [one] Diff preview ({ $count } sample)
+       *[other] Diff preview ({ $count } samples)
+    }
+
+agent-batch-atomic-undo = Atomic undo
+
+agent-rewind-title = Rewind checkpoint
+
+agent-rewind-turn-of = Turn { $arg1 } of { $arg2 }
+
+agent-rewind-prev = Previous turn
+
+agent-rewind-next = Next turn
+
+agent-rewind-scope-subtitles-and-chat = Subtitles and chat
+
+agent-rewind-scope-subtitles-and-chat-detail = Restore the subtitle checkpoint and rewind this conversation to before the selected turn.
+
+agent-rewind-scope-subtitles-only = Subtitles only
+
+agent-rewind-scope-subtitles-only-detail = Restore the subtitle checkpoint while keeping this conversation intact.
+
+agent-rewind-scope-fork = Fork thread here
+
+agent-rewind-scope-fork-detail = Branch a new thread at the selected turn without changing the original thread or subtitles.
+
+agent-rewind-confirm = Rewind
+
+agent-rewind-err-running = Stop the current reply before rewinding.
+
+agent-rewind-err-no-checkpoint = No subtitle checkpoint is available for this turn.
+
+agent-rewind-err-missing-turn = That turn is no longer available to rewind.

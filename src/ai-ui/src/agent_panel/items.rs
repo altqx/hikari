@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use super::clear;
 use super::component::{ComponentResult, progress_text};
+use super::diff_card::render_word_diff_rows;
 use super::sub_agent::scope_text;
 use super::threads::chip;
 use super::timeline::{TimelineView, card, link_button, money_text, token_text};
@@ -205,91 +206,7 @@ pub(super) fn diff_rows_view(
     all: bool,
     cx: &App,
 ) -> Div {
-    let roles = active_theme(cx).roles;
-    let muted = colour_to_rgba(roles.muted());
-    let mut list = div().w_full().flex().flex_col().gap(px(2.0));
-    let shown = if all {
-        rows.len()
-    } else {
-        rows.len().min(DIFF_ROWS_SHOWN)
-    };
-    for (row, change) in rows.iter().take(shown).enumerate() {
-        let line = change.get("line").and_then(Value::as_u64);
-        let target = document.zip(line);
-        let note = match s(change, "change") {
-            "deleted" => tr_cx(cx, "agent-deleted"),
-            "moved" => tr_cx(cx, "agent-moved"),
-            "inserted" => tr_cx(cx, "agent-inserted"),
-            "other" => SharedString::from(s(change, "what").to_owned()),
-            _ if !s(change, "fields").is_empty() => {
-                tr_fmt_cx(cx, "agent-changes", &args1(s(change, "fields")))
-            }
-            _ => SharedString::default(),
-        };
-        let number = change
-            .get("row")
-            .and_then(Value::as_i64)
-            .map(|r| format!("#{r}"))
-            .unwrap_or_default();
-        let focus = colour_to_rgba(roles.focus());
-        let controller = controller.clone();
-        list = list.child(
-            flow_row(cx)
-                .id(ElementId::NamedInteger(
-                    format!("agentDiffRow_{index}").into(),
-                    row as u64,
-                ))
-                .w_full()
-                .p(px(4.0))
-                .items_start()
-                .gap(px(6.0))
-                .bg(colour_to_rgba(roles.field()))
-                .border_1()
-                .border_color(colour_to_rgba(roles.line()))
-                .when(target.is_some(), |d| {
-                    d.cursor_pointer().hover(move |s| s.border_color(focus))
-                })
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(34.0))
-                        .text_color(muted)
-                        .child(SharedString::from(number)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.0))
-                        .when(!s(change, "before").is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .line_through()
-                                    .text_color(colour_to_rgba(roles.danger()))
-                                    .child(SharedString::from(s(change, "before").to_owned())),
-                            )
-                        })
-                        .when(!s(change, "after").is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .text_color(colour_to_rgba(roles.success()))
-                                    .child(SharedString::from(s(change, "after").to_owned())),
-                            )
-                        })
-                        .when(!note.is_empty(), |d| {
-                            d.child(div().text_color(muted).child(note))
-                        }),
-                )
-                .when_some(target, |d, (document, line)| {
-                    d.on_click(move |_: &ClickEvent, _, _| {
-                        controller.select_line(document, line);
-                    })
-                }),
-        );
-    }
-    list
+    render_word_diff_rows(controller, index, rows, document, all, cx)
 }
 
 pub(super) fn code_box_view(lines: &[&str], all: bool, cx: &App) -> Div {
@@ -551,90 +468,7 @@ impl TimelineView {
         all: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let roles = active_theme(cx).roles;
-        let muted = colour_to_rgba(roles.muted());
-        let mut list = div().w_full().flex().flex_col().gap(px(2.0));
-        let shown = if all {
-            rows.len()
-        } else {
-            rows.len().min(DIFF_ROWS_SHOWN)
-        };
-        for (row, change) in rows.iter().take(shown).enumerate() {
-            let line = change.get("line").and_then(Value::as_u64);
-            let target = document.zip(line);
-            let note = match s(change, "change") {
-                "deleted" => tr_cx(cx, "agent-deleted"),
-                "moved" => tr_cx(cx, "agent-moved"),
-                "inserted" => tr_cx(cx, "agent-inserted"),
-                "other" => SharedString::from(s(change, "what").to_owned()),
-                _ if !s(change, "fields").is_empty() => {
-                    tr_fmt_cx(cx, "agent-changes", &args1(s(change, "fields")))
-                }
-                _ => SharedString::default(),
-            };
-            let number = change
-                .get("row")
-                .and_then(Value::as_i64)
-                .map(|r| format!("#{r}"))
-                .unwrap_or_default();
-            let focus = colour_to_rgba(roles.focus());
-            list = list.child(
-                flow_row(cx)
-                    .id(ElementId::NamedInteger(
-                        format!("agentDiffRow_{index}").into(),
-                        row as u64,
-                    ))
-                    .w_full()
-                    .p(px(4.0))
-                    .items_start()
-                    .gap(px(6.0))
-                    .bg(colour_to_rgba(roles.field()))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.line()))
-                    .when(target.is_some(), |d| {
-                        d.cursor_pointer().hover(move |s| s.border_color(focus))
-                    })
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(34.0))
-                            .text_color(muted)
-                            .child(SharedString::from(number)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.0))
-                            .when(!s(change, "before").is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .line_through()
-                                        .text_color(colour_to_rgba(roles.danger()))
-                                        .child(SharedString::from(s(change, "before").to_owned())),
-                                )
-                            })
-                            .when(!s(change, "after").is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .text_color(colour_to_rgba(roles.success()))
-                                        .child(SharedString::from(s(change, "after").to_owned())),
-                                )
-                            })
-                            .when(!note.is_empty(), |d| {
-                                d.child(div().text_color(muted).child(note))
-                            }),
-                    )
-                    .when_some(target, |d, (document, line)| {
-                        d.on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
-                            this.controller.select_line(document, line);
-                        }))
-                    }),
-            );
-        }
-        list
+        render_word_diff_rows(self.controller.clone(), index, rows, document, all, cx)
     }
 
     fn show_all_link(

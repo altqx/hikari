@@ -87,6 +87,21 @@ pub enum AgentAnswer {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RewindError {
+    ThreadNotFound,
+    ThreadRunning,
+    MissingTurn,
+    MissingCheckpoint,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewindTurnInfo {
+    pub turn_index: usize,
+    pub review_turn: u64,
+    pub prompt: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentModelsFailureKind {
     NoComponent,
     Refused,
@@ -211,6 +226,7 @@ struct Run {
     request: u64,
     stopped_for: String,
     tool_by_call_id: HashMap<String, String>,
+    tool_started_ms: HashMap<String, i64>,
     answer_start: Option<(usize, usize)>,
     web_calls: BTreeSet<String>,
     search_failure_shown: bool,
@@ -225,6 +241,7 @@ impl Run {
             request,
             stopped_for: String::new(),
             tool_by_call_id: HashMap::new(),
+            tool_started_ms: HashMap::new(),
             answer_start: None,
             web_calls: BTreeSet::new(),
             search_failure_shown: false,
@@ -1251,6 +1268,105 @@ impl AgentThreads {
             cb();
         }
         Some(child_id)
+    }
+
+    pub fn rewindable_turns(&self, thread_id: &str) -> Vec<RewindTurnInfo> {
+        let inner = self.state.inner.lock().expect("threads");
+        let Some(t) = inner.threads.get(thread_id) else {
+            return Vec::new();
+        };
+        t.items
+            .iter()
+            .filter(|item| string_at(item, "kind") == "user" && item.get("steered").is_none())
+            .enumerate()
+            .map(|(turn_index, item)| RewindTurnInfo {
+                turn_index,
+                review_turn: item.get("turn").and_then(Value::as_u64).unwrap_or(0),
+                prompt: string_at(item, "text").to_owned(),
+            })
+            .collect()
+    }
+
+    pub fn turn_info_for_review_turn(
+        &self,
+        thread_id: &str,
+        review_turn: u64,
+    ) -> Option<RewindTurnInfo> {
+        if review_turn == 0 {
+            return None;
+        }
+        self.rewindable_turns(thread_id)
+            .into_iter()
+            .find(|info| info.review_turn == review_turn)
+    }
+
+    pub fn latest_rewindable_turn(&self, thread_id: &str) -> Option<RewindTurnInfo> {
+        self.rewindable_turns(thread_id).pop()
+    }
+
+    /// Truncates `thread_id` back to the state immediately before `turn_index`, returning that turn's prompt.
+    pub fn rewind_before_turn(
+        &self,
+        thread_id: &str,
+        turn_index: usize,
+    ) -> Result<String, RewindError> {
+        let now = self.now_ms();
+        let (prompt, snap, cb_one, cb_all) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            if inner.runs.contains_key(thread_id) {
+                return Err(RewindError::ThreadRunning);
+            }
+            let Some(t) = inner.threads.get_mut(thread_id) else {
+                return Err(RewindError::ThreadNotFound);
+            };
+            let user_positions: Vec<(usize, Option<usize>)> = t
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| {
+                    string_at(item, "kind") == "user" && item.get("steered").is_none()
+                })
+                .map(|(idx, item)| {
+                    let hist = item
+                        .get("history")
+                        .and_then(Value::as_u64)
+                        .and_then(|n| usize::try_from(n).ok());
+                    (idx, hist)
+                })
+                .collect();
+            let Some(&(items_cut, hist_cut_opt)) = user_positions.get(turn_index) else {
+                return Err(RewindError::MissingTurn);
+            };
+            let prompt = string_at(&t.items[items_cut], "text").to_owned();
+            let history_cut = hist_cut_opt
+                .filter(|&h| h <= t.history.len())
+                .unwrap_or_else(|| {
+                    if turn_index == 0 {
+                        0
+                    } else {
+                        history_end_for_turn(&t.history, turn_index - 1)
+                    }
+                });
+            t.items.truncate(items_cut);
+            t.history.truncate(history_cut);
+            t.queued_messages.clear();
+            t.preview = t.effective_preview();
+            t.updated = now;
+            (
+                prompt,
+                t.clone(),
+                inner.on_thread_changed.clone(),
+                inner.on_threads_changed.clone(),
+            )
+        };
+        self.save_snapshot(&snap);
+        if let Some(cb) = cb_one {
+            cb(thread_id);
+        }
+        if let Some(cb) = cb_all {
+            cb();
+        }
+        Ok(prompt)
     }
 
     pub fn set_pinned(&self, id: &str, pinned: bool) -> bool {
@@ -3577,13 +3693,19 @@ impl AgentThreads {
                     stamp_thought_duration(&mut t_ref.items);
                     let call_id = string_at(update, "toolCallId").to_owned();
                     let tool = string_at(update, "title").to_owned();
+                    let started_ms = self.now_ms();
                     if let Some(run) = inner.runs.get_mut(&session_id) {
                         run.tool_by_call_id.insert(call_id.clone(), tool.clone());
+                        run.tool_started_ms.insert(call_id.clone(), started_ms);
                         if is_web_tool(&tool) {
                             run.web_calls.insert(call_id.clone());
                         }
                     }
-                    if string_at(update, "kind") != "edit" {
+                    let keep_batch_edit_tool = matches!(
+                        tool.as_str(),
+                        "document_script" | "document.script" | "hss_patch" | "hss.patch"
+                    );
+                    if string_at(update, "kind") != "edit" || keep_batch_edit_tool {
                         let input = update.get("rawInput").cloned().unwrap_or(Value::Null);
                         let mut item = json!({
                             "kind": "tool",
@@ -3623,11 +3745,18 @@ impl AgentThreads {
                     } else {
                         "done"
                     };
-                    let fallback_tool = inner
+                    let now_ms = self.now_ms();
+                    let (fallback_tool, duration_ms) = inner
                         .runs
-                        .get(&session_id)
-                        .and_then(|r| r.tool_by_call_id.get(&call_id))
-                        .cloned()
+                        .get_mut(&session_id)
+                        .map(|r| {
+                            let tool = r.tool_by_call_id.get(&call_id).cloned().unwrap_or_default();
+                            let dur = r
+                                .tool_started_ms
+                                .remove(&call_id)
+                                .map(|start| (now_ms - start).max(0));
+                            (tool, dur)
+                        })
                         .unwrap_or_default();
                     let t = inner.threads.get_mut(&session_id).expect("thread");
                     if let Some(item) = item_with_mut(t, "id", &json!(call_id))
@@ -3636,6 +3765,9 @@ impl AgentThreads {
                         let tool_str = string_at(item, "tool").to_owned();
                         if let Some(obj) = item.as_object_mut() {
                             obj.insert("status".to_owned(), json!(status));
+                            if let Some(ms) = duration_ms {
+                                obj.insert("durationMs".to_owned(), json!(ms));
+                            }
                             if is_web_tool(&tool_str) && status == "done" {
                                 obj.insert("urls".to_owned(), urls_of(&tool_str, &output));
                             } else {
@@ -6502,5 +6634,83 @@ mod tests {
             !threads.thread(&id).unwrap().items.is_empty(),
             "attachment-only send when idle must reach start_turn instead of dropping silently"
         );
+    }
+
+    #[test]
+    fn rewind_before_turn_truncates_atomically_and_guards_running_threads() {
+        let dir = TempDir::new("rewind-turn");
+        let clock = Arc::new(AtomicI64::new(5_000));
+        let repo = ThreadRepository::open(&dir.0);
+        let thread = AgentThread {
+            id: "rewind01".to_owned(),
+            title: "Rewind Test".to_owned(),
+            created: 1_000,
+            updated: 2_000,
+            history: vec![
+                json!({"author": "user", "parts": [{"type": "text", "text": "Fix OP"}]}),
+                json!({"author": "assistant", "parts": [{"type": "text", "text": "Done OP"}]}),
+                json!({"author": "user", "parts": [{"type": "text", "text": "Fix ED"}]}),
+                json!({"author": "assistant", "parts": [{"type": "text", "text": "Done ED"}]}),
+            ],
+            items: vec![
+                json!({"kind": "user", "text": "Fix OP", "turn": 11, "history": 0}),
+                json!({"kind": "text", "text": "Done OP"}),
+                json!({"kind": "user", "text": "Fix ED", "turn": 12, "history": 2}),
+                json!({"kind": "text", "text": "Done ED"}),
+            ],
+            queued_messages: vec![QueuedMessage {
+                id: 1,
+                text: "Queued follow-up".to_owned(),
+                attachments: Vec::new(),
+                mode: QueuedMessageMode::Queue,
+                created_at: 2_500,
+            }],
+            ..AgentThread::default()
+        };
+        assert!(repo.save(&thread));
+
+        let threads = AgentThreads::new(deterministic_wiring(Arc::clone(&clock)), Some(repo));
+        let turns = threads.rewindable_turns("rewind01");
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[1].review_turn, 12);
+        assert_eq!(
+            threads
+                .turn_info_for_review_turn("rewind01", 12)
+                .map(|t| t.turn_index),
+            Some(1)
+        );
+        assert_eq!(
+            threads.rewind_before_turn("rewind01", 5),
+            Err(RewindError::MissingTurn)
+        );
+        assert_eq!(
+            threads.rewind_before_turn("missing", 0),
+            Err(RewindError::ThreadNotFound)
+        );
+
+        assert!(threads.begin_session_stream("rewind01"));
+        assert_eq!(
+            threads.rewind_before_turn("rewind01", 1),
+            Err(RewindError::ThreadRunning)
+        );
+        threads.end_session_stream("rewind01");
+
+        let prompt = threads
+            .rewind_before_turn("rewind01", 1)
+            .expect("rewind before turn 1");
+        assert_eq!(prompt, "Fix ED");
+        let after = threads.thread("rewind01").expect("thread after rewind");
+        assert_eq!(after.items.len(), 2);
+        assert_eq!(after.history.len(), 2);
+        assert!(after.queued_messages.is_empty());
+        assert_eq!(after.preview, "Done OP");
+
+        let reopened = AgentThreads::new(
+            deterministic_wiring(clock),
+            Some(ThreadRepository::open(&dir.0)),
+        );
+        let persisted = reopened.thread("rewind01").expect("persisted rewind");
+        assert_eq!(persisted.items.len(), 2);
+        assert_eq!(persisted.history.len(), 2);
     }
 }
