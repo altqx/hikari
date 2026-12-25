@@ -37,7 +37,10 @@ use crate::providers::{
     context_window_of, effective_capabilities_of, external_agent_of, infer_capabilities_for_model,
     supports_reasoning_effort,
 };
-use crate::swarm::{SwarmCommand, SwarmEvent, SwarmProjection, SwarmSnapshot};
+use crate::swarm::{
+    HonyaBibleEntry, HonyaCharacterEntry, HonyaTermPolicy, SwarmCommand, SwarmEvent,
+    SwarmProjection, SwarmSnapshot,
+};
 use crate::tasks::{TaskScope, TaskStatus, task_status_id};
 use crate::thread::{
     AgentThread, EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode,
@@ -275,6 +278,7 @@ struct AgentModelList {
 type VoidCb = Arc<dyn Fn() + Send + Sync>;
 type AskedCb = Arc<dyn Fn(&str) + Send + Sync>;
 pub type FollowDispatchCb = Arc<dyn Fn(FollowDispatch) + Send + Sync>;
+pub type SwarmCommandHandler = Arc<dyn Fn(&str, &SwarmCommand) -> Result<(), String> + Send + Sync>;
 
 #[derive(Default)]
 struct FollowState {
@@ -308,6 +312,7 @@ struct ControllerState {
     items: Vec<Value>,
     streaming_tail: Option<StreamingTail>,
     swarm_projection: SwarmProjection,
+    swarm_command_handler: Option<SwarmCommandHandler>,
     busy_source_id: u64,
     callbacks: Callbacks,
 }
@@ -408,6 +413,7 @@ impl AgentController {
             items: Vec::new(),
             streaming_tail: None,
             swarm_projection: SwarmProjection::new(),
+            swarm_command_handler: None,
             busy_source_id: 0,
             callbacks: Callbacks::default(),
         }));
@@ -3363,11 +3369,88 @@ impl AgentController {
         true
     }
 
+    pub fn set_swarm_command_handler(&self, handler: Option<SwarmCommandHandler>) {
+        self.state.lock().expect("agent ctrl").swarm_command_handler = handler;
+    }
+
     pub fn send_swarm_command(&self, swarm_id: &str, command: SwarmCommand) -> Result<(), String> {
+        let handler = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .swarm_command_handler
+            .clone();
+        if let Some(handler) = handler {
+            return handler(swarm_id, &command);
+        }
         let Some(threads) = self.engine() else {
             return Err("AI agent is turned off.".to_owned());
         };
         threads.send_swarm_command(swarm_id, &command)
+    }
+
+    pub fn read_project_honya_bible(&self) -> (Vec<HonyaBibleEntry>, Vec<HonyaCharacterEntry>) {
+        let project = self.active_project();
+        if project.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let excludes = self.ai_exclude_globs();
+        let policy = PathAccessPolicy {
+            project_root: Some(Path::new(&project)),
+            extra_excludes: &excludes,
+            confine_to_project: true,
+        };
+        let mut terms = Vec::new();
+        let glossary_path = Path::new(&project).join("GLOSSARY.md");
+        if let Some((_, bytes)) =
+            read_safe_regular_file(&glossary_path, &policy, MAX_DROPPED_FILE_BYTES)
+            && let Ok(content) = String::from_utf8(bytes)
+        {
+            terms = parse_honya_glossary_markdown(&content);
+        }
+        let mut characters = Vec::new();
+        let chars_path = Path::new(&project).join("CHARACTERS.md");
+        if let Some((_, bytes)) =
+            read_safe_regular_file(&chars_path, &policy, MAX_DROPPED_FILE_BYTES)
+            && let Ok(content) = String::from_utf8(bytes)
+        {
+            characters = parse_honya_characters_markdown(&content);
+        }
+        (terms, characters)
+    }
+
+    pub fn persist_honya_locked_term(&self, entry: &HonyaBibleEntry) -> Result<(), String> {
+        let Some(api) = self.host.api() else {
+            return Ok(());
+        };
+        let caller = self.mention_caller();
+        let mut existing = api
+            .call(&caller, "translation.project", json!({}))
+            .ok()
+            .and_then(|v| {
+                v.get("files")
+                    .and_then(|f| f.get("GLOSSARY.md"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_default();
+        let mut entries = parse_honya_glossary_markdown(&existing);
+        let mut locked = entry.clone();
+        locked.policy = HonyaTermPolicy::Locked;
+        locked.conflict = false;
+        if let Some(slot) = entries.iter_mut().find(|e| e.term == locked.term) {
+            *slot = locked;
+        } else {
+            entries.push(locked);
+        }
+        existing = format_honya_glossary_markdown(&entries);
+        api.call(
+            &caller,
+            "translation.project_write",
+            json!({ "file": "GLOSSARY.md", "data": existing }),
+        )
+        .map(|_| ())
+        .map_err(|e| e.message)
     }
 
     fn emit_swarm_changed(&self) {
@@ -3395,6 +3478,176 @@ impl AgentController {
             cb();
         }
     }
+}
+
+const HONYA_DATA_OPEN: &str = "<!-- honya:data";
+const HONYA_DATA_CLOSE: &str = "honya:data -->";
+
+fn extract_honya_data_json(markdown: &str) -> Option<Value> {
+    let start = markdown.find(HONYA_DATA_OPEN)? + HONYA_DATA_OPEN.len();
+    let rest = &markdown[start..];
+    let end = rest.find(HONYA_DATA_CLOSE)?;
+    serde_json::from_str(rest[..end].trim()).ok()
+}
+
+fn parse_honya_policy(raw: Option<&str>, protected: bool, dnt: bool) -> HonyaTermPolicy {
+    if dnt {
+        return HonyaTermPolicy::DoNotTranslate;
+    }
+    match raw.unwrap_or("") {
+        "hard_locked" | "locked" => HonyaTermPolicy::Locked,
+        "forbidden" => HonyaTermPolicy::Forbidden,
+        "do_not_translate" => HonyaTermPolicy::DoNotTranslate,
+        _ if protected => HonyaTermPolicy::Locked,
+        _ => HonyaTermPolicy::Preferred,
+    }
+}
+
+pub fn parse_honya_glossary_markdown(markdown: &str) -> Vec<HonyaBibleEntry> {
+    if let Some(data) = extract_honya_data_json(markdown)
+        && let Some(terms) = data.get("terms").and_then(Value::as_array)
+    {
+        return terms
+            .iter()
+            .filter_map(|item| {
+                let term = item.get("jp_term")?.as_str()?.trim();
+                let translation = item.get("translated_term")?.as_str()?.trim();
+                if term.is_empty() {
+                    return None;
+                }
+                let protected = item
+                    .get("protected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let dnt = item
+                    .get("do_not_translate")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let policy =
+                    parse_honya_policy(item.get("policy").and_then(Value::as_str), protected, dnt);
+                let notes = item
+                    .get("gloss")
+                    .or_else(|| item.get("context_rule"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                Some(HonyaBibleEntry {
+                    term: term.to_owned(),
+                    translation: translation.to_owned(),
+                    policy,
+                    notes,
+                    proposed_by: None,
+                    conflict: false,
+                })
+            })
+            .collect();
+    }
+    let mut out = Vec::new();
+    for line in markdown.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("---") {
+            continue;
+        }
+        if let Some((lhs, rhs)) = trimmed.split_once("->").or_else(|| trimmed.split_once('→')) {
+            let term = lhs.trim().trim_start_matches('-').trim();
+            let translation = rhs.trim();
+            if !term.is_empty() && !translation.is_empty() {
+                out.push(HonyaBibleEntry {
+                    term: term.to_owned(),
+                    translation: translation.to_owned(),
+                    policy: HonyaTermPolicy::Preferred,
+                    notes: None,
+                    proposed_by: None,
+                    conflict: false,
+                });
+            }
+        }
+    }
+    out
+}
+
+pub fn format_honya_glossary_markdown(entries: &[HonyaBibleEntry]) -> String {
+    let mut table = String::from("# Glossary\n\n");
+    if entries.is_empty() {
+        table.push_str("_No terms yet._\n");
+    } else {
+        table.push_str("| Source | Target | Policy | Notes |\n|---|---|---|---|\n");
+        for entry in entries {
+            let policy = match entry.policy {
+                HonyaTermPolicy::Locked => "hard_locked",
+                HonyaTermPolicy::Preferred => "preferred",
+                HonyaTermPolicy::Forbidden => "forbidden",
+                HonyaTermPolicy::DoNotTranslate => "do_not_translate",
+            };
+            let notes = entry.notes.as_deref().unwrap_or("—");
+            table.push_str(&format!(
+                "| {} | {} | {} | {} |\n",
+                entry.term.replace('|', "\\|"),
+                entry.translation.replace('|', "\\|"),
+                policy,
+                notes.replace('|', "\\|"),
+            ));
+        }
+    }
+    let terms_json: Vec<Value> = entries
+        .iter()
+        .map(|entry| {
+            let (policy, protected, dnt) = match entry.policy {
+                HonyaTermPolicy::Locked => ("hard_locked", true, false),
+                HonyaTermPolicy::Preferred => ("preferred", false, false),
+                HonyaTermPolicy::Forbidden => ("forbidden", true, false),
+                HonyaTermPolicy::DoNotTranslate => ("hard_locked", true, true),
+            };
+            json!({
+                "jp_term": entry.term,
+                "translated_term": entry.translation,
+                "policy": policy,
+                "protected": protected,
+                "do_not_translate": dnt,
+                "gloss": entry.notes,
+            })
+        })
+        .collect();
+    let payload = serde_json::to_string_pretty(&json!({ "terms": terms_json })).unwrap_or_default();
+    format!("{table}\n{HONYA_DATA_OPEN}\n{payload}\n{HONYA_DATA_CLOSE}\n")
+}
+
+pub fn parse_honya_characters_markdown(markdown: &str) -> Vec<HonyaCharacterEntry> {
+    if let Some(data) = extract_honya_data_json(markdown)
+        && let Some(chars) = data.get("characters").and_then(Value::as_array)
+    {
+        return chars
+            .iter()
+            .filter_map(|item| {
+                let name = item.get("jp_name")?.as_str()?.trim();
+                let translated_name = item
+                    .get("translated_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                if name.is_empty() && translated_name.is_empty() {
+                    return None;
+                }
+                let opt = |key: &str| {
+                    item.get(key)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                };
+                Some(HonyaCharacterEntry {
+                    name: name.to_owned(),
+                    translated_name: translated_name.to_owned(),
+                    pronouns: opt("gender").or_else(|| opt("pronouns")),
+                    honorific: opt("honorific"),
+                    speech_style: opt("speech_style"),
+                    notes: opt("notes"),
+                })
+            })
+            .collect();
+    }
+    Vec::new()
 }
 
 fn child_card(threads: &AgentThreads, child: &AgentThread) -> Option<Value> {

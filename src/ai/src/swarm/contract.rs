@@ -22,6 +22,7 @@ pub enum WorkerState {
     #[default]
     Waiting,
     Working,
+    Paused,
     Stopped,
     Killed,
 }
@@ -244,6 +245,22 @@ impl HonyaLiveSnapshot {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HonyaCharacterEntry {
+    pub name: String,
+    #[serde(default)]
+    pub translated_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub honorific: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmBudgetSnapshot {
@@ -298,6 +315,8 @@ pub struct SwarmSnapshot {
     pub honya_bible: Vec<HonyaBibleEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub honya: Option<HonyaLiveSnapshot>,
+    #[serde(default)]
+    pub honya_characters: Vec<HonyaCharacterEntry>,
     #[serde(default)]
     pub budget: SwarmBudgetSnapshot,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -388,6 +407,16 @@ pub enum SwarmCommand {
     StopAll {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    PauseWorker {
+        worker: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ResumeWorker {
+        worker: String,
     },
     #[serde(rename_all = "camelCase")]
     SwitchWorkerModel {

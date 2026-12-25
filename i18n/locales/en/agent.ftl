@@ -1004,3 +1004,175 @@ agent-rewind-err-running = Stop the current reply before rewinding.
 agent-rewind-err-no-checkpoint = No subtitle checkpoint is available for this turn.
 
 agent-rewind-err-missing-turn = That turn is no longer available to rewind.
+
+agent-swarm-tab-thread = Thread
+
+agent-swarm-tab-overview = Overview
+
+agent-swarm-tab-board = Board
+
+agent-swarm-tab-board-count = Board ({ $count })
+
+agent-swarm-tabs-label = Swarm view
+
+agent-swarm-overview-region = Swarm overview
+
+agent-swarm-board-region = Shared board
+
+agent-swarm-empty = No active swarm in this thread.
+
+agent-swarm-goal-untitled = Active swarm
+
+agent-swarm-progress = { $done } of { $total } tasks
+
+agent-swarm-workers-active = { $active } of { $total } active
+
+agent-swarm-budget-tokens = { $used } / { $max } tokens
+
+agent-swarm-budget-cost = { $spent } / { $max }
+
+agent-swarm-budget-exceeded = Budget cap reached
+
+agent-swarm-state-running = Running
+
+agent-swarm-state-paused = Paused
+
+agent-swarm-state-done = Done
+
+agent-swarm-state-stopped = Stopped
+
+agent-swarm-state-failed = Failed
+
+agent-swarm-pause-all = Pause all
+
+agent-swarm-resume-all = Resume all
+
+agent-swarm-emergency-stop = Emergency stop all
+
+agent-swarm-work-matrix = Work groups
+
+agent-swarm-stage-translation = Translation
+
+agent-swarm-stage-tlc = TLC
+
+agent-swarm-stage-typesetting = Typesetting
+
+agent-swarm-stage-timing = Timing
+
+agent-swarm-stage-qc = QC
+
+agent-swarm-stage-mux = Mux
+
+agent-swarm-stage-workers =
+    { $count ->
+        [one] { $count } worker
+       *[other] { $count } workers
+    }
+
+agent-swarm-worker-working = Working
+
+agent-swarm-worker-waiting = Waiting
+
+agent-swarm-worker-paused = Paused
+
+agent-swarm-worker-stopped = Stopped
+
+agent-swarm-worker-killed = Killed
+
+agent-swarm-worker-pause = Pause
+
+agent-swarm-worker-resume = Resume
+
+agent-swarm-worker-steer = Steer
+
+agent-swarm-worker-model = Model
+
+agent-swarm-worker-inspect = Inspect
+
+agent-swarm-worker-kill = Kill
+
+agent-swarm-worker-needs-approval = Needs approval
+
+agent-swarm-no-workers = No workers spawned yet.
+
+agent-swarm-bible-title = Honya bible
+
+agent-swarm-bible-toggle = Toggle translation bible
+
+agent-swarm-bible-filter-all = All
+
+agent-swarm-bible-filter-conflicts = Conflicts ({ $count })
+
+agent-swarm-bible-filter-glossary = Glossary
+
+agent-swarm-bible-filter-characters = Characters
+
+agent-swarm-bible-empty = No glossary or character bible loaded yet.
+
+agent-swarm-bible-lock = Lock
+
+agent-swarm-bible-conflict = Conflict
+
+agent-swarm-bible-policy-locked = Locked
+
+agent-swarm-bible-policy-preferred = Preferred
+
+agent-swarm-bible-policy-forbidden = Forbidden
+
+agent-swarm-bible-policy-dnt = Keep as is
+
+agent-swarm-bible-proposed-by = Proposed by { $worker }
+
+agent-swarm-bible-characters-empty = No character voice entries loaded yet.
+
+agent-swarm-bible-glossary-empty = No glossary terms match this filter.
+
+agent-swarm-qa-title = Visual QA timeline
+
+agent-swarm-qa-empty = No rendered frames or clips posted yet.
+
+agent-swarm-qa-kind-screenshot = Screenshot
+
+agent-swarm-qa-kind-clip = Clip
+
+agent-swarm-qa-status-pending = Pending
+
+agent-swarm-qa-status-approved = Approved
+
+agent-swarm-qa-status-fix = Fix requested
+
+agent-swarm-qa-jump = Jump
+
+agent-swarm-qa-approve = Approve
+
+agent-swarm-qa-request-fix = Request fix
+
+agent-swarm-qa-fix-placeholder = Describe the fix for @{ $worker }…
+
+agent-swarm-qa-fix-send = Send fix
+
+agent-swarm-qa-filter-all = All
+
+agent-swarm-qa-filter-pending = Pending
+
+agent-swarm-qa-filter-approved = Approved
+
+agent-swarm-qa-filter-fix = Fix requested
+
+agent-swarm-board-filter-all = All
+
+agent-swarm-board-channel-all = All channels
+
+agent-swarm-board-empty = No board messages yet.
+
+agent-swarm-board-empty-filtered = No messages match the active filter.
+
+agent-swarm-board-placeholder = Message the board or steer @{ $target }…
+
+agent-swarm-board-placeholder-all = Message the board or @mention a worker…
+
+agent-swarm-board-target-all = All
+
+agent-swarm-board-send = Send
+
+agent-swarm-board-seq = #{ $seq }

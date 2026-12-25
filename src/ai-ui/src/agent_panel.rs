@@ -19,6 +19,7 @@ use hikari_ai::agent_controller::{
 use hikari_ai::mentions::ContextAttachment;
 use hikari_ai::model_picker::ModelPickerItem;
 use hikari_ai::providers::ReasoningEffort;
+use hikari_ai::swarm::SwarmCommand;
 use hikari_ai::thread::{QueuedMessageMode, WorkflowMode};
 use hikari_api::ClipStore;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
@@ -53,6 +54,7 @@ mod popups;
 mod rewind;
 mod streaming_tail;
 mod sub_agent;
+mod swarm;
 mod threads;
 mod timeline;
 mod visual_review;
@@ -76,6 +78,12 @@ pub use rewind::{
     RestoreCheckpointRequest, RewindScope, restore_checkpoint_via_review_hub,
 };
 pub use streaming_tail::StreamingTailView;
+pub use swarm::{
+    BibleFilter, HonyaBibleDrawerState, HonyaLockCb, OutcomeStage, OutcomeWorkGroup, QaFilter,
+    SwarmBoardView, SwarmOverviewView, SwarmQaTimelineState, SwarmTab, classify_outcome_stage,
+    format_scope_badge, format_timestamp_ms, group_workers_by_outcome, parse_swarm_model_value,
+    swarm_run_state_label_id, worker_state_label_id,
+};
 pub use threads::{ThreadRailView, ThreadScope, ThreadStatusFilter};
 pub use timeline::{TimelineRow, TimelineView, build_timeline_rows, is_groupable_read_tool};
 pub use visual_review::{
@@ -342,6 +350,10 @@ pub struct AgentPanelView {
     action_dock: Entity<ActionDockView>,
     composer_view: Entity<ComposerView>,
     inspector: Entity<StudioInspectorView>,
+    swarm_overview: Entity<SwarmOverviewView>,
+    swarm_board: Entity<SwarmBoardView>,
+    active_swarm_tab: SwarmTab,
+    model_picker_swarm_worker: Option<(String, String)>,
     layout_tier: PanelLayoutTier,
     observed_tier: Rc<Cell<PanelLayoutTier>>,
     last_panel_width: Rc<Cell<f32>>,
@@ -464,7 +476,17 @@ impl AgentPanelView {
                 Rc::clone(&anchors),
             )
         });
-        let inspector = cx.new(|_| StudioInspectorView::new(weak_self, controller.clone()));
+        let inspector = cx.new(|_| StudioInspectorView::new(weak_self.clone(), controller.clone()));
+        let swarm_overview = cx.new(|cx| {
+            SwarmOverviewView::new(
+                weak_self,
+                controller.clone(),
+                PanelLayoutTier::Compact,
+                window,
+                cx,
+            )
+        });
+        let swarm_board = cx.new(|cx| SwarmBoardView::new(controller.clone(), window, cx));
 
         let model_picker = {
             let controller = controller.clone();
@@ -519,6 +541,10 @@ impl AgentPanelView {
             action_dock,
             composer_view,
             inspector,
+            swarm_overview,
+            swarm_board,
+            active_swarm_tab: SwarmTab::Thread,
+            model_picker_swarm_worker: None,
             layout_tier: PanelLayoutTier::Compact,
             observed_tier: Rc::new(Cell::new(PanelLayoutTier::Compact)),
             last_panel_width: Rc::new(Cell::new(0.0)),
@@ -559,6 +585,8 @@ impl AgentPanelView {
         self.composer_view
             .update(cx, |composer, cx| composer.notify_changed(cx));
         self.inspector.update(cx, |_, cx| cx.notify());
+        self.swarm_overview.update(cx, |_, cx| cx.notify());
+        self.swarm_board.update(cx, |_, cx| cx.notify());
     }
 
     pub(super) fn sync_header(&self, cx: &mut Context<Self>) {
@@ -586,6 +614,8 @@ impl AgentPanelView {
             .update(cx, |composer, cx| composer.notify_changed(cx));
         self.action_dock
             .update(cx, |dock, cx| dock.notify_changed(cx));
+        self.swarm_overview
+            .update(cx, |overview, cx| overview.set_layout_tier(tier, cx));
         self.sync_header(cx);
         cx.notify();
     }
@@ -671,6 +701,126 @@ impl AgentPanelView {
         &self.inspector
     }
 
+    pub fn swarm_overview_view(&self) -> &Entity<SwarmOverviewView> {
+        &self.swarm_overview
+    }
+
+    pub fn swarm_board_view(&self) -> &Entity<SwarmBoardView> {
+        &self.swarm_board
+    }
+
+    pub fn has_active_swarm(&self) -> bool {
+        self.controller.active_swarm_snapshot().is_some()
+    }
+
+    pub fn active_swarm_tab(&self) -> SwarmTab {
+        if self.has_active_swarm() {
+            self.active_swarm_tab
+        } else {
+            SwarmTab::Thread
+        }
+    }
+
+    pub fn set_swarm_tab(&mut self, tab: SwarmTab, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_active_swarm() && tab != SwarmTab::Thread {
+            return;
+        }
+        if self.active_swarm_tab == tab {
+            return;
+        }
+        self.active_swarm_tab = tab;
+        self.sync_swarm_header(cx);
+        cx.notify();
+    }
+
+    pub fn set_honya_lock_callback(&mut self, cb: HonyaLockCb, cx: &mut Context<Self>) {
+        self.swarm_overview
+            .update(cx, |view, _| view.set_honya_lock_callback(cb));
+    }
+
+    pub(super) fn sync_swarm_views(&mut self, cx: &mut Context<Self>) {
+        let snap = self.controller.active_swarm_snapshot();
+        let has_swarm = snap.is_some();
+        let board_count = snap.as_ref().map_or(0, |s| s.board.len());
+        if !has_swarm && self.active_swarm_tab != SwarmTab::Thread {
+            self.active_swarm_tab = SwarmTab::Thread;
+        }
+        self.swarm_overview
+            .update(cx, |view, cx| view.sync_from_controller(cx));
+        self.swarm_board
+            .update(cx, |view, cx| view.sync_from_controller(cx));
+        let presence_changed = self.header.update(cx, |header, cx| {
+            header.sync_swarm(has_swarm, self.active_swarm_tab, board_count, cx)
+        });
+        if presence_changed {
+            cx.notify();
+        }
+    }
+
+    fn sync_swarm_header(&self, cx: &mut Context<Self>) {
+        let snap = self.controller.active_swarm_snapshot();
+        let has_swarm = snap.is_some();
+        let board_count = snap.as_ref().map_or(0, |s| s.board.len());
+        self.header.update(cx, |header, cx| {
+            header.sync_swarm(has_swarm, self.active_swarm_tab, board_count, cx);
+        });
+    }
+
+    pub(super) fn open_swarm_worker_model_picker(
+        &mut self,
+        swarm_id: String,
+        worker: String,
+        anchor: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_mention_popover(cx);
+        self.model_picker_swarm_worker = Some((swarm_id, worker));
+        for agent in self.controller.agents() {
+            self.controller.load_agent_models(&agent.agent);
+        }
+        let panel = self.anchors.panel.get();
+        let button = if anchor.size.width > px(0.0) {
+            anchor
+        } else {
+            self.anchors.model.get()
+        };
+        self.model_picker.update(cx, |picker, cx| {
+            picker.set_effort(ReasoningEffort::Medium, false, cx);
+            picker.open_at(button, panel, window, cx);
+        });
+        self.refresh_model_picker(cx);
+    }
+
+    pub(super) fn steer_swarm_worker(
+        &mut self,
+        worker: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_swarm_tab = SwarmTab::Board;
+        self.sync_swarm_header(cx);
+        self.swarm_board.update(cx, |board, cx| {
+            board.set_steer_target(Some(worker), window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn inspect_swarm_worker(
+        &mut self,
+        worker: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_swarm_tab = SwarmTab::Board;
+        self.sync_swarm_header(cx);
+        self.swarm_board.update(cx, |board, cx| {
+            board.set_worker_filter(Some(worker.clone()), cx);
+            board.set_steer_target(Some(worker), window, cx);
+        });
+        cx.notify();
+    }
+
     pub fn model_picker_refresh_count(&self) -> usize {
         self.model_picker_refreshes.get()
     }
@@ -698,7 +848,12 @@ impl AgentPanelView {
 
     /// Wires clickable timeline domain pills (`04:12.40` seek, `L142` select line) to the host app.
     pub fn set_timeline_action(&mut self, cb: TimelineActionCb, cx: &mut Context<Self>) {
-        self.timeline.update(cx, |tv, _| tv.set_timeline_action(cb));
+        self.timeline
+            .update(cx, |tv, _| tv.set_timeline_action(cb.clone()));
+        self.swarm_overview
+            .update(cx, |view, _| view.set_timeline_action(cb.clone()));
+        self.swarm_board
+            .update(cx, |view, _| view.set_timeline_action(cb));
     }
 
     pub fn controller(&self) -> &AgentController {
@@ -1019,6 +1174,7 @@ impl AgentPanelView {
     }
 
     pub(super) fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.model_picker_swarm_worker = None;
         self.close_mention_popover(cx);
         for agent in self.controller.agents() {
             self.controller.load_agent_models(&agent.agent);
@@ -1061,8 +1217,23 @@ impl AgentPanelView {
     ) {
         match event {
             ModelPickerEvent::Chosen(value) => {
-                self.choose_model(value, cx);
-                self.focus_composer(window, cx);
+                if let Some((swarm_id, worker)) = self.model_picker_swarm_worker.take() {
+                    if let Some(model) = parse_swarm_model_value(value) {
+                        let _ = self.controller.send_swarm_command(
+                            &swarm_id,
+                            SwarmCommand::SwitchWorkerModel {
+                                target: worker,
+                                model,
+                                reason: None,
+                                resume: Some(true),
+                            },
+                        );
+                    }
+                    cx.notify();
+                } else {
+                    self.choose_model(value, cx);
+                    self.focus_composer(window, cx);
+                }
             }
             ModelPickerEvent::EffortChanged(effort) => {
                 self.choose_reasoning_effort(*effort, cx);
@@ -1080,7 +1251,9 @@ impl AgentPanelView {
                 };
                 self.open_settings(section, window, cx);
             }
-            ModelPickerEvent::Cancelled => {}
+            ModelPickerEvent::Cancelled => {
+                self.model_picker_swarm_worker = None;
+            }
         }
     }
 
@@ -1387,11 +1560,26 @@ impl AgentPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let key = event.keystroke.key.as_str();
+        let mods = &event.keystroke.modifiers;
+        if self.has_active_swarm()
+            && (mods.control || mods.platform)
+            && !mods.alt
+            && !mods.shift
+            && matches!(key, "1" | "2" | "3")
+        {
+            let tab = match key {
+                "2" => SwarmTab::Overview,
+                "3" => SwarmTab::Board,
+                _ => SwarmTab::Thread,
+            };
+            self.set_swarm_tab(tab, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if !self.composer_focused(window, cx) {
             return;
         }
-        let key = event.keystroke.key.as_str();
-        let mods = &event.keystroke.modifiers;
         let plain = !mods.modified();
         let (popover_open, has_candidates) = {
             let view = self.composer_view.read(cx);
@@ -1482,6 +1670,19 @@ impl AgentPanelView {
             true
         } else if mods.control && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("k") {
             self.focus_thread_search(window, cx);
+            true
+        } else if self.has_active_swarm()
+            && (mods.control || mods.platform)
+            && !mods.alt
+            && !mods.shift
+            && matches!(key, "1" | "2" | "3")
+        {
+            let tab = match key {
+                "2" => SwarmTab::Overview,
+                "3" => SwarmTab::Board,
+                _ => SwarmTab::Thread,
+            };
+            self.set_swarm_tab(tab, window, cx);
             true
         } else {
             mods.control
@@ -1654,11 +1855,22 @@ impl Render for AgentPanelView {
         .absolute()
         .inset_0();
 
+        let has_swarm = ready && !in_sub_agent && self.has_active_swarm();
+        let active_swarm_tab = if has_swarm {
+            self.active_swarm_tab
+        } else {
+            SwarmTab::Thread
+        };
+        let header_height = if has_swarm && self.layout_tier == PanelLayoutTier::Compact {
+            AGENT_HEADER_HEIGHT_PX + header::SWARM_COMPACT_SWITCHER_HEIGHT_PX
+        } else {
+            AGENT_HEADER_HEIGHT_PX
+        };
         let header = self.header.clone().cached(
             StyleRefinement::default()
                 .flex_none()
                 .w_full()
-                .h(px(AGENT_HEADER_HEIGHT_PX)),
+                .h(px(header_height)),
         );
 
         let timeline_stage = self.timeline.clone().cached(
@@ -1710,22 +1922,60 @@ impl Render for AgentPanelView {
 
         let rewind_bar_el = ready.then(|| self.render_rewind_bar(window, cx)).flatten();
 
-        let conversation_inner = div()
-            .id("agentConversationColumn")
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .w_full()
-            .when(self.layout_tier == PanelLayoutTier::Studio, |d| {
-                d.max_w(px(STUDIO_CONVERSATION_MAX_WIDTH_PX)).mx_auto()
-            })
-            .flex()
-            .flex_col()
-            .child(timeline_stage)
-            .children(streaming_tail)
-            .children(action_dock_el)
-            .children(rewind_bar_el)
-            .children(composer_el);
+        let main_column = match active_swarm_tab {
+            SwarmTab::Thread => div()
+                .id("agentConversationColumn")
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .w_full()
+                .when(self.layout_tier == PanelLayoutTier::Studio, |d| {
+                    d.max_w(px(STUDIO_CONVERSATION_MAX_WIDTH_PX)).mx_auto()
+                })
+                .flex()
+                .flex_col()
+                .child(timeline_stage)
+                .children(streaming_tail)
+                .children(action_dock_el)
+                .children(rewind_bar_el)
+                .children(composer_el),
+            SwarmTab::Overview => div()
+                .id("agentSwarmOverviewColumn")
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(
+                    self.swarm_overview.clone().cached(
+                        StyleRefinement::default()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .w_full(),
+                    ),
+                )
+                .children(action_dock_el),
+            SwarmTab::Board => div()
+                .id("agentSwarmBoardColumn")
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(
+                    self.swarm_board.clone().cached(
+                        StyleRefinement::default()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .w_full(),
+                    ),
+                )
+                .children(action_dock_el),
+        };
 
         let conversation_stage = div()
             .id("agentConversationStage")
@@ -1735,7 +1985,7 @@ impl Render for AgentPanelView {
             .h_full()
             .flex()
             .flex_col()
-            .child(conversation_inner);
+            .child(main_column);
 
         let vertical_divider = || div().flex_none().w(px(1.0)).h_full().bg(line);
 
@@ -3624,5 +3874,872 @@ mod tests {
         vcx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(vcx.read(|cx| timeline.read(cx).visual_cache_len()), 0);
         assert_eq!(vcx.read(|cx| timeline.read(cx).visual_cache_bytes()), 0);
+    }
+
+    #[gpui::test]
+    fn four_worker_swarm_ui_end_to_end_tabs_matrix_qa_bible_commands_and_caching(
+        cx: &mut TestAppContext,
+    ) {
+        use std::collections::BTreeSet;
+
+        use hikari_ai::swarm::{
+            BoardMessage, HonyaBibleEntry, HonyaCharacterEntry, HonyaTermPolicy, LineFieldMask,
+            LineFieldScope, QaArtifactKind, QaStatus, QaTimelineEntry, SignBlockScope,
+            SwarmBudgetSnapshot, SwarmCommand, SwarmEvent, SwarmGoal, SwarmGroup, SwarmModelRef,
+            SwarmPlan, SwarmRunState, SwarmScope, SwarmSnapshot, SwarmTaskItem, SwarmTaskStatus,
+            WorkerSnapshot, WorkerState, WorkerTokenUsage,
+        };
+        use hikari_ai::tasks::{AgentTask, TaskStatus};
+        use hikari_ai::thread::{AgentThread, ThreadRepository};
+
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("swarm-ui-e2e");
+        let project_dir = temp.0.join("ep04_project");
+        fs::create_dir_all(&project_dir).expect("project dir");
+        fs::write(
+            project_dir.join("CHARACTERS.md"),
+            "# Characters\n\n<!-- honya:data\n{\"characters\":[{\"jp_name\":\"フリーレン\",\"translated_name\":\"Frieren\",\"gender\":\"she/her\",\"honorific\":\"none\",\"speech_style\":\"calm archaic\"}]}\nhonya:data -->\n",
+        )
+        .expect("characters");
+
+        let threads_dir = temp.0.join("ai").join("threads");
+        {
+            let repo = ThreadRepository::open(&threads_dir);
+            let child = AgentThread {
+                id: "child-ts-signs".to_owned(),
+                title: "ts-signs".to_owned(),
+                updated: 20,
+                task: Some(AgentTask {
+                    id: "task-ts".to_owned(),
+                    parent: "swarm-parent".to_owned(),
+                    target: "signs".to_owned(),
+                    status: TaskStatus::Running,
+                    document_title: "ep04.ass".to_owned(),
+                    lines: vec![142],
+                    ..AgentTask::default()
+                }),
+                items: vec![json!({
+                    "kind": "ask",
+                    "ask": 701,
+                    "status": "open",
+                    "summary": "Install NotoSansJP-Bold?",
+                    "operation": "fonts.install"
+                })],
+                ..AgentThread::default()
+            };
+            let parent = AgentThread {
+                id: "swarm-parent".to_owned(),
+                title: "Ep 04 Production Swarm".to_owned(),
+                updated: 30,
+                kind: ThreadKind::Swarm,
+                swarm_workers: 4,
+                items: vec![
+                    json!({ "kind": "user", "text": "Run Episode 04 production swarm" }),
+                    json!({ "kind": "task", "task": "task-ts", "child": "child-ts-signs" }),
+                ],
+                ..AgentThread::default()
+            };
+            assert!(repo.save(&child));
+            assert!(repo.save(&parent));
+            repo.flush();
+        }
+
+        let host = Arc::new(TestHost::new(Some(
+            project_dir.to_str().expect("utf8 path"),
+        )));
+        let controller = build_ready_controller(host, temp.0.clone(), cx);
+        controller.open("swarm-parent");
+
+        let recorded_commands: Arc<Mutex<Vec<(String, SwarmCommand)>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let commands_sink = Arc::clone(&recorded_commands);
+        let ctrl_for_cmd = controller.clone();
+        controller.set_swarm_command_handler(Some(Arc::new(move |swarm_id, cmd| {
+            commands_sink
+                .lock()
+                .expect("commands")
+                .push((swarm_id.to_owned(), cmd.clone()));
+            let Some(mut snap) = ctrl_for_cmd.swarm_snapshot(swarm_id) else {
+                return Ok(());
+            };
+            match cmd {
+                SwarmCommand::PauseWorker { worker, .. } => {
+                    if let Some(w) = snap.workers.iter_mut().find(|w| w.name == *worker) {
+                        w.state = WorkerState::Paused;
+                        ctrl_for_cmd.apply_swarm_event(SwarmEvent::WorkerUpdated {
+                            swarm_id: swarm_id.to_owned(),
+                            worker: Box::new(w.clone()),
+                        });
+                    }
+                }
+                SwarmCommand::ResumeWorker { worker } => {
+                    if let Some(w) = snap.workers.iter_mut().find(|w| w.name == *worker) {
+                        w.state = WorkerState::Waiting;
+                        ctrl_for_cmd.apply_swarm_event(SwarmEvent::WorkerUpdated {
+                            swarm_id: swarm_id.to_owned(),
+                            worker: Box::new(w.clone()),
+                        });
+                    }
+                }
+                SwarmCommand::SwitchWorkerModel { target, model, .. } => {
+                    if let Some(w) = snap.workers.iter_mut().find(|w| w.name == *target) {
+                        w.model = model.clone();
+                        w.history_length += 1;
+                        ctrl_for_cmd.apply_swarm_event(SwarmEvent::WorkerUpdated {
+                            swarm_id: swarm_id.to_owned(),
+                            worker: Box::new(w.clone()),
+                        });
+                    }
+                }
+                SwarmCommand::KillWorker { worker, .. } => {
+                    if let Some(w) = snap.workers.iter_mut().find(|w| w.name == *worker) {
+                        w.state = WorkerState::Killed;
+                        ctrl_for_cmd.apply_swarm_event(SwarmEvent::WorkerUpdated {
+                            swarm_id: swarm_id.to_owned(),
+                            worker: Box::new(w.clone()),
+                        });
+                    }
+                }
+                SwarmCommand::StopAll { reason } => {
+                    ctrl_for_cmd.apply_swarm_event(SwarmEvent::StateChanged {
+                        swarm_id: swarm_id.to_owned(),
+                        state: SwarmRunState::Stopped,
+                        reason: reason.clone(),
+                    });
+                }
+                SwarmCommand::SetQaStatus {
+                    seq,
+                    artifact_index,
+                    status,
+                    note,
+                } => {
+                    let idx = artifact_index.unwrap_or(0);
+                    if let Some(entry) = snap
+                        .qa_timeline
+                        .iter_mut()
+                        .find(|e| e.seq == *seq && e.artifact_index == idx)
+                    {
+                        entry.status = *status;
+                        if *status == QaStatus::FixRequested {
+                            let next_seq = snap.board_head_seq + 1;
+                            let detail = note
+                                .as_deref()
+                                .unwrap_or("Please inspect and fix this artifact.");
+                            let msg = BoardMessage {
+                                seq: next_seq,
+                                timestamp_ms: 1_700_000_500,
+                                from: "user".to_owned(),
+                                channel: "#qa".to_owned(),
+                                mentions: vec![entry.worker.clone()],
+                                body: format!("@{} [fix #{}] {}", entry.worker, entry.seq, detail),
+                                artifact_seqs: None,
+                            };
+                            entry.fix_seq = Some(next_seq);
+                            ctrl_for_cmd.apply_swarm_event(SwarmEvent::BoardPosted {
+                                swarm_id: swarm_id.to_owned(),
+                                message: msg,
+                            });
+                        }
+                        ctrl_for_cmd.apply_swarm_event(SwarmEvent::QaUpdated {
+                            swarm_id: swarm_id.to_owned(),
+                            entry: entry.clone(),
+                        });
+                    }
+                }
+                SwarmCommand::UpdateHonyaTerm { entry } => {
+                    if let Some(slot) = snap.honya_bible.iter_mut().find(|e| e.term == entry.term) {
+                        *slot = entry.clone();
+                    } else {
+                        snap.honya_bible.push(entry.clone());
+                    }
+                    ctrl_for_cmd.apply_swarm_event(SwarmEvent::HonyaUpdated {
+                        swarm_id: swarm_id.to_owned(),
+                        entries: snap.honya_bible,
+                        snapshot: None,
+                    });
+                }
+                SwarmCommand::PostMessage {
+                    from,
+                    channel,
+                    to,
+                    body,
+                } => {
+                    let next_seq = snap.board_head_seq + 1;
+                    ctrl_for_cmd.apply_swarm_event(SwarmEvent::BoardPosted {
+                        swarm_id: swarm_id.to_owned(),
+                        message: BoardMessage {
+                            seq: next_seq,
+                            timestamp_ms: 1_700_000_600,
+                            from: from.clone().unwrap_or_else(|| "user".to_owned()),
+                            channel: channel.clone().unwrap_or_else(|| "#general".to_owned()),
+                            mentions: to.clone().unwrap_or_default(),
+                            body: body.clone(),
+                            artifact_seqs: None,
+                        },
+                    });
+                }
+                SwarmCommand::PauseAll => {
+                    ctrl_for_cmd.apply_swarm_event(SwarmEvent::StateChanged {
+                        swarm_id: swarm_id.to_owned(),
+                        state: SwarmRunState::Paused,
+                        reason: None,
+                    });
+                }
+                SwarmCommand::ResumeAll => {
+                    ctrl_for_cmd.apply_swarm_event(SwarmEvent::StateChanged {
+                        swarm_id: swarm_id.to_owned(),
+                        state: SwarmRunState::Running,
+                        reason: None,
+                    });
+                }
+            }
+            Ok(())
+        })));
+
+        let initial_snapshot = SwarmSnapshot {
+            swarm_id: "swarm-ep04".to_owned(),
+            session_id: "swarm-parent".to_owned(),
+            title: "Ep 04 Production Swarm".to_owned(),
+            state: SwarmRunState::Running,
+            coordinator_model: SwarmModelRef {
+                provider_id: "openai".to_owned(),
+                model: "gpt-test".to_owned(),
+            },
+            coordinator_mode: "auto".to_owned(),
+            max_active_workers: 6,
+            plan: Some(SwarmPlan {
+                goal: SwarmGoal {
+                    title: "Ship Episode 04".to_owned(),
+                    line: "Translate dialogue, match signs, pass visual QC".to_owned(),
+                },
+                groups: vec![
+                    SwarmGroup {
+                        id: "g-tl".to_owned(),
+                        title: "Dialogue Translation".to_owned(),
+                        status: SwarmTaskStatus::InProgress,
+                        task_ids: vec!["t-act1".to_owned(), "t-act2".to_owned()],
+                    },
+                    SwarmGroup {
+                        id: "g-ts".to_owned(),
+                        title: "Typesetting & Signs".to_owned(),
+                        status: SwarmTaskStatus::InProgress,
+                        task_ids: vec!["t-signs".to_owned()],
+                    },
+                    SwarmGroup {
+                        id: "g-qc".to_owned(),
+                        title: "QC Verification".to_owned(),
+                        status: SwarmTaskStatus::Pending,
+                        task_ids: vec!["t-qc".to_owned()],
+                    },
+                ],
+                tasks: vec![
+                    SwarmTaskItem {
+                        id: "t-act1".to_owned(),
+                        title: "Translate Act 1".to_owned(),
+                        status: SwarmTaskStatus::Done,
+                        owner: Some("tl-act1".to_owned()),
+                        group_id: Some("g-tl".to_owned()),
+                        note: None,
+                    },
+                    SwarmTaskItem {
+                        id: "t-act2".to_owned(),
+                        title: "Translate Act 2".to_owned(),
+                        status: SwarmTaskStatus::InProgress,
+                        owner: Some("tl-act2".to_owned()),
+                        group_id: Some("g-tl".to_owned()),
+                        note: None,
+                    },
+                    SwarmTaskItem {
+                        id: "t-signs".to_owned(),
+                        title: "Match 14 signs".to_owned(),
+                        status: SwarmTaskStatus::InProgress,
+                        owner: Some("ts-signs".to_owned()),
+                        group_id: Some("g-ts".to_owned()),
+                        note: None,
+                    },
+                    SwarmTaskItem {
+                        id: "t-qc".to_owned(),
+                        title: "Full QC pass".to_owned(),
+                        status: SwarmTaskStatus::Pending,
+                        owner: Some("qc-pass".to_owned()),
+                        group_id: Some("g-qc".to_owned()),
+                        note: None,
+                    },
+                ],
+            }),
+            workers: vec![
+                WorkerSnapshot {
+                    name: "tl-act1".to_owned(),
+                    role: "translator".to_owned(),
+                    spawned_by: Some("coordinator".to_owned()),
+                    model: SwarmModelRef {
+                        provider_id: "anthropic".to_owned(),
+                        model: "claude-sonnet-4-6".to_owned(),
+                    },
+                    mode: "auto".to_owned(),
+                    state: WorkerState::Waiting,
+                    scope: SwarmScope::LineField(LineFieldScope {
+                        document: 1,
+                        lines: BTreeSet::new(),
+                        line_range: Some((1, 170)),
+                        fields: LineFieldMask::TEXT.union(LineFieldMask::TRANSLATION),
+                    }),
+                    scope_label: "ep04.ass L1..170 (text)".to_owned(),
+                    channels: vec!["#general".to_owned(), "#translation".to_owned()],
+                    tokens: WorkerTokenUsage {
+                        input_tokens: 4_000,
+                        output_tokens: 1_500,
+                        total_tokens: 5_500,
+                        cost_usd: 0.18,
+                    },
+                    read_seq: 1,
+                    last_post_seq: 1,
+                    current_task: Some("Act 1 done".to_owned()),
+                    history_length: 4,
+                },
+                WorkerSnapshot {
+                    name: "tl-act2".to_owned(),
+                    role: "translator".to_owned(),
+                    spawned_by: Some("coordinator".to_owned()),
+                    model: SwarmModelRef {
+                        provider_id: "anthropic".to_owned(),
+                        model: "claude-sonnet-4-6".to_owned(),
+                    },
+                    mode: "auto".to_owned(),
+                    state: WorkerState::Working,
+                    scope: SwarmScope::LineField(LineFieldScope {
+                        document: 1,
+                        lines: BTreeSet::new(),
+                        line_range: Some((171, 340)),
+                        fields: LineFieldMask::TEXT.union(LineFieldMask::TRANSLATION),
+                    }),
+                    scope_label: "ep04.ass L171..340 (text)".to_owned(),
+                    channels: vec!["#general".to_owned(), "#translation".to_owned()],
+                    tokens: WorkerTokenUsage {
+                        input_tokens: 3_200,
+                        output_tokens: 900,
+                        total_tokens: 4_100,
+                        cost_usd: 0.14,
+                    },
+                    read_seq: 1,
+                    last_post_seq: 0,
+                    current_task: Some("Translating L210..260".to_owned()),
+                    history_length: 3,
+                },
+                WorkerSnapshot {
+                    name: "ts-signs".to_owned(),
+                    role: "typesetter".to_owned(),
+                    spawned_by: Some("coordinator".to_owned()),
+                    model: SwarmModelRef {
+                        provider_id: "openai".to_owned(),
+                        model: "gpt-6.3-astra".to_owned(),
+                    },
+                    mode: "auto".to_owned(),
+                    state: WorkerState::Working,
+                    scope: SwarmScope::SignBlock(SignBlockScope {
+                        document: 1,
+                        blocks: BTreeSet::from(["sign-billboard".to_owned()]),
+                        allowed_styles: BTreeSet::from(["Sign-Neon".to_owned()]),
+                        time_range: None,
+                        may_insert: true,
+                        may_edit_own_lines: true,
+                    }),
+                    scope_label: "14 signs (Sign-Neon)".to_owned(),
+                    channels: vec!["#general".to_owned(), "#qa".to_owned()],
+                    tokens: WorkerTokenUsage {
+                        input_tokens: 6_000,
+                        output_tokens: 2_000,
+                        total_tokens: 8_000,
+                        cost_usd: 0.31,
+                    },
+                    read_seq: 2,
+                    last_post_seq: 2,
+                    current_task: Some("Billboard perspective L142".to_owned()),
+                    history_length: 5,
+                },
+                WorkerSnapshot {
+                    name: "qc-pass".to_owned(),
+                    role: "qc".to_owned(),
+                    spawned_by: Some("coordinator".to_owned()),
+                    model: SwarmModelRef {
+                        provider_id: "google".to_owned(),
+                        model: "gemini-3.8-flash".to_owned(),
+                    },
+                    mode: "auto".to_owned(),
+                    state: WorkerState::Waiting,
+                    scope: SwarmScope::ReadOnly,
+                    scope_label: "read-only".to_owned(),
+                    channels: vec!["#general".to_owned(), "#qa".to_owned()],
+                    tokens: WorkerTokenUsage::default(),
+                    read_seq: 2,
+                    last_post_seq: 0,
+                    current_task: None,
+                    history_length: 1,
+                },
+            ],
+            board_head_seq: 2,
+            board: vec![
+                BoardMessage {
+                    seq: 1,
+                    timestamp_ms: 1_700_000_100,
+                    from: "coordinator".to_owned(),
+                    channel: "#translation".to_owned(),
+                    mentions: vec!["tl-act1".to_owned(), "tl-act2".to_owned()],
+                    body: "@tl-act1 @tl-act2 translate ep04.ass using locked Honya glossary."
+                        .to_owned(),
+                    artifact_seqs: None,
+                },
+                BoardMessage {
+                    seq: 2,
+                    timestamp_ms: 1_700_000_200,
+                    from: "ts-signs".to_owned(),
+                    channel: "#qa".to_owned(),
+                    mentions: vec!["coordinator".to_owned(), "qc-pass".to_owned()],
+                    body: "Rendered billboard sign at 04:12.40 L142.".to_owned(),
+                    artifact_seqs: Some(vec![2]),
+                },
+            ],
+            qa_timeline: vec![
+                QaTimelineEntry {
+                    seq: 2,
+                    artifact_index: 0,
+                    worker: "ts-signs".to_owned(),
+                    kind: QaArtifactKind::Screenshot,
+                    uri: "hikari://clips/sign-142.png".to_owned(),
+                    timestamp_ms: 252_400,
+                    line_id: Some(142),
+                    caption: "Neon billboard sign".to_owned(),
+                    status: QaStatus::Pending,
+                    fix_seq: None,
+                },
+                QaTimelineEntry {
+                    seq: 2,
+                    artifact_index: 1,
+                    worker: "ts-signs".to_owned(),
+                    kind: QaArtifactKind::Clip,
+                    uri: "hikari://clips/pan-210.mp4".to_owned(),
+                    timestamp_ms: 488_120,
+                    line_id: Some(210),
+                    caption: "Moving train pan".to_owned(),
+                    status: QaStatus::Pending,
+                    fix_seq: None,
+                },
+            ],
+            honya_bible: vec![
+                HonyaBibleEntry {
+                    term: "魔王".to_owned(),
+                    translation: "Demon King".to_owned(),
+                    policy: HonyaTermPolicy::Locked,
+                    notes: Some("Title used throughout show".to_owned()),
+                    proposed_by: Some("tl-act1".to_owned()),
+                    conflict: false,
+                },
+                HonyaBibleEntry {
+                    term: "結界".to_owned(),
+                    translation: "Barrier".to_owned(),
+                    policy: HonyaTermPolicy::Preferred,
+                    notes: Some("tl-act2 proposed Ward".to_owned()),
+                    proposed_by: Some("tl-act1".to_owned()),
+                    conflict: true,
+                },
+            ],
+            honya: None,
+            honya_characters: vec![HonyaCharacterEntry {
+                name: "フェルン".to_owned(),
+                translated_name: "Fern".to_owned(),
+                pronouns: Some("she/her".to_owned()),
+                honorific: Some("-sama".to_owned()),
+                speech_style: Some("polite desu/masu".to_owned()),
+                notes: None,
+            }],
+            budget: SwarmBudgetSnapshot {
+                input_tokens: 13_200,
+                output_tokens: 4_400,
+                total_tokens: 17_600,
+                spent_usd: 0.63,
+                max_tokens: Some(200_000),
+                max_cost_usd: Some(5.0),
+                daily_remaining_usd: Some(9.37),
+                exceeded: false,
+                exceeded_reason: None,
+            },
+            reason: None,
+        };
+        controller.apply_swarm_event(SwarmEvent::Snapshot {
+            swarm_id: "swarm-ep04".to_owned(),
+            snapshot: Box::new(initial_snapshot),
+        });
+
+        let timeline_actions: Arc<Mutex<Vec<TimelineAction>>> = Arc::new(Mutex::new(Vec::new()));
+        let timeline_actions_cb = Arc::clone(&timeline_actions);
+        let locked_terms: Arc<Mutex<Vec<HonyaBibleEntry>>> = Arc::new(Mutex::new(Vec::new()));
+        let locked_terms_cb = Arc::clone(&locked_terms);
+
+        let controller_for_view = controller.clone();
+        let (panel, vcx) = cx.add_window_view(move |window, cx| {
+            let mut view = AgentPanelView::new(controller_for_view, window, cx);
+            view.set_timeline_action(
+                Arc::new(move |action, _| {
+                    timeline_actions_cb.lock().expect("actions").push(action);
+                    true
+                }),
+                cx,
+            );
+            view.set_honya_lock_callback(
+                Arc::new(move |entry, _| {
+                    locked_terms_cb.lock().expect("locks").push(entry.clone());
+                }),
+                cx,
+            );
+            view
+        });
+
+        let settle = |vcx: &mut VisualTestContext| {
+            for _ in 0..3 {
+                vcx.update(|window, cx| window.draw(cx).clear(cx));
+                vcx.run_until_parked();
+            }
+        };
+
+        for width in [340.0, 680.0, 1000.0] {
+            vcx.simulate_resize(size(px(width), px(640.0)));
+            settle(vcx);
+            let expected_tier = PanelLayoutTier::from_width(px(width));
+            assert_eq!(vcx.read(|cx| panel.read(cx).layout_tier()), expected_tier);
+        }
+
+        vcx.update(|window, cx| {
+            let focus = panel.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+        vcx.simulate_keystrokes("ctrl-2");
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).active_swarm_tab()),
+            SwarmTab::Overview
+        );
+
+        vcx.simulate_keystrokes("ctrl-3");
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).active_swarm_tab()),
+            SwarmTab::Board
+        );
+
+        vcx.simulate_keystrokes("ctrl-1");
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).active_swarm_tab()),
+            SwarmTab::Thread
+        );
+
+        vcx.simulate_keystrokes("ctrl-2");
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).active_swarm_tab()),
+            SwarmTab::Overview
+        );
+
+        let groups = vcx.read(|cx| {
+            panel
+                .read(cx)
+                .swarm_overview_view()
+                .read(cx)
+                .outcome_groups()
+        });
+        let stages: Vec<OutcomeStage> = groups.iter().map(|g| g.stage.clone()).collect();
+        assert_eq!(
+            stages,
+            vec![
+                OutcomeStage::Translation,
+                OutcomeStage::Typesetting,
+                OutcomeStage::Qc,
+            ]
+        );
+        assert_eq!(groups[0].workers.len(), 2);
+        assert_eq!(groups[1].workers.len(), 1);
+        assert_eq!(groups[2].workers.len(), 1);
+
+        let dock_attribution = vcx.read(|cx| {
+            let dock = panel.read(cx).action_dock_view().read(cx);
+            (
+                dock.pending_count(),
+                dock.active_entry().and_then(|e| e.from_child.clone()),
+            )
+        });
+        assert_eq!(dock_attribution, (1, Some("ts-signs".to_owned())));
+
+        let overview = vcx.read(|cx| panel.read(cx).swarm_overview_view().clone());
+        let board = vcx.read(|cx| panel.read(cx).swarm_board_view().clone());
+
+        let timeline_renders_before_swarm =
+            vcx.read(|cx| panel.read(cx).timeline_view().read(cx).render_count());
+        let overview_renders_before_swarm = vcx.read(|cx| overview.read(cx).render_count());
+        controller.apply_swarm_event(SwarmEvent::BudgetUpdated {
+            swarm_id: "swarm-ep04".to_owned(),
+            budget: SwarmBudgetSnapshot {
+                input_tokens: 14_000,
+                output_tokens: 4_800,
+                total_tokens: 18_800,
+                spent_usd: 0.68,
+                max_tokens: Some(200_000),
+                max_cost_usd: Some(5.0),
+                daily_remaining_usd: Some(9.32),
+                exceeded: false,
+                exceeded_reason: None,
+            },
+        });
+        settle(vcx);
+        assert!(
+            vcx.read(|cx| overview.read(cx).render_count()) > overview_renders_before_swarm,
+            "SwarmChanged must update SwarmOverviewView"
+        );
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).timeline_view().read(cx).render_count()),
+            timeline_renders_before_swarm,
+            "SwarmChanged must not rebuild unrelated cached TimelineView"
+        );
+
+        let (merged_terms, merged_chars) = HonyaBibleDrawerState::merged_entries(
+            &controller,
+            &controller.active_swarm_snapshot().expect("snap"),
+        );
+        assert_eq!(merged_terms.len(), 2);
+        assert_eq!(merged_chars.len(), 2);
+
+        let overview_before_stream = vcx.read(|cx| overview.read(cx).render_count());
+        let board_before_stream = vcx.read(|cx| board.read(cx).render_count());
+        let engine = controller.engine().expect("engine");
+        assert!(engine.begin_session_stream("swarm-parent"));
+        vcx.run_until_parked();
+        engine.handle_session_update(&json!({
+            "sessionId": "swarm-parent",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Coordinator status note." }
+            }
+        }));
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| overview.read(cx).render_count()),
+            overview_before_stream,
+            "StreamChunk must not rebuild cached SwarmOverviewView"
+        );
+        assert_eq!(
+            vcx.read(|cx| board.read(cx).render_count()),
+            board_before_stream,
+            "StreamChunk must not rebuild cached SwarmBoardView"
+        );
+        engine.end_session_stream("swarm-parent");
+        settle(vcx);
+
+        vcx.update(|_, cx| {
+            overview.update(cx, |ov, cx| {
+                ov.jump_qa_entry(2, 0, cx);
+                ov.approve_qa_entry(2, 1, cx);
+                ov.request_fix_qa_entry(2, 0, "Lower blur to 1.4", cx);
+            });
+        });
+        settle(vcx);
+
+        assert_eq!(
+            *timeline_actions.lock().expect("actions"),
+            vec![
+                TimelineAction::SeekVideoMs(252_400),
+                TimelineAction::SelectGridLine { line_number: 142 },
+            ]
+        );
+        let snap_after_qa = controller
+            .active_swarm_snapshot()
+            .expect("snapshot after qa");
+        assert_eq!(snap_after_qa.qa_timeline[1].status, QaStatus::Approved);
+        assert_eq!(snap_after_qa.qa_timeline[0].status, QaStatus::FixRequested);
+        assert!(
+            snap_after_qa
+                .board
+                .iter()
+                .any(|m| m.body.contains("@ts-signs") && m.body.contains("Lower blur to 1.4")),
+            "Request Fix must roundtrip a targeted @ts-signs post onto the Shared Board"
+        );
+
+        let conflict_term = snap_after_qa
+            .honya_bible
+            .iter()
+            .find(|e| e.conflict)
+            .cloned()
+            .expect("conflict term");
+        vcx.update(|_, cx| {
+            overview.update(cx, |ov, cx| ov.lock_honya_term(&conflict_term, cx));
+        });
+        settle(vcx);
+        assert_eq!(locked_terms.lock().expect("locks").len(), 1);
+        assert_eq!(
+            locked_terms.lock().expect("locks")[0].policy,
+            HonyaTermPolicy::Locked
+        );
+        assert!(
+            !controller
+                .active_swarm_snapshot()
+                .expect("snap")
+                .honya_bible
+                .iter()
+                .any(|e| e.conflict),
+            "Locking the conflict entry must clear its conflict state"
+        );
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.open_swarm_worker_model_picker(
+                    "swarm-ep04".to_owned(),
+                    "tl-act1".to_owned(),
+                    Bounds::default(),
+                    window,
+                    cx,
+                );
+            });
+            let picker = panel.read(cx).model_picker.clone();
+            picker.update(cx, |_, cx| {
+                cx.emit(ModelPickerEvent::Chosen("openai\tgpt-test".to_owned()));
+            });
+        });
+        settle(vcx);
+        assert_eq!(
+            controller
+                .active_swarm_snapshot()
+                .expect("snap")
+                .workers
+                .iter()
+                .find(|w| w.name == "tl-act1")
+                .expect("tl-act1")
+                .model,
+            SwarmModelRef {
+                provider_id: "openai".to_owned(),
+                model: "gpt-test".to_owned(),
+            }
+        );
+
+        vcx.update(|_, cx| {
+            overview.update(cx, |ov, cx| ov.pause_or_resume_worker("tl-act2", cx));
+        });
+        settle(vcx);
+        assert_eq!(
+            controller
+                .active_swarm_snapshot()
+                .expect("snap")
+                .workers
+                .iter()
+                .find(|w| w.name == "tl-act2")
+                .expect("tl-act2")
+                .state,
+            WorkerState::Paused
+        );
+
+        vcx.update(|_, cx| {
+            overview.update(cx, |ov, cx| ov.pause_or_resume_worker("tl-act2", cx));
+        });
+        settle(vcx);
+        assert_eq!(
+            controller
+                .active_swarm_snapshot()
+                .expect("snap")
+                .workers
+                .iter()
+                .find(|w| w.name == "tl-act2")
+                .expect("tl-act2")
+                .state,
+            WorkerState::Waiting
+        );
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.inspect_swarm_worker("ts-signs".to_owned(), window, cx)
+            });
+        });
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).active_swarm_tab()),
+            SwarmTab::Board
+        );
+        assert_eq!(
+            vcx.read(|cx| board.read(cx).worker_filter().map(str::to_owned)),
+            Some("ts-signs".to_owned())
+        );
+        assert!(vcx.read(|cx| {
+            board
+                .read(cx)
+                .visible_messages()
+                .iter()
+                .all(|m| m.from == "ts-signs" || m.mentions.iter().any(|x| x == "ts-signs"))
+        }));
+
+        vcx.update(|_, cx| {
+            board.update(cx, |b, cx| {
+                assert!(b.post_steer(Some("ts-signs"), "Nudge 4px up", cx));
+            });
+        });
+        settle(vcx);
+        assert!(
+            controller
+                .active_swarm_snapshot()
+                .expect("snap")
+                .board
+                .iter()
+                .any(|m| m.body == "@ts-signs Nudge 4px up")
+        );
+
+        vcx.update(|_, cx| {
+            overview.update(cx, |ov, cx| {
+                ov.kill_worker("qc-pass", cx);
+                ov.emergency_stop_all(cx);
+            });
+        });
+        settle(vcx);
+        let final_snap = controller.active_swarm_snapshot().expect("final snap");
+        assert_eq!(
+            final_snap
+                .workers
+                .iter()
+                .find(|w| w.name == "qc-pass")
+                .expect("qc-pass")
+                .state,
+            WorkerState::Killed
+        );
+        assert_eq!(final_snap.state, SwarmRunState::Stopped);
+
+        let commands = recorded_commands.lock().expect("commands");
+        assert!(commands.iter().any(|(_, c)| matches!(c, SwarmCommand::SwitchWorkerModel { target, .. } if target == "tl-act1")));
+        assert!(commands.iter().any(
+            |(_, c)| matches!(c, SwarmCommand::PauseWorker { worker, .. } if worker == "tl-act2")
+        ));
+        assert!(commands.iter().any(
+            |(_, c)| matches!(c, SwarmCommand::ResumeWorker { worker } if worker == "tl-act2")
+        ));
+        assert!(commands.iter().any(
+            |(_, c)| matches!(c, SwarmCommand::KillWorker { worker, .. } if worker == "qc-pass")
+        ));
+        assert!(
+            commands
+                .iter()
+                .any(|(_, c)| matches!(c, SwarmCommand::StopAll { .. }))
+        );
+
+        for builtin in [
+            BuiltinTheme::Light,
+            BuiltinTheme::Dark,
+            BuiltinTheme::HighContrastWhite,
+            BuiltinTheme::HighContrastBlack,
+        ] {
+            vcx.update(|_, cx| {
+                apply_to_gpui(
+                    "test",
+                    builtin_resolved(builtin, &ThemePicks::default()),
+                    cx,
+                );
+            });
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+        }
     }
 }

@@ -458,6 +458,20 @@ describe("$swarm runtime", () => {
         expect(statusRes.structuredContent?.title).toBe("Ep 04 Swarm");
         expect((statusRes.structuredContent?.workers as unknown[]).length).toBe(1);
 
+        const pauseWorkerRes = await hostPeer.request(Method.swarmCommand, {
+            swarmId: runtime.swarmId,
+            command: { command: "pause_worker", worker: "tl-1", reason: "check glossary" },
+        }) as { ok: boolean; worker: { state: string } };
+        expect(pauseWorkerRes.ok).toBe(true);
+        expect(pauseWorkerRes.worker.state).toBe("paused");
+
+        const resumeWorkerRes = await hostPeer.request(Method.swarmCommand, {
+            swarmId: runtime.swarmId,
+            command: { command: "resume_worker", worker: "tl-1" },
+        }) as { ok: boolean; worker: { state: string } };
+        expect(resumeWorkerRes.ok).toBe(true);
+        expect(resumeWorkerRes.worker.state).toBe("waiting");
+
         const cmdRes = await hostPeer.request(Method.swarmCommand, {
             swarmId: runtime.swarmId,
             command: { command: "stop_all", reason: "host stop" },
