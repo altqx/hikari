@@ -398,7 +398,7 @@ pub(crate) fn build_dock(
     }
     let shell = shell_window_of(window.window_handle().window_id(), cx).unwrap_or(WindowId(0));
     let catalog = PanelCatalog::new();
-    let metas: Vec<_> = cx
+    let mut metas: Vec<_> = cx
         .try_global::<PanelRegistrationStore>()
         .map(|store| {
             let runtime = i18n.read(cx).runtime();
@@ -415,6 +415,7 @@ pub(crate) fn build_dock(
                 .collect()
         })
         .unwrap_or_default();
+    plugin_panels::apply_meta(&mut metas, cx);
 
     let folder = folder(cx);
     let window_width = f32::from(window.bounds().size.width);

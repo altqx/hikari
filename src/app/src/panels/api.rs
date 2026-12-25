@@ -186,10 +186,10 @@ fn panels_of(workspace: &Entity<DockWorkspace>, cx: &mut App) -> Vec<PanelStatus
             }
             let title = if let Some(entry) = ws.catalog().get(name) {
                 entry.title()
-            } else if let Some(meta) = ws.panel_meta(name) {
-                meta.title
             } else if let Some(panel) = plugin {
                 panel.title.clone().into()
+            } else if let Some(meta) = ws.panel_meta(name) {
+                meta.title
             } else {
                 let panel = registered.iter().find(|panel| panel.name == *name)?;
                 let i18n = i18n(cx)?;
