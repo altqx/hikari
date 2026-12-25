@@ -137,6 +137,12 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `generated.remove` | write | 1 | 0.1.0 | Removes the effect and motion blocks of these Lines of a .hss as one undo step. The Lines stay as ordinary ones. |
 | `generated.reroll` | write | 1 | 0.1.0 | Gives the blocks that make Lines in a .hss a new seed as one undo step, so what they draw at random changes. |
 | `generated.update_rules` | write | 1 | 0.1.0 | Moves a .hss to this version's rules for generated Lines as one undo step. |
+| `fonts.list` | read | 1 | 0.1.0 | Lists available system, project-folder, and document-attached font faces with style traits, variable axes, and script support. |
+| `fonts.audit` | read | 1 | 0.1.0 | Audits the active Document's styles and dialogue lines for missing font families, missing glyphs with affected Line ids, faux bold or italic mismatches, and unused attached fonts. |
+| `fonts.check_coverage` | read | 1 | 0.1.0 | Checks whether candidate font families cover a given text string or Unicode script, returning exact covered and missing codepoints. |
+| `fonts.search` | read | 1 | 0.1.0 | Searches available system, project, and attached fonts by family substring, script or text coverage, weight, italic, and classification traits, returning bounded ranked results. |
+| `fonts.collect` | write | 1 | 0.1.0 | Collects required fonts for the active Document or named families into a confined workspace project font directory, staging writes through AI review when reviewed. |
+| `fonts.attach` | write | 1 | 0.1.0 | Attaches discovered or workspace-confined font files to the active Document and/or prunes unused or named font attachments in a single atomic undo step recorded in AI review. |
 
 ### `documents.list`
 
@@ -3119,6 +3125,288 @@ Moves a .hss to this version's rules for generated Lines as one undo step.
 | --- | --- | --- | --- |
 | `revision` | [Revision](#revision) | yes |  |
 | `changed` | boolean | yes | False when the file has them already. |
+
+### `fonts.list`
+
+Read. Since version 1.
+
+Lists available system, project-folder, and document-attached font faces with style traits, variable axes, and script support.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `sources` | array of one of `system`, `project` or `attached` |  | Filter by source tier; defaults to all tiers. |
+| `family` | string |  | Optional case-insensitive family substring filter. Not empty. |
+| `offset` | integer |  | Defaults to 0. At least 0. |
+| `limit` | integer |  | Defaults to 200. From 1 to 500. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `total` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+| `projectFolders` | array of string | yes |  |
+| `faces` | array of objects | yes |  |
+| `faces[].family` | string | yes |  |
+| `faces[].families` | array of string | yes |  |
+| `faces[].style` | string | yes |  |
+| `faces[].postscriptName` | string | yes |  |
+| `faces[].weight` | integer | yes |  |
+| `faces[].width` | integer | yes |  |
+| `faces[].italic` | boolean | yes |  |
+| `faces[].monospace` | boolean | yes |  |
+| `faces[].category` | one of `serif`, `sans`, `monospace`, `display`, `script` or `unknown` | yes |  |
+| `faces[].source` | one of `system`, `project` or `attached` | yes |  |
+| `faces[].file` | string | yes |  |
+| `faces[].faceIndex` | integer | yes | At least 0. |
+| `faces[].variableAxes` | array of objects | yes |  |
+| `faces[].variableAxes[].tag` | string | yes |  |
+| `faces[].variableAxes[].name` | string | yes |  |
+| `faces[].variableAxes[].min` | number | yes |  |
+| `faces[].variableAxes[].default` | number | yes |  |
+| `faces[].variableAxes[].max` | number | yes |  |
+| `faces[].scripts` | array of string | yes |  |
+
+### `fonts.audit`
+
+Read. Since version 1.
+
+Audits the active Document's styles and dialogue lines for missing font families, missing glyphs with affected Line ids, faux bold or italic mismatches, and unused attached fonts.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `includeUnusedStyles` | boolean |  | Also audit styles with no dialogue lines; defaults to true. |
+| `maxMissingGlyphs` | integer |  | Cap on missing glyph entries returned; defaults to 200. From 1 to 1000. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `ok` | boolean | yes |  |
+| `summary` | object | yes |  |
+| `summary.stylesCount` | integer | yes | At least 0. |
+| `summary.usedFamiliesCount` | integer | yes | At least 0. |
+| `summary.missingFamiliesCount` | integer | yes | At least 0. |
+| `summary.missingGlyphsCount` | integer | yes | At least 0. |
+| `summary.fauxStylesCount` | integer | yes | At least 0. |
+| `summary.attachedFontsCount` | integer | yes | At least 0. |
+| `summary.unusedAttachmentsCount` | integer | yes | At least 0. |
+| `usedFonts` | array of objects | yes |  |
+| `usedFonts[].family` | string | yes |  |
+| `usedFonts[].styles` | array of string | yes |  |
+| `usedFonts[].lineCount` | integer | yes | At least 0. |
+| `usedFonts[].available` | boolean | yes |  |
+| `usedFonts[].sources` | array of string | yes |  |
+| `usedFonts[].variants` | array of objects | yes |  |
+| `usedFonts[].variants[].bold` | integer | yes |  |
+| `usedFonts[].variants[].italic` | boolean | yes |  |
+| `usedFonts[].variants[].lineCount` | integer | yes | At least 0. |
+| `usedFonts[].variants[].fauxBold` | boolean | yes |  |
+| `usedFonts[].variants[].fauxItalic` | boolean | yes |  |
+| `missingFamilies` | array of objects | yes |  |
+| `missingFamilies[].family` | string | yes |  |
+| `missingFamilies[].styles` | array of string | yes |  |
+| `missingFamilies[].lineIds` | array of [LineId](#lineid) | yes |  |
+| `missingFamilies[].lineCount` | integer | yes | At least 0. |
+| `missingGlyphs` | array of objects | yes |  |
+| `missingGlyphs[].family` | string | yes |  |
+| `missingGlyphs[].codepoint` | string | yes |  |
+| `missingGlyphs[].char` | string | yes |  |
+| `missingGlyphs[].lineIds` | array of [LineId](#lineid) | yes |  |
+| `missingGlyphs[].count` | integer | yes | At least 1. |
+| `fauxStyles` | array of objects | yes |  |
+| `fauxStyles[].family` | string | yes |  |
+| `fauxStyles[].requestedWeight` | integer | yes |  |
+| `fauxStyles[].requestedItalic` | boolean | yes |  |
+| `fauxStyles[].fauxBold` | boolean | yes |  |
+| `fauxStyles[].fauxItalic` | boolean | yes |  |
+| `fauxStyles[].styles` | array of string | yes |  |
+| `fauxStyles[].lineIds` | array of [LineId](#lineid) | yes |  |
+| `attachedFonts` | array of objects | yes |  |
+| `attachedFonts[].name` | string | yes |  |
+| `attachedFonts[].families` | array of string | yes |  |
+| `attachedFonts[].size` | integer | yes | At least 0. |
+| `attachedFonts[].used` | boolean | yes |  |
+| `unusedAttachments` | array of objects | yes |  |
+| `unusedAttachments[].name` | string | yes |  |
+| `unusedAttachments[].families` | array of string | yes |  |
+| `unusedAttachments[].size` | integer | yes | At least 0. |
+
+### `fonts.check_coverage`
+
+Read. Since version 1.
+
+Checks whether candidate font families cover a given text string or Unicode script, returning exact covered and missing codepoints.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `families` | array of string | yes | Candidate font family names to check. 1 to 50 items. |
+| `text` | string |  | Text whose distinct characters to verify. |
+| `scripts` | array of string |  | Named Unicode scripts to verify (e.g. latin, vietnamese, cjk, thai, cyrillic, symbols). |
+| `bold` | boolean |  | Prefer a bold face when selecting among variants. |
+| `italic` | boolean |  | Prefer an italic face when selecting among variants. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `checkedCount` | integer | yes | At least 0. |
+| `results` | array of objects | yes |  |
+| `results[].family` | string | yes |  |
+| `results[].available` | boolean | yes |  |
+| `results[].source` | one of `system`, `project` or `attached` |  |  |
+| `results[].coversAll` | boolean | yes |  |
+| `results[].coverageRatio` | number | yes |  |
+| `results[].coveredCount` | integer | yes | At least 0. |
+| `results[].missingCount` | integer | yes | At least 0. |
+| `results[].coveredCodepoints` | array of objects | yes |  |
+| `results[].coveredCodepoints[].codepoint` | string | yes |  |
+| `results[].coveredCodepoints[].char` | string | yes |  |
+| `results[].missingCodepoints` | array of objects | yes |  |
+| `results[].missingCodepoints[].codepoint` | string | yes |  |
+| `results[].missingCodepoints[].char` | string | yes |  |
+| `results[].scriptsCovered` | array of string | yes |  |
+| `results[].scriptsMissing` | array of string | yes |  |
+
+### `fonts.search`
+
+Read. Since version 1.
+
+Searches available system, project, and attached fonts by family substring, script or text coverage, weight, italic, and classification traits, returning bounded ranked results.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `query` | string |  | Optional family or style substring query. |
+| `text` | string |  | Optional text that matching fonts should cover. |
+| `scripts` | array of string |  | Optional required script names (e.g. latin, cjk, thai, vietnamese, symbols). |
+| `sources` | array of one of `system`, `project` or `attached` |  |  |
+| `minWeight` | integer |  | From 100 to 1000. |
+| `maxWeight` | integer |  | From 100 to 1000. |
+| `italic` | boolean |  |  |
+| `monospace` | boolean |  |  |
+| `category` | one of `serif`, `sans`, `monospace`, `display` or `script` |  |  |
+| `requireFullCoverage` | boolean |  | When true (default), exclude fonts missing any requested text or script character. |
+| `limit` | integer |  | Defaults to 25. From 1 to 100. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `total` | integer | yes | At least 0. |
+| `truncated` | boolean | yes |  |
+| `matches` | array of objects | yes |  |
+| `matches[].family` | string | yes |  |
+| `matches[].families` | array of string | yes |  |
+| `matches[].style` | string | yes |  |
+| `matches[].postscriptName` | string | yes |  |
+| `matches[].weight` | integer | yes |  |
+| `matches[].width` | integer | yes |  |
+| `matches[].italic` | boolean | yes |  |
+| `matches[].monospace` | boolean | yes |  |
+| `matches[].category` | one of `serif`, `sans`, `monospace`, `display`, `script` or `unknown` | yes |  |
+| `matches[].source` | one of `system`, `project` or `attached` | yes |  |
+| `matches[].file` | string | yes |  |
+| `matches[].faceIndex` | integer | yes | At least 0. |
+| `matches[].variableAxes` | array of objects | yes |  |
+| `matches[].variableAxes[].tag` | string | yes |  |
+| `matches[].variableAxes[].name` | string | yes |  |
+| `matches[].variableAxes[].min` | number | yes |  |
+| `matches[].variableAxes[].default` | number | yes |  |
+| `matches[].variableAxes[].max` | number | yes |  |
+| `matches[].scripts` | array of string | yes |  |
+| `matches[].score` | integer | yes |  |
+| `matches[].coverageRatio` | number | yes |  |
+| `matches[].missingCount` | integer | yes | At least 0. |
+
+### `fonts.collect`
+
+Write. Since version 1.
+
+Collects required fonts for the active Document or named families into a confined workspace project font directory, staging writes through AI review when reviewed.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `families` | array of string |  | Specific families to collect; defaults to all fonts used by the Document. |
+| `directory` | string |  | Relative directory inside the workspace project folder. Absolute paths and traversal are refused. Not empty. |
+| `folder` | string |  | Granted folder handle; defaults to project. Not empty. |
+| `overwrite` | boolean |  | Overwrite existing files with the same name; defaults to false. |
+| `dryRun` | boolean |  | Plan collection without writing or staging files; defaults to false. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `directory` | string | yes |  |
+| `staged` | boolean | yes |  |
+| `dryRun` | boolean | yes |  |
+| `collected` | array of objects | yes |  |
+| `collected[].family` | string | yes |  |
+| `collected[].file` | string | yes |  |
+| `collected[].relativePath` | string | yes |  |
+| `collected[].source` | one of `system`, `project` or `attached` | yes |  |
+| `collected[].size` | integer | yes | At least 0. |
+| `collected[].sha256` | string | yes |  |
+| `collected[].status` | one of `written`, `staged`, `skipped_exists` or `planned` | yes |  |
+| `missingFamilies` | array of string | yes |  |
+| `warnings` | array of string | yes |  |
+
+### `fonts.attach`
+
+Write. Since version 1.
+
+Attaches discovered or workspace-confined font files to the active Document and/or prunes unused or named font attachments in a single atomic undo step recorded in AI review.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `revision` | [Revision](#revision) |  | Optional concurrency check against the current revision. |
+| `name` | string |  | History and AI review label for the undo step. 1 to 120 characters. |
+| `families` | array of string |  | Discovered project or system font families to attach. |
+| `attachUsed` | boolean |  | Attach all available families used by the Document; defaults to false. |
+| `files` | array of string |  | Relative font file paths inside the confined workspace folder. Traversal and non-font files are refused. |
+| `folder` | string |  | Granted folder handle for relative file entries; defaults to project. Not empty. |
+| `pruneUnused` | boolean |  | Remove embedded font attachments whose families are not used by the Document; defaults to false. |
+| `remove` | array of string |  | Exact embedded font attachment names to remove. |
+| `replaceExisting` | boolean |  | Replace existing font attachments with the same name; defaults to false. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `changed` | boolean | yes |  |
+| `attached` | array of objects | yes |  |
+| `attached[].name` | string | yes |  |
+| `attached[].family` | string | yes |  |
+| `attached[].source` | one of `project`, `system` or `workspace` | yes |  |
+| `attached[].size` | integer | yes | At least 0. |
+| `attached[].sha256` | string | yes |  |
+| `removed` | array of string | yes |  |
+| `skipped` | array of objects | yes |  |
+| `skipped[].name` | string | yes |  |
+| `skipped[].reason` | string | yes |  |
+| `missingFamilies` | array of string | yes |  |
+| `warnings` | array of string | yes |  |
 
 ## Events
 

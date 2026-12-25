@@ -5,6 +5,7 @@ pub mod collector;
 pub mod faces;
 pub mod filter;
 pub mod fixture;
+pub mod inspect;
 pub mod matroska;
 pub mod output;
 mod own_fonts;
@@ -32,6 +33,11 @@ pub use faces::{
 };
 pub use filter::FontFamilyFilter;
 pub use fixture::{FixturePlacement, owns_placed_fixture, place_fixture_file, remove_fixture_file};
+pub use inspect::{
+    CoverageCheck, FaceTraits, FontCategory, SCRIPT_PROBES, VariableAxis, canonical_script_name,
+    check_chars_coverage, infer_traits_from_name, inspect_face_traits, is_font_extension,
+    script_sample_chars, supported_scripts,
+};
 pub use matroska::{
     MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus,
     MatroskaFontsSaved, fonts_from_mkv_enabled, fonts_of_video, is_font_mimetype, is_mkv_extension,

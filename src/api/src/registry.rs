@@ -273,6 +273,12 @@ pub(crate) enum OpKind {
     KaraokeTemplatePreview,
     KaraokeApplyTemplate,
     KaraokeAlign,
+    FontsList,
+    FontsAudit,
+    FontsCheckCoverage,
+    FontsSearch,
+    FontsCollect,
+    FontsAttach,
     Delegate,
 }
 
@@ -410,6 +416,12 @@ impl OpKind {
             "karaoke.template_preview" => Self::KaraokeTemplatePreview,
             "karaoke.apply_template" => Self::KaraokeApplyTemplate,
             "karaoke.align" => Self::KaraokeAlign,
+            "fonts.list" => Self::FontsList,
+            "fonts.audit" => Self::FontsAudit,
+            "fonts.check_coverage" => Self::FontsCheckCoverage,
+            "fonts.search" => Self::FontsSearch,
+            "fonts.collect" => Self::FontsCollect,
+            "fonts.attach" => Self::FontsAttach,
             _ => Self::Delegate,
         }
     }
@@ -578,6 +590,12 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "generated.remove" => Some(128),
         "generated.reroll" => Some(129),
         "generated.update_rules" => Some(130),
+        "fonts.list" => Some(131),
+        "fonts.audit" => Some(132),
+        "fonts.check_coverage" => Some(133),
+        "fonts.search" => Some(134),
+        "fonts.collect" => Some(135),
+        "fonts.attach" => Some(136),
         _ => None,
     }
 }
@@ -1458,7 +1476,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 131);
+        assert_eq!(reg.operations().len(), 137);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);
@@ -1507,6 +1525,10 @@ mod tests {
             "vcs.remotes",
             "hosts.instances",
             "hosts.checks",
+            "fonts.list",
+            "fonts.audit",
+            "fonts.check_coverage",
+            "fonts.search",
         ] {
             let op = reg.find(name).unwrap_or_else(|| panic!("missing {name}"));
             assert_eq!(op.access, Access::Read, "{name} should be read");

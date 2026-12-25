@@ -16,6 +16,7 @@ hikari-audio-core = { path = "../audio-core" }
 hikari-automation = { path = "../automation" }
 hikari-base64.workspace = true
 hikari-document.workspace = true
+hikari-fonts = { path = "../fonts" }
 hikari-hotkeys.workspace = true
 hikari-hss.workspace = true
 hikari-hss-session = { path = "../hss-session" }

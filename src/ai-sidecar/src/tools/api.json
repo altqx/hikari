@@ -9385,6 +9385,1199 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "fonts.list",
+      "access": "read",
+      "summary": "Lists available system, project-folder, and document-attached font faces with style traits, variable axes, and script support.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "system",
+                "project",
+                "attached"
+              ]
+            },
+            "description": "Filter by source tier; defaults to all tiers."
+          },
+          "family": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional case-insensitive family substring filter."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Defaults to 0."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Defaults to 200."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "projectFolders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "faces": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "family": {
+                  "type": "string"
+                },
+                "families": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "style": {
+                  "type": "string"
+                },
+                "postscriptName": {
+                  "type": "string"
+                },
+                "weight": {
+                  "type": "integer"
+                },
+                "width": {
+                  "type": "integer"
+                },
+                "italic": {
+                  "type": "boolean"
+                },
+                "monospace": {
+                  "type": "boolean"
+                },
+                "category": {
+                  "enum": [
+                    "serif",
+                    "sans",
+                    "monospace",
+                    "display",
+                    "script",
+                    "unknown"
+                  ]
+                },
+                "source": {
+                  "enum": [
+                    "system",
+                    "project",
+                    "attached"
+                  ]
+                },
+                "file": {
+                  "type": "string"
+                },
+                "faceIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "variableAxes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "tag": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "min": {
+                        "type": "number"
+                      },
+                      "default": {
+                        "type": "number"
+                      },
+                      "max": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "tag",
+                      "name",
+                      "min",
+                      "default",
+                      "max"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "scripts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "family",
+                "families",
+                "style",
+                "postscriptName",
+                "weight",
+                "width",
+                "italic",
+                "monospace",
+                "category",
+                "source",
+                "file",
+                "faceIndex",
+                "variableAxes",
+                "scripts"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "total",
+          "truncated",
+          "projectFolders",
+          "faces"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fonts.audit",
+      "access": "read",
+      "summary": "Audits the active Document's styles and dialogue lines for missing font families, missing glyphs with affected Line ids, faux bold or italic mismatches, and unused attached fonts.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "includeUnusedStyles": {
+            "type": "boolean",
+            "description": "Also audit styles with no dialogue lines; defaults to true."
+          },
+          "maxMissingGlyphs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Cap on missing glyph entries returned; defaults to 200."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "stylesCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "usedFamiliesCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "missingFamiliesCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "missingGlyphsCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "fauxStylesCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "attachedFontsCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unusedAttachmentsCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "stylesCount",
+              "usedFamiliesCount",
+              "missingFamiliesCount",
+              "missingGlyphsCount",
+              "fauxStylesCount",
+              "attachedFontsCount",
+              "unusedAttachmentsCount"
+            ],
+            "additionalProperties": false
+          },
+          "usedFonts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "family": {
+                  "type": "string"
+                },
+                "styles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "lineCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "variants": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "bold": {
+                        "type": "integer"
+                      },
+                      "italic": {
+                        "type": "boolean"
+                      },
+                      "lineCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "fauxBold": {
+                        "type": "boolean"
+                      },
+                      "fauxItalic": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "bold",
+                      "italic",
+                      "lineCount",
+                      "fauxBold",
+                      "fauxItalic"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "family",
+                "styles",
+                "lineCount",
+                "available",
+                "sources",
+                "variants"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "missingFamilies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "family": {
+                  "type": "string"
+                },
+                "styles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "lineIds": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/LineId"
+                  }
+                },
+                "lineCount": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "family",
+                "styles",
+                "lineIds",
+                "lineCount"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "missingGlyphs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "family": {
+                  "type": "string"
+                },
+                "codepoint": {
+                  "type": "string"
+                },
+                "char": {
+                  "type": "string"
+                },
+                "lineIds": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/LineId"
+                  }
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "family",
+                "codepoint",
+                "char",
+                "lineIds",
+                "count"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "fauxStyles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "family": {
+                  "type": "string"
+                },
+                "requestedWeight": {
+                  "type": "integer"
+                },
+                "requestedItalic": {
+                  "type": "boolean"
+                },
+                "fauxBold": {
+                  "type": "boolean"
+                },
+                "fauxItalic": {
+                  "type": "boolean"
+                },
+                "styles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "lineIds": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/LineId"
+                  }
+                }
+              },
+              "required": [
+                "family",
+                "requestedWeight",
+                "requestedItalic",
+                "fauxBold",
+                "fauxItalic",
+                "styles",
+                "lineIds"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "attachedFonts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "families": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "used": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "families",
+                "size",
+                "used"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "unusedAttachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "families": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "name",
+                "families",
+                "size"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "document",
+          "revision",
+          "ok",
+          "summary",
+          "usedFonts",
+          "missingFamilies",
+          "missingGlyphs",
+          "fauxStyles",
+          "attachedFonts",
+          "unusedAttachments"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fonts.check_coverage",
+      "access": "read",
+      "summary": "Checks whether candidate font families cover a given text string or Unicode script, returning exact covered and missing codepoints.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "families": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "description": "Candidate font family names to check."
+          },
+          "text": {
+            "type": "string",
+            "description": "Text whose distinct characters to verify."
+          },
+          "scripts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Named Unicode scripts to verify (e.g. latin, vietnamese, cjk, thai, cyrillic, symbols)."
+          },
+          "bold": {
+            "type": "boolean",
+            "description": "Prefer a bold face when selecting among variants."
+          },
+          "italic": {
+            "type": "boolean",
+            "description": "Prefer an italic face when selecting among variants."
+          }
+        },
+        "required": [
+          "families"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "checkedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "family": {
+                  "type": "string"
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "source": {
+                  "enum": [
+                    "system",
+                    "project",
+                    "attached"
+                  ]
+                },
+                "coversAll": {
+                  "type": "boolean"
+                },
+                "coverageRatio": {
+                  "type": "number"
+                },
+                "coveredCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "missingCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "coveredCodepoints": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "codepoint": {
+                        "type": "string"
+                      },
+                      "char": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "codepoint",
+                      "char"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "missingCodepoints": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "codepoint": {
+                        "type": "string"
+                      },
+                      "char": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "codepoint",
+                      "char"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "scriptsCovered": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "scriptsMissing": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "family",
+                "available",
+                "coversAll",
+                "coverageRatio",
+                "coveredCount",
+                "missingCount",
+                "coveredCodepoints",
+                "missingCodepoints",
+                "scriptsCovered",
+                "scriptsMissing"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "checkedCount",
+          "results"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fonts.search",
+      "access": "read",
+      "summary": "Searches available system, project, and attached fonts by family substring, script or text coverage, weight, italic, and classification traits, returning bounded ranked results.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "query": {
+            "type": "string",
+            "description": "Optional family or style substring query."
+          },
+          "text": {
+            "type": "string",
+            "description": "Optional text that matching fonts should cover."
+          },
+          "scripts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Optional required script names (e.g. latin, cjk, thai, vietnamese, symbols)."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "system",
+                "project",
+                "attached"
+              ]
+            }
+          },
+          "minWeight": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 1000
+          },
+          "maxWeight": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 1000
+          },
+          "italic": {
+            "type": "boolean"
+          },
+          "monospace": {
+            "type": "boolean"
+          },
+          "category": {
+            "enum": [
+              "serif",
+              "sans",
+              "monospace",
+              "display",
+              "script"
+            ]
+          },
+          "requireFullCoverage": {
+            "type": "boolean",
+            "description": "When true (default), exclude fonts missing any requested text or script character."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Defaults to 25."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "family": {
+                  "type": "string"
+                },
+                "families": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "style": {
+                  "type": "string"
+                },
+                "postscriptName": {
+                  "type": "string"
+                },
+                "weight": {
+                  "type": "integer"
+                },
+                "width": {
+                  "type": "integer"
+                },
+                "italic": {
+                  "type": "boolean"
+                },
+                "monospace": {
+                  "type": "boolean"
+                },
+                "category": {
+                  "enum": [
+                    "serif",
+                    "sans",
+                    "monospace",
+                    "display",
+                    "script",
+                    "unknown"
+                  ]
+                },
+                "source": {
+                  "enum": [
+                    "system",
+                    "project",
+                    "attached"
+                  ]
+                },
+                "file": {
+                  "type": "string"
+                },
+                "faceIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "variableAxes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "tag": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "min": {
+                        "type": "number"
+                      },
+                      "default": {
+                        "type": "number"
+                      },
+                      "max": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "tag",
+                      "name",
+                      "min",
+                      "default",
+                      "max"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "scripts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "score": {
+                  "type": "integer"
+                },
+                "coverageRatio": {
+                  "type": "number"
+                },
+                "missingCount": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "family",
+                "families",
+                "style",
+                "postscriptName",
+                "weight",
+                "width",
+                "italic",
+                "monospace",
+                "category",
+                "source",
+                "file",
+                "faceIndex",
+                "variableAxes",
+                "scripts",
+                "score",
+                "coverageRatio",
+                "missingCount"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "total",
+          "truncated",
+          "matches"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fonts.collect",
+      "access": "write",
+      "summary": "Collects required fonts for the active Document or named families into a confined workspace project font directory, staging writes through AI review when reviewed.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "families": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Specific families to collect; defaults to all fonts used by the Document."
+          },
+          "directory": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative directory inside the workspace project folder. Absolute paths and traversal are refused."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle; defaults to project."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Overwrite existing files with the same name; defaults to false."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Plan collection without writing or staging files; defaults to false."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "directory": {
+            "type": "string"
+          },
+          "staged": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "collected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "family": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "relativePath": {
+                  "type": "string"
+                },
+                "source": {
+                  "enum": [
+                    "system",
+                    "project",
+                    "attached"
+                  ]
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "written",
+                    "staged",
+                    "skipped_exists",
+                    "planned"
+                  ]
+                }
+              },
+              "required": [
+                "family",
+                "file",
+                "relativePath",
+                "source",
+                "size",
+                "sha256",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "missingFamilies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "directory",
+          "staged",
+          "dryRun",
+          "collected",
+          "missingFamilies",
+          "warnings"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fonts.attach",
+      "access": "write",
+      "summary": "Attaches discovered or workspace-confined font files to the active Document and/or prunes unused or named font attachments in a single atomic undo step recorded in AI review.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision",
+            "description": "Optional concurrency check against the current revision."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "History and AI review label for the undo step."
+          },
+          "families": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Discovered project or system font families to attach."
+          },
+          "attachUsed": {
+            "type": "boolean",
+            "description": "Attach all available families used by the Document; defaults to false."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Relative font file paths inside the confined workspace folder. Traversal and non-font files are refused."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle for relative file entries; defaults to project."
+          },
+          "pruneUnused": {
+            "type": "boolean",
+            "description": "Remove embedded font attachments whose families are not used by the Document; defaults to false."
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Exact embedded font attachment names to remove."
+          },
+          "replaceExisting": {
+            "type": "boolean",
+            "description": "Replace existing font attachments with the same name; defaults to false."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "attached": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "family": {
+                  "type": "string"
+                },
+                "source": {
+                  "enum": [
+                    "project",
+                    "system",
+                    "workspace"
+                  ]
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "family",
+                "source",
+                "size",
+                "sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "missingFamilies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "document",
+          "revision",
+          "changed",
+          "attached",
+          "removed",
+          "skipped",
+          "missingFamilies",
+          "warnings"
+        ],
+        "additionalProperties": false
+      }
     }
   ],
   "events": [

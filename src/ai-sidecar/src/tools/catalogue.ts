@@ -7,6 +7,8 @@ export const kGroups = {
     core: "Documents, Lines, Styles, the selection, video and audio facts, granted files and commands.",
     typeset: "Typesetting: video frames as images, ink bounds, colours and keyframes; solvers that write the tags for " +
         "a quad, clip, drawing, shift or Hydra change; a render check before applying.",
+    fonts: "Fonts: listing, searching and checking glyph coverage across system, project and attached fonts; " +
+        "auditing Documents for missing fonts, missing glyphs or faux styles; collecting and attaching fonts.",
     translate: "Translation passes, the glossary, characters and tag rules.",
     karaoke: "Karaoke: audio peaks and vocal onsets; splitting, timing and snapping syllables; the kanji timer and " +
         "furigana; the karaoke check; the templater's preview and apply; the user's own forced aligner.",
@@ -197,6 +199,12 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "settings.get": { group: "app" },
     "settings.set": { group: "app", annotations: { destructiveHint: false, idempotentHint: true } },
     "settings.open": { group: "app", annotations: { destructiveHint: false, idempotentHint: true } },
+    "fonts.list": { group: "fonts" },
+    "fonts.audit": { group: "fonts" },
+    "fonts.check_coverage": { group: "fonts" },
+    "fonts.search": { group: "fonts" },
+    "fonts.collect": { group: "fonts", annotations: { destructiveHint: true, idempotentHint: true } },
+    "fonts.attach": { group: "fonts", annotations: { destructiveHint: true, idempotentHint: true } },
 };
 
 /**

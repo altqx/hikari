@@ -16,6 +16,10 @@ use crate::effects_ops::{
     op_effects_save,
 };
 use crate::file_ops::{op_files_list, op_files_read, op_files_write};
+use crate::font_ops::{
+    op_fonts_attach, op_fonts_audit, op_fonts_check_coverage, op_fonts_collect, op_fonts_list,
+    op_fonts_search,
+};
 use crate::generated_ops::{
     op_generated_bake, op_generated_remove, op_generated_reroll, op_generated_update_rules,
 };
@@ -162,6 +166,12 @@ pub(crate) fn dispatch_operation(
         OpKind::KaraokeTemplatePreview => op_karaoke_template_preview(host, caller, params),
         OpKind::KaraokeApplyTemplate => op_karaoke_apply_template(api, host, caller, params),
         OpKind::KaraokeAlign => op_karaoke_align(host, caller, params),
+        OpKind::FontsList => op_fonts_list(host, caller, params),
+        OpKind::FontsAudit => op_fonts_audit(host, caller, params),
+        OpKind::FontsCheckCoverage => op_fonts_check_coverage(host, caller, params),
+        OpKind::FontsSearch => op_fonts_search(host, caller, params),
+        OpKind::FontsCollect => op_fonts_collect(api, host, caller, params),
+        OpKind::FontsAttach => op_fonts_attach(api, host, caller, params),
         OpKind::Delegate => {
             if let Some(delegate) = host.delegate.as_deref_mut()
                 && let Some(result) = delegate.handle(op, caller, params)

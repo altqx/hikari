@@ -23,7 +23,7 @@ fn access_name(writable: bool) -> &'static str {
     if writable { "write" } else { "read" }
 }
 
-fn project_folder(host: &ApiHost<'_>, caller: &Caller) -> Option<GrantedFolder> {
+pub(crate) fn project_folder(host: &ApiHost<'_>, caller: &Caller) -> Option<GrantedFolder> {
     if !caller.reviewed || caller.project.is_empty() {
         return None;
     }
@@ -36,7 +36,7 @@ fn project_folder(host: &ApiHost<'_>, caller: &Caller) -> Option<GrantedFolder> 
     })
 }
 
-fn granted_folder(
+pub(crate) fn granted_folder(
     api: &Api,
     host: &ApiHost<'_>,
     caller: &Caller,
@@ -66,7 +66,7 @@ fn inside(folder: &GrantedFolder, path: &str) -> Result<PathBuf, Box<ApiError>> 
 
 type ReadList<'a> = Box<dyn Fn(&Path) -> ProjectList + 'a>;
 
-struct KeptInFolder<'a> {
+pub(crate) struct KeptInFolder<'a> {
     kept: KeptFiles<ReadList<'a>>,
     project: Option<&'a dyn ProjectHost>,
     root: PathBuf,
@@ -74,7 +74,11 @@ struct KeptInFolder<'a> {
 
 impl<'a> KeptInFolder<'a> {
     /// `None` when the caller isn't an AI.
-    fn new(host: &'a ApiHost<'_>, caller: &Caller, folder: &GrantedFolder) -> Option<Self> {
+    pub(crate) fn new(
+        host: &'a ApiHost<'_>,
+        caller: &Caller,
+        folder: &GrantedFolder,
+    ) -> Option<Self> {
         if !caller.reviewed {
             return None;
         }
@@ -105,7 +109,12 @@ impl<'a> KeptInFolder<'a> {
         })
     }
 
-    fn check(&self, path: &str, real: &Path, is_folder: bool) -> Result<(), Box<ApiError>> {
+    pub(crate) fn check(
+        &self,
+        path: &str,
+        real: &Path,
+        is_folder: bool,
+    ) -> Result<(), Box<ApiError>> {
         let named = self.root.join(path);
         let looks = [named.as_path(), real].map(|path| self.kept.look_at(path, is_folder));
         let listed = || format!("\"{path}\" matches ai.exclude, so it is never sent to AI.");

@@ -9,6 +9,7 @@ pub mod events;
 mod file_ops;
 pub mod folder;
 pub mod folder_skills;
+mod font_ops;
 pub mod formats;
 mod generated_ops;
 pub mod guarded_places;
@@ -58,14 +59,14 @@ pub use hikari_vcs::{
 pub use host::{
     APP_SETTINGS, AiReviewHost, AlignRequest, AlignResult, AlignedWord, ApiHost, AudioInfo,
     AudioPeaks, AudioPeaksError, AutomationHost, CommandHost, CommandState, DialogAnswer,
-    DialogControlInfo, DocumentHost, EffectsHost, FileHost, FormatInfo, GitHost, KaraokeHost,
-    KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest,
-    MacroStart, MediaHost, OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect,
-    PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost,
-    ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, SettingInfo,
-    SettingRefusal, SettingsHost, SmallFrames, StagedFile, StatusItemChange, StatusItemSet,
-    TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData, VideoFrameRequest,
-    WorkspaceDocument,
+    DialogControlInfo, DocumentHost, EffectsHost, FileHost, FontHost, FormatInfo, GitHost,
+    KaraokeHost, KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo,
+    MacroRequest, MacroStart, MediaHost, OperationDelegate, OverlayFrame, PanelHost, PanelState,
+    PixelRect, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState,
+    PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost,
+    SettingInfo, SettingRefusal, SettingsHost, SmallFrames, StagedFile, StatusItemChange,
+    StatusItemSet, TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData,
+    VideoFrameRequest, WorkspaceDocument,
 };
 pub use kept_files::{Kept, KeptFiles, ProjectList};
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};

@@ -9,13 +9,14 @@ use std::sync::Arc;
 use gpui::App;
 use hikari_ai::review_controller::ReviewController;
 use hikari_api::{
-    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, PresenceHost,
-    ProjectHost, ProjectList, ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
-    TranslationHost, WorkspaceDocument,
+    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, FontHost, NODE_GRAPH_FOLDER,
+    PresenceHost, ProjectHost, ProjectList, ProjectState, SettingInfo, SettingRefusal,
+    SettingsHost, StagedFile, TranslationHost, WorkspaceDocument,
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
 };
+use hikari_fonts::FontServicePort;
 use hikari_hss_session::GeneratedView;
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::registry::{Source, load_registry};
@@ -195,6 +196,28 @@ impl PresenceHost for PresencePort<'_, '_> {
     fn set_plugin_text(&mut self, plugin: &str, text: &str) {
         self.0
             .update(|cx| crate::presence::set_plugin_text(plugin, text, cx));
+    }
+}
+
+pub(super) struct FontsPort<'a, 'b> {
+    pub(super) cx: AppCell<'a, 'b>,
+    pub(super) service: Option<Arc<dyn FontServicePort>>,
+}
+
+impl FontHost for FontsPort<'_, '_> {
+    fn service(&self) -> Option<&dyn FontServicePort> {
+        self.service.as_deref()
+    }
+
+    fn project_font_folders(&self, document: Option<DocumentId>) -> Vec<PathBuf> {
+        self.cx.read(|cx| {
+            let project = document
+                .and_then(|id| document_project(id, cx))
+                .or_else(|| active_project(cx));
+            project
+                .map(|p| hikari_workspace::project_file::ProjectFile::open(&p.root).font_folders())
+                .unwrap_or_default()
+        })
     }
 }
 

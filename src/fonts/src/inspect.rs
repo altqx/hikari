@@ -1,0 +1,363 @@
+use skrifa::MetadataProvider;
+use skrifa::raw::TableProvider;
+
+use crate::sfnt::{face_at, has_glyph};
+
+/// One OpenType variation axis declared in a font's `fvar` table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VariableAxis {
+    pub tag: String,
+    pub name: String,
+    pub min: f32,
+    pub default: f32,
+    pub max: f32,
+}
+
+/// Coarse typographic classification inferred from SFNT tables or family name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontCategory {
+    Serif,
+    Sans,
+    Monospace,
+    Display,
+    Script,
+    #[default]
+    Unknown,
+}
+
+impl FontCategory {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Serif => "serif",
+            Self::Sans => "sans",
+            Self::Monospace => "monospace",
+            Self::Display => "display",
+            Self::Script => "script",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "serif" => Some(Self::Serif),
+            "sans" | "sans-serif" | "sans_serif" => Some(Self::Sans),
+            "mono" | "monospace" => Some(Self::Monospace),
+            "display" => Some(Self::Display),
+            "script" | "handwriting" => Some(Self::Script),
+            _ => None,
+        }
+    }
+}
+
+/// Inspected traits, variation axes, and script coverage of a single SFNT face.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FaceTraits {
+    pub monospace: bool,
+    pub category: FontCategory,
+    pub variable_axes: Vec<VariableAxis>,
+    pub scripts: Vec<&'static str>,
+}
+
+/// Result of checking a set of distinct characters against a face.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CoverageCheck {
+    pub covered: Vec<char>,
+    pub missing: Vec<char>,
+}
+
+impl CoverageCheck {
+    pub fn total(&self) -> usize {
+        self.covered.len() + self.missing.len()
+    }
+
+    pub fn covers_all(&self) -> bool {
+        self.missing.is_empty()
+    }
+
+    pub fn ratio(&self) -> f64 {
+        let total = self.total();
+        if total == 0 {
+            1.0
+        } else {
+            self.covered.len() as f64 / total as f64
+        }
+    }
+}
+
+/// Named script definitions paired with representative non-trivial sample characters.
+pub const SCRIPT_PROBES: &[(&str, &str)] = &[
+    ("latin", "AaBbCcEeIiOoUuZz0123456789"),
+    ("latin_extended", "éàüñçōÀÉÜÑ"),
+    ("vietnamese", "ăâđêôơưếệồởữỳ"),
+    ("cjk", "あいうえおアイウエオ日本語漢字"),
+    ("japanese", "あいうえおアイウエオ日本語漢字"),
+    ("hiragana", "あいうえおかきくけこ"),
+    ("katakana", "アイウエオカキクケコ"),
+    ("chinese", "中文汉字繁體簡體"),
+    ("korean", "한글가나다라마바사"),
+    ("thai", "กขคงจฉชซดตถทนบปผพฟมยรลวสหอฮะาิีุูเแโใไ่้"),
+    (
+        "cyrillic",
+        "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЭЮЯабвгдеёжзийклмнопрстуфхцчшщэюя",
+    ),
+    ("greek", "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω"),
+    ("arabic", "ابتثجحخدذرزسشصضطظعغفقكلمنهوي"),
+    ("hebrew", "אבגדהוזחטיכלמנסעפצקרשת"),
+    ("symbols", "♪♫★☆♥♦♣♠→←↑↓•…—–©®™°±×÷"),
+];
+
+const DETECTED_SCRIPTS: &[&str] = &[
+    "latin",
+    "latin_extended",
+    "vietnamese",
+    "cjk",
+    "hiragana",
+    "katakana",
+    "chinese",
+    "korean",
+    "thai",
+    "cyrillic",
+    "greek",
+    "arabic",
+    "hebrew",
+    "symbols",
+];
+
+/// Normalizes a script alias to its canonical name in [`SCRIPT_PROBES`].
+pub fn canonical_script_name(script: &str) -> Option<&'static str> {
+    let norm = script.trim().to_ascii_lowercase().replace('-', "_");
+    match norm.as_str() {
+        "hangul" => Some("korean"),
+        "han" | "hanzi" | "zh" => Some("chinese"),
+        "jp" | "ja" => Some("japanese"),
+        "vi" => Some("vietnamese"),
+        "th" => Some("thai"),
+        "ru" => Some("cyrillic"),
+        "el" => Some("greek"),
+        "ar" => Some("arabic"),
+        "he" => Some("hebrew"),
+        "symbol" => Some("symbols"),
+        other => SCRIPT_PROBES
+            .iter()
+            .find(|&&(name, _)| name == other)
+            .map(|&(name, _)| name),
+    }
+}
+
+/// Returns the representative sample characters for a canonical or aliased script name.
+pub fn script_sample_chars(script: &str) -> Option<&'static str> {
+    let canonical = canonical_script_name(script)?;
+    SCRIPT_PROBES
+        .iter()
+        .find(|&&(name, _)| name == canonical)
+        .map(|&(_, chars)| chars)
+}
+
+/// Returns whether a lowercase file extension is a supported font binary extension.
+pub fn is_font_extension(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "ttf" | "otf" | "ttc" | "otc" | "pfb"
+    )
+}
+
+/// Infers monospace flag and coarse category from a family name when SFNT bytes are unavailable.
+pub fn infer_traits_from_name(family: &str) -> (bool, FontCategory) {
+    let lower = family.to_ascii_lowercase();
+    if lower.contains("mono")
+        || lower.contains("code")
+        || lower.contains("courier")
+        || lower.contains("consolas")
+        || lower.contains("fixed")
+        || lower.contains("terminal")
+    {
+        return (true, FontCategory::Monospace);
+    }
+    if lower.contains("sans")
+        || lower.contains("gothic")
+        || lower.contains("grotesk")
+        || lower.contains("grotesque")
+        || lower.contains("arial")
+        || lower.contains("helvetica")
+        || lower.contains("verdana")
+        || lower.contains("inter")
+        || lower.contains("roboto")
+    {
+        return (false, FontCategory::Sans);
+    }
+    if lower.contains("serif")
+        || lower.contains("mincho")
+        || lower.contains("song")
+        || lower.contains("ming")
+        || lower.contains("times")
+        || lower.contains("georgia")
+        || lower.contains("garamond")
+        || lower.contains("palatino")
+        || lower.contains("baskerville")
+    {
+        return (false, FontCategory::Serif);
+    }
+    if lower.contains("script")
+        || lower.contains("hand")
+        || lower.contains("brush")
+        || lower.contains("cursive")
+        || lower.contains("callig")
+    {
+        return (false, FontCategory::Script);
+    }
+    if lower.contains("display") || lower.contains("poster") || lower.contains("impact") {
+        return (false, FontCategory::Display);
+    }
+    (false, FontCategory::Unknown)
+}
+
+/// Inspects variable axes, monospace/serif/sans classification, and script coverage of an SFNT face.
+pub fn inspect_face_traits(bytes: &[u8], index: u32, family_hint: &str) -> FaceTraits {
+    let Some(face) = face_at(bytes, index) else {
+        let (monospace, category) = infer_traits_from_name(family_hint);
+        return FaceTraits {
+            monospace,
+            category,
+            variable_axes: Vec::new(),
+            scripts: Vec::new(),
+        };
+    };
+
+    let mut monospace = face.post().is_ok_and(|post| post.is_fixed_pitch() != 0);
+    let mut category = FontCategory::Unknown;
+
+    if let Ok(os2) = face.os2() {
+        let panose = os2.panose_10();
+        match panose[0] {
+            2 => {
+                if panose[3] == 9 {
+                    monospace = true;
+                    category = FontCategory::Monospace;
+                } else if (2..=10).contains(&panose[1]) {
+                    category = FontCategory::Serif;
+                } else if (11..=15).contains(&panose[1]) {
+                    category = FontCategory::Sans;
+                }
+            }
+            3 => category = FontCategory::Script,
+            4 => category = FontCategory::Display,
+            _ => {}
+        }
+    }
+
+    let (name_mono, name_cat) = infer_traits_from_name(family_hint);
+    if monospace {
+        category = FontCategory::Monospace;
+    } else if category == FontCategory::Unknown {
+        monospace = name_mono;
+        category = name_cat;
+    }
+
+    let variable_axes = face
+        .axes()
+        .iter()
+        .map(|axis| {
+            let tag = axis.tag().to_string();
+            let name = face
+                .localized_strings(axis.name_id())
+                .english_or_first()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| tag.clone());
+            VariableAxis {
+                tag,
+                name,
+                min: axis.min_value(),
+                default: axis.default_value(),
+                max: axis.max_value(),
+            }
+        })
+        .collect();
+
+    let scripts = supported_scripts(bytes, index);
+
+    FaceTraits {
+        monospace,
+        category,
+        variable_axes,
+        scripts,
+    }
+}
+
+/// Returns canonical script names whose representative sample characters are covered by the face.
+pub fn supported_scripts(bytes: &[u8], index: u32) -> Vec<&'static str> {
+    if face_at(bytes, index).is_none() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for &script in DETECTED_SCRIPTS {
+        let Some(sample) = script_sample_chars(script) else {
+            continue;
+        };
+        if sample.chars().all(|ch| has_glyph(bytes, index, ch)) {
+            out.push(script);
+        }
+    }
+    out
+}
+
+/// Checks each character in `chars` against the SFNT face and partitions them into covered vs missing.
+pub fn check_chars_coverage(bytes: &[u8], index: u32, chars: &[char]) -> CoverageCheck {
+    let mut covered = Vec::new();
+    let mut missing = Vec::new();
+    for &ch in chars {
+        if has_glyph(bytes, index, ch) {
+            covered.push(ch);
+        } else {
+            missing.push(ch);
+        }
+    }
+    CoverageCheck { covered, missing }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn repo_font(rel: &str) -> Vec<u8> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        std::fs::read(root.join(rel)).expect("read bundled font fixture")
+    }
+
+    #[test]
+    fn bundled_noto_faces_report_accurate_traits_and_script_coverage() {
+        let sans = repo_font("assets/fonts/noto/NotoSans-Regular.ttf");
+        let mono = repo_font("assets/fonts/noto/NotoSansMono-Regular.ttf");
+        let thai = repo_font("assets/fonts/noto/NotoSansThaiLooped-Regular.ttf");
+
+        let sans_traits = inspect_face_traits(&sans, 0, "Noto Sans");
+        assert!(!sans_traits.monospace);
+        assert_eq!(sans_traits.category, FontCategory::Sans);
+        assert!(sans_traits.scripts.contains(&"latin"));
+        assert!(!sans_traits.scripts.contains(&"thai"));
+        assert!(!sans_traits.scripts.contains(&"cjk"));
+
+        let mono_traits = inspect_face_traits(&mono, 0, "Noto Sans Mono");
+        assert!(mono_traits.monospace);
+        assert_eq!(mono_traits.category, FontCategory::Monospace);
+
+        let thai_traits = inspect_face_traits(&thai, 0, "Noto Sans Thai Looped");
+        assert!(thai_traits.scripts.contains(&"thai"));
+
+        let check = check_chars_coverage(&sans, 0, &['A', 'é', 'あ', 'ก']);
+        assert_eq!(check.covered, vec!['A', 'é']);
+        assert_eq!(check.missing, vec!['あ', 'ก']);
+        assert!(!check.covers_all());
+        assert!((check.ratio() - 0.5).abs() < 1e-6);
+
+        let thai_check = check_chars_coverage(&thai, 0, &['ก', 'ข', 'ค']);
+        assert!(thai_check.covers_all());
+        assert_eq!(canonical_script_name("hangul"), Some("korean"));
+        assert_eq!(canonical_script_name("unknown_script"), None);
+    }
+}
