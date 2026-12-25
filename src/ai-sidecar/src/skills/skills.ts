@@ -126,7 +126,7 @@ export class Skills {
         return [kIntro, ...lines, ...originNote(new Set(skills.map((s) => s.origin)))];
     }
 
-    async read(args: Record<string, unknown>): Promise<CallToolResult> {
+    async read(args: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult> {
         const { name, file = kSkillFile } = args;
         if (typeof name !== "string" || typeof file !== "string" || file.length === 0)
             return failure("read_skill takes a skill's name, and a file of it if you want one.");
@@ -136,7 +136,7 @@ export class Skills {
             return failure(`No skill is named "${name}". The skills are ${[...skills.keys()].join(", ") || "none"}.`);
         if (!skill.files.includes(file))
             return failure(`The skill ${name} has no file "${file}". Its files are ${skill.files.join(", ")}.`);
-        const text = skill.texts ? skill.texts[file]! : await this.userFile(name, file);
+        const text = skill.texts ? skill.texts[file]! : await this.userFile(name, file, signal);
         if (text instanceof Error)
             return failure(`read_skill couldn't read ${file} of ${name}: ${text.message}`);
         const shown = file === kSkillFile ? this.skillBody(skill, text) : text;
@@ -180,9 +180,9 @@ export class Skills {
         return found.filter((s) => s !== undefined);
     }
 
-    private async userFile(skill: string, file: string): Promise<string | Error> {
+    private async userFile(skill: string, file: string, signal?: AbortSignal): Promise<string | Error> {
         try {
-            return (await this.api!.call("skills.read", { skill, file })).data;
+            return (await this.api!.call("skills.read", { skill, file }, signal)).data;
         } catch (error) {
             return error instanceof Error ? error : new Error(String(error));
         }

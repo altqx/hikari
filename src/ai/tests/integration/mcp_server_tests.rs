@@ -66,6 +66,58 @@ fn make_host(tag: &str, api: Arc<RecordingApi>) -> (AiSidecarHost, PathBuf) {
     )
 }
 
+struct HttpReq<'a> {
+    port: u16,
+    method: &'a str,
+    path_and_query: &'a str,
+    host_header: &'a str,
+    origin: Option<&'a str>,
+    token: &'a str,
+    session_id: Option<&'a str>,
+    body: &'a str,
+}
+
+fn http_request_raw(r: HttpReq<'_>) -> (u16, Option<String>, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", r.port)).expect("connect http");
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut req = format!(
+        "{} {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        r.method,
+        r.path_and_query,
+        r.host_header,
+        r.token,
+        r.body.len()
+    );
+    if !r.body.is_empty() {
+        req.push_str("Content-Type: application/json\r\n");
+    }
+    if let Some(o) = r.origin {
+        req.push_str(&format!("Origin: {o}\r\n"));
+    }
+    if let Some(sid) = r.session_id {
+        req.push_str(&format!("Mcp-Session-Id: {sid}\r\n"));
+    }
+    req.push_str("\r\n");
+    req.push_str(r.body);
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    let (head, body_part) = resp.split_once("\r\n\r\n").unwrap_or((&resp, ""));
+    let mut lines = head.lines();
+    let status = lines
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    let resp_sid = lines.find_map(|line| {
+        let (k, v) = line.split_once(':')?;
+        k.trim()
+            .eq_ignore_ascii_case("mcp-session-id")
+            .then(|| v.trim().to_owned())
+    });
+    (status, resp_sid, body_part.to_owned())
+}
+
 fn http_post_path(
     port: u16,
     path_and_query: &str,
@@ -74,27 +126,16 @@ fn http_post_path(
     token: &str,
     body: &str,
 ) -> (u16, String) {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect http");
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut req = format!(
-        "POST {path_and_query} HTTP/1.1\r\nHost: {host_header}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n",
-        body.len()
-    );
-    if let Some(o) = origin {
-        req.push_str(&format!("Origin: {o}\r\n"));
-    }
-    req.push_str("\r\n");
-    req.push_str(body);
-    stream.write_all(req.as_bytes()).unwrap();
-    let mut resp = String::new();
-    let _ = stream.read_to_string(&mut resp);
-    let status = resp
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse::<u16>().ok())
-        .unwrap_or(0);
-    let body_part = resp.split("\r\n\r\n").nth(1).unwrap_or("").to_owned();
+    let (status, _, body_part) = http_request_raw(HttpReq {
+        port,
+        method: "POST",
+        path_and_query,
+        host_header,
+        origin,
+        token,
+        session_id: None,
+        body,
+    });
     (status, body_part)
 }
 
@@ -456,6 +497,98 @@ fn mcp_bridge_says_what_to_do_when_nothing_listens() {
 }
 
 #[test]
+fn mcp_http_session_isolation_delete_ttl_and_query_bounds() {
+    let api = Arc::new(RecordingApi::new());
+    let (host, dir) = make_host("http-sess", api);
+    let weak = host.weak();
+    let token = new_mcp_token();
+    let server = McpServer::new(Arc::new(move || Some(weak.clone())), token.clone());
+    let port = server.listen_http(0).expect("listen http");
+    let host_hdr = format!("127.0.0.1:{port}");
+    let origin = format!("http://127.0.0.1:{port}");
+
+    let send =
+        |method: &'static str, path_and_query: &str, session_id: Option<&str>, body: &str| {
+            http_request_raw(HttpReq {
+                port,
+                method,
+                path_and_query,
+                host_header: &host_hdr,
+                origin: Some(&origin),
+                token: &token,
+                session_id,
+                body,
+            })
+        };
+
+    let init_a = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"AgentA"}}}"#;
+    let init_b = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"AgentB"}}}"#;
+    let (st_a, sid_a, _) = send("POST", "/mcp", None, init_a);
+    let (st_b, sid_b, _) = send("POST", "/mcp", None, init_b);
+    assert_eq!(st_a, 200);
+    assert_eq!(st_b, 200);
+    let sid_a = sid_a.expect("session A id");
+    let sid_b = sid_b.expect("session B id");
+    assert_ne!(sid_a, sid_b);
+
+    let list_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#;
+    let (st_la, _, body_la) = send(
+        "POST",
+        "/mcp?profile=code-mode&groups=typeset,typeset,karaoke",
+        Some(&sid_a),
+        list_req,
+    );
+    let (st_lb, _, body_lb) = send("POST", "/mcp", Some(&sid_b), list_req);
+    assert_eq!(st_la, 200);
+    assert_eq!(st_lb, 200);
+    let parsed_la: Value = serde_json::from_str(&body_la).unwrap();
+    let parsed_lb: Value = serde_json::from_str(&body_lb).unwrap();
+    assert_eq!(
+        parsed_la["result"]["connection"],
+        json!(format!("http:{sid_a}"))
+    );
+    assert_eq!(
+        parsed_lb["result"]["connection"],
+        json!(format!("http:{sid_b}"))
+    );
+    assert_eq!(
+        parsed_la["result"]["config"],
+        json!({ "profile": "code-mode", "groups": ["typeset", "karaoke"] })
+    );
+
+    let too_many: String = (0..33)
+        .map(|i| format!("g{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let (st_too_many, _) = http_post_path(
+        port,
+        &format!("/mcp?groups={too_many}"),
+        &host_hdr,
+        Some(&origin),
+        &token,
+        list_req,
+    );
+    assert_eq!(st_too_many, 400);
+
+    let (st_unknown, _, _) = send("POST", "/mcp", Some("unknown-session-id"), list_req);
+    assert_eq!(st_unknown, 404);
+
+    let (st_del, _, _) = send("DELETE", "/mcp", Some(&sid_a), "");
+    assert_eq!(st_del, 200);
+    let (st_after_del, _, _) = send("POST", "/mcp", Some(&sid_a), list_req);
+    assert_eq!(st_after_del, 404);
+    let (st_b_alive, _, _) = send("POST", "/mcp", Some(&sid_b), list_req);
+    assert_eq!(st_b_alive, 200);
+
+    server.set_http_session_idle_ttl(Duration::ZERO);
+    let (st_b_expired, _, _) = send("POST", "/mcp", Some(&sid_b), list_req);
+    assert_eq!(st_b_expired, 404);
+
+    host.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn mcp_http_query_profile_groups_and_local_notify_roundtrip() {
     let api = Arc::new(RecordingApi::new());
     let (host, dir) = make_host("cfg-notify", api);
@@ -480,6 +613,12 @@ fn mcp_http_query_profile_groups_and_local_notify_roundtrip() {
         parsed["result"]["config"],
         json!({ "profile": "code-mode", "groups": ["typeset", "karaoke"] })
     );
+
+    let bad_cfg = McpBridgeConfig {
+        profile: Some("bogus".to_owned()),
+        groups: vec![],
+    };
+    assert!(bad_cfg.validate().is_err());
 
     let endpoint = McpEndpoint {
         socket,

@@ -28,25 +28,33 @@ export interface ClaudeDeps {
 
 /** Hikari's MCP server inside the Agent SDK's query, one message at a time. */
 export function inProcessServer(mcp: McpServer, connection: string) {
+    let unsubscribe: (() => void) | undefined;
+    const stop = () => {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        mcp.closed(connection);
+    };
     return {
         type: "sdk" as const,
         name: kServer,
         instance: {
             async connect(transport: { onmessage?: (m: unknown) => void; onclose?: () => void; send(m: unknown): Promise<void>;
                 start(): Promise<void> }) {
+                unsubscribe?.();
+                unsubscribe = mcp.subscribe(connection, (text) => {
+                    void transport.send(JSON.parse(text)).catch(() => {});
+                });
                 transport.onmessage = (message) => {
-                    void mcp.message(connection, JSON.stringify(message)).then(async (answer) => {
-                        for (const notification of answer.notifications ?? [])
-                            await transport.send(JSON.parse(notification));
+                    void mcp.message(connection, JSON.stringify(message)).then((answer) => {
                         if (answer.reply)
                             return transport.send(JSON.parse(answer.reply));
                     });
                 };
-                transport.onclose = () => mcp.closed(connection);
+                transport.onclose = stop;
                 await transport.start();
             },
             async close() {
-                mcp.closed(connection);
+                stop();
             },
         },
     };

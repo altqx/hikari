@@ -64,7 +64,7 @@ export interface ToolSource {
 }
 
 export interface HikariCalls {
-    call<O extends OperationName>(operation: O, params?: Operations[O]["params"]): Promise<Operations[O]["result"]>;
+    call<O extends OperationName>(operation: O, params?: Operations[O]["params"], signal?: AbortSignal): Promise<Operations[O]["result"]>;
 }
 
 const kHints: Record<string, string> = {
@@ -173,44 +173,12 @@ export class ToolSet {
         ];
     }
 
-    /** Names currently offered by this ToolSet (excluding always-offered sources). */
-    offeredCount(): number {
-        return this.offered.size;
-    }
-
     /** All valid group names (including `core` and live ToolSources). */
     availableGroups(): string[] {
         return [...new Set([
             ...this.entries.map((e) => e.group as string),
             ...this.allSources().filter((s) => s.tools().length > 0).map((s) => s.group),
         ])];
-    }
-
-    /** Resets the offered set to only the given tool names (for profile selection). */
-    restrictOffered(names: ReadonlySet<string>): void {
-        this.offered.clear();
-        for (const name of names)
-            if (this.has(name))
-                this.offered.add(name);
-    }
-
-    /** Activates all tools belonging to `groups`; returns newly offered tool names. */
-    activateGroups(groups: readonly string[]): string[] {
-        const wanted = new Set(groups);
-        const added: string[] = [];
-        for (const entry of this.entries) {
-            if (wanted.has(entry.group) && !this.offered.has(entry.tool.name)) {
-                this.offered.add(entry.tool.name);
-                added.push(entry.tool.name);
-            }
-        }
-        for (const [tool, source] of this.sourceTools()) {
-            if (wanted.has(source.group) && !source.offered && !this.offered.has(tool.name)) {
-                this.offered.add(tool.name);
-                added.push(tool.name);
-            }
-        }
-        return added;
     }
 
     has(name: string): boolean {
@@ -231,16 +199,16 @@ export class ToolSet {
             if (name === "search_tools")
                 return this.searchTools(params);
             if (name === "search_commands")
-                return await this.searchCommands(params);
+                return await this.searchCommands(params, context?.signal);
             if (entry!.operation === "video.frame")
-                return await this.videoFrame(name, params);
-            return text(await this.api.call(entry!.operation!, params as never));
+                return await this.videoFrame(name, params, context?.signal);
+            return text(await this.api.call(entry!.operation!, params as never, context?.signal));
         } catch (error) {
             return failure(worded(name, error, this.catalogue));
         }
     }
 
-    private async videoFrame(name: string, params: Record<string, unknown>): Promise<CallToolResult> {
+    private async videoFrame(name: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult> {
         const { full, ...asked } = params;
         if (full !== undefined && typeof full !== "boolean")
             return failure(`${name}: full must be true or false.`);
@@ -249,7 +217,7 @@ export class ToolSet {
             call.maxEdge = Math.min((asked.maxEdge as number | undefined) ?? 1024, this.imageBudget.maxEdge);
         if (!full && asked.crop === undefined) {
             const where = Object.fromEntries(["frame", "document", "line"].filter((key) => key in asked).map((key) => [key, asked[key]]));
-            const ink = await this.api.call("video.ink_bounds", where as never).catch((error: unknown) => {
+            const ink = await this.api.call("video.ink_bounds", where as never, signal).catch((error: unknown) => {
                 if (error instanceof RpcError && isObject(error.data) && error.data.code === "unavailable")
                     return undefined;
                 throw error;
@@ -259,7 +227,7 @@ export class ToolSet {
                 call.crop = around(ink.bounds);
             }
         }
-        return frame(await this.api.call("video.frame", call as never));
+        return frame(await this.api.call("video.frame", call as never, signal));
     }
 
     private searchTools(params: Record<string, unknown>): CallToolResult {
@@ -300,14 +268,14 @@ export class ToolSet {
         });
     }
 
-    private async searchCommands(params: Record<string, unknown>): Promise<CallToolResult> {
+    private async searchCommands(params: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult> {
         const { query, window, limit = 20 } = params;
         if (typeof query !== "string" || words(query).length === 0)
             return failure("search_commands: query must be words to look for, such as \"save\".");
         if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100)
             return failure("search_commands: limit must be an integer from 1 to 100.");
         const listed: CommandsListResult = await this.api.call("commands.list",
-            window === undefined ? {} : { window } as Operations["commands.list"]["params"]);
+            window === undefined ? {} : { window } as Operations["commands.list"]["params"], signal);
         const wanted = words(query);
         const matches = listed.commands.filter((c) => score(wanted, `${c.command} ${c.name}`) === wanted.length);
         return text({ commands: matches.slice(0, limit), total: matches.length });

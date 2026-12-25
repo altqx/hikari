@@ -1398,7 +1398,7 @@ fn main() {
                             .get(&format!("cfg:{conn}"))
                             .and_then(|s| serde_json::from_str::<Value>(s).ok())
                     });
-                    let mut result = json!({ "tools": [] });
+                    let mut result = json!({ "tools": [], "connection": conn });
                     if let Some(cfg) = config {
                         result["config"] = cfg;
                     }

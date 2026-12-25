@@ -53,10 +53,10 @@ impl McpSwitch {
 }
 
 #[cfg(windows)]
-fn relay_channel(name: String, token: String, _config: &McpBridgeConfig) -> Result<(), String> {
+fn relay_channel(name: String, token: String, config: &McpBridgeConfig) -> Result<(), String> {
     let app = hikari_os_hooks::connect_agent_pipe(&name)
         .map_err(|_| hikari_ai::mcp_server::NOT_LISTENING_MESSAGE)?;
-    hikari_ai::mcp_bridge::relay_pipe(Box::new(app), &token, stdin(), stdout())
+    hikari_ai::mcp_bridge::relay_pipe_with_config(Box::new(app), &token, config, stdin(), stdout())
 }
 
 #[cfg(not(windows))]

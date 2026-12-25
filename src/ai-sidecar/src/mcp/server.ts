@@ -21,6 +21,7 @@ export const kMeta = {
 
 export const kProfiles = ["progressive", "code-mode", "full"] as const;
 export type McpProfile = typeof kProfiles[number];
+export const kMaxGroups = 32;
 
 export interface McpConfig {
     profile?: McpProfile | string;
@@ -89,6 +90,12 @@ class Failure extends RpcError {
     }
 }
 
+interface EffectiveConfig {
+    profile: McpProfile;
+    profileOverride: boolean;
+    extraGroups: ReadonlySet<string>;
+}
+
 interface Connection {
     readonly name: string;
     calls: HikariCalls;
@@ -103,8 +110,6 @@ interface Connection {
     activated: Set<string>;
     running: Map<Id, AbortController>;
     cancelled: Set<Id>;
-    /** Synchronous notifications emitted during an in-flight `message()` call. */
-    pendingNotifications?: string[];
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -161,13 +166,24 @@ function parseGroups(value: unknown): string[] {
         return [];
     if (!Array.isArray(value) || !value.every((g) => typeof g === "string"))
         throw new Failure(McpError.invalidParams, "MCP groups must be an array of group names.", undefined, 400);
-    return value.map((g) => g.trim()).filter(Boolean);
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of value) {
+        const name = raw.trim();
+        if (!name || seen.has(name))
+            continue;
+        seen.add(name);
+        if (deduped.length >= kMaxGroups)
+            throw new Failure(McpError.invalidParams, `Too many MCP tool groups (limit ${kMaxGroups}).`, undefined, 400);
+        deduped.push(name);
+    }
+    return deduped;
 }
 
 function envConfig(): McpConfig {
     const profile = process.env.HIKARI_MCP_PROFILE?.trim();
     const groupsRaw = process.env.HIKARI_MCP_GROUPS?.trim();
-    const groups = groupsRaw ? groupsRaw.split(",").map((g) => g.trim()).filter(Boolean) : undefined;
+    const groups = groupsRaw ? [...new Set(groupsRaw.split(",").map((g) => g.trim()).filter(Boolean))].slice(0, kMaxGroups) : undefined;
     return {
         ...(profile ? { profile } : {}),
         ...(groups && groups.length > 0 ? { groups } : {}),
@@ -231,6 +247,7 @@ function capabilities(): Record<string, unknown> {
  */
 export class McpServer {
     private readonly connections = new Map<string, Connection>();
+    private readonly listeners = new Map<string, Set<(message: string) => void>>();
     private readonly prompts: Prompts;
     private readonly defaultConfig?: McpConfig;
     private readonly taskOptions?: TaskRuntimeOptions;
@@ -245,6 +262,24 @@ export class McpServer {
         this.defaultConfig = options.defaultConfig;
         this.taskOptions = options.tasks;
         this.onNotify = options.onNotify;
+    }
+
+    /** Subscribes to every notification emitted for `connection` (sync and async); returns an unsubscribe handle. */
+    subscribe(connection: string, listener: (message: string) => void): () => void {
+        let set = this.listeners.get(connection);
+        if (!set) {
+            set = new Set();
+            this.listeners.set(connection, set);
+        }
+        set.add(listener);
+        return () => {
+            const existing = this.listeners.get(connection);
+            if (!existing)
+                return;
+            existing.delete(listener);
+            if (existing.size === 0)
+                this.listeners.delete(connection);
+        };
     }
 
     async message(connection: string, text: string, http?: HttpHeaders, config?: McpConfig): Promise<Answer> {
@@ -266,7 +301,7 @@ export class McpServer {
         }
         const state = this.connection(connection);
         if (id === undefined) {
-            this.notified(state, message.method, message.params);
+            this.notified(state, message.method, message.params, http !== undefined);
             return { status: 202 };
         }
         if (!isId(id))
@@ -275,11 +310,9 @@ export class McpServer {
         const controller = new AbortController();
         state.running.set(id, controller);
         const collected: string[] = [];
-        const previousPending = state.pendingNotifications;
-        state.pendingNotifications = collected;
         try {
             const effective = this.resolveRequestConfig(state, config);
-            const answer = await this.request(state, id, message.method, message.params, http, effective, controller.signal);
+            const answer = await this.request(state, id, message.method, message.params, http, effective, controller.signal, collected);
             if (state.cancelled.has(id))
                 return { status: 202 };
             return collected.length > 0 ? { ...answer, notifications: collected } : answer;
@@ -294,8 +327,8 @@ export class McpServer {
             }
             return failed(id, new Failure(McpError.internalError, error instanceof Error ? error.message : String(error)), collected);
         } finally {
-            state.pendingNotifications = previousPending;
-            state.running.delete(id);
+            if (state.running.get(id) === controller)
+                state.running.delete(id);
             state.cancelled.delete(id);
         }
     }
@@ -303,6 +336,7 @@ export class McpServer {
     /** Forgets a connection that closed and cancels its running session tasks. */
     closed(connection: string): void {
         const state = this.connections.get(connection);
+        this.listeners.delete(connection);
         if (!state)
             return;
         state.tasks.dispose();
@@ -348,16 +382,21 @@ export class McpServer {
         return state;
     }
 
-    private emit(state: Connection, payload: Record<string, unknown>): void {
+    private emit(state: Connection, payload: Record<string, unknown>, collector?: string[]): void {
         const encoded = JSON.stringify(payload);
-        state.pendingNotifications?.push(encoded);
+        collector?.push(encoded);
         this.onNotify?.(state.name, encoded);
+        const subs = this.listeners.get(state.name);
+        if (subs)
+            for (const listener of subs)
+                listener(encoded);
     }
 
-    private resolveRequestConfig(state: Connection, config: McpConfig | undefined): { profile: McpProfile; extraGroups: ReadonlySet<string> } {
+    private resolveRequestConfig(state: Connection, config: McpConfig | undefined): EffectiveConfig {
         if (!config || (config.profile === undefined && config.groups === undefined))
-            return { profile: state.profile, extraGroups: state.extraGroups };
-        const profile = config.profile !== undefined ? parseProfile(config.profile) : state.profile;
+            return { profile: state.profile, profileOverride: false, extraGroups: state.extraGroups };
+        const profileOverride = config.profile !== undefined;
+        const profile = profileOverride ? parseProfile(config.profile) : state.profile;
         const extraGroups = new Set(state.extraGroups);
         if (config.groups !== undefined) {
             const groups = parseGroups(config.groups);
@@ -369,7 +408,7 @@ export class McpServer {
                 extraGroups.add(group);
             }
         }
-        return { profile, extraGroups };
+        return { profile, profileOverride, extraGroups };
     }
 
     private applySessionConfig(state: Connection, raw: unknown): void {
@@ -378,26 +417,30 @@ export class McpServer {
         if (raw.profile !== undefined) {
             try {
                 state.profile = parseProfile(raw.profile);
-            } catch {
-                return;
+            } catch (error) {
+                console.error(`mcp configure ignored invalid profile: ${error instanceof Error ? error.message : String(error)}`);
             }
         }
         if (raw.groups !== undefined) {
             try {
                 const groups = parseGroups(raw.groups);
                 const valid = new Set(state.tools.availableGroups());
-                for (const group of groups)
+                for (const group of groups) {
                     if (valid.has(group))
                         state.extraGroups.add(group);
-            } catch {
-                return;
+                    else
+                        console.error(`mcp configure ignored unknown group: ${group}`);
+                }
+            } catch (error) {
+                console.error(`mcp configure ignored invalid groups: ${error instanceof Error ? error.message : String(error)}`);
             }
         }
     }
 
-    private notified(state: Connection, method: string, params: unknown): void {
+    private notified(state: Connection, method: string, params: unknown, isHttp: boolean): void {
         if (method === "_hikari/mcp.configure") {
-            this.applySessionConfig(state, params);
+            if (!isHttp)
+                this.applySessionConfig(state, params);
             return;
         }
         if (method !== "notifications/cancelled" || !isObject(params))
@@ -414,14 +457,15 @@ export class McpServer {
 
     private async request(state: Connection, id: Id, method: string, params: unknown,
                           http: HttpHeaders | undefined,
-                          effective: { profile: McpProfile; extraGroups: ReadonlySet<string> },
-                          signal: AbortSignal): Promise<Answer> {
+                          effective: EffectiveConfig,
+                          signal: AbortSignal,
+                          collector: string[]): Promise<Answer> {
         if (params !== undefined && !isObject(params))
             throw new Failure(McpError.invalidParams, "params must be an object");
         const meta = params?._meta;
         const version = isObject(meta) ? meta[kMeta.protocolVersion] : undefined;
         if (version === undefined)
-            return reply(id, { result: await this.legacy(state, method, params, http, effective, signal) });
+            return reply(id, { result: await this.legacy(state, method, params, http, effective, signal, collector) });
         if (typeof version !== "string" || version !== kProtocolVersion)
             throw new Failure(McpError.unsupportedProtocolVersion, "Unsupported protocol version",
                 { supported: [kProtocolVersion], requested: version });
@@ -431,7 +475,7 @@ export class McpServer {
         if (http)
             this.checkHeaders(http, version, method, params!);
         state.client = clientName((meta as Record<string, unknown>)[kMeta.clientInfo]) ?? state.client;
-        const result = method === "server/discover" ? this.discover() : await this.dispatch(state, method, params, effective, signal);
+        const result = method === "server/discover" ? this.discover() : await this.dispatch(state, method, params, effective, signal, collector);
         const existingMeta = isObject(result._meta) ? result._meta : {};
         return reply(id, { result: { ...result, resultType: "complete", _meta: { ...existingMeta, [kMeta.serverInfo]: this.info } } });
     }
@@ -449,12 +493,13 @@ export class McpServer {
 
     private async legacy(state: Connection, method: string, params: Record<string, unknown> | undefined,
                          http: HttpHeaders | undefined,
-                         effective: { profile: McpProfile; extraGroups: ReadonlySet<string> },
-                         signal: AbortSignal): Promise<Record<string, unknown>> {
+                         effective: EffectiveConfig,
+                         signal: AbortSignal,
+                         collector: string[]): Promise<Record<string, unknown>> {
         if (method === "server/discover" || http?.protocolVersion === kProtocolVersion)
             throw new Failure(McpError.invalidParams, `_meta needs ${kMeta.protocolVersion}`, undefined, 400);
         if (method !== "initialize")
-            return this.dispatch(state, method, params, effective, signal);
+            return this.dispatch(state, method, params, effective, signal, collector);
         const requested = params?.protocolVersion;
         state.client = clientName(params?.clientInfo) ?? state.client;
         return {
@@ -473,14 +518,15 @@ export class McpServer {
         };
     }
 
-    private advertisedTools(state: Connection, effective: { profile: McpProfile; extraGroups: ReadonlySet<string> }): Tool[] {
+    private advertisedTools(state: Connection, effective: EffectiveConfig): Tool[] {
         const all = state.tools.list(true);
         if (effective.profile === "full")
             return all.map(projectMcpTool);
         const alwaysOfferedSources = new Set(
             this.sources().filter((s) => s.offered).flatMap((s) => s.tools().map((t) => t.name)));
+        const includeActivated = !effective.profileOverride || effective.profile === state.profile;
         const allowed = (tool: Tool): boolean => {
-            if (alwaysOfferedSources.has(tool.name) || state.activated.has(tool.name))
+            if (alwaysOfferedSources.has(tool.name) || (includeActivated && state.activated.has(tool.name)))
                 return true;
             const group = tool._meta["hikari/group"];
             if (effective.extraGroups.has(group))
@@ -494,8 +540,9 @@ export class McpServer {
 
     private async dispatch(state: Connection, method: string,
                            params: Record<string, unknown> | undefined,
-                           effective: { profile: McpProfile; extraGroups: ReadonlySet<string> },
-                           signal: AbortSignal): Promise<Record<string, unknown>> {
+                           effective: EffectiveConfig,
+                           signal: AbortSignal,
+                           collector: string[]): Promise<Record<string, unknown>> {
         switch (method) {
         case "ping":
             return {};
@@ -547,10 +594,10 @@ export class McpServer {
                             ...(total !== undefined ? { total } : {}),
                             ...(message !== undefined ? { message } : {}),
                         },
-                    });
+                    }, collector);
                 },
             };
-            return { ...await this.runTool(state, name, params?.arguments, effective, context) };
+            return { ...await this.runTool(state, name, params?.arguments, effective, context, collector) };
         }
         case "resources/list":
             this.firstPage(params);
@@ -601,10 +648,11 @@ export class McpServer {
     }
 
     private async runTool(state: Connection, name: string, args: unknown,
-                          effective: { profile: McpProfile; extraGroups: ReadonlySet<string> },
-                          context: ToolCallContext): Promise<CallToolResult> {
+                          effective: EffectiveConfig,
+                          context: ToolCallContext,
+                          collector?: string[]): Promise<CallToolResult> {
         if (name === kReadSkillTool.name)
-            return this.readSkill(state, args);
+            return this.readSkill(state, args, context.signal);
         const beforeNames = name === "search_tools"
             ? new Set(this.advertisedTools(state, effective).map((t) => t.name))
             : undefined;
@@ -620,16 +668,16 @@ export class McpServer {
                 }
             }
             if (changed)
-                this.emit(state, { jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+                this.emit(state, { jsonrpc: "2.0", method: "notifications/tools/list_changed" }, collector);
         }
         return result;
     }
 
-    private async readSkill(state: Connection, args: unknown): Promise<CallToolResult> {
+    private async readSkill(state: Connection, args: unknown, signal?: AbortSignal): Promise<CallToolResult> {
         state.skills ??= this.skillsFor(state.calls);
         if (!await state.skills.tool())
             throw new Failure(McpError.invalidParams, `Unknown tool: ${kReadSkillTool.name}`);
-        return state.skills.read(isObject(args) ? args : {});
+        return state.skills.read(isObject(args) ? args : {}, signal);
     }
 
     private async read(state: Connection, uri: string) {

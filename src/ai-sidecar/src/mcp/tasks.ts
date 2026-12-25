@@ -27,6 +27,10 @@ export interface TaskRunContext {
     reportProgress(progress: number, total?: number, message?: string): void;
 }
 
+export interface TimerHandle {
+    cancel(): void;
+}
+
 export interface TaskRuntimeOptions {
     maxActive?: number;
     maxHistory?: number;
@@ -35,6 +39,7 @@ export interface TaskRuntimeOptions {
     defaultTimeoutMs?: number;
     pollIntervalMs?: number;
     now?: () => number;
+    schedule?: (fn: () => void, ms: number) => TimerHandle;
 }
 
 export interface CreateTaskOptions {
@@ -54,8 +59,8 @@ interface TaskRecord {
     progressToken?: string | number;
     result?: CallToolResult;
     expiresAt?: number;
-    timeoutTimer?: ReturnType<typeof setTimeout>;
-    ttlTimer?: ReturnType<typeof setTimeout>;
+    timeoutTimer?: TimerHandle;
+    ttlTimer?: TimerHandle;
     waiters: Waiter[];
 }
 
@@ -76,6 +81,11 @@ function unref(timer: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeo
     return timer;
 }
 
+function defaultSchedule(fn: () => void, ms: number): TimerHandle {
+    const timer = unref(setTimeout(fn, ms));
+    return { cancel: () => clearTimeout(timer) };
+}
+
 function firstText(result: CallToolResult): string | undefined {
     const block = result.content.find((c) => c.type === "text");
     return block && block.type === "text" && block.text ? block.text.slice(0, 240) : undefined;
@@ -91,6 +101,7 @@ export class TaskManager {
     private readonly defaultTimeoutMs: number;
     private readonly pollIntervalMs: number;
     private readonly now: () => number;
+    private readonly schedule: (fn: () => void, ms: number) => TimerHandle;
     private nextSeq = 1;
     private disposed = false;
 
@@ -102,17 +113,18 @@ export class TaskManager {
         this.defaultTimeoutMs = options.defaultTimeoutMs ?? kDefaultTimeoutMs;
         this.pollIntervalMs = options.pollIntervalMs ?? kDefaultPollIntervalMs;
         this.now = options.now ?? (() => Date.now());
+        this.schedule = options.schedule ?? defaultSchedule;
     }
 
     create(run: (ctx: TaskRunContext) => Promise<CallToolResult>, options: CreateTaskOptions = {}): CreateTaskResult {
         if (this.disposed)
             throw new RpcError(McpError.internalError, "Session closed");
+        const ttl = this.resolveTtl(options.ttl);
         this.pruneExpired();
         if (this.activeCount() >= this.maxActive)
             throw new RpcError(McpError.invalidRequest, `Too many running tasks (limit ${this.maxActive})`);
         this.evictIfFull();
 
-        const ttl = this.resolveTtl(options.ttl);
         const nowIso = new Date(this.now()).toISOString();
         const taskId = `task-${this.nextSeq++}-${randomBytes(4).toString("hex")}`;
         const task: McpTask = {
@@ -132,13 +144,13 @@ export class TaskManager {
         this.records.set(taskId, record);
 
         if (this.defaultTimeoutMs > 0) {
-            record.timeoutTimer = unref(setTimeout(() => {
+            record.timeoutTimer = this.schedule(() => {
                 if (isTerminal(record.task.status))
                     return;
                 record.controller.abort(new Error("Task timed out"));
                 this.finish(record, "failed", { content: [{ type: "text", text: "Task timed out." }], isError: true },
                     "Task timed out");
-            }, this.defaultTimeoutMs));
+            }, this.defaultTimeoutMs);
         }
 
         const ctx: TaskRunContext = {
@@ -220,10 +232,8 @@ export class TaskManager {
             return;
         this.disposed = true;
         for (const record of this.records.values()) {
-            if (record.timeoutTimer !== undefined)
-                clearTimeout(record.timeoutTimer);
-            if (record.ttlTimer !== undefined)
-                clearTimeout(record.ttlTimer);
+            record.timeoutTimer?.cancel();
+            record.ttlTimer?.cancel();
             if (!isTerminal(record.task.status))
                 record.controller.abort(new Error("Session closed"));
             for (const waiter of record.waiters.splice(0)) {
@@ -257,10 +267,8 @@ export class TaskManager {
     }
 
     private finish(record: TaskRecord, status: McpTaskStatus, result: CallToolResult | undefined, statusMessage?: string): void {
-        if (record.timeoutTimer !== undefined) {
-            clearTimeout(record.timeoutTimer);
-            record.timeoutTimer = undefined;
-        }
+        record.timeoutTimer?.cancel();
+        record.timeoutTimer = undefined;
         record.task.status = status;
         record.task.lastUpdatedAt = new Date(this.now()).toISOString();
         if (statusMessage !== undefined)
@@ -313,17 +321,16 @@ export class TaskManager {
             this.records.delete(record.task.taskId);
             return;
         }
-        record.ttlTimer = unref(setTimeout(() => {
+        record.ttlTimer = this.schedule(() => {
             this.records.delete(record.task.taskId);
-        }, ttl));
+        }, ttl);
     }
 
     private pruneExpired(): void {
         const current = this.now();
         for (const [id, record] of this.records) {
             if (record.expiresAt !== undefined && current >= record.expiresAt) {
-                if (record.ttlTimer !== undefined)
-                    clearTimeout(record.ttlTimer);
+                record.ttlTimer?.cancel();
                 this.records.delete(id);
             }
         }
@@ -342,8 +349,7 @@ export class TaskManager {
             let evicted = false;
             for (const [id, record] of this.records) {
                 if (isTerminal(record.task.status)) {
-                    if (record.ttlTimer !== undefined)
-                        clearTimeout(record.ttlTimer);
+                    record.ttlTimer?.cancel();
                     this.records.delete(id);
                     evicted = true;
                     break;

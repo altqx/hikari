@@ -53,13 +53,13 @@ function isReference(value: unknown): value is Reference {
 export class HikariApi implements HikariCalls {
     constructor(private readonly peer: Peer, private readonly via?: () => McpVia, private readonly session?: string) {}
 
-    call<O extends OperationName>(operation: O, params?: Operations[O]["params"]): Promise<Operations[O]["result"]> {
+    call<O extends OperationName>(operation: O, params?: Operations[O]["params"], signal?: AbortSignal): Promise<Operations[O]["result"]> {
         const body: ApiCallParams = params === undefined ? { operation } : { operation, params };
         if (this.via)
             body.mcp = this.via();
         if (this.session !== undefined)
             body.session = this.session;
-        return this.peer.request(Method.apiCall, body) as Promise<Operations[O]["result"]>;
+        return this.peer.request(Method.apiCall, body, signal) as Promise<Operations[O]["result"]>;
     }
 }
 
@@ -173,7 +173,7 @@ export class Sidecar {
         this.tools = new ToolSet(this.api, this.catalogue, [this.web]);
         this.mcpClients = new McpClients(connector(peer,
             (server) => agentRelay.start(mcpAgent(server), { args: [], env: {} }), options.relay, info));
-        this.pluginTools = new PluginTools((method, p) => peer.request(method, p));
+        this.pluginTools = new PluginTools((method, p, signal) => peer.request(method, p, signal));
         this.mcp = new McpServer((connection, client) => new HikariApi(peer, () => ({ connection, client: client() })),
             info, () => this.catalogue, () => [this.pluginTools.readOnlySource()], undefined,
             { onNotify: (connection, text) => peer.notify(Method.mcpNotify, { connection, text }) });

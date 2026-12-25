@@ -1,39 +1,67 @@
 import { describe, expect, test } from "bun:test";
 import { Tiktoken } from "js-tiktoken/lite";
 import o200k from "js-tiktoken/ranks/o200k_base";
-import { ErrorCode } from "../../src/protocol";
-import { RpcError } from "../../src/rpc";
+import { inProcessServer } from "../../src/agents/claude";
+import { ErrorCode, kProtocolVersion as kSidecarProtocolVersion, Method } from "../../src/protocol";
+import { Peer, RpcError } from "../../src/rpc";
+import { Sidecar } from "../../src/sidecar";
 import { McpError } from "../../src/mcp/errors";
 import { kMeta, kProtocolVersion, kRelatedTaskMeta, McpServer, type HttpHeaders, type McpConfig, type McpServerOptions } from "../../src/mcp/server";
+import type { TimerHandle } from "../../src/mcp/tasks";
 import type { OperationName, Operations } from "../../src/tools/api.gen";
 import { tool } from "../../src/tools/catalogue";
+import { PluginTools } from "../../src/tools/plugins";
 import { audioContent, resourceLinkContent, type CallToolResult, type HikariCalls, type ToolCallContext, type ToolSource } from "../../src/tools/toolset";
 import { kMySkill, mySkillAnswers } from "../skills/my_skill";
 
-type Answer = unknown | RpcError | ((params: any) => unknown);
+type Answer = unknown | RpcError | ((params: any, signal?: AbortSignal) => unknown);
 
 interface Call {
     connection: string;
     client?: string;
     operation: string;
     params: unknown;
+    signal?: AbortSignal;
 }
 
-/** HA1 for every connection: answers from `answers`, keeping each call with the connection and client it came for. */
 class FakeHa1 {
     calls: Call[] = [];
     constructor(public answers: Partial<Record<OperationName, Answer>> = {}) {}
 
     for(connection: string, client: () => string | undefined): HikariCalls {
         return {
-            call: <O extends OperationName>(operation: O, params?: Operations[O]["params"]) => {
-                this.calls.push({ connection, client: client(), operation, params });
+            call: <O extends OperationName>(operation: O, params?: Operations[O]["params"], signal?: AbortSignal) => {
+                this.calls.push({ connection, client: client(), operation, params, signal });
                 const answer = this.answers[operation];
                 if (answer instanceof RpcError)
                     return Promise.reject(answer);
-                return Promise.resolve((typeof answer === "function" ? answer(params) : answer) as Operations[O]["result"]);
+                return Promise.resolve((typeof answer === "function" ? answer(params, signal) : answer) as Operations[O]["result"]);
             },
         };
+    }
+}
+
+class FakeClock {
+    time = 1_700_000_000_000;
+    private readonly timers: { at: number; fn: () => void; cancelled: boolean }[] = [];
+
+    now = (): number => this.time;
+
+    schedule = (fn: () => void, ms: number): TimerHandle => {
+        const entry = { at: this.time + ms, fn, cancelled: false };
+        this.timers.push(entry);
+        return { cancel: () => { entry.cancelled = true; } };
+    };
+
+    advance(ms: number): void {
+        this.time += ms;
+        for (;;) {
+            const due = this.timers.filter((t) => !t.cancelled && t.at <= this.time).sort((a, b) => a.at - b.at)[0];
+            if (!due)
+                break;
+            due.cancelled = true;
+            due.fn();
+        }
     }
 }
 
@@ -177,7 +205,7 @@ describe("McpServer, 2026-07-28", () => {
         });
         const findTool = tools.find((t) => t.name === "lines_find")!;
         expect(matchesOutputSchema(called.reply.result.structuredContent, findTool.outputSchema)).toBe(true);
-        expect(ha1.calls).toEqual([
+        expect(ha1.calls.map(({ connection, client, operation, params }) => ({ connection, client, operation, params }))).toEqual([
             { connection: "c1", client: "Claude Code", operation: "skills.list", params: undefined },
             { connection: "c1", client: "Claude Code", operation: "lines.find", params: { text: "Kenobi" } },
         ]);
@@ -199,41 +227,102 @@ describe("McpServer, 2026-07-28", () => {
         expect(unknown.reply.error.code).toBe(McpError.invalidParams);
     });
 
-    test("supports profile=progressive|code-mode|full, groups overrides, and stdio _hikari/mcp.configure", async () => {
+    test("supports profile=progressive|code-mode|full, groups overrides, bounds and stdio _hikari/mcp.configure", async () => {
         const { send } = server();
 
-        const full = await send(request(1, "tools/list"), "http", http("tools/list"), { profile: "full" });
+        const full = await send(request(1, "tools/list"), "http:s1", http("tools/list"), { profile: "full" });
         expect(full.reply.result.tools.length).toBeGreaterThan(80);
         expect(full.reply.result.tools.map((t: { name: string }) => t.name)).toContain("vcs_push");
 
-        const codeMode = await send(request(2, "tools/list"), "http", http("tools/list"), { profile: "code-mode" });
+        const codeMode = await send(request(2, "tools/list"), "http:s1", http("tools/list"), { profile: "code-mode" });
         const codeNames = codeMode.reply.result.tools.map((t: { name: string }) => t.name);
         expect(codeNames).toContain("search_tools");
         expect(codeNames).toContain("document_apply");
         expect(codeNames).not.toContain("run_command");
         expect(codeNames.length).toBeLessThanOrEqual(12);
 
-        const withGroups = await send(request(3, "tools/list"), "http", http("tools/list"),
-            { profile: "code-mode", groups: ["typeset", "karaoke"] });
+        const withGroups = await send(request(3, "tools/list"), "http:s1", http("tools/list"),
+            { profile: "code-mode", groups: ["typeset", "typeset", "karaoke"] });
         const groupNames = withGroups.reply.result.tools.map((t: { name: string }) => t.name);
         expect(groupNames).toContain("video_frame");
         expect(groupNames).toContain("karaoke_align");
         expect(groupNames).not.toContain("vcs_push");
 
-        const badProfile = await send(request(4, "tools/list"), "http", http("tools/list"), { profile: "bogus" });
+        const badProfile = await send(request(4, "tools/list"), "http:s1", http("tools/list"), { profile: "bogus" });
         expect(badProfile.status).toBe(400);
         expect(badProfile.reply.error.code).toBe(McpError.invalidParams);
 
-        const badGroup = await send(request(5, "tools/list"), "http", http("tools/list"), { groups: ["nonexistent"] });
+        const badGroup = await send(request(5, "tools/list"), "http:s1", http("tools/list"), { groups: ["nonexistent"] });
         expect(badGroup.status).toBe(400);
         expect(badGroup.reply.error.code).toBe(McpError.invalidParams);
 
+        const tooManyGroups = await send(request(6, "tools/list"), "http:s1", http("tools/list"),
+            { groups: Array.from({ length: 33 }, (_, i) => `g${i}`) });
+        expect(tooManyGroups.status).toBe(400);
+        expect(tooManyGroups.reply.error.code).toBe(McpError.invalidParams);
+
         expect((await send({ jsonrpc: "2.0", method: "_hikari/mcp.configure",
             params: { profile: "code-mode", groups: ["translate"] } }, "stdio-1")).status).toBe(202);
-        const configured = await send(request(6, "tools/list"), "stdio-1");
+        const configured = await send(request(7, "tools/list"), "stdio-1");
         const cfgNames = configured.reply.result.tools.map((t: { name: string }) => t.name);
         expect(cfgNames).toContain("translation_project");
         expect(cfgNames).not.toContain("run_command");
+
+        expect((await send({ jsonrpc: "2.0", method: "_hikari/mcp.configure",
+            params: { profile: "invalid-profile", groups: ["translate"] } }, "stdio-2")).status).toBe(202);
+        const partial = await send(request(8, "tools/list"), "stdio-2");
+        expect(partial.reply.result.tools.map((t: { name: string }) => t.name)).toContain("translation_project");
+
+        expect((await send({ jsonrpc: "2.0", method: "_hikari/mcp.configure",
+            params: { profile: "full", groups: ["git"] } }, "http:s2", http("_hikari/mcp.configure"))).status).toBe(202);
+        const httpUnchanged = await send(request(9, "tools/list"), "http:s2", http("tools/list"));
+        expect(httpUnchanged.reply.result.tools.map((t: { name: string }) => t.name)).not.toContain("vcs_push");
+    });
+
+    test("concurrent HTTP sessions isolate activated tools, profile overrides, request IDs and tasks", async () => {
+        const pendingByConn = new Map<string, () => void>();
+        const { send } = server({
+            "documents.list": (_p: unknown, signal?: AbortSignal) => new Promise((resolve, reject) => {
+                signal?.addEventListener("abort", () => reject(new RpcError(ErrorCode.requestCancelled, "cancelled")), { once: true });
+                const key = pendingByConn.has("a") ? "b" : "a";
+                pendingByConn.set(key, () => resolve({ documents: [] }));
+            }),
+        });
+
+        await send(request(1, "tools/call", { name: "search_tools", arguments: { group: "typeset" } }),
+            "http:sess-a", http("tools/call", "search_tools"));
+
+        const sessAList = await send(request(2, "tools/list"), "http:sess-a", http("tools/list"));
+        expect(sessAList.reply.result.tools.map((t: { name: string }) => t.name)).toContain("video_frame");
+
+        const sessACodeMode = await send(request(3, "tools/list"), "http:sess-a", http("tools/list"), { profile: "code-mode" });
+        expect(sessACodeMode.reply.result.tools.map((t: { name: string }) => t.name)).not.toContain("video_frame");
+
+        const sessBList = await send(request(1, "tools/list"), "http:sess-b", http("tools/list"));
+        expect(sessBList.reply.result.tools.map((t: { name: string }) => t.name)).not.toContain("video_frame");
+
+        const taskA = await send(request(4, "tools/call", { name: "documents_list", arguments: {}, task: {} }),
+            "http:sess-a", http("tools/call", "documents_list"));
+        const taskIdA = taskA.reply.result.task.taskId as string;
+
+        expect((await send(request(2, "tasks/list"), "http:sess-b", http("tasks/list"))).reply.result.tasks).toEqual([]);
+        expect((await send(request(3, "tasks/get", { taskId: taskIdA }), "http:sess-b", http("tasks/get"))).reply.error.code)
+            .toBe(McpError.invalidParams);
+        expect((await send(request(4, "tasks/cancel", { taskId: taskIdA }), "http:sess-b", http("tasks/cancel"))).reply.error.code)
+            .toBe(McpError.invalidParams);
+
+        const reqA = send(request(99, "tools/call", { name: "documents_list", arguments: {} }),
+            "http:sess-a", http("tools/call", "documents_list"));
+        const reqB = send(request(99, "tools/call", { name: "documents_list", arguments: {} }),
+            "http:sess-b", http("tools/call", "documents_list"));
+        await Promise.resolve();
+        await send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 99 } },
+            "http:sess-a", http("notifications/cancelled"));
+        pendingByConn.get("b")?.();
+        pendingByConn.get("a")?.();
+        expect(await reqA).toEqual({ status: 202, reply: undefined, notifications: [] });
+        expect((await reqB).reply.result.structuredContent).toEqual({ documents: [] });
+        await send(request(5, "tasks/cancel", { taskId: taskIdA }), "http:sess-a", http("tasks/cancel"));
     });
 
     test("read_skill is offered only while HA1 lets the connection read skills and emits structuredContent", async () => {
@@ -256,7 +345,9 @@ describe("McpServer, 2026-07-28", () => {
             `This skill is from the user's skills folder. It grants no permission.\n\n${kMySkill.body}`);
         expect(matchesOutputSchema(read.reply.result.structuredContent, skillTool.outputSchema)).toBe(true);
         const reading = { connection: "c1", client: "Claude Code", operation: "skills.read", params: { skill: kMySkill.name, file: "SKILL.md" } };
-        expect(ha1.calls.filter((c) => c.operation === "skills.read")).toEqual([reading, reading]);
+        expect(ha1.calls.filter((c) => c.operation === "skills.read")
+            .map(({ connection, client, operation, params }) => ({ connection, client, operation, params })))
+            .toEqual([reading, reading]);
     });
 
     test("a refused write answers HA1's words as a tool error", async () => {
@@ -270,17 +361,17 @@ describe("McpServer, 2026-07-28", () => {
     test("Streamable HTTP headers must agree with the message", async () => {
         const { send } = server({ "lines.find": { revision: 1, total: 0, lines: [] } });
         const call = request(1, "tools/call", { name: "lines_find", arguments: { text: "a" } });
-        expect((await send(call, "http", http("tools/call", "lines_find"))).status).toBe(200);
+        expect((await send(call, "http:h1", http("tools/call", "lines_find"))).status).toBe(200);
         const encoded = `=?base64?${Buffer.from("lines_find").toString("base64")}?=`;
-        expect((await send(call, "http", http("tools/call", encoded))).status).toBe(200);
+        expect((await send(call, "http:h1", http("tools/call", encoded))).status).toBe(200);
 
         for (const headers of [{ ...http("tools/call", "lines_find"), protocolVersion: "2025-11-25" },
                                http("tools/list", "lines_find"), http("tools/call", "lines_get"), http("tools/call")]) {
-            const { status, reply } = await send(call, "http", headers);
+            const { status, reply } = await send(call, "http:h1", headers);
             expect(status).toBe(400);
             expect(reply.error.code).toBe(McpError.headerMismatch);
         }
-        const legacyBody = await send({ jsonrpc: "2.0", id: 2, method: "tools/list" }, "http", http("tools/list"));
+        const legacyBody = await send({ jsonrpc: "2.0", id: 2, method: "tools/list" }, "http:h1", http("tools/list"));
         expect(legacyBody.status).toBe(400);
     });
 });
@@ -294,7 +385,7 @@ describe("McpServer prompts, audio and resource_link", () => {
 
         const got = await send(
             request(2, "prompts/get", { name: "translate-lines", arguments: { language: "English", document: "2" } }),
-            "http",
+            "http:p1",
             http("prompts/get", "translate-lines"),
         );
         expect(got.status).toBe(200);
@@ -432,9 +523,12 @@ describe("McpServer io.modelcontextprotocol/tasks", () => {
         expect(afterGet.reply.result.status).toBe("completed");
     });
 
-    test("supports cancel, error, timeout, bounded history and disconnect cleanup", async () => {
+    test("supports cancel, error, deterministic timeout, bounded history, ttl validation order and disconnect cleanup", async () => {
+        const clock = new FakeClock();
         const { source, active } = makeAsyncSource();
-        const { mcp, send } = server({}, [source], { tasks: { maxHistory: 2, defaultTimeoutMs: 40 } });
+        const { mcp, send } = server({}, [source], {
+            tasks: { maxHistory: 2, defaultTimeoutMs: 500, now: clock.now, schedule: clock.schedule },
+        });
 
         const c1 = await send(request(1, "tools/call", { name: "long_job", arguments: {}, task: {} }));
         const id1 = c1.reply.result.task.taskId as string;
@@ -442,10 +536,8 @@ describe("McpServer io.modelcontextprotocol/tasks", () => {
         const cancelled = await send(request(2, "tasks/cancel", { taskId: id1 }));
         expect(cancelled.reply.result.status).toBe("cancelled");
         expect(active[0]!.aborted).toBe(true);
-        const cancelAgain = await send(request(3, "tasks/cancel", { taskId: id1 }));
-        expect(cancelAgain.reply.error.code).toBe(McpError.invalidParams);
-        const cancelledRes = await send(request(4, "tasks/result", { taskId: id1 }));
-        expect(cancelledRes.reply.error.code).toBe(McpError.invalidRequest);
+        expect((await send(request(3, "tasks/cancel", { taskId: id1 }))).reply.error.code).toBe(McpError.invalidParams);
+        expect((await send(request(4, "tasks/result", { taskId: id1 }))).reply.error.code).toBe(McpError.invalidRequest);
 
         const c2 = await send(request(5, "tools/call", { name: "long_job", arguments: { mode: "throw" }, task: {} }));
         const id2 = c2.reply.result.task.taskId as string;
@@ -454,20 +546,23 @@ describe("McpServer io.modelcontextprotocol/tasks", () => {
         expect(errRes.reply.result.content[0].text).toContain("boom");
         expect((await send(request(7, "tasks/get", { taskId: id2 }))).reply.result.status).toBe("failed");
 
-        // Creating a 3rd task evicts the oldest terminal task (id1) due to maxHistory=2.
-        const c3 = await send(request(8, "tools/call", { name: "long_job", arguments: {}, task: {} }));
-        const id3 = c3.reply.result.task.taskId as string;
-        expect((await send(request(9, "tasks/get", { taskId: id1 }))).reply.error.code).toBe(McpError.invalidParams);
+        const badTtl = await send(request(8, "tools/call", { name: "long_job", arguments: {}, task: { ttl: -1 } }));
+        expect(badTtl.reply.error.code).toBe(McpError.invalidParams);
+        expect((await send(request(9, "tasks/get", { taskId: id1 }))).reply.result.status).toBe("cancelled");
 
-        // Task 3 times out deterministically after 40ms.
-        const timedOut = await send(request(10, "tasks/result", { taskId: id3 }));
+        const c3 = await send(request(10, "tools/call", { name: "long_job", arguments: {}, task: {} }));
+        const id3 = c3.reply.result.task.taskId as string;
+        expect((await send(request(11, "tasks/get", { taskId: id1 }))).reply.error.code).toBe(McpError.invalidParams);
+
+        const waitingTimeout = send(request(12, "tasks/result", { taskId: id3 }));
+        clock.advance(500);
+        const timedOut = await waitingTimeout;
         expect(timedOut.reply.result.isError).toBe(true);
         expect(timedOut.reply.result.content[0].text).toContain("timed out");
-        expect((await send(request(11, "tasks/get", { taskId: id3 }))).reply.result.status).toBe("failed");
+        expect((await send(request(13, "tasks/get", { taskId: id3 }))).reply.result.status).toBe("failed");
 
-        // Disconnect cleanup aborts active task on a separate connection.
         const { source: s2, active: active2 } = makeAsyncSource();
-        const srv2 = server({}, [s2], { tasks: { defaultTimeoutMs: 60_000 } });
+        const srv2 = server({}, [s2], { tasks: { defaultTimeoutMs: 60_000, now: clock.now, schedule: clock.schedule } });
         const started = await srv2.send(request(1, "tools/call", { name: "long_job", arguments: {}, task: {} }), "drop-me");
         const dropId = started.reply.result.task.taskId as string;
         await Promise.resolve();
@@ -477,6 +572,104 @@ describe("McpServer io.modelcontextprotocol/tasks", () => {
         const afterDrop = await waiting;
         expect(afterDrop.reply.error.code).toBe(McpError.internalError);
         mcp.closed("c1");
+    });
+
+    test("tasks/cancel propagates AbortSignal into in-flight HA1 and plugin tool calls", async () => {
+        let ha1Aborted = false;
+        let pluginAborted = false;
+        const plugins = new PluginTools((_method, _params, signal) => new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () => {
+                pluginAborted = true;
+                reject(new RpcError(ErrorCode.requestCancelled, "cancelled"));
+            }, { once: true });
+        }));
+        plugins.set([{
+            name: "p_slow_read",
+            description: "Slow plugin read",
+            readOnly: true,
+            inputSchema: { type: "object", properties: {} },
+        }]);
+        const { send } = server({
+            "lines.list": (_params: unknown, signal?: AbortSignal) => new Promise((_resolve, reject) => {
+                signal?.addEventListener("abort", () => {
+                    ha1Aborted = true;
+                    reject(new RpcError(ErrorCode.requestCancelled, "cancelled"));
+                }, { once: true });
+            }),
+        }, [plugins.readOnlySource()]);
+
+        const ha1Task = await send(request(1, "tools/call", { name: "lines_list", arguments: {}, task: {} }));
+        const pluginTask = await send(request(2, "tools/call", { name: "p_slow_read", arguments: {}, task: {} }));
+        await Promise.resolve();
+        await send(request(3, "tasks/cancel", { taskId: ha1Task.reply.result.task.taskId }));
+        await send(request(4, "tasks/cancel", { taskId: pluginTask.reply.result.task.taskId }));
+        expect(ha1Aborted).toBe(true);
+        expect(pluginAborted).toBe(true);
+
+        const sent: Record<string, unknown>[] = [];
+        const peer = new Peer((line) => sent.push(JSON.parse(line)), () => {});
+        const feed = (msg: Record<string, unknown>) => peer.feed(Buffer.from(JSON.stringify(msg) + "\n"));
+        new Sidecar(peer, { buildId: "test", hikariApiVersion: 1, version: "0.0.0", packages: {} });
+        feed({ jsonrpc: "2.0", id: 1, method: Method.initialize, params: { protocolVersion: kSidecarProtocolVersion, hikariApiVersion: 1, buildId: "test" } });
+        feed({ jsonrpc: "2.0", id: 2, method: Method.mcpMessage, params: {
+            connection: "local-1",
+            text: JSON.stringify(request(10, "tools/call", { name: "documents_list", arguments: {}, task: {} })),
+        } });
+        await new Promise((r) => setTimeout(r, 0));
+        const createReply = sent.find((m) => m.id === 2 && "result" in m)!.result as { reply: string };
+        const taskId = JSON.parse(createReply.reply).result.task.taskId as string;
+        const apiCall = sent.find((m) => m.method === Method.apiCall)!;
+        expect(apiCall.id).toBeDefined();
+
+        feed({ jsonrpc: "2.0", id: 3, method: Method.mcpMessage, params: {
+            connection: "local-1",
+            text: JSON.stringify(request(11, "tasks/cancel", { taskId })),
+        } });
+        await new Promise((r) => setTimeout(r, 0));
+        expect(sent.some((m) => m.method === Method.cancelRequest && (m.params as any)?.requestId === apiCall.id)).toBe(true);
+    });
+
+    test("overlapping requests keep notifications isolated and inProcessServer receives async task notifications", async () => {
+        const { source, active } = makeAsyncSource();
+        const { mcp, send } = server({}, [source]);
+
+        const created = await send(request(1, "tools/call", { name: "long_job", arguments: {}, task: {} }, { progressToken: "p-overlap" }));
+        const taskId = created.reply.result.task.taskId as string;
+        await Promise.resolve();
+
+        const waitingResult = send(request(2, "tasks/result", { taskId }));
+        const searchRes = await send(request(3, "tools/call", { name: "search_tools", arguments: { group: "typeset" } }));
+        expect(searchRes.notifications).toEqual([{ jsonrpc: "2.0", method: "notifications/tools/list_changed" }]);
+
+        active[0]!.ctx.reportProgress(80, 100, "Almost done");
+        active[0]!.resolve({ content: [{ type: "text", text: JSON.stringify({ done: true }) }], structuredContent: { done: true } });
+        const finished = await waitingResult;
+        expect(finished.notifications).toEqual([]);
+        expect(finished.reply.result.structuredContent).toEqual({ done: true });
+
+        const delivered: Record<string, unknown>[] = [];
+        let onMessage: ((m: unknown) => void) | undefined;
+        const sdkServer = inProcessServer(mcp, "claude:t1");
+        await sdkServer.instance.connect({
+            set onmessage(fn: ((m: unknown) => void) | undefined) { onMessage = fn; },
+            get onmessage() { return onMessage; },
+            send: async (m: unknown) => { delivered.push(m as Record<string, unknown>); },
+            start: async () => {},
+        });
+        onMessage!(request(10, "tools/call", { name: "long_job", arguments: {}, task: {} }, { progressToken: "p-sdk" }));
+        await new Promise((r) => setTimeout(r, 0));
+        const sdkTaskId = (delivered.find((m) => m.id === 10)!.result as any).task.taskId as string;
+        active[1]!.ctx.reportProgress(40, 100, "Halfway");
+        active[1]!.resolve({ content: [{ type: "text", text: JSON.stringify({ done: true }) }], structuredContent: { done: true } });
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(delivered.some((m) => m.method === "notifications/progress"
+            && (m.params as any).progressToken === "p-sdk"
+            && (m.params as any).progress === 40)).toBe(true);
+        expect(delivered.some((m) => m.method === "notifications/tasks/status"
+            && (m.params as any).taskId === sdkTaskId
+            && (m.params as any).status === "completed")).toBe(true);
+        await sdkServer.instance.close();
     });
 });
 
@@ -571,7 +764,7 @@ describe("McpServer resources", () => {
         const all = Array.from({ length: 7001 }, (_, i) => ({ id: i + 1, row: i }));
         const { ha1, send } = server({ "lines.list": (p: { offset?: number; limit: number }) => ({ revision: 7,
             total: all.length, lines: all.slice(p.offset ?? 0, (p.offset ?? 0) + p.limit) }) });
-        const { reply } = await send(request(1, "resources/read", { uri: "hikari://documents/1/lines" }), "http",
+        const { reply } = await send(request(1, "resources/read", { uri: "hikari://documents/1/lines" }), "http:r1",
             http("resources/read", "hikari://documents/1/lines"));
         const contents = reply.result.contents[0];
         expect(contents.uri).toBe("hikari://documents/1/lines");

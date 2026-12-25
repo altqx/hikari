@@ -290,8 +290,8 @@ export class AgentSession {
             const result = args === undefined
                 ? { content: [{ type: "text" as const, text: `${call.name}: the arguments aren't JSON.` }], isError: true }
                 : call.name === kPlanTool.name ? this.plan(args)
-                : call.name === kReadSkillTool.name ? await this.skills.read(args as Record<string, unknown>)
-                : await this.tools.call(call.name, args);
+                : call.name === kReadSkillTool.name ? await this.skills.read(args as Record<string, unknown>, signal)
+                : await this.tools.call(call.name, args, { signal, reportProgress: () => {} });
             if (call.name === "search_tools")
                 this.cachedTools = undefined;
             if (result.searchFailure)
@@ -496,9 +496,9 @@ export interface Session {
 /** An agent's tools channel, which refuses every call while `session` takes none. */
 export function whileTurnRuns(calls: HikariCalls, session: () => Pick<Session, "takesToolCalls"> | undefined): HikariCalls {
     return {
-        call: (operation, params) => session()?.takesToolCalls?.() === false
+        call: (operation, params, signal) => session()?.takesToolCalls?.() === false
             ? Promise.reject(new RpcError(ErrorCode.requestCancelled, "The user stopped this turn"))
-            : calls.call(operation, params),
+            : calls.call(operation, params, signal),
     };
 }
 

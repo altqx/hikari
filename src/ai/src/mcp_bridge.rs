@@ -2,6 +2,7 @@
 
 use crate::mcp_server::{LocalStream, McpEndpoint, connect_local};
 use crate::sandbox::PipeConnection;
+use std::collections::HashSet;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc;
@@ -13,6 +14,9 @@ pub const MCP_PROFILE_VARIABLE: &str = "HIKARI_MCP_PROFILE";
 pub const MCP_GROUPS_VARIABLE: &str = "HIKARI_MCP_GROUPS";
 pub const LOOPBACK_ONLY_MESSAGE: &str = "HikariSub's tools channel is on 127.0.0.1 only.";
 pub const CHANNEL_CLOSED_MESSAGE: &str = "HikariSub closed this session's tools channel.";
+
+const MAX_BRIDGE_GROUPS: usize = 32;
+const VALID_PROFILES: &[&str] = &["progressive", "code-mode", "full"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct McpBridgeConfig {
@@ -38,13 +42,31 @@ impl McpBridgeConfig {
                     .filter(|v| !v.trim().is_empty())
             })
             .unwrap_or_default();
+        let mut seen = HashSet::new();
         let groups = raw_groups
             .split(',')
             .map(str::trim)
-            .filter(|v| !v.is_empty())
+            .filter(|v| !v.is_empty() && seen.insert((*v).to_owned()))
             .map(str::to_owned)
             .collect();
         Self { profile, groups }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(profile) = &self.profile
+            && !VALID_PROFILES.contains(&profile.as_str())
+        {
+            return Err(format!(
+                "Unknown MCP profile: {profile}. Expected one of {}.",
+                VALID_PROFILES.join(", ")
+            ));
+        }
+        if self.groups.len() > MAX_BRIDGE_GROUPS {
+            return Err(format!(
+                "Too many MCP tool groups (limit {MAX_BRIDGE_GROUPS})."
+            ));
+        }
+        Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -88,6 +110,7 @@ pub fn relay_local_with_config(
     from_agent: impl Read + Send + 'static,
     to_agent: impl Write,
 ) -> Result<(), String> {
+    config.validate()?;
     let app = connect_local(endpoint)?;
     let mut to_app = app.try_clone().map_err(|e| e.to_string())?;
     if let Some(configure) = config.configure_notification() {
@@ -113,10 +136,35 @@ pub fn relay_pipe(
     from_agent: impl Read + Send + 'static,
     to_agent: impl Write,
 ) -> Result<(), String> {
+    relay_pipe_with_config(
+        app,
+        token,
+        &McpBridgeConfig::default(),
+        from_agent,
+        to_agent,
+    )
+}
+
+/// Relays like [`relay_pipe`], sending an initial session configuration notification when set.
+pub fn relay_pipe_with_config(
+    app: Box<dyn PipeConnection>,
+    token: &str,
+    config: &McpBridgeConfig,
+    from_agent: impl Read + Send + 'static,
+    to_agent: impl Write,
+) -> Result<(), String> {
+    config.validate()?;
     let mut to_app = app.try_clone().map_err(|e| e.to_string())?;
     to_app
         .write_all(format!("{token}\n").as_bytes())
         .map_err(|_| CHANNEL_CLOSED_MESSAGE)?;
+    if let Some(configure) = config.configure_notification() {
+        to_app
+            .write_all(configure.as_bytes())
+            .and_then(|()| to_app.write_all(b"\n"))
+            .and_then(|()| to_app.flush())
+            .map_err(|_| CHANNEL_CLOSED_MESSAGE)?;
+    }
     thread::spawn(move || {
         let _ = copy_flushed(from_agent, &mut to_app);
         to_app.close();
@@ -150,6 +198,7 @@ pub fn relay_http_with_config(
     from_agent: impl Read + Send + 'static,
     mut to_agent: impl Write,
 ) -> Result<(), String> {
+    config.validate()?;
     let mut channel = Url::parse(url)
         .ok()
         .filter(|url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
