@@ -2374,4 +2374,131 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(cx.update(|cx| host.read(cx).floating_count()), 0);
     }
+
+    #[gpui::test]
+    async fn floating_dock_panels_stay_cached_when_sibling_panel_notifies(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+
+        struct CountingFloatingPanel {
+            name: &'static str,
+            focus: FocusHandle,
+            renders: Rc<Cell<usize>>,
+        }
+
+        impl EventEmitter<PanelEvent> for CountingFloatingPanel {}
+
+        impl Focusable for CountingFloatingPanel {
+            fn focus_handle(&self, _cx: &App) -> FocusHandle {
+                self.focus.clone()
+            }
+        }
+
+        impl BasePanel for CountingFloatingPanel {
+            fn panel_name(&self) -> &'static str {
+                self.name
+            }
+        }
+
+        impl Panel for CountingFloatingPanel {
+            fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+                self.name
+            }
+        }
+
+        impl Render for CountingFloatingPanel {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                div().size_full()
+            }
+        }
+
+        cx.update(crate::init);
+        let a_renders = Rc::new(Cell::new(0usize));
+        let b_renders = Rc::new(Cell::new(0usize));
+        let mut host_slot = None;
+        let mut a_slot = None;
+        let mut entries_slot = None;
+
+        cx.add_window(|window, cx| {
+            let a = cx.new(|cx| CountingFloatingPanel {
+                name: "FloatA",
+                focus: cx.focus_handle(),
+                renders: Rc::clone(&a_renders),
+            });
+            let b = cx.new(|cx| CountingFloatingPanel {
+                name: "FloatB",
+                focus: cx.focus_handle(),
+                renders: Rc::clone(&b_renders),
+            });
+            let entry_a = DockPanelEntry::new(DockPanelMeta::new("FloatA", "FloatA"), a.clone());
+            let entry_b = DockPanelEntry::new(DockPanelMeta::new("FloatB", "FloatB"), b);
+            let catalog = PanelCatalog::new();
+            catalog.insert(entry_a.clone());
+            catalog.insert(entry_b.clone());
+            register_catalog_panels(&catalog, |_, _, _, _| None, cx);
+            let (dock_area, _) =
+                crate::chrome::create_dock_area("main-float-cache", None, window, cx);
+            let host = cx.new(|_| {
+                FloatingHost::new(
+                    window.window_handle(),
+                    dock_area,
+                    catalog,
+                    FloatingWindowConfig::default(),
+                )
+            });
+            host_slot = Some(host);
+            a_slot = Some(a);
+            entries_slot = Some((entry_a, entry_b));
+            BlankView
+        });
+
+        let host = host_slot.expect("host");
+        let panel_a = a_slot.expect("panel_a");
+        let (entry_a, entry_b) = entries_slot.expect("entries");
+        let float_handle = cx
+            .update(|cx| {
+                let layout = DockLayout::h_split()
+                    .child(
+                        DockLayout::tabs().panel_view(entry_a.panel_view(), cx),
+                        None,
+                    )
+                    .child(
+                        DockLayout::tabs().panel_view(entry_b.panel_view(), cx),
+                        None,
+                    );
+                FloatingHost::open_floating_layout(
+                    host,
+                    layout,
+                    vec![
+                        (entry_a, DockPlacement::Left),
+                        (entry_b, DockPlacement::Right),
+                    ],
+                    SavedWindowBounds::default_floating(0),
+                    cx,
+                )
+            })
+            .await
+            .expect("floating window opens");
+
+        let mut float_vcx = VisualTestContext::from_window(float_handle, cx);
+        float_vcx.simulate_resize(size(px(700.0), px(400.0)));
+        float_vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let initial_a = a_renders.get();
+        let initial_b = b_renders.get();
+        assert!(initial_a >= 1 && initial_b >= 1);
+
+        float_vcx.update(|_, cx| panel_a.update(cx, |_, cx| cx.notify()));
+        float_vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(a_renders.get(), initial_a + 1);
+        assert_eq!(
+            b_renders.get(),
+            initial_b,
+            "notifying floating sibling A must not re-render cached floating sibling B"
+        );
+    }
 }

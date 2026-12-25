@@ -4,10 +4,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Axis, Div, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathBuilder, Pixels, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, canvas, div, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, AnyView, App, AppContext as _, Axis, Div, Empty, Entity, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, SharedString,
+    Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, accesskit,
+    canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -341,10 +341,13 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
         &self,
         panel: AnyView,
         group: &TabGroupContext,
-        window: &mut Window,
-        cx: &mut App,
+        _window: &mut Window,
+        _cx: &mut App,
     ) -> AnyElement {
-        self.inner.render_active_panel(panel, group, window, cx)
+        if group.is_collapsed() {
+            return Empty.into_any_element();
+        }
+        cached_panel_view(panel)
     }
 
     fn render_drop_indicator(
@@ -370,6 +373,18 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
     ) -> Option<AnyElement> {
         self.inner.render_empty(group, window, cx)
     }
+}
+
+pub(crate) fn cached_panel_view(panel: AnyView) -> AnyElement {
+    panel
+        .cached(
+            StyleRefinement::default()
+                .size_full()
+                .flex_1()
+                .min_h_0()
+                .min_w_0(),
+        )
+        .into_any_element()
 }
 
 /// qt-final's `FocusFrame`: a 1 px ring just outside a control with rounded corners.
@@ -465,4 +480,262 @@ pub(crate) fn create_dock_area_accessible(
     skin.set_toggle_button_visible(true, cx);
     skin.set_split_divider_line_visible(true, cx);
     (area, skin, a11y)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui::{
+        Bounds, Context, EventEmitter, FocusHandle, Focusable, Render, TestAppContext,
+        VisualTestContext, size,
+    };
+    use gpui_component::dock::{BasePanel, DockLayout, Panel, PanelEvent};
+    use hikari_theme::{BuiltinTheme, ThemePicks, apply_to_gpui, builtin_resolved};
+
+    use super::*;
+    use crate::panel::{DockPanelEntry, DockPanelMeta};
+
+    struct SharedCounter {
+        value: usize,
+    }
+
+    struct CountingPanel {
+        name: &'static str,
+        focus: FocusHandle,
+        renders: Rc<Cell<usize>>,
+        bounds: Rc<Cell<Bounds<Pixels>>>,
+        observed_value: Rc<Cell<usize>>,
+        model: Entity<SharedCounter>,
+    }
+
+    impl EventEmitter<PanelEvent> for CountingPanel {}
+
+    impl Focusable for CountingPanel {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl BasePanel for CountingPanel {
+        fn panel_name(&self) -> &'static str {
+            self.name
+        }
+    }
+
+    impl Panel for CountingPanel {
+        fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.name
+        }
+    }
+
+    impl Render for CountingPanel {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            self.observed_value.set(self.model.read(cx).value);
+            let bounds_slot = Rc::clone(&self.bounds);
+            div().size_full().track_focus(&self.focus).child(
+                canvas(move |bounds, _, _| bounds_slot.set(bounds), |_, _, _, _| {}).size_full(),
+            )
+        }
+    }
+
+    struct DockHost {
+        area: Entity<DockArea>,
+    }
+
+    impl Render for DockHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.area.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn cached_dock_panels_isolate_sibling_redraws_and_invalidate_on_state_changes(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let left_renders = Rc::new(Cell::new(0usize));
+        let right_renders = Rc::new(Cell::new(0usize));
+        let collapsed_renders = Rc::new(Cell::new(0usize));
+        let left_bounds = Rc::new(Cell::new(Bounds::default()));
+        let right_bounds = Rc::new(Cell::new(Bounds::default()));
+        let right_observed = Rc::new(Cell::new(0usize));
+
+        let model_left = cx.new(|_| SharedCounter { value: 1 });
+        let model_right = cx.new(|_| SharedCounter { value: 10 });
+        let model_collapsed = cx.new(|_| SharedCounter { value: 0 });
+
+        let mut left_slot = None;
+        let mut right_slot = None;
+        let mut area_slot = None;
+
+        let window = cx.add_window(|window, cx| {
+            let left = cx.new(|cx| CountingPanel {
+                name: "Left",
+                focus: cx.focus_handle(),
+                renders: Rc::clone(&left_renders),
+                bounds: Rc::clone(&left_bounds),
+                observed_value: Rc::new(Cell::new(0)),
+                model: model_left.clone(),
+            });
+            let right = cx.new(|cx| CountingPanel {
+                name: "Right",
+                focus: cx.focus_handle(),
+                renders: Rc::clone(&right_renders),
+                bounds: Rc::clone(&right_bounds),
+                observed_value: Rc::clone(&right_observed),
+                model: model_right.clone(),
+            });
+            let collapsed = cx.new(|cx| CountingPanel {
+                name: "BottomCollapsed",
+                focus: cx.focus_handle(),
+                renders: Rc::clone(&collapsed_renders),
+                bounds: Rc::new(Cell::new(Bounds::default())),
+                observed_value: Rc::new(Cell::new(0)),
+                model: model_collapsed.clone(),
+            });
+
+            let left_entry = DockPanelEntry::new(DockPanelMeta::new("Left", "Left"), left.clone());
+            let right_entry =
+                DockPanelEntry::new(DockPanelMeta::new("Right", "Right"), right.clone());
+            let collapsed_entry = DockPanelEntry::new(
+                DockPanelMeta::new("BottomCollapsed", "BottomCollapsed"),
+                collapsed,
+            );
+
+            let catalog = PanelCatalog::new();
+            catalog.insert(left_entry.clone());
+            catalog.insert(right_entry.clone());
+            catalog.insert(collapsed_entry.clone());
+
+            let (area, _, _) = create_dock_area_accessible(
+                "dock-cache-test",
+                None,
+                catalog,
+                DockLabels::default(),
+                window,
+                cx,
+            );
+            area.update(cx, |area, cx| {
+                let layout = DockLayout::h_split()
+                    .child(
+                        DockLayout::tabs().panel_view(left_entry.panel_view(), cx),
+                        None,
+                    )
+                    .child(
+                        DockLayout::tabs().panel_view(right_entry.panel_view(), cx),
+                        None,
+                    );
+                area.set_center(layout, window, cx);
+                area.set_dock(
+                    DockPlacement::Bottom,
+                    DockLayout::tabs().panel_view(collapsed_entry.panel_view(), cx),
+                    window,
+                    cx,
+                );
+                if area.is_dock_open(DockPlacement::Bottom) {
+                    area.toggle_dock(DockPlacement::Bottom, window, cx);
+                }
+            });
+
+            left_slot = Some(left);
+            right_slot = Some(right);
+            area_slot = Some(area.clone());
+            DockHost { area }
+        });
+
+        let left = left_slot.expect("left panel");
+        let right = right_slot.expect("right panel");
+        let _area = area_slot.expect("dock area");
+
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(size(px(800.0), px(500.0)));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let initial_left_renders = left_renders.get();
+        let initial_right_renders = right_renders.get();
+        assert!(initial_left_renders >= 1);
+        assert!(initial_right_renders >= 1);
+        assert_eq!(
+            collapsed_renders.get(),
+            0,
+            "collapsed dock panel must not render"
+        );
+        let b_left = left_bounds.get();
+        let b_right = right_bounds.get();
+        assert!(
+            b_left.size.width > px(350.0) && b_left.size.height > px(400.0),
+            "left panel fills its split pane: {b_left:?}"
+        );
+        assert!(
+            b_right.size.width > px(350.0) && b_right.size.height > px(400.0),
+            "right panel fills its split pane: {b_right:?}"
+        );
+
+        vcx.update(|_, cx| {
+            left.update(cx, |_, cx| cx.notify());
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(left_renders.get(), initial_left_renders + 1);
+        assert_eq!(
+            right_renders.get(),
+            initial_right_renders,
+            "notifying left panel must not re-render cached right panel"
+        );
+
+        vcx.update(|_, cx| {
+            model_right.update(cx, |model, cx| {
+                model.value = 42;
+                cx.notify();
+            });
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            left_renders.get(),
+            initial_left_renders + 1,
+            "unrelated model entity notification must keep left cached"
+        );
+        assert_eq!(
+            right_renders.get(),
+            initial_right_renders + 1,
+            "read non-view entity notification must invalidate right panel"
+        );
+        assert_eq!(right_observed.get(), 42);
+
+        let before_focus_right = right_renders.get();
+        vcx.update(|window, cx| {
+            let handle = right.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            right_renders.get() > before_focus_right,
+            "focus change must invalidate cached panel"
+        );
+
+        let before_resize_left = left_renders.get();
+        let before_resize_right = right_renders.get();
+        vcx.simulate_resize(size(px(1100.0), px(700.0)));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(left_renders.get() > before_resize_left);
+        assert!(right_renders.get() > before_resize_right);
+        assert!(left_bounds.get().size.width > b_left.size.width + px(100.0));
+        assert!(right_bounds.get().size.height > b_right.size.height + px(150.0));
+
+        let before_theme_left = left_renders.get();
+        let before_theme_right = right_renders.get();
+        vcx.update(|_, cx| {
+            apply_to_gpui(
+                "light",
+                builtin_resolved(BuiltinTheme::Light, &ThemePicks::default()),
+                cx,
+            );
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            left_renders.get() > before_theme_left && right_renders.get() > before_theme_right,
+            "theme change must invalidate all cached dock panels"
+        );
+    }
 }

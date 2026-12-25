@@ -12,7 +12,7 @@ use hikari_theme::{HikariTheme, IconBridge};
 use serde::{Deserialize, Serialize};
 
 use crate::ShowFocusedContextMenu;
-use crate::chrome::{DockLabels, DockPalette, focus_frame, panel_focus_mark};
+use crate::chrome::{DockLabels, DockPalette, cached_panel_view, focus_frame, panel_focus_mark};
 use crate::error::DockError;
 use crate::focus::mark_tab_focus;
 use crate::group_header::{HeaderState, activates_control};
@@ -1017,12 +1017,14 @@ impl SideBarFrameState {
                 .track_focus(&entry.focus_handle(cx).tab_stop(false))
                 .role(accesskit::Role::Pane)
                 .aria_label(entry.title())
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h_0()
                 .p(px(PANEL_BODY_MARGIN))
                 .bg(palette.field)
                 .child(pointer_tracker(entry.name().to_owned()))
-                .child(entry.any_view())
+                .child(cached_panel_view(entry.any_view()))
                 .into_any_element()
         } else {
             div().flex_1().into_any_element()
@@ -1140,5 +1142,181 @@ mod tests {
         assert_eq!((few.icons[6].x, few.icons[6].width), (172.0, 24.0));
         let twelve = compute_sidebar_strip_layout(&names[..12], None, SIDEBAR_DEFAULT_WIDTH);
         assert_eq!((twelve.icons[11].x, twelve.icons[11].width), (268.0, 24.0));
+    }
+
+    #[gpui::test]
+    fn sidebar_panel_caching_isolates_sibling_notifications_and_preserves_bounds(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::cell::Cell;
+
+        use gpui::{Context, EventEmitter, Focusable, Render, VisualTestContext};
+        use gpui_component::dock::{BasePanel, Panel, PanelEvent};
+
+        use crate::panel::DockPanelEntry;
+
+        struct SidebarPanel {
+            focus: FocusHandle,
+            renders: Rc<Cell<usize>>,
+            bounds: Rc<Cell<Bounds<Pixels>>>,
+        }
+
+        impl EventEmitter<PanelEvent> for SidebarPanel {}
+
+        impl Focusable for SidebarPanel {
+            fn focus_handle(&self, _cx: &App) -> FocusHandle {
+                self.focus.clone()
+            }
+        }
+
+        impl BasePanel for SidebarPanel {
+            fn panel_name(&self) -> &'static str {
+                "Notes"
+            }
+        }
+
+        impl Panel for SidebarPanel {
+            fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+                "Notes"
+            }
+        }
+
+        impl Render for SidebarPanel {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                let bounds_slot = Rc::clone(&self.bounds);
+                div().size_full().child(
+                    canvas(move |bounds, _, _| bounds_slot.set(bounds), |_, _, _, _| {})
+                        .size_full(),
+                )
+            }
+        }
+
+        struct SiblingPanel {
+            renders: Rc<Cell<usize>>,
+        }
+
+        impl Render for SiblingPanel {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                div().size_full()
+            }
+        }
+
+        struct Host {
+            sidebars: SideBarFrameState,
+            catalog: PanelCatalog,
+            labels: DockLabels,
+            header: Rc<HeaderState>,
+            sibling: Entity<SiblingPanel>,
+        }
+
+        impl Render for Host {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let meta_of = |name: &str| self.catalog.get(name).map(|e| e.meta().clone());
+                let callbacks = SideBarCallbacks {
+                    on_click_icon: Rc::new(|_, _, _, _| {}),
+                    on_menu: Rc::new(|_, _, _, _, _| {}),
+                    on_grip_down: Rc::new(|_, _, _, _| {}),
+                };
+                let sb = self.sidebars.render_edge_with_options(
+                    SideBarEdge::Left,
+                    true,
+                    SIDEBAR_DEFAULT_WIDTH,
+                    &meta_of,
+                    &self.catalog,
+                    &self.labels,
+                    &self.header,
+                    callbacks,
+                    false,
+                    None,
+                    false,
+                    None,
+                    window,
+                    cx,
+                );
+                h_flex()
+                    .size_full()
+                    .child(sb)
+                    .child(div().flex_1().h_full().child(self.sibling.clone()))
+            }
+        }
+
+        cx.update(crate::init);
+        let sb_renders = Rc::new(Cell::new(0usize));
+        let sb_bounds = Rc::new(Cell::new(Bounds::default()));
+        let sibling_renders = Rc::new(Cell::new(0usize));
+        let mut sb_panel_slot = None;
+        let mut sibling_slot = None;
+
+        let window = cx.add_window(|_, cx| {
+            let sb_panel = cx.new(|cx| SidebarPanel {
+                focus: cx.focus_handle(),
+                renders: Rc::clone(&sb_renders),
+                bounds: Rc::clone(&sb_bounds),
+            });
+            let sibling = cx.new(|_| SiblingPanel {
+                renders: Rc::clone(&sibling_renders),
+            });
+            let catalog = PanelCatalog::new();
+            catalog.insert(DockPanelEntry::new(
+                DockPanelMeta::new("Notes", "Notes"),
+                sb_panel.clone(),
+            ));
+            let mut sidebars = SideBarFrameState::with_defaults(&["Notes"], &[], 2400.0);
+            sidebars.left.open = true;
+            sb_panel_slot = Some(sb_panel);
+            sibling_slot = Some(sibling.clone());
+            Host {
+                sidebars,
+                catalog,
+                labels: DockLabels::default(),
+                header: Rc::new(HeaderState::default()),
+                sibling,
+            }
+        });
+
+        let sb_panel = sb_panel_slot.expect("sidebar panel");
+        let sibling = sibling_slot.expect("sibling panel");
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(size(px(900.0), px(500.0)));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let initial_sb = sb_renders.get();
+        let initial_sibling = sibling_renders.get();
+        assert!(initial_sb >= 1 && initial_sibling >= 1);
+        let b0 = sb_bounds.get();
+        assert!(
+            b0.size.width > px(300.0) && b0.size.height > px(440.0),
+            "cached sidebar panel must fill its body: {b0:?}"
+        );
+
+        vcx.update(|_, cx| sibling.update(cx, |_, cx| cx.notify()));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(sibling_renders.get() > initial_sibling);
+        assert_eq!(
+            sb_renders.get(),
+            initial_sb,
+            "notifying sibling must not re-render cached sidebar panel"
+        );
+
+        let before_sb_notify = sb_renders.get();
+        vcx.update(|_, cx| sb_panel.update(cx, |_, cx| cx.notify()));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(sb_renders.get() > before_sb_notify);
+
+        let before_resize = sb_renders.get();
+        vcx.simulate_resize(size(px(900.0), px(650.0)));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(sb_renders.get() > before_resize);
+        assert!(sb_bounds.get().size.height > b0.size.height + px(100.0));
     }
 }
