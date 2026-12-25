@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_hss_session::GeneratedView;
+use hikari_matroska::ffmpeg::{AudioClipFormat, FfmpegTools, VideoClipFormat, find_ffmpeg};
+use hikari_matroska::mux::{ChapterSourceChoice, MkvToolNixTools, find_mkvtoolnix};
 use hikari_seams::RegexEngine;
 use hikari_tools::problems::Problems;
 use hikari_vcs::{AskedGit, VcsFailure, VcsPort};
@@ -639,6 +641,137 @@ pub trait KaraokeHost {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CollectedMuxFont {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub bytes: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CollectedMuxFonts {
+    pub fonts: Vec<CollectedMuxFont>,
+    pub missing: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaInspectRequest {
+    pub source: PathBuf,
+    pub display_name: String,
+    pub include_keyframes: bool,
+    pub include_chapters: bool,
+    pub is_active_video: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractAudioRequest {
+    pub source: PathBuf,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub format: AudioClipFormat,
+    pub audio_track: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub channels: Option<u8>,
+    pub inline_audio: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MuxJobSpec {
+    pub video_path: PathBuf,
+    pub output_path: PathBuf,
+    pub display_output: String,
+    pub subtitle_ass: Option<Vec<u8>>,
+    pub subtitle_language: Option<String>,
+    pub subtitle_name: Option<String>,
+    pub title: Option<String>,
+    pub fonts: Vec<CollectedMuxFont>,
+    pub missing_fonts: Vec<String>,
+    pub warnings: Vec<String>,
+    pub chapters: ChapterSourceChoice,
+    pub split: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub keep_source_subtitles: bool,
+    pub track_ids: Option<Vec<u64>>,
+    pub overwrite: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BurnRendererChoice {
+    Active,
+    Libass,
+    VsFilterMod,
+    FfmpegLibass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BurnModeChoice {
+    Exact,
+    Fast,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BurnClipRequest {
+    pub video_path: PathBuf,
+    pub document: Option<DocumentId>,
+    pub ass_bytes: Vec<u8>,
+    pub fonts: Vec<CollectedMuxFont>,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub max_duration_ms: i64,
+    pub renderer: BurnRendererChoice,
+    pub mode: BurnModeChoice,
+    pub format: VideoClipFormat,
+    pub max_height: Option<u32>,
+    pub include_audio: bool,
+}
+
+pub trait MediaMuxHost {
+    fn active_video_path(&self) -> Option<PathBuf> {
+        None
+    }
+    fn active_renderer_name(&self) -> Option<String> {
+        None
+    }
+    fn clips_dir(&self) -> Option<PathBuf> {
+        None
+    }
+    fn mkvtoolnix(&self) -> Result<MkvToolNixTools, String> {
+        find_mkvtoolnix(None, None).map_err(|e| format!("{e:?}"))
+    }
+    fn ffmpeg(&self) -> Result<FfmpegTools, String> {
+        find_ffmpeg(None, None).map_err(|e| e.to_string())
+    }
+    fn collect_fonts(
+        &mut self,
+        _document: DocumentId,
+        _subtitle_doc: &SubtitleDocument,
+        _source_video: Option<&Path>,
+    ) -> CollectedMuxFonts {
+        CollectedMuxFonts::default()
+    }
+    /// `None` while off-UI-thread work still runs; the host invokes the call again once done.
+    fn inspect_media(&mut self, _request: MediaInspectRequest) -> Option<ApiResult> {
+        None
+    }
+    /// `None` while off-UI-thread work still runs; the host invokes the call again once done.
+    fn extract_audio(&mut self, _request: ExtractAudioRequest) -> Option<ApiResult> {
+        None
+    }
+    /// `None` while off-UI-thread work still runs; the host invokes the call again once done.
+    fn plan_mux(&mut self, _spec: MuxJobSpec) -> Option<ApiResult> {
+        None
+    }
+    /// `None` while off-UI-thread work still runs; the host invokes the call again once done.
+    fn run_mux(&mut self, _spec: MuxJobSpec) -> Option<ApiResult> {
+        None
+    }
+    /// `None` while off-UI-thread work still runs; the host invokes the call again once done.
+    fn burn_clip(&mut self, _request: BurnClipRequest) -> Option<ApiResult> {
+        None
+    }
+}
+
 /// Extension handler for domain-specific operation groups wired by L4/domain crates
 /// (video/audio media, automation/macros, karaoke, typeset, node effects).
 pub trait OperationDelegate {
@@ -669,6 +802,7 @@ pub struct ApiHost<'a> {
     pub programs: Option<&'a mut dyn ProgramHost>,
     pub automation: Option<&'a mut dyn AutomationHost>,
     pub media: Option<&'a mut dyn MediaHost>,
+    pub media_mux: Option<&'a mut dyn MediaMuxHost>,
     pub render: Option<&'a mut dyn RenderHost>,
     pub keyframes: Option<&'a mut dyn KeyframesHost>,
     pub effects: Option<&'a dyn EffectsHost>,

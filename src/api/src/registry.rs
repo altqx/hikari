@@ -251,6 +251,14 @@ pub(crate) enum OpKind {
     AudioInfo,
     AudioPeaks,
     MediaActive,
+    MediaInspect,
+    MediaExtractAudio,
+    MuxPlan,
+    MuxCut,
+    MuxRun,
+    MediaBurnClip,
+    ClipsList,
+    ClipsRead,
     NodesCatalogue,
     NodesValidate,
     EffectsGraphs,
@@ -398,6 +406,14 @@ impl OpKind {
             "audio.info" => Self::AudioInfo,
             "audio.peaks" => Self::AudioPeaks,
             "media.active" => Self::MediaActive,
+            "media.inspect" => Self::MediaInspect,
+            "media.extract_audio" => Self::MediaExtractAudio,
+            "mux.plan" => Self::MuxPlan,
+            "mux.cut" => Self::MuxCut,
+            "mux.run" => Self::MuxRun,
+            "media.burn_clip" => Self::MediaBurnClip,
+            "clips.list" => Self::ClipsList,
+            "clips.read" => Self::ClipsRead,
             "nodes.catalogue" => Self::NodesCatalogue,
             "nodes.validate" => Self::NodesValidate,
             "effects.graphs" => Self::EffectsGraphs,
@@ -608,6 +624,14 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "media.active" => Some(138),
         "hss.check" => Some(139),
         "hss.patch" => Some(140),
+        "media.inspect" => Some(141),
+        "media.extract_audio" => Some(142),
+        "mux.plan" => Some(143),
+        "mux.cut" => Some(144),
+        "mux.run" => Some(145),
+        "media.burn_clip" => Some(146),
+        "clips.list" => Some(147),
+        "clips.read" => Some(148),
         _ => None,
     }
 }
@@ -1488,7 +1512,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 141);
+        assert_eq!(reg.operations().len(), 149);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);

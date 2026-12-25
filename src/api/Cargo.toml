@@ -11,6 +11,7 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
+getrandom.workspace = true
 hikari-ass.workspace = true
 hikari-audio-core = { path = "../audio-core" }
 hikari-automation = { path = "../automation" }
@@ -22,6 +23,7 @@ hikari-hss.workspace = true
 hikari-hss-compile = { path = "../hss-compile" }
 hikari-hss-session = { path = "../hss-session" }
 hikari-lua-protocol = { path = "../lua-protocol" }
+hikari-matroska = { path = "../matroska" }
 hikari-media-helper.workspace = true
 hikari-node-effects = { path = "../node-effects" }
 hikari-plugin-protocol = { path = "../plugin-protocol" }

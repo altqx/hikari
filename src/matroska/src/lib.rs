@@ -3,6 +3,7 @@
 pub mod attachments;
 pub mod codec;
 pub mod ebml;
+pub mod ffmpeg;
 pub mod helper_port;
 pub mod loader;
 pub mod mux;

@@ -659,6 +659,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 name = "hikari-api"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "hikari-ass",
  "hikari-audio-core",
  "hikari-automation",
@@ -670,6 +671,7 @@ dependencies = [
  "hikari-hss-compile",
  "hikari-hss-session",
  "hikari-lua-protocol",
+ "hikari-matroska",
  "hikari-media-helper",
  "hikari-node-effects",
  "hikari-plugin-protocol",

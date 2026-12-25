@@ -3081,6 +3081,339 @@ export type HssPatchResult = {
     compiledLines?: number;
 };
 
+/** Inspects the active video or a granted media file: container metadata, tracks, codecs, resolution, fps, duration, chapters, attachments, embedded subtitles and optional keyframes. */
+export type MediaInspectParams = {
+    /** A granted file handle. */
+    file?: string;
+    /** A granted folder handle. */
+    folder?: string;
+    /** A relative file path inside folder. */
+    path?: string;
+    /** Include active video keyframes when available. */
+    includeKeyframes?: boolean;
+    /** Include container chapters (default true). */
+    includeChapters?: boolean;
+};
+
+export type MediaInspectResult = {
+    source: string;
+    container: string;
+    title?: string | null;
+    durationMs?: number | null;
+    width?: number | null;
+    height?: number | null;
+    fps?: number | null;
+    tracks: ({
+        id: number;
+        type: string;
+        codec: string;
+        name?: string;
+        language?: string;
+        default?: boolean;
+        forced?: boolean;
+        width?: number;
+        height?: number;
+        fps?: number;
+        sampleRate?: number;
+        channels?: number;
+        bytes?: number;
+    })[];
+    chapters: ({
+        startMs: number;
+        endMs?: number | null;
+        title?: string;
+    })[];
+    attachments: ({
+        id: number;
+        fileName: string;
+        contentType: string;
+        size: number;
+        description?: string;
+    })[];
+    embeddedSubtitles: ({
+        id: number;
+        type: string;
+        codec: string;
+        name?: string;
+        language?: string;
+        default?: boolean;
+        forced?: boolean;
+    })[];
+    keyframes?: number[];
+};
+
+/** Extracts a bounded time range (up to 20 minutes) of audio into the confined ai/clips/ scratch store as WAV, MP3 or Opus. */
+export type MediaExtractAudioParams = {
+    /** Clip start timestamp in milliseconds. */
+    startMs: number;
+    /** Clip end timestamp in milliseconds. */
+    endMs: number;
+    /** Output audio format (default wav). */
+    format?: "wav" | "mp3" | "opus";
+    /** Zero-based audio stream index. */
+    track?: number;
+    /** Optional output sample rate in Hz. */
+    sampleRate?: number;
+    /** Optional channel count (1 or 2). */
+    channels?: number;
+    /** Include base64 audio bytes when clip size is at most 8 MiB. */
+    inlineAudio?: boolean;
+    /** Optional granted media file handle. */
+    file?: string;
+    /** Optional granted folder handle. */
+    folder?: string;
+    /** Relative media path inside folder. */
+    path?: string;
+};
+
+export type MediaExtractAudioResult = {
+    clipId: string;
+    uri: string;
+    mimeType: string;
+    durationMs: number;
+    bytes: number;
+    format: "wav" | "mp3" | "opus";
+    data?: string;
+};
+
+/** Dry-runs a Matroska/WebM mux or cut plan with font collection, track selection and exact mkvmerge argv without writing files. */
+export type MuxPlanParams = {
+    /** Optional granted output folder handle. */
+    folder?: string;
+    /** Optional relative output .mkv/.webm path inside folder. */
+    path?: string;
+    /** Subtitle Document to include (defaults to active). */
+    document?: DocumentId;
+    /** Optional granted source video file handle. */
+    videoFile?: string;
+    /** Optional granted folder handle for the source video. */
+    videoFolder?: string;
+    /** Relative source video path inside videoFolder. */
+    videoPath?: string;
+    /** BCP 47 / ISO 639 subtitle track language. */
+    subtitleLanguage?: string;
+    /** Subtitle track name. */
+    subtitleName?: string;
+    /** Output Matroska segment title. */
+    title?: string;
+    /** Collect and attach fonts used by the subtitles (default true). */
+    includeFonts?: boolean;
+    /** Chapter source selection. */
+    chapters?: "video" | "none";
+    /** Optional cut start timestamp in milliseconds. */
+    startMs?: number;
+    /** Optional cut end timestamp in milliseconds. */
+    endMs?: number;
+    /** Optional mkvmerge --split expression. */
+    split?: string;
+    /** Keep existing subtitle tracks from source video. */
+    keepSourceSubtitles?: boolean;
+    /** Explicit source track IDs to keep. */
+    trackIds?: number[];
+};
+
+export type MuxPlanResult = {
+    outputPath: string;
+    container: string;
+    sourceContainer?: string;
+    isCut: boolean;
+    split?: string | null;
+    tracks: ({
+        sourceTrackId: number;
+        type: string;
+        codec: string;
+        keep: boolean;
+        fromSource: boolean;
+        language?: string;
+        name?: string;
+    })[];
+    attachments: ({
+        name: string;
+        mimeType: string;
+        isFont: boolean;
+        keep: boolean;
+    })[];
+    missingFonts: string[];
+    warnings: string[];
+    argv: string[];
+};
+
+/** Cuts and muxes a lossless Matroska/WebM segment (mkvmerge --split parts:<start>-<end>) with active subtitles and collected fonts into a granted writable folder. */
+export type MuxCutParams = {
+    /** Granted writable output folder handle. */
+    folder: string;
+    /** Relative output .mkv/.webm path inside folder. */
+    path: string;
+    /** Segment start timestamp in milliseconds. */
+    startMs: number;
+    /** Segment end timestamp in milliseconds. */
+    endMs: number;
+    /** Subtitle Document to include (defaults to active). */
+    document?: DocumentId;
+    /** Optional granted source video file handle. */
+    videoFile?: string;
+    /** Optional granted folder handle for the source video. */
+    videoFolder?: string;
+    /** Relative source video path inside videoFolder. */
+    videoPath?: string;
+    /** BCP 47 / ISO 639 subtitle track language. */
+    subtitleLanguage?: string;
+    /** Subtitle track name. */
+    subtitleName?: string;
+    /** Output Matroska segment title. */
+    title?: string;
+    /** Collect and attach fonts used by the subtitles (default true). */
+    includeFonts?: boolean;
+    /** Chapter source selection. */
+    chapters?: "video" | "none";
+    /** Keep existing subtitle tracks from source video. */
+    keepSourceSubtitles?: boolean;
+    /** Explicit source track IDs to keep. */
+    trackIds?: number[];
+    /** Allow replacing an existing output file (default false). */
+    overwrite?: boolean;
+};
+
+export type MuxCutResult = {
+    outputPath: string;
+    outputs: string[];
+    bytes: number;
+    durationMs?: number;
+    split?: string;
+    warnings: string[];
+    crc32?: string | null;
+    trackCount: number;
+    attachmentCount: number;
+};
+
+/** Runs a verified atomic Matroska/WebM mux with active subtitles and collected fonts into a granted writable folder. */
+export type MuxRunParams = {
+    /** Granted writable output folder handle. */
+    folder: string;
+    /** Relative output .mkv/.webm path inside folder. */
+    path: string;
+    /** Subtitle Document to include (defaults to active). */
+    document?: DocumentId;
+    /** Optional granted source video file handle. */
+    videoFile?: string;
+    /** Optional granted folder handle for the source video. */
+    videoFolder?: string;
+    /** Relative source video path inside videoFolder. */
+    videoPath?: string;
+    /** BCP 47 / ISO 639 subtitle track language. */
+    subtitleLanguage?: string;
+    /** Subtitle track name. */
+    subtitleName?: string;
+    /** Output Matroska segment title. */
+    title?: string;
+    /** Collect and attach fonts used by the subtitles (default true). */
+    includeFonts?: boolean;
+    /** Chapter source selection. */
+    chapters?: "video" | "none";
+    /** Optional cut start timestamp in milliseconds. */
+    startMs?: number;
+    /** Optional cut end timestamp in milliseconds. */
+    endMs?: number;
+    /** Optional mkvmerge --split expression. */
+    split?: string;
+    /** Keep existing subtitle tracks from source video. */
+    keepSourceSubtitles?: boolean;
+    /** Explicit source track IDs to keep. */
+    trackIds?: number[];
+    /** Allow replacing an existing output file (default false). */
+    overwrite?: boolean;
+};
+
+export type MuxRunResult = {
+    outputPath: string;
+    outputs: string[];
+    bytes: number;
+    durationMs?: number;
+    split?: string;
+    warnings: string[];
+    crc32?: string | null;
+    trackCount: number;
+    attachmentCount: number;
+};
+
+/** Hardsubs a bounded preview clip (up to 60 s default, 180 s max) into ai/clips/ using HikariSub's exact libass/VSFilterMod viewport renderer or the clean ASCII-staged ffmpeg libass fast path. */
+export type MediaBurnClipParams = {
+    /** Clip start timestamp in milliseconds. */
+    startMs: number;
+    /** Clip end timestamp in milliseconds. */
+    endMs: number;
+    /** Optional duration cap override up to 180000 ms (default 60000). */
+    maxDurationMs?: number;
+    /** Subtitle Document to burn (defaults to active). */
+    document?: DocumentId;
+    /** Burn only this Line when given. */
+    line?: LineId;
+    /** Subtitle renderer to use (default active). */
+    renderer?: "active" | "libass" | "vsfiltermod" | "ffmpeg-libass";
+    /** exact pipes HikariSub's renderer into ffmpeg for 100% viewport parity; fast uses ASCII-staged ffmpeg ass filter (libass only). */
+    mode?: "exact" | "fast";
+    /** Output container format (default mp4). */
+    format?: "mp4" | "webm";
+    /** Maximum output height in pixels (default 720). */
+    maxHeight?: number;
+    /** Include sliced source audio in the clip (default true). */
+    includeAudio?: boolean;
+    /** Optional granted video file handle. */
+    file?: string;
+    /** Optional granted folder handle. */
+    folder?: string;
+    /** Relative video path inside folder. */
+    path?: string;
+};
+
+export type MediaBurnClipResult = {
+    clipId: string;
+    uri: string;
+    mimeType: string;
+    durationMs: number;
+    bytes: number;
+    width?: number;
+    height?: number;
+    fps?: number;
+    renderer: string;
+    mode: "exact" | "fast";
+    format: "mp4" | "webm";
+};
+
+/** Lists clips currently stored in the confined ai/clips/ scratch store. */
+export type ClipsListParams = Record<string, never>;
+
+export type ClipsListResult = {
+    clips: ({
+        clipId: string;
+        uri: string;
+        mimeType: string;
+        durationMs: number;
+        bytes: number;
+        renderer?: string;
+        width?: number;
+        height?: number;
+    })[];
+};
+
+/** Reads a clip from the confined ai/clips/ scratch store by clipId as base64. */
+export type ClipsReadParams = {
+    /** Clip identifier from ai/clips/. */
+    clipId: string;
+};
+
+export type ClipsReadResult = {
+    clipId: string;
+    uri: string;
+    mimeType: string;
+    durationMs: number;
+    bytes: number;
+    renderer?: string;
+    width?: number;
+    height?: number;
+    data: string;
+};
+
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
 export type ProjectChangedEvent = {
     project: Project;
@@ -3322,6 +3655,14 @@ export interface Operations {
     "media.active": { access: "read"; params: MediaActiveParams; result: MediaActiveResult };
     "hss.check": { access: "read"; params: HssCheckParams; result: HssCheckResult };
     "hss.patch": { access: "write"; params: HssPatchParams; result: HssPatchResult };
+    "media.inspect": { access: "read"; params: MediaInspectParams; result: MediaInspectResult };
+    "media.extract_audio": { access: "read"; params: MediaExtractAudioParams; result: MediaExtractAudioResult };
+    "mux.plan": { access: "read"; params: MuxPlanParams; result: MuxPlanResult };
+    "mux.cut": { access: "write"; params: MuxCutParams; result: MuxCutResult };
+    "mux.run": { access: "write"; params: MuxRunParams; result: MuxRunResult };
+    "media.burn_clip": { access: "read"; params: MediaBurnClipParams; result: MediaBurnClipResult };
+    "clips.list": { access: "read"; params: ClipsListParams; result: ClipsListResult };
+    "clips.read": { access: "read"; params: ClipsReadParams; result: ClipsReadResult };
 }
 
 export type OperationName = keyof Operations;

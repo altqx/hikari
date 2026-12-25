@@ -457,6 +457,121 @@ pub fn check_write_place(
     open_place(host, caller, path, name).map(|_| ())
 }
 
+/// Resolves an optional media input file named by `file_key` or (`folder_key`, `path_key`),
+/// strictly confined to granted files/folders and respecting `ai.exclude`.
+pub(crate) fn resolve_granted_media_input(
+    api: &mut Api,
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    file_key: &str,
+    folder_key: &str,
+    path_key: &str,
+    params: &Value,
+) -> Result<Option<(PathBuf, String)>, Box<ApiError>> {
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
+    match (text(file_key), text(folder_key), text(path_key)) {
+        (None, None, None) => Ok(None),
+        (Some(handle), None, None) => {
+            let granted = api
+                .caller_grants(&caller.id)
+                .and_then(|grants| grants.find_file(handle).cloned())
+                .ok_or_else(|| {
+                    err_with(
+                        errors::NOT_GRANTED,
+                        format!("No file \"{handle}\" was granted to this caller; see files.list."),
+                        json!({ "file": handle }),
+                    )
+                })?;
+            Ok(Some((PathBuf::from(&granted.path), granted.name)))
+        }
+        (None, Some(folder_handle), Some(rel_path)) => {
+            if rel_path.is_empty() {
+                return Err(err_with(
+                    errors::INVALID_PARAMS,
+                    format!("Parameter /{path_key}: name a file inside the folder."),
+                    json!({ "pointer": format!("/{path_key}") }),
+                ));
+            }
+            let folder = granted_folder(api, host, caller, folder_handle)?;
+            let real = inside(&folder, rel_path)?;
+            if real.is_dir() {
+                return Err(err_with(
+                    errors::REFUSED,
+                    format!("\"{rel_path}\" is a folder."),
+                    json!({ "reason": "folder" }),
+                ));
+            }
+            if let Some(kept) = KeptInFolder::new(host, caller, &folder) {
+                kept.check(rel_path, &real, false)?;
+            }
+            Ok(Some((real, rel_path.to_owned())))
+        }
+        _ => Err(err_with(
+            errors::INVALID_PARAMS,
+            format!("Name {file_key}, or both {folder_key} and {path_key}."),
+            json!({ "pointer": "" }),
+        )),
+    }
+}
+
+/// Resolves an output file inside a granted folder, enforcing writability, confinement,
+/// `ai.exclude`, symlink safety, and guarded app/project places.
+pub(crate) fn resolve_confined_output(
+    api: &Api,
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    folder_handle: &str,
+    rel_path: &str,
+    require_writable: bool,
+) -> Result<(PathBuf, String), Box<ApiError>> {
+    if rel_path.is_empty() {
+        return Err(err_with(
+            errors::INVALID_PARAMS,
+            "Parameter /path: name an output file inside the folder.",
+            json!({ "pointer": "/path" }),
+        ));
+    }
+    if rel_path.starts_with('-') {
+        return Err(err_with(
+            errors::INVALID_PARAMS,
+            "Parameter /path: filename cannot start with '-'.",
+            json!({ "pointer": "/path" }),
+        ));
+    }
+    let folder = granted_folder(api, host, caller, folder_handle)?;
+    if require_writable && !folder.writable {
+        return Err(err_with(
+            errors::NOT_GRANTED,
+            format!("Folder \"{}\" was granted for reading only.", folder.name),
+            json!({ "folder": folder_handle }),
+        ));
+    }
+    let real = inside(&folder, rel_path)?;
+    if real.is_dir() {
+        return Err(err_with(
+            errors::REFUSED,
+            format!("\"{rel_path}\" is a folder."),
+            json!({ "reason": "folder" }),
+        ));
+    }
+    if std::fs::symlink_metadata(&real).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(err_with(
+            errors::REFUSED,
+            format!("\"{rel_path}\" is a symbolic link."),
+            json!({ "reason": "symlink" }),
+        ));
+    }
+    if let Some(kept) = KeptInFolder::new(host, caller, &folder) {
+        kept.check(rel_path, &real, false)?;
+    }
+    let unreviewed = Caller {
+        reviewed: false,
+        ..caller.clone()
+    };
+    check_write_place(host, &unreviewed, &real.to_string_lossy(), rel_path)?;
+    Ok((real, rel_path.to_owned()))
+}
+
 /// Refuses `path` to an operation that writes it without a review. An AI caller can't replace what a
 /// file already holds that way.
 pub(crate) fn check_unreviewed_write(

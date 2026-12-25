@@ -1117,7 +1117,7 @@ mod tests {
         );
         let ops = reference.find("operations").unwrap().as_array().unwrap();
         let events = reference.find("events").unwrap().as_array().unwrap();
-        assert_eq!(ops.len(), 141);
+        assert_eq!(ops.len(), 149);
         assert_eq!(events.len(), 13);
         let parsed: serde_json::Value = serde_json::from_str(FROZEN_REFERENCE_JSON).unwrap();
         let defs = parsed["$defs"].as_object().unwrap();

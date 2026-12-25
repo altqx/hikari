@@ -3823,6 +3823,7 @@ dependencies = [
 name = "hikari-api"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "hikari-ass",
  "hikari-audio-core",
  "hikari-automation",
@@ -3834,6 +3835,7 @@ dependencies = [
  "hikari-hss-compile",
  "hikari-hss-session",
  "hikari-lua-protocol",
+ "hikari-matroska",
  "hikari-media-helper",
  "hikari-node-effects",
  "hikari-plugin-protocol",

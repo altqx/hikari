@@ -180,6 +180,8 @@ pub const READ_OPERATIONS: &[&str] = &[
     "audio.peaks",
     "automation.macros",
     "blocks.list",
+    "clips.list",
+    "clips.read",
     "commands.list",
     "documents.get",
     "documents.list",
@@ -215,6 +217,10 @@ pub const READ_OPERATIONS: &[&str] = &[
     "lines.list",
     "marks.list",
     "media.active",
+    "media.burn_clip",
+    "media.extract_audio",
+    "media.inspect",
+    "mux.plan",
     "nodes.catalogue",
     "nodes.validate",
     "panels.list",
@@ -376,7 +382,7 @@ where
         RiskCheck::default()
     };
 
-    if operation == "files.write" {
+    if matches!(operation, "files.write" | "mux.cut" | "mux.run") {
         let target = write_target(params);
         let in_project = target
             .as_deref()

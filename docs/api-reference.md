@@ -147,6 +147,14 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `media.active` | read | 1 | 0.1.0 | Active video and audio state: path, resolution, fps, duration, streams, keyframes, and subtitle renderer. |
 | `hss.check` | read | 1 | 0.1.0 | Compiles and validates the active .hss document (or candidate source), returning line/column diagnostics. |
 | `hss.patch` | write | 1 | 0.1.0 | Applies targeted .hss edits, compile-verifies them, rolls back on errors unless allow_errors is true, and commits atomically. |
+| `media.inspect` | read | 1 | 0.1.0 | Inspects the active video or a granted media file: container metadata, tracks, codecs, resolution, fps, duration, chapters, attachments, embedded subtitles and optional keyframes. |
+| `media.extract_audio` | read | 1 | 0.1.0 | Extracts a bounded time range (up to 20 minutes) of audio into the confined ai/clips/ scratch store as WAV, MP3 or Opus. |
+| `mux.plan` | read | 1 | 0.1.0 | Dry-runs a Matroska/WebM mux or cut plan with font collection, track selection and exact mkvmerge argv without writing files. |
+| `mux.cut` | write | 1 | 0.1.0 | Cuts and muxes a lossless Matroska/WebM segment (mkvmerge --split parts:<start>-<end>) with active subtitles and collected fonts into a granted writable folder. |
+| `mux.run` | write | 1 | 0.1.0 | Runs a verified atomic Matroska/WebM mux with active subtitles and collected fonts into a granted writable folder. |
+| `media.burn_clip` | read | 1 | 0.1.0 | Hardsubs a bounded preview clip (up to 60 s default, 180 s max) into ai/clips/ using HikariSub's exact libass/VSFilterMod viewport renderer or the clean ASCII-staged ffmpeg libass fast path. |
+| `clips.list` | read | 1 | 0.1.0 | Lists clips currently stored in the confined ai/clips/ scratch store. |
+| `clips.read` | read | 1 | 0.1.0 | Reads a clip from the confined ai/clips/ scratch store by clipId as base64. |
 
 ### `documents.list`
 
@@ -3530,6 +3538,324 @@ Applies targeted .hss edits, compile-verifies them, rolls back on errors unless 
 | `diagnostics` | array of [HssDiagnostic](#hssdiagnostic) | yes |  |
 | `blockCount` | integer | yes | At least 0. |
 | `compiledLines` | integer |  | At least 0. |
+
+### `media.inspect`
+
+Read. Since version 1.
+
+Inspects the active video or a granted media file: container metadata, tracks, codecs, resolution, fps, duration, chapters, attachments, embedded subtitles and optional keyframes.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `file` | string |  | A granted file handle. Not empty. |
+| `folder` | string |  | A granted folder handle. Not empty. |
+| `path` | string |  | A relative file path inside folder. Not empty. |
+| `includeKeyframes` | boolean |  | Include active video keyframes when available. |
+| `includeChapters` | boolean |  | Include container chapters (default true). |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `source` | string | yes |  |
+| `container` | string | yes |  |
+| `title` | string or null |  |  |
+| `durationMs` | integer or null |  |  |
+| `width` | integer or null |  |  |
+| `height` | integer or null |  |  |
+| `fps` | number or null |  |  |
+| `tracks` | array of objects | yes |  |
+| `tracks[].id` | integer | yes |  |
+| `tracks[].type` | string | yes |  |
+| `tracks[].codec` | string | yes |  |
+| `tracks[].name` | string |  |  |
+| `tracks[].language` | string |  |  |
+| `tracks[].default` | boolean |  |  |
+| `tracks[].forced` | boolean |  |  |
+| `tracks[].width` | integer |  |  |
+| `tracks[].height` | integer |  |  |
+| `tracks[].fps` | number |  |  |
+| `tracks[].sampleRate` | integer |  |  |
+| `tracks[].channels` | integer |  |  |
+| `tracks[].bytes` | integer |  |  |
+| `chapters` | array of objects | yes |  |
+| `chapters[].startMs` | integer | yes |  |
+| `chapters[].endMs` | integer or null |  |  |
+| `chapters[].title` | string |  |  |
+| `attachments` | array of objects | yes |  |
+| `attachments[].id` | integer | yes |  |
+| `attachments[].fileName` | string | yes |  |
+| `attachments[].contentType` | string | yes |  |
+| `attachments[].size` | integer | yes |  |
+| `attachments[].description` | string |  |  |
+| `embeddedSubtitles` | array of objects | yes |  |
+| `embeddedSubtitles[].id` | integer | yes |  |
+| `embeddedSubtitles[].type` | string | yes |  |
+| `embeddedSubtitles[].codec` | string | yes |  |
+| `embeddedSubtitles[].name` | string |  |  |
+| `embeddedSubtitles[].language` | string |  |  |
+| `embeddedSubtitles[].default` | boolean |  |  |
+| `embeddedSubtitles[].forced` | boolean |  |  |
+| `keyframes` | array of integer |  |  |
+
+### `media.extract_audio`
+
+Read. Since version 1.
+
+Extracts a bounded time range (up to 20 minutes) of audio into the confined ai/clips/ scratch store as WAV, MP3 or Opus.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `startMs` | integer | yes | Clip start timestamp in milliseconds. At least 0. |
+| `endMs` | integer | yes | Clip end timestamp in milliseconds. At least 1. |
+| `format` | one of `wav`, `mp3` or `opus` |  | Output audio format (default wav). |
+| `track` | integer |  | Zero-based audio stream index. At least 0. |
+| `sampleRate` | integer |  | Optional output sample rate in Hz. From 8000 to 192000. |
+| `channels` | integer |  | Optional channel count (1 or 2). From 1 to 2. |
+| `inlineAudio` | boolean |  | Include base64 audio bytes when clip size is at most 8 MiB. |
+| `file` | string |  | Optional granted media file handle. Not empty. |
+| `folder` | string |  | Optional granted folder handle. Not empty. |
+| `path` | string |  | Relative media path inside folder. Not empty. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `clipId` | string | yes |  |
+| `uri` | string | yes |  |
+| `mimeType` | string | yes |  |
+| `durationMs` | integer | yes |  |
+| `bytes` | integer | yes |  |
+| `format` | one of `wav`, `mp3` or `opus` | yes |  |
+| `data` | string |  |  |
+
+### `mux.plan`
+
+Read. Since version 1.
+
+Dry-runs a Matroska/WebM mux or cut plan with font collection, track selection and exact mkvmerge argv without writing files.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `folder` | string |  | Optional granted output folder handle. Not empty. |
+| `path` | string |  | Optional relative output .mkv/.webm path inside folder. Not empty. |
+| `document` | [DocumentId](#documentid) |  | Subtitle Document to include (defaults to active). |
+| `videoFile` | string |  | Optional granted source video file handle. Not empty. |
+| `videoFolder` | string |  | Optional granted folder handle for the source video. Not empty. |
+| `videoPath` | string |  | Relative source video path inside videoFolder. Not empty. |
+| `subtitleLanguage` | string |  | BCP 47 / ISO 639 subtitle track language. 1 to 32 characters. |
+| `subtitleName` | string |  | Subtitle track name. Not empty. |
+| `title` | string |  | Output Matroska segment title. Not empty. |
+| `includeFonts` | boolean |  | Collect and attach fonts used by the subtitles (default true). |
+| `chapters` | one of `video` or `none` |  | Chapter source selection. |
+| `startMs` | integer |  | Optional cut start timestamp in milliseconds. At least 0. |
+| `endMs` | integer |  | Optional cut end timestamp in milliseconds. At least 1. |
+| `split` | string |  | Optional mkvmerge --split expression. Not empty. |
+| `keepSourceSubtitles` | boolean |  | Keep existing subtitle tracks from source video. |
+| `trackIds` | array of integer |  | Explicit source track IDs to keep. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `outputPath` | string | yes |  |
+| `container` | string | yes |  |
+| `sourceContainer` | string |  |  |
+| `isCut` | boolean | yes |  |
+| `split` | string or null |  |  |
+| `tracks` | array of objects | yes |  |
+| `tracks[].sourceTrackId` | integer | yes |  |
+| `tracks[].type` | string | yes |  |
+| `tracks[].codec` | string | yes |  |
+| `tracks[].keep` | boolean | yes |  |
+| `tracks[].fromSource` | boolean | yes |  |
+| `tracks[].language` | string |  |  |
+| `tracks[].name` | string |  |  |
+| `attachments` | array of objects | yes |  |
+| `attachments[].name` | string | yes |  |
+| `attachments[].mimeType` | string | yes |  |
+| `attachments[].isFont` | boolean | yes |  |
+| `attachments[].keep` | boolean | yes |  |
+| `missingFonts` | array of string | yes |  |
+| `warnings` | array of string | yes |  |
+| `argv` | array of string | yes |  |
+
+### `mux.cut`
+
+Write. Since version 1.
+
+Cuts and muxes a lossless Matroska/WebM segment (mkvmerge --split parts:<start>-<end>) with active subtitles and collected fonts into a granted writable folder.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `folder` | string | yes | Granted writable output folder handle. Not empty. |
+| `path` | string | yes | Relative output .mkv/.webm path inside folder. Not empty. |
+| `startMs` | integer | yes | Segment start timestamp in milliseconds. At least 0. |
+| `endMs` | integer | yes | Segment end timestamp in milliseconds. At least 1. |
+| `document` | [DocumentId](#documentid) |  | Subtitle Document to include (defaults to active). |
+| `videoFile` | string |  | Optional granted source video file handle. Not empty. |
+| `videoFolder` | string |  | Optional granted folder handle for the source video. Not empty. |
+| `videoPath` | string |  | Relative source video path inside videoFolder. Not empty. |
+| `subtitleLanguage` | string |  | BCP 47 / ISO 639 subtitle track language. 1 to 32 characters. |
+| `subtitleName` | string |  | Subtitle track name. Not empty. |
+| `title` | string |  | Output Matroska segment title. Not empty. |
+| `includeFonts` | boolean |  | Collect and attach fonts used by the subtitles (default true). |
+| `chapters` | one of `video` or `none` |  | Chapter source selection. |
+| `keepSourceSubtitles` | boolean |  | Keep existing subtitle tracks from source video. |
+| `trackIds` | array of integer |  | Explicit source track IDs to keep. |
+| `overwrite` | boolean |  | Allow replacing an existing output file (default false). |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `outputPath` | string | yes |  |
+| `outputs` | array of string | yes |  |
+| `bytes` | integer | yes |  |
+| `durationMs` | integer |  |  |
+| `split` | string |  |  |
+| `warnings` | array of string | yes |  |
+| `crc32` | string or null |  |  |
+| `trackCount` | integer | yes |  |
+| `attachmentCount` | integer | yes |  |
+
+### `mux.run`
+
+Write. Since version 1.
+
+Runs a verified atomic Matroska/WebM mux with active subtitles and collected fonts into a granted writable folder.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `folder` | string | yes | Granted writable output folder handle. Not empty. |
+| `path` | string | yes | Relative output .mkv/.webm path inside folder. Not empty. |
+| `document` | [DocumentId](#documentid) |  | Subtitle Document to include (defaults to active). |
+| `videoFile` | string |  | Optional granted source video file handle. Not empty. |
+| `videoFolder` | string |  | Optional granted folder handle for the source video. Not empty. |
+| `videoPath` | string |  | Relative source video path inside videoFolder. Not empty. |
+| `subtitleLanguage` | string |  | BCP 47 / ISO 639 subtitle track language. 1 to 32 characters. |
+| `subtitleName` | string |  | Subtitle track name. Not empty. |
+| `title` | string |  | Output Matroska segment title. Not empty. |
+| `includeFonts` | boolean |  | Collect and attach fonts used by the subtitles (default true). |
+| `chapters` | one of `video` or `none` |  | Chapter source selection. |
+| `startMs` | integer |  | Optional cut start timestamp in milliseconds. At least 0. |
+| `endMs` | integer |  | Optional cut end timestamp in milliseconds. At least 1. |
+| `split` | string |  | Optional mkvmerge --split expression. Not empty. |
+| `keepSourceSubtitles` | boolean |  | Keep existing subtitle tracks from source video. |
+| `trackIds` | array of integer |  | Explicit source track IDs to keep. |
+| `overwrite` | boolean |  | Allow replacing an existing output file (default false). |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `outputPath` | string | yes |  |
+| `outputs` | array of string | yes |  |
+| `bytes` | integer | yes |  |
+| `durationMs` | integer |  |  |
+| `split` | string |  |  |
+| `warnings` | array of string | yes |  |
+| `crc32` | string or null |  |  |
+| `trackCount` | integer | yes |  |
+| `attachmentCount` | integer | yes |  |
+
+### `media.burn_clip`
+
+Read. Since version 1.
+
+Hardsubs a bounded preview clip (up to 60 s default, 180 s max) into ai/clips/ using HikariSub's exact libass/VSFilterMod viewport renderer or the clean ASCII-staged ffmpeg libass fast path.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `startMs` | integer | yes | Clip start timestamp in milliseconds. At least 0. |
+| `endMs` | integer | yes | Clip end timestamp in milliseconds. At least 1. |
+| `maxDurationMs` | integer |  | Optional duration cap override up to 180000 ms (default 60000). From 1000 to 180000. |
+| `document` | [DocumentId](#documentid) |  | Subtitle Document to burn (defaults to active). |
+| `line` | [LineId](#lineid) |  | Burn only this Line when given. |
+| `renderer` | one of `active`, `libass`, `vsfiltermod` or `ffmpeg-libass` |  | Subtitle renderer to use (default active). |
+| `mode` | one of `exact` or `fast` |  | exact pipes HikariSub's renderer into ffmpeg for 100% viewport parity; fast uses ASCII-staged ffmpeg ass filter (libass only). |
+| `format` | one of `mp4` or `webm` |  | Output container format (default mp4). |
+| `maxHeight` | integer |  | Maximum output height in pixels (default 720). From 64 to 4320. |
+| `includeAudio` | boolean |  | Include sliced source audio in the clip (default true). |
+| `file` | string |  | Optional granted video file handle. Not empty. |
+| `folder` | string |  | Optional granted folder handle. Not empty. |
+| `path` | string |  | Relative video path inside folder. Not empty. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `clipId` | string | yes |  |
+| `uri` | string | yes |  |
+| `mimeType` | string | yes |  |
+| `durationMs` | integer | yes |  |
+| `bytes` | integer | yes |  |
+| `width` | integer |  |  |
+| `height` | integer |  |  |
+| `fps` | number |  |  |
+| `renderer` | string | yes |  |
+| `mode` | one of `exact` or `fast` | yes |  |
+| `format` | one of `mp4` or `webm` | yes |  |
+
+### `clips.list`
+
+Read. Since version 1.
+
+Lists clips currently stored in the confined ai/clips/ scratch store.
+
+**Parameters**: none.
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `clips` | array of objects | yes |  |
+| `clips[].clipId` | string | yes |  |
+| `clips[].uri` | string | yes |  |
+| `clips[].mimeType` | string | yes |  |
+| `clips[].durationMs` | integer | yes |  |
+| `clips[].bytes` | integer | yes |  |
+| `clips[].renderer` | string |  |  |
+| `clips[].width` | integer |  |  |
+| `clips[].height` | integer |  |  |
+
+### `clips.read`
+
+Read. Since version 1.
+
+Reads a clip from the confined ai/clips/ scratch store by clipId as base64.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `clipId` | string | yes | Clip identifier from ai/clips/. 8 to 32 characters. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `clipId` | string | yes |  |
+| `uri` | string | yes |  |
+| `mimeType` | string | yes |  |
+| `durationMs` | integer | yes |  |
+| `bytes` | integer | yes |  |
+| `renderer` | string |  |  |
+| `width` | integer |  |  |
+| `height` | integer |  |  |
+| `data` | string | yes |  |
 
 ## Events
 

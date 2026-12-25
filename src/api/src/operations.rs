@@ -31,6 +31,10 @@ use crate::karaoke_ops::{
     op_karaoke_template_preview, op_karaoke_time,
 };
 use crate::mark_ops::{op_marks_clear, op_marks_list, op_marks_set};
+use crate::media_mux_ops::{
+    op_clips_list, op_clips_read, op_media_burn_clip, op_media_extract_audio, op_media_inspect,
+    op_mux_cut, op_mux_plan, op_mux_run,
+};
 use crate::media_ops::{
     op_audio_info, op_audio_peaks, op_media_active, op_video_colours, op_video_frame,
     op_video_frame_at_time, op_video_frames, op_video_info, op_video_ink_bounds,
@@ -145,6 +149,14 @@ pub(crate) fn dispatch_operation(
         OpKind::AudioInfo => op_audio_info(host),
         OpKind::AudioPeaks => op_audio_peaks(host, params),
         OpKind::MediaActive => op_media_active(host),
+        OpKind::MediaInspect => op_media_inspect(api, host, caller, params),
+        OpKind::MediaExtractAudio => op_media_extract_audio(api, host, caller, params),
+        OpKind::MuxPlan => op_mux_plan(api, host, caller, params),
+        OpKind::MuxCut => op_mux_cut(api, host, caller, params),
+        OpKind::MuxRun => op_mux_run(api, host, caller, params),
+        OpKind::MediaBurnClip => op_media_burn_clip(api, host, caller, params),
+        OpKind::ClipsList => op_clips_list(host),
+        OpKind::ClipsRead => op_clips_read(host, params),
         OpKind::NodesCatalogue => op_nodes_catalogue(params),
         OpKind::NodesValidate => op_nodes_validate(params),
         OpKind::EffectsGraphs => op_effects_graphs(host, caller, params),

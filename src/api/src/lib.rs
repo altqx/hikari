@@ -3,6 +3,7 @@
 mod application_ops;
 mod automation_ops;
 mod block_ops;
+pub mod clip_store;
 mod document_ops;
 mod effects_ops;
 pub mod events;
@@ -19,6 +20,7 @@ mod karaoke_ops;
 mod kept_files;
 mod mark_ops;
 pub mod marks;
+pub mod media_mux_ops;
 mod media_ops;
 pub mod nodes;
 pub mod operations;
@@ -38,6 +40,10 @@ pub mod undo_groups;
 mod vcs_ops;
 mod write_ops;
 
+pub use clip_store::{
+    ALLOWED_CLIP_EXTENSIONS, CLIP_URI_PREFIX, ClipCommit, ClipMetadata, ClipStore, ClipStoreError,
+    DEFAULT_MAX_TOTAL_BYTES, MAX_SINGLE_CLIP_BYTES, generate_clip_id, is_valid_clip_id,
+};
 pub use events::{ApiEvent, EventBus, EventCallback};
 pub use file_ops::check_write_place;
 pub use folder::{
@@ -59,13 +65,15 @@ pub use hikari_vcs::{
 };
 pub use host::{
     APP_SETTINGS, AiReviewHost, AlignRequest, AlignResult, AlignedWord, ApiHost, AudioInfo,
-    AudioPeaks, AudioPeaksError, AutomationHost, CommandHost, CommandState, DialogAnswer,
-    DialogControlInfo, DocumentHost, EffectsHost, FileHost, FontHost, FormatInfo, GitHost,
-    KaraokeHost, KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo,
-    MacroRequest, MacroStart, MediaHost, MediaStreamInfo, OperationDelegate, OverlayFrame,
-    PanelHost, PanelState, PixelRect, PluginCommandInfo, PluginFile, PluginHost, PluginReview,
-    PluginRun, PluginState, PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost,
-    ProjectState, RenderHost, SettingInfo, SettingRefusal, SettingsHost, SmallFrames, StagedFile,
+    AudioPeaks, AudioPeaksError, AutomationHost, BurnClipRequest, BurnModeChoice,
+    BurnRendererChoice, CollectedMuxFont, CollectedMuxFonts, CommandHost, CommandState,
+    DialogAnswer, DialogControlInfo, DocumentHost, EffectsHost, ExtractAudioRequest, FileHost,
+    FontHost, FormatInfo, GitHost, KaraokeHost, KaraokeTemplaterHost, KeyframesHost, LuaRun,
+    LuaScript, LuaStart, MacroInfo, MacroRequest, MacroStart, MediaHost, MediaInspectRequest,
+    MediaMuxHost, MediaStreamInfo, MuxJobSpec, OperationDelegate, OverlayFrame, PanelHost,
+    PanelState, PixelRect, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun,
+    PluginState, PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState,
+    RenderHost, SettingInfo, SettingRefusal, SettingsHost, SmallFrames, StagedFile,
     StatusItemChange, StatusItemSet, TemplatePreviewOutcome, TranslationHost, TypesetHost,
     VideoFrameData, VideoFrameRequest, WorkspaceDocument,
 };
