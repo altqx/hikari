@@ -199,7 +199,7 @@ export class Sidecar {
                 peer.notify(Method.uiFocus, { sessionId: id, hint } satisfies UiFocusParams));
             return new ToolSet(sessionCalls(new HikariApi(peer, undefined, id), params), this.catalogue,
                 () => [whileOn(this.web, webSearch), ...this.mcpClients.sources(id), this.pluginTools.source(id), ...tasks],
-                { onFocusHint: (hint) => focusEmitter.emit(hint), worker: params?.task?.taskId });
+                { onFocusHint: (hint) => focusEmitter.emit(hint) });
         },
             (params, signal, emit) => this.providers.complete(params, signal, emit),
             (method, params) => peer.notify(method, params),

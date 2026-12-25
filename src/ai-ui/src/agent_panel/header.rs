@@ -102,7 +102,9 @@ impl PanelHeaderView {
                 with_tooltip(
                     flow_row(cx)
                         .id("agentFollowAiButton")
-                        .flex_none()
+                        .flex_shrink(1.0)
+                        .min_w_0()
+                        .max_w(px(160.0))
                         .h(px(22.0))
                         .px(px(6.0))
                         .gap(px(4.0))
@@ -121,7 +123,15 @@ impl PanelHeaderView {
                             ctrl_toggle.toggle_follow();
                         })
                         .child(theme_icon("tracking", 12.0, true, window, cx))
-                        .child(div().whitespace_nowrap().child(label)),
+                        .child(
+                            div()
+                                .flex_shrink(1.0)
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(label),
+                        ),
                     Some(tip),
                 )
                 .into_any_element()
@@ -173,6 +183,7 @@ impl PanelHeaderView {
                                 div()
                                     .flex_shrink(1.0)
                                     .min_w_0()
+                                    .overflow_hidden()
                                     .text_ellipsis()
                                     .whitespace_nowrap()
                                     .child(label.clone()),

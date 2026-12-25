@@ -2888,6 +2888,8 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use hikari_ai::follow::{FollowDispatch, FollowMode, UiFocusHint};
+        use hikari_ai::tasks::{AgentTask, TaskStatus};
+        use hikari_ai::thread::{AgentThread, ThreadRepository};
         use hikari_shell::{
             ManualInputSurface, note_manual_user_input, register_manual_user_input_observer,
         };
@@ -2898,8 +2900,42 @@ mod tests {
             ensure_theme_initialized(cx);
         });
         let temp = TempDir::new("follow-ai-spotlight");
+        {
+            let repo = ThreadRepository::open(temp.0.join("ai").join("threads"));
+            let main_thread = AgentThread {
+                id: "thread-main".to_owned(),
+                title: "Main Thread".to_owned(),
+                updated: 30,
+                ..AgentThread::default()
+            };
+            let bg_thread = AgentThread {
+                id: "thread-bg".to_owned(),
+                title: "Background Thread".to_owned(),
+                updated: 10,
+                ..AgentThread::default()
+            };
+            let child_worker = AgentThread {
+                id: "child-ts-1".to_owned(),
+                title: "typesetter-1".to_owned(),
+                updated: 20,
+                task: Some(AgentTask {
+                    id: "t-42".to_owned(),
+                    parent: "thread-main".to_owned(),
+                    target: "signs".to_owned(),
+                    status: TaskStatus::Running,
+                    ..AgentTask::default()
+                }),
+                ..AgentThread::default()
+            };
+            assert!(repo.save(&main_thread));
+            assert!(repo.save(&bg_thread));
+            assert!(repo.save(&child_worker));
+            repo.flush();
+        }
         let host = Arc::new(TestHost::new(Some("/shows/ep04")));
         let controller = build_ready_controller(host, temp.0.clone(), cx);
+        controller.open("thread-main");
+        let engine = controller.engine().expect("engine");
         let now_ms = Arc::new(AtomicU64::new(0));
         let tick = Arc::clone(&now_ms);
         controller.set_follow_clock(Arc::new(move || {
@@ -2946,6 +2982,7 @@ mod tests {
 
         controller.submit_ui_focus_hint(UiFocusHint::SeekVideo {
             time_ms: 5_000,
+            frame: None,
             label: "video.frame_at_time".to_owned(),
             worker: None,
         });
@@ -2974,12 +3011,25 @@ mod tests {
             "toggling Follow AI must not invalidate ComposerView"
         );
 
+        engine.handle_ui_focus(&json!({
+            "sessionId": "thread-bg",
+            "hint": { "kind": "seekVideo", "timeMs": 99_000, "label": "video.frame_at_time" }
+        }));
+        assert!(
+            dispatched.lock().expect("dispatched").is_empty(),
+            "unrelated background thread must never hijack Follow AI"
+        );
+
         let seek_hint = UiFocusHint::SeekVideo {
             time_ms: 12_500,
+            frame: None,
             label: "video.frame_at_time".to_owned(),
             worker: None,
         };
-        controller.submit_ui_focus_hint(seek_hint.clone());
+        engine.handle_ui_focus(&json!({
+            "sessionId": "thread-main",
+            "hint": { "kind": "seekVideo", "timeMs": 12500, "label": "video.frame_at_time" }
+        }));
         now_ms.store(100, Ordering::SeqCst);
         controller.submit_ui_focus_hint(UiFocusHint::HighlightLines {
             line_ids: vec![1, 2],
@@ -3012,6 +3062,7 @@ mod tests {
         now_ms.store(600, Ordering::SeqCst);
         let held_hint = UiFocusHint::SeekVideo {
             time_ms: 42_000,
+            frame: None,
             label: "video.frame_at_time".to_owned(),
             worker: None,
         };
@@ -3032,6 +3083,37 @@ mod tests {
             "resuming Follow AI must not invalidate ComposerView"
         );
 
+        controller.set_follow_worker(Some("typesetter-1".to_owned()));
+        now_ms.store(900, Ordering::SeqCst);
+        engine.handle_ui_focus(&json!({
+            "sessionId": "child-ts-1",
+            "hint": { "kind": "highlightLines", "lineIds": [9], "scrollTo": 9, "label": "lines.get" }
+        }));
+        let worker_hint = UiFocusHint::HighlightLines {
+            line_ids: vec![9],
+            scroll_to: Some(9),
+            label: "lines.get".to_owned(),
+            worker: Some("typesetter-1".to_owned()),
+        };
+
+        assert!(engine.begin_session_stream("thread-bg"));
+        assert!(engine.begin_session_stream("child-ts-1"));
+        engine.end_session_stream("child-ts-1");
+
+        now_ms.store(1200, Ordering::SeqCst);
+        engine.handle_ui_focus(&json!({
+            "sessionId": "child-ts-1",
+            "hint": { "kind": "highlightLines", "lineIds": [10], "scrollTo": 10, "label": "lines.get" }
+        }));
+        let worker_hint_2 = UiFocusHint::HighlightLines {
+            line_ids: vec![10],
+            scroll_to: Some(10),
+            label: "lines.get".to_owned(),
+            worker: Some("typesetter-1".to_owned()),
+        };
+
+        controller.open("thread-bg");
+
         assert_eq!(
             *dispatched.lock().expect("dispatched"),
             vec![
@@ -3039,6 +3121,11 @@ mod tests {
                 FollowDispatch::Focus(grid_hint),
                 FollowDispatch::Clear,
                 FollowDispatch::Focus(held_hint),
+                FollowDispatch::Clear,
+                FollowDispatch::Focus(worker_hint),
+                FollowDispatch::Clear,
+                FollowDispatch::Focus(worker_hint_2),
+                FollowDispatch::Clear,
             ]
         );
     }

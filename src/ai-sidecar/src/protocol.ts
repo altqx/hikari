@@ -519,7 +519,7 @@ export interface McpAdmitParams {
 
 /** Lightweight focus hint emitted while the AI inspects or edits project targets. */
 export type UiFocusHint =
-    | { kind: "seekVideo"; timeMs: number; label: string; worker?: string }
+    | { kind: "seekVideo"; timeMs: number; frame?: number; label: string; worker?: string }
     | { kind: "highlightLines"; lineIds: number[]; scrollTo?: number; label: string; worker?: string }
     | { kind: "focusAudioRange"; startMs: number; endMs: number; label: string; worker?: string }
     | { kind: "focusNodeGraph"; graphId: string; nodeId?: string; label: string; worker?: string }

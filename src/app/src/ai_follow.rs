@@ -12,7 +12,8 @@ use hikari_node_panel::{NodeEffects, NodeEffectsEvent};
 use hikari_panel_grid::{GridPanelView, PANEL_GRID};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    I18nHandle, WorkspaceHandle, register_manual_user_input_observer, show_line_in_grid,
+    I18nHandle, WorkspaceHandle, open_shell_windows, register_manual_user_input_observer,
+    show_line_in_grid,
 };
 use hikari_tools_ui::style_manager_window::focus_open_style_manager;
 
@@ -54,11 +55,17 @@ fn grid_panel_in(window: WindowId, cx: &App) -> Option<Entity<GridPanelView>> {
 }
 
 fn clear_grid_ai_highlights(cx: &mut App) {
-    let window = window_media::media_window(cx);
-    if let Some(grid) = grid_panel_in(window, cx) {
-        grid.update(cx, |panel, cx| {
-            panel.clear_ai_active_lines(cx);
-        });
+    let mut windows = open_shell_windows(cx);
+    let media_win = window_media::media_window(cx);
+    if !windows.contains(&media_win) {
+        windows.push(media_win);
+    }
+    for window in windows {
+        if let Some(grid) = grid_panel_in(window, cx) {
+            grid.update(cx, |panel, cx| {
+                panel.clear_ai_active_lines(cx);
+            });
+        }
     }
 }
 
@@ -87,17 +94,15 @@ fn resolve_line_ids(
     else {
         return (HashSet::new(), None);
     };
-    let doc = session.read(cx).document();
-    let ordered: Vec<LineId> = doc.lines().map(|line| line.id).collect();
-    let existing: HashSet<LineId> = ordered.iter().copied().collect();
+    let existing: HashSet<LineId> = session
+        .read(cx)
+        .document()
+        .lines()
+        .map(|line| line.id)
+        .collect();
     let resolve_one = |raw: i64| -> Option<LineId> {
         let candidate = u64::try_from(raw).ok().map(LineId)?;
-        if existing.contains(&candidate) {
-            return Some(candidate);
-        }
-        usize::try_from(raw.checked_sub(1)?)
-            .ok()
-            .and_then(|idx| ordered.get(idx).copied())
+        existing.contains(&candidate).then_some(candidate)
     };
     let mut resolved_set = HashSet::new();
     let mut first = None;
@@ -115,12 +120,16 @@ fn resolve_line_ids(
 
 fn apply_focus_hint(hint: UiFocusHint, cx: &mut App) {
     match hint {
-        UiFocusHint::SeekVideo { time_ms, .. } => {
+        UiFocusHint::SeekVideo { time_ms, frame, .. } => {
             let window = window_media::media_window(cx);
             window_media::for_window(window, cx, |cx| {
                 if let Some(video) = window_media::window_video_panel(cx) {
                     video.update(cx, |video, cx| {
-                        video.follow_seek_to_ms(time_ms, cx);
+                        if let Some(frame) = frame {
+                            video.follow_seek_to_frame(frame, cx);
+                        } else {
+                            video.follow_seek_to_ms(time_ms, cx);
+                        }
                     });
                 }
             });
@@ -146,12 +155,13 @@ fn apply_focus_hint(hint: UiFocusHint, cx: &mut App) {
                 .try_global::<WorkspaceHandle>()
                 .and_then(|h| h.0.read(cx).window_of(document))
                 .unwrap_or_else(|| window_media::media_window(cx));
-            if let Some(grid) = grid_panel_in(window, cx) {
+            let highlight_changed = grid_panel_in(window, cx).is_some_and(|grid| {
                 grid.update(cx, |panel, cx| {
-                    panel.set_ai_active_lines(resolved, badge, cx);
-                });
-            }
+                    panel.set_ai_active_lines(resolved, badge, cx)
+                })
+            });
             if let Some(line_id) = target {
+                let mut selection_changed = false;
                 if let Some(session) = cx
                     .try_global::<WorkspaceHandle>()
                     .and_then(|h| h.0.read(cx).session_entity(document))
@@ -162,9 +172,12 @@ fn apply_focus_hint(hint: UiFocusHint, cx: &mut App) {
                         session.update(cx, |session, cx| {
                             session.set_selection(Selection::single(line_id), cx);
                         });
+                        selection_changed = true;
                     }
                 }
-                show_line_in_grid(document, line_id, cx);
+                if highlight_changed || selection_changed {
+                    show_line_in_grid(document, line_id, cx);
+                }
             }
         }
         UiFocusHint::FocusAudioRange {

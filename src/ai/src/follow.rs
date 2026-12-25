@@ -21,7 +21,10 @@ pub fn system_follow_clock() -> FollowClock {
 pub enum UiFocusHint {
     #[serde(rename_all = "camelCase")]
     SeekVideo {
+        #[serde(default)]
         time_ms: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<i64>,
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worker: Option<String>,
@@ -375,6 +378,7 @@ mod tests {
     fn seek(time_ms: i64, worker: Option<&str>) -> UiFocusHint {
         UiFocusHint::SeekVideo {
             time_ms,
+            frame: None,
             label: "video.frame_at_time".to_owned(),
             worker: worker.map(str::to_owned),
         }
@@ -399,7 +403,20 @@ mod tests {
                 }),
                 UiFocusHint::SeekVideo {
                     time_ms: 12500,
+                    frame: None,
                     label: "video.frame_at_time".to_owned(),
+                    worker: None,
+                },
+            ),
+            (
+                json!({
+                    "sessionId": "s1",
+                    "hint": { "kind": "seekVideo", "timeMs": 0, "frame": 240, "label": "video.frame" }
+                }),
+                UiFocusHint::SeekVideo {
+                    time_ms: 0,
+                    frame: Some(240),
+                    label: "video.frame".to_owned(),
                     worker: None,
                 },
             ),

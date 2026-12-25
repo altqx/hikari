@@ -1632,12 +1632,11 @@ impl VideoPanelView {
         self.seek_to_frame(frame, cx);
     }
 
-    /// Seeks to the first frame at or after `ms` only when that frame differs from the current one.
-    pub fn follow_seek_to_ms(&mut self, ms: i64, cx: &mut Context<Self>) -> bool {
+    /// Seeks to `frame` only when video is loaded and `frame` differs from the current one.
+    pub fn follow_seek_to_frame(&mut self, frame: i64, cx: &mut Context<Self>) -> bool {
         if !self.has_video(cx) {
             return false;
         }
-        let frame = self.first_frame_at_ms(ms, cx);
         let max_frame = self
             .active_meta(cx)
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
@@ -1647,6 +1646,15 @@ impl VideoPanelView {
         }
         self.seek_to_frame(clamped, cx);
         true
+    }
+
+    /// Seeks to the first frame at or after `ms` only when that frame differs from the current one.
+    pub fn follow_seek_to_ms(&mut self, ms: i64, cx: &mut Context<Self>) -> bool {
+        if !self.has_video(cx) {
+            return false;
+        }
+        let frame = self.first_frame_at_ms(ms, cx);
+        self.follow_seek_to_frame(frame, cx)
     }
 
     /// Shows the last frame before `ms`, where a line that ends then is still shown.
@@ -4637,6 +4645,12 @@ mod tests {
 
         assert!(view.update(vcx, |v, cx| v.follow_seek_to_ms(4_000, cx)));
         assert_eq!(source.seeks.lock().unwrap().len(), seeks_after_first + 1);
+
+        let seeks_before_frame = source.seeks.lock().unwrap().len();
+        assert!(view.update(vcx, |v, cx| v.follow_seek_to_frame(50, cx)));
+        assert_eq!(source.seeks.lock().unwrap().len(), seeks_before_frame + 1);
+        assert!(!view.update(vcx, |v, cx| v.follow_seek_to_frame(50, cx)));
+        assert_eq!(source.seeks.lock().unwrap().len(), seeks_before_frame + 1);
 
         vcx.simulate_mouse_down(
             gpui::point(px(80.0), px(80.0)),

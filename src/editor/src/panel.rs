@@ -4495,6 +4495,12 @@ impl Render for EditorPanel {
             .key_context(key_context)
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !event.keystroke.is_modifier_key() {
+                    hikari_shell::note_manual_user_input(
+                        hikari_shell::ManualInputSurface::Editor,
+                        cx,
+                    );
+                }
                 if this.controls_focus.is_focused(window) {
                     this.handle_key_down(event, window, cx);
                 }

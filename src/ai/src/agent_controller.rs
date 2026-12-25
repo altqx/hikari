@@ -647,6 +647,64 @@ impl AgentController {
         self.emit_follow_outcome(outcome);
     }
 
+    fn session_in_current_family(&self, session: &str) -> bool {
+        let current = self.current();
+        if current.is_empty() {
+            return false;
+        }
+        if session == current {
+            return true;
+        }
+        let Some(threads) = self.engine() else {
+            return false;
+        };
+        let mut cursor = session.to_owned();
+        for _ in 0..8 {
+            let Some(thread) = threads.thread(&cursor) else {
+                return false;
+            };
+            let Some(task) = thread.task else {
+                return false;
+            };
+            if task.parent == current {
+                return true;
+            }
+            cursor = task.parent;
+        }
+        false
+    }
+
+    fn is_current_family_running(&self) -> bool {
+        let current = self.current();
+        if current.is_empty() {
+            return false;
+        }
+        self.engine()
+            .is_some_and(|threads| threads.family_running(&current))
+    }
+
+    fn submit_session_ui_focus_hint(&self, session: &str, hint: UiFocusHint) {
+        if !self.session_in_current_family(session) {
+            return;
+        }
+        self.submit_ui_focus_hint(hint);
+    }
+
+    fn reset_follow_for_thread_switch(&self) {
+        let family_running = self.is_current_family_running();
+        let dispatch = {
+            let mut follow = self.follow.lock().expect("follow");
+            follow.was_running = family_running;
+            follow.controller.on_run_ended()
+        };
+        if let Some(dispatch) = dispatch {
+            self.emit_follow_outcome(FollowOutcome {
+                mode_changed: false,
+                dispatch: Some(dispatch),
+            });
+        }
+    }
+
     fn emit_follow_outcome(&self, outcome: FollowOutcome) {
         if !outcome.mode_changed && outcome.dispatch.is_none() {
             return;
@@ -676,12 +734,12 @@ impl AgentController {
     }
 
     fn sync_follow_running_state(&self) {
-        let any_running = self.running_count() > 0;
+        let family_running = self.is_current_family_running();
         let dispatch = {
             let mut follow = self.follow.lock().expect("follow");
             let was_running = follow.was_running;
-            follow.was_running = any_running;
-            if was_running && !any_running {
+            follow.was_running = family_running;
+            if was_running && !family_running {
                 follow.controller.on_run_ended()
             } else {
                 None
@@ -768,9 +826,9 @@ impl AgentController {
                 }));
 
                 let ctrl_focus = self.downgrade();
-                threads.on_ui_focus(Arc::new(move |_session, hint| {
+                threads.on_ui_focus(Arc::new(move |session, hint| {
                     if let Some(c) = ctrl_focus.upgrade() {
-                        c.submit_ui_focus_hint(hint);
+                        c.submit_session_ui_focus_hint(session, hint);
                     }
                 }));
 
@@ -2992,6 +3050,7 @@ impl AgentController {
         {
             threads.set_unread(&id, false);
         }
+        self.reset_follow_for_thread_switch();
         self.refresh_thread();
         self.emit_current_changed();
     }

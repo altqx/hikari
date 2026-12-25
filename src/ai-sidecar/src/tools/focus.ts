@@ -5,17 +5,21 @@ import type { OperationName } from "./api.gen";
 export const kFocusMinIntervalMs = 250;
 
 const kMaxHighlightLines = 32;
+const kMaxSafeI32 = 0x7fff_ffff;
 
 function isObject(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function finiteNumber(value: unknown): number | undefined {
-    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+function safeTimeMs(value: unknown): number | undefined {
+    if (typeof value !== "number" || !Number.isFinite(value))
+        return undefined;
+    const rounded = Math.round(value);
+    return Number.isSafeInteger(rounded) && rounded >= 0 && rounded <= kMaxSafeI32 ? rounded : undefined;
 }
 
-function integer(value: unknown): number | undefined {
-    return typeof value === "number" && Number.isInteger(value) ? value : undefined;
+function safeNonNegativeInt(value: unknown): number | undefined {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 function nonEmptyString(value: unknown): string | undefined {
@@ -26,7 +30,7 @@ function uniqueInts(values: unknown[]): number[] {
     const out: number[] = [];
     const seen = new Set<number>();
     for (const value of values) {
-        const id = integer(value);
+        const id = safeNonNegativeInt(value);
         if (id !== undefined && !seen.has(id)) {
             seen.add(id);
             out.push(id);
@@ -47,16 +51,46 @@ function linesFromResult(result: unknown): number[] {
     return uniqueInts(result.lines.map((line) => (isObject(line) ? line.id : undefined)));
 }
 
+function stripPortSuffix(endpoint: string | undefined): string | undefined {
+    if (!endpoint)
+        return undefined;
+    const dot = endpoint.indexOf(".");
+    const node = dot >= 0 ? endpoint.slice(0, dot) : endpoint;
+    return node.length > 0 ? node : undefined;
+}
+
 function extractNodeIdFromSteps(steps: unknown): string | undefined {
     if (!Array.isArray(steps))
         return undefined;
     for (const step of steps) {
         if (!isObject(step))
             continue;
-        const id = nonEmptyString(step.node) ?? nonEmptyString(step.id) ?? nonEmptyString(step.name)
-            ?? nonEmptyString(step.to) ?? nonEmptyString(step.from);
-        if (id)
-            return id;
+        const direct = nonEmptyString(step.node) ?? nonEmptyString(step.id) ?? nonEmptyString(step.name);
+        if (direct)
+            return direct;
+        const endpoint = stripPortSuffix(nonEmptyString(step.to) ?? nonEmptyString(step.from));
+        if (endpoint)
+            return endpoint;
+    }
+    return undefined;
+}
+
+function firstAuditStyleName(result: unknown): string | undefined {
+    if (!isObject(result))
+        return undefined;
+    for (const key of ["missingFamilies", "fauxStyles", "usedFonts"] as const) {
+        const list = result[key];
+        if (!Array.isArray(list))
+            continue;
+        for (const entry of list) {
+            if (!isObject(entry) || !Array.isArray(entry.styles))
+                continue;
+            for (const style of entry.styles) {
+                const name = nonEmptyString(style);
+                if (name)
+                    return name;
+            }
+        }
     }
     return undefined;
 }
@@ -70,25 +104,35 @@ export function focusHintFromToolCall(
 ): UiFocusHint | undefined {
     switch (operation) {
     case "video.frame_at_time": {
-        const timeMs = finiteNumber(params.time);
+        const timeMs = safeTimeMs(params.time);
         if (timeMs !== undefined)
-            return withWorker({ kind: "seekVideo", timeMs: Math.round(timeMs), label: operation }, worker);
+            return withWorker({ kind: "seekVideo", timeMs, label: operation }, worker);
         return undefined;
     }
     case "video.time_of_frame": {
-        const timeMs = isObject(result) ? finiteNumber(result.time) : undefined;
+        const timeMs = isObject(result) ? safeTimeMs(result.time) : undefined;
         if (timeMs !== undefined)
-            return withWorker({ kind: "seekVideo", timeMs: Math.round(timeMs), label: operation }, worker);
+            return withWorker({ kind: "seekVideo", timeMs, label: operation }, worker);
         return undefined;
     }
     case "video.frame":
     case "video.ink_bounds":
     case "video.colours": {
-        const timeMs = finiteNumber(params.timeMs) ?? finiteNumber(params.time)
-            ?? (isObject(result) ? finiteNumber(result.timeMs) ?? finiteNumber(result.time) : undefined);
-        if (timeMs !== undefined)
-            return withWorker({ kind: "seekVideo", timeMs: Math.round(timeMs), label: operation }, worker);
-        const line = integer(params.line);
+        const timeMs = safeTimeMs(params.timeMs) ?? safeTimeMs(params.time)
+            ?? (isObject(result) ? safeTimeMs(result.timeMs) ?? safeTimeMs(result.time) : undefined);
+        const frame = safeNonNegativeInt(isObject(result) ? result.frame : undefined)
+            ?? safeNonNegativeInt(params.frame);
+        if (timeMs !== undefined) {
+            return withWorker({
+                kind: "seekVideo",
+                timeMs,
+                ...(frame !== undefined ? { frame } : {}),
+                label: operation,
+            }, worker);
+        }
+        if (frame !== undefined)
+            return withWorker({ kind: "seekVideo", timeMs: 0, frame, label: operation }, worker);
+        const line = safeNonNegativeInt(params.line);
         if (line !== undefined)
             return withWorker({ kind: "highlightLines", lineIds: [line], scrollTo: line, label: operation }, worker);
         return undefined;
@@ -111,7 +155,7 @@ export function focusHintFromToolCall(
     }
     case "selection.set": {
         const ids = Array.isArray(params.selected) ? uniqueInts(params.selected) : [];
-        const active = integer(params.active);
+        const active = safeNonNegativeInt(params.active);
         const lineIds = ids.length > 0 ? ids : active !== undefined ? [active] : [];
         if (lineIds.length > 0) {
             return withWorker({
@@ -131,7 +175,9 @@ export function focusHintFromToolCall(
         for (const edit of params.edits) {
             if (!isObject(edit))
                 continue;
-            const id = integer(edit.line) ?? integer(edit.after) ?? integer(edit.before);
+            const id = safeNonNegativeInt(edit.line)
+                ?? safeNonNegativeInt(edit.after)
+                ?? safeNonNegativeInt(edit.before);
             if (id !== undefined)
                 lineIds.push(id);
             if (!styleName && (edit.op === "set_style" || edit.op === "delete_style"))
@@ -149,11 +195,20 @@ export function focusHintFromToolCall(
     case "typeset.perspective":
     case "typeset.clip":
     case "typeset.drawing":
-    case "typeset.shift":
-    case "typeset.hydra": {
-        const line = integer(params.line);
+    case "karaoke.syllables":
+    case "karaoke.furigana": {
+        const line = safeNonNegativeInt(params.line);
         if (line !== undefined)
             return withWorker({ kind: "highlightLines", lineIds: [line], scrollTo: line, label: operation }, worker);
+        return undefined;
+    }
+    case "typeset.shift":
+    case "typeset.hydra":
+    case "karaoke.split":
+    case "karaoke.snap": {
+        const lines = Array.isArray(params.lines) ? uniqueInts(params.lines) : [];
+        if (lines.length > 0)
+            return withWorker({ kind: "highlightLines", lineIds: lines, scrollTo: lines[0], label: operation }, worker);
         return undefined;
     }
     case "typeset.apply": {
@@ -168,44 +223,53 @@ export function focusHintFromToolCall(
     }
     case "audio.peaks":
     case "karaoke.onsets": {
-        const start = finiteNumber(params.start);
-        const end = finiteNumber(params.end);
-        if (start !== undefined && end !== undefined) {
-            const startMs = Math.round(start);
-            const endMs = Math.max(startMs, Math.round(end));
-            return withWorker({ kind: "focusAudioRange", startMs, endMs, label: operation }, worker);
+        const startMs = safeTimeMs(params.start);
+        const endMs = safeTimeMs(params.end);
+        if (startMs !== undefined && endMs !== undefined) {
+            return withWorker({
+                kind: "focusAudioRange",
+                startMs,
+                endMs: Math.max(startMs, endMs),
+                label: operation,
+            }, worker);
         }
         return undefined;
     }
     case "karaoke.time": {
-        const ends = Array.isArray(params.ends) ? params.ends.map(finiteNumber).filter((v): v is number => v !== undefined) : [];
+        const ends = Array.isArray(params.ends)
+            ? params.ends.map(safeTimeMs).filter((v): v is number => v !== undefined)
+            : [];
         if (ends.length >= 2) {
-            const startMs = Math.round(ends[0]!);
-            const endMs = Math.max(startMs, Math.round(ends[ends.length - 1]!));
+            const startMs = ends[0]!;
+            const endMs = Math.max(startMs, ends[ends.length - 1]!);
             return withWorker({ kind: "focusAudioRange", startMs, endMs, label: operation }, worker);
         }
-        const line = integer(params.line);
+        const line = safeNonNegativeInt(params.line);
         if (line !== undefined)
             return withWorker({ kind: "highlightLines", lineIds: [line], scrollTo: line, label: operation }, worker);
         return undefined;
     }
-    case "karaoke.syllables":
-    case "karaoke.split":
-    case "karaoke.snap":
-    case "karaoke.kanji":
-    case "karaoke.furigana":
+    case "karaoke.kanji": {
+        const lines = uniqueInts([params.romaji, params.kanji]);
+        if (lines.length > 0)
+            return withWorker({ kind: "highlightLines", lineIds: lines, scrollTo: lines[0], label: operation }, worker);
+        return undefined;
+    }
     case "karaoke.check": {
-        const line = integer(params.line);
-        if (line !== undefined)
-            return withWorker({ kind: "highlightLines", lineIds: [line], scrollTo: line, label: operation }, worker);
+        const problems = isObject(result) && Array.isArray(result.problems) ? result.problems : [];
+        const lines = uniqueInts(problems.map((entry) => (isObject(entry) ? entry.line : undefined)));
+        if (lines.length > 0)
+            return withWorker({ kind: "highlightLines", lineIds: lines, scrollTo: lines[0], label: operation }, worker);
         return undefined;
     }
     case "effects.graph":
     case "effects.save":
     case "effects.apply":
     case "effects.preview": {
-        const line = integer(params.line) ?? (isObject(result) ? integer(result.line) : undefined);
-        const name = nonEmptyString(params.name) ?? (isObject(result) ? nonEmptyString(result.name) : undefined);
+        const line = safeNonNegativeInt(params.line)
+            ?? (isObject(result) ? safeNonNegativeInt(result.line) : undefined);
+        const name = nonEmptyString(params.name)
+            ?? (isObject(result) ? nonEmptyString(result.name) : undefined);
         const graphId = name ?? (line !== undefined ? String(line) : undefined);
         if (graphId)
             return withWorker({ kind: "focusNodeGraph", graphId, label: operation }, worker);
@@ -230,9 +294,8 @@ export function focusHintFromToolCall(
             return withWorker({ kind: "focusStyle", styleName, label: operation }, worker);
         return undefined;
     }
-    case "fonts.audit":
-    case "fonts.check_coverage": {
-        const styleName = nonEmptyString(params.style);
+    case "fonts.audit": {
+        const styleName = firstAuditStyleName(result);
         if (styleName)
             return withWorker({ kind: "focusStyle", styleName, label: operation }, worker);
         return undefined;
@@ -247,7 +310,7 @@ export function focusHintsEqual(a: UiFocusHint, b: UiFocusHint): boolean {
         return false;
     switch (a.kind) {
     case "seekVideo":
-        return b.kind === "seekVideo" && a.timeMs === b.timeMs;
+        return b.kind === "seekVideo" && a.timeMs === b.timeMs && a.frame === b.frame;
     case "highlightLines":
         return b.kind === "highlightLines"
             && a.scrollTo === b.scrollTo

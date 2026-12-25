@@ -5,11 +5,25 @@ import { ToolSet, type HikariCalls } from "../../src/tools/toolset";
 import type { OperationName, Operations } from "../../src/tools/api.gen";
 
 describe("UiFocusHint extraction and throttling", () => {
-    test("maps video, lines, audio, node graph, and style operations to typed hints", () => {
+    test("maps real HA1 schemas across video, lines, typeset, karaoke, audio, node graph, and fonts/styles", () => {
         expect(focusHintFromToolCall("video.frame_at_time", { time: 42_150 }, { frame: 1011 })).toEqual({
             kind: "seekVideo",
             timeMs: 42_150,
             label: "video.frame_at_time",
+        });
+
+        expect(focusHintFromToolCall("video.frame", { line: 7 }, { frame: 240, crop: { x: 0, y: 0, width: 10, height: 10 }, width: 10, height: 10 })).toEqual({
+            kind: "seekVideo",
+            timeMs: 0,
+            frame: 240,
+            label: "video.frame",
+        });
+
+        expect(focusHintFromToolCall("video.colours", { frame: 88, points: [{ x: 1, y: 2 }] }, {})).toEqual({
+            kind: "seekVideo",
+            timeMs: 0,
+            frame: 88,
+            label: "video.colours",
         });
 
         expect(focusHintFromToolCall("lines.get", { ids: [12, 14, 12] }, { revision: 1, lines: [] }, "typesetter-1")).toEqual({
@@ -18,6 +32,48 @@ describe("UiFocusHint extraction and throttling", () => {
             scrollTo: 12,
             label: "lines.get",
             worker: "typesetter-1",
+        });
+
+        expect(focusHintFromToolCall("typeset.shift", { lines: [21, 22], dx: 5, dy: -3 }, {})).toEqual({
+            kind: "highlightLines",
+            lineIds: [21, 22],
+            scrollTo: 21,
+            label: "typeset.shift",
+        });
+
+        expect(focusHintFromToolCall("typeset.hydra", { lines: [30], tag: "blur", change: "set", values: [2] }, {})).toEqual({
+            kind: "highlightLines",
+            lineIds: [30],
+            scrollTo: 30,
+            label: "typeset.hydra",
+        });
+
+        expect(focusHintFromToolCall("karaoke.split", { lines: [41, 42] }, {})).toEqual({
+            kind: "highlightLines",
+            lineIds: [41, 42],
+            scrollTo: 41,
+            label: "karaoke.split",
+        });
+
+        expect(focusHintFromToolCall("karaoke.snap", { lines: [43] }, {})).toEqual({
+            kind: "highlightLines",
+            lineIds: [43],
+            scrollTo: 43,
+            label: "karaoke.snap",
+        });
+
+        expect(focusHintFromToolCall("karaoke.kanji", { romaji: 50, kanji: 51 }, {})).toEqual({
+            kind: "highlightLines",
+            lineIds: [50, 51],
+            scrollTo: 50,
+            label: "karaoke.kanji",
+        });
+
+        expect(focusHintFromToolCall("karaoke.check", {}, { problems: [{ line: 60, kind: "unclosed" }, { line: 61, kind: "zero_length" }], unlisted: 0 })).toEqual({
+            kind: "highlightLines",
+            lineIds: [60, 61],
+            scrollTo: 60,
+            label: "karaoke.check",
         });
 
         expect(focusHintFromToolCall("audio.peaks", { start: 1000, end: 3500 }, { start: 1000, end: 3500, min: [], max: [] })).toEqual({
@@ -29,7 +85,7 @@ describe("UiFocusHint extraction and throttling", () => {
 
         expect(focusHintFromToolCall(
             "effects.edit",
-            { graph: { name: "Opening Title" }, steps: [{ op: "set", node: "blur-1" }] },
+            { graph: { name: "Opening Title" }, steps: [{ op: "connect", from: "src-1.out", to: "blur-1.in" }] },
             {},
         )).toEqual({
             kind: "focusNodeGraph",
@@ -47,6 +103,25 @@ describe("UiFocusHint extraction and throttling", () => {
             styleName: "SignMain",
             label: "Update sign style",
         });
+
+        expect(focusHintFromToolCall(
+            "fonts.audit",
+            {},
+            { missingFamilies: [{ family: "MissingSans", styles: ["OP_Title"], lineIds: [1], lineCount: 1 }] },
+        )).toEqual({
+            kind: "focusStyle",
+            styleName: "OP_Title",
+            label: "fonts.audit",
+        });
+    });
+
+    test("rejects negative, non-finite, and overflowing integer bounds", () => {
+        expect(focusHintFromToolCall("video.frame_at_time", { time: 1e25 }, {})).toBeUndefined();
+        expect(focusHintFromToolCall("video.frame_at_time", { time: -50 }, {})).toBeUndefined();
+        expect(focusHintFromToolCall("video.frame_at_time", { time: Number.NaN }, {})).toBeUndefined();
+        expect(focusHintFromToolCall("audio.peaks", { start: 0, end: 1e20 }, {})).toBeUndefined();
+        expect(focusHintFromToolCall("lines.get", { ids: [-1, 1e25, 1.5] }, {})).toBeUndefined();
+        expect(focusHintFromToolCall("video.colours", { frame: 1e25, points: [] }, {})).toBeUndefined();
     });
 
     test("enforces 4 Hz (250 ms) throttling and suppresses identical consecutive hints", () => {

@@ -823,17 +823,20 @@ impl AgentThreads {
             return;
         };
         let session = session_id.unwrap_or_default();
-        let (cb, fallback_worker) = {
+        let (cb, canonical_worker) = {
             let inner = self.state.inner.lock().expect("threads");
-            let fallback = inner
-                .threads
-                .get(&session)
-                .and_then(|t| t.task.as_ref().map(|_| t.title.clone()))
-                .filter(|title| !title.is_empty());
-            (inner.on_ui_focus.clone(), fallback)
+            let worker = inner.threads.get(&session).and_then(|t| {
+                let task = t.task.as_ref()?;
+                if !t.title.is_empty() {
+                    Some(t.title.clone())
+                } else {
+                    Some(task.id.clone())
+                }
+            });
+            (inner.on_ui_focus.clone(), worker)
         };
         if let Some(cb) = cb {
-            cb(&session, hint.with_default_worker(fallback_worker));
+            cb(&session, hint.with_default_worker(canonical_worker));
         }
     }
     pub fn handle_session_update(&self, params: &Value) {
@@ -972,6 +975,30 @@ impl AgentThreads {
             .expect("threads")
             .runs
             .contains_key(id)
+    }
+
+    /// Whether `root_id` or any of its descendant child/worker threads is currently running.
+    pub fn family_running(&self, root_id: &str) -> bool {
+        let inner = self.state.inner.lock().expect("threads");
+        if inner.runs.contains_key(root_id) {
+            return true;
+        }
+        inner.runs.keys().any(|id| {
+            let mut cursor = id.as_str();
+            for _ in 0..8 {
+                let Some(thread) = inner.threads.get(cursor) else {
+                    return false;
+                };
+                let Some(task) = thread.task.as_ref() else {
+                    return false;
+                };
+                if task.parent == root_id {
+                    return true;
+                }
+                cursor = task.parent.as_str();
+            }
+            false
+        })
     }
 
     pub fn compacting(&self, id: &str) -> bool {
