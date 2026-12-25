@@ -598,7 +598,11 @@ pub struct AttachedMotionTrack {
 
 /// Host-provided motion tracks for `motion.inspect` and `motion.apply_tracking`.
 pub trait MotionHost {
-    fn tracks(&self, _document: DocumentId) -> Vec<AttachedMotionTrack> {
+    fn tracks(
+        &self,
+        _document: DocumentId,
+        _authorized_project: Option<&Path>,
+    ) -> Vec<AttachedMotionTrack> {
         Vec::new()
     }
 }

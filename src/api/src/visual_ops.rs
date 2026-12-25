@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use hikari_ass::{ass_time_text, extradata_value};
@@ -50,6 +50,8 @@ const MAX_TRACE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_INSPECT_MAX_FRAMES: usize = 120;
 const MAX_INSPECT_FRAMES: usize = 1000;
 const DEFAULT_DRY_RUN_SAMPLE_LINES: usize = 20;
+const MAX_LEGACY_TIMEBASE_FRAMES: i64 = 1_000_000;
+const MAX_EXPLICIT_TIMEBASE_FRAMES: usize = 16_384;
 const AMO_KEY: &[u8] = b"a-mo";
 
 fn bad_param(pointer: impl Into<String>, why: &str) -> Box<ApiError> {
@@ -1370,6 +1372,38 @@ fn inspect_attached_track(
     }
 }
 
+fn authorized_motion_project(
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    doc_id: DocumentId,
+) -> Option<PathBuf> {
+    if !caller.project.is_empty() {
+        return Some(PathBuf::from(&caller.project));
+    }
+    if caller.reviewed {
+        return None;
+    }
+    let project = host.project?;
+    let state = project.project_of(doc_id).or_else(|| project.project())?;
+    (!state.root.is_empty()).then(|| PathBuf::from(state.root))
+}
+
+fn host_motion_tracks(
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    doc_id: DocumentId,
+) -> Vec<AttachedMotionTrack> {
+    let Some(motion_host) = host.motion else {
+        return Vec::new();
+    };
+    let authorized = authorized_motion_project(host, caller, doc_id);
+    let mut tracks = motion_host.tracks(doc_id, authorized.as_deref());
+    if authorized.is_none() {
+        tracks.retain(|t| t.source != "project_file");
+    }
+    tracks
+}
+
 pub(crate) fn op_motion_inspect(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
     let Some(docs) = host.documents.as_deref() else {
         return fail(errors::UNAVAILABLE, "No documents are available.");
@@ -1396,14 +1430,12 @@ pub(crate) fn op_motion_inspect(host: &ApiHost<'_>, caller: &Caller, params: &Va
 
     let mut tracks = inspect_hss_motion_blocks(session.document(), include_frames, max_frames);
     tracks.extend(inspect_ass_amo_sets(session.document()));
-    if let Some(motion_host) = host.motion {
-        for attached in motion_host.tracks(doc_id) {
-            tracks.push(inspect_attached_track(
-                &attached,
-                include_frames,
-                max_frames,
-            ));
-        }
+    for attached in host_motion_tracks(host, caller, doc_id) {
+        tracks.push(inspect_attached_track(
+            &attached,
+            include_frames,
+            max_frames,
+        ));
     }
     if let Some(wanted) = filter_id {
         tracks.retain(|t| t.get("id").and_then(Value::as_str) == Some(wanted));
@@ -1450,16 +1482,41 @@ fn build_frame_times(
         .ok_or_else(|| err(errors::UNAVAILABLE, "No frame timing is available."))
 }
 
-fn legacy_timebase_from_times(times: &FrameTimes, doc_end_ms: i64) -> LegacyTimebase {
-    let last_frame = times.frame_from_ms(doc_end_ms.max(10_000)).max(2) as usize + 4;
-    let starts: Vec<i32> = (0..=last_frame)
-        .map(|f| times.start_of(f as i64) as i32)
-        .collect();
-    LegacyTimebase::new(starts, times.fps())
+fn legacy_timebase_from_times(
+    times: &FrameTimes,
+    doc_end_ms: i64,
+) -> Result<LegacyTimebase, Box<ApiError>> {
+    if doc_end_ms < 0 || doc_end_ms > i64::from(i32::MAX) {
+        return Err(err_with(
+            errors::REFUSED,
+            "Target Line timestamps exceed the supported tracking range.",
+            json!({ "reason": "frame_range_exceeded" }),
+        ));
+    }
+    let last_frame = times.frame_from_ms(doc_end_ms.max(10_000)).max(2);
+    if last_frame > MAX_LEGACY_TIMEBASE_FRAMES {
+        return Err(err_with(
+            errors::REFUSED,
+            format!(
+                "Frame count ({last_frame}) exceeds the {MAX_LEGACY_TIMEBASE_FRAMES}-frame tracking cap."
+            ),
+            json!({ "reason": "frame_range_exceeded", "frames": last_frame }),
+        ));
+    }
+    let last_usize = last_frame as usize;
+    if last_usize + 4 <= MAX_EXPLICIT_TIMEBASE_FRAMES {
+        let starts: Vec<i32> = (0..=last_usize + 4)
+            .map(|f| times.start_of(f as i64) as i32)
+            .collect();
+        Ok(LegacyTimebase::new(starts, times.fps()))
+    } else {
+        Ok(LegacyTimebase::new(vec![0], times.fps()))
+    }
 }
 
 fn resolve_motion_payload(
     host: &ApiHost<'_>,
+    caller: &Caller,
     doc_id: DocumentId,
     document: &SubtitleDocument,
     params: &Value,
@@ -1476,11 +1533,9 @@ fn resolve_motion_payload(
     }
 
     if let Some(track_id) = params.get("trackId").and_then(Value::as_str) {
-        if let Some(motion_host) = host.motion
-            && let Some(found) = motion_host
-                .tracks(doc_id)
-                .into_iter()
-                .find(|t| t.id == track_id)
+        if let Some(found) = host_motion_tracks(host, caller, doc_id)
+            .into_iter()
+            .find(|t| t.id == track_id)
         {
             return Ok(found.kind);
         }
@@ -1698,7 +1753,7 @@ pub(crate) fn op_motion_apply_tracking(
         (current_rev, doc.clone(), line_ids)
     };
 
-    let payload = resolve_motion_payload(host, doc_id, &original_doc, params)?;
+    let payload = resolve_motion_payload(host, caller, doc_id, &original_doc, params)?;
     let requested_mode = params.get("mode").and_then(Value::as_str).unwrap_or("auto");
 
     let mut sandbox = DocumentSession::new(original_doc.clone(), false);
@@ -1754,7 +1809,7 @@ pub(crate) fn op_motion_apply_tracking(
                 .map(|l| l.end.value.microseconds() / 1000)
                 .max()
                 .unwrap_or(10_000);
-            let timebase = legacy_timebase_from_times(&times, max_end_ms);
+            let timebase = legacy_timebase_from_times(&times, max_end_ms)?;
             let ch = params.get("channels").and_then(Value::as_object);
             let org_mode = match ch.and_then(|c| c.get("originMode")).and_then(Value::as_str) {
                 Some("center") => OrgMode::Center,
@@ -2108,6 +2163,75 @@ fn load_confined_trace_image(
                     )
                 })?;
             let path = Path::new(&granted.path);
+            if granted.path.contains('\0')
+                || path.components().any(|c| matches!(c, Component::ParentDir))
+            {
+                return Err(err_with(
+                    errors::REFUSED,
+                    format!(
+                        "\"{}\" contains disallowed path traversal components.",
+                        granted.name
+                    ),
+                    json!({ "file": handle, "reason": "invalid_path" }),
+                ));
+            }
+            let folders: Vec<GrantedFolder> = api
+                .caller_grants(&caller.id)
+                .into_iter()
+                .flat_map(|g| g.folders.iter().cloned())
+                .chain(project_folder(host, caller))
+                .collect();
+            for folder in &folders {
+                let raw_root = Path::new(&folder.path);
+                let raw_rel = path.strip_prefix(raw_root).ok().or_else(|| {
+                    fs::canonicalize(raw_root)
+                        .ok()
+                        .and_then(|canon_root| path.strip_prefix(&canon_root).ok())
+                });
+                if let Some(rel) = raw_rel {
+                    let rel_str = rel.to_string_lossy().replace('\\', "/");
+                    if !rel_str.is_empty() {
+                        refuse_symlinks_under_root(raw_root, &rel_str)?;
+                    }
+                }
+            }
+            let mut prefix = PathBuf::new();
+            for component in path.components() {
+                prefix.push(component);
+                if matches!(component, Component::Prefix(_) | Component::RootDir) {
+                    continue;
+                }
+                if cfg!(target_os = "macos")
+                    && matches!(prefix.to_str(), Some("/var" | "/tmp" | "/etc"))
+                {
+                    continue;
+                }
+                let comp_meta = fs::symlink_metadata(&prefix).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        err_with(
+                            errors::NOT_FOUND,
+                            format!("\"{}\" was not found.", granted.name),
+                            json!({ "file": handle }),
+                        )
+                    } else {
+                        err_with(
+                            errors::REFUSED,
+                            format!("\"{}\" cannot be inspected.", granted.name),
+                            json!({ "file": handle, "reason": "unreadable" }),
+                        )
+                    }
+                })?;
+                if comp_meta.file_type().is_symlink() {
+                    return Err(err_with(
+                        errors::REFUSED,
+                        format!(
+                            "\"{}\" traverses or names a symbolic link, which is refused.",
+                            granted.name
+                        ),
+                        json!({ "file": handle, "reason": "symlink" }),
+                    ));
+                }
+            }
             let meta = fs::symlink_metadata(path).map_err(|_| {
                 err_with(
                     errors::NOT_FOUND,
@@ -2136,19 +2260,12 @@ fn load_confined_trace_image(
                     json!({ "file": handle }),
                 ));
             }
-            let folders: Vec<GrantedFolder> = api
-                .caller_grants(&caller.id)
-                .into_iter()
-                .flat_map(|g| g.folders.iter().cloned())
-                .chain(project_folder(host, caller))
-                .collect();
             if let Ok(canon_file) = fs::canonicalize(path) {
                 for folder in &folders {
                     if let Ok(canon_root) = fs::canonicalize(&folder.path)
                         && let Ok(rel) = canon_file.strip_prefix(&canon_root)
                     {
                         let rel_str = rel.to_string_lossy().replace('\\', "/");
-                        refuse_symlinks_under_root(Path::new(&folder.path), &rel_str)?;
                         if let Some(kept) = KeptInFolder::new(host, caller, folder) {
                             kept.check(&rel_str, &canon_file, false)?;
                         }
@@ -2169,6 +2286,20 @@ fn load_confined_trace_image(
                     json!({ "file": handle }),
                 )
             })?;
+            let opened_meta = file.metadata().map_err(|_| {
+                err_with(
+                    errors::REFUSED,
+                    format!("\"{}\" cannot be inspected.", granted.name),
+                    json!({ "file": handle, "reason": "unreadable" }),
+                )
+            })?;
+            if !opened_meta.file_type().is_file() {
+                return Err(err_with(
+                    errors::REFUSED,
+                    format!("\"{}\" is not a regular file.", granted.name),
+                    json!({ "file": handle, "reason": "not_regular_file" }),
+                ));
+            }
             let mut bytes = Vec::new();
             file.take(MAX_TRACE_IMAGE_BYTES as u64 + 1)
                 .read_to_end(&mut bytes)

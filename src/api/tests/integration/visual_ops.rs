@@ -1,12 +1,14 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_api::{
     AiReviewHost, Api, ApiHost, AttachedMotionTrack, Caller, DocumentHost, MediaHost, MotionHost,
-    MotionTrackKind, OverlayFrame, PixelRect, RenderHost, SettingInfo, SettingRefusal,
-    SettingsHost, StagedFile, TypesetHost, VideoFrameData, WorkspaceDocument, errors,
+    MotionTrackKind, OverlayFrame, PixelRect, ProjectHost, ProjectList, ProjectState, RenderHost,
+    SettingInfo, SettingRefusal, SettingsHost, StagedFile, TypesetHost, VideoFrameData,
+    WorkspaceDocument, errors,
 };
 use hikari_ass::load_ass;
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
@@ -321,11 +323,58 @@ impl TypesetHost for FakeTypeset {
     }
 }
 
-struct FakeMotion(Vec<AttachedMotionTrack>);
+struct FakeProject(String);
+
+impl ProjectHost for FakeProject {
+    fn project(&self) -> Option<ProjectState> {
+        Some(ProjectState {
+            name: "host-proj".to_owned(),
+            root: self.0.clone(),
+            trusted: true,
+        })
+    }
+
+    fn project_of(&self, _document: DocumentId) -> Option<ProjectState> {
+        self.project()
+    }
+
+    fn kept_from_ai(&self, _folder: &Path) -> ProjectList {
+        ProjectList::NoProject
+    }
+
+    fn unreadable_settings(&self, _settings_file: &Path) -> String {
+        String::new()
+    }
+}
+
+struct FakeMotion {
+    tracks: Vec<AttachedMotionTrack>,
+    seen_projects: RefCell<Vec<Option<PathBuf>>>,
+}
+
+impl FakeMotion {
+    fn new(tracks: Vec<AttachedMotionTrack>) -> Self {
+        Self {
+            tracks,
+            seen_projects: RefCell::new(Vec::new()),
+        }
+    }
+}
 
 impl MotionHost for FakeMotion {
-    fn tracks(&self, _document: DocumentId) -> Vec<AttachedMotionTrack> {
-        self.0.clone()
+    fn tracks(
+        &self,
+        _document: DocumentId,
+        authorized_project: Option<&Path>,
+    ) -> Vec<AttachedMotionTrack> {
+        self.seen_projects
+            .borrow_mut()
+            .push(authorized_project.map(Path::to_path_buf));
+        self.tracks
+            .iter()
+            .filter(|t| t.source != "project_file" || authorized_project.is_some())
+            .cloned()
+            .collect()
     }
 }
 
@@ -664,13 +713,13 @@ Dialogue: 0,0:00:00.00,0:00:00.20,Sign,,0,0,0,,{\\pos(400,300)\\clip(350,250,450
         width: 1920,
         height: 1080,
     };
-    let motion_host = FakeMotion(vec![
+    let motion_host = FakeMotion::new(vec![
         AttachedMotionTrack {
             id: "ae-1".to_owned(),
             name: "Board Pan".to_owned(),
             source: "attached".to_owned(),
             first_frame: Some(0),
-            kind: MotionTrackKind::AfterEffects(ae_track),
+            kind: MotionTrackKind::AfterEffects(ae_track.clone()),
         },
         AttachedMotionTrack {
             id: "pin-1".to_owned(),
@@ -679,7 +728,15 @@ Dialogue: 0,0:00:00.00,0:00:00.20,Sign,,0,0,0,,{\\pos(400,300)\\clip(350,250,450
             first_frame: Some(0),
             kind: MotionTrackKind::PowerPin(pin_track),
         },
+        AttachedMotionTrack {
+            id: "file:secret.txt".to_owned(),
+            name: "secret.txt".to_owned(),
+            source: "project_file".to_owned(),
+            first_frame: None,
+            kind: MotionTrackKind::AfterEffects(ae_track),
+        },
     ]);
+    let host_project = FakeProject("/host/secret/project".to_owned());
 
     let mut api = Api::new();
     let caller = ai_caller("");
@@ -689,6 +746,7 @@ Dialogue: 0,0:00:00.00,0:00:00.20,Sign,,0,0,0,,{\\pos(400,300)\\clip(350,250,450
                 documents: Some(&mut docs),
                 review: Some(&mut review),
                 motion: Some(&motion_host),
+                project: Some(&host_project),
                 typeset: Some(&typeset),
                 ..ApiHost::default()
             };
@@ -698,6 +756,39 @@ Dialogue: 0,0:00:00.00,0:00:00.20,Sign,,0,0,0,,{\\pos(400,300)\\clip(350,250,450
 
     let inspected = call_op!("motion.inspect", json!({ "includeFrames": true })).unwrap();
     assert_eq!(inspected["total"], 2);
+    assert_eq!(motion_host.seen_projects.borrow().as_slice(), &[None]);
+    let leaked = call_op!(
+        "motion.apply_tracking",
+        json!({
+            "lineIds": [line_id.0],
+            "trackId": "file:secret.txt",
+            "fps": 25.0,
+            "dryRun": true
+        })
+    )
+    .unwrap_err();
+    assert_eq!(leaked.code, errors::NOT_FOUND);
+    assert_eq!(motion_host.seen_projects.borrow().last(), Some(&None));
+
+    let proj_caller = ai_caller("/authorized/project");
+    {
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            review: Some(&mut review),
+            motion: Some(&motion_host),
+            project: Some(&host_project),
+            typeset: Some(&typeset),
+            ..ApiHost::default()
+        };
+        let with_proj = api
+            .call(&mut host, &proj_caller, "motion.inspect", &json!({}))
+            .unwrap();
+        assert_eq!(with_proj["total"], 3);
+    }
+    assert_eq!(
+        motion_host.seen_projects.borrow().last(),
+        Some(&Some(PathBuf::from("/authorized/project")))
+    );
     assert_eq!(inspected["tracks"][0]["id"], "ae-1");
     assert_eq!(inspected["tracks"][0]["kind"], "transform");
     assert_eq!(inspected["tracks"][0]["frameCount"], 5);
@@ -797,6 +888,37 @@ Dialogue: 0,0:00:00.00,0:00:00.20,Sign,,0,0,0,,{\\pos(400,300)\\clip(350,250,450
             .count(),
         1
     );
+
+    let long_script = "[Script Info]\nPlayResX: 1920\nPlayResY: 1080\n\n\
+[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+Style: Sign,Arial,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,5,10,10,10,1\n\n\
+[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+Dialogue: 0,0:20:00.00,0:20:01.00,Sign,,0,0,0,,{\\pos(400,300)}LONG\n";
+    let long_session = ass_session(long_script);
+    let long_line_id = long_session.document().lines().next().unwrap().id;
+    let mut long_docs = FakeDocs::single(long_session);
+    let mut long_host = ApiHost {
+        documents: Some(&mut long_docs),
+        motion: Some(&motion_host),
+        typeset: Some(&typeset),
+        ..ApiHost::default()
+    };
+    let oom_guard = api
+        .call(
+            &mut long_host,
+            &caller,
+            "motion.apply_tracking",
+            &json!({
+                "lineIds": [long_line_id.0],
+                "trackId": "pin-1",
+                "mode": "perspective",
+                "fps": 1000.0,
+                "dryRun": true
+            }),
+        )
+        .unwrap_err();
+    assert_eq!(oom_guard.code, errors::REFUSED);
+    assert_eq!(oom_guard.data["reason"], "frame_range_exceeded");
 }
 
 #[test]
@@ -958,6 +1080,32 @@ fn node_trace_image_drawing_graph_dry_run_atomic_undo_and_confinement() {
         .unwrap_err();
         assert_eq!(dir_sym.code, errors::REFUSED);
         assert_eq!(dir_sym.data["reason"], "symlink");
+
+        let granted_sym_handle = api.grant_file(
+            &caller.id,
+            &proj.join("dir_link/logo.bmp").to_string_lossy(),
+            false,
+        );
+        let granted_sym_err = trace_call!(
+            &caller,
+            json!({ "file": granted_sym_handle, "dryRun": true })
+        )
+        .unwrap_err();
+        assert_eq!(granted_sym_err.code, errors::REFUSED);
+        assert_eq!(granted_sym_err.data["reason"], "symlink");
+
+        let granted_dotdot_handle = api.grant_file(
+            &caller.id,
+            &format!("{}/art/../art/logo.bmp", proj.to_string_lossy()),
+            false,
+        );
+        let granted_dotdot_err = trace_call!(
+            &caller,
+            json!({ "file": granted_dotdot_handle, "dryRun": true })
+        )
+        .unwrap_err();
+        assert_eq!(granted_dotdot_err.code, errors::REFUSED);
+        assert_eq!(granted_dotdot_err.data["reason"], "invalid_path");
     }
 
     let huge_path = proj.join("art/huge.bmp");

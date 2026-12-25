@@ -616,10 +616,22 @@ fn scan_project_motion_files(
         {
             continue;
         }
-        let Some(bytes) = read_bounded(&path.to_string_lossy(), MAX_MOTION_FILE_BYTES + 1) else {
+        let Ok(file) = File::open(&path) else {
             continue;
         };
-        if bytes.len() > MAX_MOTION_FILE_BYTES {
+        let Ok(opened_meta) = file.metadata() else {
+            continue;
+        };
+        if !opened_meta.file_type().is_file() || opened_meta.len() > MAX_MOTION_FILE_BYTES as u64 {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        if file
+            .take(MAX_MOTION_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.len() > MAX_MOTION_FILE_BYTES
+        {
             continue;
         }
         let kind = if let Some(pin) = hikari_visual_tools::parse_power_pin(&bytes) {
@@ -648,15 +660,15 @@ fn scan_project_motion_files(
 }
 
 impl MotionHost for MotionPort<'_, '_> {
-    fn tracks(&self, document: DocumentId) -> Vec<AttachedMotionTrack> {
-        let Some(root) = self.cx.read(|cx| {
-            document_project(document, cx)
-                .or_else(|| active_project(cx))
-                .map(|p| p.root)
-        }) else {
+    fn tracks(
+        &self,
+        _document: DocumentId,
+        authorized_project: Option<&Path>,
+    ) -> Vec<AttachedMotionTrack> {
+        let Some(root) = authorized_project else {
             return Vec::new();
         };
-        let Ok(canon_root) = fs::canonicalize(&root) else {
+        let Ok(canon_root) = fs::canonicalize(root) else {
             return Vec::new();
         };
         let mut globs: Vec<String> = AI_EXCLUDE_DEFAULTS
@@ -674,7 +686,7 @@ impl MotionHost for MotionPort<'_, '_> {
         });
         let kept = KeptFiles::new(
             globs,
-            vec![root.clone(), canon_root.clone()],
+            vec![root.to_path_buf(), canon_root.clone()],
             project_list as fn(&Path) -> ProjectList,
         );
         let mut out = Vec::new();
