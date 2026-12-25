@@ -16,6 +16,7 @@ gpui-component.workspace = true
 hikari-a11y.workspace = true
 hikari-accounts.workspace = true
 hikari-i18n.workspace = true
+hikari-settings.workspace = true
 hikari-shell.workspace = true
 hikari-theme.workspace = true
 serde_json.workspace = true

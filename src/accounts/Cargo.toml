@@ -14,10 +14,13 @@ layer = "L0"
 getrandom.workspace = true
 hikari-net-sys = { path = "../net-sys" }
 hikari-seams.workspace = true
+hikari-settings.workspace = true
+hikari-subtitle.workspace = true
 httparse.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+toml.workspace = true
 ureq.workspace = true
 url.workspace = true
 

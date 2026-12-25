@@ -64,8 +64,9 @@ pub use qt_import::{
     parse_qt_ini,
 };
 pub use schema::{
-    DefaultValue, SettingAccess, SettingDefinition, SettingDisposition, SettingGuard, SettingScope,
-    UNREAD_SETTINGS, find_legacy_setting, find_setting, project_may_set,
+    DefaultValue, NEVER_SYNC, SettingAccess, SettingDefinition, SettingDisposition, SettingGuard,
+    SettingScope, UNREAD_SETTINGS, find_legacy_setting, find_setting, is_syncable_setting_id,
+    project_may_set,
 };
 pub use setting_link::{SettingLink, parse_setting_link};
 pub use settings::{Defaults, SetError, Settings};

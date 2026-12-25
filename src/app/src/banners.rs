@@ -28,6 +28,7 @@ const PROJECT_LAST_TABS: &str = "project.last_tabs";
 const LOAD_LAST_SESSION: &str = "GLOBAL_LOAD_LAST_SESSION";
 const REOPEN_PROJECT_TABS: &str = "project.reopen_tabs";
 const BARS_CHANGED: &str = "app.inline_bars.changed";
+const SYNC_CONFLICT_BAR_ORDER: u32 = inline_bar_order::UPDATE_READY + 5;
 /// Bars other workers own, read as JSON:
 /// `[{key?, severity, icon_role?, text, close_command?, actions: [{icon_role?, kind?, label, command, args?}]}]`
 /// (or one object, or null).
@@ -88,6 +89,11 @@ pub fn install(cx: &mut App) {
         changes,
     });
     register_inline_bar_source(inline_bar_order::STARTUP_OFFER, startup_bar, cx);
+    register_inline_bar_source(
+        SYNC_CONFLICT_BAR_ORDER,
+        hikari_accounts_ui::sync_conflict_banner_specs,
+        cx,
+    );
     for (order, query) in QUERY_BARS {
         register_inline_bar_source(
             order,

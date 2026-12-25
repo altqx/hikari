@@ -2,6 +2,7 @@
 
 pub mod account_menu;
 pub mod manage_view;
+pub mod sync_ui;
 pub mod title_bar_button;
 
 use std::path::PathBuf;
@@ -24,6 +25,12 @@ use serde_json::json;
 pub use account_menu::render_account_popover;
 pub use manage_view::{
     ACCOUNT_SETTINGS_PAGE_ID, AccountSettingsPageRegistration, ManageAccountView,
+};
+pub use sync_ui::{
+    COMMAND_SYNC_COMPARE, COMMAND_SYNC_HISTORY, COMMAND_SYNC_KEEP_LOCAL, COMMAND_SYNC_KEEP_REMOTE,
+    COMMAND_SYNC_OPT_IN, COMMAND_SYNC_RESET, SyncConflictCompareDialog, SyncController, SyncHandle,
+    SyncHistoryDialog, SyncOptInDialog, SyncSettingsSection, install_sync_controller,
+    sync_conflict_banner_specs, sync_controller,
 };
 pub use title_bar_button::AccountTitleBarButton;
 

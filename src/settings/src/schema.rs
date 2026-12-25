@@ -133,6 +133,38 @@ pub const WIDENING: &[&str] = &[
     "privacy.discordState",
 ];
 
+/// Ids, or prefixes ending in ".", that never sync across machines (ADR 0041, Q1006).
+pub const NEVER_SYNC: &[&str] = &[
+    "account.",
+    "ai.",
+    "appearance.titleBar",
+    "audio.outputDevice",
+    "audio.outputDeviceName",
+    "audio.outputHostApi",
+    "automation.scriptEditor",
+    "credentials.",
+    "fontCollector.directory",
+    "fonts.externalDirectory",
+    "home.aiCardClosed",
+    "home.whatsNewClosed",
+    "hosts.instances",
+    "mux.mkvToolNixFolder",
+    "plugins.network",
+    "privacy.usageDataId",
+    "recent.",
+    "scm.gitPath",
+    "secret.",
+    "shortcuts.",
+    "starPrompt.",
+    "trust.",
+    "updater.",
+    "video.gpuConversion",
+    "video.hardwareDecoding",
+    "video.playbackPlayer",
+    "video.subtitleProvider",
+    "workspace.",
+];
+
 fn listed(rules: &[&str], id: &str) -> bool {
     rules.iter().any(|rule| {
         if rule.ends_with('.') {
@@ -154,6 +186,14 @@ impl SettingDefinition {
         listed(WIDENING, self.id)
     }
 
+    /// Whether this setting may participate in cross-machine settings sync (ADR 0041).
+    pub fn syncable(&self) -> bool {
+        self.disposition != SettingDisposition::Excluded
+            && crate::files::file_of(self) == crate::files::SettingsFile::Settings
+            && !matches!(self.access, SettingAccess::UserOnly(SettingGuard::Trust))
+            && !listed(NEVER_SYNC, self.id)
+    }
+
     /// Why only the user may change it, or `None` when callers may too.
     pub fn guard(&self) -> Option<SettingGuard> {
         match self.access {
@@ -161,6 +201,11 @@ impl SettingDefinition {
             SettingAccess::UserOnly(guard) => Some(guard),
         }
     }
+}
+
+/// Returns whether `id` names a known setting allowed to sync across machines.
+pub fn is_syncable_setting_id(id: &str) -> bool {
+    find_setting(id).is_some_and(SettingDefinition::syncable)
 }
 
 /// A trusted Project sets every projectable setting; an untrusted one only those that don't widen.
@@ -213,3 +258,99 @@ pub const UNREAD_SETTINGS: &[&str] = &[
     "workspace.monitorPosition",
     "workspace.monitorSize",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::definitions::SETTING_DEFINITIONS;
+    use crate::files::{SettingsFile, file_of};
+
+    #[test]
+    fn syncable_classification_enforces_never_sync_boundaries() {
+        let must_sync = [
+            "appearance.theme",
+            "appearance.followSystem",
+            "program.font",
+            "program.language",
+            "editor.spellchecker",
+            "grid.cpsWarning",
+            "translation.sourceLanguage",
+            "export.format",
+            "toolbar.actions",
+            "toolbar.alignment",
+            "program.tabTextMaxChars",
+        ];
+        for id in must_sync {
+            assert!(is_syncable_setting_id(id), "{id} should sync");
+        }
+
+        let must_never_sync = [
+            "trust.folders",
+            "trust.scripts",
+            "trust.hssLua",
+            "audio.outputHostApi",
+            "audio.outputDevice",
+            "audio.outputDeviceName",
+            "video.hardwareDecoding",
+            "video.gpuConversion",
+            "video.subtitleProvider",
+            "video.playbackPlayer",
+            "appearance.titleBar",
+            "fonts.externalDirectory",
+            "fontCollector.directory",
+            "scm.gitPath",
+            "mux.mkvToolNixFolder",
+            "automation.scriptEditor",
+            "automation.lastScript",
+            "privacy.usageDataId",
+            "updater.autoCheck",
+            "updater.checkForStable",
+            "updater.nextCheck",
+            "updater.autoInstall",
+            "updater.skippedVersion",
+            "hosts.instances",
+            "plugins.network",
+            "recent.subtitles",
+            "recent.projects",
+            "starPrompt.days",
+            "workspace.windowSize",
+            "workspace.windowPosition",
+            "workspace.windowMaximized",
+            "workspace.dialogGeometry",
+            "workspace.shiftTimesOn",
+            "home.whatsNewClosed",
+            "home.aiCardClosed",
+            "home.recentTab",
+            "automation.dialogAnswers",
+            "ai.off",
+            "ai.mcp.server",
+            "ai.agent.mode",
+            "ai.agent.models",
+            "ai.inline.actions",
+            "shortcuts.hotkeys",
+            "shortcuts.audioHotkeys",
+            "shortcuts.automationMacros",
+            "secret.apiKey",
+            "credentials.token",
+            "account.sync.enabled",
+        ];
+        for id in must_never_sync {
+            assert!(!is_syncable_setting_id(id), "{id} must never sync");
+        }
+
+        for def in SETTING_DEFINITIONS {
+            if def.syncable() {
+                assert_ne!(def.disposition, SettingDisposition::Excluded);
+                assert_eq!(file_of(def), SettingsFile::Settings);
+                assert!(!matches!(
+                    def.access,
+                    SettingAccess::UserOnly(SettingGuard::Trust)
+                ));
+                assert!(!def.id.starts_with("ai."));
+                assert!(!def.id.starts_with("trust."));
+                assert!(!def.id.starts_with("recent."));
+                assert!(!def.id.starts_with("updater."));
+            }
+        }
+    }
+}
