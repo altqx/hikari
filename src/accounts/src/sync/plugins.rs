@@ -19,6 +19,7 @@ pub struct PluginsSyncKind {
     user_root: PathBuf,
     bridge: Arc<PluginSyncBridge>,
     api_version: i64,
+    app_version: String,
 }
 
 impl PluginsSyncKind {
@@ -27,11 +28,17 @@ impl PluginsSyncKind {
             user_root,
             bridge,
             api_version: DEFAULT_PLUGIN_API_VERSION,
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
         }
     }
 
     pub fn with_api_version(mut self, api_version: i64) -> Self {
         self.api_version = api_version;
+        self
+    }
+
+    pub fn with_app_version(mut self, app_version: impl Into<String>) -> Self {
+        self.app_version = app_version.into();
         self
     }
 
@@ -113,7 +120,13 @@ impl SyncKind for PluginsSyncKind {
         }
 
         self.bridge
-            .apply_synced_entries(&self.user_root, self.api_version, &active, &tombstones)
+            .apply_synced_entries(
+                &self.user_root,
+                self.api_version,
+                &self.app_version,
+                &active,
+                &tombstones,
+            )
             .map(|_| ())
             .map_err(AccountError::Network)
     }

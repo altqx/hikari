@@ -698,6 +698,23 @@ impl Installer {
             .map_err(|e| format!("cannot write {}: {e}", self.folders.registry.display()))
     }
 
+    /// Edits the persisted non-dev entry for `id` directly, ignoring any `.dev/` shadow.
+    pub fn edit_installed_non_dev(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut InstalledPlugin),
+    ) -> Result<(), String> {
+        let _changing = changing_registry();
+        let mut registry = load_registry(&self.folders.registry)?;
+        let entry = registry
+            .get_mut(id)
+            .filter(|p| p.source != Source::Dev)
+            .ok_or_else(|| format!("not installed: {id}"))?;
+        change(entry);
+        save_registry(&self.folders.registry, &registry)
+            .map_err(|e| format!("cannot write {}: {e}", self.folders.registry.display()))
+    }
+
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
         if enabled && !self.app_version.is_empty() {
             let manifest = self.installed_manifest(id)?;
@@ -821,6 +838,35 @@ impl Installer {
             return save_registry(&self.folders.registry, &registry)
                 .map_err(|e| format!("cannot write {}: {e}", self.folders.registry.display()));
         }
+        let folder = self.folders.plugins.join(id);
+        if folder.exists() {
+            remove_path_all(&folder)
+                .map_err(|e| format!("cannot remove {}: {e}", folder.display()))?;
+        }
+        self.clear_caches(id);
+        let _ = remove_path_all(&self.previous_folder(id));
+        if remove_data {
+            let data = self.folders.data.join(id);
+            if data.exists() {
+                remove_path_all(&data)
+                    .map_err(|e| format!("cannot remove {}: {e}", data.display()))?;
+            }
+        }
+        save_registry(&self.folders.registry, &registry)
+            .map_err(|e| format!("cannot write {}: {e}", self.folders.registry.display()))
+    }
+
+    /// Uninstalls a persisted marketplace plugin `id` directly, never touching `.dev/` or file installs.
+    pub fn uninstall_marketplace(&self, id: &str, remove_data: bool) -> Result<(), String> {
+        let _changing = changing_registry();
+        let mut registry = load_registry(&self.folders.registry)?;
+        let is_marketplace = registry
+            .get(id)
+            .is_some_and(|p| p.source == Source::Marketplace);
+        if !is_marketplace {
+            return Err(format!("not a marketplace plugin: {id}"));
+        }
+        registry.remove(id);
         let folder = self.folders.plugins.join(id);
         if folder.exists() {
             remove_path_all(&folder)

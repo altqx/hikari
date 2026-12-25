@@ -110,10 +110,10 @@ pub(crate) fn install(user_folder: Option<&Path>, version: &str, cx: &mut App) {
     if let (Some(root), Some(cache)) = (user_folder, cache_dir.as_deref()) {
         let sync_ctrl = install_sync_controller(controller.clone(), root.to_path_buf(), cache, cx);
         let plugin_bridge = Arc::new(PluginSyncBridge::new(cache));
-        let plugins_kind = Arc::new(PluginsSyncKind::new(
-            root.to_path_buf(),
-            Arc::clone(&plugin_bridge),
-        ));
+        let plugins_kind = Arc::new(
+            PluginsSyncKind::new(root.to_path_buf(), Arc::clone(&plugin_bridge))
+                .with_app_version(version),
+        );
         sync_ctrl.read(cx).register_kind(plugins_kind);
 
         let approval = install_plugin_sync_approval(plugin_bridge, cx);

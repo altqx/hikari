@@ -5,14 +5,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use hikari_plugin_protocol::install_link::is_plugin_id;
-use hikari_plugin_protocol::manifest::{Manifest, TrustTier, setting_refusal};
-use hikari_plugin_protocol::registry::{Registry, Source};
+use hikari_plugin_protocol::manifest::{Manifest, TrustTier, parse_manifest, setting_refusal};
+use hikari_plugin_protocol::registry::{DEV_PREFIX, Registry, Source, load_registry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use url::Url;
 
 use crate::installer::{InstallReview, Installer, PluginFolders};
 use crate::marketplace::Listing;
+use crate::package::MANIFEST_NAME;
 
 pub const DEFAULT_MARKETPLACE_ORIGIN: &str = "https://marketplace.hikarisub.org";
 pub const MAX_PLUGINS_PAYLOAD_BYTES: usize = 512 * 1024;
@@ -101,18 +102,18 @@ pub struct PluginSyncDiff {
     pub uninstall_marketplace_ids: Vec<String>,
 }
 
-/// Summary of local registry mutations performed by sync for UI/runtime refresh.
+/// Summary of local registry mutations and deferred lifecycle work for UI/runtime refresh.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppliedPluginSyncChanges {
     pub changed_installed_ids: BTreeSet<String>,
-    pub uninstalled_ids: BTreeSet<String>,
+    pub pending_uninstall_ids: BTreeSet<String>,
     pub state_changed: bool,
 }
 
 impl AppliedPluginSyncChanges {
     pub fn is_empty(&self) -> bool {
         self.changed_installed_ids.is_empty()
-            && self.uninstalled_ids.is_empty()
+            && self.pending_uninstall_ids.is_empty()
             && !self.state_changed
     }
 }
@@ -125,6 +126,8 @@ struct PluginSyncLocalState {
     skipped: BTreeSet<String>,
     #[serde(default)]
     remote_file_plugins: BTreeMap<String, InformationalFilePlugin>,
+    #[serde(default)]
+    pending_uninstalls: BTreeSet<String>,
 }
 
 impl PluginSyncLocalState {
@@ -135,14 +138,14 @@ impl PluginSyncLocalState {
             .unwrap_or_default()
     }
 
-    fn save(&self, path: &Path) -> Result<(), String> {
+    fn write_atomic(&self, path: &Path, seq: u64) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         let mut partial = path.as_os_str().to_os_string();
-        partial.push(".partial");
+        partial.push(format!(".partial.{}.{seq}", std::process::id()));
         let partial_path = PathBuf::from(partial);
         fs::write(&partial_path, bytes)
             .map_err(|e| format!("cannot write {}: {e}", partial_path.display()))?;
@@ -163,6 +166,20 @@ pub fn plugin_folders_for_user_root(user_root: &Path) -> PluginFolders {
         compiled: user_root.join("cache").join("plugin-code"),
         registry: user_root.join("plugins.json"),
     }
+}
+
+/// Loads the persisted `plugins.json` registry while completely ignoring `.dev/` shadow entries.
+fn load_non_dev_registry(folders: &PluginFolders) -> Result<Registry, String> {
+    let mut stored = load_registry(&folders.registry)?;
+    stored.retain(|key, plugin| !key.starts_with(DEV_PREFIX) && plugin.source != Source::Dev);
+    Ok(stored)
+}
+
+/// Reads the installed non-dev manifest for `id` directly from `plugins/<id>/hikari-plugin.json`.
+fn read_non_dev_manifest(folders: &PluginFolders, id: &str, api_version: i64) -> Option<Manifest> {
+    let text = fs::read_to_string(folders.plugins.join(id).join(MANIFEST_NAME)).ok()?;
+    let manifest = parse_manifest(&text, api_version).ok()?;
+    (manifest.id == id).then_some(manifest)
 }
 
 /// Returns whether `id` is a valid reverse-DNS plugin identifier with no path traversal.
@@ -188,9 +205,12 @@ pub fn is_valid_synced_version(version: &str) -> bool {
 pub fn is_valid_marketplace_source_url(raw: &str) -> bool {
     if raw.is_empty()
         || raw.len() > MAX_SOURCE_URL_LEN
-        || raw.chars().any(char::is_control)
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
         || raw.contains('\\')
         || raw.contains("..")
+        || raw.contains('@')
+        || raw.contains('?')
+        || raw.contains('#')
         || raw.to_ascii_lowercase().contains("%2e")
     {
         return false;
@@ -202,6 +222,8 @@ pub fn is_valid_marketplace_source_url(raw: &str) -> bool {
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.port().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
     {
         return false;
     }
@@ -379,7 +401,7 @@ pub fn verify_synced_install_review(
     Ok(())
 }
 
-/// Computes the diff between remote synced plugins and locally installed plugins.
+/// Computes the diff between remote synced plugins and locally installed non-dev plugins.
 ///
 /// Missing marketplace plugins are always queued as `pending_approval` and never auto-installed.
 /// File-installed plugins are always informational only and never auto-installed or uninstalled.
@@ -471,7 +493,8 @@ pub fn compute_plugin_sync_diff(
     diff
 }
 
-/// Applies synced non-secret settings and toggle choices immediately after an approved install.
+/// Applies synced non-secret settings and toggle choices immediately after an approved install,
+/// targeting the persisted non-dev entry so `.dev/` shadows are never touched.
 pub fn apply_post_install_synced_choices(
     installer: &Installer,
     manifest: &Manifest,
@@ -479,7 +502,7 @@ pub fn apply_post_install_synced_choices(
 ) -> Result<(), String> {
     let filtered = filter_non_secret_settings(manifest, &synced.settings);
     let desired_enabled = synced.enabled && installer.needs_newer_hikari(manifest).is_none();
-    installer.edit(&manifest.id, |plugin| {
+    installer.edit_installed_non_dev(&manifest.id, |plugin| {
         if plugin.revoked.is_none() {
             plugin.enabled = desired_enabled;
         }
@@ -492,8 +515,11 @@ pub fn apply_post_install_synced_choices(
 pub struct PluginSyncBridge {
     state_path: Option<PathBuf>,
     state: Mutex<PluginSyncLocalState>,
+    io_lock: Mutex<()>,
     applied_changes: Mutex<AppliedPluginSyncChanges>,
     revision: AtomicU64,
+    clear_generation: AtomicU64,
+    persist_seq: AtomicU64,
 }
 
 impl PluginSyncBridge {
@@ -503,8 +529,11 @@ impl PluginSyncBridge {
         Self {
             state_path: Some(state_path),
             state: Mutex::new(state),
+            io_lock: Mutex::new(()),
             applied_changes: Mutex::new(AppliedPluginSyncChanges::default()),
             revision: AtomicU64::new(0),
+            clear_generation: AtomicU64::new(0),
+            persist_seq: AtomicU64::new(0),
         }
     }
 
@@ -512,13 +541,21 @@ impl PluginSyncBridge {
         Self {
             state_path: None,
             state: Mutex::new(PluginSyncLocalState::default()),
+            io_lock: Mutex::new(()),
             applied_changes: Mutex::new(AppliedPluginSyncChanges::default()),
             revision: AtomicU64::new(0),
+            clear_generation: AtomicU64::new(0),
+            persist_seq: AtomicU64::new(0),
         }
     }
 
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
+    }
+
+    /// Monotonic counter incremented on every sign-out or Reset sync clear.
+    pub fn clear_generation(&self) -> u64 {
+        self.clear_generation.load(Ordering::Acquire)
     }
 
     /// Drains any registry/state changes recorded since the last UI refresh.
@@ -531,20 +568,48 @@ impl PluginSyncBridge {
         )
     }
 
-    /// Reads local installed plugins as sanitized sync entries, excluding dev plugins, paths, keys, grants, and secrets.
+    fn persist_snapshot(
+        &self,
+        snapshot: &PluginSyncLocalState,
+        expected_clear_gen: u64,
+        expected_seq: u64,
+    ) -> Result<(), String> {
+        let Some(path) = &self.state_path else {
+            return Ok(());
+        };
+        let _io = self.io_lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.clear_generation.load(Ordering::Acquire) != expected_clear_gen
+            || self.persist_seq.load(Ordering::Acquire) != expected_seq
+        {
+            return Ok(());
+        }
+        snapshot.write_atomic(path, expected_seq)
+    }
+
+    /// Reads local installed non-dev plugins as sanitized sync entries, excluding `.dev/` shadows,
+    /// paths, keys, grants, secrets, and plugins queued for deferred remote uninstall.
     pub fn read_local_entries(
         &self,
         user_root: &Path,
         api_version: i64,
     ) -> Result<BTreeMap<String, Value>, String> {
-        let installer = Installer::new(plugin_folders_for_user_root(user_root), api_version);
-        let registry = installer.registry()?;
+        let folders = plugin_folders_for_user_root(user_root);
+        let registry = load_non_dev_registry(&folders)?;
+        let pending_uninstalls = self
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pending_uninstalls
+            .clone();
         let mut out = BTreeMap::new();
         for (id, installed) in &registry {
-            if !is_valid_synced_plugin_id(id) || installed.source == Source::Dev {
+            if !is_valid_synced_plugin_id(id)
+                || installed.source == Source::Dev
+                || pending_uninstalls.contains(id)
+            {
                 continue;
             }
-            let manifest = installer.installed_manifest(id).ok();
+            let manifest = read_non_dev_manifest(&folders, id, api_version);
             let name = manifest
                 .as_ref()
                 .map(|m| m.name.trim().to_owned())
@@ -595,19 +660,24 @@ impl PluginSyncBridge {
             || st.remote_file_plugins.contains_key(id)
     }
 
-    /// Applies validated remote entries to local plugins without ever auto-installing missing plugins.
+    /// Applies validated remote entries to local non-dev plugins without ever auto-installing missing
+    /// plugins or deleting files on the sync thread (remote uninstalls are deferred to UI lifecycle).
     pub fn apply_synced_entries(
         &self,
         user_root: &Path,
         api_version: i64,
+        app_version: &str,
         remote_active: &BTreeMap<String, SyncedPluginEntry>,
         remote_removed: &BTreeSet<String>,
     ) -> Result<PluginSyncDiff, String> {
-        let installer = Installer::new(plugin_folders_for_user_root(user_root), api_version);
-        let local_registry = installer.registry()?;
+        let folders = plugin_folders_for_user_root(user_root);
+        let mut installer = Installer::new(folders.clone(), api_version);
+        installer.set_app_version(app_version);
+
+        let local_registry = load_non_dev_registry(&folders)?;
         let mut local_manifests = BTreeMap::new();
         for id in local_registry.keys() {
-            if let Ok(manifest) = installer.installed_manifest(id) {
+            if let Some(manifest) = read_non_dev_manifest(&folders, id, api_version) {
                 local_manifests.insert(id.clone(), manifest);
             }
         }
@@ -628,7 +698,7 @@ impl PluginSyncBridge {
                 && let Some(manifest) = local_manifests.get(&update.id)
                 && installer.needs_newer_hikari(manifest).is_some()
             {
-                installer.edit(&update.id, |plugin| {
+                installer.edit_installed_non_dev(&update.id, |plugin| {
                     if let Some(auto) = desired_auto {
                         plugin.auto_update = auto;
                     }
@@ -637,7 +707,7 @@ impl PluginSyncBridge {
                 changed_installed.insert(update.id.clone());
                 continue;
             }
-            installer.edit(&update.id, |plugin| {
+            installer.edit_installed_non_dev(&update.id, |plugin| {
                 if let Some(enabled) = desired_enabled
                     && (plugin.revoked.is_none() || !enabled)
                 {
@@ -651,14 +721,10 @@ impl PluginSyncBridge {
             changed_installed.insert(update.id.clone());
         }
 
-        let mut uninstalled = BTreeSet::new();
-        for id in &diff.uninstall_marketplace_ids {
-            if installer.uninstall(id, false).is_ok() {
-                uninstalled.insert(id.clone());
-            }
-        }
+        let deferred_uninstalls: BTreeSet<String> =
+            diff.uninstall_marketplace_ids.iter().cloned().collect();
 
-        let snapshot_to_save = {
+        let (snapshot_to_save, clear_gen, seq) = {
             let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             for id in remote_removed {
                 st.pending_approval.remove(id);
@@ -670,6 +736,10 @@ impl PluginSyncBridge {
                 st.skipped.remove(id);
                 st.remote_file_plugins.remove(id);
             }
+            st.pending_uninstalls
+                .retain(|id| local_registry.contains_key(id) && !remote_active.contains_key(id));
+            st.pending_uninstalls
+                .extend(deferred_uninstalls.iter().cloned());
 
             let mut next_pending = BTreeMap::new();
             for pending in &diff.pending_approval {
@@ -686,12 +756,12 @@ impl PluginSyncBridge {
                 .collect();
 
             st.skipped.retain(|id| remote_active.contains_key(id));
-            st.clone()
+            let clear_gen = self.clear_generation.load(Ordering::Acquire);
+            let seq = self.persist_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            (st.clone(), clear_gen, seq)
         };
 
-        if let Some(path) = &self.state_path {
-            snapshot_to_save.save(path)?;
-        }
+        self.persist_snapshot(&snapshot_to_save, clear_gen, seq)?;
 
         {
             let mut changes = self
@@ -699,7 +769,7 @@ impl PluginSyncBridge {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             changes.changed_installed_ids.extend(changed_installed);
-            changes.uninstalled_ids.extend(uninstalled);
+            changes.pending_uninstall_ids.extend(deferred_uninstalls);
             changes.state_changed = true;
         }
         self.revision.fetch_add(1, Ordering::Release);
@@ -745,6 +815,17 @@ impl PluginSyncBridge {
             .collect()
     }
 
+    /// Marketplace plugin IDs queued for uninstall through the UI `PluginFilesGuard` lifecycle path.
+    pub fn pending_uninstalls(&self) -> Vec<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pending_uninstalls
+            .iter()
+            .cloned()
+            .collect()
+    }
+
     pub fn pending_entry(&self, id: &str) -> Option<SyncedPluginEntry> {
         self.state
             .lock()
@@ -756,73 +837,109 @@ impl PluginSyncBridge {
 
     /// Marks a pending synced plugin as skipped on this machine without tombstoning it remotely.
     pub fn skip_pending(&self, id: &str) -> Result<(), String> {
-        let snapshot = {
+        let (snapshot, clear_gen, seq) = {
             let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             st.pending_approval.remove(id);
             if is_valid_synced_plugin_id(id) {
                 st.skipped.insert(id.to_owned());
             }
-            st.clone()
+            let clear_gen = self.clear_generation.load(Ordering::Acquire);
+            let seq = self.persist_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            (st.clone(), clear_gen, seq)
         };
-        if let Some(path) = &self.state_path {
-            snapshot.save(path)?;
-        }
+        self.persist_snapshot(&snapshot, clear_gen, seq)?;
         self.revision.fetch_add(1, Ordering::Release);
         Ok(())
     }
 
     /// Removes `id` from pending/skipped after explicit installation completes on this machine.
     pub fn mark_installed_approved(&self, id: &str) -> Result<(), String> {
-        let snapshot = {
+        let (snapshot, clear_gen, seq) = {
             let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             st.pending_approval.remove(id);
             st.skipped.remove(id);
             st.remote_file_plugins.remove(id);
-            st.clone()
+            st.pending_uninstalls.remove(id);
+            let clear_gen = self.clear_generation.load(Ordering::Acquire);
+            let seq = self.persist_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            (st.clone(), clear_gen, seq)
         };
-        if let Some(path) = &self.state_path {
-            snapshot.save(path)?;
-        }
+        self.persist_snapshot(&snapshot, clear_gen, seq)?;
         self.revision.fetch_add(1, Ordering::Release);
         Ok(())
     }
 
-    /// Clears pending approval and remote file listings on sign-out or Reset sync without touching local plugins.
-    pub fn clear_sync_state(&self) {
-        {
+    /// Removes `id` from the deferred remote uninstall queue once `change_files` uninstalls it.
+    pub fn complete_pending_uninstall(&self, id: &str) -> Result<(), String> {
+        let (snapshot, clear_gen, seq) = {
+            let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if !st.pending_uninstalls.remove(id) {
+                return Ok(());
+            }
+            let clear_gen = self.clear_generation.load(Ordering::Acquire);
+            let seq = self.persist_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            (st.clone(), clear_gen, seq)
+        };
+        self.persist_snapshot(&snapshot, clear_gen, seq)?;
+        self.revision.fetch_add(1, Ordering::Release);
+        Ok(())
+    }
+
+    /// Clears in-memory sync state and increments [`Self::clear_generation`] without performing disk I/O.
+    pub fn clear_in_memory_state(&self) -> u64 {
+        let clear_gen = {
             let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             *st = PluginSyncLocalState::default();
-        }
+            let next_gen = self.clear_generation.fetch_add(1, Ordering::SeqCst) + 1;
+            self.persist_seq.fetch_add(1, Ordering::SeqCst);
+            next_gen
+        };
         {
             let mut changes = self
                 .applied_changes
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            changes.pending_uninstall_ids.clear();
             changes.state_changed = true;
         }
-        if let Some(path) = &self.state_path {
-            let _ = fs::remove_file(path);
-        }
         self.revision.fetch_add(1, Ordering::Release);
+        clear_gen
+    }
+
+    /// Removes the persisted cache file off the UI thread if no newer clear generation has superseded it.
+    pub fn remove_persisted_state_file(&self, expected_clear_gen: u64) {
+        let Some(path) = &self.state_path else {
+            return;
+        };
+        let _io = self.io_lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.clear_generation.load(Ordering::Acquire) != expected_clear_gen {
+            return;
+        }
+        let _ = fs::remove_file(path);
+    }
+
+    /// Clears pending approval and remote file listings on sign-out or Reset sync (background threads).
+    pub fn clear_sync_state(&self) {
+        let clear_gen = self.clear_in_memory_state();
+        self.remove_persisted_state_file(clear_gen);
     }
 }
 
-/// Reads locally file-installed plugins (read-only informational list).
+/// Reads locally file-installed non-dev plugins (read-only informational list).
 pub fn read_local_file_plugins(
     user_root: &Path,
     api_version: i64,
 ) -> Result<Vec<InformationalFilePlugin>, String> {
-    let installer = Installer::new(plugin_folders_for_user_root(user_root), api_version);
-    let registry = installer.registry()?;
+    let folders = plugin_folders_for_user_root(user_root);
+    let registry = load_non_dev_registry(&folders)?;
     let mut out = Vec::new();
     for (id, installed) in &registry {
         if installed.source != Source::File {
             continue;
         }
-        let name = installer
-            .installed_manifest(id)
+        let name = read_non_dev_manifest(&folders, id, api_version)
             .map(|m| m.name)
-            .unwrap_or_else(|_| id.clone());
+            .unwrap_or_else(|| id.clone());
         out.push(InformationalFilePlugin {
             id: id.clone(),
             name,
@@ -838,7 +955,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use hikari_minisign::PublicKey;
-    use hikari_plugin_protocol::registry::{FolderGrantRecord, Revoked};
+    use hikari_plugin_protocol::registry::{FolderGrantRecord, Revoked, dev_key};
     use serde_json::json;
 
     use super::*;
@@ -869,6 +986,7 @@ mod tests {
         id: &str,
         source: Source,
         extra_manifest: &str,
+        min_hikari: Option<&str>,
     ) -> (Installer, Listing) {
         let installer = Installer::new(plugin_folders_for_user_root(user_root), 1);
         let key_field = if source == Source::Marketplace {
@@ -876,6 +994,9 @@ mod tests {
         } else {
             String::new()
         };
+        let hikari_field = min_hikari
+            .map(|req| format!(r#", "hikari": "{req}""#))
+            .unwrap_or_default();
         let manifest = format!(
             r#"{{
                 "id": "{id}",
@@ -883,7 +1004,7 @@ mod tests {
                 "version": "1.2.0",
                 "api": 1,
                 "wasm": "plugin.wasm",
-                "authors": ["Ada"]{key_field}{extra_manifest}
+                "authors": ["Ada"]{key_field}{hikari_field}{extra_manifest}
             }}"#
         );
         let files = vec![
@@ -906,6 +1027,9 @@ mod tests {
             revoked: None,
             versions: vec![ListedVersion {
                 version: "1.2.0".to_owned(),
+                min_hikari: min_hikari.and_then(
+                    hikari_plugin_protocol::manifest::MinHikariVersion::parse_requirement,
+                ),
                 for_this_computer: true,
                 ..ListedVersion::default()
             }],
@@ -919,6 +1043,26 @@ mod tests {
         };
         installer.install(&review, false).unwrap();
         (installer, listing)
+    }
+
+    fn install_dev_shadow(user_root: &Path, id: &str) -> PathBuf {
+        let dev_dir = temp_root("dev-shadow");
+        let manifest = format!(
+            r#"{{
+                "id": "{id}",
+                "name": "Dev Shadow",
+                "version": "9.9.9",
+                "api": 1,
+                "wasm": "plugin.wasm",
+                "authors": ["Dev"]
+            }}"#
+        );
+        fs::write(dev_dir.join("hikari-plugin.json"), manifest).unwrap();
+        fs::write(dev_dir.join("plugin.wasm"), b"").unwrap();
+        let installer = Installer::new(plugin_folders_for_user_root(user_root), 1);
+        let review = installer.review_dev(&dev_dir).unwrap();
+        installer.install_dev(&review, &dev_dir).unwrap();
+        dev_dir
     }
 
     #[test]
@@ -949,8 +1093,12 @@ mod tests {
             "https://evil.example/p.hikariplugin",
             "https://marketplace.hikarisub.org.evil.com/p.hikariplugin",
             "https://user@marketplace.hikarisub.org/p.hikariplugin",
+            "https://@marketplace.hikarisub.org/p.hikariplugin",
             "https://marketplace.hikarisub.org:8443/p.hikariplugin",
             "https://marketplace.hikarisub.org/../secret",
+            "https://marketplace.hikarisub.org/%2e%2e/secret",
+            "https://marketplace.hikarisub.org/p?redirect=evil",
+            "https://marketplace.hikarisub.org/p#frag",
             "file:///etc/passwd",
         ] {
             let val = json!({
@@ -1040,7 +1188,8 @@ mod tests {
                 ]
             }
         "#;
-        let (installer, _) = install_test_plugin(&user_root, MARKET_ID, Source::Marketplace, extra);
+        let (installer, _) =
+            install_test_plugin(&user_root, MARKET_ID, Source::Marketplace, extra, None);
         installer
             .edit(MARKET_ID, |p| {
                 p.settings.insert("prefix".to_owned(), json!("local"));
@@ -1055,7 +1204,7 @@ mod tests {
                 );
             })
             .unwrap();
-        let _ = install_test_plugin(&user_root, FILE_ID, Source::File, "");
+        let _ = install_test_plugin(&user_root, FILE_ID, Source::File, "", None);
 
         let local_entries = bridge.read_local_entries(&user_root, 1).unwrap();
         let market_json = local_entries.get(MARKET_ID).unwrap();
@@ -1111,7 +1260,7 @@ mod tests {
         );
 
         let diff = bridge
-            .apply_synced_entries(&user_root, 1, &remote_active, &BTreeSet::new())
+            .apply_synced_entries(&user_root, 1, "0.1.0", &remote_active, &BTreeSet::new())
             .unwrap();
 
         let reg = installer.registry().unwrap();
@@ -1156,11 +1305,159 @@ mod tests {
             .unwrap();
         remote_active.get_mut(MARKET_ID).unwrap().enabled = true;
         bridge
-            .apply_synced_entries(&user_root, 1, &remote_active, &BTreeSet::new())
+            .apply_synced_entries(&user_root, 1, "0.1.0", &remote_active, &BTreeSet::new())
             .unwrap();
         assert!(
             !installer.registry().unwrap()[MARKET_ID].enabled,
             "sync must never re-enable a revoked plugin"
+        );
+
+        let _ = fs::remove_dir_all(&user_root);
+        let _ = fs::remove_dir_all(&cache_dir);
+    }
+
+    #[test]
+    fn dev_shadow_never_tombstones_or_strips_synced_plugins() {
+        let user_root = temp_root("dev-shadow-user");
+        let cache_dir = temp_root("dev-shadow-cache");
+        let bridge = PluginSyncBridge::new(&cache_dir);
+
+        let (installer, _) = install_test_plugin(
+            &user_root,
+            MARKET_ID,
+            Source::Marketplace,
+            r#", "contributes": {"settings": [{"id": "mode", "title": "Mode", "type": "string", "default": "a"}]}"#,
+            None,
+        );
+        let dev_over_installed = install_dev_shadow(&user_root, MARKET_ID);
+        let pending_id = "org.example.shadow-pending";
+        let dev_over_pending = install_dev_shadow(&user_root, pending_id);
+
+        let local = bridge.read_local_entries(&user_root, 1).unwrap();
+        assert!(
+            local.contains_key(MARKET_ID),
+            "underlying marketplace plugin shadowed by .dev/ must still read for sync"
+        );
+        assert_eq!(local[MARKET_ID]["version"], json!("1.2.0"));
+        assert!(!local.contains_key(pending_id));
+
+        let mut remote_active = BTreeMap::new();
+        remote_active.insert(
+            MARKET_ID.to_owned(),
+            SyncedPluginEntry {
+                source: SyncedPluginSource::Marketplace,
+                name: "Test Plugin".to_owned(),
+                version: "1.2.0".to_owned(),
+                enabled: false,
+                auto_update: true,
+                source_url: None,
+                settings: Map::from_iter([("mode".to_owned(), json!("b"))]),
+            },
+        );
+        remote_active.insert(
+            pending_id.to_owned(),
+            SyncedPluginEntry {
+                source: SyncedPluginSource::Marketplace,
+                name: "Pending Shadowed".to_owned(),
+                version: "1.0.0".to_owned(),
+                enabled: true,
+                auto_update: true,
+                source_url: None,
+                settings: Map::new(),
+            },
+        );
+
+        bridge
+            .apply_synced_entries(&user_root, 1, "0.1.0", &remote_active, &BTreeSet::new())
+            .unwrap();
+
+        assert!(
+            bridge.preserves_uninstalled_key(pending_id),
+            ".dev/ shadow must not strip pending synced plugin from preserved keys"
+        );
+        assert_eq!(bridge.pending_approvals().len(), 1);
+        assert_eq!(bridge.pending_approvals()[0].id, pending_id);
+
+        let raw = load_registry(&installer.folders().registry).unwrap();
+        assert!(!raw[MARKET_ID].enabled);
+        assert_eq!(raw[MARKET_ID].settings.get("mode"), Some(&json!("b")));
+        assert!(
+            raw[&dev_key(MARKET_ID)].enabled,
+            "sync must never mutate the .dev/ shadow entry"
+        );
+
+        let _ = fs::remove_dir_all(&user_root);
+        let _ = fs::remove_dir_all(&cache_dir);
+        let _ = fs::remove_dir_all(&dev_over_installed);
+        let _ = fs::remove_dir_all(&dev_over_pending);
+    }
+
+    #[test]
+    fn needs_newer_hikari_blocks_remote_enable_and_remote_uninstall_is_deferred() {
+        let user_root = temp_root("min-hikari");
+        let cache_dir = temp_root("min-hikari-cache");
+        let bridge = PluginSyncBridge::new(&cache_dir);
+
+        let (installer, _) = install_test_plugin(
+            &user_root,
+            MARKET_ID,
+            Source::Marketplace,
+            r#", "contributes": {"settings": [{"id": "flag", "title": "Flag", "type": "boolean", "default": false}]}"#,
+            Some(">=9.0.0"),
+        );
+        installer
+            .edit_installed_non_dev(MARKET_ID, |p| p.enabled = false)
+            .unwrap();
+
+        let mut remote_active = BTreeMap::new();
+        remote_active.insert(
+            MARKET_ID.to_owned(),
+            SyncedPluginEntry {
+                source: SyncedPluginSource::Marketplace,
+                name: "Test Plugin".to_owned(),
+                version: "1.2.0".to_owned(),
+                enabled: true,
+                auto_update: false,
+                source_url: None,
+                settings: Map::from_iter([("flag".to_owned(), json!(true))]),
+            },
+        );
+
+        bridge
+            .apply_synced_entries(&user_root, 1, "0.1.0", &remote_active, &BTreeSet::new())
+            .unwrap();
+        let after_old_app = load_registry(&installer.folders().registry).unwrap();
+        assert!(
+            !after_old_app[MARKET_ID].enabled,
+            "plugin requiring >=9.0.0 must stay disabled on 0.1.0"
+        );
+        assert_eq!(
+            after_old_app[MARKET_ID].settings.get("flag"),
+            Some(&json!(true))
+        );
+        assert!(!after_old_app[MARKET_ID].auto_update);
+
+        bridge
+            .apply_synced_entries(&user_root, 1, "9.0.0", &remote_active, &BTreeSet::new())
+            .unwrap();
+        let after_new_app = load_registry(&installer.folders().registry).unwrap();
+        assert!(after_new_app[MARKET_ID].enabled);
+
+        let removed = BTreeSet::from([MARKET_ID.to_owned()]);
+        bridge
+            .apply_synced_entries(&user_root, 1, "9.0.0", &BTreeMap::new(), &removed)
+            .unwrap();
+        assert!(
+            installer.folders().plugins.join(MARKET_ID).exists(),
+            "remote uninstall must be deferred to UI lifecycle, not deleted on sync thread"
+        );
+        assert_eq!(bridge.pending_uninstalls(), vec![MARKET_ID.to_owned()]);
+        assert!(
+            !bridge
+                .read_local_entries(&user_root, 1)
+                .unwrap()
+                .contains_key(MARKET_ID),
+            "pending deferred uninstall must not resurrect plugin on subsequent read_local"
         );
 
         let _ = fs::remove_dir_all(&user_root);
@@ -1256,6 +1553,16 @@ mod tests {
         assert!(!installed.auto_update);
         assert_eq!(installed.settings.get("lang"), Some(&json!("ja")));
         assert!(installed.settings.get("token").is_none());
+
+        let clear_gen = bridge.clear_in_memory_state();
+        assert_eq!(clear_gen, 1);
+        bridge.remove_persisted_state_file(clear_gen);
+        assert!(
+            !cache_dir
+                .join("account")
+                .join(PLUGIN_SYNC_STATE_FILE)
+                .exists()
+        );
 
         let _ = fs::remove_dir_all(&user_root);
         let _ = fs::remove_dir_all(&cache_dir);
