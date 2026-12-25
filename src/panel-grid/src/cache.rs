@@ -80,15 +80,7 @@ impl<K: Copy + Eq + Hash> ShapeCache<K> {
     }
 
     pub fn get_or_shape(&mut self, key: K, shape: impl FnOnce() -> ShapedLine) -> Arc<ShapedLine> {
-        if let Some(&slot) = self.index.get(&key) {
-            self.hits += 1;
-            self.unlink(slot);
-            self.link_newest(slot);
-            return Arc::clone(&self.entries[slot].line);
-        }
-        self.misses += 1;
-        let line = Arc::new(shape());
-        self.insert_new(key, line, false)
+        self.get_or_shape_for_width(key, f32::INFINITY, || (shape(), false))
     }
 
     /// Returns the cached line when it is complete or wider than `min_width`;
@@ -280,5 +272,11 @@ mod tests {
         });
         assert!(Arc::ptr_eq(&full, &still_hit));
         assert_eq!(cache.hits, 2);
+
+        let k2 = key(8);
+        cache.get_or_shape_for_width(k2, short_w - 10.0, || (short_line.clone(), true));
+        let upgraded = cache.get_or_shape(k2, || full_line.clone());
+        assert_eq!(f32::from(upgraded.width), full_w);
+        assert_eq!(cache.is_truncated(&k2), Some(false));
     }
 }

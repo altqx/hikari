@@ -4256,11 +4256,7 @@ pub(crate) fn elided_with_tail_width(
         let guess =
             ends.partition_point(|&end| f32::from(shaped.x_for_index(end)) + tail_width <= room);
         if probe(guess, &mut best) {
-            let clearly_over = text.is_ascii()
-                && guess < ends.len()
-                && f32::from(shaped.x_for_index(ends[guess])) + tail_width
-                    > room + (f32::from(font_size) * 0.30).max(3.0);
-            if guess == ends.len() || clearly_over || !probe(guess + 1, &mut best) {
+            if guess == ends.len() || !probe(guess + 1, &mut best) {
                 (guess, guess)
             } else if guess + 1 == ends.len() || !probe(guess + 2, &mut best) {
                 (guess + 1, guess + 1)
@@ -5735,27 +5731,61 @@ mod prefix_shaping_tests {
 
         let kern_lig =
             "AV To We LT VA T. V. W. Y. F. P. official office waffle ffl fi fl ".repeat(4);
-        let full_kl = shape_one_line(&text_system, &kern_lig, &font, ink, font_size);
-        for room_int in 120..320 {
-            let room = room_int as f32;
-            let target = prefix_target_width(room, f32::from(font_size));
-            let (prefix, _) =
-                shape_prefix_for_room(&text_system, &kern_lig, &font, ink, font_size, target);
-            let actual = if f32::from(prefix.width) > room {
-                elided_with_tail_width(
-                    &prefix,
-                    room,
-                    &font,
-                    font_size,
-                    ink,
+        let mut sweep_fonts: Vec<(&str, Font)> = vec![("Sans", font.clone())];
+        let available = text_system.all_font_names();
+        for family in ["C059", "Google Sans", "Noto Serif", "Georgia"] {
+            if available.iter().any(|name| name == family) {
+                let candidate = Font {
+                    family: family.into(),
+                    ..Default::default()
+                };
+                let probe_lig = shape_one_line(
                     &text_system,
-                    Some(tail_width),
-                )
-            } else {
-                prefix
-            };
-            let expected = reference_elide(&text_system, &full_kl, room, &font, font_size, ink);
-            assert_shaped_lines_equal("kern_lig_1px_sweep", room, &actual, &expected);
+                    "official office waffle ffl fi fl",
+                    &candidate,
+                    ink,
+                    font_size,
+                );
+                let glyph_count: usize = probe_lig.runs.iter().map(|run| run.glyphs.len()).sum();
+                if glyph_count < "official office waffle ffl fi fl".len() {
+                    sweep_fonts.push((family, candidate));
+                    break;
+                }
+            }
+        }
+        for (font_label, sweep_font) in sweep_fonts {
+            let sweep_tail = f32::from(
+                shape_one_line(&text_system, "\u{2026}", &sweep_font, ink, font_size).width,
+            );
+            let full_kl = shape_one_line(&text_system, &kern_lig, &sweep_font, ink, font_size);
+            for room_int in 120..320 {
+                let room = room_int as f32;
+                let target = prefix_target_width(room, f32::from(font_size));
+                let (prefix, _) = shape_prefix_for_room(
+                    &text_system,
+                    &kern_lig,
+                    &sweep_font,
+                    ink,
+                    font_size,
+                    target,
+                );
+                let actual = if f32::from(prefix.width) > room {
+                    elided_with_tail_width(
+                        &prefix,
+                        room,
+                        &sweep_font,
+                        font_size,
+                        ink,
+                        &text_system,
+                        Some(sweep_tail),
+                    )
+                } else {
+                    prefix
+                };
+                let expected =
+                    reference_elide(&text_system, &full_kl, room, &sweep_font, font_size, ink);
+                assert_shaped_lines_equal(font_label, room, &actual, &expected);
+            }
         }
     }
 
