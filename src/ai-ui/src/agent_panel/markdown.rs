@@ -252,7 +252,15 @@ fn parse_heading(trimmed: &str) -> Option<(u8, &str)> {
     if !rest.starts_with(' ') && !rest.starts_with('\t') {
         return None;
     }
-    let content = rest.trim().trim_end_matches('#').trim_end();
+    let trimmed_rest = rest.trim();
+    let without_hashes = trimmed_rest.trim_end_matches('#');
+    let content = if without_hashes.is_empty() {
+        ""
+    } else if without_hashes.len() < trimmed_rest.len() && without_hashes.ends_with([' ', '\t']) {
+        without_hashes.trim_end()
+    } else {
+        trimmed_rest
+    };
     Some((hashes as u8, content))
 }
 
@@ -859,6 +867,7 @@ impl TimelineView {
                 }
                 table = table.child(header_row);
 
+                let col_count = headers.len();
                 let row_count = rows.len();
                 for (row_ix, row) in rows.into_iter().enumerate() {
                     let mut tr = flow_row(cx)
@@ -867,16 +876,25 @@ impl TimelineView {
                         .when(row_ix + 1 < row_count, |d| {
                             d.border_b_1().border_color(line)
                         });
-                    for (col_ix, cell) in row.iter().enumerate() {
-                        tr = tr.child(div().flex_1().min_w_0().px(px(6.0)).py(px(4.0)).child(
-                            self.render_inline_spans(
+                    for col_ix in 0..col_count {
+                        let cell_el = match row.get(col_ix) {
+                            Some(cell) => self.render_inline_spans(
                                 item_index,
                                 block_ix,
                                 (row_ix + 2) * 32 + col_ix,
                                 cell,
                                 cx,
                             ),
-                        ));
+                            None => div().into_any_element(),
+                        };
+                        tr = tr.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .px(px(6.0))
+                                .py(px(4.0))
+                                .child(cell_el),
+                        );
                     }
                     table = table.child(tr);
                 }
@@ -1287,6 +1305,20 @@ local t = '0:04:12.40'
                 code: "Dialogue: 0,0:00:01.00".into(),
                 closed: false,
             }]
+        );
+
+        assert_eq!(
+            parse_markdown("## C#\n\n## Title ##"),
+            vec![
+                MarkdownBlock::Heading {
+                    level: 2,
+                    inlines: vec![InlineSpan::Text("C#".into())],
+                },
+                MarkdownBlock::Heading {
+                    level: 2,
+                    inlines: vec![InlineSpan::Text("Title".into())],
+                },
+            ]
         );
     }
 }

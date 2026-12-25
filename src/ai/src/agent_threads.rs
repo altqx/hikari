@@ -785,6 +785,7 @@ impl AgentThreads {
         if !matches!(kind, "text" | "thought")
             || last.get("citations").is_some()
             || last.get("searchSuggestions").is_some()
+            || (kind == "thought" && last.get("durationMs").is_some())
         {
             return None;
         }
@@ -3216,18 +3217,20 @@ impl AgentThreads {
                             "thought"
                         };
                         let t = inner.threads.get_mut(&session_id).expect("thread");
+                        let prev_was_tail = t.items.last().is_some_and(|last| {
+                            let last_kind = string_at(last, "kind");
+                            matches!(last_kind, "text" | "thought")
+                                && last.get("citations").is_none()
+                                && last.get("searchSuggestions").is_none()
+                                && (last_kind != "thought" || last.get("durationMs").is_none())
+                        });
                         if item_kind == "text" {
                             stamp_thought_duration(&mut t.items);
                         }
-                        let prev_was_tail = t.items.last().is_some_and(|last| {
-                            matches!(string_at(last, "kind"), "text" | "thought")
-                                && last.get("citations").is_none()
-                                && last.get("searchSuggestions").is_none()
+                        let append_to_last = t.items.last().is_some_and(|last| {
+                            string_at(last, "kind") == item_kind
+                                && (item_kind != "thought" || last.get("durationMs").is_none())
                         });
-                        let append_to_last = t
-                            .items
-                            .last()
-                            .is_some_and(|last| string_at(last, "kind") == item_kind);
                         let (idx, start_offset) = if append_to_last {
                             let idx = t.items.len() - 1;
                             let prev_len = utf16_len(string_at(&t.items[idx], "text"));

@@ -564,6 +564,8 @@ impl AgentPanelView {
         self.inspector_open = !self.inspector_open;
         self.composer_view
             .update(cx, |composer, cx| composer.notify_changed(cx));
+        self.action_dock
+            .update(cx, |dock, cx| dock.notify_changed(cx));
         self.sync_header(cx);
         cx.notify();
     }
@@ -774,6 +776,8 @@ impl AgentPanelView {
             self.side_rail_open = !self.side_rail_open;
             self.composer_view
                 .update(cx, |composer, cx| composer.notify_changed(cx));
+            self.action_dock
+                .update(cx, |dock, cx| dock.notify_changed(cx));
         }
         self.sync_header(cx);
         self.focus_panel(window, cx);
@@ -1116,6 +1120,7 @@ impl AgentPanelView {
             .update(cx, |dock, cx| dock.toggle_details(ask_id, cx));
         self.timeline
             .update(cx, |tv, cx| tv.toggle_details(ask_id, cx));
+        cx.notify();
     }
 
     pub fn details_expanded(&self, ask_id: u64, cx: &App) -> bool {
@@ -2197,7 +2202,9 @@ mod tests {
                         "kind": "ask",
                         "ask": 201,
                         "status": "open",
-                        "summary": "Allow font lookup?"
+                        "summary": "Allow font lookup?",
+                        "operation": "fonts.lookup",
+                        "params": "{\"family\":\"NotoSansJP\",\"weights\":[400,700]}"
                     }),
                     json!({ "kind": "task", "task": "t-1", "child": "child-ts" }),
                 ],
@@ -2332,21 +2339,73 @@ mod tests {
         assert_eq!(page0, 0);
         assert_eq!(page0_child, None);
 
+        let initial_dock_height = vcx
+            .read(|cx| panel.read(cx).action_dock_view().read(cx).measured_height())
+            .expect("ActionDockView must capture initial measured height");
+        vcx.update(|_, cx| {
+            panel.update(cx, |p, cx| p.toggle_details(201, cx));
+        });
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+        let expanded_dock_height = vcx
+            .read(|cx| panel.read(cx).action_dock_view().read(cx).measured_height())
+            .expect("ActionDockView must re-measure after toggle_details");
+        assert!(
+            expanded_dock_height > initial_dock_height,
+            "expanding details must grow cached ActionDockView height ({initial_dock_height:?} -> {expanded_dock_height:?})"
+        );
+        vcx.update(|_, cx| {
+            panel.update(cx, |p, cx| p.toggle_details(201, cx));
+        });
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+
+        let dock_renders_before_page =
+            vcx.read(|cx| panel.read(cx).action_dock_view().read(cx).render_count());
         vcx.update(|_, cx| {
             let dock = panel.read(cx).action_dock_view().clone();
             assert!(dock.update(cx, |d, cx| d.next_page(cx)));
         });
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
 
-        let (page1, page1_child) = vcx.read(|cx| {
+        let (page1, page1_child, page1_height, dock_renders_after_page) = vcx.read(|cx| {
             let dock = panel.read(cx).action_dock_view().read(cx);
             (
                 dock.active_page(),
                 dock.active_entry().and_then(|e| e.from_child.clone()),
+                dock.measured_height(),
+                dock.render_count(),
             )
         });
         assert_eq!(page1, 1);
         assert_eq!(page1_child.as_deref(), Some("ts-signs"));
+        assert!(
+            page1_height.is_some() && dock_renders_after_page > dock_renders_before_page,
+            "next_page must trigger re-measurement through AgentPanelView"
+        );
+
+        let dock_renders_before_rail = dock_renders_after_page;
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.toggle_threads_list(window, cx));
+        });
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+        assert!(
+            vcx.read(|cx| {
+                let dock = panel.read(cx).action_dock_view().read(cx);
+                dock.measured_height().is_some() && dock.render_count() > dock_renders_before_rail
+            }),
+            "toggling thread rail must re-measure ActionDockView"
+        );
 
         vcx.update(|_, cx| {
             let dock = panel.read(cx).action_dock_view().clone();

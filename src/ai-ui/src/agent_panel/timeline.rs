@@ -246,8 +246,6 @@ pub struct TimelineView {
     restore_checkpoint_cb: Option<RestoreCheckpointCb>,
     timeline_action_cb: Option<TimelineActionCb>,
     pub(super) answer: answer::AnswerState,
-    pub(super) proposal_focus: FocusHandle,
-    proposal_wants_focus: bool,
     pub(super) download: ComponentDownload,
     render_count: Cell<usize>,
     _reply_sub: Subscription,
@@ -293,8 +291,6 @@ impl TimelineView {
             restore_checkpoint_cb: None,
             timeline_action_cb,
             answer: answer::AnswerState::default(),
-            proposal_focus: cx.focus_handle(),
-            proposal_wants_focus: false,
             download,
             render_count: Cell::new(0),
             _reply_sub,
@@ -394,28 +390,6 @@ impl TimelineView {
 
     pub(super) fn follow_download(&mut self) {
         self.download.follow(self.controller.features());
-    }
-
-    pub(super) fn mark_proposal_wants_focus(&mut self, wants: bool) {
-        self.proposal_wants_focus = wants;
-    }
-
-    pub(super) fn newest_open_proposal(&self) -> Option<usize> {
-        self.items().iter().rposition(|item| {
-            str_of(item, "kind") == "proposal" && str_of(item, "status") == "open"
-        })
-    }
-
-    pub(super) fn focus_new_proposal(
-        &mut self,
-        composer_focused: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.proposal_wants_focus && !composer_focused && self.newest_open_proposal().is_some() {
-            self.proposal_wants_focus = false;
-            window.focus(&self.proposal_focus, cx);
-        }
     }
 
     pub(super) fn send_reply(

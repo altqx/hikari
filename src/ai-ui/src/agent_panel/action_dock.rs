@@ -36,6 +36,7 @@ pub struct PendingActionEntry {
     pub item_index: usize,
     pub ask_id: u64,
     pub kind: String,
+    pub status: String,
     pub from_child: Option<String>,
     pub child_id: Option<String>,
 }
@@ -59,6 +60,7 @@ pub fn collect_pending_actions(items: &[Value]) -> Vec<PendingActionEntry> {
             item_index,
             ask_id: ask_id(item),
             kind: str_of(item, "kind").to_owned(),
+            status: str_of(item, "status").to_owned(),
             from_child: item
                 .get("fromChild")
                 .and_then(Value::as_str)
@@ -173,6 +175,15 @@ impl ActionDockView {
         cx.notify();
     }
 
+    fn invalidate_height(&mut self, cx: &mut Context<Self>) {
+        self.measured_height.set(None);
+        cx.notify();
+        let panel = self.panel.clone();
+        cx.defer(move |cx| {
+            let _ = panel.update(cx, |_, cx| cx.notify());
+        });
+    }
+
     pub(super) fn set_reply_placeholder(
         &self,
         text: SharedString,
@@ -189,8 +200,7 @@ impl ActionDockView {
         }
         self.active_page -= 1;
         self.replying = None;
-        self.measured_height.set(None);
-        cx.notify();
+        self.invalidate_height(cx);
         true
     }
 
@@ -200,8 +210,7 @@ impl ActionDockView {
         }
         self.active_page += 1;
         self.replying = None;
-        self.measured_height.set(None);
-        cx.notify();
+        self.invalidate_height(cx);
         true
     }
 
@@ -209,8 +218,7 @@ impl ActionDockView {
         if !self.expanded_details.remove(&ask) {
             self.expanded_details.insert(ask);
         }
-        self.measured_height.set(None);
-        cx.notify();
+        self.invalidate_height(cx);
     }
 
     pub fn details_expanded(&self, ask: u64) -> bool {
@@ -219,8 +227,7 @@ impl ActionDockView {
 
     pub(super) fn cancel_reply(&mut self, cx: &mut Context<Self>) -> bool {
         if self.replying.take().is_some() {
-            self.measured_height.set(None);
-            cx.notify();
+            self.invalidate_height(cx);
             true
         } else {
             false
@@ -302,8 +309,7 @@ impl ActionDockView {
         if !self.expanded.remove(&(index, tag)) {
             self.expanded.insert((index, tag));
         }
-        self.measured_height.set(None);
-        cx.notify();
+        self.invalidate_height(cx);
     }
 
     fn reply_answer_for(&self, ask: u64) -> &'static str {
@@ -323,8 +329,7 @@ impl ActionDockView {
         let text = self.reply.read(cx).value();
         self.controller.answer(ask, answer, &text);
         self.replying = None;
-        self.measured_height.set(None);
-        cx.notify();
+        self.invalidate_height(cx);
         let panel = self.panel.clone();
         window.defer(cx, move |window, cx| {
             let _ = panel.update(cx, |panel, cx| panel.focus_panel(window, cx));
@@ -355,8 +360,7 @@ impl ActionDockView {
                         let _ = panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
                     });
                 }
-                this.measured_height.set(None);
-                cx.notify();
+                this.invalidate_height(cx);
             },
         ))
     }
@@ -368,8 +372,7 @@ impl ActionDockView {
                 this.replying = Some(ask);
                 clear(&this.reply, window, cx);
                 this.reply.update(cx, |reply, cx| reply.focus(window, cx));
-                this.measured_height.set(None);
-                cx.notify();
+                this.invalidate_height(cx);
             }))
     }
 
@@ -1087,8 +1090,7 @@ impl ActionDockView {
                         .danger()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.controller.answer(ask, "allowOnce", "");
-                            this.measured_height.set(None);
-                            cx.notify();
+                            this.invalidate_height(cx);
                         })),
                 );
             } else {
@@ -1361,14 +1363,26 @@ mod tests {
         let pending = collect_pending_actions(&items);
         assert_eq!(pending.len(), 4);
         assert_eq!(pending[0].ask_id, 11);
+        assert_eq!(pending[0].status, "open");
         assert_eq!(pending[0].from_child, None);
         assert_eq!(pending[1].ask_id, 12);
+        assert_eq!(pending[1].status, "open");
         assert_eq!(pending[1].from_child.as_deref(), Some("ts-signs"));
         assert_eq!(pending[1].child_id.as_deref(), Some("child-1"));
         assert_eq!(pending[2].ask_id, 13);
         assert_eq!(pending[2].from_child.as_deref(), Some("tl-act1"));
         assert_eq!(pending[3].ask_id, 15);
         assert_eq!(pending[3].kind, "proposal");
+        assert_eq!(pending[3].status, "stale");
+
+        let mut stale_items = items.clone();
+        stale_items[3]["status"] = json!("stale");
+        let after_stale = collect_pending_actions(&stale_items);
+        assert_ne!(
+            pending, after_stale,
+            "open -> stale transition must change PendingActionEntry equality"
+        );
+        assert_eq!(after_stale[1].status, "stale");
 
         let idx_set = pending_action_index_set(&items);
         assert_eq!(idx_set, BTreeSet::from([2, 3, 4, 6]));

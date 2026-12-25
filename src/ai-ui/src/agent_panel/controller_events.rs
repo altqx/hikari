@@ -179,8 +179,6 @@ impl AgentPanelView {
                 && self.focus_handle.contains_focused(window, cx);
             self.action_dock
                 .update(cx, |dock, _| dock.mark_proposal_wants_focus(wants));
-            self.timeline
-                .update(cx, |tv, _| tv.mark_proposal_wants_focus(wants));
         }
         if dirty.models_changed {
             self.refresh_model_picker(cx);
@@ -243,9 +241,6 @@ impl AgentPanelView {
             let composer_focused = self.composer_focused(window, cx);
             self.action_dock.update(cx, |dock, cx| {
                 dock.focus_new_proposal(composer_focused, window, cx)
-            });
-            self.timeline.update(cx, |tv, cx| {
-                tv.focus_new_proposal(composer_focused, window, cx)
             });
         }
         if timeline_dirty || dock_changed {

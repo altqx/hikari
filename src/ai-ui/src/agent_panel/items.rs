@@ -881,6 +881,7 @@ impl TimelineView {
                     .id(("agentThoughtToggle", index))
                     .role(accesskit::Role::Button)
                     .aria_label(tr_cx(cx, "agent-toggle-thinking"))
+                    .tab_index(0)
                     .w_full()
                     .p(px(3.0))
                     .items_center()
@@ -888,6 +889,12 @@ impl TimelineView {
                     .rounded(px(ThemeMetrics::RADIUS))
                     .cursor_pointer()
                     .hover(move |s| s.bg(raised))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.toggle_expanded(index, TAG_THOUGHT, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.toggle_expanded(index, TAG_THOUGHT, cx);
                     }))
@@ -985,6 +992,7 @@ impl TimelineView {
                     .id(("agentToolGroupToggle", first_index))
                     .role(accesskit::Role::Button)
                     .aria_label(tr_cx(cx, "agent-toggle-tool-group"))
+                    .tab_index(0)
                     .w_full()
                     .p(px(3.0))
                     .items_center()
@@ -992,6 +1000,12 @@ impl TimelineView {
                     .rounded(px(ThemeMetrics::RADIUS))
                     .cursor_pointer()
                     .hover(move |s| s.bg(raised))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.toggle_expanded(first_index, TAG_TOOL_GROUP, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.toggle_expanded(first_index, TAG_TOOL_GROUP, cx);
                     }))
@@ -1319,9 +1333,6 @@ impl TimelineView {
                     "apply",
                     cx,
                 )
-                .when(self.newest_open_proposal() == Some(index), |apply| {
-                    apply.track_focus(&self.proposal_focus)
-                })
             } else {
                 Button::new(("agentProposalApply", index), tr_cx(cx, "agent-apply")).disabled(true)
             });
