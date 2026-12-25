@@ -128,6 +128,33 @@ impl ControlColours {
             self.line
         }
     }
+
+    /// Resting border for text inputs, combo boxes, and spin fields.
+    pub fn field_border(&self) -> Colour {
+        if self.high_contrast {
+            self.control
+        } else {
+            with_opacity(self.control, 0.45)
+        }
+    }
+
+    /// Hover border for text inputs, combo boxes, and spin fields.
+    pub fn field_border_hover(&self) -> Colour {
+        if self.high_contrast {
+            self.text
+        } else {
+            with_opacity(self.control, 0.85)
+        }
+    }
+
+    /// Disabled border for text inputs, combo boxes, and spin fields.
+    pub fn field_border_disabled(&self) -> Colour {
+        if self.high_contrast {
+            self.disabled
+        } else {
+            with_opacity(self.disabled, 0.30)
+        }
+    }
 }
 
 pub fn rgba(colour: Colour) -> Rgba {

@@ -361,19 +361,19 @@ fn field_background(
     bg: Colour,
     cx: &App,
 ) -> Stateful<Div> {
-    let roles = active_theme(cx).roles;
+    let colours = ControlColours::active(cx);
     let border = if !look.enabled {
-        roles.disabled()
+        colours.field_border_disabled()
     } else if look.pending {
-        roles.warning()
+        colours.warning
     } else if look.focused || look.open {
-        roles.accent()
+        colours.accent
     } else {
-        roles.control()
+        colours.field_border()
     };
-    let hover = roles.text();
-    let hover_fill = look.hover_fill.then(|| roles.hover());
-    let warning = roles.warning();
+    let hover = colours.field_border_hover();
+    let hover_fill = look.hover_fill.then_some(colours.hover);
+    let warning = colours.warning;
     div()
         .id(id)
         .relative()
