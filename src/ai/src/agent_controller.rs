@@ -16,13 +16,21 @@ use crate::agent_threads::{
 use crate::cited_answer::{CitationSpan, cited_answer_html, site_of};
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
 use crate::instructions::agent_instructions;
+use crate::mentions::{
+    ContextAttachment, ContextPayload, MentionCandidate, MentionCatalog, MentionKind,
+    MentionTabEntry, MentionThreadEntry, estimate_audio_tokens, estimate_image_tokens,
+    estimate_text_tokens, estimate_video_tokens, format_timecode_ms, parse_line_range,
+    parse_time_range_ms, parse_timecode_ms,
+};
 use crate::model_picker::{
     ModelPickerGroup, ModelPickerItem, ModelPickerModel, ModelPickerRequest, ModelPickerTexts,
     model_picker_items,
 };
 use crate::policy::{AgentMode, agent_mode_from_id, agent_mode_id};
 use crate::providers::{
-    AGENT_PROVIDER_PREFIX, Config, Model, ModelRef, Preset, context_window_of, external_agent_of,
+    AGENT_PROVIDER_PREFIX, Capabilities, Config, Model, ModelRef, Preset, ReasoningEffort,
+    context_window_of, effective_capabilities_of, external_agent_of, infer_capabilities_for_model,
+    supports_reasoning_effort,
 };
 use crate::tasks::{TaskScope, TaskStatus, task_status_id};
 use crate::thread::{
@@ -183,6 +191,9 @@ pub struct OpenThreadView {
     pub group_id: Option<String>,
     pub kind: ThreadKind,
     pub workflow_mode: WorkflowMode,
+    pub reasoning_effort: ReasoningEffort,
+    pub supports_reasoning_effort: bool,
+    pub model_capabilities: Capabilities,
     pub parent_id: Option<String>,
     pub forked_from_turn: Option<usize>,
     pub preview: String,
@@ -798,6 +809,13 @@ impl AgentController {
             .map(|r| self.model_text_of(r))
             .unwrap_or_default();
         let external = model_ref.as_ref().and_then(external_agent_of).is_some();
+        let model_capabilities = model_ref
+            .as_ref()
+            .map(|r| self.capabilities_for_ref(r))
+            .unwrap_or_default();
+        let supports_effort = model_ref
+            .as_ref()
+            .is_some_and(|r| supports_reasoning_effort(r, model_capabilities));
         let compact_window = self
             .ai
             .providers()
@@ -872,6 +890,9 @@ impl AgentController {
             group_id: t.group_id,
             kind: t.kind,
             workflow_mode: t.workflow_mode,
+            reasoning_effort: t.reasoning_effort,
+            supports_reasoning_effort: supports_effort,
+            model_capabilities,
             parent_id: t.parent_id,
             forked_from_turn: t.forked_from_turn,
             preview,
@@ -1054,6 +1075,16 @@ impl AgentController {
         let st = self.state.lock().expect("agent ctrl");
         let push_agent_group =
             |groups: &mut Vec<ModelPickerGroup>, key: &str, name: &str, r: ModelRef| {
+                let default_caps = infer_capabilities_for_model(
+                    key,
+                    Capabilities {
+                        tools: true,
+                        vision: matches!(key, "claude" | "codex"),
+                        reasoning: matches!(key, "claude" | "codex"),
+                        ..Capabilities::default()
+                    },
+                );
+                let default_effort = supports_reasoning_effort(&r, default_caps);
                 let mut group = ModelPickerGroup {
                     name: name.to_owned(),
                     key: key.to_owned(),
@@ -1062,6 +1093,9 @@ impl AgentController {
                         name: name.to_owned(),
                         id: String::new(),
                         source: name.to_owned(),
+                        capabilities: default_caps,
+                        context_tokens: None,
+                        supports_effort: default_effort,
                     }),
                     models: Vec::new(),
                     blocked_by: String::new(),
@@ -1075,11 +1109,24 @@ impl AgentController {
                 }
                 if let Some(list) = st.agent_models.get(key) {
                     for (id, text) in &list.models {
+                        let mref = ModelRef::new(&r.provider_id, id);
+                        let caps = infer_capabilities_for_model(
+                            id,
+                            Capabilities {
+                                tools: true,
+                                vision: default_caps.vision,
+                                ..Capabilities::default()
+                            },
+                        );
+                        let effort = supports_reasoning_effort(&mref, caps);
                         group.models.push(ModelPickerModel {
-                            value: model_value(&ModelRef::new(&r.provider_id, id)),
+                            value: model_value(&mref),
                             name: text.clone(),
                             id: id.clone(),
                             source: format!("{name} · {text}"),
+                            capabilities: caps,
+                            context_tokens: None,
+                            supports_effort: effort,
                         });
                     }
                     group.loading = list.loading;
@@ -1120,11 +1167,17 @@ impl AgentController {
                             } else {
                                 m.name.clone()
                             };
+                            let mref = ModelRef::new(&p.id, &m.id);
+                            let capabilities = effective_capabilities_of(p, &m.id);
+                            let supports_effort = supports_reasoning_effort(&mref, capabilities);
                             ModelPickerModel {
-                                value: model_value(&ModelRef::new(&p.id, &m.id)),
+                                value: model_value(&mref),
                                 name: label,
                                 id: m.id.clone(),
                                 source: p.name.clone(),
+                                capabilities,
+                                context_tokens: m.context_tokens,
+                                supports_effort,
                             }
                         })
                         .collect(),
@@ -1282,8 +1335,17 @@ impl AgentController {
     }
 
     pub fn send(&self, text: &str) {
+        self.send_with_attachments(text, Vec::new(), QueuedMessageMode::Queue);
+    }
+
+    pub fn send_with_attachments(
+        &self,
+        text: &str,
+        attachments: Vec<ContextAttachment>,
+        mode: QueuedMessageMode,
+    ) {
         let trimmed = text.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() && attachments.is_empty() {
             return;
         }
         let Some(threads) = self.engine() else {
@@ -1298,6 +1360,11 @@ impl AgentController {
             }
         }
         self.fall_back_to_an_agent(&current);
+        for att in &attachments {
+            if let ContextPayload::Tab { document_id, .. } = &att.payload {
+                self.attach(*document_id);
+            }
+        }
         let attached: Vec<DocumentId> = self
             .state
             .lock()
@@ -1307,7 +1374,11 @@ impl AgentController {
             .map(|ids| ids.iter().copied().map(DocumentId).collect())
             .unwrap_or_default();
         threads.set_attached(&current, attached);
-        threads.send(&current, trimmed);
+        let queued_attachments: Vec<QueuedAttachment> = attachments
+            .iter()
+            .map(ContextAttachment::to_queued_attachment)
+            .collect();
+        threads.send_with_attachments(&current, trimmed, queued_attachments, mode);
     }
 
     pub fn stop(&self) {
@@ -1461,6 +1532,569 @@ impl AgentController {
     pub fn set_workflow_mode(&self, thread_id: &str, workflow_mode: WorkflowMode) -> bool {
         self.engine()
             .is_some_and(|t| t.set_workflow_mode(thread_id, workflow_mode))
+    }
+
+    pub fn set_current_workflow_mode(&self, workflow_mode: WorkflowMode) -> bool {
+        let Some(threads) = self.engine() else {
+            return false;
+        };
+        let mut current = self.current();
+        if current.is_empty() || threads.thread(&current).is_none() {
+            let Some(id) = self.new_thread() else {
+                return false;
+            };
+            current = id;
+        }
+        threads.set_workflow_mode(&current, workflow_mode)
+    }
+
+    pub fn set_reasoning_effort(&self, effort: ReasoningEffort) -> bool {
+        let Some(threads) = self.engine() else {
+            return false;
+        };
+        let mut current = self.current();
+        if current.is_empty() || threads.thread(&current).is_none() {
+            let Some(id) = self.new_thread() else {
+                return false;
+            };
+            current = id;
+        }
+        threads.set_reasoning_effort(&current, effort)
+    }
+
+    pub fn capabilities_for_ref(&self, model_ref: &ModelRef) -> Capabilities {
+        if let Some(agent) = external_agent_of(model_ref) {
+            let base = Capabilities {
+                tools: true,
+                vision: matches!(agent, "claude" | "codex"),
+                reasoning: matches!(agent, "claude" | "codex"),
+                ..Capabilities::default()
+            };
+            return infer_capabilities_for_model(
+                if model_ref.model_id.is_empty() {
+                    agent
+                } else {
+                    &model_ref.model_id
+                },
+                base,
+            );
+        }
+        if let Some(providers) = self.ai.providers() {
+            let guard = providers.lock().expect("providers");
+            if let Some(provider) = guard.config().provider(&model_ref.provider_id) {
+                return effective_capabilities_of(provider, &model_ref.model_id);
+            }
+        }
+        infer_capabilities_for_model(&model_ref.model_id, Capabilities::default())
+    }
+
+    pub fn current_model_capabilities(&self) -> Capabilities {
+        self.thread()
+            .map(|t| t.model_capabilities)
+            .or_else(|| {
+                self.default_ref()
+                    .as_ref()
+                    .map(|r| self.capabilities_for_ref(r))
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn mention_catalog(&self) -> MentionCatalog {
+        let active_document_id = self.host.editing_target();
+        let active_document_title = self.active_title();
+        let tabs: Vec<MentionTabEntry> = self
+            .attachable()
+            .into_iter()
+            .map(|doc| MentionTabEntry {
+                document_id: doc.id,
+                title: doc.title,
+            })
+            .collect();
+        let current_id = self.current();
+        let threads: Vec<MentionThreadEntry> = self
+            .threads()
+            .into_iter()
+            .filter(|t| t.id != current_id && !t.archived)
+            .take(8)
+            .map(|t| MentionThreadEntry {
+                id: t.id,
+                title: t.title,
+                preview: t.preview,
+            })
+            .collect();
+        let mut catalog = MentionCatalog {
+            active_document_id,
+            active_document_title,
+            selection_line_count: 0,
+            playhead_timecode: String::new(),
+            tabs,
+            styles: Vec::new(),
+            hss_blocks: Vec::new(),
+            skills: Vec::new(),
+            threads,
+            has_glossary: false,
+        };
+        let project = self.active_project();
+        if !project.is_empty() {
+            let glossary_path = Path::new(&project).join("GLOSSARY.md");
+            catalog.has_glossary = fs::metadata(&glossary_path).is_ok_and(|m| m.is_file());
+        }
+        let Some(api) = self.host.api() else {
+            return catalog;
+        };
+        let caller = ApiCaller::new("agent-panel:mentions", "Agent panel", true);
+        if let Some(doc_id) = active_document_id {
+            if let Ok(sel) = api.call(&caller, "selection.get", json!({ "document": doc_id })) {
+                catalog.selection_line_count = sel
+                    .get("selected")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+            }
+            if let Ok(styles) = api.call(&caller, "styles.list", json!({ "document": doc_id }))
+                && let Some(arr) = styles.get("styles").and_then(Value::as_array)
+            {
+                catalog.styles = arr
+                    .iter()
+                    .filter_map(|s| {
+                        s.as_str()
+                            .or_else(|| s.get("name").and_then(Value::as_str))
+                            .map(str::to_owned)
+                    })
+                    .take(24)
+                    .collect();
+            }
+        }
+        if let Ok(state) = api.call(&caller, "video.state", json!({}))
+            && let Some(ms) = state
+                .get("timeMs")
+                .or_else(|| state.get("positionMs"))
+                .and_then(Value::as_i64)
+        {
+            catalog.playhead_timecode = format_timecode_ms(ms);
+        }
+        if let Ok(skills) = api.call(&caller, "skills.list", json!({}))
+            && let Some(arr) = skills.get("skills").and_then(Value::as_array)
+        {
+            catalog.skills = arr
+                .iter()
+                .filter_map(|s| {
+                    s.as_str()
+                        .or_else(|| s.get("name").and_then(Value::as_str))
+                        .map(str::to_owned)
+                })
+                .take(24)
+                .collect();
+        }
+        catalog
+    }
+
+    pub fn resolve_mention(&self, candidate: &MentionCandidate, next_id: u64) -> ContextAttachment {
+        let arg = candidate.argument.trim();
+        let active_doc = candidate.document_id.or_else(|| self.host.editing_target());
+        let api = self.host.api();
+        let caller = ApiCaller::new("agent-panel:mentions", "Agent panel", true);
+        let model_caps = self.current_model_capabilities();
+
+        match candidate.kind {
+            MentionKind::Lines => {
+                let range_pair = parse_line_range(arg);
+                let range_label = match range_pair {
+                    Some((a, b)) if a == b => format!("L{a}"),
+                    Some((a, b)) => format!("L{a}-{b}"),
+                    None if !arg.is_empty() => arg.to_owned(),
+                    None => "all".to_owned(),
+                };
+                let mut line_ids = Vec::new();
+                let mut serialized = String::new();
+                if let (Some(api), Some(doc_id)) = (&api, active_doc)
+                    && let Ok(val) = api.call(
+                        &caller,
+                        "lines.list",
+                        json!({
+                            "document": doc_id,
+                            "fields": ["id", "start", "end", "style", "actor", "text"],
+                            "limit": 200,
+                        }),
+                    )
+                    && let Some(arr) = val.get("lines").and_then(Value::as_array)
+                {
+                    let mut out = Vec::new();
+                    for (idx, line) in arr.iter().enumerate() {
+                        let one_based = (idx + 1) as i64;
+                        if let Some((start, end)) = range_pair
+                            && (one_based < start || one_based > end)
+                        {
+                            continue;
+                        }
+                        if let Some(lid) = line.get("id").and_then(Value::as_i64) {
+                            line_ids.push(lid);
+                        }
+                        let text = line.get("text").and_then(Value::as_str).unwrap_or("");
+                        let style = line.get("style").and_then(Value::as_str).unwrap_or("");
+                        out.push(format!("L{one_based} [{style}]: {text}"));
+                    }
+                    serialized = out.join("\n");
+                }
+                let estimated_tokens = estimate_text_tokens(&serialized)
+                    .max(MentionKind::Lines.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Lines,
+                    label: format!("@lines {range_label}"),
+                    estimated_tokens,
+                    payload: ContextPayload::Lines {
+                        document_id: active_doc,
+                        range: range_label,
+                        line_ids,
+                        serialized,
+                    },
+                }
+            }
+            MentionKind::Selection => {
+                let mut line_ids = Vec::new();
+                let mut serialized = String::new();
+                if let (Some(api), Some(doc_id)) = (&api, active_doc)
+                    && let Ok(sel) =
+                        api.call(&caller, "selection.get", json!({ "document": doc_id }))
+                    && let Some(ids) = sel.get("selected").and_then(Value::as_array)
+                {
+                    line_ids = ids.iter().filter_map(Value::as_i64).collect();
+                    if !line_ids.is_empty()
+                        && let Ok(val) = api.call(
+                            &caller,
+                            "lines.get",
+                            json!({
+                                "document": doc_id,
+                                "ids": line_ids,
+                                "fields": ["id", "style", "actor", "text"],
+                            }),
+                        )
+                        && let Some(arr) = val.get("lines").and_then(Value::as_array)
+                    {
+                        let lines: Vec<String> = arr
+                            .iter()
+                            .map(|l| {
+                                let lid = l.get("id").and_then(Value::as_i64).unwrap_or(0);
+                                let text = l.get("text").and_then(Value::as_str).unwrap_or("");
+                                format!("#{lid}: {text}")
+                            })
+                            .collect();
+                        serialized = lines.join("\n");
+                    }
+                }
+                let label = if line_ids.is_empty() {
+                    "@selection".to_owned()
+                } else {
+                    format!("@selection ({})", line_ids.len())
+                };
+                let estimated_tokens = estimate_text_tokens(&serialized)
+                    .max(MentionKind::Selection.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Selection,
+                    label,
+                    estimated_tokens,
+                    payload: ContextPayload::Selection {
+                        document_id: active_doc,
+                        line_ids,
+                        serialized,
+                    },
+                }
+            }
+            MentionKind::Style => {
+                let style_name = if arg.is_empty() {
+                    "Default".to_owned()
+                } else {
+                    arg.to_owned()
+                };
+                let mut serialized = String::new();
+                if let (Some(api), Some(doc_id)) = (&api, active_doc)
+                    && let Ok(val) = api.call(&caller, "styles.list", json!({ "document": doc_id }))
+                    && let Some(arr) = val.get("styles").and_then(Value::as_array)
+                    && let Some(found) = arr.iter().find(|s| {
+                        s.get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|n| n.eq_ignore_ascii_case(&style_name))
+                    })
+                {
+                    serialized = serde_json::to_string_pretty(found).unwrap_or_default();
+                }
+                let estimated_tokens = estimate_text_tokens(&serialized)
+                    .max(MentionKind::Style.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Style,
+                    label: format!("@style {style_name}"),
+                    estimated_tokens,
+                    payload: ContextPayload::Style {
+                        document_id: active_doc,
+                        style_name,
+                        serialized,
+                    },
+                }
+            }
+            MentionKind::Hss => {
+                let name = if arg.is_empty() {
+                    "active".to_owned()
+                } else {
+                    arg.to_owned()
+                };
+                let mut serialized = String::new();
+                if let (Some(api), Some(doc_id)) = (&api, active_doc)
+                    && let Ok(val) = api.call(
+                        &caller,
+                        "hss.get",
+                        json!({ "document": doc_id, "name": name }),
+                    )
+                {
+                    serialized = serde_json::to_string_pretty(&val).unwrap_or_default();
+                }
+                let estimated_tokens = estimate_text_tokens(&serialized)
+                    .max(MentionKind::Hss.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Hss,
+                    label: format!("@hss {name}"),
+                    estimated_tokens,
+                    payload: ContextPayload::Hss {
+                        path: None,
+                        name,
+                        serialized,
+                    },
+                }
+            }
+            MentionKind::Frame => {
+                let mut time_ms = parse_timecode_ms(arg);
+                let mut width = 0u32;
+                let mut height = 0u32;
+                let mut media_type = None;
+                let mut base64 = None;
+                if let Some(api) = &api {
+                    if time_ms.is_none()
+                        && let Ok(state) = api.call(&caller, "video.state", json!({}))
+                    {
+                        time_ms = state
+                            .get("timeMs")
+                            .or_else(|| state.get("positionMs"))
+                            .and_then(Value::as_i64);
+                    }
+                    let mut snap_params = json!({ "withSubtitles": true });
+                    if let Some(ms) = time_ms
+                        && let Some(obj) = snap_params.as_object_mut()
+                    {
+                        obj.insert("timeMs".to_owned(), json!(ms));
+                    }
+                    if let Ok(snap) = api.call(&caller, "video.snapshot", snap_params) {
+                        width = snap.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
+                        height = snap.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+                        media_type = snap
+                            .get("mediaType")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        base64 = snap
+                            .get("base64")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                    }
+                }
+                let timecode = time_ms
+                    .map(format_timecode_ms)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| (!arg.is_empty()).then(|| arg.to_owned()))
+                    .unwrap_or_else(|| "current".to_owned());
+                let estimated_tokens = estimate_image_tokens(width, height);
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Frame,
+                    label: format!("@frame {timecode}"),
+                    estimated_tokens,
+                    payload: ContextPayload::Frame {
+                        time_ms,
+                        timecode,
+                        with_subs: true,
+                        width,
+                        height,
+                        media_type,
+                        base64,
+                    },
+                }
+            }
+            MentionKind::Video => {
+                let range_ms = parse_time_range_ms(arg);
+                let (start_ms, end_ms, duration_ms) = match range_ms {
+                    Some((s, e)) => (Some(s), Some(e), (e - s).max(1_000)),
+                    None => (None, None, 10_000),
+                };
+                let keyframe_fallback = !model_caps.video;
+                let range_text = if !arg.is_empty() {
+                    arg.to_owned()
+                } else {
+                    "clip".to_owned()
+                };
+                let estimated_tokens = estimate_video_tokens(duration_ms, keyframe_fallback);
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Video,
+                    label: format!("@video {range_text}"),
+                    estimated_tokens,
+                    payload: ContextPayload::VideoClip {
+                        start_ms,
+                        end_ms,
+                        range: range_text,
+                        path: None,
+                        keyframe_fallback,
+                    },
+                }
+            }
+            MentionKind::Audio => {
+                let range_ms = parse_time_range_ms(arg);
+                let (start_ms, end_ms, duration_ms) = match range_ms {
+                    Some((s, e)) => (Some(s), Some(e), (e - s).max(1_000)),
+                    None => (None, None, 10_000),
+                };
+                let range_text = if !arg.is_empty() {
+                    arg.to_owned()
+                } else {
+                    "slice".to_owned()
+                };
+                let estimated_tokens = estimate_audio_tokens(duration_ms);
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Audio,
+                    label: format!("@audio {range_text}"),
+                    estimated_tokens,
+                    payload: ContextPayload::AudioSlice {
+                        start_ms,
+                        end_ms,
+                        range: range_text,
+                        path: None,
+                    },
+                }
+            }
+            MentionKind::Glossary => {
+                let project = self.active_project();
+                let mut serialized = String::new();
+                if !project.is_empty() {
+                    let path = Path::new(&project).join("GLOSSARY.md");
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        serialized = content;
+                    }
+                }
+                let locked_terms = serialized
+                    .lines()
+                    .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+                    .count();
+                let estimated_tokens = estimate_text_tokens(&serialized)
+                    .max(MentionKind::Glossary.default_estimated_tokens());
+                let label = if locked_terms > 0 {
+                    format!("@glossary ({locked_terms})")
+                } else {
+                    "@glossary".to_owned()
+                };
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Glossary,
+                    label,
+                    estimated_tokens,
+                    payload: ContextPayload::Glossary {
+                        project,
+                        locked_terms,
+                        serialized,
+                    },
+                }
+            }
+            MentionKind::Skill => {
+                let name = if arg.is_empty() {
+                    "skill".to_owned()
+                } else {
+                    arg.to_owned()
+                };
+                let mut body = String::new();
+                if let Some(api) = &api
+                    && let Ok(val) = api.call(&caller, "skills.read", json!({ "name": name }))
+                    && let Some(text) = val.get("content").and_then(Value::as_str)
+                {
+                    body = text.to_owned();
+                }
+                let estimated_tokens =
+                    estimate_text_tokens(&body).max(MentionKind::Skill.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Skill,
+                    label: format!("@skill {name}"),
+                    estimated_tokens,
+                    payload: ContextPayload::Skill {
+                        name,
+                        path: None,
+                        body,
+                    },
+                }
+            }
+            MentionKind::Thread => {
+                let thread_id = candidate.thread_id.clone().unwrap_or_default();
+                let (title, summary) = self
+                    .engine()
+                    .and_then(|threads| threads.thread(&thread_id))
+                    .map(|t| (t.title.clone(), t.effective_preview()))
+                    .unwrap_or_else(|| {
+                        (
+                            if arg.is_empty() {
+                                "thread".to_owned()
+                            } else {
+                                arg.to_owned()
+                            },
+                            String::new(),
+                        )
+                    });
+                let estimated_tokens = estimate_text_tokens(&summary)
+                    .max(MentionKind::Thread.default_estimated_tokens());
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Thread,
+                    label: format!("@thread {title}"),
+                    estimated_tokens,
+                    payload: ContextPayload::ThreadRef {
+                        thread_id,
+                        title,
+                        summary,
+                    },
+                }
+            }
+            MentionKind::Tab => {
+                let doc_id = candidate.document_id.or(active_doc).unwrap_or(0);
+                let title = self
+                    .host
+                    .document_title(doc_id)
+                    .or_else(|| (!arg.is_empty()).then(|| arg.to_owned()))
+                    .unwrap_or_else(|| self.active_title());
+                if doc_id != 0 && self.host.editing_target() != Some(doc_id) {
+                    self.attach(doc_id);
+                }
+                ContextAttachment {
+                    id: next_id,
+                    kind: MentionKind::Tab,
+                    label: format!("@tab {title}"),
+                    estimated_tokens: MentionKind::Tab.default_estimated_tokens(),
+                    payload: ContextPayload::Tab {
+                        document_id: doc_id,
+                        title,
+                    },
+                }
+            }
+            MentionKind::Image => ContextAttachment {
+                id: next_id,
+                kind: MentionKind::Image,
+                label: "@image".to_owned(),
+                estimated_tokens: MentionKind::Image.default_estimated_tokens(),
+                payload: ContextPayload::Image {
+                    name: "image.png".to_owned(),
+                    media_type: "image/png".to_owned(),
+                    width: 0,
+                    height: 0,
+                    base64: String::new(),
+                },
+            },
+        }
     }
 
     pub fn assign_group(&self, thread_id: &str, group_id: Option<&str>) -> bool {
@@ -2661,5 +3295,163 @@ mod tests {
         assert_eq!(items[0]["durationMs"], 1800);
         assert_eq!(items[1]["text"], "Phase 2");
         assert!(items[1].get("durationMs").is_none());
+    }
+
+    #[test]
+    fn workflow_mode_reasoning_effort_mentions_and_multi_queue_persist_independently() {
+        use crate::config_store::JsonConfigStore;
+        use crate::model_picker::ModelCapabilityBadge;
+        use crate::providers::preset_provider;
+
+        let temp = TempDir::new("composer-state");
+        let cfg_path = temp.0.join("providers.json");
+        let make_ctrl = |cfg_path: PathBuf, dir: PathBuf| {
+            let store = Arc::new(Mutex::new(AiSettingsStore::new(
+                hikari_settings::MemoryStorage::default(),
+            )));
+            store
+                .lock()
+                .expect("settings")
+                .set(setting_ids::AI_OFF, false)
+                .expect("ai on");
+            let ports = AiFeaturePorts {
+                config_store: Some(Arc::new(move || {
+                    Box::new(JsonConfigStore::new(cfg_path.clone()))
+                })),
+                ..AiFeaturePorts::default()
+            };
+            let features = AiFeatures::new(Arc::clone(&store), ports);
+            AgentController::new(features, store, Arc::new(EmptyHost), Some(dir))
+        };
+
+        let ctrl = make_ctrl(cfg_path.clone(), temp.0.clone());
+        if let Some(providers) = ctrl.features().providers() {
+            let mut gemini = preset_provider(Preset::Gemini, "gemini", "Gemini");
+            gemini.needs_key = false;
+            gemini.models.push(Model {
+                id: "gemini-2.5-pro".to_owned(),
+                name: "Gemini 2.5 Pro".to_owned(),
+                context_tokens: Some(1_000_000),
+                ..Model::default()
+            });
+            let mut anthropic = preset_provider(Preset::Anthropic, "anthropic", "Anthropic");
+            anthropic.needs_key = false;
+            anthropic.models.push(Model {
+                id: "claude-haiku-4".to_owned(),
+                name: "Claude Haiku 4".to_owned(),
+                context_tokens: Some(200_000),
+                ..Model::default()
+            });
+            let mut guard = providers.lock().expect("providers");
+            guard.add(gemini, "").expect("add gemini");
+            guard.add(anthropic, "").expect("add anthropic");
+        }
+
+        let id = ctrl.new_thread().expect("thread");
+        ctrl.set_mode("manual");
+        assert!(ctrl.set_current_workflow_mode(WorkflowMode::Honya));
+        assert!(ctrl.set_reasoning_effort(ReasoningEffort::High));
+        let view = ctrl.thread().expect("open view");
+        assert_eq!(view.mode, "manual");
+        assert_eq!(view.workflow_mode, WorkflowMode::Honya);
+        assert_eq!(view.reasoning_effort, ReasoningEffort::High);
+
+        ctrl.set_mode("full");
+        assert_eq!(
+            ctrl.thread().expect("view").workflow_mode,
+            WorkflowMode::Honya,
+            "permission policy change must not overwrite workflow mode"
+        );
+        assert!(ctrl.set_current_workflow_mode(WorkflowMode::Plan));
+        assert_eq!(
+            ctrl.thread().expect("view").mode,
+            "full",
+            "workflow mode change must not overwrite permission policy"
+        );
+
+        let items = ctrl.picker_items("", "", ModelPickerTexts::default(), &|_| String::new());
+        let gemini_item = items
+            .iter()
+            .find(|i| i.id == "gemini\tgemini-2.5-pro")
+            .expect("gemini item");
+        assert!(gemini_item.badges.contains(&ModelCapabilityBadge::Vision));
+        assert!(
+            gemini_item
+                .badges
+                .contains(&ModelCapabilityBadge::VideoAudio)
+        );
+        assert!(
+            gemini_item
+                .badges
+                .contains(&ModelCapabilityBadge::Reasoning)
+        );
+        assert!(gemini_item.supports_effort);
+
+        let haiku_item = items
+            .iter()
+            .find(|i| i.id == "anthropic\tclaude-haiku-4")
+            .expect("haiku item");
+        assert!(haiku_item.badges.contains(&ModelCapabilityBadge::Vision));
+        assert!(haiku_item.badges.contains(&ModelCapabilityBadge::Fast));
+        assert!(
+            !haiku_item
+                .badges
+                .contains(&ModelCapabilityBadge::VideoAudio)
+        );
+
+        ctrl.set_model("anthropic\tclaude-haiku-4");
+        let video_candidate = MentionCandidate {
+            id: "kind:video:01:12-01:24".to_owned(),
+            kind: MentionKind::Video,
+            token: "@video 01:12-01:24".to_owned(),
+            argument: "01:12-01:24".to_owned(),
+            detail: "01:12-01:24".to_owned(),
+            estimated_tokens: 1_800,
+            document_id: None,
+            thread_id: None,
+        };
+        let resolved_video = ctrl.resolve_mention(&video_candidate, 1);
+        match resolved_video.payload {
+            ContextPayload::VideoClip {
+                start_ms,
+                end_ms,
+                keyframe_fallback,
+                ..
+            } => {
+                assert_eq!(start_ms, Some(72_000));
+                assert_eq!(end_ms, Some(84_000));
+                assert!(
+                    keyframe_fallback,
+                    "vision-only model must activate video keyframe fallback"
+                );
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+
+        let first = ctrl
+            .push_queued(
+                "First follow-up",
+                vec![resolved_video.to_queued_attachment()],
+                QueuedMessageMode::Queue,
+            )
+            .expect("q1");
+        let second = ctrl
+            .push_queued("Second follow-up", Vec::new(), QueuedMessageMode::Queue)
+            .expect("q2");
+        assert!(ctrl.reorder_queued(second.id, 0));
+        ctrl.flush_store();
+
+        let reopened = make_ctrl(cfg_path, temp.0.clone());
+        reopened.open(&id);
+        let reloaded = reopened.thread().expect("reloaded");
+        assert_eq!(reloaded.mode, "full");
+        assert_eq!(reloaded.workflow_mode, WorkflowMode::Plan);
+        assert_eq!(reloaded.reasoning_effort, ReasoningEffort::High);
+        assert_eq!(reloaded.queued_messages.len(), 2);
+        assert_eq!(reloaded.queued_messages[0].text, "Second follow-up");
+        assert_eq!(reloaded.queued_messages[1].text, "First follow-up");
+        assert_eq!(reloaded.queued_messages[1].attachments.len(), 1);
+        assert!(reopened.remove_queued(first.id).is_some());
+        assert_eq!(reopened.queued_messages().len(), 1);
     }
 }

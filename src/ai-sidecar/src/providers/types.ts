@@ -191,6 +191,9 @@ export interface Capabilities {
     tools: boolean;
     vision: boolean;
     video: boolean;
+    audio?: boolean;
+    reasoning?: boolean;
+    fast?: boolean;
 }
 
 /** US dollars per million tokens. */

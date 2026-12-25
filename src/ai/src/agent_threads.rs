@@ -1,4 +1,5 @@
 use crate::compaction::apply_compaction;
+use crate::mentions::queued_attachments_to_prompt_parts;
 use crate::policy::{
     AgentMode, Decision, Risk, agent_mode_from_id, agent_mode_id, agent_mode_rank, allowance_key,
     always_ask, asks_permission, decide, decide_mcp, is_change, is_git_change, is_staging,
@@ -6,8 +7,8 @@ use crate::policy::{
 };
 pub use crate::policy::{MCP_CALL_OPERATION, PLUGIN_TOOL_OPERATION};
 use crate::providers::{
-    AiError, Config, ConfigStore, ErrorKind, KeyStore, Model, ModelRef, Preset, Role,
-    SearchService, StreamEvent, StreamId, context_window_of, cost_of, error_kind_id,
+    AiError, Config, ConfigStore, ErrorKind, KeyStore, Model, ModelRef, Preset, ReasoningEffort,
+    Role, SearchService, StreamEvent, StreamId, context_window_of, cost_of, error_kind_id,
     external_agent_of, price_of, search_service_id,
 };
 use crate::requests::{AiRequests, EventSink, request_error, usage_of};
@@ -1114,6 +1115,7 @@ impl AgentThreads {
                 group_id: src.group_id.clone(),
                 kind: src.kind,
                 workflow_mode: src.workflow_mode,
+                reasoning_effort: src.reasoning_effort,
                 parent_id: Some(src.id.clone()),
                 forked_from_turn: Some(turn_index),
                 preview,
@@ -1148,6 +1150,10 @@ impl AgentThreads {
 
     pub fn set_workflow_mode(&self, id: &str, workflow_mode: WorkflowMode) -> bool {
         self.mutate_thread_meta(id, |t| t.workflow_mode = workflow_mode)
+    }
+
+    pub fn set_reasoning_effort(&self, id: &str, effort: ReasoningEffort) -> bool {
+        self.mutate_thread_meta(id, |t| t.reasoning_effort = effort)
     }
 
     pub fn assign_group(&self, id: &str, group_id: Option<&str>) -> bool {
@@ -1678,6 +1684,36 @@ impl AgentThreads {
         self.send_with_parts(id, text, Vec::new());
     }
 
+    pub fn send_with_attachments(
+        &self,
+        id: &str,
+        text: impl Into<String>,
+        attachments: Vec<QueuedAttachment>,
+        mode: QueuedMessageMode,
+    ) {
+        let text = text.into();
+        if text.is_empty() && attachments.is_empty() {
+            return;
+        }
+        let is_running = {
+            let inner = self.state.inner.lock().expect("threads");
+            if !inner.threads.contains_key(id) {
+                return;
+            }
+            inner.runs.contains_key(id)
+        };
+        if is_running {
+            if mode == QueuedMessageMode::Steer {
+                self.dispatch_steer(id, text, attachments, mode);
+            } else {
+                self.push_queued(id, text, attachments, QueuedMessageMode::Queue);
+            }
+            return;
+        }
+        let extra_parts = queued_attachments_to_prompt_parts(&attachments);
+        self.start_turn(id, text, extra_parts);
+    }
+
     pub fn send_with_parts(&self, id: &str, text: impl Into<String>, extra_parts: Vec<Value>) {
         let text = text.into();
         if text.is_empty() {
@@ -1701,48 +1737,44 @@ impl AgentThreads {
         self.steer_queued(id, None);
     }
 
-    pub fn steer_queued(&self, id: &str, message_id: Option<u64>) {
-        let now = self.now_ms();
-        let (msg, snap, host, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
+    fn dispatch_steer(
+        &self,
+        id: &str,
+        text: String,
+        attachments: Vec<QueuedAttachment>,
+        mode: QueuedMessageMode,
+    ) {
+        let host = {
+            let inner = self.state.inner.lock().expect("threads");
             if !inner.runs.contains_key(id) {
-                return;
-            }
-            let Some(host) = inner.host.clone() else {
-                return;
-            };
-            let Some(t) = inner.threads.get_mut(id) else {
-                return;
-            };
-            let pos = if let Some(mid) = message_id {
-                t.queued_messages.iter().position(|m| m.id == mid)
+                None
             } else {
-                t.queued_messages
-                    .iter()
-                    .position(|m| m.mode == QueuedMessageMode::Steer)
-                    .or_else(|| (!t.queued_messages.is_empty()).then_some(0))
-            };
-            let Some(pos) = pos else {
-                return;
-            };
-            let msg = t.queued_messages.remove(pos);
-            t.updated = now;
-            (msg, t.clone(), host, inner.on_thread_changed.clone())
+                inner.host.clone()
+            }
         };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
+        let Some(host) = host else {
+            if self.running(id) {
+                self.push_queued(id, text, attachments, mode);
+            } else {
+                let extra_parts = queued_attachments_to_prompt_parts(&attachments);
+                self.start_turn(id, text, extra_parts);
+            }
+            return;
+        };
+        let mut prompt = Vec::new();
+        if !text.is_empty() {
+            prompt.push(json!({ "type": "text", "text": text }));
         }
+        prompt.extend(queued_attachments_to_prompt_parts(&attachments));
         let weak = Arc::downgrade(&self.state);
         let id_owned = id.to_owned();
-        let text_clone = msg.text.clone();
-        let attachments_clone = msg.attachments.clone();
-        let mode_clone = msg.mode;
+        let text_clone = text;
+        let attachments_clone = attachments;
         host.request(
             "_hikari/session.steer",
             json!({
                 "sessionId": id,
-                "prompt": [{ "type": "text", "text": msg.text }],
+                "prompt": prompt,
             }),
             Box::new(move |result| {
                 let Some(state) = weak.upgrade() else {
@@ -1759,12 +1791,48 @@ impl AgentThreads {
                         json!({ "kind": "user", "text": text_clone, "steered": true }),
                     );
                 } else if threads.running(&id_owned) {
-                    threads.push_queued(&id_owned, text_clone, attachments_clone, mode_clone);
+                    threads.push_queued(&id_owned, text_clone, attachments_clone, mode);
                 } else {
-                    threads.start_turn(&id_owned, text_clone, Vec::new());
+                    let extra_parts = queued_attachments_to_prompt_parts(&attachments_clone);
+                    threads.start_turn(&id_owned, text_clone, extra_parts);
                 }
             }),
         );
+    }
+
+    pub fn steer_queued(&self, id: &str, message_id: Option<u64>) {
+        let now = self.now_ms();
+        let (msg, snap, cb) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            if !inner.runs.contains_key(id) {
+                return;
+            }
+            if inner.host.is_none() {
+                return;
+            }
+            let Some(t) = inner.threads.get_mut(id) else {
+                return;
+            };
+            let pos = if let Some(mid) = message_id {
+                t.queued_messages.iter().position(|m| m.id == mid)
+            } else {
+                t.queued_messages
+                    .iter()
+                    .position(|m| m.mode == QueuedMessageMode::Steer)
+                    .or_else(|| (!t.queued_messages.is_empty()).then_some(0))
+            };
+            let Some(pos) = pos else {
+                return;
+            };
+            let msg = t.queued_messages.remove(pos);
+            t.updated = now;
+            (msg, t.clone(), inner.on_thread_changed.clone())
+        };
+        self.save_snapshot(&snap);
+        if let Some(cb) = cb {
+            cb(id);
+        }
+        self.dispatch_steer(id, msg.text, msg.attachments, msg.mode);
     }
 
     pub fn stop(&self, id: &str) {
@@ -2588,6 +2656,14 @@ impl AgentThreads {
             json!(context_window_of(cfg.as_ref(), model)),
         );
         open.insert("autoCompact".to_owned(), json!(defaults.auto_compact));
+        open.insert(
+            "workflowMode".to_owned(),
+            json!(thread.workflow_mode.as_str()),
+        );
+        open.insert(
+            "reasoningEffort".to_owned(),
+            json!(thread.reasoning_effort.as_str()),
+        );
         if let Some(agent) = external_agent_of(model) {
             open.insert("agent".to_owned(), json!(agent));
         }
@@ -2752,6 +2828,8 @@ impl AgentThreads {
                     "webSearch": search,
                     "contextTokens": context_window_of(cfg.as_ref(), &model),
                     "autoCompact": defaults.auto_compact,
+                    "workflowMode": thread_snap.workflow_mode.as_str(),
+                    "reasoningEffort": thread_snap.reasoning_effort.as_str(),
                 }),
                 Box::new(move |result| {
                     if let Some(state) = weak.upgrade() {
@@ -2994,7 +3072,8 @@ impl AgentThreads {
 
     fn run_queued(&self, id: &str) {
         if let Some(msg) = self.pop_queued(id) {
-            self.start_turn(id, msg.text, Vec::new());
+            let extra_parts = queued_attachments_to_prompt_parts(&msg.attachments);
+            self.start_turn(id, msg.text, extra_parts);
         }
     }
 

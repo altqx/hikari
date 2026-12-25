@@ -21,6 +21,7 @@ pub mod instructions;
 pub mod mcp_bridge;
 pub mod mcp_clients;
 pub mod mcp_server;
+pub mod mentions;
 pub mod model_picker;
 pub mod plugin_tools;
 pub mod policy;

@@ -151,6 +151,9 @@ fn capabilities_of(model: &Value) -> Option<Capabilities> {
         tools: flag("tools"),
         vision: flag("vision"),
         video: flag("video"),
+        audio: flag("audio"),
+        reasoning: flag("reasoning"),
+        fast: flag("fast"),
     })
 }
 

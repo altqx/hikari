@@ -1,7 +1,9 @@
 use gpui::{Bounds, Context, Pixels, Point, SharedString, WeakEntity, Window, point, px};
+use hikari_ai::thread::WorkflowMode;
 use hikari_shell::{ContextMenuSpec, MenuItem, show_context_menu};
 
 use super::AgentPanelView;
+use super::popups::{workflow_mode_detail_id, workflow_mode_name_id};
 use crate::tr_cx;
 
 const PANEL_MARGIN: Pixels = px(8.0);
@@ -12,7 +14,18 @@ const VISIBLE_ROWS: usize = 12;
 const COMPACT: &str = "/compact";
 const NEW: &str = "/new";
 const MODE: &str = "/mode";
+const WORKFLOW: &str = "/workflow";
+const FORK: &str = "/fork";
+const CLEAR_QUEUE: &str = "/clear-queue";
 const DEFAULT_MODE: &str = "default";
+
+const WORKFLOW_MODES: [WorkflowMode; 5] = [
+    WorkflowMode::Ask,
+    WorkflowMode::Edit,
+    WorkflowMode::Plan,
+    WorkflowMode::Honya,
+    WorkflowMode::Swarm,
+];
 
 const MODES: [(&str, &str, &str); 3] = [
     (
@@ -33,13 +46,25 @@ pub(super) enum SlashCommand<'a> {
     Compact(&'a str),
     NewThread,
     Mode,
+    Workflow(Option<WorkflowMode>),
+    Fork,
+    ClearQueue,
 }
 
 pub(super) fn slash_command(text: &str) -> Option<SlashCommand<'_>> {
     match text {
         NEW => Some(SlashCommand::NewThread),
         MODE => Some(SlashCommand::Mode),
+        FORK => Some(SlashCommand::Fork),
+        CLEAR_QUEUE => Some(SlashCommand::ClearQueue),
+        WORKFLOW => Some(SlashCommand::Workflow(None)),
         _ => {
+            if let Some(rest) = text.strip_prefix(WORKFLOW)
+                && rest.starts_with(' ')
+            {
+                let arg = rest.trim();
+                return Some(SlashCommand::Workflow(WorkflowMode::from_str_opt(arg)));
+            }
             let rest = text.strip_prefix(COMPACT)?;
             (rest.is_empty() || rest.starts_with(' ')).then(|| SlashCommand::Compact(rest.trim()))
         }
@@ -154,12 +179,18 @@ impl AgentPanelView {
                 .detail(command)
                 .enabled(true)
         };
+        let has_queue = !self.controller.queued_messages().is_empty();
         let rows = vec![
             row(COMPACT, "compact", "agent-compact-thread")
                 .enabled(self.can_compact())
                 .into(),
             row(NEW, "add", "agent-new-thread").into(),
-            row(MODE, "ai-assistant", "agent-change-mode").into(),
+            row(WORKFLOW, "ai-assistant", "agent-slash-workflow").into(),
+            row(MODE, "plugin-sandbox", "agent-change-mode").into(),
+            row(FORK, "branch", "agent-slash-fork").into(),
+            row(CLEAR_QUEUE, "clear", "agent-slash-clear-queue")
+                .enabled(has_queue)
+                .into(),
         ];
         let spec = ContextMenuSpec::new(self.anchors.composer.get().origin, rows)
             .upwards(self.widest_menu(), VISIBLE_ROWS);
@@ -188,9 +219,47 @@ impl AgentPanelView {
                 self.controller.new_thread();
             }
             Some(SlashCommand::Mode) => self.open_mode_menu(window, cx),
+            Some(SlashCommand::Workflow(Some(mode))) => {
+                self.choose_workflow_mode(mode, window, cx);
+            }
+            Some(SlashCommand::Workflow(None)) => self.open_workflow_mode_menu(window, cx),
+            Some(SlashCommand::Fork) => self.fork_current_thread(window, cx),
+            Some(SlashCommand::ClearQueue) => {
+                self.controller.clear_queued();
+                self.composer_view
+                    .update(cx, |composer, cx| composer.notify_changed(cx));
+            }
             None => return false,
         }
         true
+    }
+
+    pub(super) fn open_workflow_mode_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.current_workflow_mode();
+        let rows: Vec<MenuItem> = WORKFLOW_MODES
+            .into_iter()
+            .map(|mode| {
+                MenuItem::literal(mode.as_str(), tr_cx(cx, workflow_mode_name_id(mode)))
+                    .description(tr_cx(cx, workflow_mode_detail_id(mode)))
+                    .radio(current == mode)
+                    .enabled(true)
+                    .strong()
+                    .closes_menu()
+                    .into()
+            })
+            .collect();
+        let button = self.anchors.workflow_mode.get();
+        let width = MODE_MENU_WIDTH.min(self.widest_menu());
+        let left = clamp_left(button.left(), width, self.anchors.panel.get());
+        let spec =
+            ContextMenuSpec::new(point(left, button.top()), rows).upwards(width, VISIBLE_ROWS);
+        open(spec, Self::workflow_mode_chosen, window, cx);
+    }
+
+    fn workflow_mode_chosen(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(mode) = WorkflowMode::from_str_opt(id) {
+            self.choose_workflow_mode(mode, window, cx);
+        }
     }
 
     pub(super) fn open_mode_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -365,6 +434,19 @@ mod tests {
         );
         assert_eq!(slash_command("/new"), Some(SlashCommand::NewThread));
         assert_eq!(slash_command("/mode"), Some(SlashCommand::Mode));
+        assert_eq!(
+            slash_command("/workflow"),
+            Some(SlashCommand::Workflow(None))
+        );
+        assert_eq!(
+            slash_command("/workflow honya"),
+            Some(SlashCommand::Workflow(Some(WorkflowMode::Honya)))
+        );
+        assert_eq!(slash_command("/fork"), Some(SlashCommand::Fork));
+        assert_eq!(
+            slash_command("/clear-queue"),
+            Some(SlashCommand::ClearQueue)
+        );
         assert_eq!(slash_command("/compacted"), None);
         assert_eq!(slash_command("/new line"), None);
     }

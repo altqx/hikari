@@ -134,6 +134,10 @@ export interface SessionNewParams {
     autoCompact?: boolean;
     /** The session may hand tasks to sub-agents; only a root thread's. */
     delegate?: boolean;
+    /** The workflow mode active for this session ("ask" | "edit" | "plan" | "honya" | "swarm"). */
+    workflowMode?: string;
+    /** Reasoning effort override for models that support configurable reasoning effort. */
+    reasoningEffort?: "low" | "medium" | "high";
     /** The session is a sub-agent's. */
     task?: SessionTask;
 }
@@ -203,6 +207,8 @@ export interface SessionPromptParams {
     webSearch?: boolean;
     contextTokens?: number;
     autoCompact?: boolean;
+    workflowMode?: string;
+    reasoningEffort?: "low" | "medium" | "high";
 }
 
 /** ACP's stop reasons. */

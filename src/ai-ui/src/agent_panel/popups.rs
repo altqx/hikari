@@ -5,6 +5,7 @@ use gpui::{
     Pixels, Rgba, SharedString, Stateful, Window, accesskit, anchored, canvas, deferred, div,
     point, prelude::*, px,
 };
+use hikari_ai::thread::WorkflowMode;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, CheckBox, TextField, theme_icon};
 use hikari_shell::{active_theme, colour_to_rgba};
@@ -20,6 +21,7 @@ pub(super) struct PopupAnchors {
     pub composer: Cell<Bounds<Pixels>>,
     pub model: Cell<Bounds<Pixels>>,
     pub mode: Cell<Bounds<Pixels>>,
+    pub workflow_mode: Cell<Bounds<Pixels>>,
     pub thread_menu: Cell<Bounds<Pixels>>,
 }
 
@@ -41,6 +43,26 @@ pub(super) fn mode_name_id(mode: &str) -> &'static str {
         "manual" => "agent-manual",
         "full" => "agent-full-access",
         _ => "agent-auto",
+    }
+}
+
+pub(super) fn workflow_mode_name_id(mode: WorkflowMode) -> &'static str {
+    match mode {
+        WorkflowMode::Ask => "agent-workflow-ask",
+        WorkflowMode::Edit => "agent-workflow-edit",
+        WorkflowMode::Plan => "agent-workflow-plan",
+        WorkflowMode::Honya => "agent-workflow-honya",
+        WorkflowMode::Swarm => "agent-workflow-swarm",
+    }
+}
+
+pub(super) fn workflow_mode_detail_id(mode: WorkflowMode) -> &'static str {
+    match mode {
+        WorkflowMode::Ask => "agent-workflow-ask-detail",
+        WorkflowMode::Edit => "agent-workflow-edit-detail",
+        WorkflowMode::Plan => "agent-workflow-plan-detail",
+        WorkflowMode::Honya => "agent-workflow-honya-detail",
+        WorkflowMode::Swarm => "agent-workflow-swarm-detail",
     }
 }
 

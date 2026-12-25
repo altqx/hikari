@@ -680,6 +680,7 @@ fn role_picker_lists_only_providers_models_and_vision_only_vision_capable() {
                 tools: true,
                 vision: false,
                 video: false,
+                ..Capabilities::default()
             }),
             ..Model::default()
         },
@@ -690,6 +691,7 @@ fn role_picker_lists_only_providers_models_and_vision_only_vision_capable() {
                 tools: true,
                 vision: true,
                 video: false,
+                ..Capabilities::default()
             }),
             ..Model::default()
         },

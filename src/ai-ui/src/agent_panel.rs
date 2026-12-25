@@ -16,7 +16,10 @@ use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textare
 use hikari_ai::agent_controller::{
     AgentController, AgentPickerText, AttachedDoc, OpenThreadView, ThreadListItem,
 };
+use hikari_ai::mentions::ContextAttachment;
 use hikari_ai::model_picker::ModelPickerItem;
+use hikari_ai::providers::ReasoningEffort;
+use hikari_ai::thread::{QueuedMessageMode, WorkflowMode};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, ButtonKind};
@@ -691,11 +694,16 @@ impl AgentPanelView {
         match event {
             InputEvent::Change => {
                 self.timeline.update(cx, |tv, _| tv.blur_answer());
-                let typed = composer.read(cx).value();
-                if typed.ends_with('@') {
-                    self.open_attach_menu(true, window, cx);
-                } else if typed == "/" {
+                let typed = composer.read(cx).value().to_string();
+                if typed == "/" {
+                    self.composer_view
+                        .update(cx, |view, cx| view.close_mention_popover(cx));
                     self.open_slash_menu(window, cx);
+                } else {
+                    let cursor = typed.len();
+                    self.composer_view.update(cx, |view, cx| {
+                        view.sync_mention_trigger(&typed, cursor, cx);
+                    });
                 }
                 self.composer_view
                     .update(cx, |view, cx| view.notify_changed(cx));
@@ -705,7 +713,12 @@ impl AgentPanelView {
                 self.composer_view.update(cx, |_, cx| cx.notify());
             }
             InputEvent::PressEnter { shift: false, .. } => {
-                self.send_composer(window, cx);
+                if self.composer_view.read(cx).is_mention_popover_open() {
+                    self.composer_view
+                        .update(cx, |view, cx| view.accept_selected_mention(window, cx));
+                } else {
+                    self.send_composer(window, cx);
+                }
             }
             InputEvent::PressEnter { .. } | InputEvent::Blur => {
                 self.composer_view.update(cx, |_, cx| cx.notify());
@@ -715,6 +728,13 @@ impl AgentPanelView {
     }
 
     pub(super) fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self
+            .composer_view
+            .update(cx, |view, cx| view.close_mention_popover(cx))
+        {
+            cx.notify();
+            return true;
+        }
         if self.full_access_prompt.take().is_some()
             || self.renaming_thread.take().is_some()
             || self.creating_group_for.take().is_some()
@@ -883,8 +903,15 @@ impl AgentPanelView {
             self.controller.load_agent_models(&agent.agent);
         }
         let (button, panel) = (self.anchors.model.get(), self.anchors.panel.get());
-        self.model_picker
-            .update(cx, |picker, cx| picker.open_at(button, panel, window, cx));
+        let (effort, show_effort) = self
+            .controller
+            .thread()
+            .map(|t| (t.reasoning_effort, t.supports_reasoning_effort))
+            .unwrap_or((ReasoningEffort::Medium, false));
+        self.model_picker.update(cx, |picker, cx| {
+            picker.set_effort(effort, show_effort, cx);
+            picker.open_at(button, panel, window, cx);
+        });
         self.refresh_model_picker(cx);
     }
 
@@ -892,7 +919,13 @@ impl AgentPanelView {
         self.model_picker_refreshes
             .set(self.model_picker_refreshes.get() + 1);
         let busy = self.controller.agent_models_loading();
+        let (effort, show_effort) = self
+            .controller
+            .thread()
+            .map(|t| (t.reasoning_effort, t.supports_reasoning_effort))
+            .unwrap_or((ReasoningEffort::Medium, false));
         self.model_picker.update(cx, |picker, cx| {
+            picker.set_effort(effort, show_effort, cx);
             picker.set_busy(busy, cx);
             picker.refresh(cx);
         });
@@ -909,6 +942,9 @@ impl AgentPanelView {
             ModelPickerEvent::Chosen(value) => {
                 self.choose_model(value, cx);
                 self.focus_composer(window, cx);
+            }
+            ModelPickerEvent::EffortChanged(effort) => {
+                self.choose_reasoning_effort(*effort, cx);
             }
             ModelPickerEvent::ActionRequested { action, key } if action == "retry" => {
                 self.controller.retry_agent_models(key);
@@ -933,6 +969,161 @@ impl AgentPanelView {
             .map(|t| t.mode)
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| "auto".to_owned())
+    }
+
+    pub fn current_workflow_mode(&self) -> WorkflowMode {
+        self.controller
+            .thread()
+            .map(|t| t.workflow_mode)
+            .unwrap_or(WorkflowMode::Edit)
+    }
+
+    pub fn choose_workflow_mode(
+        &mut self,
+        mode: WorkflowMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.controller.set_current_workflow_mode(mode);
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        self.focus_composer(window, cx);
+    }
+
+    pub fn cycle_workflow_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = match self.current_workflow_mode() {
+            WorkflowMode::Ask => WorkflowMode::Edit,
+            WorkflowMode::Edit => WorkflowMode::Plan,
+            WorkflowMode::Plan => WorkflowMode::Honya,
+            WorkflowMode::Honya => WorkflowMode::Swarm,
+            WorkflowMode::Swarm => WorkflowMode::Ask,
+        };
+        self.choose_workflow_mode(next, window, cx);
+    }
+
+    pub fn choose_reasoning_effort(&mut self, effort: ReasoningEffort, cx: &mut Context<Self>) {
+        self.controller.set_reasoning_effort(effort);
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        cx.notify();
+    }
+
+    pub(super) fn open_mention_popover(&mut self, cx: &mut Context<Self>) {
+        self.composer_view
+            .update(cx, |view, cx| view.open_mention_popover(cx));
+        cx.notify();
+    }
+
+    pub(super) fn close_mention_popover(&mut self, cx: &mut Context<Self>) {
+        if self
+            .composer_view
+            .update(cx, |view, cx| view.close_mention_popover(cx))
+        {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn accept_mention_at(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer_view
+            .update(cx, |view, cx| view.accept_mention_at(index, window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn remove_context_attachment(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer_view
+            .update(cx, |view, cx| view.remove_attachment(id, cx));
+        self.focus_composer(window, cx);
+    }
+
+    pub(super) fn attach_dropped_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        self.composer_view
+            .update(cx, |view, cx| view.attach_dropped_paths(paths, cx));
+        cx.notify();
+    }
+
+    pub(super) fn steer_queued_message(&mut self, message_id: u64, cx: &mut Context<Self>) {
+        self.controller.steer_queued(message_id);
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        cx.notify();
+    }
+
+    pub(super) fn reorder_queued_message(
+        &mut self,
+        message_id: u64,
+        to_index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.controller.reorder_queued(message_id, to_index);
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        cx.notify();
+    }
+
+    pub(super) fn remove_queued_message(&mut self, message_id: u64, cx: &mut Context<Self>) {
+        self.controller.remove_queued(message_id);
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        cx.notify();
+    }
+
+    pub(super) fn clear_queued_messages(&mut self, cx: &mut Context<Self>) {
+        self.controller.clear_queued();
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        cx.notify();
+    }
+
+    pub(super) fn edit_queued_message(
+        &mut self,
+        message_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(msg) = self.controller.remove_queued(message_id) else {
+            return;
+        };
+        let restored: Vec<ContextAttachment> = msg
+            .attachments
+            .iter()
+            .filter_map(ContextAttachment::from_queued_attachment)
+            .collect();
+        if !restored.is_empty() {
+            self.composer_view
+                .update(cx, |view, cx| view.restore_attachments(restored, cx));
+        }
+        self.set_composer_text(msg.text, window, cx);
+        self.focus_composer(window, cx);
+    }
+
+    pub(super) fn fork_current_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.controller.thread() else {
+            return;
+        };
+        let turn_count = self
+            .controller
+            .threads()
+            .into_iter()
+            .find(|t| t.id == thread.id)
+            .map(|t| t.turn_count)
+            .unwrap_or(0);
+        if turn_count > 0
+            && let Some(forked) = self
+                .controller
+                .fork_from_turn(&thread.id, (turn_count - 1) as usize)
+        {
+            self.show_thread(&forked, window, cx);
+        }
     }
 
     pub fn is_full_access_prompt_open(&self) -> bool {
@@ -1071,6 +1262,69 @@ impl AgentPanelView {
         cx.notify();
     }
 
+    fn on_capture_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let mods = &event.keystroke.modifiers;
+        let plain = !mods.modified();
+        if self.composer_view.read(cx).is_mention_popover_open() {
+            let handled = match key {
+                "up" if plain => self
+                    .composer_view
+                    .update(cx, |view, cx| view.move_mention_selection(-1, cx)),
+                "down" if plain => self
+                    .composer_view
+                    .update(cx, |view, cx| view.move_mention_selection(1, cx)),
+                "enter" | "tab" if plain => {
+                    self.composer_view
+                        .update(cx, |view, cx| view.accept_selected_mention(window, cx));
+                    true
+                }
+                "escape" => self
+                    .composer_view
+                    .update(cx, |view, cx| view.close_mention_popover(cx)),
+                _ => false,
+            };
+            if handled {
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
+        }
+        if self.composer_focused(window, cx) {
+            if key == "enter" && (mods.control || mods.platform) && !mods.alt && !mods.shift {
+                let mode = if self.controller.thread().is_some_and(|t| t.running) {
+                    QueuedMessageMode::Steer
+                } else {
+                    QueuedMessageMode::Queue
+                };
+                self.send_composer_with_mode(mode, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if key == "tab" && mods.shift && !mods.control && !mods.alt && !mods.platform {
+                self.cycle_workflow_mode(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if key.eq_ignore_ascii_case("v")
+                && (mods.control || mods.platform)
+                && !mods.alt
+                && !mods.shift
+                && self
+                    .composer_view
+                    .update(cx, |view, cx| view.paste_clipboard_attachments(cx))
+            {
+                cx.notify();
+                cx.stop_propagation();
+            }
+        }
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = &event.keystroke.modifiers;
@@ -1129,14 +1383,35 @@ impl AgentPanelView {
     }
 
     pub(super) fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.composer.read(cx).value();
-        let text = text.trim();
-        if text.is_empty() || !self.controller.ready() || self.in_sub_agent() {
+        self.send_composer_with_mode(QueuedMessageMode::Queue, window, cx);
+    }
+
+    pub(super) fn send_composer_with_mode(
+        &mut self,
+        mode: QueuedMessageMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.composer.read(cx).value().to_string();
+        let trimmed = text.trim();
+        let has_attachments = !self.composer_view.read(cx).attachments().is_empty();
+        if (trimmed.is_empty() && !has_attachments)
+            || !self.controller.ready()
+            || self.in_sub_agent()
+        {
             return;
         }
-        if !self.run_slash_command(text, window, cx) {
-            self.controller.send(text);
+        self.composer_view
+            .update(cx, |view, cx| view.close_mention_popover(cx));
+        if !trimmed.is_empty() && self.run_slash_command(trimmed, window, cx) {
+            self.set_composer_text(String::new(), window, cx);
+            return;
         }
+        let attachments = self
+            .composer_view
+            .update(cx, |view, cx| view.take_attachments(cx));
+        self.controller
+            .send_with_attachments(trimmed, attachments, mode);
         self.set_composer_text(String::new(), window, cx);
     }
 
@@ -1430,6 +1705,10 @@ impl Render for AgentPanelView {
                 )
             });
 
+        let mention_popover = self
+            .composer_view
+            .read(cx)
+            .render_mention_popover(window, cx);
         let full_access_prompt = self.full_access_prompt;
         let delete_title = self
             .confirm_delete_thread
@@ -1440,6 +1719,7 @@ impl Render for AgentPanelView {
             .relative()
             .track_focus(&self.focus_handle)
             .on_action(|_: &InputEnter, _, _| {})
+            .capture_key_down(cx.listener(Self::on_capture_key_down))
             .on_key_down(cx.listener(Self::on_key_down))
             .flex()
             .flex_col()
@@ -1453,6 +1733,7 @@ impl Render for AgentPanelView {
             .child(header)
             .child(body)
             .child(self.model_picker.clone())
+            .children(mention_popover)
             .when(self.renaming_thread.is_some(), |d| {
                 d.child(self.render_rename_prompt(window, cx))
             })
@@ -2434,5 +2715,135 @@ mod tests {
                 TimelineAction::SelectGridLine { line_number: 142 },
             ]
         );
+    }
+
+    #[gpui::test]
+    fn rich_composer_mentions_budget_queue_workflow_modes_and_caching_end_to_end(
+        cx: &mut TestAppContext,
+    ) {
+        use hikari_ai::mentions::{BudgetLevel, MentionKind};
+
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("rich-composer");
+        let host = Arc::new(TestHost::new(Some("/shows/ep04")));
+        let controller = build_ready_controller(host, temp.0.clone(), cx);
+        let thread_id = controller.new_thread().expect("thread");
+
+        let controller_for_view = controller.clone();
+        let (panel, vcx) = cx.add_window_view(move |window, cx| {
+            AgentPanelView::new(controller_for_view, window, cx)
+        });
+        vcx.simulate_resize(size(px(640.0), px(620.0)));
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.choose_mode("manual", window, cx);
+                p.choose_workflow_mode(WorkflowMode::Plan, window, cx);
+                p.choose_reasoning_effort(ReasoningEffort::High, cx);
+            });
+        });
+        assert_eq!(vcx.read(|cx| panel.read(cx).current_mode()), "manual");
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).current_workflow_mode()),
+            WorkflowMode::Plan
+        );
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.cycle_workflow_mode(window, cx));
+        });
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).current_workflow_mode()),
+            WorkflowMode::Honya
+        );
+        assert_eq!(vcx.read(|cx| panel.read(cx).current_mode()), "manual");
+
+        let composer = vcx.read(|cx| panel.read(cx).composer_sub_view().clone());
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.set_composer_text("Check @lines 10-20".to_owned(), window, cx);
+            });
+            composer.update(cx, |c, cx| {
+                c.sync_mention_trigger("Check @lines 10-20", 18, cx);
+            });
+        });
+        assert!(vcx.read(|cx| composer.read(cx).is_mention_popover_open()));
+        assert_eq!(
+            vcx.read(|cx| composer.read(cx).mention_candidates()[0].kind),
+            MentionKind::Lines
+        );
+        let budget_before = vcx.read(|cx| composer.read(cx).current_budget(cx));
+        vcx.update(|window, cx| {
+            composer.update(cx, |c, cx| {
+                assert!(c.accept_selected_mention(window, cx).is_some());
+            });
+        });
+        assert!(!vcx.read(|cx| composer.read(cx).is_mention_popover_open()));
+        assert_eq!(vcx.read(|cx| composer.read(cx).attachments().len()), 1);
+        let budget_after = vcx.read(|cx| composer.read(cx).current_budget(cx));
+        assert!(
+            budget_after.attached_tokens > budget_before.attached_tokens,
+            "attaching a domain @ mention must increase attached token budget"
+        );
+        assert_eq!(budget_after.level, BudgetLevel::Normal);
+
+        let hss_file = temp.0.join("sign.hss");
+        fs::write(&hss_file, "node blur { radius: 1.5 }").expect("write hss");
+        vcx.update(|_, cx| {
+            panel.update(cx, |p, cx| {
+                p.attach_dropped_paths(std::slice::from_ref(&hss_file), cx);
+            });
+        });
+        assert_eq!(vcx.read(|cx| composer.read(cx).attachments().len()), 2);
+        assert_eq!(
+            vcx.read(|cx| composer.read(cx).attachments()[1].kind),
+            MentionKind::Hss
+        );
+
+        let engine = controller.engine().expect("engine");
+        assert!(engine.begin_session_stream(&thread_id));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.set_composer_text("Follow-up one".to_owned(), window, cx);
+                p.send_composer_with_mode(QueuedMessageMode::Queue, window, cx);
+                p.set_composer_text("Follow-up two".to_owned(), window, cx);
+                p.send_composer_with_mode(QueuedMessageMode::Queue, window, cx);
+            });
+        });
+        let queued = controller.queued_messages();
+        assert_eq!(queued.len(), 2);
+        assert_eq!(queued[0].text, "Follow-up one");
+        assert_eq!(queued[0].attachments.len(), 2);
+        assert_eq!(queued[1].text, "Follow-up two");
+
+        let second_id = queued[1].id;
+        vcx.update(|_, cx| {
+            panel.update(cx, |p, cx| p.reorder_queued_message(second_id, 0, cx));
+        });
+        assert_eq!(controller.queued_messages()[0].text, "Follow-up two");
+
+        let first_id = queued[0].id;
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.edit_queued_message(first_id, window, cx));
+        });
+        assert_eq!(controller.queued_messages().len(), 1);
+        assert_eq!(
+            vcx.read(|cx| composer.read(cx).attachments().len()),
+            2,
+            "editing a queued item must restore its typed context attachments"
+        );
+
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            vcx.read(|cx| composer.read(cx).measured_height().is_some()),
+            "ComposerView must preserve #2690 height measurement caching"
+        );
+        engine.end_session_stream(&thread_id);
     }
 }
