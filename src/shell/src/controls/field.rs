@@ -76,13 +76,13 @@ pub struct FieldLook {
 /// that turns text-coloured on hover and accent while editing or open.
 pub fn field_frame(look: FieldLook, colours: &ControlColours) -> Div {
     let border = if look.disabled {
-        colours.disabled
+        colours.field_border_disabled()
     } else if look.error {
         colours.danger
     } else if look.editing {
         colours.accent
     } else {
-        colours.control
+        colours.field_border()
     };
     let mut frame = div()
         .relative()
@@ -96,7 +96,7 @@ pub fn field_frame(look: FieldLook, colours: &ControlColours) -> Div {
         .border_1()
         .border_color(rgba(border));
     if !look.disabled && !look.editing && !look.error {
-        let hover = colours.text;
+        let hover = colours.field_border_hover();
         let fill = look.hover_fill;
         frame = frame.hover(move |s| {
             let s = s.border_color(rgba(hover));

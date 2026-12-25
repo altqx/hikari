@@ -2307,11 +2307,12 @@ impl Render for AssTextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
+        let colours = hikari_shell::controls::ControlColours::from_theme(&theme);
         let focused = self.focus_handle.is_focused(window);
         let border = if focused {
             roles.accent()
         } else {
-            roles.control()
+            colours.field_border()
         };
 
         let a11y_runs = TextRunsA11y::capture_if_active(
