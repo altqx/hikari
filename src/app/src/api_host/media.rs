@@ -472,6 +472,7 @@ impl MediaHost for MediaPort<'_> {
 
 pub(super) struct RenderPort<'a> {
     pub(super) video: Option<OpenVideo>,
+    pub(super) fallback_renderer: Option<Arc<dyn SubtitleRendererFactory>>,
     pub(super) generated: HashMap<DocumentId, GeneratedInPicture>,
     pub(super) slow: &'a RefCell<SlowWork>,
 }
@@ -494,6 +495,42 @@ impl RenderHost for RenderPort<'_> {
                 &GeneratedInPicture::on(self.generated.get(&document), subtitles),
                 std::iter::once(frame),
             ),
+            width,
+            height,
+        };
+        match self.slow.borrow_mut().ask(Wanted::Video(work))? {
+            Done::Overlay(overlay) => overlay,
+            _ => None,
+        }
+    }
+
+    fn render_at_time(
+        &mut self,
+        document: DocumentId,
+        subtitles: &SubtitleDocument,
+        time_ms: i64,
+        width: u32,
+        height: u32,
+    ) -> Option<OverlayFrame> {
+        let resolved = GeneratedInPicture::on(self.generated.get(&document), subtitles);
+        let script = encode_ass(resolved.parts(), SaveOptions::default());
+        let look = if let Some(video) = self.video.as_ref() {
+            TitleLook {
+                renderers: video.live.active_subtitle_factory(),
+                fonts: video.live.subtitle_fonts(),
+            }
+        } else {
+            TitleLook {
+                renderers: Arc::clone(self.fallback_renderer.as_ref()?),
+                fonts: Vec::new(),
+            }
+        };
+        let work = VideoWork::Overlay {
+            titles: Titles {
+                script: script.into(),
+                times_ms: vec![time_ms],
+                look,
+            },
             width,
             height,
         };

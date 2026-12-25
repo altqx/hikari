@@ -304,6 +304,18 @@ export type HssPatchEdit = {
     all?: boolean;
 };
 
+/** An exact sRGB and ASS color sample with WCAG relative luminance. */
+export type VisualColorSample = {
+    /** Uppercase #RRGGBB hex string. */
+    srgb: string;
+    /** ASS BGR color tag value (&HBBGGRR&). */
+    ass: string;
+    r: number;
+    g: number;
+    b: number;
+    luminance: number;
+};
+
 /** The open Documents, in tab order, with the protected reference last. */
 export type DocumentsListParams = Record<string, never>;
 
@@ -3985,6 +3997,363 @@ export type DocumentCompareResult = {
     })[];
 };
 
+/** Samples exact sRGB (#RRGGBB), ASS (&HBBGGRR&), and WCAG luminance/contrast ratios at a pixel (x, y) or across a bounded rectangle directly from the decoded video frame. */
+export type VisualSampleFrameColorParams = {
+    /** 0-based frame index; mutually exclusive with timeMs. Defaults to the shown frame. */
+    frame?: number;
+    /** Video timestamp in milliseconds; mutually exclusive with frame. */
+    timeMs?: number;
+    /** Pixel X coordinate for single-pixel sampling. */
+    x?: number;
+    /** Pixel Y coordinate for single-pixel sampling. */
+    y?: number;
+    /** Bounded sampling rectangle inside the decoded frame. */
+    rect?: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    };
+    /** Composite subtitles before sampling; defaults to false. */
+    subtitles?: boolean;
+    /** Optional foreground color (#RRGGBB or &HBBGGRR&) for WCAG contrast checks. */
+    compareColor?: string;
+};
+
+export type VisualSampleFrameColorResult = {
+    frame: number;
+    timeMs: number | null;
+    frameWidth: number;
+    frameHeight: number;
+    mode: "pixel" | "rect";
+    sampleCount: number;
+    region: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    };
+    exact: VisualColorSample;
+    average: VisualColorSample;
+    median: VisualColorSample;
+    dominant: VisualColorSample;
+    contrast: {
+        relativeLuminance: number;
+        againstWhite: number;
+        againstBlack: number;
+        recommendedText: "#FFFFFF" | "#000000";
+        recommendedAssText: "&HFFFFFF&" | "&H000000&";
+        againstCompare?: number;
+        passesAA?: boolean;
+        passesAALarge?: boolean;
+        passesAAA?: boolean;
+    };
+};
+
+/** Renders a candidate or existing Line offscreen at script resolution through the active subtitle renderer without mutating the Document, returning exact pixel bounds, overflow flags, and optional collision metrics. */
+export type VisualMeasureTextBboxParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Existing Line to render (optionally overridden by text/style). */
+    lineId?: LineId;
+    /** Candidate ASS Line text to measure offscreen. */
+    text?: string;
+    /** Optional Style override for candidate measurement. */
+    style?: string;
+    layer?: number;
+    marginL?: number;
+    marginR?: number;
+    marginV?: number;
+    startMs?: number;
+    endMs?: number;
+    /** 0-based frame index; mutually exclusive with timeMs. */
+    frame?: number;
+    /** Render timestamp in milliseconds; mutually exclusive with frame. */
+    timeMs?: number;
+    /** Optional existing Line id to test pixel collision against. */
+    againstLineId?: LineId;
+    /** Optional script-resolution rectangle to test collision against. */
+    againstRect?: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    };
+};
+
+export type VisualMeasureTextBboxResult = {
+    document: DocumentId;
+    playResX: number;
+    playResY: number;
+    renderer: string | null;
+    frame: number | null;
+    timeMs: number | null;
+    empty: boolean;
+    bounds: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    } | null;
+    baseline: number | null;
+    overflowsFrame: boolean;
+    overflowEdges: {
+        left: boolean;
+        top: boolean;
+        right: boolean;
+        bottom: boolean;
+    };
+    collision?: {
+        collides: boolean;
+        intersection: {
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+        } | null;
+        overlapArea: number;
+        overlapRatio: number;
+        minDistancePx: number | null;
+        otherBounds: {
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+        } | null;
+    };
+};
+
+/** Computes exact ASS perspective transform tags (pos, org, fax, fay, frx, fry, frz, fscx, fscy) and a ready-to-apply override block from a 4-point convex target quad. */
+export type VisualSolvePerspectiveParams = {
+    /** Four target quad corners ordered top-left, top-right, bottom-right, bottom-left. */
+    corners: ({
+        x: number;
+        y: number;
+    })[];
+    /** Source rectangle width in script pixels. */
+    width?: number;
+    /** Source rectangle height in script pixels. */
+    height?: number;
+    /** Explicit source bounding rectangle. */
+    sourceRect?: {
+        x?: number;
+        y?: number;
+        width: number;
+        height: number;
+    };
+    /** Optional Document for PlayRes/LayoutResY and lineId lookup. */
+    document?: DocumentId;
+    /** Optional existing Line to measure as source geometry. */
+    lineId?: LineId;
+    /** How org is chosen; defaults to center. */
+    originMode?: "center" | "nofax" | "keep";
+    origin?: {
+        x: number;
+        y: number;
+    };
+    alignment?: number;
+    /** Optional camera focal distance override. */
+    screenZ?: number;
+};
+
+export type VisualSolvePerspectiveResult = {
+    pos: {
+        x: number;
+        y: number;
+    };
+    org: {
+        x: number;
+        y: number;
+    };
+    frx: number;
+    fry: number;
+    frz: number;
+    fax: number;
+    fay: number;
+    fscx: number;
+    fscy: number;
+    alignment: number;
+    screenZ: number;
+    overrideBlock: string;
+    reprojectedCorners: ({
+        x: number;
+        y: number;
+    })[];
+    maxReprojectionErrorPx: number;
+};
+
+/** Inspects attached motion tracks on the active Document and Project, returning track ids, frame ranges, transform channels, and summary statistics. */
+export type MotionInspectParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional track id filter. */
+    trackId?: string;
+    /** Include per-frame samples; defaults to false. */
+    includeFrames?: boolean;
+    /** Cap on returned frames when includeFrames is true; defaults to 120. */
+    maxFrames?: number;
+};
+
+export type MotionInspectResult = {
+    document: DocumentId;
+    revision: Revision;
+    total: number;
+    tracks: ({
+        id: string;
+        name: string;
+        source: string;
+        kind: "transform" | "perspective";
+        frameCount: number;
+        firstFrame?: number | null;
+        lastFrame?: number | null;
+        fps?: number | null;
+        width?: number;
+        height?: number;
+        sourceLineIds: LineId[];
+        channels: Record<string, unknown>;
+        stats: Record<string, unknown>;
+        frames?: unknown[];
+    })[];
+};
+
+/** Applies a 2D (translation/scale/rotation/clip) or 4-point perspective motion track to target Lines frame-by-frame with dryRun preview and single-step atomic undo. */
+export type MotionApplyTrackingParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Expected revision; defaults to current. */
+    revision?: Revision;
+    /** Target Line ids to track. */
+    lineIds: LineId[];
+    /** Id of an attached or document motion track. */
+    trackId?: string;
+    /** Raw After Effects 6.0 keyframe data or CC Power Pin 4-point corner data. */
+    trackData?: string;
+    /** Inline 2D transform frames ({x, y, scaleX?, scaleY?, rotation?}) or 4-point quads ({corners}). */
+    keyframes?: (Record<string, unknown>)[];
+    /** Tracking engine mode; defaults to auto. */
+    mode?: "auto" | "transform" | "perspective";
+    channels?: {
+        x?: boolean;
+        y?: boolean;
+        scale?: boolean;
+        rotation?: boolean;
+        rectClips?: boolean;
+        vectorClips?: boolean;
+        rectToVector?: boolean;
+        clipsOnly?: boolean;
+        absolute?: boolean;
+        origin?: boolean;
+        border?: boolean;
+        shadow?: boolean;
+        blur?: boolean;
+        linear?: boolean;
+        originMode?: "keep" | "center" | "nofax";
+        fitFlat?: boolean;
+        scaleBorders?: boolean;
+    };
+    /** 1-based reference frame inside the track; defaults to 1. */
+    referenceFrame?: number;
+    /** Optional constant frame rate override when no video is open. */
+    fps?: number;
+    sourceWidth?: number;
+    sourceHeight?: number;
+    /** Preview tracked lines without mutating the Document. */
+    dryRun?: boolean;
+    /** Undo step label. */
+    name?: string;
+};
+
+export type MotionApplyTrackingResult = {
+    document: DocumentId;
+    revision: Revision;
+    applied: boolean;
+    dryRun: boolean;
+    mode: "transform" | "perspective";
+    trackFrames: number;
+    sourceLines: number;
+    generatedLines: number;
+    sampleLines: ({
+        id: LineId;
+        startMs: number;
+        endMs: number;
+        text: string;
+    })[];
+};
+
+/** Traces a confined workspace image into clean ASS vector drawing commands or a node-effect graph block, with dryRun preview and single-step atomic undo. */
+export type NodeTraceImageParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Expected revision; defaults to current. */
+    revision?: Revision;
+    /** Granted file handle for the image. */
+    file?: string;
+    /** Granted folder handle containing path. */
+    folder?: string;
+    /** Relative path to the image inside folder (or the project folder). */
+    path?: string;
+    /** Emit ASS vector drawing lines or a node-effect graph block; defaults to drawing. */
+    outputMode?: "drawing" | "graph";
+    /** Image channel to trace; defaults to luma. */
+    channel?: "luma" | "alpha" | "red" | "green" | "blue";
+    /** Single-threshold silhouette or multi-level posterization; defaults to threshold. */
+    mode?: "threshold" | "levels";
+    threshold?: number;
+    levels?: number;
+    banded?: boolean;
+    cell?: number;
+    tolerance?: number;
+    blocky?: boolean;
+    invert?: boolean;
+    scale?: number;
+    drawingScale?: number;
+    position?: {
+        x: number;
+        y: number;
+    };
+    style?: string;
+    startMs?: number;
+    endMs?: number;
+    /** Optional Line id to replace in single-layer drawing mode. */
+    targetLineId?: LineId;
+    /** Optional name for the node graph block in graph mode. */
+    graphName?: string;
+    /** Trace and return preview without mutating the Document. */
+    dryRun?: boolean;
+    /** Undo step label. */
+    name?: string;
+};
+
+export type NodeTraceImageResult = {
+    document: DocumentId | null;
+    revision: Revision;
+    applied: boolean;
+    dryRun: boolean;
+    outputMode: "drawing" | "graph";
+    image: {
+        path: string;
+        width: number;
+        height: number;
+        scaledWidth: number;
+        scaledHeight: number;
+        sha256: string;
+    };
+    drawingScale: number;
+    layers: ({
+        level: number;
+        threshold: number;
+        contours: number;
+        drawingBytes: number;
+        drawing: string;
+        assText: string;
+    })[];
+    graphName?: string;
+    graphValid?: boolean;
+    graph?: Record<string, unknown>;
+    graphLineId?: LineId;
+    lineIds: LineId[];
+};
+
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
 export type ProjectChangedEvent = {
     project: Project;
@@ -4244,6 +4613,12 @@ export interface Operations {
     "grammar.check": { access: "read"; params: GrammarCheckParams; result: GrammarCheckResult };
     "japanese.tokenize": { access: "read"; params: JapaneseTokenizeParams; result: JapaneseTokenizeResult };
     "document.compare": { access: "read"; params: DocumentCompareParams; result: DocumentCompareResult };
+    "visual.sample_frame_color": { access: "read"; params: VisualSampleFrameColorParams; result: VisualSampleFrameColorResult };
+    "visual.measure_text_bbox": { access: "read"; params: VisualMeasureTextBboxParams; result: VisualMeasureTextBboxResult };
+    "visual.solve_perspective": { access: "read"; params: VisualSolvePerspectiveParams; result: VisualSolvePerspectiveResult };
+    "motion.inspect": { access: "read"; params: MotionInspectParams; result: MotionInspectResult };
+    "motion.apply_tracking": { access: "write"; params: MotionApplyTrackingParams; result: MotionApplyTrackingResult };
+    "node.trace_image": { access: "write"; params: NodeTraceImageParams; result: NodeTraceImageResult };
 }
 
 export type OperationName = keyof Operations;

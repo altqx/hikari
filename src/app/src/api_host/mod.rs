@@ -74,8 +74,8 @@ pub(crate) use plugin_git::call_slowly;
 use plugins::PluginsPort;
 pub(crate) use ports::project_list;
 use ports::{
-    AppCell, DocumentsPort, FilesPort, FontsPort, GrammarPort, PresencePort, ProjectPort,
-    ReviewPort, SettingsPort, SpellingPort, TranslationPort,
+    AppCell, DocumentsPort, FilesPort, FontsPort, GrammarPort, MotionPort, PresencePort,
+    ProjectPort, ReviewPort, SettingsPort, SpellingPort, TranslationPort,
 };
 use slow::{Done, SlowWork, Studio, Wanted};
 
@@ -314,6 +314,9 @@ fn with_plugin_reach<R>(
     };
     let mut render_port = RenderPort {
         video,
+        fallback_renderer: services
+            .as_ref()
+            .map(|services| Arc::clone(services.subtitle_renderer())),
         generated,
         slow,
     };
@@ -351,6 +354,7 @@ fn with_plugin_reach<R>(
         };
         let spelling_port = SpellingPort { cx: app };
         let mut grammar_port = GrammarPort { cx: app, slow };
+        let motion_port = MotionPort { cx: app };
         let mut presence_port = has_presence.then_some(PresencePort(app));
         let project_port = ProjectPort(app);
         let translation_port = TranslationPort { cx: app, paths };
@@ -414,6 +418,7 @@ fn with_plugin_reach<R>(
             karaoke: Some(&mut karaoke_port),
             effects: Some(&effects_port),
             typeset: Some(&effects_port),
+            motion: Some(&motion_port),
             fonts: Some(&fonts_port),
             spelling: Some(&spelling_port),
             grammar: Some(&mut grammar_port),

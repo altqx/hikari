@@ -27,6 +27,7 @@ hikari-line-measures = { path = "../line-measures" }
 hikari-lua-protocol = { path = "../lua-protocol" }
 hikari-matroska = { path = "../matroska" }
 hikari-media-helper.workspace = true
+hikari-motion-data = { path = "../motion-data" }
 hikari-node-effects = { path = "../node-effects" }
 hikari-override-tags = { path = "../override-tags" }
 hikari-plugin-protocol = { path = "../plugin-protocol" }

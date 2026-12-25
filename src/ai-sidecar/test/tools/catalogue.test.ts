@@ -214,6 +214,29 @@ describe("the tool catalogue", () => {
         }
     });
 
+    test("offers visual typesetting, motion tracking, and image tracing tools in lazy visual group", () => {
+        const visual = kOwn.entries.filter((e) => e.group === "visual");
+        expect(visual.map((e) => e.tool.name).sort()).toEqual([
+            "motion_apply_tracking", "motion_inspect", "node_trace_image",
+            "visual_measure_text_bbox", "visual_sample_frame_color", "visual_solve_perspective",
+        ]);
+        const byName = new Map(visual.map((e) => [e.tool.name, e.tool]));
+        for (const name of [
+            "visual_sample_frame_color", "visual_measure_text_bbox", "visual_solve_perspective", "motion_inspect",
+        ]) {
+            expect(byName.get(name)!.annotations).toEqual({
+                readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+            });
+            expect(byName.get(name)!.outputSchema?.type).toBe("object");
+        }
+        for (const name of ["motion_apply_tracking", "node_trace_image"]) {
+            expect(byName.get(name)!.annotations).toEqual({
+                readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false,
+            });
+            expect(byName.get(name)!.outputSchema?.type).toBe("object");
+        }
+    });
+
     test("offers the macro list but no plugin-only operation and no raw frame batches", () => {
         const names = kOwn.entries.map((e) => e.tool.name);
         expect(kOwn.entries.find((e) => e.tool.name === "automation_macros")!.group).toBe("automation");

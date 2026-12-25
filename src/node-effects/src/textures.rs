@@ -1366,6 +1366,209 @@ fn drawing_of(loops: &[Vec<Pt>], scale: i32) -> Option<String> {
     (area > 0).then_some(out)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageTraceChannel {
+    Luma,
+    Alpha,
+    Red,
+    Green,
+    Blue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ImageTraceMode {
+    Threshold(f64),
+    Levels { levels: usize, banded: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImageTraceConfig {
+    pub channel: ImageTraceChannel,
+    pub mode: ImageTraceMode,
+    pub scale_percent: f64,
+    pub cell: f64,
+    pub tolerance: f64,
+    pub blocky: bool,
+    pub invert: bool,
+    pub drawing_scale: i32,
+}
+
+impl Default for ImageTraceConfig {
+    fn default() -> Self {
+        Self {
+            channel: ImageTraceChannel::Luma,
+            mode: ImageTraceMode::Threshold(0.5),
+            scale_percent: 100.0,
+            cell: 4.0,
+            tolerance: 1.5,
+            blocky: false,
+            invert: false,
+            drawing_scale: 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageTraceError {
+    TooManySamples,
+    TooManyPieces,
+    LineTooLarge { bytes: usize, limit: usize },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageTraceLayer {
+    pub level: usize,
+    pub threshold: f64,
+    pub drawing: String,
+    pub drawing_bytes: usize,
+    pub contours: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageTraceOutput {
+    pub width: u32,
+    pub height: u32,
+    pub scaled_width: f64,
+    pub scaled_height: f64,
+    pub sha256: String,
+    pub drawing_scale: i32,
+    pub layers: Vec<ImageTraceLayer>,
+}
+
+/// Traces a decoded raster image using the `#1626` `textures.image` sampler and contour tracer.
+pub fn trace_decoded_image(
+    image: Arc<DecodedImage>,
+    config: &ImageTraceConfig,
+) -> Result<ImageTraceOutput, ImageTraceError> {
+    let channel = match config.channel {
+        ImageTraceChannel::Luma => ImageChannel::Luma,
+        ImageTraceChannel::Alpha => ImageChannel::Alpha,
+        ImageTraceChannel::Red => ImageChannel::Red,
+        ImageTraceChannel::Green => ImageChannel::Green,
+        ImageTraceChannel::Blue => ImageChannel::Blue,
+    };
+    let scale_percent = config.scale_percent.clamp(1.0, 1000.0);
+    let scale_factor = scale_percent / 100.0;
+    let scaled_width = f64::from(image.width) * scale_factor;
+    let scaled_height = f64::from(image.height) * scale_factor;
+    let width = image.width;
+    let height = image.height;
+    let sha256 = image.sha256.clone();
+
+    let source = Texture::Source {
+        fields: TextureFields::Image {
+            image,
+            scale: scale_percent,
+            channel,
+            repeat: ImageRepeat::None,
+            unit_space: false,
+        },
+        seed: 0,
+        time: 0.0,
+        origin: Pt::default(),
+    };
+    let texture = if config.invert {
+        Texture::Adjust {
+            low: 0.0,
+            high: 1.0,
+            invert: true,
+            input: Box::new(source),
+        }
+    } else {
+        source
+    };
+
+    let region = Rect {
+        left: 0.0,
+        top: 0.0,
+        right: scaled_width,
+        bottom: scaled_height,
+    };
+    let drawing_scale = config.drawing_scale.clamp(1, 4);
+    let cell = config.cell.clamp(0.5, 64.0);
+    let tolerance = config.tolerance.clamp(0.0, 32.0);
+    let map_refusal = |refusal| match refusal {
+        TraceRefusal::TooManySamples => ImageTraceError::TooManySamples,
+        TraceRefusal::TooManyPieces => ImageTraceError::TooManyPieces,
+    };
+
+    let mut layers = Vec::new();
+    match config.mode {
+        ImageTraceMode::Threshold(thr) => {
+            let thr = thr.clamp(0.0, 1.0);
+            let options = TraceOptions {
+                levels: 1,
+                cell,
+                tolerance,
+                blocky: config.blocky,
+                banded: false,
+                scale: drawing_scale,
+            };
+            if let Some(drawing) =
+                trace_above(&texture, region, thr, &options).map_err(map_refusal)?
+            {
+                let drawing_bytes = drawing.len();
+                if drawing_bytes > MAX_GENERATED_LINE_BYTES {
+                    return Err(ImageTraceError::LineTooLarge {
+                        bytes: drawing_bytes,
+                        limit: MAX_GENERATED_LINE_BYTES,
+                    });
+                }
+                let contours = drawing.bytes().filter(|&b| b == b'm').count();
+                layers.push(ImageTraceLayer {
+                    level: 1,
+                    threshold: thr,
+                    drawing,
+                    drawing_bytes,
+                    contours,
+                });
+            }
+        }
+        ImageTraceMode::Levels { levels, banded } => {
+            let count = levels.clamp(1, 16);
+            let options = TraceOptions {
+                levels: count,
+                cell,
+                tolerance,
+                blocky: config.blocky,
+                banded,
+                scale: drawing_scale,
+            };
+            let traced = trace_levels(&texture, region, &options).map_err(map_refusal)?;
+            for (idx, maybe_drawing) in traced.into_iter().enumerate() {
+                let Some(drawing) = maybe_drawing else {
+                    continue;
+                };
+                let drawing_bytes = drawing.len();
+                if drawing_bytes > MAX_GENERATED_LINE_BYTES {
+                    return Err(ImageTraceError::LineTooLarge {
+                        bytes: drawing_bytes,
+                        limit: MAX_GENERATED_LINE_BYTES,
+                    });
+                }
+                let contours = drawing.bytes().filter(|&b| b == b'm').count();
+                layers.push(ImageTraceLayer {
+                    level: idx + 1,
+                    threshold: threshold(idx + 1, count),
+                    drawing,
+                    drawing_bytes,
+                    contours,
+                });
+            }
+        }
+    }
+
+    Ok(ImageTraceOutput {
+        width,
+        height,
+        scaled_width,
+        scaled_height,
+        sha256,
+        drawing_scale,
+        layers,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

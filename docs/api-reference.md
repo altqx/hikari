@@ -165,6 +165,12 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `grammar.check` | read | 1 | 0.1.0 | Runs deterministic grammar checks over subtitle Lines with ASS override tags stripped, returning visible-text spans, rule IDs, messages, and ranked suggestions. |
 | `japanese.tokenize` | read | 1 | 0.1.0 | Runs MeCab Japanese morphological analysis over text or Document Lines, returning tokens (surface, katakana reading, hiragana, lemma, POS) plus furigana and karaoke syllable splits. |
 | `document.compare` | read | 1 | 0.1.0 | Semantically compares a Document against another open Document or confined workspace subtitle file, returning aligned line-level changes and field deltas. |
+| `visual.sample_frame_color` | read | 1 | 0.1.0 | Samples exact sRGB (#RRGGBB), ASS (&HBBGGRR&), and WCAG luminance/contrast ratios at a pixel (x, y) or across a bounded rectangle directly from the decoded video frame. |
+| `visual.measure_text_bbox` | read | 1 | 0.1.0 | Renders a candidate or existing Line offscreen at script resolution through the active subtitle renderer without mutating the Document, returning exact pixel bounds, overflow flags, and optional collision metrics. |
+| `visual.solve_perspective` | read | 1 | 0.1.0 | Computes exact ASS perspective transform tags (pos, org, fax, fay, frx, fry, frz, fscx, fscy) and a ready-to-apply override block from a 4-point convex target quad. |
+| `motion.inspect` | read | 1 | 0.1.0 | Inspects attached motion tracks on the active Document and Project, returning track ids, frame ranges, transform channels, and summary statistics. |
+| `motion.apply_tracking` | write | 1 | 0.1.0 | Applies a 2D (translation/scale/rotation/clip) or 4-point perspective motion track to target Lines frame-by-frame with dryRun preview and single-step atomic undo. |
+| `node.trace_image` | write | 1 | 0.1.0 | Traces a confined workspace image into clean ASS vector drawing commands or a node-effect graph block, with dryRun preview and single-step atomic undo. |
 
 ### `documents.list`
 
@@ -4383,6 +4389,334 @@ Semantically compares a Document against another open Document or confined works
 | `changes[].line.actor` | string | yes |  |
 | `changes[].line.text` | string | yes |  |
 
+### `visual.sample_frame_color`
+
+Read. Since version 1.
+
+Samples exact sRGB (#RRGGBB), ASS (&HBBGGRR&), and WCAG luminance/contrast ratios at a pixel (x, y) or across a bounded rectangle directly from the decoded video frame.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `frame` | integer |  | 0-based frame index; mutually exclusive with timeMs. Defaults to the shown frame. At least 0. |
+| `timeMs` | integer |  | Video timestamp in milliseconds; mutually exclusive with frame. At least 0. |
+| `x` | integer |  | Pixel X coordinate for single-pixel sampling. At least 0. |
+| `y` | integer |  | Pixel Y coordinate for single-pixel sampling. At least 0. |
+| `rect` | object |  | Bounded sampling rectangle inside the decoded frame. |
+| `rect.x` | integer | yes | At least 0. |
+| `rect.y` | integer | yes | At least 0. |
+| `rect.width` | integer | yes | At least 1. |
+| `rect.height` | integer | yes | At least 1. |
+| `subtitles` | boolean |  | Composite subtitles before sampling; defaults to false. |
+| `compareColor` | string |  | Optional foreground color (#RRGGBB or &HBBGGRR&) for WCAG contrast checks. 1 to 32 characters. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `frame` | integer | yes | At least 0. |
+| `timeMs` | integer or null | yes |  |
+| `frameWidth` | integer | yes | At least 1. |
+| `frameHeight` | integer | yes | At least 1. |
+| `mode` | one of `pixel` or `rect` | yes |  |
+| `sampleCount` | integer | yes | At least 1. |
+| `region` | object | yes |  |
+| `region.x` | integer | yes | At least 0. |
+| `region.y` | integer | yes | At least 0. |
+| `region.width` | integer | yes | At least 1. |
+| `region.height` | integer | yes | At least 1. |
+| `exact` | [VisualColorSample](#visualcolorsample) | yes |  |
+| `average` | [VisualColorSample](#visualcolorsample) | yes |  |
+| `median` | [VisualColorSample](#visualcolorsample) | yes |  |
+| `dominant` | [VisualColorSample](#visualcolorsample) | yes |  |
+| `contrast` | object | yes |  |
+| `contrast.relativeLuminance` | number | yes |  |
+| `contrast.againstWhite` | number | yes |  |
+| `contrast.againstBlack` | number | yes |  |
+| `contrast.recommendedText` | one of `#FFFFFF` or `#000000` | yes |  |
+| `contrast.recommendedAssText` | one of `&HFFFFFF&` or `&H000000&` | yes |  |
+| `contrast.againstCompare` | number |  |  |
+| `contrast.passesAA` | boolean |  |  |
+| `contrast.passesAALarge` | boolean |  |  |
+| `contrast.passesAAA` | boolean |  |  |
+
+### `visual.measure_text_bbox`
+
+Read. Since version 1.
+
+Renders a candidate or existing Line offscreen at script resolution through the active subtitle renderer without mutating the Document, returning exact pixel bounds, overflow flags, and optional collision metrics.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `lineId` | [LineId](#lineid) |  | Existing Line to render (optionally overridden by text/style). |
+| `text` | string |  | Candidate ASS Line text to measure offscreen. |
+| `style` | string |  | Optional Style override for candidate measurement. |
+| `layer` | integer |  |  |
+| `marginL` | integer |  |  |
+| `marginR` | integer |  |  |
+| `marginV` | integer |  |  |
+| `startMs` | integer |  | At least 0. |
+| `endMs` | integer |  | At least 0. |
+| `frame` | integer |  | 0-based frame index; mutually exclusive with timeMs. At least 0. |
+| `timeMs` | integer |  | Render timestamp in milliseconds; mutually exclusive with frame. At least 0. |
+| `againstLineId` | [LineId](#lineid) |  | Optional existing Line id to test pixel collision against. |
+| `againstRect` | object |  | Optional script-resolution rectangle to test collision against. |
+| `againstRect.x` | integer | yes |  |
+| `againstRect.y` | integer | yes |  |
+| `againstRect.width` | integer | yes | At least 1. |
+| `againstRect.height` | integer | yes | At least 1. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `playResX` | integer | yes | At least 1. |
+| `playResY` | integer | yes | At least 1. |
+| `renderer` | string or null | yes |  |
+| `frame` | integer or null | yes |  |
+| `timeMs` | integer or null | yes |  |
+| `empty` | boolean | yes |  |
+| `bounds` | object or null | yes |  |
+| `baseline` | number or null | yes |  |
+| `overflowsFrame` | boolean | yes |  |
+| `overflowEdges` | object | yes |  |
+| `overflowEdges.left` | boolean | yes |  |
+| `overflowEdges.top` | boolean | yes |  |
+| `overflowEdges.right` | boolean | yes |  |
+| `overflowEdges.bottom` | boolean | yes |  |
+| `collision` | object |  |  |
+| `collision.collides` | boolean | yes |  |
+| `collision.intersection` | object or null | yes |  |
+| `collision.overlapArea` | integer | yes | At least 0. |
+| `collision.overlapRatio` | number | yes | At least 0. |
+| `collision.minDistancePx` | number or null | yes |  |
+| `collision.otherBounds` | object or null | yes |  |
+
+### `visual.solve_perspective`
+
+Read. Since version 1.
+
+Computes exact ASS perspective transform tags (pos, org, fax, fay, frx, fry, frz, fscx, fscy) and a ready-to-apply override block from a 4-point convex target quad.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `corners` | array of objects | yes | Four target quad corners ordered top-left, top-right, bottom-right, bottom-left. 4 to 4 items. |
+| `corners[].x` | number | yes |  |
+| `corners[].y` | number | yes |  |
+| `width` | number |  | Source rectangle width in script pixels. |
+| `height` | number |  | Source rectangle height in script pixels. |
+| `sourceRect` | object |  | Explicit source bounding rectangle. |
+| `sourceRect.x` | number |  |  |
+| `sourceRect.y` | number |  |  |
+| `sourceRect.width` | number | yes |  |
+| `sourceRect.height` | number | yes |  |
+| `document` | [DocumentId](#documentid) |  | Optional Document for PlayRes/LayoutResY and lineId lookup. |
+| `lineId` | [LineId](#lineid) |  | Optional existing Line to measure as source geometry. |
+| `originMode` | one of `center`, `nofax` or `keep` |  | How org is chosen; defaults to center. |
+| `origin` | object |  |  |
+| `origin.x` | number | yes |  |
+| `origin.y` | number | yes |  |
+| `alignment` | integer |  | From 1 to 9. |
+| `screenZ` | number |  | Optional camera focal distance override. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `pos` | object | yes |  |
+| `pos.x` | number | yes |  |
+| `pos.y` | number | yes |  |
+| `org` | object | yes |  |
+| `org.x` | number | yes |  |
+| `org.y` | number | yes |  |
+| `frx` | number | yes |  |
+| `fry` | number | yes |  |
+| `frz` | number | yes |  |
+| `fax` | number | yes |  |
+| `fay` | number | yes |  |
+| `fscx` | number | yes |  |
+| `fscy` | number | yes |  |
+| `alignment` | integer | yes | From 1 to 9. |
+| `screenZ` | number | yes |  |
+| `overrideBlock` | string | yes |  |
+| `reprojectedCorners` | array of objects | yes |  |
+| `reprojectedCorners[].x` | number | yes |  |
+| `reprojectedCorners[].y` | number | yes |  |
+| `maxReprojectionErrorPx` | number | yes |  |
+
+### `motion.inspect`
+
+Read. Since version 1.
+
+Inspects attached motion tracks on the active Document and Project, returning track ids, frame ranges, transform channels, and summary statistics.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `trackId` | string |  | Optional track id filter. Not empty. |
+| `includeFrames` | boolean |  | Include per-frame samples; defaults to false. |
+| `maxFrames` | integer |  | Cap on returned frames when includeFrames is true; defaults to 120. From 1 to 1000. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `total` | integer | yes | At least 0. |
+| `tracks` | array of objects | yes |  |
+| `tracks[].id` | string | yes |  |
+| `tracks[].name` | string | yes |  |
+| `tracks[].source` | string | yes |  |
+| `tracks[].kind` | one of `transform` or `perspective` | yes |  |
+| `tracks[].frameCount` | integer | yes | At least 0. |
+| `tracks[].firstFrame` | integer or null |  |  |
+| `tracks[].lastFrame` | integer or null |  |  |
+| `tracks[].fps` | number or null |  |  |
+| `tracks[].width` | integer |  |  |
+| `tracks[].height` | integer |  |  |
+| `tracks[].sourceLineIds` | array of [LineId](#lineid) | yes |  |
+| `tracks[].channels` | object | yes |  |
+| `tracks[].stats` | object | yes |  |
+| `tracks[].frames` | array |  |  |
+
+### `motion.apply_tracking`
+
+Write. Since version 1.
+
+Applies a 2D (translation/scale/rotation/clip) or 4-point perspective motion track to target Lines frame-by-frame with dryRun preview and single-step atomic undo.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `revision` | [Revision](#revision) |  | Expected revision; defaults to current. |
+| `lineIds` | array of [LineId](#lineid) | yes | Target Line ids to track. 1 to 200 items. |
+| `trackId` | string |  | Id of an attached or document motion track. Not empty. |
+| `trackData` | string |  | Raw After Effects 6.0 keyframe data or CC Power Pin 4-point corner data. Not empty. |
+| `keyframes` | array of object |  | Inline 2D transform frames ({x, y, scaleX?, scaleY?, rotation?}) or 4-point quads ({corners}). 1 to 10000 items. |
+| `mode` | one of `auto`, `transform` or `perspective` |  | Tracking engine mode; defaults to auto. |
+| `channels` | object |  |  |
+| `channels.x` | boolean |  |  |
+| `channels.y` | boolean |  |  |
+| `channels.scale` | boolean |  |  |
+| `channels.rotation` | boolean |  |  |
+| `channels.rectClips` | boolean |  |  |
+| `channels.vectorClips` | boolean |  |  |
+| `channels.rectToVector` | boolean |  |  |
+| `channels.clipsOnly` | boolean |  |  |
+| `channels.absolute` | boolean |  |  |
+| `channels.origin` | boolean |  |  |
+| `channels.border` | boolean |  |  |
+| `channels.shadow` | boolean |  |  |
+| `channels.blur` | boolean |  |  |
+| `channels.linear` | boolean |  |  |
+| `channels.originMode` | one of `keep`, `center` or `nofax` |  |  |
+| `channels.fitFlat` | boolean |  |  |
+| `channels.scaleBorders` | boolean |  |  |
+| `referenceFrame` | integer |  | 1-based reference frame inside the track; defaults to 1. At least 1. |
+| `fps` | number |  | Optional constant frame rate override when no video is open. |
+| `sourceWidth` | integer |  | At least 1. |
+| `sourceHeight` | integer |  | At least 1. |
+| `dryRun` | boolean |  | Preview tracked lines without mutating the Document. |
+| `name` | string |  | Undo step label. 1 to 200 characters. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `applied` | boolean | yes |  |
+| `dryRun` | boolean | yes |  |
+| `mode` | one of `transform` or `perspective` | yes |  |
+| `trackFrames` | integer | yes | At least 0. |
+| `sourceLines` | integer | yes | At least 0. |
+| `generatedLines` | integer | yes | At least 0. |
+| `sampleLines` | array of objects | yes |  |
+| `sampleLines[].id` | [LineId](#lineid) | yes |  |
+| `sampleLines[].startMs` | integer | yes |  |
+| `sampleLines[].endMs` | integer | yes |  |
+| `sampleLines[].text` | string | yes |  |
+
+### `node.trace_image`
+
+Write. Since version 1.
+
+Traces a confined workspace image into clean ASS vector drawing commands or a node-effect graph block, with dryRun preview and single-step atomic undo.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `revision` | [Revision](#revision) |  | Expected revision; defaults to current. |
+| `file` | string |  | Granted file handle for the image. Not empty. |
+| `folder` | string |  | Granted folder handle containing path. Not empty. |
+| `path` | string |  | Relative path to the image inside folder (or the project folder). Not empty. |
+| `outputMode` | one of `drawing` or `graph` |  | Emit ASS vector drawing lines or a node-effect graph block; defaults to drawing. |
+| `channel` | one of `luma`, `alpha`, `red`, `green` or `blue` |  | Image channel to trace; defaults to luma. |
+| `mode` | one of `threshold` or `levels` |  | Single-threshold silhouette or multi-level posterization; defaults to threshold. |
+| `threshold` | number |  | From 0 to 1. |
+| `levels` | integer |  | From 2 to 16. |
+| `banded` | boolean |  |  |
+| `cell` | number |  | From 0.5 to 64. |
+| `tolerance` | number |  | From 0 to 32. |
+| `blocky` | boolean |  |  |
+| `invert` | boolean |  |  |
+| `scale` | number |  | From 1 to 1000. |
+| `drawingScale` | integer |  | From 1 to 4. |
+| `position` | object |  |  |
+| `position.x` | number | yes |  |
+| `position.y` | number | yes |  |
+| `style` | string |  | Not empty. |
+| `startMs` | integer |  | At least 0. |
+| `endMs` | integer |  | At least 0. |
+| `targetLineId` | [LineId](#lineid) |  | Optional Line id to replace in single-layer drawing mode. |
+| `graphName` | string |  | Optional name for the node graph block in graph mode. 1 to 120 characters. |
+| `dryRun` | boolean |  | Trace and return preview without mutating the Document. |
+| `name` | string |  | Undo step label. 1 to 200 characters. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) or null | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `applied` | boolean | yes |  |
+| `dryRun` | boolean | yes |  |
+| `outputMode` | one of `drawing` or `graph` | yes |  |
+| `image` | object | yes |  |
+| `image.path` | string | yes |  |
+| `image.width` | integer | yes | At least 1. |
+| `image.height` | integer | yes | At least 1. |
+| `image.scaledWidth` | number | yes |  |
+| `image.scaledHeight` | number | yes |  |
+| `image.sha256` | string | yes |  |
+| `drawingScale` | integer | yes | From 1 to 4. |
+| `layers` | array of objects | yes |  |
+| `layers[].level` | integer | yes | At least 1. |
+| `layers[].threshold` | number | yes |  |
+| `layers[].contours` | integer | yes | At least 0. |
+| `layers[].drawingBytes` | integer | yes | At least 0. |
+| `layers[].drawing` | string | yes |  |
+| `layers[].assText` | string | yes |  |
+| `graphName` | string |  |  |
+| `graphValid` | boolean |  |  |
+| `graph` | object |  |  |
+| `graphLineId` | [LineId](#lineid) |  |  |
+| `lineIds` | array of [LineId](#lineid) | yes |  |
+
 ## Events
 
 ### `project.changed`
@@ -4962,3 +5296,16 @@ One of:
 | `search` | string | yes | Not empty. |
 | `replace` | string | yes |  |
 | `all` | boolean |  |  |
+
+### VisualColorSample
+
+An exact sRGB and ASS color sample with WCAG relative luminance.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `srgb` | string | yes | Uppercase #RRGGBB hex string. |
+| `ass` | string | yes | ASS BGR color tag value (&HBBGGRR&). |
+| `r` | integer | yes | From 0 to 255. |
+| `g` | integer | yes | From 0 to 255. |
+| `b` | integer | yes | From 0 to 255. |
+| `luminance` | number | yes | From 0 to 1. |

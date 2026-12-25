@@ -40,6 +40,7 @@ mod translation_ops;
 mod typeset_ops;
 pub mod undo_groups;
 mod vcs_ops;
+mod visual_ops;
 mod write_ops;
 
 pub use clip_store::{
@@ -68,18 +69,18 @@ pub use hikari_vcs::{
 };
 pub use host::{
     APP_SETTINGS, AiReviewHost, AlignHost, AlignRequest, AlignResult, AlignedWord, ApiHost,
-    AudioInfo, AudioPeaks, AudioPeaksError, AutomationHost, BurnClipRequest, BurnModeChoice,
-    BurnRendererChoice, CollectedMuxFont, CollectedMuxFonts, CommandHost, CommandState,
-    DialogAnswer, DialogControlInfo, DocumentHost, EffectsHost, ExtractAudioRequest, FileHost,
-    FontHost, FormatInfo, GitHost, GrammarHost, GrammarHostError, KaraokeHost,
+    AttachedMotionTrack, AudioInfo, AudioPeaks, AudioPeaksError, AutomationHost, BurnClipRequest,
+    BurnModeChoice, BurnRendererChoice, CollectedMuxFont, CollectedMuxFonts, CommandHost,
+    CommandState, DialogAnswer, DialogControlInfo, DocumentHost, EffectsHost, ExtractAudioRequest,
+    FileHost, FontHost, FormatInfo, GitHost, GrammarHost, GrammarHostError, KaraokeHost,
     KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest,
-    MacroStart, MediaHost, MediaInspectRequest, MediaMuxHost, MediaStreamInfo, MuxJobSpec,
-    OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect, PluginCommandInfo,
-    PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost, ProgramCall,
-    ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, SettingInfo, SettingRefusal,
-    SettingsHost, SmallFrames, SpellingHost, SpellingHostError, StagedFile, StatusItemChange,
-    StatusItemSet, TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData,
-    VideoFrameRequest, WorkspaceDocument,
+    MacroStart, MediaHost, MediaInspectRequest, MediaMuxHost, MediaStreamInfo, MotionHost,
+    MotionTrackKind, MuxJobSpec, OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect,
+    PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost,
+    ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, SettingInfo,
+    SettingRefusal, SettingsHost, SmallFrames, SpellingHost, SpellingHostError, StagedFile,
+    StatusItemChange, StatusItemSet, TemplatePreviewOutcome, TranslationHost, TypesetHost,
+    VideoFrameData, VideoFrameRequest, WorkspaceDocument,
 };
 pub use kept_files::{Kept, KeptFiles, ProjectList};
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};

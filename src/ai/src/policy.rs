@@ -224,6 +224,7 @@ pub const READ_OPERATIONS: &[&str] = &[
     "media.burn_clip",
     "media.extract_audio",
     "media.inspect",
+    "motion.inspect",
     "mux.plan",
     "nodes.catalogue",
     "nodes.validate",
@@ -265,6 +266,9 @@ pub const READ_OPERATIONS: &[&str] = &[
     "video.ink_bounds",
     "video.keyframes",
     "video.time_of_frame",
+    "visual.measure_text_bbox",
+    "visual.sample_frame_color",
+    "visual.solve_perspective",
 ];
 
 pub const VIEW_WRITES: &[&str] = &[

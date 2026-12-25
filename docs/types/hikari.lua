@@ -322,6 +322,15 @@ function Change:set_info(key, value) end
 ---One targeted edit to a .hss source document.
 ---@alias hikari.HssPatchEdit { op: "replace_block", id: string, source: string }|{ op: "upsert_block", source: string, id?: string, afterId?: string }|{ op: "delete_block", id: string }|{ op: "replace_lines", startLine: integer, endLine: integer, text: string }|{ op: "replace_text", search: string, replace: string, all?: boolean }
 
+---An exact sRGB and ASS color sample with WCAG relative luminance.
+---@class hikari.VisualColorSample
+---@field srgb string Uppercase #RRGGBB hex string.
+---@field ass string ASS BGR color tag value (&HBBGGRR&).
+---@field r integer
+---@field g integer
+---@field b integer
+---@field luminance number
+
 ---The params of documents.list.
 ---@alias hikari.DocumentsListParams table<string, any>
 
@@ -2448,6 +2457,180 @@ function Change:set_info(key, value) end
 ---@field truncated boolean
 ---@field changes { kind: "added"|"removed"|"modified", baseLineId?: hikari.LineId, baseIndex?: integer, otherLineId?: hikari.LineId, otherIndex?: integer, fields?: { field: string, before: string|integer|boolean, after: string|integer|boolean }[], textDiff?: { baseSpans: integer[][], otherSpans: integer[][] }, line?: { comment: boolean, layer: integer, start: integer, end: integer, style: string, actor: string, text: string } }[]
 
+---The params of visual.sample_frame_color.
+---@class hikari.VisualSampleFrameColorParams
+---@field frame? integer 0-based frame index; mutually exclusive with timeMs. Defaults to the shown frame.
+---@field timeMs? integer Video timestamp in milliseconds; mutually exclusive with frame.
+---@field x? integer Pixel X coordinate for single-pixel sampling.
+---@field y? integer Pixel Y coordinate for single-pixel sampling.
+---@field rect? { x: integer, y: integer, width: integer, height: integer } Bounded sampling rectangle inside the decoded frame.
+---@field subtitles? boolean Composite subtitles before sampling; defaults to false.
+---@field compareColor? string Optional foreground color (#RRGGBB or &HBBGGRR&) for WCAG contrast checks.
+
+---The result of visual.sample_frame_color.
+---@class hikari.VisualSampleFrameColorResult
+---@field frame integer
+---@field timeMs integer|hikari.Null
+---@field frameWidth integer
+---@field frameHeight integer
+---@field mode "pixel"|"rect"
+---@field sampleCount integer
+---@field region { x: integer, y: integer, width: integer, height: integer }
+---@field exact hikari.VisualColorSample
+---@field average hikari.VisualColorSample
+---@field median hikari.VisualColorSample
+---@field dominant hikari.VisualColorSample
+---@field contrast { relativeLuminance: number, againstWhite: number, againstBlack: number, recommendedText: "#FFFFFF"|"#000000", recommendedAssText: "&HFFFFFF&"|"&H000000&", againstCompare?: number, passesAA?: boolean, passesAALarge?: boolean, passesAAA?: boolean }
+
+---The params of visual.measure_text_bbox.
+---@class hikari.VisualMeasureTextBboxParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field lineId? hikari.LineId Existing Line to render (optionally overridden by text/style).
+---@field text? string Candidate ASS Line text to measure offscreen.
+---@field style? string Optional Style override for candidate measurement.
+---@field layer? integer
+---@field marginL? integer
+---@field marginR? integer
+---@field marginV? integer
+---@field startMs? integer
+---@field endMs? integer
+---@field frame? integer 0-based frame index; mutually exclusive with timeMs.
+---@field timeMs? integer Render timestamp in milliseconds; mutually exclusive with frame.
+---@field againstLineId? hikari.LineId Optional existing Line id to test pixel collision against.
+---@field againstRect? { x: integer, y: integer, width: integer, height: integer } Optional script-resolution rectangle to test collision against.
+
+---The result of visual.measure_text_bbox.
+---@class hikari.VisualMeasureTextBboxResult
+---@field document hikari.DocumentId
+---@field playResX integer
+---@field playResY integer
+---@field renderer string|hikari.Null
+---@field frame integer|hikari.Null
+---@field timeMs integer|hikari.Null
+---@field empty boolean
+---@field bounds { x: integer, y: integer, width: integer, height: integer }|hikari.Null
+---@field baseline number|hikari.Null
+---@field overflowsFrame boolean
+---@field overflowEdges { left: boolean, top: boolean, right: boolean, bottom: boolean }
+---@field collision? { collides: boolean, intersection: { x: integer, y: integer, width: integer, height: integer }|hikari.Null, overlapArea: integer, overlapRatio: number, minDistancePx: number|hikari.Null, otherBounds: { x: integer, y: integer, width: integer, height: integer }|hikari.Null }
+
+---The params of visual.solve_perspective.
+---@class hikari.VisualSolvePerspectiveParams
+---@field corners { x: number, y: number }[] Four target quad corners ordered top-left, top-right, bottom-right, bottom-left.
+---@field width? number Source rectangle width in script pixels.
+---@field height? number Source rectangle height in script pixels.
+---@field sourceRect? { x?: number, y?: number, width: number, height: number } Explicit source bounding rectangle.
+---@field document? hikari.DocumentId Optional Document for PlayRes/LayoutResY and lineId lookup.
+---@field lineId? hikari.LineId Optional existing Line to measure as source geometry.
+---@field originMode? "center"|"nofax"|"keep" How org is chosen; defaults to center.
+---@field origin? { x: number, y: number }
+---@field alignment? integer
+---@field screenZ? number Optional camera focal distance override.
+
+---The result of visual.solve_perspective.
+---@class hikari.VisualSolvePerspectiveResult
+---@field pos { x: number, y: number }
+---@field org { x: number, y: number }
+---@field frx number
+---@field fry number
+---@field frz number
+---@field fax number
+---@field fay number
+---@field fscx number
+---@field fscy number
+---@field alignment integer
+---@field screenZ number
+---@field overrideBlock string
+---@field reprojectedCorners { x: number, y: number }[]
+---@field maxReprojectionErrorPx number
+
+---The params of motion.inspect.
+---@class hikari.MotionInspectParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field trackId? string Optional track id filter.
+---@field includeFrames? boolean Include per-frame samples; defaults to false.
+---@field maxFrames? integer Cap on returned frames when includeFrames is true; defaults to 120.
+
+---The result of motion.inspect.
+---@class hikari.MotionInspectResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field total integer
+---@field tracks { id: string, name: string, source: string, kind: "transform"|"perspective", frameCount: integer, firstFrame?: integer|hikari.Null, lastFrame?: integer|hikari.Null, fps?: number|hikari.Null, width?: integer, height?: integer, sourceLineIds: hikari.LineId[], channels: table<string, any>, stats: table<string, any>, frames?: any[] }[]
+
+---The params of motion.apply_tracking.
+---@class hikari.MotionApplyTrackingParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field revision? hikari.Revision Expected revision; defaults to current.
+---@field lineIds hikari.LineId[] Target Line ids to track.
+---@field trackId? string Id of an attached or document motion track.
+---@field trackData? string Raw After Effects 6.0 keyframe data or CC Power Pin 4-point corner data.
+---@field keyframes? table<string, any>[] Inline 2D transform frames ({x, y, scaleX?, scaleY?, rotation?}) or 4-point quads ({corners}).
+---@field mode? "auto"|"transform"|"perspective" Tracking engine mode; defaults to auto.
+---@field channels? { x?: boolean, y?: boolean, scale?: boolean, rotation?: boolean, rectClips?: boolean, vectorClips?: boolean, rectToVector?: boolean, clipsOnly?: boolean, absolute?: boolean, origin?: boolean, border?: boolean, shadow?: boolean, blur?: boolean, linear?: boolean, originMode?: "keep"|"center"|"nofax", fitFlat?: boolean, scaleBorders?: boolean }
+---@field referenceFrame? integer 1-based reference frame inside the track; defaults to 1.
+---@field fps? number Optional constant frame rate override when no video is open.
+---@field sourceWidth? integer
+---@field sourceHeight? integer
+---@field dryRun? boolean Preview tracked lines without mutating the Document.
+---@field name? string Undo step label.
+
+---The result of motion.apply_tracking.
+---@class hikari.MotionApplyTrackingResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field applied boolean
+---@field dryRun boolean
+---@field mode "transform"|"perspective"
+---@field trackFrames integer
+---@field sourceLines integer
+---@field generatedLines integer
+---@field sampleLines { id: hikari.LineId, startMs: integer, endMs: integer, text: string }[]
+
+---The params of node.trace_image.
+---@class hikari.NodeTraceImageParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field revision? hikari.Revision Expected revision; defaults to current.
+---@field file? string Granted file handle for the image.
+---@field folder? string Granted folder handle containing path.
+---@field path? string Relative path to the image inside folder (or the project folder).
+---@field outputMode? "drawing"|"graph" Emit ASS vector drawing lines or a node-effect graph block; defaults to drawing.
+---@field channel? "luma"|"alpha"|"red"|"green"|"blue" Image channel to trace; defaults to luma.
+---@field mode? "threshold"|"levels" Single-threshold silhouette or multi-level posterization; defaults to threshold.
+---@field threshold? number
+---@field levels? integer
+---@field banded? boolean
+---@field cell? number
+---@field tolerance? number
+---@field blocky? boolean
+---@field invert? boolean
+---@field scale? number
+---@field drawingScale? integer
+---@field position? { x: number, y: number }
+---@field style? string
+---@field startMs? integer
+---@field endMs? integer
+---@field targetLineId? hikari.LineId Optional Line id to replace in single-layer drawing mode.
+---@field graphName? string Optional name for the node graph block in graph mode.
+---@field dryRun? boolean Trace and return preview without mutating the Document.
+---@field name? string Undo step label.
+
+---The result of node.trace_image.
+---@class hikari.NodeTraceImageResult
+---@field document hikari.DocumentId|hikari.Null
+---@field revision hikari.Revision
+---@field applied boolean
+---@field dryRun boolean
+---@field outputMode "drawing"|"graph"
+---@field image { path: string, width: integer, height: integer, scaledWidth: number, scaledHeight: number, sha256: string }
+---@field drawingScale integer
+---@field layers { level: integer, threshold: number, contours: integer, drawingBytes: integer, drawing: string, assText: string }[]
+---@field graphName? string
+---@field graphValid? boolean
+---@field graph? table<string, any>
+---@field graphLineId? hikari.LineId
+---@field lineIds hikari.LineId[]
+
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
 ---@field project hikari.Project
@@ -3049,6 +3232,12 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "grammar.check", params?: hikari.GrammarCheckParams): hikari.GrammarCheckResult?, hikari.Error?
 ---@overload fun(operation: "japanese.tokenize", params?: hikari.JapaneseTokenizeParams): hikari.JapaneseTokenizeResult?, hikari.Error?
 ---@overload fun(operation: "document.compare", params?: hikari.DocumentCompareParams): hikari.DocumentCompareResult?, hikari.Error?
+---@overload fun(operation: "visual.sample_frame_color", params?: hikari.VisualSampleFrameColorParams): hikari.VisualSampleFrameColorResult?, hikari.Error?
+---@overload fun(operation: "visual.measure_text_bbox", params?: hikari.VisualMeasureTextBboxParams): hikari.VisualMeasureTextBboxResult?, hikari.Error?
+---@overload fun(operation: "visual.solve_perspective", params: hikari.VisualSolvePerspectiveParams): hikari.VisualSolvePerspectiveResult?, hikari.Error?
+---@overload fun(operation: "motion.inspect", params?: hikari.MotionInspectParams): hikari.MotionInspectResult?, hikari.Error?
+---@overload fun(operation: "motion.apply_tracking", params: hikari.MotionApplyTrackingParams): hikari.MotionApplyTrackingResult?, hikari.Error?
+---@overload fun(operation: "node.trace_image", params?: hikari.NodeTraceImageParams): hikari.NodeTraceImageResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result
