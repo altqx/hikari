@@ -199,8 +199,9 @@ pub(crate) fn read_groups_file(folder: &Path) -> Vec<ThreadGroup> {
     }
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(parsed.groups.len());
-    for group in parsed.groups {
-        if is_valid_group_id(&group.id) && seen.insert(group.id.clone()) {
+    for mut group in parsed.groups {
+        group.name = group.name.trim().to_owned();
+        if is_valid_group_id(&group.id) && !group.name.is_empty() && seen.insert(group.id.clone()) {
             out.push(group);
         }
     }

@@ -22,7 +22,7 @@ use crate::tasks::{
 use crate::thread::{
     AgentThread, EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode,
     ThreadFilter, ThreadGroup, ThreadKind, ThreadRepository, ThreadSearchHit, WorkflowMode,
-    derive_preview, is_group_tucked, plan_episode_auto_grouping,
+    derive_preview, is_group_tucked, is_valid_group_id, plan_episode_auto_grouping,
 };
 use crate::{AiApiHost, ApiCaller, ApiError, SettledCall, api_errors};
 use hikari_document::DocumentId;
@@ -1066,7 +1066,11 @@ impl AgentThreads {
     }
 
     pub fn assign_group(&self, id: &str, group_id: Option<&str>) -> bool {
-        let gid = group_id.filter(|s| !s.is_empty()).map(str::to_owned);
+        let gid = match group_id.filter(|s| !s.is_empty()) {
+            Some(s) if is_valid_group_id(s) => Some(s.to_owned()),
+            Some(_) => return false,
+            None => None,
+        };
         self.mutate_thread_meta(id, |t| t.group_id = gid)
     }
 
@@ -1641,6 +1645,8 @@ impl AgentThreads {
         let weak = Arc::downgrade(&self.state);
         let id_owned = id.to_owned();
         let text_clone = msg.text.clone();
+        let attachments_clone = msg.attachments.clone();
+        let mode_clone = msg.mode;
         host.request(
             "_hikari/session.steer",
             json!({
@@ -1661,8 +1667,10 @@ impl AgentThreads {
                         &id_owned,
                         json!({ "kind": "user", "text": text_clone, "steered": true }),
                     );
+                } else if threads.running(&id_owned) {
+                    threads.push_queued(&id_owned, text_clone, attachments_clone, mode_clone);
                 } else {
-                    threads.send(&id_owned, text_clone);
+                    threads.start_turn(&id_owned, text_clone, Vec::new());
                 }
             }),
         );
@@ -2265,6 +2273,7 @@ impl AgentThreads {
                 return;
             };
             t.items.push(item);
+            t.preview = t.effective_preview();
             t.updated = now;
             (t.clone(), inner.on_thread_changed.clone())
         };
@@ -2602,6 +2611,7 @@ impl AgentThreads {
                 obj.insert("brief".to_owned(), json!(true));
             }
             t.items.push(item);
+            t.preview = t.effective_preview();
             t.updated = now;
             (t.clone(), inner.on_thread_changed.clone())
         };
@@ -2972,6 +2982,7 @@ impl AgentThreads {
             if let Some(ref item) = notice_item {
                 s.items.push(item.clone());
             }
+            s.preview = s.effective_preview();
             s.updated = now;
             s
         };
@@ -2988,6 +2999,7 @@ impl AgentThreads {
                 if let Some(item) = notice_item {
                     t.items.push(item);
                 }
+                t.preview = t.effective_preview();
                 t.updated = now;
                 t.task.is_some()
             } else {
@@ -5945,5 +5957,30 @@ mod tests {
         assert!(reopened.delete_group(&gid));
         assert!(reopened.groups().is_empty());
         assert_eq!(reopened.thread("ep4a").unwrap().group_id, None);
+        assert!(!reopened.assign_group("ep4a", Some("../bad")));
+        assert_eq!(reopened.thread("ep4a").unwrap().group_id, None);
+
+        reopened.push_and_touch("ep4a", json!({"kind": "user", "text": "Second turn"}));
+        reopened.push_and_touch(
+            "ep4a",
+            json!({"kind": "text", "text": "Updated preview after reload"}),
+        );
+        let updated_ep4a = reopened.thread("ep4a").expect("ep4a updated");
+        assert_eq!(updated_ep4a.preview, "Updated preview after reload");
+        assert_eq!(
+            updated_ep4a.effective_preview(),
+            "Updated preview after reload"
+        );
+        assert_eq!(updated_ep4a.turn_count(), 2);
+        drop(reopened);
+
+        let verify_repo = ThreadRepository::open(&dir.0);
+        let idx_rows = verify_repo.load_index();
+        let idx_ep4a = idx_rows
+            .iter()
+            .find(|r| r.id == "ep4a")
+            .expect("ep4a index");
+        assert_eq!(idx_ep4a.preview, "Updated preview after reload");
+        assert_eq!(idx_ep4a.turn_count, 2);
     }
 }

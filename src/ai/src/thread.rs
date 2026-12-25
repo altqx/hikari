@@ -4,7 +4,7 @@ use crate::tasks::{AgentTask, task_from_json, task_to_json};
 pub use hikari_thread_store::{
     EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode, ThreadFilter,
     ThreadGroup, ThreadIndexRow, ThreadKind, ThreadSearchHit, ThreadStore, WorkflowMode,
-    derive_preview, is_group_tucked, plan_episode_auto_grouping,
+    derive_preview, is_group_tucked, is_valid_group_id, plan_episode_auto_grouping,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,13 +97,15 @@ impl AgentThread {
     }
 
     pub fn effective_preview(&self) -> String {
-        if !self.preview.is_empty() {
-            return self.preview.clone();
-        }
-        derive_preview(&json!({
+        let derived = derive_preview(&json!({
             "items": self.items,
             "history": self.history,
-        }))
+        }));
+        if !derived.is_empty() {
+            derived
+        } else {
+            self.preview.clone()
+        }
     }
 
     pub fn to_index_row(&self) -> ThreadIndexRow {
@@ -177,8 +179,9 @@ impl AgentThread {
             "turnCount": self.turn_count(),
             "swarmWorkers": self.swarm_workers,
         });
-        let preview = if self.preview.is_empty() {
-            derive_preview(&out)
+        let derived_preview = derive_preview(&out);
+        let preview = if !derived_preview.is_empty() {
+            derived_preview
         } else {
             self.preview.clone()
         };
@@ -292,11 +295,11 @@ impl AgentThread {
             .and_then(Value::as_u64)
             .and_then(|n| usize::try_from(n).ok());
         let preview = {
-            let raw = string_at(json, "preview");
-            if raw.is_empty() {
-                derive_preview(json)
+            let derived = derive_preview(json);
+            if !derived.is_empty() {
+                derived
             } else {
-                raw.to_owned()
+                string_at(json, "preview").to_owned()
             }
         };
         let swarm_workers = json

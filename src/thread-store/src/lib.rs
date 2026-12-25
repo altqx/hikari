@@ -203,7 +203,11 @@ pub struct LoadedThread {
 
 pub fn is_valid_thread_id(id: &str) -> bool {
     !id.is_empty()
-        && !matches!(id, "spend" | "index" | "groups" | "fts")
+        && id.len() <= 128
+        && !id.eq_ignore_ascii_case("spend")
+        && !id.eq_ignore_ascii_case("index")
+        && !id.eq_ignore_ascii_case("groups")
+        && !id.eq_ignore_ascii_case("fts")
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -424,12 +428,22 @@ pub fn extract_index_row(value: &Value) -> Option<ThreadIndexRow> {
         .get("forkedFromTurn")
         .and_then(Value::as_u64)
         .and_then(|n| usize::try_from(n).ok());
-    let turn_count = obj
-        .get("turnCount")
-        .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .unwrap_or_else(|| count_turns(obj));
-    let preview = opt_str_field(obj, "preview").unwrap_or_else(|| derive_preview(value));
+    let has_messages = obj.get("items").is_some_and(Value::is_array)
+        || obj.get("history").is_some_and(Value::is_array);
+    let turn_count = if has_messages {
+        count_turns(obj)
+    } else {
+        obj.get("turnCount")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0)
+    };
+    let derived_preview = derive_preview(value);
+    let preview = if !derived_preview.is_empty() {
+        derived_preview
+    } else {
+        opt_str_field(obj, "preview").unwrap_or_default()
+    };
     let swarm_workers = obj
         .get("swarmWorkers")
         .and_then(Value::as_u64)
@@ -800,10 +814,11 @@ fn scan_thread_ids(folder: &Path) -> (HashSet<String>, HashSet<String>) {
     };
     for entry in read_dir.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if matches!(
-            name.as_str(),
-            INDEX_FILE | SPEND_FILE | GROUPS_FILE | FTS_FILE
-        ) || name.starts_with('.')
+        if name.eq_ignore_ascii_case(INDEX_FILE)
+            || name.eq_ignore_ascii_case(SPEND_FILE)
+            || name.eq_ignore_ascii_case(GROUPS_FILE)
+            || name.eq_ignore_ascii_case(FTS_FILE)
+            || name.starts_with('.')
         {
             continue;
         }
@@ -832,12 +847,16 @@ fn apply_meta_patch(root: &mut Map<String, Value>, patch: &ThreadMetaPatch, now_
     }
     if let Some(ref group_id) = patch.group_id {
         match group_id {
-            Some(gid) if !gid.is_empty() => {
+            Some(gid) if is_valid_group_id(gid) => {
                 root.insert("groupId".to_owned(), Value::String(gid.clone()));
             }
-            _ => {
+            None => {
                 root.remove("groupId");
             }
+            Some(gid) if gid.is_empty() => {
+                root.remove("groupId");
+            }
+            Some(_) => {}
         }
     }
     if let Some(kind) = patch.kind {
@@ -882,6 +901,19 @@ impl WorkerState {
             let (ver, map) = read_index_file(&self.folder);
             self.index_version = ver;
             self.index_cache = Some(map);
+        }
+    }
+
+    fn ensure_index_v2_ready(&mut self) {
+        self.ensure_index_loaded();
+        if self.index_version != INDEX_VERSION {
+            let _ = self.reconcile();
+        }
+    }
+
+    fn flush_dirty_fts(&mut self) {
+        if let Some(fts) = self.fts_index.as_mut() {
+            fts.persist_if_dirty(&self.folder);
         }
     }
 
@@ -998,6 +1030,8 @@ impl WorkerState {
             persist_index(&self.folder, &next_entries);
             self.index_version = INDEX_VERSION;
             self.index_cache = Some(next_entries);
+        } else if self.index_version != INDEX_VERSION {
+            self.index_version = INDEX_VERSION;
         }
         let folder = self.folder.clone();
         self.ensure_fts_loaded().persist_if_dirty(&folder);
@@ -1005,7 +1039,12 @@ impl WorkerState {
         rows_by_id
     }
 
-    fn save_snapshot_inner(&mut self, id: &str, json_bytes: &[u8]) -> bool {
+    fn save_snapshot_inner(
+        &mut self,
+        id: &str,
+        json_bytes: &[u8],
+        persist_index_now: bool,
+    ) -> bool {
         if !is_valid_thread_id(id) {
             return false;
         }
@@ -1019,7 +1058,7 @@ impl WorkerState {
             && row.id == id
             && let Some((len, secs, nanos)) = file_stamp(&target)
         {
-            self.ensure_index_loaded();
+            self.ensure_index_v2_ready();
             if let Some(cache) = self.index_cache.as_mut() {
                 cache.insert(
                     id.to_owned(),
@@ -1030,19 +1069,32 @@ impl WorkerState {
                         file_mtime_nanos: nanos,
                     },
                 );
-                persist_index(&self.folder, cache);
+                if persist_index_now {
+                    persist_index(&self.folder, cache);
+                }
                 self.index_version = INDEX_VERSION;
             }
-            let folder = self.folder.clone();
-            let fts = self.ensure_fts_loaded();
-            fts.upsert_thread(id, &value, (len, secs, nanos), false);
-            fts.persist_if_dirty(&folder);
+            if let Some(fts) = self.fts_index.as_mut() {
+                fts.upsert_thread(id, &value, (len, secs, nanos), false);
+            }
         }
         true
     }
 
-    fn patch_thread_meta_inner(&mut self, id: &str, patch: &ThreadMetaPatch, now_ms: i64) -> bool {
+    fn patch_thread_meta_inner(
+        &mut self,
+        id: &str,
+        patch: &ThreadMetaPatch,
+        now_ms: i64,
+        persist_index_now: bool,
+    ) -> bool {
         if !is_valid_thread_id(id) {
+            return false;
+        }
+        if let Some(Some(ref gid)) = patch.group_id
+            && !gid.is_empty()
+            && !is_valid_group_id(gid)
+        {
             return false;
         }
         let snap_path = self.folder.join(format!("{id}.json"));
@@ -1065,7 +1117,7 @@ impl WorkerState {
         let Ok(out_bytes) = serde_json::to_vec(&value) else {
             return false;
         };
-        self.save_snapshot_inner(id, &out_bytes)
+        self.save_snapshot_inner(id, &out_bytes, persist_index_now)
     }
 }
 
@@ -1086,7 +1138,7 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 json_bytes,
                 done,
             } => {
-                let ok = state.save_snapshot_inner(&id, &json_bytes);
+                let ok = state.save_snapshot_inner(&id, &json_bytes, true);
                 if let Some(reply) = done {
                     let _ = reply.send(ok);
                 }
@@ -1097,16 +1149,14 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 }
                 let _ = fs::remove_file(state.folder.join(format!("{id}.json")));
                 let _ = fs::remove_file(state.folder.join(format!("{id}{JOURNAL_SUFFIX}")));
-                state.ensure_index_loaded();
+                state.ensure_index_v2_ready();
                 if let Some(cache) = state.index_cache.as_mut()
                     && cache.remove(&id).is_some()
                 {
                     persist_index(&state.folder, cache);
                 }
-                let folder = state.folder.clone();
-                let fts = state.ensure_fts_loaded();
-                if fts.remove_thread(&id) {
-                    fts.persist_if_dirty(&folder);
+                if let Some(fts) = state.fts_index.as_mut() {
+                    fts.remove_thread(&id);
                 }
             }
             WorkerOp::WriteIndex { entries } => {
@@ -1124,7 +1174,7 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 now_ms,
                 done,
             } => {
-                let ok = state.patch_thread_meta_inner(&id, &patch, now_ms);
+                let ok = state.patch_thread_meta_inner(&id, &patch, now_ms, true);
                 let _ = done.send(ok);
             }
             WorkerOp::LoadGroups { reply } => {
@@ -1132,10 +1182,14 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 let _ = reply.send(groups);
             }
             WorkerOp::SaveGroups { groups, done } => {
-                let mut clean: Vec<ThreadGroup> = groups
-                    .into_iter()
-                    .filter(|g| is_valid_group_id(&g.id))
-                    .collect();
+                let mut seen = HashSet::new();
+                let mut clean = Vec::with_capacity(groups.len());
+                for mut g in groups {
+                    g.name = g.name.trim().to_owned();
+                    if is_valid_group_id(&g.id) && !g.name.is_empty() && seen.insert(g.id.clone()) {
+                        clean.push(g);
+                    }
+                }
                 sort_groups(&mut clean);
                 let ok = persist_groups(&state.folder, &clean);
                 if ok {
@@ -1146,27 +1200,31 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 }
             }
             WorkerOp::CreateGroup { mut group, reply } => {
-                if !is_valid_group_id(&group.id) {
+                group.name = group.name.trim().to_owned();
+                if !is_valid_group_id(&group.id) || group.name.is_empty() {
                     let _ = reply.send(None);
                     continue;
                 }
                 let folder = state.folder.clone();
-                let groups = state.ensure_groups_loaded();
-                if groups.iter().any(|g| g.id == group.id) {
+                let mut next = state.ensure_groups_loaded().clone();
+                if next.iter().any(|g| g.id == group.id) {
                     let _ = reply.send(None);
                     continue;
                 }
-                if group.sort_order == 0 && !groups.is_empty() {
-                    group.sort_order = groups
+                if group.sort_order == 0 && !next.is_empty() {
+                    group.sort_order = next
                         .iter()
                         .map(|g| g.sort_order)
                         .max()
                         .unwrap_or(0)
                         .saturating_add(1);
                 }
-                groups.push(group.clone());
-                sort_groups(groups);
-                let ok = persist_groups(&folder, groups);
+                next.push(group.clone());
+                sort_groups(&mut next);
+                let ok = persist_groups(&folder, &next);
+                if ok {
+                    state.groups_cache = Some(next);
+                }
                 let _ = reply.send(ok.then_some(group));
             }
             WorkerOp::UpdateGroup {
@@ -1176,24 +1234,46 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 reply,
             } => {
                 let folder = state.folder.clone();
-                let groups = state.ensure_groups_loaded();
-                let updated = if let Some(group) = groups.iter_mut().find(|g| g.id == group_id) {
+                let mut next = state.ensure_groups_loaded().clone();
+                let updated = if let Some(group) = next.iter_mut().find(|g| g.id == group_id) {
                     match update {
-                        GroupUpdate::Rename(name) => group.name = name,
-                        GroupUpdate::SetCollapsed(collapsed) => group.collapsed = collapsed,
-                        GroupUpdate::ToggleCollapsed => group.collapsed = !group.collapsed,
-                        GroupUpdate::SetAutoTuck(auto_tuck) => group.auto_tuck = auto_tuck,
+                        GroupUpdate::Rename(name) => {
+                            let trimmed = name.trim();
+                            if trimmed.is_empty() {
+                                None
+                            } else {
+                                group.name = trimmed.to_owned();
+                                Some(())
+                            }
+                        }
+                        GroupUpdate::SetCollapsed(collapsed) => {
+                            group.collapsed = collapsed;
+                            Some(())
+                        }
+                        GroupUpdate::ToggleCollapsed => {
+                            group.collapsed = !group.collapsed;
+                            Some(())
+                        }
+                        GroupUpdate::SetAutoTuck(auto_tuck) => {
+                            group.auto_tuck = auto_tuck;
+                            Some(())
+                        }
                     }
-                    if now_ms > 0 {
-                        group.updated_at = now_ms;
-                    }
-                    Some(group.clone())
+                    .map(|()| {
+                        if now_ms > 0 {
+                            group.updated_at = now_ms;
+                        }
+                        group.clone()
+                    })
                 } else {
                     None
                 };
                 if let Some(g) = updated {
-                    sort_groups(groups);
-                    let ok = persist_groups(&folder, groups);
+                    sort_groups(&mut next);
+                    let ok = persist_groups(&folder, &next);
+                    if ok {
+                        state.groups_cache = Some(next);
+                    }
                     let _ = reply.send(ok.then_some(g));
                 } else {
                     let _ = reply.send(None);
@@ -1205,16 +1285,14 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 reply,
             } => {
                 let folder = state.folder.clone();
-                let removed = {
-                    let groups = state.ensure_groups_loaded();
-                    let before = groups.len();
-                    groups.retain(|g| g.id != group_id);
-                    let changed = groups.len() != before;
-                    if changed {
-                        persist_groups(&folder, groups)
-                    } else {
-                        false
-                    }
+                let mut next = state.ensure_groups_loaded().clone();
+                let before = next.len();
+                next.retain(|g| g.id != group_id);
+                let removed = if next.len() != before && persist_groups(&folder, &next) {
+                    state.groups_cache = Some(next);
+                    true
+                } else {
+                    false
                 };
                 if removed {
                     let rows = state.reconcile();
@@ -1222,10 +1300,16 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                         group_id: Some(None),
                         ..ThreadMetaPatch::default()
                     };
+                    let mut patched_any = false;
                     for row in rows.values() {
-                        if row.group_id.as_deref() == Some(group_id.as_str()) {
-                            let _ = state.patch_thread_meta_inner(&row.id, &unassign, now_ms);
+                        if row.group_id.as_deref() == Some(group_id.as_str())
+                            && state.patch_thread_meta_inner(&row.id, &unassign, now_ms, false)
+                        {
+                            patched_any = true;
                         }
+                    }
+                    if patched_any && let Some(cache) = state.index_cache.as_ref() {
+                        persist_index(&state.folder, cache);
                     }
                 }
                 let _ = reply.send(removed);
@@ -1237,17 +1321,28 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 let plan = plan_episode_auto_grouping(&rows, &existing, now_ms);
                 if !plan.created_groups.is_empty() {
                     let folder = state.folder.clone();
-                    let groups = state.ensure_groups_loaded();
-                    groups.extend(plan.created_groups.iter().cloned());
-                    sort_groups(groups);
-                    let _ = persist_groups(&folder, groups);
+                    let mut next = existing;
+                    next.extend(plan.created_groups.iter().cloned());
+                    sort_groups(&mut next);
+                    if persist_groups(&folder, &next) {
+                        state.groups_cache = Some(next);
+                    } else {
+                        let _ = reply.send(EpisodeGroupingPlan::default());
+                        continue;
+                    }
                 }
+                let mut patched_any = false;
                 for (thread_id, group_id) in &plan.assignments {
                     let patch = ThreadMetaPatch {
                         group_id: Some(Some(group_id.clone())),
                         ..ThreadMetaPatch::default()
                     };
-                    let _ = state.patch_thread_meta_inner(thread_id, &patch, now_ms);
+                    if state.patch_thread_meta_inner(thread_id, &patch, now_ms, false) {
+                        patched_any = true;
+                    }
+                }
+                if patched_any && let Some(cache) = state.index_cache.as_ref() {
+                    persist_index(&state.folder, cache);
                 }
                 let _ = reply.send(plan);
             }
@@ -1270,9 +1365,13 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 cb(hits);
             }
             WorkerOp::Flush(reply) => {
+                state.flush_dirty_fts();
                 let _ = reply.send(());
             }
-            WorkerOp::Shutdown => break,
+            WorkerOp::Shutdown => {
+                state.flush_dirty_fts();
+                break;
+            }
         }
     }
 }
@@ -1382,6 +1481,12 @@ impl ThreadStore {
         if self.folder.as_os_str().is_empty() || !is_valid_thread_id(id) {
             return false;
         }
+        if let Some(Some(ref gid)) = patch.group_id
+            && !gid.is_empty()
+            && !is_valid_group_id(gid)
+        {
+            return false;
+        }
         if let Some(tx) = &self.tx {
             let (reply_tx, reply_rx) = mpsc::channel();
             if tx
@@ -1434,7 +1539,11 @@ impl ThreadStore {
     }
 
     pub fn assign_thread_group(&self, id: &str, group_id: Option<&str>, now_ms: i64) -> bool {
-        let gid = group_id.filter(|s| !s.is_empty()).map(str::to_owned);
+        let gid = match group_id.filter(|s| !s.is_empty()) {
+            Some(s) if is_valid_group_id(s) => Some(s.to_owned()),
+            Some(_) => return false,
+            None => None,
+        };
         self.patch_thread_meta(
             id,
             ThreadMetaPatch {
@@ -1486,8 +1595,12 @@ impl ThreadStore {
         persist_groups(&self.folder, groups)
     }
 
-    pub fn create_group(&self, group: ThreadGroup) -> Option<ThreadGroup> {
-        if self.folder.as_os_str().is_empty() || !is_valid_group_id(&group.id) {
+    pub fn create_group(&self, mut group: ThreadGroup) -> Option<ThreadGroup> {
+        group.name = group.name.trim().to_owned();
+        if self.folder.as_os_str().is_empty()
+            || !is_valid_group_id(&group.id)
+            || group.name.is_empty()
+        {
             return None;
         }
         let tx = self.tx.as_ref()?;
@@ -1938,17 +2051,23 @@ mod tests {
     fn invalid_thread_ids_are_rejected() {
         let dir = TempDir::new("bad-ids");
         let store = ThreadStore::open(&dir.path_str());
+        let too_long = "a".repeat(129);
         for bad in [
             "",
             "../escape",
             "a/b",
             "spend",
+            "Spend",
             "index",
+            "INDEX",
             "groups",
+            "Groups",
             "fts",
+            "FTS",
             "t1.json",
+            too_long.as_str(),
         ] {
-            assert!(!is_valid_thread_id(bad));
+            assert!(!is_valid_thread_id(bad), "expected rejection for {bad}");
             assert!(!store.save_snapshot(bad, b"{}", true));
             assert!(!store.append_journal(bad, b"{}"));
             assert!(!store.load_thread(bad).found);
@@ -2220,9 +2339,231 @@ mod tests {
 
         let reopened = ThreadStore::open(&dir.path_str());
         assert!(reopened.search("ซับไตเติล", &all).is_empty());
+        assert!(reopened.search("???", &all).is_empty());
         let persisted_hits = reopened.search("星屑", &all);
         assert_eq!(persisted_hits.len(), 1);
         assert_eq!(persisted_hits[0].row.id, "jp1");
+        drop(reopened);
+
+        fs::write(dir.0.join(FTS_FILE), b"{corrupt fts").expect("corrupt fts");
+        let recovered = ThreadStore::open(&dir.path_str());
+        let rebuilt_hits = recovered.search("星屑", &all);
+        assert_eq!(rebuilt_hits.len(), 1);
+        assert_eq!(rebuilt_hits[0].row.id, "jp1");
+    }
+
+    #[test]
+    fn v1_save_and_remove_before_load_index_still_migrate_untouched_threads_and_journal_updates_preview()
+     {
+        let dir = TempDir::new("v1-premature-bump");
+        let t1_bytes = serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "id": "t1",
+            "title": "First",
+            "renamed": false,
+            "created": 1000,
+            "updated": 2000,
+            "mode": "auto",
+            "items": [{ "kind": "user", "text": "Hello" }],
+            "history": [],
+            "files": ["ep01.ass"],
+            "project": "/shows/s1"
+        }))
+        .unwrap();
+        let t2_bytes = serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "id": "t2",
+            "title": "Untouched Child",
+            "renamed": true,
+            "created": 1000,
+            "updated": 2100,
+            "mode": "auto",
+            "task": { "parent": "root01", "id": "sub1", "status": "done" },
+            "items": [
+                { "kind": "user", "text": "Turn zero" },
+                { "kind": "text", "text": "Reply zero" },
+                { "kind": "user", "text": "Turn one" },
+                { "kind": "text", "text": "Migrated preview text" }
+            ],
+            "history": [],
+            "files": ["ep02.ass"],
+            "project": "/shows/s1"
+        }))
+        .unwrap();
+        let t1_path = dir.0.join("t1.json");
+        let t2_path = dir.0.join("t2.json");
+        fs::write(&t1_path, &t1_bytes).unwrap();
+        fs::write(&t2_path, &t2_bytes).unwrap();
+        let (t1_len, t1_secs, t1_nanos) = file_stamp(&t1_path).unwrap();
+        let (t2_len, t2_secs, t2_nanos) = file_stamp(&t2_path).unwrap();
+
+        let v1_index = serde_json::json!({
+            "version": 1,
+            "threads": [
+                {
+                    "id": "t1", "title": "First", "renamed": false, "created": 1000,
+                    "updated": 2000, "mode": "auto", "modelProvider": "", "modelId": "",
+                    "files": ["ep01.ass"], "cost": 0.0, "costUnknown": false,
+                    "contextTokens": 0, "cap": 2.0, "project": "/shows/s1", "taskJson": "",
+                    "fileLen": t1_len, "fileMtimeSecs": t1_secs, "fileMtimeNanos": t1_nanos
+                },
+                {
+                    "id": "t2", "title": "Untouched Child", "renamed": true, "created": 1000,
+                    "updated": 2100, "mode": "auto", "modelProvider": "", "modelId": "",
+                    "files": ["ep02.ass"], "cost": 0.0, "costUnknown": false,
+                    "contextTokens": 0, "cap": 2.0, "project": "/shows/s1", "taskJson": "",
+                    "fileLen": t2_len, "fileMtimeSecs": t2_secs, "fileMtimeNanos": t2_nanos
+                }
+            ]
+        });
+        fs::write(
+            dir.0.join(INDEX_FILE),
+            serde_json::to_vec(&v1_index).unwrap(),
+        )
+        .unwrap();
+
+        {
+            let store = ThreadStore::open(&dir.path_str());
+            let mut t1_new: Value = serde_json::from_slice(&t1_bytes).unwrap();
+            t1_new["version"] = serde_json::json!(2);
+            t1_new["updated"] = serde_json::json!(2500);
+            t1_new["turnCount"] = serde_json::json!(1);
+            t1_new["preview"] = serde_json::json!("Old preview");
+            assert!(store.save_snapshot("t1", &serde_json::to_vec(&t1_new).unwrap(), true));
+        }
+
+        let reopened = ThreadStore::open(&dir.path_str());
+        let rows = reopened.load_index();
+        let row_t2 = rows.iter().find(|r| r.id == "t2").expect("t2 row");
+        assert_eq!(row_t2.preview, "Migrated preview text");
+        assert_eq!(row_t2.turn_count, 2);
+        assert_eq!(row_t2.parent_id.as_deref(), Some("root01"));
+
+        assert!(reopened.append_journal(
+            "t1",
+            br#"{"op":"push_item","baseUpdated":2500,"updated":2600,"item":{"kind":"user","text":"Second prompt"}}"#
+        ));
+        assert!(reopened.append_journal(
+            "t1",
+            br#"{"op":"push_item","updated":2700,"item":{"kind":"text","text":"Fresh journal reply"}}"#
+        ));
+        let journal_rows = reopened.load_index();
+        let row_t1 = journal_rows.iter().find(|r| r.id == "t1").expect("t1 row");
+        assert_eq!(row_t1.turn_count, 2);
+        assert_eq!(row_t1.preview, "Fresh journal reply");
+        drop(reopened);
+
+        let dir2 = TempDir::new("v1-remove-before-load");
+        let d2_t1 = dir2.0.join("t1.json");
+        let d2_t2 = dir2.0.join("t2.json");
+        fs::write(&d2_t1, &t1_bytes).unwrap();
+        fs::write(&d2_t2, &t2_bytes).unwrap();
+        let (l1, s1, n1) = file_stamp(&d2_t1).unwrap();
+        let (l2, s2, n2) = file_stamp(&d2_t2).unwrap();
+        let mut idx2 = v1_index;
+        idx2["threads"][0]["fileLen"] = serde_json::json!(l1);
+        idx2["threads"][0]["fileMtimeSecs"] = serde_json::json!(s1);
+        idx2["threads"][0]["fileMtimeNanos"] = serde_json::json!(n1);
+        idx2["threads"][1]["fileLen"] = serde_json::json!(l2);
+        idx2["threads"][1]["fileMtimeSecs"] = serde_json::json!(s2);
+        idx2["threads"][1]["fileMtimeNanos"] = serde_json::json!(n2);
+        fs::write(dir2.0.join(INDEX_FILE), serde_json::to_vec(&idx2).unwrap()).unwrap();
+
+        {
+            let store2 = ThreadStore::open(&dir2.path_str());
+            store2.remove_thread("t1");
+            store2.flush();
+        }
+        let reopened2 = ThreadStore::open(&dir2.path_str());
+        let rows2 = reopened2.load_index();
+        assert_eq!(rows2.len(), 1);
+        assert_eq!(rows2[0].id, "t2");
+        assert_eq!(rows2[0].preview, "Migrated preview text");
+        assert_eq!(rows2[0].turn_count, 2);
+    }
+
+    #[test]
+    fn fts_turn_index_aligns_with_user_turns_and_enforces_glossary_and_turn_bounds() {
+        let dir = TempDir::new("fts-turn-index-and-bounds");
+        let store = ThreadStore::open(&dir.path_str());
+
+        let leading_and_empty = serde_json::json!({
+            "version": 2,
+            "id": "turns1",
+            "title": "Compacted Branch",
+            "renamed": true,
+            "created": 1000,
+            "updated": 3000,
+            "mode": "auto",
+            "files": ["ep04.ass"],
+            "project": "/shows/frieren",
+            "items": [
+                { "kind": "compaction", "summary": "Earlier compacted backstory" },
+                { "kind": "notice", "notice": "info" },
+                { "kind": "user", "text": "" },
+                { "kind": "user", "text": "Fix billboard perspective" },
+                { "kind": "text", "text": "Adjusted neon quad." },
+                { "kind": "user", "text": "Snap karaoke syllables" },
+                { "kind": "text", "text": "Aligned all lyrics." }
+            ],
+            "history": []
+        });
+        assert!(store.save_snapshot(
+            "turns1",
+            &serde_json::to_vec(&leading_and_empty).unwrap(),
+            true
+        ));
+
+        let all = ThreadFilter::default();
+        let summary_hits = store.search("backstory", &all);
+        assert_eq!(summary_hits.len(), 1);
+        assert_eq!(summary_hits[0].turn_index, None);
+
+        let turn1_hits = store.search("billboard", &all);
+        assert_eq!(turn1_hits.len(), 1);
+        assert_eq!(turn1_hits[0].turn_index, Some(1));
+
+        let turn2_hits = store.search("syllables", &all);
+        assert_eq!(turn2_hits.len(), 1);
+        assert_eq!(turn2_hits[0].turn_index, Some(2));
+
+        let mut large_items = Vec::new();
+        for idx in 0..270usize {
+            large_items.push(serde_json::json!({
+                "kind": "user",
+                "text": format!("turn_marker_{idx:03} dialogue line")
+            }));
+        }
+        let filler = "用語".repeat(2500);
+        let bounded_doc = serde_json::json!({
+            "version": 2,
+            "id": "bounded1",
+            "title": "Long Honya Thread",
+            "renamed": true,
+            "created": 1000,
+            "updated": 4000,
+            "mode": "auto",
+            "files": ["ep12.ass"],
+            "project": "/shows/frieren",
+            "items": large_items,
+            "glossary": [
+                { "source": "星屑城", "target": "Starlight Castle" },
+                { "source": filler, "target": "overflow" },
+                { "source": "深淵魔王城", "target": "Abyss Castle" }
+            ],
+            "history": []
+        });
+        assert!(store.save_snapshot("bounded1", &serde_json::to_vec(&bounded_doc).unwrap(), true));
+
+        let recent_turn = store.search("turn_marker_269", &all);
+        assert_eq!(recent_turn.len(), 1);
+        assert_eq!(recent_turn[0].turn_index, Some(269));
+        assert!(store.search("turn_marker_000", &all).is_empty());
+
+        let in_cap_glossary = store.search("星屑城", &all);
+        assert_eq!(in_cap_glossary.len(), 1);
+        assert_eq!(in_cap_glossary[0].row.id, "bounded1");
+        assert!(store.search("深淵魔王城", &all).is_empty());
     }
 
     #[test]
@@ -2332,7 +2673,7 @@ mod tests {
         let custom = store
             .create_group(ThreadGroup {
                 id: "custom-qc".to_owned(),
-                name: "QC Pass".to_owned(),
+                name: "  QC Pass  ".to_owned(),
                 project_root: "/shows/frieren".to_owned(),
                 linked_episode: None,
                 auto_tuck: false,
@@ -2342,7 +2683,33 @@ mod tests {
                 updated_at: 3500,
             })
             .expect("create custom group");
+        assert_eq!(custom.name, "QC Pass");
+        assert!(
+            store
+                .create_group(ThreadGroup {
+                    id: "blank-name".to_owned(),
+                    name: "   ".to_owned(),
+                    project_root: String::new(),
+                    linked_episode: None,
+                    auto_tuck: true,
+                    collapsed: false,
+                    sort_order: 0,
+                    created_at: 3500,
+                    updated_at: 3500,
+                })
+                .is_none()
+        );
+        assert!(!store.assign_thread_group("t3", Some("../escape"), 3505));
         assert!(store.assign_thread_group("t3", Some(&custom.id), 3510));
+        let saved_ep4 = store
+            .load_groups()
+            .into_iter()
+            .find(|g| g.id == ep4_gid)
+            .unwrap();
+        let dup_saved = store.save_groups(&[custom.clone(), custom.clone()], true);
+        assert!(dup_saved);
+        assert_eq!(store.load_groups().len(), 1);
+        assert!(store.save_groups(&[saved_ep4, custom], true));
         drop(store);
 
         let reopened = ThreadStore::open(&dir.path_str());

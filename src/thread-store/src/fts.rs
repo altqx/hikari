@@ -6,8 +6,11 @@ use std::path::Path;
 use crate::{ThreadIndexRow, ThreadKind, WorkflowMode, is_valid_thread_id};
 
 pub const FTS_FILE: &str = "fts.json";
-const FTS_VERSION: u32 = 1;
+const FTS_VERSION: u32 = 2;
 const MAX_TURN_TEXT_CHARS: usize = 2_000;
+const MAX_INDEXED_TURNS_PER_THREAD: usize = 256;
+const MAX_BODY_TOKENS_PER_THREAD: usize = 4_096;
+const MAX_GLOSSARY_CHARS: usize = 4_000;
 const EXCERPT_CHARS: usize = 120;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -91,7 +94,8 @@ pub struct ThreadSearchHit {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TurnSnippet {
-    turn_index: usize,
+    #[serde(default)]
+    turn_index: Option<usize>,
     text: String,
 }
 
@@ -294,16 +298,20 @@ fn clip_chars(text: &str, max_chars: usize) -> String {
     out.trim().to_owned()
 }
 
-fn append_fragment(buf: &mut String, text: &str) {
+fn append_fragment_capped(buf: &mut String, text: &str, max_chars: usize) {
     let trimmed = text.trim();
-    if trimmed.is_empty() || buf.chars().count() >= MAX_TURN_TEXT_CHARS {
+    if trimmed.is_empty() || buf.chars().count() >= max_chars {
         return;
     }
     if !buf.is_empty() {
         buf.push(' ');
     }
-    let remaining = MAX_TURN_TEXT_CHARS.saturating_sub(buf.chars().count());
+    let remaining = max_chars.saturating_sub(buf.chars().count());
     buf.push_str(&clip_chars(trimmed, remaining));
+}
+
+fn append_fragment(buf: &mut String, text: &str) {
+    append_fragment_capped(buf, text, MAX_TURN_TEXT_CHARS);
 }
 
 fn extract_item_text(item: &Value, buf: &mut String) {
@@ -370,6 +378,7 @@ fn extract_item_text(item: &Value, buf: &mut String) {
 fn extract_turns(obj: &Map<String, Value>) -> Vec<TurnSnippet> {
     let mut turns: Vec<TurnSnippet> = Vec::new();
     let mut current_turn: Option<usize> = None;
+    let mut next_user_turn = 0usize;
     let mut current_buf = String::new();
 
     if let Some(items) = obj.get("items").and_then(Value::as_array) {
@@ -377,51 +386,43 @@ fn extract_turns(obj: &Map<String, Value>) -> Vec<TurnSnippet> {
             let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
             let is_new_turn = kind == "user" && item.get("steered").is_none();
             if is_new_turn {
-                if let Some(idx) = current_turn.take()
-                    && !current_buf.is_empty()
-                {
+                if !current_buf.is_empty() {
                     turns.push(TurnSnippet {
-                        turn_index: idx,
+                        turn_index: current_turn,
                         text: std::mem::take(&mut current_buf),
                     });
                 }
-                let next_idx = turns.last().map_or(0, |t| t.turn_index + 1);
-                current_turn = Some(next_idx);
-            } else if current_turn.is_none() {
-                current_turn = Some(0);
+                current_turn = Some(next_user_turn);
+                next_user_turn += 1;
             }
             extract_item_text(item, &mut current_buf);
         }
-        if let Some(idx) = current_turn
-            && !current_buf.is_empty()
-        {
+        if !current_buf.is_empty() {
             turns.push(TurnSnippet {
-                turn_index: idx,
+                turn_index: current_turn,
                 text: current_buf,
             });
         }
     }
 
     if turns.is_empty()
+        && next_user_turn == 0
         && let Some(history) = obj.get("history").and_then(Value::as_array)
     {
         let mut turn_idx: Option<usize> = None;
+        let mut next_hist_turn = 0usize;
         let mut buf = String::new();
         for msg in history {
             let author = msg.get("author").and_then(Value::as_str).unwrap_or("");
             if author == "user" {
-                if let Some(idx) = turn_idx.take()
-                    && !buf.is_empty()
-                {
+                if !buf.is_empty() {
                     turns.push(TurnSnippet {
-                        turn_index: idx,
+                        turn_index: turn_idx,
                         text: std::mem::take(&mut buf),
                     });
                 }
-                let next_idx = turns.last().map_or(0, |t| t.turn_index + 1);
-                turn_idx = Some(next_idx);
-            } else if turn_idx.is_none() {
-                turn_idx = Some(0);
+                turn_idx = Some(next_hist_turn);
+                next_hist_turn += 1;
             }
             if let Some(parts) = msg.get("parts").and_then(Value::as_array) {
                 for part in parts {
@@ -431,16 +432,18 @@ fn extract_turns(obj: &Map<String, Value>) -> Vec<TurnSnippet> {
                 }
             }
         }
-        if let Some(idx) = turn_idx
-            && !buf.is_empty()
-        {
+        if !buf.is_empty() {
             turns.push(TurnSnippet {
-                turn_index: idx,
+                turn_index: turn_idx,
                 text: buf,
             });
         }
     }
 
+    if turns.len() > MAX_INDEXED_TURNS_PER_THREAD {
+        let drop_count = turns.len() - MAX_INDEXED_TURNS_PER_THREAD;
+        turns.drain(..drop_count);
+    }
     turns
 }
 
@@ -476,32 +479,39 @@ fn build_doc(id: &str, value: &Value, stamp: (u64, i64, u32), has_journal: bool)
     let mut body_tokens = Vec::new();
     for turn in &turns {
         for tok in tokenize(&turn.text) {
+            if body_tokens.len() >= MAX_BODY_TOKENS_PER_THREAD {
+                break;
+            }
             if body_seen.insert(tok.clone()) {
                 body_tokens.push(tok);
             }
+        }
+        if body_tokens.len() >= MAX_BODY_TOKENS_PER_THREAD {
+            break;
         }
     }
     let mut glossary_buf = String::new();
     if let Some(glossary) = obj.get("glossary").and_then(Value::as_array) {
         for entry in glossary {
             if let Some(s) = entry.as_str() {
-                append_fragment(&mut glossary_buf, s);
-                for tok in tokenize(s) {
-                    if body_seen.insert(tok.clone()) {
-                        body_tokens.push(tok);
-                    }
-                }
+                append_fragment_capped(&mut glossary_buf, s, MAX_GLOSSARY_CHARS);
             } else if let Some(m) = entry.as_object() {
                 for key in ["source", "target", "term", "translation", "note"] {
                     if let Some(s) = m.get(key).and_then(Value::as_str) {
-                        append_fragment(&mut glossary_buf, s);
-                        for tok in tokenize(s) {
-                            if body_seen.insert(tok.clone()) {
-                                body_tokens.push(tok);
-                            }
-                        }
+                        append_fragment_capped(&mut glossary_buf, s, MAX_GLOSSARY_CHARS);
                     }
                 }
+            }
+        }
+    }
+    let glossary_norm = normalize_text(&glossary_buf);
+    if !glossary_norm.is_empty() && body_tokens.len() < MAX_BODY_TOKENS_PER_THREAD {
+        for tok in tokenize(&glossary_norm) {
+            if body_tokens.len() >= MAX_BODY_TOKENS_PER_THREAD {
+                break;
+            }
+            if body_seen.insert(tok.clone()) {
+                body_tokens.push(tok);
             }
         }
     }
@@ -514,7 +524,7 @@ fn build_doc(id: &str, value: &Value, stamp: (u64, i64, u32), has_journal: bool)
         has_journal,
         title_norm: normalize_text(title),
         files_norm,
-        glossary_norm: normalize_text(&glossary_buf),
+        glossary_norm,
         turns,
         title_tokens,
         file_tokens,
@@ -789,7 +799,7 @@ impl FtsIndex {
         rows_by_id: &HashMap<String, ThreadIndexRow>,
     ) -> Vec<ThreadSearchHit> {
         let clauses = parse_query_clauses(query);
-        if clauses.is_empty() {
+        if query.trim().is_empty() {
             let mut hits: Vec<ThreadSearchHit> = rows_by_id
                 .values()
                 .filter(|row| filter.matches(row))
@@ -815,6 +825,9 @@ impl FtsIndex {
                     .then_with(|| a.row.id.cmp(&b.row.id))
             });
             return hits;
+        }
+        if clauses.is_empty() {
+            return Vec::new();
         }
 
         let mut clause_results: Vec<HashMap<String, (FieldFlags, bool)>> =
@@ -928,7 +941,7 @@ fn best_turn_excerpt(
     needles: &[&str],
     row: &ThreadIndexRow,
 ) -> (String, Option<usize>) {
-    let mut best: Option<(usize, usize, &TurnSnippet)> = None;
+    let mut best: Option<(usize, &TurnSnippet)> = None;
     for turn in &doc.turns {
         let norm = normalize_text(&turn.text);
         let hits = needles.iter().filter(|n| norm.contains(**n)).count();
@@ -936,12 +949,12 @@ fn best_turn_excerpt(
             continue;
         }
         match best {
-            Some((best_hits, _, _)) if hits <= best_hits => {}
-            _ => best = Some((hits, turn.turn_index, turn)),
+            Some((best_hits, _)) if hits <= best_hits => {}
+            _ => best = Some((hits, turn)),
         }
     }
-    if let Some((_, turn_index, turn)) = best {
-        (excerpt_around(&turn.text, needles), Some(turn_index))
+    if let Some((_, turn)) = best {
+        (excerpt_around(&turn.text, needles), turn.turn_index)
     } else if !row.preview.is_empty() {
         (row.preview.clone(), None)
     } else {

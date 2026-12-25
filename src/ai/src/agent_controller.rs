@@ -772,6 +772,11 @@ impl AgentController {
         });
         let project_instructions = self.project_instructions_file(&t).is_some();
         let preview = t.effective_preview();
+        let queued = t
+            .queued_messages
+            .first()
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
 
         Some(OpenThreadView {
             id: t.id.clone(),
@@ -781,7 +786,7 @@ impl AgentController {
             running: threads.running(&t.id),
             compacting: threads.compacting(&t.id),
             external,
-            queued: threads.queued(&t.id),
+            queued,
             queued_messages: t.queued_messages,
             cost: t.cost,
             cap: t.cap,
