@@ -4432,7 +4432,6 @@ dependencies = [
  "hikari-video",
  "hikari-visual-tools",
  "image",
- "rayon",
  "serde_json",
 ]
 

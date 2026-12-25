@@ -18,7 +18,6 @@ vcpkg = []
 hikari-fonts = { path = "../fonts" }
 hikari-seams.workspace = true
 hikari-video = { path = "../video" }
-rayon = "=1.12.0"
 
 [build-dependencies]
 cc.workspace = true
