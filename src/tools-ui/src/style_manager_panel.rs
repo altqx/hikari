@@ -4,6 +4,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     SharedString, Subscription, Window, px, size,
 };
+use hikari_accounts::cloud_styles::extra_font_names;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
@@ -16,7 +17,7 @@ use hikari_shell::font_scan::FontScanHandle;
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
     PluginContent, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    WorkspaceEntity, WorkspaceHandle, plugin_content,
+    ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle, plugin_content,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -25,6 +26,7 @@ use hikari_tools::style_manager::{
     transfer_styles_with_choices,
 };
 
+use crate::cloud_styles::{CloudMutationError, CloudStylesController, CloudStylesHandle};
 use crate::style_direction::{SharedDirection, choose_direction};
 use serde_json::json;
 
@@ -279,6 +281,7 @@ pub struct StyleManagerView {
     _font_checks_sub: Option<Subscription>,
     _font_scan_sub: Option<Subscription>,
     _projects_sub: Option<Subscription>,
+    _cloud_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for StyleManagerView {}
@@ -347,6 +350,16 @@ impl StyleManagerView {
             .try_global::<FontFamilyChecksHandle>()
             .map(|c| c.0.clone());
         let font_scan = cx.try_global::<FontScanHandle>().map(|s| s.0.clone());
+        let cloud = cx.try_global::<CloudStylesHandle>().map(|c| c.0.clone());
+        if let Some(cloud) = &cloud {
+            let state = cloud.read(cx);
+            catalogs.set_cloud_state(
+                state.is_signed_in(),
+                state.is_offline(),
+                state.limit() as usize,
+                state.slots(),
+            );
+        }
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -372,6 +385,85 @@ impl StyleManagerView {
                     this.show_project_catalogues(cx);
                 })
             }),
+            _cloud_sub: cloud.map(|cloud| cx.observe(&cloud, Self::sync_cloud_catalog)),
+        }
+    }
+
+    pub(crate) fn cloud_controller(&self, cx: &App) -> Option<Entity<CloudStylesController>> {
+        cx.try_global::<CloudStylesHandle>().map(|h| h.0.clone())
+    }
+
+    pub(crate) fn sync_cloud_catalog(
+        &mut self,
+        cloud: Entity<CloudStylesController>,
+        cx: &mut Context<Self>,
+    ) {
+        let (signed_in, offline, limit, slots) = {
+            let state = cloud.read(cx);
+            (
+                state.is_signed_in(),
+                state.is_offline(),
+                state.limit() as usize,
+                state.slots(),
+            )
+        };
+        let was_in_cloud = self.catalogs.in_cloud();
+        self.catalogs
+            .set_cloud_state(signed_in, offline, limit, slots);
+        let len = self.catalogs.styles().len();
+        self.store_selected.retain(|&row| row < len);
+        if was_in_cloud
+            && self.editor.active
+            && self.editor.in_store
+            && (!self.catalogs.in_cloud() || self.editor.row.is_some_and(|row| row >= len))
+        {
+            self.end_edit(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn sync_cloud_from_handle(&mut self, cx: &mut Context<Self>) {
+        if let Some(cloud) = self.cloud_controller(cx) {
+            self.sync_cloud_catalog(cloud, cx);
+        }
+    }
+
+    pub(crate) fn refresh_cloud_styles(&mut self, cx: &mut Context<Self>) {
+        if let Some(cloud) = self.cloud_controller(cx) {
+            cloud.update(cx, |c, cx| c.refresh(cx));
+        }
+    }
+
+    pub(crate) fn local_catalogue_read_only(&self) -> bool {
+        self.catalogs.from_plugin()
+            || (self.catalogs.current_tier() == Tier::Mine
+                && self
+                    .catalogs
+                    .names_in_tier(Tier::Project)
+                    .iter()
+                    .any(|p| p.as_slice() == self.catalogs.current()))
+    }
+
+    pub(crate) fn format_cloud_error(&self, err: CloudMutationError, cx: &App) -> String {
+        let i18n = self.i18n.read(cx);
+        match err {
+            CloudMutationError::SignedOut => i18n.get("styles-cloud-sign-in-hint").into_owned(),
+            CloudMutationError::Offline => i18n.get("styles-cloud-offline-note").into_owned(),
+            CloudMutationError::Busy => i18n.get("styles-cloud-pending").into_owned(),
+            CloudMutationError::LimitReached { count, limit } => {
+                let mut args = FluentArgs::new();
+                args.set("count", FluentValue::from(count as i64));
+                args.set("limit", FluentValue::from(limit as i64));
+                i18n.format("styles-cloud-limit-reached", &args)
+            }
+            CloudMutationError::NotEnoughRoom { remaining, limit } => {
+                let mut args = FluentArgs::new();
+                args.set("remaining", FluentValue::from(remaining as i64));
+                args.set("limit", FluentValue::from(limit as i64));
+                i18n.format("styles-cloud-not-enough-room", &args)
+            }
+            CloudMutationError::NotFound => i18n.get("styles-the-style-is-gone").into_owned(),
+            CloudMutationError::Failed(msg) => msg,
         }
     }
 
@@ -401,7 +493,9 @@ impl StyleManagerView {
     }
 
     pub fn catalog_tier(&self) -> &'static str {
-        if self.catalogs.from_plugin() {
+        if self.catalogs.in_cloud() {
+            "cloud"
+        } else if self.catalogs.from_plugin() {
             "plugin"
         } else {
             match self.catalogs.current_tier() {
@@ -476,7 +570,7 @@ impl StyleManagerView {
     }
 
     pub(crate) fn persist_last_catalog(&self, cx: &mut Context<Self>) {
-        if self.catalogs.from_plugin() {
+        if self.catalogs.from_plugin() || self.catalogs.in_cloud() {
             return;
         }
         let name = self.catalog_name();
@@ -513,11 +607,12 @@ impl StyleManagerView {
         cx: &mut Context<Self>,
     ) -> bool {
         let ok = match tier {
+            "cloud" => self.catalogs.choose_cloud(),
             "plugin" => self.catalogs.choose_plugin(name.as_bytes()),
             "project" => self.catalogs.choose_in(name.as_bytes(), Tier::Project),
             _ => self.catalogs.choose_in(name.as_bytes(), Tier::Mine),
         };
-        if ok && persist && tier != "plugin" {
+        if ok && persist && !matches!(tier, "plugin" | "cloud") {
             self.persist_last_catalog(cx);
         }
         cx.notify();
@@ -767,6 +862,9 @@ impl StyleManagerView {
         };
 
         if in_store {
+            if self.catalogs.in_cloud() {
+                return self.commit_cloud_edit(values, edit, cx);
+            }
             if self.catalogs.read_only() {
                 return Err(self
                     .i18n
@@ -877,12 +975,114 @@ impl StyleManagerView {
         self.add_styles_to_store(&picked.collect(), choices, cx)
     }
 
+    fn commit_cloud_edit(
+        &mut self,
+        values: StyleValues,
+        edit: StyleEdit,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        let Some(cloud) = self.cloud_controller(cx) else {
+            return Err(self.format_cloud_error(CloudMutationError::SignedOut, cx));
+        };
+        if self.catalogs.read_only() {
+            return Err(self.format_cloud_error(CloudMutationError::Offline, cx));
+        }
+        let mut simulated = self.catalogs.styles().clone();
+        let row = commit_style(&mut simulated, &edit).map_err(|dup| {
+            let name = String::from_utf8_lossy(&dup);
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(name.as_ref()));
+            self.i18n
+                .read(cx)
+                .format("styles-style-named-already-exists", &args)
+        })?;
+        let is_new = self
+            .editor
+            .row
+            .is_none_or(|r| r >= self.catalogs.cloud_count());
+        let final_row = if is_new {
+            let created = cloud.update(cx, |c, cx| c.create_style(values.clone(), Vec::new(), cx));
+            created.map_err(|err| self.format_cloud_error(err, cx))?
+        } else {
+            let mut targets: Vec<usize> = vec![row];
+            if edit.fields != 0 {
+                for &r in &edit.selected {
+                    if r != row && r < simulated.len() && !targets.contains(&r) {
+                        targets.push(r);
+                    }
+                }
+            }
+            let updates: Vec<(String, StyleValues, Vec<String>)> = targets
+                .into_iter()
+                .filter_map(|r| {
+                    let slot = self.catalogs.cloud_slot(r)?;
+                    if slot.etag.is_empty() {
+                        return Some((String::new(), simulated[r].clone(), Vec::new()));
+                    }
+                    let extra = extra_font_names(&slot.style, &slot.fonts);
+                    Some((slot.id.clone(), simulated[r].clone(), extra))
+                })
+                .collect();
+            if updates.iter().any(|(id, _, _)| id.is_empty()) {
+                return Err(self.format_cloud_error(CloudMutationError::Busy, cx));
+            }
+            for (id, style, fonts) in updates {
+                cloud
+                    .update(cx, |c, cx| c.update_style(&id, style, fonts, cx))
+                    .map_err(|err| self.format_cloud_error(err, cx))?;
+            }
+            row
+        };
+        self.sync_cloud_catalog(cloud, cx);
+        self.editor.row = Some(final_row);
+        self.editor.original = Some(values.clone());
+        self.editor.draft = values;
+        cx.notify();
+        Ok(final_row)
+    }
+
+    pub(crate) fn save_styles_to_cloud(
+        &mut self,
+        styles: &StyleList,
+        choices: &ClashChoices,
+        cx: &mut Context<Self>,
+    ) -> Vec<usize> {
+        let Some(cloud) = self.cloud_controller(cx) else {
+            return Vec::new();
+        };
+        let result = cloud.update(cx, |c, cx| c.save_batch_with_choices(styles, choices, cx));
+        match result {
+            Ok(landed) => {
+                self.sync_cloud_catalog(cloud, cx);
+                cx.notify();
+                landed
+            }
+            Err(err) => {
+                let title = self
+                    .i18n
+                    .read(cx)
+                    .get("styles-cloud-save-failed")
+                    .into_owned();
+                let detail = self.format_cloud_error(err, cx);
+                if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+                    toasts.update(cx, |host, cx| {
+                        host.push_notice(ToastLevel::Warning, title, detail, cx);
+                    });
+                }
+                Vec::new()
+            }
+        }
+    }
+
     pub(crate) fn add_styles_to_store(
         &mut self,
         styles: &StyleList,
         choices: &ClashChoices,
         cx: &mut Context<Self>,
     ) -> Vec<usize> {
+        if self.catalogs.in_cloud() {
+            return self.save_styles_to_cloud(styles, choices, cx);
+        }
         if self.catalogs.read_only() {
             return Vec::new();
         }

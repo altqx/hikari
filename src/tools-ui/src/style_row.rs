@@ -33,6 +33,8 @@ pub(crate) struct RowData {
     pub style: StyleValues,
     pub lines: Option<usize>,
     pub missing: Option<String>,
+    pub missing_extra_font: Option<String>,
+    pub cloud_fonts: Vec<String>,
     pub included_from: Option<String>,
 }
 
@@ -76,6 +78,24 @@ pub(crate) fn rgb(colour: StyleColour) -> gpui::Rgba {
 pub(crate) fn missing_font(style: &StyleValues, cx: &mut App) -> Option<String> {
     let family = text(&style.fontname);
     font_family_substitute(family.strip_prefix('@').unwrap_or(&family), cx)
+}
+
+pub(crate) fn missing_extra_font(
+    style: &StyleValues,
+    fonts: &[String],
+    cx: &mut App,
+) -> Option<String> {
+    let primary = text(&style.fontname);
+    let primary = primary.trim().trim_start_matches('@').trim();
+    for family in fonts {
+        if family.eq_ignore_ascii_case(primary) {
+            continue;
+        }
+        if font_family_substitute(family, cx).is_some() {
+            return Some(family.clone());
+        }
+    }
+    None
 }
 
 pub(crate) fn missing_font_text(shown_in: &str, i18n: &I18nEntity) -> SharedString {
@@ -183,7 +203,11 @@ pub(crate) fn style_row(
     let roles = active_theme(cx).roles;
     let muted = colour_to_rgba(roles.muted());
     let name = text(&row.style.name);
-    let family = text(&row.style.fontname);
+    let family = if row.cloud_fonts.len() > 1 {
+        row.cloud_fonts.join(", ")
+    } else {
+        text(&row.style.fontname)
+    };
     let size = text(&row.style.fontsize);
     let (lines_text, missing, current_line_label) = {
         let i18n = opts.i18n.read(cx);
@@ -192,8 +216,17 @@ pub(crate) fn style_row(
             args.set("count", FluentValue::from(lines as i64));
             i18n.format("styles-line-s-664cf0ab", &args)
         });
-        let missing = row.missing.as_deref();
-        let missing = missing.map(|shown| missing_font_text(shown, i18n));
+        let missing = row
+            .missing
+            .as_deref()
+            .map(|shown| missing_font_text(shown, i18n))
+            .or_else(|| {
+                row.missing_extra_font.as_ref().map(|font| {
+                    let mut args = FluentArgs::new();
+                    args.set("font", FluentValue::from(font.clone()));
+                    i18n.format("styles-cloud-missing-extra-font", &args).into()
+                })
+            });
         let current_line_label =
             marked.then(|| i18n.get("styles-the-current-line-s-style").into_owned());
         (lines_text, missing, current_line_label)

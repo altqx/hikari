@@ -5276,6 +5276,7 @@ dependencies = [
  "gpui",
  "gpui-component",
  "hikari-a11y",
+ "hikari-accounts",
  "hikari-ass",
  "hikari-audio-core",
  "hikari-dock",

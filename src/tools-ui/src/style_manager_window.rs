@@ -14,6 +14,7 @@ use gpui::{
     size,
 };
 use hikari_a11y::ControlA11yExt as _;
+use hikari_accounts::cloud_styles::{extra_font_names, extract_font_names};
 use hikari_hss_session::HssBinding;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{WindowId, ids};
@@ -44,8 +45,8 @@ use crate::style_following::SeenBesideStyles;
 use crate::style_included::{AfterIncludedEdit, PendingIncludedEdit};
 use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
 use crate::style_row::{
-    RowData, RowMarks, StyleRowOptions, included_file_label, missing_font, missing_font_text, rgb,
-    style_row,
+    RowData, RowMarks, StyleRowOptions, included_file_label, missing_extra_font, missing_font,
+    missing_font_text, rgb, style_row,
 };
 use crate::style_rows::StyleRows;
 use crate::style_use::StyleUse;
@@ -338,6 +339,11 @@ pub enum StyleStep {
     ChooseCatalog {
         name: String,
         tier: String,
+    },
+    ChooseCloud,
+    SaveToCloud {
+        from_store: bool,
+        row: Option<usize>,
     },
     CopyPluginCatalogue,
     DeleteUnused,
@@ -684,6 +690,8 @@ impl StyleManagerView {
                 .map(|style| RowData {
                     lines: Some(self.ui.style_use.lines(&style.name)),
                     missing: missing_font(&style, cx),
+                    missing_extra_font: None,
+                    cloud_fonts: Vec::new(),
                     included_from: included_files.get(&style.name).cloned(),
                     style,
                 })
@@ -692,6 +700,21 @@ impl StyleManagerView {
     }
 
     fn store_rows(&self, cx: &mut App) -> Vec<RowData> {
+        if self.catalogs.in_cloud() {
+            return self
+                .catalogs
+                .cloud_slots()
+                .iter()
+                .map(|slot| RowData {
+                    lines: None,
+                    missing: missing_font(&slot.style, cx),
+                    missing_extra_font: missing_extra_font(&slot.style, &slot.fonts, cx),
+                    cloud_fonts: slot.fonts.clone(),
+                    included_from: None,
+                    style: slot.style.clone(),
+                })
+                .collect();
+        }
         self.catalogs
             .styles()
             .clone()
@@ -699,6 +722,8 @@ impl StyleManagerView {
             .map(|style| RowData {
                 lines: None,
                 missing: missing_font(&style, cx),
+                missing_extra_font: None,
+                cloud_fonts: Vec::new(),
                 included_from: None,
                 style,
             })
@@ -851,7 +876,7 @@ impl StyleManagerView {
                 self.duplicate(store, window, cx);
             }
             StyleStep::CopyAcross { to, row } => {
-                let from_catalogue = to != CopyTarget::Catalogue;
+                let from_catalogue = !matches!(to, CopyTarget::Catalogue | CopyTarget::Cloud);
                 if let Some(row) = row {
                     self.choose(from_catalogue, row, window, cx);
                 }
@@ -871,6 +896,14 @@ impl StyleManagerView {
             }
             StyleStep::ChooseCatalog { name, tier } => {
                 self.show_catalogue(&name, &tier, window, cx);
+            }
+            StyleStep::ChooseCloud => self.show_cloud_tier(window, cx),
+            StyleStep::SaveToCloud { from_store, row } => {
+                if let Some(row) = row {
+                    self.choose(from_store, row, window, cx);
+                }
+                let rows = self.selected_rows(from_store).to_vec();
+                self.copy_rows_to_cloud(from_store, rows, window, cx);
             }
             StyleStep::CopyPluginCatalogue => self.copy_plugin_catalogue(window, cx),
             StyleStep::DeleteUnused => self.delete_unused(window, cx),
@@ -1119,7 +1152,7 @@ impl StyleManagerView {
         change: impl FnOnce(&mut StyleList) -> R,
         cx: &mut Context<Self>,
     ) -> Option<R> {
-        if self.catalogs.read_only() {
+        if self.catalogs.in_cloud() || self.catalogs.read_only() {
             return None;
         }
         let out = change(self.catalogs.styles_mut());
@@ -1139,17 +1172,40 @@ impl StyleManagerView {
         }
         rows.sort_unstable();
         if store {
-            if self.catalogs.read_only() {
-                return;
-            }
-            let styles = self.catalogs.styles_mut();
-            for row in rows.iter().rev() {
-                if *row < styles.len() {
-                    styles.remove(*row);
+            if self.catalogs.in_cloud() {
+                if self.catalogs.read_only() {
+                    return;
                 }
+                let ids: Vec<String> = rows
+                    .iter()
+                    .filter_map(|&row| self.catalogs.cloud_slot(row).map(|s| s.id.clone()))
+                    .collect();
+                if let Some(cloud) = self.cloud_controller(cx) {
+                    if let Err(err) = cloud.update(cx, |c, cx| c.delete_styles(&ids, cx)) {
+                        let title = self.t("styles-cloud-delete-failed", cx).to_string();
+                        let detail = self.format_cloud_error(err, cx);
+                        if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+                            toasts.update(cx, |host, cx| {
+                                host.push_notice(ToastLevel::Warning, title, detail, cx);
+                            });
+                        }
+                        return;
+                    }
+                    self.sync_cloud_catalog(cloud, cx);
+                }
+            } else {
+                if self.catalogs.read_only() {
+                    return;
+                }
+                let styles = self.catalogs.styles_mut();
+                for row in rows.iter().rev() {
+                    if *row < styles.len() {
+                        styles.remove(*row);
+                    }
+                }
+                self.catalogs.mark_changed();
+                self.store_catalogue(cx);
             }
-            self.catalogs.mark_changed();
-            self.store_catalogue(cx);
         } else {
             let Some(session) = self.active_session(cx) else {
                 return;
@@ -1305,6 +1361,25 @@ impl StyleManagerView {
         } else {
             !self.doc_selected.is_empty()
         };
+        let in_cloud = store && self.catalogs.in_cloud();
+        let cloud_at_limit = in_cloud && self.catalogs.cloud_at_limit();
+        let can_add = enabled && !cloud_at_limit;
+        let limit_tip = cloud_at_limit.then(|| {
+            self.tf(
+                "styles-cloud-limit-reached",
+                &[
+                    (
+                        "count",
+                        FluentValue::from(self.catalogs.cloud_count() as i64),
+                    ),
+                    (
+                        "limit",
+                        FluentValue::from(self.catalogs.cloud_limit() as i64),
+                    ),
+                ],
+                cx,
+            )
+        });
         let prefix = if store { "store" } else { "ass" };
         let id = |name: &str| SharedString::from(format!("{prefix}{name}"));
         let weak = cx.entity().downgrade();
@@ -1324,8 +1399,11 @@ impl StyleManagerView {
             .child(tool_button(
                 id("New"),
                 "add",
-                self.t("styles-new-style-bf78622e", cx).into(),
-                enabled,
+                limit_tip
+                    .clone()
+                    .unwrap_or_else(|| self.t("styles-new-style-bf78622e", cx))
+                    .into(),
+                can_add,
                 false,
                 &roles,
                 act(|this, store, window, cx| {
@@ -1335,8 +1413,11 @@ impl StyleManagerView {
             .child(tool_button(
                 id("Copy"),
                 "duplicate",
-                self.t("styles-duplicate", cx).into(),
-                enabled && selected,
+                limit_tip
+                    .clone()
+                    .unwrap_or_else(|| self.t("styles-duplicate", cx))
+                    .into(),
+                can_add && selected,
                 false,
                 &roles,
                 act(|this, store, window, cx| {
@@ -1357,7 +1438,7 @@ impl StyleManagerView {
                 id("MoveUp"),
                 "move-up",
                 ToolLabel::keyed(self.t("styles-move-up", cx), "Alt+Up"),
-                enabled && selected,
+                enabled && selected && !in_cloud,
                 false,
                 &roles,
                 act(|this, store, window, cx| {
@@ -1368,7 +1449,7 @@ impl StyleManagerView {
                 id("MoveDown"),
                 "move-down",
                 ToolLabel::keyed(self.t("styles-move-down", cx), "Alt+Down"),
-                enabled && selected,
+                enabled && selected && !in_cloud,
                 false,
                 &roles,
                 act(|this, store, window, cx| {
@@ -1381,8 +1462,10 @@ impl StyleManagerView {
                 tool_button(
                     id("Load"),
                     "import",
-                    self.t("styles-load-from-a-file", cx).into(),
-                    enabled,
+                    limit_tip
+                        .unwrap_or_else(|| self.t("styles-load-from-a-file", cx))
+                        .into(),
+                    can_add,
                     false,
                     &roles,
                     act(|this, store, window, cx| {
@@ -1397,7 +1480,7 @@ impl StyleManagerView {
                     id("More"),
                     "panel-menu",
                     self.t("styles-more-options", cx).into(),
-                    enabled,
+                    enabled || in_cloud,
                     false,
                     &roles,
                     act(|this, store, window, cx| this.open_more_menu(store, window, cx)),
@@ -1521,6 +1604,8 @@ impl StyleManagerView {
                 data: RowData {
                     lines: (!store).then_some(0),
                     missing: missing_font(&style, cx),
+                    missing_extra_font: None,
+                    cloud_fonts: Vec::new(),
                     included_from: None,
                     style,
                 },
@@ -1640,8 +1725,105 @@ impl StyleManagerView {
                 })
         };
         let read_only = self.catalogs.read_only();
+        let in_cloud = self.catalogs.in_cloud();
+        let cloud_at_limit = in_cloud && self.catalogs.cloud_at_limit();
         let doc_selected = !self.doc_selected.is_empty();
         let store_selected = !self.store_selected.is_empty();
+        let (to_store_label, to_store_tip, to_store_enabled) = if in_cloud {
+            let tip = if cloud_at_limit {
+                self.tf(
+                    "styles-cloud-limit-reached",
+                    &[
+                        (
+                            "count",
+                            FluentValue::from(self.catalogs.cloud_count() as i64),
+                        ),
+                        (
+                            "limit",
+                            FluentValue::from(self.catalogs.cloud_limit() as i64),
+                        ),
+                    ],
+                    cx,
+                )
+            } else {
+                self.t("styles-cloud-save-selected-to-cloud", cx)
+            };
+            (
+                self.t("styles-cloud-save-to-cloud", cx),
+                tip,
+                doc_selected && !read_only && !cloud_at_limit,
+            )
+        } else {
+            (
+                self.t("styles-copy-to-catalogue", cx),
+                self.t("styles-copy-the-selected-file-styles", cx),
+                doc_selected && !read_only,
+            )
+        };
+        let store_empty = (in_cloud && self.catalogs.styles().is_empty())
+            .then(|| self.t("styles-cloud-empty", cx));
+        let save_to_cloud_btn = (!in_cloud && self.catalogs.cloud_enabled()).then(|| {
+            let from_store = !doc_selected && store_selected;
+            let has_selection = doc_selected || store_selected;
+            let limit_reached = self.catalogs.cloud_at_limit();
+            let can_save = has_selection && !self.catalogs.cloud_offline() && !limit_reached;
+            let tip = if limit_reached {
+                self.tf(
+                    "styles-cloud-limit-reached",
+                    &[
+                        (
+                            "count",
+                            FluentValue::from(self.catalogs.cloud_count() as i64),
+                        ),
+                        (
+                            "limit",
+                            FluentValue::from(self.catalogs.cloud_limit() as i64),
+                        ),
+                    ],
+                    cx,
+                )
+            } else if from_store {
+                self.t("styles-cloud-save-catalogue-to-cloud", cx)
+            } else {
+                self.t("styles-cloud-save-selected-to-cloud", cx)
+            };
+            ToolButton::new(
+                "saveToCloudQuick",
+                "sync",
+                self.t("styles-cloud-save-to-cloud", cx),
+            )
+            .tip(tip)
+            .disabled(!can_save)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.leave_for(
+                    StyleStep::SaveToCloud {
+                        from_store,
+                        row: None,
+                    },
+                    window,
+                    cx,
+                );
+            }))
+        });
+        let copy_cloud_to_local_btn = in_cloud.then(|| {
+            ToolButton::new(
+                "copyCloudToLocal",
+                "styles",
+                self.t("styles-cloud-copy-to-catalogue", cx),
+            )
+            .tip(self.t("styles-cloud-copy-to-catalogue-tip", cx))
+            .disabled(!store_selected || self.local_catalogue_read_only())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.leave_for(
+                    StyleStep::CopyAcross {
+                        to: CopyTarget::LocalCatalogue,
+                        row: None,
+                    },
+                    window,
+                    cx,
+                );
+            }))
+        });
         let search_colour = roles.muted();
         div()
             .flex_none()
@@ -1679,9 +1861,9 @@ impl StyleManagerView {
                     .child(copy_button(
                         "addToStore",
                         "move-down",
-                        self.t("styles-copy-to-catalogue", cx),
-                        self.t("styles-copy-the-selected-file-styles", cx),
-                        doc_selected && !read_only,
+                        to_store_label,
+                        to_store_tip,
+                        to_store_enabled,
                         CopyTarget::Catalogue,
                     ))
                     .child(copy_button(
@@ -1693,6 +1875,8 @@ impl StyleManagerView {
                         CopyTarget::File,
                     ))
                     .child(div().flex_1())
+                    .children(save_to_cloud_btn)
+                    .children(copy_cloud_to_local_btn)
                     .child(
                         ToolButton::new(
                             "addToAllAss",
@@ -1722,7 +1906,7 @@ impl StyleManagerView {
                     .flex_row_for(dir)
                     .child(self.list_tools(true, !read_only, cx)),
             )
-            .child(self.list_frame(true, store_focus, store_list, None, cx))
+            .child(self.list_frame(true, store_focus, store_list, store_empty, cx))
             .into_any_element()
     }
 
@@ -2199,6 +2383,23 @@ impl StyleManagerView {
             });
         let missing = missing_font(&self.editor.draft, cx)
             .map(|shown| missing_font_text(&shown, self.i18n.read(cx)));
+        let cloud_font_info = (self.editor.in_store && self.catalogs.in_cloud()).then(|| {
+            let extra = self
+                .editor
+                .row
+                .and_then(|row| self.catalogs.cloud_slot(row))
+                .map(|slot| extra_font_names(&slot.style, &slot.fonts))
+                .unwrap_or_default();
+            let fonts = extract_font_names(&self.editor.draft, &extra);
+            let missing_extra = missing_extra_font(&self.editor.draft, &fonts, cx).map(|font| {
+                self.tf(
+                    "styles-cloud-missing-extra-font",
+                    &[("font", FluentValue::from(font))],
+                    cx,
+                )
+            });
+            (fonts, missing_extra)
+        });
         let small = role_px(TypeRole::SMALL, cx);
         let problem_row = move |text: SharedString, colour: Colour| {
             div()
@@ -2266,6 +2467,27 @@ impl StyleManagerView {
             );
         if let Some(missing) = missing {
             form = form.child(problem_row(missing, warning));
+        }
+        if let Some((fonts, missing_extra)) = cloud_font_info {
+            if !fonts.is_empty() {
+                let fonts_label = self.tf(
+                    "styles-cloud-referenced-fonts",
+                    &[("fonts", FluentValue::from(fonts.join(", ")))],
+                    cx,
+                );
+                let hint = self.t("styles-cloud-fonts-hint", cx);
+                form = form.child(with_tooltip(
+                    div()
+                        .id("cloudStyleFonts")
+                        .text_size(small)
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(fonts_label),
+                    Some(hint),
+                ));
+            }
+            if let Some(missing_extra) = missing_extra {
+                form = form.child(problem_row(missing_extra, warning));
+            }
         }
         form = form
             .child(self.section("styles-colours-and-transparency", cx))
@@ -2789,6 +3011,8 @@ pub enum StyleManagerRequest {
     EditStyleNamed(String),
     DuplicateDocumentStyle(usize),
     CopyStyleToCatalog(usize),
+    /// Focuses the Cloud tier in the Style manager when signed in.
+    ShowCloudTier,
 }
 
 /// Whether the open Style manager has a style in its editor.
@@ -2861,6 +3085,22 @@ impl StyleManagerView {
                         row,
                     };
                     self.leave_for(step, window, cx);
+                }
+            }
+            StyleManagerRequest::ShowCloudTier => {
+                self.sync_cloud_from_handle(cx);
+                if self.catalogs.cloud_enabled() {
+                    self.leave_for(StyleStep::ChooseCloud, window, cx);
+                } else {
+                    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+                        let title = self.t("styles-cloud", cx).to_string();
+                        let detail = self.t("styles-cloud-sign-in-hint", cx).to_string();
+                        toasts.update(cx, |host, cx| {
+                            host.push_notice(ToastLevel::Info, title, detail, cx);
+                        });
+                    }
+                    let row = self.active_line_style_row(cx).unwrap_or(0);
+                    self.leave_for(StyleStep::choose(rows == 0, row), window, cx);
                 }
             }
         }

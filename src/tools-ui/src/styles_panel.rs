@@ -326,6 +326,8 @@ impl StylesPanelView {
                                 .map(|style| RowData {
                                     lines: Some(counts.get(&style.name).copied().unwrap_or(0)),
                                     missing: missing_font(&style, cx),
+                                    missing_extra_font: None,
+                                    cloud_fonts: Vec::new(),
                                     included_from: included_files.get(&style.name).cloned(),
                                     style,
                                 })
