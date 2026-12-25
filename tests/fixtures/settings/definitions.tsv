@@ -91,7 +91,7 @@ fontCollector.useSubsDirectory	FONT_COLLECTOR_USE_SUBS_DIRECTORY	Bool	profile	Ma
 fonts.externalDirectory	EXTERNAL_FONTS_DIRECTORY	String	profile	Mapped	0	str:	0	0	Anyone
 video.ffms2Seeking	FFMS2_VIDEO_SEEKING	Int	profile	Unresolved	0	int:2	0	0	Anyone
 grid.changeActiveOnSelection	GRID_CHANGE_ACTIVE_ON_SELECTION	Bool	profile	Mapped	0	bool:true	0	0	Anyone
-grid.font	GRID_FONT	String	profile	Mapped	0	str:Tahoma	0	0	Anyone
+grid.font	GRID_FONT	String	profile	Mapped	0	str:Noto Sans	0	0	Anyone
 grid.fontSize	GRID_FONT_SIZE	Int	profile	Mapped	0	int:10	0	0	Anyone
 grid.addToFilter	GRID_ADD_TO_FILTER	Bool	profile	Mapped	0	bool:false	0	0	Anyone
 grid.filterAfterLoad	GRID_FILTER_AFTER_LOAD	Bool	profile	Mapped	0	bool:false	0	0	Anyone
@@ -138,7 +138,7 @@ postprocessor.thresholdStart	POSTPROCESSOR_THRESHOLD_START	Int	profile	Mapped	0	
 postprocessor.thresholdEnd	POSTPROCESSOR_THRESHOLD_END	Int	profile	Mapped	0	int:0	0	0	Anyone
 postprocessor.maxOverlap		Int	profile	Mapped	0	int:0	0	0	Anyone
 styles.previewText	STYLE_PREVIEW_TEXT	String	profile	Mapped	0	str:光 Hikari 日本	0	0	Anyone
-program.font	PROGRAM_FONT	String	profile	Mapped	0	str:Tahoma	0	0	Anyone
+program.font	PROGRAM_FONT	String	profile	Mapped	0	str:Noto Sans	0	0	Anyone
 program.fontSize	PROGRAM_FONT_SIZE	Int	profile	Mapped	0	int:10	0	0	Anyone
 program.language	PROGRAM_LANGUAGE	String	profile	Mapped	0	str:	0	0	Anyone
 program.theme	PROGRAM_THEME	String	profile	Excluded	0	str:DarkSentro	0	0	Anyone
