@@ -394,6 +394,29 @@ impl SideBarFrameState {
         (left_w, middle_w, right_w)
     }
 
+    /// Resizes `edge` to `target_width`, clamping to [`Self::side_bar_room`] and collapsing below
+    /// [`SIDEBAR_MIN_WIDTH`].
+    pub fn resize_edge_to(
+        &mut self,
+        edge: SideBarEdge,
+        target_width: f32,
+        window_width: f32,
+        middle_min_width: f32,
+    ) -> f32 {
+        if !self.slot(edge).open {
+            return 0.0;
+        }
+        let room = self.side_bar_room(window_width, middle_min_width);
+        let target = target_width.max(0.0);
+        let kept = if target < SIDEBAR_MIN_WIDTH {
+            target
+        } else {
+            target.min(room).round()
+        };
+        self.slot_mut(edge).resize_or_collapse(kept);
+        self.effective_width(edge, window_width, middle_min_width)
+    }
+
     /// Resizes `edge` by dragging its inner edge `outward_delta` pixels (positive widens the bar),
     /// clamping to [`Self::side_bar_room`] and collapsing below [`SIDEBAR_MIN_WIDTH`].
     pub fn resize_edge_by(
@@ -406,16 +429,13 @@ impl SideBarFrameState {
         if !self.slot(edge).open {
             return 0.0;
         }
-        let room = self.side_bar_room(window_width, middle_min_width);
         let current = self.effective_width(edge, window_width, middle_min_width);
-        let target = (current + outward_delta).max(0.0);
-        let kept = if target < SIDEBAR_MIN_WIDTH {
-            target
-        } else {
-            target.min(room).round()
-        };
-        self.slot_mut(edge).resize_or_collapse(kept);
-        self.effective_width(edge, window_width, middle_min_width)
+        self.resize_edge_to(
+            edge,
+            current + outward_delta,
+            window_width,
+            middle_min_width,
+        )
     }
 
     /// Serializes the side-bar state to JSON for persistence across restarts.
@@ -615,7 +635,6 @@ impl SideBarFrameState {
         labels: &DockLabels,
         header: &Rc<HeaderState>,
         callbacks: SideBarCallbacks,
-        resizing: bool,
         drag: Option<&IconDrag>,
         locked: bool,
         open_menu: Option<&str>,
@@ -655,7 +674,6 @@ impl SideBarFrameState {
         let SideBarCallbacks {
             on_click_icon,
             on_menu,
-            on_grip_down,
         } = callbacks;
 
         let strip_bounds = header
@@ -1040,29 +1058,6 @@ impl SideBarFrameState {
             div().flex_1().into_any_element()
         };
 
-        let grip = div()
-            .id(("hikari-sb-grip", edge_ix))
-            .absolute()
-            .top_0()
-            .h_full()
-            .w(px(11.0))
-            .when(visual_left, |d| d.right(px(-5.0)))
-            .when(!visual_left, |d| d.left(px(-5.0)))
-            .cursor_col_resize()
-            .when(resizing, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left(px(5.0))
-                        .w(px(1.0))
-                        .h_full()
-                        .bg(palette.accent),
-                )
-            })
-            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                cx.stop_propagation();
-                on_grip_down(edge, event.position, window, cx);
-            });
         let content = v_flex()
             .size_full()
             .min_w_0()
@@ -1087,8 +1082,49 @@ impl SideBarFrameState {
                     .border_color(palette.line)
             })
             .child(content)
-            .child(grip)
             .into_any_element()
+    }
+
+    pub(crate) fn render_resize_grip(
+        &self,
+        edge: SideBarEdge,
+        visual_left: bool,
+        rendered_width: f32,
+        resizing: bool,
+        on_grip_down: GripDown,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        if !self.slot(edge).open {
+            return None;
+        }
+        let palette = DockPalette::from_app(cx);
+        let edge_ix = edge.owner() as usize;
+        let inset = rendered_width.max(SIDEBAR_MIN_WIDTH) - 6.0;
+        let grip = div()
+            .id(("hikari-sb-grip", edge_ix))
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(px(11.0))
+            .when(visual_left, |d| d.left(px(inset)))
+            .when(!visual_left, |d| d.right(px(inset)))
+            .occlude()
+            .cursor_col_resize()
+            .when(resizing, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(5.0))
+                        .w(px(1.0))
+                        .h_full()
+                        .bg(palette.accent),
+                )
+            })
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                cx.stop_propagation();
+                on_grip_down(edge, event.position, window, cx);
+            });
+        Some(grip.into_any_element())
     }
 }
 
@@ -1104,13 +1140,12 @@ pub(crate) struct IconDrag {
 
 type IconClick = Rc<dyn Fn(SideBarEdge, String, &mut Window, &mut App)>;
 type MenuOpen = Rc<dyn Fn(String, Point<Pixels>, Option<Bounds<Pixels>>, &mut Window, &mut App)>;
-type GripDown = Rc<dyn Fn(SideBarEdge, Point<Pixels>, &mut Window, &mut App)>;
+pub(crate) type GripDown = Rc<dyn Fn(SideBarEdge, Point<Pixels>, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub(crate) struct SideBarCallbacks {
     pub(crate) on_click_icon: IconClick,
     pub(crate) on_menu: MenuOpen,
-    pub(crate) on_grip_down: GripDown,
 }
 
 #[cfg(test)]
@@ -1235,7 +1270,6 @@ mod tests {
                 let callbacks = SideBarCallbacks {
                     on_click_icon: Rc::new(|_, _, _, _| {}),
                     on_menu: Rc::new(|_, _, _, _, _| {}),
-                    on_grip_down: Rc::new(|_, _, _, _| {}),
                 };
                 let sb = self.sidebars.render_edge_with_options(
                     SideBarEdge::Left,
@@ -1246,7 +1280,6 @@ mod tests {
                     &self.labels,
                     &self.header,
                     callbacks,
-                    false,
                     None,
                     false,
                     None,
