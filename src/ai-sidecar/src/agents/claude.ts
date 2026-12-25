@@ -35,7 +35,9 @@ export function inProcessServer(mcp: McpServer, connection: string) {
             async connect(transport: { onmessage?: (m: unknown) => void; onclose?: () => void; send(m: unknown): Promise<void>;
                 start(): Promise<void> }) {
                 transport.onmessage = (message) => {
-                    void mcp.message(connection, JSON.stringify(message)).then((answer) => {
+                    void mcp.message(connection, JSON.stringify(message)).then(async (answer) => {
+                        for (const notification of answer.notifications ?? [])
+                            await transport.send(JSON.parse(notification));
                         if (answer.reply)
                             return transport.send(JSON.parse(answer.reply));
                     });

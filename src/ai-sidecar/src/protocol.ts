@@ -65,6 +65,7 @@ export const Method = {
     toolsCall: "_hikari/tools.call",
     mcpMessage: "_hikari/mcp.message",
     mcpClosed: "_hikari/mcp.closed",
+    mcpNotify: "_hikari/mcp.notify",
     mcpServersSet: "_hikari/mcpServers.set",
     mcpServerStatus: "_hikari/mcpServers.status",
     mcpAdmit: "_hikari/mcpServers.admit",
@@ -334,12 +335,19 @@ export interface McpVia {
     client?: string;
 }
 
+export interface McpMessageConfig {
+    profile?: string;
+    groups?: string[];
+}
+
 export interface McpMessageParams {
     connection: string;
     /** One JSON-RPC message from the client, as it arrived. */
     text: string;
     /** Set for Streamable HTTP, whose headers must agree with the message. */
     http?: { protocolVersion?: string; method?: string; name?: string };
+    /** Optional per-request profile/group override from HTTP query params. */
+    config?: McpMessageConfig;
 }
 
 export interface McpMessageResult {
@@ -347,6 +355,13 @@ export interface McpMessageResult {
     reply?: string;
     /** The Streamable HTTP status. */
     status: number;
+    /** Synchronous server-to-client notifications emitted while handling the request. */
+    notifications?: string[];
+}
+
+export interface McpNotifyParams {
+    connection: string;
+    text: string;
 }
 
 export interface McpClosedParams {

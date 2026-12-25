@@ -40,12 +40,13 @@ const kTarget = {
 };
 
 // MUST KILL: no agent tool is read-only, or compaction would clear an open task like a read.
-function tool(name: string, description: string, properties: Record<string, unknown>, required: string[]): Tool {
+function tool(name: string, description: string, properties: Record<string, unknown>, required: string[],
+    annotations: { destructiveHint: boolean; idempotentHint: boolean }): Tool {
     return {
         name,
         description,
         inputSchema: { type: "object", properties, required, additionalProperties: false },
-        annotations: { readOnlyHint: false },
+        annotations: { readOnlyHint: false, ...annotations, openWorldHint: false },
         _meta: { "hikari/group": "agent" },
     } as Tool;
 }
@@ -53,7 +54,8 @@ function tool(name: string, description: string, properties: Record<string, unkn
 const kTaskId = { taskId: { type: "string", description: "The taskId agent_delegate gave." } };
 
 export const kTaskTools: Tool[] = [
-    tool("agent_capabilities", "Lists where sub-agents can run now, how many run, the limit and your mode.", {}, []),
+    tool("agent_capabilities", "Lists where sub-agents can run now, how many run, the limit and your mode.", {}, [],
+        { destructiveHint: false, idempotentHint: true }),
     tool("agent_delegate",
         "Hands a self-contained task to a sub-agent. It sees only `task`, never this conversation, so say everything "
             + "it needs. It can't delegate, it edits only its scope, and at most 4 run at once. By default it runs in "
@@ -68,14 +70,16 @@ export const kTaskTools: Tool[] = [
             timeoutMs: { type: "integer", minimum: 1, maximum: kMaxWaitMs, description: "How long to wait; 10 minutes by default." },
             scope: kScope,
             clientRequestId: { type: "string", description: "The same id gives the same task back when you retry." },
-        }, ["task", "scope"]),
-    tool("agent_task_status", "A sub-agent's state and result so far.", kTaskId, ["taskId"]),
+        }, ["task", "scope"], { destructiveHint: false, idempotentHint: false }),
+    tool("agent_task_status", "A sub-agent's state and result so far.", kTaskId, ["taskId"],
+        { destructiveHint: false, idempotentHint: true }),
     tool("agent_task_cancel", "Stops a sub-agent. Its partial result comes back, and its edits stay in the review.", kTaskId,
-        ["taskId"]),
+        ["taskId"], { destructiveHint: true, idempotentHint: true }),
 ];
 
 function text(value: unknown): CallToolResult {
-    return { content: [{ type: "text", text: JSON.stringify(value) }] };
+    const content = [{ type: "text" as const, text: JSON.stringify(value) }];
+    return isObject(value) ? { content, structuredContent: value } : { content };
 }
 
 function failure(message: string): CallToolResult {

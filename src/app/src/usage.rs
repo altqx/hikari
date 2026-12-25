@@ -21,4 +21,5 @@ For plugins and agents, without a window:
                        Run the tests of a plugin.
   --export-docs <folder>
                        Write the reference of the HikariSub API.
-  --mcp                Connect an AI agent to the running HikariSub over stdin and stdout.";
+  --mcp [--mcp-profile <progressive|code-mode|full>] [--mcp-groups <groups>]
+                       Connect an AI agent to the running HikariSub over stdin and stdout.";

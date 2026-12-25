@@ -45,15 +45,50 @@ describe("the tool catalogue", () => {
             expect(Object.keys(kGroups)).toContain(entry.group);
     });
 
-    test("takes each read and write mark from HA1", () => {
-        for (const entry of kOwn.entries.filter((e) => e.operation)) {
-            expect(entry.tool.annotations.readOnlyHint).toBe(access.get(entry.operation!) === "read");
+    test("takes each read and write mark from HA1 with full 2026-07-28 annotations and outputSchema", () => {
+        for (const entry of kOwn.entries) {
+            const ann = entry.tool.annotations;
+            expect(typeof ann.readOnlyHint).toBe("boolean");
+            expect(typeof ann.destructiveHint).toBe("boolean");
+            expect(typeof ann.idempotentHint).toBe("boolean");
+            expect(typeof ann.openWorldHint).toBe("boolean");
+            if (entry.operation) {
+                const isRead = access.get(entry.operation) === "read";
+                expect(ann.readOnlyHint).toBe(isRead);
+                if (isRead) {
+                    expect(ann.destructiveHint).toBe(false);
+                    expect(ann.idempotentHint).toBe(true);
+                }
+            }
             expect(entry.tool._meta["hikari/group"]).toBe(entry.group);
+            expect(entry.tool.outputSchema?.type).toBe("object");
+            walk(entry.tool.outputSchema, (key) => {
+                expect(key).not.toBe("$ref");
+                expect(key).not.toBe("const");
+            });
         }
-        const run = kOwn.entries.find((e) => e.tool.name === "run_command")!;
-        expect(run.operation).toBe("commands.run");
-        expect(run.tool.annotations.readOnlyHint).toBe(false);
-        expect(kOwn.entries.find((e) => e.tool.name === "search_tools")!.tool.annotations.readOnlyHint).toBe(true);
+        const byName = new Map(kOwn.entries.map((e) => [e.tool.name, e]));
+        expect(byName.get("run_command")!.tool.annotations).toEqual({
+            readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true,
+        });
+        expect(byName.get("document_apply")!.tool.annotations).toEqual({
+            readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false,
+        });
+        expect(byName.get("selection_set")!.tool.annotations).toEqual({
+            readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+        });
+        expect(byName.get("vcs_discard")!.tool.annotations).toEqual({
+            readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false,
+        });
+        expect(byName.get("vcs_push")!.tool.annotations).toEqual({
+            readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true,
+        });
+        expect(byName.get("hosts_pull_requests")!.tool.annotations).toEqual({
+            readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true,
+        });
+        expect(byName.get("search_tools")!.tool.annotations).toEqual({
+            readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+        });
     });
 
     test("offers AI-written Lua as a searchable write that carries the whole script", () => {

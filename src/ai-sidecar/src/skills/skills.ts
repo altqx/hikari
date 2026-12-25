@@ -27,7 +27,17 @@ export const kReadSkillTool: Tool = {
         required: ["name"],
         additionalProperties: false,
     },
-    annotations: { readOnlyHint: true },
+    outputSchema: {
+        type: "object",
+        properties: {
+            skill: { type: "string" },
+            file: { type: "string" },
+            origin: { enum: ["bundled", "user", "project"] },
+            text: { type: "string" },
+        },
+        required: ["skill", "file", "origin", "text"],
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     _meta: { "hikari/group": "core" },
 };
 
@@ -131,7 +141,11 @@ export class Skills {
             return failure(`read_skill couldn't read ${file} of ${name}: ${text.message}`);
         const shown = file === kSkillFile ? this.skillBody(skill, text) : text;
         const preface = kPrefaces[skill.origin];
-        return { content: [{ type: "text", text: preface ? `${preface}\n\n${shown}` : shown }] };
+        const fullText = preface ? `${preface}\n\n${shown}` : shown;
+        return {
+            content: [{ type: "text", text: fullText }],
+            structuredContent: { skill: name, file, origin: skill.origin, text: fullText },
+        };
     }
 
     private skillBody(skill: KnownSkill, text: string): string {

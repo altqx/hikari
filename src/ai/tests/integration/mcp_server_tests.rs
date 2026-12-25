@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use hikari_ai::mcp_bridge::relay_local;
+use hikari_ai::mcp_bridge::{McpBridgeConfig, relay_local, relay_local_with_config};
 use hikari_ai::mcp_server::*;
 #[cfg(unix)]
 use hikari_ai::sandbox::{AgentPipe, PipeConnection};
@@ -66,8 +66,9 @@ fn make_host(tag: &str, api: Arc<RecordingApi>) -> (AiSidecarHost, PathBuf) {
     )
 }
 
-fn http_post(
+fn http_post_path(
     port: u16,
+    path_and_query: &str,
     host_header: &str,
     origin: Option<&str>,
     token: &str,
@@ -76,7 +77,7 @@ fn http_post(
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect http");
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut req = format!(
-        "POST /mcp HTTP/1.1\r\nHost: {host_header}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n",
+        "POST {path_and_query} HTTP/1.1\r\nHost: {host_header}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n",
         body.len()
     );
     if let Some(o) = origin {
@@ -95,6 +96,16 @@ fn http_post(
         .unwrap_or(0);
     let body_part = resp.split("\r\n\r\n").nth(1).unwrap_or("").to_owned();
     (status, body_part)
+}
+
+fn http_post(
+    port: u16,
+    host_header: &str,
+    origin: Option<&str>,
+    token: &str,
+    body: &str,
+) -> (u16, String) {
+    http_post_path(port, "/mcp", host_header, origin, token, body)
 }
 
 #[test]
@@ -442,4 +453,71 @@ fn mcp_bridge_says_what_to_do_when_nothing_listens() {
     .expect("must fail when not listening");
     assert_eq!(err, NOT_LISTENING_MESSAGE);
     assert!(err.contains("Settings > AI"));
+}
+
+#[test]
+fn mcp_http_query_profile_groups_and_local_notify_roundtrip() {
+    let api = Arc::new(RecordingApi::new());
+    let (host, dir) = make_host("cfg-notify", api);
+    let weak = host.weak();
+    let token = new_mcp_token();
+    let server = McpServer::new(Arc::new(move || Some(weak.clone())), token.clone());
+    let port = server.listen_http(0).expect("listen http");
+    let socket = server.listen_local().expect("listen local");
+
+    let list_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
+    let (status, resp) = http_post_path(
+        port,
+        "/mcp?profile=code-mode&groups=typeset,karaoke",
+        &format!("127.0.0.1:{port}"),
+        Some(&format!("http://127.0.0.1:{port}")),
+        &token,
+        list_req,
+    );
+    assert_eq!(status, 200);
+    let parsed: Value = serde_json::from_str(&resp).unwrap();
+    assert_eq!(
+        parsed["result"]["config"],
+        json!({ "profile": "code-mode", "groups": ["typeset", "karaoke"] })
+    );
+
+    let endpoint = McpEndpoint {
+        socket,
+        token,
+        port,
+    };
+    let config = McpBridgeConfig {
+        profile: Some("progressive".to_owned()),
+        groups: vec!["effects".to_owned()],
+    };
+    let search_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_tools","arguments":{"group":"typeset"}}}"#;
+    let messages = format!("{list_req}\n{search_req}\n");
+    let mut output = Vec::new();
+    relay_local_with_config(&endpoint, &config, Cursor::new(messages), &mut output).unwrap();
+    let lines: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(
+        lines.iter().any(|m| m["id"] == json!(1)
+            && m["result"]["config"] == json!({ "profile": "progressive", "groups": ["effects"] })),
+        "expected configured tools/list reply in {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|m| m["method"] == json!("notifications/tools/list_changed")),
+        "expected notifications/tools/list_changed notification in {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|m| m["id"] == json!(2)
+                && m["result"]["structuredContent"] == json!({ "tools": [] })),
+        "expected search_tools reply in {lines:?}"
+    );
+
+    host.shutdown();
+    let _ = fs::remove_dir_all(&dir);
 }

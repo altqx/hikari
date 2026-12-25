@@ -116,6 +116,7 @@ pub type SidecarReply = Box<dyn FnOnce(SidecarResult) + Send + 'static>;
 pub type NotificationHandler = Arc<dyn Fn(&str, &Value) + Send + Sync + 'static>;
 pub type SidecarRequestHandler = Arc<dyn Fn(Value, Arc<SidecarRequest>) + Send + Sync + 'static>;
 pub type McpGate = Arc<dyn Fn(&Value, &str) -> Result<ApiCaller, ApiError> + Send + Sync + 'static>;
+pub type McpNotify = Arc<dyn Fn(&str, &str) + Send + Sync + 'static>;
 
 pub type SessionRanHook = Box<dyn FnOnce(&Result<Value, ApiError>) + Send + 'static>;
 pub type LostHandler = Arc<dyn Fn(&str) + Send + Sync + 'static>;
@@ -417,6 +418,8 @@ struct HostState {
     on_refused: Option<Arc<dyn Fn() + Send + Sync>>,
     on_process_ended: Vec<ProcessEndedHandler>,
     mcp_gate: Option<McpGate>,
+    mcp_notifiers: HashMap<u64, McpNotify>,
+    next_mcp_notifier_id: u64,
     session_gate: Option<SessionGate>,
 }
 
@@ -535,6 +538,25 @@ impl WeakSidecarHost {
         }
     }
 
+    pub fn add_mcp_notify(&self, handler: McpNotify) -> Option<u64> {
+        let core = self.core.upgrade()?;
+        let mut st = core.state.lock().expect("host mutex");
+        let id = st.next_mcp_notifier_id;
+        st.next_mcp_notifier_id += 1;
+        st.mcp_notifiers.insert(id, handler);
+        Some(id)
+    }
+
+    pub fn remove_mcp_notify(&self, id: u64) {
+        if let Some(core) = self.core.upgrade() {
+            core.state
+                .lock()
+                .expect("host mutex")
+                .mcp_notifiers
+                .remove(&id);
+        }
+    }
+
     pub fn gate_session(
         &self,
         session: &str,
@@ -612,6 +634,8 @@ impl AiSidecarHost {
                 on_refused: None,
                 on_process_ended: Vec::new(),
                 mcp_gate: None,
+                mcp_notifiers: HashMap::new(),
+                next_mcp_notifier_id: 1,
                 session_gate: None,
             }),
             cv: Condvar::new(),
@@ -1180,6 +1204,25 @@ impl HostCore {
             if method == CANCEL_REQUEST_METHOD {
                 if let Some(req_id) = params.get("requestId") {
                     self.cancel_incoming(req_id);
+                }
+                return;
+            }
+            if method == crate::mcp_server::MCP_NOTIFY {
+                let (conn, text) = (
+                    params.get("connection").and_then(Value::as_str),
+                    params.get("text").and_then(Value::as_str),
+                );
+                if let (Some(conn), Some(text)) = (conn, text) {
+                    let handlers: Vec<McpNotify> = {
+                        let st = self.state.lock().expect("host mutex");
+                        if st.state != SidecarState::Ready || st.generation != generation {
+                            return;
+                        }
+                        st.mcp_notifiers.values().cloned().collect()
+                    };
+                    for handler in handlers {
+                        handler(conn, text);
+                    }
                 }
                 return;
             }

@@ -6,7 +6,27 @@ import { kCatalogue, type Catalogue, type Entry, type Tool } from "./catalogue";
 import { kDefaultImageBudget, type ImageBudget } from "./images";
 import { pngFromBgra } from "./png";
 
-export type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+export type TextContent = { type: "text"; text: string };
+export type ImageContent = { type: "image"; data: string; mimeType: string };
+export type AudioContent = { type: "audio"; data: string; mimeType: string };
+export type ResourceLinkContent = {
+    type: "resource_link";
+    uri: string;
+    name: string;
+    title?: string;
+    description?: string;
+    mimeType?: string;
+    size?: number;
+};
+export type Content = TextContent | ImageContent | AudioContent | ResourceLinkContent;
+
+export function audioContent(data: string, mimeType: string): AudioContent {
+    return { type: "audio", data, mimeType };
+}
+
+export function resourceLinkContent(link: Omit<ResourceLinkContent, "type">): ResourceLinkContent {
+    return { type: "resource_link", ...link };
+}
 
 /** The user's search service couldn't search: its plan has none left, or it refused the key. */
 export interface SearchFailure {
@@ -18,8 +38,15 @@ export interface SearchFailure {
 /** MCP's CallToolResult, plus why the search service failed. */
 export interface CallToolResult {
     content: Content[];
+    structuredContent?: Record<string, unknown>;
     isError?: boolean;
     searchFailure?: SearchFailure;
+}
+
+export interface ToolCallContext {
+    signal: AbortSignal;
+    reportProgress(progress: number, total?: number, message?: string): void;
+    taskId?: string;
 }
 
 /**
@@ -33,7 +60,7 @@ export interface ToolSource {
     readonly offered?: boolean;
     readonly description: string;
     tools(): Tool[];
-    call(name: string, args: Record<string, unknown>): Promise<CallToolResult>;
+    call(name: string, args: Record<string, unknown>, context?: ToolCallContext): Promise<CallToolResult>;
 }
 
 export interface HikariCalls {
@@ -53,7 +80,8 @@ const kHints: Record<string, string> = {
 const kDocumentHint = "Work on the active Document, or ask the user to attach this one with @.";
 
 function text(value: unknown): CallToolResult {
-    return { content: [{ type: "text", text: JSON.stringify(value) }] };
+    const content: Content[] = [{ type: "text", text: JSON.stringify(value) }];
+    return isObject(value) ? { content, structuredContent: value } : { content };
 }
 
 function failure(message: string): CallToolResult {
@@ -96,11 +124,13 @@ function score(wanted: string[], haystack: string): number {
 function frame(result: VideoFrameResult): CallToolResult {
     const png = pngFromBgra(result.width, result.height, Buffer.from(result.data, "base64"));
     const { frame, crop, width, height } = result;
+    const structuredContent = { frame, crop, width, height };
     return {
         content: [
-            { type: "text", text: JSON.stringify({ frame, crop, width, height }) },
+            { type: "text", text: JSON.stringify(structuredContent) },
             { type: "image", data: Buffer.from(png).toString("base64"), mimeType: "image/png" },
         ],
+        structuredContent,
     };
 }
 
@@ -143,11 +173,51 @@ export class ToolSet {
         ];
     }
 
+    /** Names currently offered by this ToolSet (excluding always-offered sources). */
+    offeredCount(): number {
+        return this.offered.size;
+    }
+
+    /** All valid group names (including `core` and live ToolSources). */
+    availableGroups(): string[] {
+        return [...new Set([
+            ...this.entries.map((e) => e.group as string),
+            ...this.allSources().filter((s) => s.tools().length > 0).map((s) => s.group),
+        ])];
+    }
+
+    /** Resets the offered set to only the given tool names (for profile selection). */
+    restrictOffered(names: ReadonlySet<string>): void {
+        this.offered.clear();
+        for (const name of names)
+            if (this.has(name))
+                this.offered.add(name);
+    }
+
+    /** Activates all tools belonging to `groups`; returns newly offered tool names. */
+    activateGroups(groups: readonly string[]): string[] {
+        const wanted = new Set(groups);
+        const added: string[] = [];
+        for (const entry of this.entries) {
+            if (wanted.has(entry.group) && !this.offered.has(entry.tool.name)) {
+                this.offered.add(entry.tool.name);
+                added.push(entry.tool.name);
+            }
+        }
+        for (const [tool, source] of this.sourceTools()) {
+            if (wanted.has(source.group) && !source.offered && !this.offered.has(tool.name)) {
+                this.offered.add(tool.name);
+                added.push(tool.name);
+            }
+        }
+        return added;
+    }
+
     has(name: string): boolean {
         return this.byName.has(name) || this.sourceOf(name) !== undefined;
     }
 
-    async call(name: string, args: unknown): Promise<CallToolResult> {
+    async call(name: string, args: unknown, context?: ToolCallContext): Promise<CallToolResult> {
         const entry = this.byName.get(name);
         const source = entry ? undefined : this.sourceOf(name);
         if (!entry && !source)
@@ -156,7 +226,7 @@ export class ToolSet {
         if (!isObject(params))
             return failure(`${name} takes a JSON object of arguments.`);
         if (source)
-            return source.call(name, params).catch((error: unknown) => failure(worded(name, error, this.catalogue)));
+            return source.call(name, params, context).catch((error: unknown) => failure(worded(name, error, this.catalogue)));
         try {
             if (name === "search_tools")
                 return this.searchTools(params);
@@ -205,21 +275,29 @@ export class ToolSet {
             ...this.entries.filter((e) => e.group !== "core").map((e): [Tool, string, boolean] => [e.tool, e.group, false]),
             ...this.sourceTools().map(([tool, source]): [Tool, string, boolean] => [tool, source.group, source.offered === true]),
         ];
-        const matched = candidates
+        const ranked = candidates
             .filter(([, g]) => group === undefined || g === group)
             .map(([tool, g, upFront]): [Tool, boolean, number] => [tool, upFront, score(wanted, tool.name) * kNameWeight +
                 score(wanted, `${tool.name} ${tool.description} ${g}`)])
             .filter(([, , s]) => wanted.length === 0 || s > 0)
-            .sort(([a, , sa], [b, , sb]) => sb - sa || a.name.localeCompare(b.name))
-            .slice(0, 10);
+            .sort(([a, , sa], [b, , sb]) => sb - sa || a.name.localeCompare(b.name));
+        const matched = wanted.length === 0 && group !== undefined ? ranked : ranked.slice(0, 10);
         if (matched.length === 0)
             return failure(`No tool matches. The groups are ${this.groups().join(", ")}.`);
         const found = matched.filter(([, upFront]) => !upFront).map(([tool]) => tool);
         const offered = matched.filter(([, upFront]) => upFront).map(([tool]) => tool.name);
         for (const tool of found)
             this.offered.add(tool.name);
-        return text({ tools: found.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
-            ...(offered.length ? { alreadyOffered: offered } : {}) });
+        return text({
+            tools: found.map(({ name, description, inputSchema, outputSchema, annotations }) => ({
+                name,
+                description,
+                inputSchema,
+                ...(outputSchema ? { outputSchema } : {}),
+                annotations,
+            })),
+            ...(offered.length ? { alreadyOffered: offered } : {}),
+        });
     }
 
     private async searchCommands(params: Record<string, unknown>): Promise<CallToolResult> {

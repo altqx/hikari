@@ -169,7 +169,10 @@ const kSearchTool = tool("web_search",
         },
         required: ["query"],
         additionalProperties: false,
-    }, "read", "web");
+    }, "read", "web", {
+        annotations: { openWorldHint: true },
+        outputSchema: { type: "object", properties: { results: { type: "array" } }, required: ["results"] },
+    });
 
 const kReadTool = tool("web_fetch",
     "Reads one web page as text through the user's search service, such as a url a search found or the user gave. " +
@@ -179,10 +182,17 @@ const kReadTool = tool("web_fetch",
         properties: { url: { type: "string", minLength: 1, description: "The page's full https:// or http:// url." } },
         required: ["url"],
         additionalProperties: false,
-    }, "read", "web");
+    }, "read", "web", {
+        annotations: { openWorldHint: true },
+        outputSchema: {
+            type: "object",
+            properties: { url: { type: "string" }, title: { type: "string" }, text: { type: "string" } },
+            required: ["url", "title", "text"],
+        },
+    });
 
-function text(value: unknown): CallToolResult {
-    return { content: [{ type: "text", text: JSON.stringify(value) }] };
+function text(value: Record<string, unknown>): CallToolResult {
+    return { content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value };
 }
 
 function failure(message: string): CallToolResult {

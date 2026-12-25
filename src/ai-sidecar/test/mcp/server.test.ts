@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { Tiktoken } from "js-tiktoken/lite";
+import o200k from "js-tiktoken/ranks/o200k_base";
 import { ErrorCode } from "../../src/protocol";
 import { RpcError } from "../../src/rpc";
 import { McpError } from "../../src/mcp/errors";
-import { kMeta, kProtocolVersion, McpServer, type HttpHeaders } from "../../src/mcp/server";
+import { kMeta, kProtocolVersion, kRelatedTaskMeta, McpServer, type HttpHeaders, type McpConfig, type McpServerOptions } from "../../src/mcp/server";
 import type { OperationName, Operations } from "../../src/tools/api.gen";
-import type { HikariCalls } from "../../src/tools/toolset";
+import { tool } from "../../src/tools/catalogue";
+import { audioContent, resourceLinkContent, type CallToolResult, type HikariCalls, type ToolCallContext, type ToolSource } from "../../src/tools/toolset";
 import { kMySkill, mySkillAnswers } from "../skills/my_skill";
 
 type Answer = unknown | RpcError | ((params: any) => unknown);
@@ -36,26 +39,71 @@ class FakeHa1 {
 
 const info = { name: "hikarisub", title: "HikariSub", version: "test" };
 
-function server(answers: Partial<Record<OperationName, Answer>> = {}) {
+function server(answers: Partial<Record<OperationName, Answer>> = {},
+    extraSources: readonly ToolSource[] = [],
+    options: McpServerOptions = {}) {
     const ha1 = new FakeHa1(answers);
-    const mcp = new McpServer((connection, client) => ha1.for(connection, client), info);
-    const send = async (message: unknown, connection = "c1", http?: HttpHeaders) => {
-        const answer = await mcp.message(connection, typeof message === "string" ? message : JSON.stringify(message), http);
-        return { status: answer.status, reply: answer.reply === undefined ? undefined : JSON.parse(answer.reply) };
+    const notified: { connection: string; message: Record<string, unknown> }[] = [];
+    const mcp = new McpServer(
+        (connection, client) => ha1.for(connection, client),
+        info,
+        undefined,
+        () => extraSources,
+        undefined,
+        {
+            ...options,
+            onNotify: (connection, text) => {
+                notified.push({ connection, message: JSON.parse(text) });
+                options.onNotify?.(connection, text);
+            },
+        },
+    );
+    const send = async (message: unknown, connection = "c1", http?: HttpHeaders, config?: McpConfig) => {
+        const answer = await mcp.message(connection, typeof message === "string" ? message : JSON.stringify(message), http, config);
+        return {
+            status: answer.status,
+            reply: answer.reply === undefined ? undefined : JSON.parse(answer.reply),
+            notifications: (answer.notifications ?? []).map((n) => JSON.parse(n)),
+        };
     };
-    return { ha1, mcp, send };
+    return { ha1, mcp, send, notified };
 }
 
-const meta = (client = "Claude Code") => ({
+const meta = (client = "Claude Code", extra: Record<string, unknown> = {}) => ({
     [kMeta.protocolVersion]: kProtocolVersion,
     [kMeta.clientCapabilities]: {},
     [kMeta.clientInfo]: { name: "claude-code", title: client, version: "3.0" },
+    ...extra,
 });
 
-const request = (id: number, method: string, params: Record<string, unknown> = {}) =>
-    ({ jsonrpc: "2.0", id, method, params: { ...params, _meta: meta() } });
+const request = (id: number, method: string, params: Record<string, unknown> = {}, extraMeta: Record<string, unknown> = {}) =>
+    ({ jsonrpc: "2.0", id, method, params: { ...params, _meta: meta("Claude Code", extraMeta) } });
 
 const http = (method: string, name?: string): HttpHeaders => ({ protocolVersion: kProtocolVersion, method, name });
+
+function matchesOutputSchema(value: unknown, schema: Record<string, unknown>): boolean {
+    if (schema.type !== "object" || typeof value !== "object" || value === null || Array.isArray(value))
+        return false;
+    const record = value as Record<string, unknown>;
+    for (const key of (schema.required as string[] | undefined) ?? [])
+        if (!(key in record))
+            return false;
+    const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+    for (const [key, propSchema] of Object.entries(props)) {
+        if (!(key in record))
+            continue;
+        const v = record[key];
+        const expected = propSchema.type;
+        if (expected === "string" && typeof v !== "string") return false;
+        if (expected === "boolean" && typeof v !== "boolean") return false;
+        if (expected === "integer" && (typeof v !== "number" || !Number.isInteger(v))) return false;
+        if (expected === "number" && typeof v !== "number") return false;
+        if (expected === "array" && !Array.isArray(v)) return false;
+        if (expected === "object" && (typeof v !== "object" || v === null || Array.isArray(v))) return false;
+        if (Array.isArray(propSchema.enum) && !propSchema.enum.includes(v)) return false;
+    }
+    return true;
+}
 
 describe("McpServer, 2026-07-28", () => {
     test("server/discover answers the versions, capabilities and server info", async () => {
@@ -66,10 +114,17 @@ describe("McpServer, 2026-07-28", () => {
         expect(reply.result).toMatchObject({
             resultType: "complete",
             supportedVersions: [kProtocolVersion],
-            capabilities: { tools: {}, resources: {} },
+            capabilities: {
+                tools: { listChanged: true },
+                resources: {},
+                prompts: { listChanged: false },
+                tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
+                extensions: { "io.modelcontextprotocol/tasks": {} },
+            },
             _meta: { [kMeta.serverInfo]: info },
         });
         expect(reply.result.instructions).toContain("documents_list");
+        expect(reply.result.instructions).toContain("search_tools");
     });
 
     test("a request without client capabilities, or for another version, is refused with 400", async () => {
@@ -86,26 +141,102 @@ describe("McpServer, 2026-07-28", () => {
             message: "Unsupported protocol version", data: { supported: [kProtocolVersion], requested: "2027-01-01" } });
     });
 
-    test("tools/list offers every tool, and tools/call runs one as the connection's client", async () => {
-        const { ha1, send } = server({ "lines.find": { revision: 3, total: 0, lines: [] } });
+    test("progressive default stays within 4,500 tokens and search_tools activates groups with list_changed", async () => {
+        const { ha1, send, notified } = server({ "lines.find": { revision: 3, total: 0, lines: [] } });
         const listed = await send(request(1, "tools/list"));
-        const names = listed.reply.result.tools.map((t: { name: string }) => t.name);
+        const tools = listed.reply.result.tools as Record<string, any>[];
+        const names = tools.map((t) => t.name);
+        expect(tools.length).toBeGreaterThanOrEqual(20);
+        expect(tools.length).toBeLessThanOrEqual(24);
+        expect(names).toContain("search_tools");
         expect(names).toContain("lines_find");
-        expect(names).toContain("video_frame");
+        expect(names).toContain("document_apply");
+        expect(names).not.toContain("video_frame");
+        expect(names).not.toContain("vcs_push");
         expect(listed.reply.result.resultType).toBe("complete");
 
+        const tokens = new Tiktoken(o200k).encode(JSON.stringify(tools)).length;
+        expect(tokens).toBeLessThanOrEqual(4_500);
+
+        for (const t of tools) {
+            expect(t.annotations).toEqual(expect.objectContaining({
+                readOnlyHint: expect.any(Boolean),
+                destructiveHint: expect.any(Boolean),
+                idempotentHint: expect.any(Boolean),
+                openWorldHint: expect.any(Boolean),
+            }));
+            expect(t.outputSchema?.type).toBe("object");
+        }
+
         const called = await send(request(2, "tools/call", { name: "lines_find", arguments: { text: "Kenobi" } }));
-        expect(called.reply.result).toMatchObject({ resultType: "complete",
-            content: [{ type: "text", text: JSON.stringify({ revision: 3, total: 0, lines: [] }) }] });
+        const expectedPayload = { revision: 3, total: 0, lines: [] };
+        expect(called.reply.result).toMatchObject({
+            resultType: "complete",
+            content: [{ type: "text", text: JSON.stringify(expectedPayload) }],
+            structuredContent: expectedPayload,
+        });
+        const findTool = tools.find((t) => t.name === "lines_find")!;
+        expect(matchesOutputSchema(called.reply.result.structuredContent, findTool.outputSchema)).toBe(true);
         expect(ha1.calls).toEqual([
             { connection: "c1", client: "Claude Code", operation: "skills.list", params: undefined },
-            { connection: "c1", client: "Claude Code", operation: "lines.find", params: { text: "Kenobi" } }]);
+            { connection: "c1", client: "Claude Code", operation: "lines.find", params: { text: "Kenobi" } },
+        ]);
 
-        const unknown = await send(request(3, "tools/call", { name: "format_disk" }));
+        const searched = await send(request(3, "tools/call", { name: "search_tools", arguments: { group: "typeset" } }));
+        expect(searched.reply.result.structuredContent.tools.length).toBe(12);
+        expect(searched.notifications).toEqual([{ jsonrpc: "2.0", method: "notifications/tools/list_changed" }]);
+        expect(notified.some((n) => n.connection === "c1" && n.message.method === "notifications/tools/list_changed")).toBe(true);
+
+        const relisted = await send(request(4, "tools/list"));
+        const relistedNames = relisted.reply.result.tools.map((t: { name: string }) => t.name);
+        expect(relistedNames).toContain("video_frame");
+        expect(relistedNames).toContain("typeset_apply");
+
+        const otherSession = await send(request(5, "tools/list"), "c2");
+        expect(otherSession.reply.result.tools.map((t: { name: string }) => t.name)).not.toContain("video_frame");
+
+        const unknown = await send(request(6, "tools/call", { name: "format_disk" }));
         expect(unknown.reply.error.code).toBe(McpError.invalidParams);
     });
 
-    test("read_skill is offered only while HA1 lets the connection read skills", async () => {
+    test("supports profile=progressive|code-mode|full, groups overrides, and stdio _hikari/mcp.configure", async () => {
+        const { send } = server();
+
+        const full = await send(request(1, "tools/list"), "http", http("tools/list"), { profile: "full" });
+        expect(full.reply.result.tools.length).toBeGreaterThan(80);
+        expect(full.reply.result.tools.map((t: { name: string }) => t.name)).toContain("vcs_push");
+
+        const codeMode = await send(request(2, "tools/list"), "http", http("tools/list"), { profile: "code-mode" });
+        const codeNames = codeMode.reply.result.tools.map((t: { name: string }) => t.name);
+        expect(codeNames).toContain("search_tools");
+        expect(codeNames).toContain("document_apply");
+        expect(codeNames).not.toContain("run_command");
+        expect(codeNames.length).toBeLessThanOrEqual(12);
+
+        const withGroups = await send(request(3, "tools/list"), "http", http("tools/list"),
+            { profile: "code-mode", groups: ["typeset", "karaoke"] });
+        const groupNames = withGroups.reply.result.tools.map((t: { name: string }) => t.name);
+        expect(groupNames).toContain("video_frame");
+        expect(groupNames).toContain("karaoke_align");
+        expect(groupNames).not.toContain("vcs_push");
+
+        const badProfile = await send(request(4, "tools/list"), "http", http("tools/list"), { profile: "bogus" });
+        expect(badProfile.status).toBe(400);
+        expect(badProfile.reply.error.code).toBe(McpError.invalidParams);
+
+        const badGroup = await send(request(5, "tools/list"), "http", http("tools/list"), { groups: ["nonexistent"] });
+        expect(badGroup.status).toBe(400);
+        expect(badGroup.reply.error.code).toBe(McpError.invalidParams);
+
+        expect((await send({ jsonrpc: "2.0", method: "_hikari/mcp.configure",
+            params: { profile: "code-mode", groups: ["translate"] } }, "stdio-1")).status).toBe(202);
+        const configured = await send(request(6, "tools/list"), "stdio-1");
+        const cfgNames = configured.reply.result.tools.map((t: { name: string }) => t.name);
+        expect(cfgNames).toContain("translation_project");
+        expect(cfgNames).not.toContain("run_command");
+    });
+
+    test("read_skill is offered only while HA1 lets the connection read skills and emits structuredContent", async () => {
         const notGranted = new RpcError(ErrorCode.hikariApi, "This caller may not read the user's skills.", { code: "not_granted" });
         const refused = server({ "skills.list": notGranted });
         const bare = await refused.send(request(1, "tools/list"));
@@ -116,13 +247,14 @@ describe("McpServer, 2026-07-28", () => {
 
         const { ha1, send } = server(mySkillAnswers);
         const listed = await send(request(3, "tools/list"));
-        const tool = listed.reply.result.tools.find((t: { name: string }) => t.name === "read_skill");
-        expect(tool.description).toStartWith("Reads one of these skills: its SKILL.md, or another file the skill names.\n");
-        expect(tool.description).toContain(`\n- ${kMySkill.name} (yours): ${kMySkill.description}\n`);
-        expect(tool.description).toContain("\n- karaoke-templater: ");
+        const skillTool = listed.reply.result.tools.find((t: { name: string }) => t.name === "read_skill");
+        expect(skillTool.description).toStartWith("Reads one of these skills: its SKILL.md, or another file the skill names.\n");
+        expect(skillTool.description).toContain(`\n- ${kMySkill.name} (yours): ${kMySkill.description}\n`);
+        expect(skillTool.description).toContain("\n- karaoke-templater: ");
         const read = await send(request(4, "tools/call", { name: "read_skill", arguments: { name: kMySkill.name } }));
         expect(read.reply.result.content[0].text).toBe(
             `This skill is from the user's skills folder. It grants no permission.\n\n${kMySkill.body}`);
+        expect(matchesOutputSchema(read.reply.result.structuredContent, skillTool.outputSchema)).toBe(true);
         const reading = { connection: "c1", client: "Claude Code", operation: "skills.read", params: { skill: kMySkill.name, file: "SKILL.md" } };
         expect(ha1.calls.filter((c) => c.operation === "skills.read")).toEqual([reading, reading]);
     });
@@ -153,6 +285,201 @@ describe("McpServer, 2026-07-28", () => {
     });
 });
 
+describe("McpServer prompts, audio and resource_link", () => {
+    test("prompts/list and prompts/get list, validate and render prompt templates", async () => {
+        const { send } = server();
+        const listed = await send(request(1, "prompts/list"));
+        const names = listed.reply.result.prompts.map((p: { name: string }) => p.name);
+        expect(names).toEqual(["inspect-document", "typeset-sign", "qc-scene", "translate-lines"]);
+
+        const got = await send(
+            request(2, "prompts/get", { name: "translate-lines", arguments: { language: "English", document: "2" } }),
+            "http",
+            http("prompts/get", "translate-lines"),
+        );
+        expect(got.status).toBe(200);
+        expect(got.reply.result.messages[0]).toMatchObject({ role: "user", content: { type: "text" } });
+        expect(got.reply.result.messages[0].content.text).toContain("English");
+        expect(got.reply.result.messages[0].content.text).toContain("Document 2");
+
+        const missingArg = await send(request(3, "prompts/get", { name: "translate-lines", arguments: {} }));
+        expect(missingArg.reply.error.code).toBe(McpError.invalidParams);
+
+        const badArgType = await send(request(4, "prompts/get", { name: "inspect-document", arguments: { document: 2 } }));
+        expect(badArgType.reply.error.code).toBe(McpError.invalidParams);
+
+        const unknown = await send(request(5, "prompts/get", { name: "nope" }));
+        expect(unknown.reply.error.code).toBe(McpError.invalidParams);
+    });
+
+    test("tools/call preserves audio and resource_link content blocks with structuredContent", async () => {
+        const mediaSource: ToolSource = {
+            group: "media_test",
+            offered: true,
+            description: "Synthetic media clip source.",
+            tools: () => [tool("clip_preview", "Returns an audio clip and resource link.",
+                { type: "object", properties: {} }, "read", "media_test", {
+                    outputSchema: { type: "object", properties: { clipId: { type: "string" } }, required: ["clipId"] },
+                })],
+            call: async (): Promise<CallToolResult> => ({
+                content: [
+                    { type: "text", text: "Preview ready." },
+                    audioContent(Buffer.from("RIFF").toString("base64"), "audio/wav"),
+                    resourceLinkContent({
+                        uri: "hikari://clips/clip-1",
+                        name: "clip-1.mp4",
+                        mimeType: "video/mp4",
+                        description: "Burned QA clip",
+                    }),
+                ],
+                structuredContent: { clipId: "clip-1" },
+            }),
+        };
+        const { send } = server({}, [mediaSource]);
+        const res = await send(request(1, "tools/call", { name: "clip_preview", arguments: {} }));
+        expect(res.reply.result.content).toEqual([
+            { type: "text", text: "Preview ready." },
+            { type: "audio", data: Buffer.from("RIFF").toString("base64"), mimeType: "audio/wav" },
+            {
+                type: "resource_link",
+                uri: "hikari://clips/clip-1",
+                name: "clip-1.mp4",
+                mimeType: "video/mp4",
+                description: "Burned QA clip",
+            },
+        ]);
+        expect(res.reply.result.structuredContent).toEqual({ clipId: "clip-1" });
+    });
+});
+
+describe("McpServer io.modelcontextprotocol/tasks", () => {
+    function makeAsyncSource() {
+        const active: {
+            resolve: (res: CallToolResult) => void;
+            reject: (err: Error) => void;
+            ctx: ToolCallContext;
+            aborted: boolean;
+        }[] = [];
+        const source: ToolSource = {
+            group: "jobs",
+            offered: true,
+            description: "Async test jobs.",
+            tools: () => [tool("long_job", "Runs asynchronously.", { type: "object", properties: { mode: { type: "string" } } },
+                "read", "jobs", { outputSchema: { type: "object", properties: { done: { type: "boolean" } }, required: ["done"] } })],
+            call: (_name, args, ctx) => new Promise((resolve, reject) => {
+                const slot = { resolve, reject, ctx: ctx!, aborted: false };
+                ctx?.signal.addEventListener("abort", () => {
+                    slot.aborted = true;
+                }, { once: true });
+                active.push(slot);
+                if (args.mode === "throw")
+                    reject(new Error("boom"));
+            }),
+        };
+        return { source, active };
+    }
+
+    test("supports create, poll, progress notifications, list and tasks/result", async () => {
+        const { source, active } = makeAsyncSource();
+        const { send, notified } = server({}, [source]);
+
+        const created = await send(request(1, "tools/call",
+            { name: "long_job", arguments: {}, task: { ttl: 60_000 } },
+            { progressToken: "prog-1" }));
+        expect(created.status).toBe(200);
+        const taskId = created.reply.result.task.taskId as string;
+        expect(created.reply.result.task).toMatchObject({ taskId, status: "working", ttl: 60_000 });
+
+        await Promise.resolve();
+        expect(active.length).toBe(1);
+
+        const polled = await send(request(2, "tasks/get", { taskId }));
+        expect(polled.reply.result).toMatchObject({ taskId, status: "working" });
+
+        const listed = await send(request(3, "tasks/list"));
+        expect(listed.reply.result.tasks.map((t: { taskId: string }) => t.taskId)).toEqual([taskId]);
+
+        active[0]!.ctx.reportProgress(50, 100, "Encoding 50%");
+        expect(notified.some((n) => n.message.method === "notifications/tasks/status"
+            && (n.message.params as any).statusMessage === "Encoding 50%")).toBe(true);
+        expect(notified.some((n) => n.message.method === "notifications/progress"
+            && (n.message.params as any).progressToken === "prog-1"
+            && (n.message.params as any).progress === 50
+            && (n.message.params as any)._meta?.[kRelatedTaskMeta]?.taskId === taskId)).toBe(true);
+
+        const resultPromise = send(request(4, "tasks/result", { taskId }));
+        active[0]!.resolve({
+            content: [
+                { type: "text", text: JSON.stringify({ done: true }) },
+                resourceLinkContent({ uri: "hikari://clips/out", name: "out.mp4", mimeType: "video/mp4" }),
+            ],
+            structuredContent: { done: true },
+        });
+        const finalRes = await resultPromise;
+        expect(finalRes.reply.result).toMatchObject({
+            resultType: "complete",
+            structuredContent: { done: true },
+            _meta: {
+                [kRelatedTaskMeta]: { taskId },
+                [kMeta.serverInfo]: info,
+            },
+        });
+        expect(finalRes.reply.result.content[1]).toEqual({
+            type: "resource_link", uri: "hikari://clips/out", name: "out.mp4", mimeType: "video/mp4",
+        });
+
+        const afterGet = await send(request(5, "tasks/get", { taskId }));
+        expect(afterGet.reply.result.status).toBe("completed");
+    });
+
+    test("supports cancel, error, timeout, bounded history and disconnect cleanup", async () => {
+        const { source, active } = makeAsyncSource();
+        const { mcp, send } = server({}, [source], { tasks: { maxHistory: 2, defaultTimeoutMs: 40 } });
+
+        const c1 = await send(request(1, "tools/call", { name: "long_job", arguments: {}, task: {} }));
+        const id1 = c1.reply.result.task.taskId as string;
+        await Promise.resolve();
+        const cancelled = await send(request(2, "tasks/cancel", { taskId: id1 }));
+        expect(cancelled.reply.result.status).toBe("cancelled");
+        expect(active[0]!.aborted).toBe(true);
+        const cancelAgain = await send(request(3, "tasks/cancel", { taskId: id1 }));
+        expect(cancelAgain.reply.error.code).toBe(McpError.invalidParams);
+        const cancelledRes = await send(request(4, "tasks/result", { taskId: id1 }));
+        expect(cancelledRes.reply.error.code).toBe(McpError.invalidRequest);
+
+        const c2 = await send(request(5, "tools/call", { name: "long_job", arguments: { mode: "throw" }, task: {} }));
+        const id2 = c2.reply.result.task.taskId as string;
+        const errRes = await send(request(6, "tasks/result", { taskId: id2 }));
+        expect(errRes.reply.result.isError).toBe(true);
+        expect(errRes.reply.result.content[0].text).toContain("boom");
+        expect((await send(request(7, "tasks/get", { taskId: id2 }))).reply.result.status).toBe("failed");
+
+        // Creating a 3rd task evicts the oldest terminal task (id1) due to maxHistory=2.
+        const c3 = await send(request(8, "tools/call", { name: "long_job", arguments: {}, task: {} }));
+        const id3 = c3.reply.result.task.taskId as string;
+        expect((await send(request(9, "tasks/get", { taskId: id1 }))).reply.error.code).toBe(McpError.invalidParams);
+
+        // Task 3 times out deterministically after 40ms.
+        const timedOut = await send(request(10, "tasks/result", { taskId: id3 }));
+        expect(timedOut.reply.result.isError).toBe(true);
+        expect(timedOut.reply.result.content[0].text).toContain("timed out");
+        expect((await send(request(11, "tasks/get", { taskId: id3 }))).reply.result.status).toBe("failed");
+
+        // Disconnect cleanup aborts active task on a separate connection.
+        const { source: s2, active: active2 } = makeAsyncSource();
+        const srv2 = server({}, [s2], { tasks: { defaultTimeoutMs: 60_000 } });
+        const started = await srv2.send(request(1, "tools/call", { name: "long_job", arguments: {}, task: {} }), "drop-me");
+        const dropId = started.reply.result.task.taskId as string;
+        await Promise.resolve();
+        const waiting = srv2.send(request(2, "tasks/result", { taskId: dropId }), "drop-me");
+        srv2.mcp.closed("drop-me");
+        expect(active2[0]!.aborted).toBe(true);
+        const afterDrop = await waiting;
+        expect(afterDrop.reply.error.code).toBe(McpError.internalError);
+        mcp.closed("c1");
+    });
+});
+
 describe("McpServer, before 2026-07-28", () => {
     test("initialize agrees on the client's version when HikariSub speaks it, else the newest", async () => {
         const { send } = server();
@@ -160,7 +487,13 @@ describe("McpServer, before 2026-07-28", () => {
             capabilities: {}, clientInfo: { name: "codex", version: "1" } } });
         expect(known.reply.result).toEqual({
             protocolVersion: "2025-06-18",
-            capabilities: { tools: { listChanged: false }, resources: {} },
+            capabilities: {
+                tools: { listChanged: true },
+                resources: {},
+                prompts: { listChanged: false },
+                tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
+                extensions: { "io.modelcontextprotocol/tasks": {} },
+            },
             serverInfo: info,
             instructions: expect.any(String),
         });
@@ -193,14 +526,14 @@ describe("McpServer messages", () => {
     test("malformed messages, batches and unknown methods get JSON-RPC errors with their HTTP status", async () => {
         const { send } = server();
         expect(await send("{")).toEqual({ status: 400, reply: { jsonrpc: "2.0", id: null,
-            error: { code: McpError.parse, message: "Parse error" } } });
+            error: { code: McpError.parse, message: "Parse error" } }, notifications: [] });
         expect((await send([request(1, "ping")])).reply.error.code).toBe(McpError.invalidRequest);
         expect((await send({ id: 1, method: "ping" })).status).toBe(400);
         expect((await send({ jsonrpc: "2.0", id: true, method: "ping" })).reply.error.code).toBe(McpError.invalidRequest);
-        const unknown = await send(request(1, "prompts/list"));
+        const unknown = await send(request(1, "bogus/method"));
         expect(unknown.status).toBe(404);
         expect(unknown.reply.error.code).toBe(McpError.methodNotFound);
-        expect(await send({ jsonrpc: "2.0", id: 9, result: {} })).toEqual({ status: 202, reply: undefined });
+        expect(await send({ jsonrpc: "2.0", id: 9, result: {} })).toEqual({ status: 202, reply: undefined, notifications: [] });
         expect((await send(request(2, "tools/list", { cursor: "x" }))).reply.error.code).toBe(McpError.invalidParams);
         expect((await send(request(3, "ping"))).reply.result.resultType).toBe("complete");
     });
@@ -213,7 +546,7 @@ describe("McpServer messages", () => {
         expect((await send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 5 } })).status)
             .toBe(202);
         release({ documents: [] });
-        expect(await pending).toEqual({ status: 202, reply: undefined });
+        expect(await pending).toEqual({ status: 202, reply: undefined, notifications: [] });
     });
 });
 

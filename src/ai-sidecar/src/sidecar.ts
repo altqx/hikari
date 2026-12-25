@@ -175,7 +175,8 @@ export class Sidecar {
             (server) => agentRelay.start(mcpAgent(server), { args: [], env: {} }), options.relay, info));
         this.pluginTools = new PluginTools((method, p) => peer.request(method, p));
         this.mcp = new McpServer((connection, client) => new HikariApi(peer, () => ({ connection, client: client() })),
-            info, () => this.catalogue, () => [this.pluginTools.readOnlySource()]);
+            info, () => this.catalogue, () => [this.pluginTools.readOnlySource()], undefined,
+            { onNotify: (connection, text) => peer.notify(Method.mcpNotify, { connection, text }) });
         this.sessions = new AgentSessions((id, webSearch, params) => {
             const tasks = this.taskTools(id, params);
             return new ToolSet(sessionCalls(new HikariApi(peer, undefined, id), params), this.catalogue,
@@ -295,7 +296,7 @@ export class Sidecar {
             const p = (params ?? {}) as Partial<McpMessageParams>;
             if (typeof p.connection !== "string" || typeof p.text !== "string")
                 throw new RpcError(ErrorCode.invalidParams, "_hikari/mcp.message needs a connection and a text");
-            return this.mcpFor(p.connection, info).message(p.connection, p.text, p.http);
+            return this.mcpFor(p.connection, info).message(p.connection, p.text, p.http, p.config);
         });
         peer.onNotification(Method.mcpClosed, (params) => {
             const connection = (params as Partial<McpClosedParams> | null)?.connection;
@@ -318,7 +319,8 @@ export class Sidecar {
             const params = this.sessions.params(session);
             const tasks = this.taskTools(session, params);
             channel = new McpServer(() => whileTurnRuns(sessionCalls(new HikariApi(this.peer, undefined, session), params),
-                () => this.sessions.get(session)), info, () => this.catalogue, () => [...tasks, this.pluginTools.source(session)]);
+                () => this.sessions.get(session)), info, () => this.catalogue, () => [...tasks, this.pluginTools.source(session)],
+                undefined, { onNotify: (conn, text) => this.peer.notify(Method.mcpNotify, { connection: conn, text }) });
             this.channels.set(connection, channel);
         }
         return channel;

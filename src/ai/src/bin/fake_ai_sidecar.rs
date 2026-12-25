@@ -1323,10 +1323,43 @@ fn main() {
                         req_id,
                         json!({ "reply": serde_json::to_string(&reply).unwrap_or_default(), "status": 200 }),
                     );
-                } else if mcp_method.starts_with("notifications/") {
+                } else if mcp_method.starts_with("notifications/")
+                    || mcp_method == "_hikari/mcp.configure"
+                {
+                    if mcp_method == "_hikari/mcp.configure" {
+                        mcp_clients.insert(format!("cfg:{conn}"), mcp_params.to_string());
+                    }
                     respond(&mut out, req_id, json!({ "status": 202 }));
                 } else if mcp_method == "tools/call" {
                     let tool_name = mcp_params.get("name").and_then(Value::as_str).unwrap_or("");
+                    if tool_name == "search_tools" {
+                        let note = json!({
+                            "jsonrpc": "2.0",
+                            "method": "notifications/tools/list_changed"
+                        });
+                        send(
+                            &mut out,
+                            &json!({
+                                "jsonrpc": "2.0",
+                                "method": "_hikari/mcp.notify",
+                                "params": {
+                                    "connection": conn,
+                                    "text": serde_json::to_string(&note).unwrap_or_default()
+                                }
+                            }),
+                        );
+                        let reply = json!({
+                            "jsonrpc": "2.0",
+                            "id": mcp_id,
+                            "result": { "content": [{ "type": "text", "text": "{\"tools\":[]}" }], "structuredContent": { "tools": [] } }
+                        });
+                        respond(
+                            &mut out,
+                            req_id,
+                            json!({ "reply": serde_json::to_string(&reply).unwrap_or_default(), "status": 200 }),
+                        );
+                        continue;
+                    }
                     let op = if tool_name == "run_command" {
                         "commands.run".to_owned()
                     } else {
@@ -1360,10 +1393,19 @@ fn main() {
                         }),
                     );
                 } else {
+                    let config = params.get("config").cloned().or_else(|| {
+                        mcp_clients
+                            .get(&format!("cfg:{conn}"))
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    });
+                    let mut result = json!({ "tools": [] });
+                    if let Some(cfg) = config {
+                        result["config"] = cfg;
+                    }
                     let reply = json!({
                         "jsonrpc": "2.0",
                         "id": mcp_id,
-                        "result": { "tools": [] }
+                        "result": result
                     });
                     respond(
                         &mut out,

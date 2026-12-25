@@ -1,7 +1,7 @@
 import { Method, type PluginToolConfig, type PluginToolsCallParams, type PluginToolsCallResult } from "../protocol";
-import type { Tool } from "./catalogue";
+import { defaultAnnotations, type Tool } from "./catalogue";
 import type { JsonSchema } from "./schema";
-import type { ToolSource } from "./toolset";
+import type { Content, ToolSource } from "./toolset";
 
 type Request = (method: string, params?: unknown) => Promise<unknown>;
 
@@ -18,7 +18,7 @@ export class PluginTools {
             name: t.name,
             description: t.description,
             inputSchema: t.inputSchema as JsonSchema,
-            annotations: { readOnlyHint: t.readOnly },
+            annotations: defaultAnnotations(t.readOnly ? "read" : "write", { openWorldHint: !t.readOnly }),
             _meta: { "hikari/group": kGroup },
         }));
     }
@@ -45,7 +45,10 @@ export class PluginTools {
             call: async (name, args) => {
                 const params: PluginToolsCallParams = { ...(sessionId === undefined ? {} : { sessionId }), tool: name, arguments: args };
                 const { result } = await this.request(Method.pluginToolsCall, params) as PluginToolsCallResult;
-                return { content: [{ type: "text", text: JSON.stringify(result ?? null) }] };
+                const content: Content[] = [{ type: "text", text: JSON.stringify(result ?? null) }];
+                return typeof result === "object" && result !== null && !Array.isArray(result)
+                    ? { content, structuredContent: result as Record<string, unknown> }
+                    : { content };
             },
         };
     }

@@ -384,7 +384,7 @@ impl Config {
                 "-n" | "--new-window" => window_request = WindowRequest::New,
                 "-r" | "--reuse-window" => window_request = WindowRequest::Current,
                 "--open-folder" => pick_folder = true,
-                "--mcp" | "--channel" | "--channel-url" => {
+                "--mcp" | "--channel" | "--channel-url" | "--mcp-profile" | "--mcp-groups" => {
                     idx += usize::from(mcp.take(arg, collected.get(idx + 1)));
                 }
                 "--idle-ms" => {

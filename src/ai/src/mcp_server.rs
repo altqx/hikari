@@ -16,6 +16,7 @@ use std::time::Duration;
 
 pub const MCP_MESSAGE: &str = "_hikari/mcp.message";
 pub const MCP_CLOSED: &str = "_hikari/mcp.closed";
+pub const MCP_NOTIFY: &str = "_hikari/mcp.notify";
 pub const HTTP_CONNECTION_NAME: &str = "http";
 pub const NOT_LISTENING_MESSAGE: &str = "HikariSub isn't running with its MCP server on. Start HikariSub, turn the MCP server on in Settings > AI, then connect again.";
 
@@ -152,11 +153,14 @@ impl ClientCloser {
     }
 }
 
+type SharedWriter = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
+
 struct ServerInner {
     token: String,
     channel: String,
     skills: Option<SkillsFor>,
     host: Option<WeakSidecarHost>,
+    notify_id: Option<u64>,
     local_socket_name: String,
     local_stop: Option<Arc<AtomicBool>>,
     pipe: Option<Arc<dyn AgentPipe>>,
@@ -165,6 +169,7 @@ struct ServerInner {
     http_join: Option<thread::JoinHandle<()>>,
     next_id: u64,
     local_clients: HashMap<u64, (String, ClientCloser)>,
+    local_writers: HashMap<String, SharedWriter>,
     http_clients: HashMap<u64, ClientCloser>,
 }
 
@@ -183,6 +188,7 @@ impl McpServer {
                 channel: String::new(),
                 skills: None,
                 host: None,
+                notify_id: None,
                 local_socket_name: String::new(),
                 local_stop: None,
                 pipe: None,
@@ -191,6 +197,7 @@ impl McpServer {
                 http_join: None,
                 next_id: 1,
                 local_clients: HashMap::new(),
+                local_writers: HashMap::new(),
                 http_clients: HashMap::new(),
             })),
         }
@@ -461,15 +468,17 @@ impl McpServer {
 impl Drop for McpServer {
     fn drop(&mut self) {
         self.close_http();
-        let (closers, host_opt, pipe) = {
+        let (closers, host_opt, notify_id, pipe) = {
             let mut g = self.inner.lock().expect("mcp server mutex");
             if let Some(stop) = g.local_stop.take() {
                 stop.store(true, Ordering::SeqCst);
             }
             let closers: Vec<ClientCloser> = g.local_clients.drain().map(|(_, (_, c))| c).collect();
+            g.local_writers.clear();
             let gated = g.channel.is_empty();
-            let host = g.host.clone().filter(|_| gated);
-            (closers, host, g.pipe.take())
+            let host = g.host.clone();
+            let notify_id = g.notify_id.take();
+            (closers, host.map(|h| (h, gated)), notify_id, g.pipe.take())
         };
         if let Some(pipe) = pipe {
             pipe.close();
@@ -477,8 +486,13 @@ impl Drop for McpServer {
         for c in closers {
             c.close();
         }
-        if let Some(host) = host_opt {
-            host.set_mcp_gate(None);
+        if let Some((host, gated)) = host_opt {
+            if let Some(id) = notify_id {
+                host.remove_mcp_notify(id);
+            }
+            if gated {
+                host.set_mcp_gate(None);
+            }
         }
     }
 }
@@ -529,11 +543,41 @@ fn ensure_host(
     sidecar_for: &SidecarFor,
 ) -> Option<WeakSidecarHost> {
     let host = sidecar_for()?;
-    let mut g = inner.lock().expect("mcp server mutex");
-    let is_channel = !g.channel.is_empty();
-    let needs_gate = !is_channel;
-    g.host = Some(host.clone());
-    drop(g);
+    let (needs_gate, old_notify, same_host) = {
+        let mut g = inner.lock().expect("mcp server mutex");
+        let is_channel = !g.channel.is_empty();
+        let same = g.host.as_ref().is_some_and(|prev| prev.ptr_eq(&host));
+        let old = if same {
+            None
+        } else {
+            g.host.clone().zip(g.notify_id.take())
+        };
+        g.host = Some(host.clone());
+        (!is_channel, old, same)
+    };
+    if let Some((prev_host, id)) = old_notify {
+        prev_host.remove_mcp_notify(id);
+    }
+    if !same_host {
+        let inner_notify = Arc::clone(inner);
+        let notify_id = host.add_mcp_notify(Arc::new(move |connection, text| {
+            let writer = inner_notify
+                .lock()
+                .expect("mcp server mutex")
+                .local_writers
+                .get(connection)
+                .cloned();
+            if let Some(writer) = writer
+                && let Some(out) = &mut *writer.lock().expect("mcp client")
+            {
+                let _ = out
+                    .write_all(text.as_bytes())
+                    .and_then(|()| out.write_all(b"\n"))
+                    .and_then(|()| out.flush());
+            }
+        }));
+        inner.lock().expect("mcp server mutex").notify_id = notify_id;
+    }
     if needs_gate {
         let inner_gate = Arc::clone(inner);
         host.set_mcp_gate(Some(Arc::new(move |mcp, op| {
@@ -565,6 +609,7 @@ fn relay(
     connection: &str,
     text: &[u8],
     http_headers: Option<Value>,
+    config: Option<Value>,
 ) -> Relayed {
     let answered = |code, message: &str, status| -> Relayed {
         let reply = error_reply(text, code, message);
@@ -588,6 +633,9 @@ fn relay(
     params.insert("text".to_owned(), json!(text_str));
     if let Some(h) = http_headers {
         params.insert("http".to_owned(), h);
+    }
+    if let Some(c) = config {
+        params.insert("config".to_owned(), c);
     }
     let (tx, rx) = mpsc::channel();
     let sent = host.request(
@@ -688,10 +736,15 @@ fn handle_local_stream(
         (id, conn)
     };
 
-    let to = Arc::new(Mutex::new(Some(to)));
+    let to: SharedWriter = Arc::new(Mutex::new(Some(Box::new(to))));
+    inner
+        .lock()
+        .expect("mcp server mutex")
+        .local_writers
+        .insert(conn_name.clone(), Arc::clone(&to));
     let mut answers = Vec::new();
     while let Some(message) = next_message(&mut from) {
-        let relayed = relay(inner, sidecar_for, &conn_name, &message, None);
+        let relayed = relay(inner, sidecar_for, &conn_name, &message, None, None);
         let to = Arc::clone(&to);
         answers.retain(|answer: &thread::JoinHandle<()>| !answer.is_finished());
         answers.push(thread::spawn(move || {
@@ -711,6 +764,7 @@ fn handle_local_stream(
 
     let (client, host) = {
         let mut g = inner.lock().expect("mcp server mutex");
+        g.local_writers.remove(&conn_name);
         (g.local_clients.remove(&client_id), g.host.clone())
     };
     if let Some((_, closer)) = client {
@@ -830,7 +884,10 @@ fn handle_http_connection(
             break;
         }
         let method = parts[0];
-        let path = parts[1].split('?').next().unwrap_or("");
+        let (path, query) = match parts[1].split_once('?') {
+            Some((p, q)) => (p, Some(q)),
+            None => (parts[1], None),
+        };
         let version = parts[2];
 
         let mut headers = HashMap::new();
@@ -1000,7 +1057,8 @@ fn handle_http_connection(
             }
         }
         let headers = Some(Value::Object(mcp_headers));
-        let (reply, status) = relay(&inner, &sidecar_for, &conn_name, &body, headers)();
+        let config = query.and_then(parse_query_config);
+        let (reply, status) = relay(&inner, &sidecar_for, &conn_name, &body, headers, config)();
         let written = match reply {
             Some(r) => write_http_response(&mut stream, status, r.as_bytes(), keep_alive, true, ""),
             None => write_http_response(&mut stream, 202, b"", keep_alive, false, ""),
@@ -1015,6 +1073,34 @@ fn handle_http_connection(
         .expect("mcp server mutex")
         .http_clients
         .remove(&client_id);
+}
+
+fn parse_query_config(query: &str) -> Option<Value> {
+    let parsed = url::Url::parse(&format!("http://127.0.0.1/mcp?{query}")).ok()?;
+    let mut profile: Option<String> = None;
+    let mut groups: Vec<String> = Vec::new();
+    for (k, v) in parsed.query_pairs() {
+        match k.as_ref() {
+            "profile" if !v.trim().is_empty() => profile = Some(v.trim().to_owned()),
+            "groups" => {
+                for g in v.split(',').map(str::trim).filter(|g| !g.is_empty()) {
+                    groups.push(g.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    if profile.is_none() && groups.is_empty() {
+        return None;
+    }
+    let mut obj = Map::new();
+    if let Some(p) = profile {
+        obj.insert("profile".to_owned(), json!(p));
+    }
+    if !groups.is_empty() {
+        obj.insert("groups".to_owned(), json!(groups));
+    }
+    Some(Value::Object(obj))
 }
 
 #[cfg(unix)]

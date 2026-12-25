@@ -48,6 +48,10 @@ describe("ToolSet", () => {
         expect(app.map((t: { name: string }) => t.name).sort()).toEqual(["panels_close", "panels_focus", "panels_list",
             "panels_open", "problems_fix", "problems_list", "settings_get", "settings_list", "settings_open", "settings_set"]);
         expect(app[0].inputSchema.type).toBe("object");
+
+        const typeset = JSON.parse(textOf(await tools.call("search_tools", { group: "typeset" }))).tools;
+        expect(typeset.length).toBe(12);
+        expect(tools.list().map((t) => t.name)).toContain("typeset_apply");
     });
 
     test("search_tools ranks words in a tool's name first", async () => {
@@ -69,7 +73,10 @@ describe("ToolSet", () => {
         const tools = new ToolSet(ha1);
         const result = await tools.call("lines_find", { text: "Kenobi", fields: ["text"] });
         expect(ha1.calls).toEqual([{ operation: "lines.find", params: { text: "Kenobi", fields: ["text"] } }]);
-        expect(result).toEqual({ content: [{ type: "text", text: '{"lines":[{"id":3,"row":3,"text":"General Kenobi"}],"total":1}' }] });
+        expect(result).toEqual({
+            content: [{ type: "text", text: '{"lines":[{"id":3,"row":3,"text":"General Kenobi"}],"total":1}' }],
+            structuredContent: { lines: [{ id: 3, row: 3, text: "General Kenobi" }], total: 1 },
+        });
 
         await tools.call("documents_list", undefined);
         expect(ha1.calls[1]).toEqual({ operation: "documents.list", params: {} });

@@ -60,7 +60,7 @@ export const kPlanTool: Tool = {
         required: ["steps"],
         additionalProperties: false,
     },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     _meta: { "hikari/group": "core" },
 };
 
@@ -91,7 +91,14 @@ function argumentsOf(call: ToolCall): unknown {
 }
 
 function resultText(result: CallToolResult): string {
-    return result.content.map((c) => c.type === "text" ? c.text : `[${c.mimeType} image]`).join("\n");
+    return result.content.map((c) => {
+        switch (c.type) {
+        case "text": return c.text;
+        case "image": return `[${c.mimeType} image]`;
+        case "audio": return `[${c.mimeType} audio]`;
+        case "resource_link": return `[resource ${c.name}: ${c.uri}]`;
+        }
+    }).join("\n");
 }
 
 function reasonOf(error: unknown): string {
