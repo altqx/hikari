@@ -1,5 +1,5 @@
 import type { Edit, Line, Style } from "./api.gen";
-import { tool, type Tool } from "./catalogue";
+import { tool, type Tool } from "./tool_def";
 import type { CallToolResult, HikariCalls } from "./toolset";
 
 export const kDefaultTimeoutMs = 2_000;
@@ -747,7 +747,12 @@ const kSandboxBootstrapSource = String.raw`
     }
 
     safeObjectDefineProperty(globalThis, "__hikari_invoke__", {
-        value: function (userFn) {
+        value: function () {
+            const userFn = globalThis.__hikari_user_fn__;
+            try { delete globalThis.__hikari_user_fn__; } catch {}
+            if (typeof userFn !== "function") {
+                return fail(new safeTypeError("Invalid script function."));
+            }
             try {
                 const value = userFn(doc, tags, time, log);
                 return finalize(value);
@@ -787,12 +792,28 @@ self.onmessage = (event) => {
         const ctx = vm.createContext(Object.create(null), {
             codeGeneration: { strings: false, wasm: false },
         });
+        const VmError = vm.runInContext("Error", ctx, { timeout: Math.min(timeoutMs, 2000) });
+        const denyImport = () => {
+            throw new VmError("Dynamic import is disabled.");
+        };
+
         ctx.__hikari_snapshot_json__ = snapshotJson;
         ctx.__hikari_limits_json__ = limitsJson;
-        vm.runInContext(bootstrapSource, ctx, { timeout: Math.min(timeoutMs, 2000) });
+        vm.runInContext(bootstrapSource, ctx, {
+            timeout: Math.min(timeoutMs, 2000),
+            importModuleDynamically: denyImport,
+        });
 
-        const runner = "__hikari_invoke__((" + scriptJs + "))";
-        const serialized = vm.runInContext(runner, ctx, { timeout: timeoutMs });
+        const userFn = vm.compileFunction("\\"use strict\\";\\n" + scriptJs, ["doc", "tags", "time", "log"], {
+            parsingContext: ctx,
+            importModuleDynamically: denyImport,
+        });
+        ctx.__hikari_user_fn__ = userFn;
+
+        const serialized = vm.runInContext("__hikari_invoke__()", ctx, {
+            timeout: timeoutMs,
+            importModuleDynamically: denyImport,
+        });
         if (typeof serialized !== "string") {
             send({ ok: false, error: "Sandbox returned invalid payload." });
             return;
@@ -1021,13 +1042,187 @@ export function validateSandboxPayload(raw: unknown, maxMutations: number): Sand
     };
 }
 
+function isIdentStart(code: number): boolean {
+    return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36 || code >= 128;
+}
+
+function isIdentPart(code: number): boolean {
+    return isIdentStart(code) || (code >= 48 && code <= 57);
+}
+
+const kRegexPrevKeywords = new Set([
+    "return", "case", "throw", "typeof", "void", "delete", "in", "of", "instanceof", "new", "yield", "await", "else",
+]);
+
+function skipTrivia(source: string, pos: number): number {
+    let i = pos;
+    while (i < source.length) {
+        const ch = source[i]!;
+        if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n" || ch === "\u00a0" || ch === "\ufeff") {
+            i++;
+            continue;
+        }
+        if (ch === "/" && source[i + 1] === "/") {
+            i += 2;
+            while (i < source.length && source[i] !== "\n") i++;
+            continue;
+        }
+        if (ch === "/" && source[i + 1] === "*") {
+            i += 2;
+            while (i + 1 < source.length && !(source[i] === "*" && source[i + 1] === "/")) i++;
+            i = Math.min(i + 2, source.length);
+            continue;
+        }
+        break;
+    }
+    return i;
+}
+
+function assertNoImportSyntax(source: string): void {
+    const templateBraceDepths: number[] = [];
+    let braceDepth = 0;
+    let prevToken = "";
+    let prevChar = "";
+    let i = 0;
+
+    const scanTemplateTail = () => {
+        while (i < source.length) {
+            const ch = source[i]!;
+            if (ch === "\\") {
+                i += 2;
+                continue;
+            }
+            if (ch === "`") {
+                i++;
+                prevToken = "";
+                prevChar = "`";
+                return;
+            }
+            if (ch === "$" && source[i + 1] === "{") {
+                i += 2;
+                templateBraceDepths.push(braceDepth);
+                braceDepth++;
+                prevToken = "";
+                prevChar = "{";
+                return;
+            }
+            i++;
+        }
+    };
+
+    while (i < source.length) {
+        const nextPos = skipTrivia(source, i);
+        if (nextPos !== i) {
+            i = nextPos;
+            continue;
+        }
+        const ch = source[i]!;
+        if (ch === "'" || ch === "\"") {
+            const quote = ch;
+            i++;
+            while (i < source.length) {
+                if (source[i] === "\\") {
+                    i += 2;
+                    continue;
+                }
+                if (source[i] === quote) {
+                    i++;
+                    break;
+                }
+                i++;
+            }
+            prevToken = "";
+            prevChar = quote;
+            continue;
+        }
+        if (ch === "`") {
+            i++;
+            scanTemplateTail();
+            continue;
+        }
+        if (ch === "/") {
+            const canStartRegex = prevChar === ""
+                || "([{,;:=!?&|^+*-%<>~".includes(prevChar)
+                || kRegexPrevKeywords.has(prevToken);
+            if (canStartRegex) {
+                i++;
+                let inClass = false;
+                while (i < source.length) {
+                    const c = source[i]!;
+                    if (c === "\\") {
+                        i += 2;
+                        continue;
+                    }
+                    if (c === "[") inClass = true;
+                    else if (c === "]") inClass = false;
+                    else if (c === "/" && !inClass) {
+                        i++;
+                        while (i < source.length && isIdentStart(source.charCodeAt(i))) i++;
+                        break;
+                    } else if (c === "\n") {
+                        break;
+                    }
+                    i++;
+                }
+                prevToken = "";
+                prevChar = "/";
+                continue;
+            }
+            i++;
+            prevToken = "";
+            prevChar = "/";
+            continue;
+        }
+        if (ch === "{") {
+            braceDepth++;
+            i++;
+            prevToken = "";
+            prevChar = "{";
+            continue;
+        }
+        if (ch === "}") {
+            braceDepth = Math.max(0, braceDepth - 1);
+            i++;
+            if (templateBraceDepths.length > 0 && templateBraceDepths[templateBraceDepths.length - 1] === braceDepth) {
+                templateBraceDepths.pop();
+                scanTemplateTail();
+                continue;
+            }
+            prevToken = "";
+            prevChar = "}";
+            continue;
+        }
+        if (isIdentStart(source.charCodeAt(i))) {
+            const start = i;
+            i++;
+            while (i < source.length && isIdentPart(source.charCodeAt(i))) i++;
+            const word = source.slice(start, i);
+            if (word === "import" && prevChar !== ".") {
+                const after = skipTrivia(source, i);
+                const nextCh = source[after] ?? "";
+                if (nextCh === "(" || nextCh === "." || nextCh === "'" || nextCh === "\"" || nextCh === "*" || nextCh === "{"
+                    || (after > i && isIdentStart(source.charCodeAt(after)))) {
+                    throw new Error("Imports and dynamic import() are forbidden in document_script.");
+                }
+            }
+            prevToken = word;
+            prevChar = word[word.length - 1] ?? "";
+            continue;
+        }
+        i++;
+        prevToken = "";
+        prevChar = ch;
+    }
+}
+
 export function transpileUserScript(script: string): string {
-    const wrapped = `function __hikari_user_main__(doc, tags, time, log) {\n"use strict";\n${script}\n}`;
-    const imports = kTranspiler.scanImports(wrapped);
+    assertNoImportSyntax(script);
+    const imports = kTranspiler.scanImports(script);
     if (imports.length > 0)
         throw new Error(`Imports and require() are forbidden in document_script (found "${imports[0]!.path}").`);
-    const transformed = kTranspiler.transformSync(wrapped).trim();
-    return transformed.endsWith(";") ? transformed.slice(0, -1) : transformed;
+    const transformed = kTranspiler.transformSync(script).trim();
+    assertNoImportSyntax(transformed);
+    return transformed;
 }
 
 export async function runSandboxedScript(

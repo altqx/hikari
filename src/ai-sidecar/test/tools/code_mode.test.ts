@@ -291,6 +291,13 @@ describe("document_script Code Mode", () => {
             ["require fs", `return require("fs").readFileSync("/etc/passwd", "utf8");`],
             ["static import fs", `import fs from "fs"; return fs;`],
             ["dynamic import fs", `return import("fs");`],
+            ["computed dynamic import escape", `const m = "x"; import(m + "").catch(e => { e.constructor.constructor("return process")(); }); return 1;`],
+            ["computed dynamic import with comment", `import/*x*/("x" + "").catch(e => e.constructor.constructor("return Bun")()); return 1;`],
+            ["computed dynamic import in template", "const s = `${import(\"x\" + \"\")}`; return s;"],
+            ["import.meta", `return import.meta.url;`],
+            ["wrapper breakout unmatched brace", `}; (function() { return typeof process; })()`],
+            ["wrapper breakout trailing fn", `return 1; }; const x = 2; function _() {`],
+            ["await in sync script", `await Promise.resolve(1);`],
             ["ShadowRealm", `return new ShadowRealm().evaluate("typeof Function");`],
             ["eval", `return eval("1 + 1");`],
             ["Function constructor", `return Function("return 1")();`],
@@ -385,10 +392,24 @@ describe("document_script Code Mode", () => {
         const aborted = await runSandboxedScript(snap, `return 1;`, { signal: AbortSignal.abort() });
         expect(aborted).toEqual({ ok: false, error: "document_script was cancelled." });
 
-        const recovery = await runSandboxedScript(snap, `return doc.lines.length;`, { timeoutMs: 500 });
+        const recovery = await runSandboxedScript(snap, `
+            const obj = { import: "ok" };
+            const note = "import('x') and // import(y)";
+            return { count: doc.lines.length, prop: obj.import, note };
+        `, { timeoutMs: 500 });
         expect(recovery.ok).toBe(true);
         if (recovery.ok)
-            expect(recovery.returnValue).toBe(2);
+            expect(recovery.returnValue).toEqual({ count: 2, prop: "ok", note: "import('x') and // import(y)" });
+
+        const vm = await import("node:vm");
+        const ctx = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } });
+        const VmError = vm.runInContext("Error", ctx) as ErrorConstructor;
+        const denyImport = () => { throw new VmError("Dynamic import is disabled."); };
+        const fn = vm.compileFunction(`"use strict"; return import("x" + "").catch(e => {
+            try { return "escaped:" + e.constructor.constructor("return typeof process")(); }
+            catch { return "vm_only:" + (e instanceof Error); }
+        });`, [], { parsingContext: ctx, importModuleDynamically: denyImport });
+        expect(await fn()).toBe("vm_only:true");
     });
 
     test("doc.moveLine emits HA1-compliant before: null and host validates all edit schemas", async () => {
