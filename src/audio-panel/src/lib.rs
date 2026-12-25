@@ -6,7 +6,10 @@ pub mod panel;
 pub mod spectrum_tiles;
 pub mod view;
 
-pub use paint::{apply_theme_audio_colours, paint_audio_shapes};
+pub use paint::{
+    AudioTextCache, DEFAULT_TEXT_CACHE_CAPACITY, TextColourKey, apply_theme_audio_colours,
+    paint_audio_shapes, paint_audio_shapes_cached,
+};
 pub use panel::{AUDIO_PANEL_ID, AudioPanelRegistration, register_audio_panel};
 pub use spectrum_tiles::{
     MAX_CACHED_TILES, SPECTRUM_TILE_HEIGHT, SPECTRUM_TILE_WIDTH, SpectrumTileCache,

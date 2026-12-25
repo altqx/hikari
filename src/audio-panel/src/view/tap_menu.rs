@@ -1,15 +1,11 @@
-use gpui::{App, ClickEvent, Context, Div, Window, prelude::*};
+use gpui::{App, BorrowAppContext as _, Context, Window};
 use hikari_settings::{SettingValue, ids};
-use hikari_shell::{
-    CommandError, CommandRegistry, HotkeyWindow, MenuItem, SettingsHandle,
-    open_button_shortcut_gesture,
-};
+use hikari_shell::{CommandError, CommandRegistry, HotkeyWindow, MenuItem, SettingsHandle};
 use serde_json::{Value, json};
 
-use super::{AudioMenu, AudioPanelView};
-use crate::buttons;
+use super::AudioPanelView;
 
-const CMD_TAP: &str = "AUDIO_TAP";
+pub(super) const CMD_TAP: &str = "AUDIO_TAP";
 const CMD_TAP_HOLD: &str = "audio.tap_hold";
 const CMD_TAP_PRESS: &str = "audio.tap_press";
 const CMD_ONSET_SNAP: &str = "audio.onset_snap";
@@ -18,43 +14,6 @@ const CMD_TAP_CALIBRATE: &str = "audio.tap_calibrate";
 pub(super) const SPEEDS: [i32; 5] = [25, 33, 50, 75, 100];
 
 impl AudioPanelView {
-    pub(crate) fn render_tap_button(
-        &self,
-        ink: &buttons::Ink,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let plain = self.tr("audio-tap-to-time", cx);
-        let tip = self.audio_tip(&plain, CMD_TAP, None, cx);
-        let face = buttons::button(
-            "audio-tap",
-            "karaoke-tap",
-            plain,
-            tip,
-            self.tap_on(),
-            ink,
-            window,
-            cx,
-        )
-        .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
-            if ev.modifiers().shift
-                && open_button_shortcut_gesture(CMD_TAP, HotkeyWindow::Audio, false, window, cx)
-            {
-                return;
-            }
-            this.dispatch_audio_action(CMD_TAP, cx);
-        }));
-        self.split_button(
-            face,
-            AudioMenu::Tap,
-            "audio-tap-arrow",
-            self.tr("audio-tap-options", cx),
-            ink,
-            window,
-            cx,
-        )
-    }
-
     pub(super) fn tap_row(&self, cx: &App) -> MenuItem {
         let row = MenuItem::literal(CMD_TAP, self.tr("audio-tap-to-time", cx))
             .icon("karaoke-tap")
