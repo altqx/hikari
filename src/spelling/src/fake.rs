@@ -1,5 +1,6 @@
 use crate::checker::{SpellingBackend, SpellingBackendLoader};
 use crate::segment::{CaseMapping, SpellingText, WordSegmenter};
+use crate::suggest::suggest_from_words;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -47,23 +48,6 @@ impl FakeSpelling {
             Some(Box::new(FakeSpelling::new(words, record)))
         })
     }
-
-    fn edit_distance(a: &str, b: &str) -> usize {
-        let a: Vec<char> = a.chars().collect();
-        let b: Vec<char> = b.chars().collect();
-        let mut row: Vec<usize> = (0..=b.len()).collect();
-        for (i, &ca) in a.iter().enumerate() {
-            let mut prev = row[0];
-            row[0] = i + 1;
-            for (j, &cb) in b.iter().enumerate() {
-                let kept = row[j + 1];
-                let cost = usize::from(ca != cb);
-                row[j + 1] = (row[j + 1] + 1).min(row[j] + 1).min(prev + cost);
-                prev = kept;
-            }
-        }
-        row[b.len()]
-    }
 }
 
 impl SpellingBackend for FakeSpelling {
@@ -72,16 +56,7 @@ impl SpellingBackend for FakeSpelling {
     }
 
     fn suggest(&mut self, word: &str) -> Vec<String> {
-        let mut scored: Vec<(usize, String)> = self
-            .words
-            .iter()
-            .filter_map(|candidate| {
-                let d = Self::edit_distance(word, candidate);
-                (d <= 2).then(|| (d, candidate.clone()))
-            })
-            .collect();
-        scored.sort();
-        scored.into_iter().map(|(_, w)| w).collect()
+        suggest_from_words(word, self.words.iter().map(String::as_str), 2)
     }
 
     fn add(&mut self, word: &str) {

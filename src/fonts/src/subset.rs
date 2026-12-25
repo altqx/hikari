@@ -5,7 +5,7 @@ use skrifa::raw::{CollectionRef, TableProvider};
 use skrifa::{FontRef, MetadataProvider};
 
 use crate::session::sha256_hex;
-use crate::sfnt::{MAX_FACES, has_symbol_cmap, raw_names};
+use crate::sfnt::{MAX_FACES, MAX_NAME_BYTES, MAX_RECORDS, has_symbol_cmap, raw_names};
 
 const FAMILY: u16 = 1;
 const UNIQUE_ID: u16 = 3;
@@ -114,12 +114,19 @@ pub fn renamed_table(face: &FontRef<'_>, names: &SubsetNames) -> Vec<u8> {
     const WINDOWS_ENGLISH: [u16; 3] = [3, 1, 0x409];
     let mut records: Vec<([u16; 4], Vec<u8>)> = Vec::new();
     if let Ok(table) = face.name() {
-        for record in table.name_record() {
+        let mut bytes_left = MAX_NAME_BYTES;
+        for record in table.name_record().iter().take(MAX_RECORDS) {
             let id = record.name_id().to_u16();
             let start = record.string_offset().to_u32() as usize;
             let text = table.string_data().as_bytes();
-            let text = text.get(start..start + usize::from(record.length()));
+            let text = start
+                .checked_add(usize::from(record.length()))
+                .and_then(|end| text.get(start..end));
             if let Some(text) = text.filter(|_| !RENAMED.contains(&id)) {
+                if text.len() > bytes_left {
+                    break;
+                }
+                bytes_left -= text.len();
                 let place = [
                     record.platform_id(),
                     record.encoding_id(),
@@ -181,7 +188,8 @@ pub fn renamed_script(script: &str, mut rename: impl FnMut(&str) -> Option<Strin
         };
         Some(format!("{vertical}{}", rename(plain)?))
     };
-    let mut out = String::with_capacity(script.len());
+    let mut out = String::new();
+    let _ = out.try_reserve_exact(script.len());
     let mut in_styles = false;
     let mut font_field = 1;
     for line in script.split_inclusive('\n') {

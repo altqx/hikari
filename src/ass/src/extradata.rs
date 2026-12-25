@@ -4,6 +4,30 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const KARA_SOURCE_KEY: &[u8] = b"_hikari_kara_source";
 pub const KARA_FROM_KEY: &[u8] = b"_hikari_kara_from";
+/// Maximum decoded byte length accepted for a single `[Aegisub Extradata]` entry (16 MiB).
+pub const MAX_EXTRADATA_VALUE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Failure returned by [`try_parse_extradata_line`] on malformed or oversized entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtradataDecodeError {
+    Malformed,
+    TooLarge {
+        decoded_bytes: usize,
+        max_bytes: usize,
+    },
+    AllocationFailed {
+        requested_bytes: usize,
+    },
+}
+
+fn try_reserve_bytes(len: usize) -> Result<Vec<u8>, ExtradataDecodeError> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(|_| ExtradataDecodeError::AllocationFailed {
+            requested_bytes: len,
+        })?;
+    Ok(out)
+}
 
 fn escaped(c: u8) -> bool {
     c <= 0x1f || matches!(c, b'#' | b',' | b':' | b'|')
@@ -49,10 +73,22 @@ fn hex_digit(c: u8) -> Option<u8> {
 }
 
 // As Aegisub's strtol over the two characters: an invalid digit ends the number.
-fn inline_decode(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
+fn try_inline_decode(input: &[u8], max_bytes: usize) -> Result<Vec<u8>, ExtradataDecodeError> {
+    if input.len() > max_bytes.saturating_mul(3) {
+        return Err(ExtradataDecodeError::TooLarge {
+            decoded_bytes: input.len() / 3,
+            max_bytes,
+        });
+    }
+    let mut out = try_reserve_bytes(input.len().min(max_bytes))?;
     let mut i = 0;
     while i < input.len() {
+        if out.len() >= max_bytes {
+            return Err(ExtradataDecodeError::TooLarge {
+                decoded_bytes: out.len() + 1,
+                max_bytes,
+            });
+        }
         if input[i] != b'#' || i + 2 >= input.len() {
             out.push(input[i]);
             i += 1;
@@ -65,11 +101,27 @@ fn inline_decode(input: &[u8]) -> Vec<u8> {
         });
         i += 3;
     }
-    out
+    Ok(out)
 }
 
-fn uu_decode(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
+fn try_uu_decode(input: &[u8], max_bytes: usize) -> Result<Vec<u8>, ExtradataDecodeError> {
+    let valid_chars = input
+        .iter()
+        .filter(|&&c| c != 0 && c != b'\n' && c != b'\r')
+        .count();
+    let decoded_len = (valid_chars / 4) * 3
+        + match valid_chars % 4 {
+            2 => 1,
+            3 => 2,
+            _ => 0,
+        };
+    if decoded_len > max_bytes {
+        return Err(ExtradataDecodeError::TooLarge {
+            decoded_bytes: decoded_len,
+            max_bytes,
+        });
+    }
+    let mut out = try_reserve_bytes(decoded_len)?;
     let mut pos = 0;
     while pos + 1 < input.len() {
         let mut count = 0;
@@ -92,7 +144,7 @@ fn uu_decode(input: &[u8]) -> Vec<u8> {
             out.push(((src[2] & 0x3) << 6) | src[3]);
         }
     }
-    out
+    Ok(out)
 }
 
 fn number(digits: &[u8]) -> Option<u32> {
@@ -112,33 +164,38 @@ fn number(digits: &[u8]) -> Option<u32> {
     u32::try_from(value).ok()
 }
 
-/// One `Data: id,key,kind value` line of `[Aegisub Extradata]`.
-pub fn parse_extradata_line(line: &[u8]) -> Option<ExtradataEntry> {
-    let rest = trim(line).strip_prefix(b"Data:")?;
+/// Fallibly parses one `Data: id,key,kind value` line of `[Aegisub Extradata]` with bounded allocation.
+pub fn try_parse_extradata_line(
+    line: &[u8],
+    max_value_bytes: usize,
+) -> Result<ExtradataEntry, ExtradataDecodeError> {
+    let rest = trim(line)
+        .strip_prefix(b"Data:")
+        .ok_or(ExtradataDecodeError::Malformed)?;
     let rest = trim_left(rest);
-    let id_end = find_byte(rest, b',')?;
-    let id = number(&rest[..id_end]);
+    let id_end = find_byte(rest, b',').ok_or(ExtradataDecodeError::Malformed)?;
+    let id = number(&rest[..id_end]).ok_or(ExtradataDecodeError::Malformed)?;
     let rest = &rest[id_end + 1..];
-    let key_end = find_byte(rest, b',');
-    let (Some(id), Some(key_end)) = (id, key_end) else {
-        return None;
-    };
+    let key_end = find_byte(rest, b',').ok_or(ExtradataDecodeError::Malformed)?;
     if key_end == 0 || key_end + 1 >= rest.len() {
-        return None;
+        return Err(ExtradataDecodeError::Malformed);
     }
+    let key = try_inline_decode(&rest[..key_end], max_value_bytes)?;
     let value = &rest[key_end + 2..];
     let value = match rest[key_end + 1] {
-        b'e' => inline_decode(value),
-        b'u' => uu_decode(value),
+        b'e' => try_inline_decode(value, max_value_bytes)?,
+        b'u' => try_uu_decode(value, max_value_bytes)?,
         _ => Vec::new(),
     };
-    Some(ExtradataEntry {
+    Ok(ExtradataEntry {
         id,
-        data: Extradata {
-            key: inline_decode(&rest[..key_end]),
-            value,
-        },
+        data: Extradata { key, value },
     })
+}
+
+/// One `Data: id,key,kind value` line of `[Aegisub Extradata]`.
+pub fn parse_extradata_line(line: &[u8]) -> Option<ExtradataEntry> {
+    try_parse_extradata_line(line, MAX_EXTRADATA_VALUE_BYTES).ok()
 }
 
 /// One `Data:` line. Aegisub's choice: uuencoded when escaping would grow the value more than uuencoding.
@@ -342,9 +399,34 @@ mod tests {
 
     #[test]
     fn an_invalid_hex_digit_ends_the_escape() {
-        assert_eq!(inline_decode(b"#G1x"), b"\0x");
-        assert_eq!(inline_decode(b"#4Gx"), b"\x04x");
-        assert_eq!(inline_decode(b"a#4"), b"a#4");
+        assert_eq!(try_inline_decode(b"#G1x", 64).unwrap(), b"\0x");
+        assert_eq!(try_inline_decode(b"#4Gx", 64).unwrap(), b"\x04x");
+        assert_eq!(try_inline_decode(b"a#4", 64).unwrap(), b"a#4");
+    }
+
+    #[test]
+    fn oversized_and_unallocatable_extradata_entries_return_typed_errors() {
+        assert_eq!(
+            try_parse_extradata_line(b"Data: 1,k,e1234567890", 4),
+            Err(ExtradataDecodeError::TooLarge {
+                decoded_bytes: 5,
+                max_bytes: 4,
+            })
+        );
+        let uu_line = b"Data: 1,k,u!!!!!!!!";
+        assert_eq!(
+            try_parse_extradata_line(uu_line, 5),
+            Err(ExtradataDecodeError::TooLarge {
+                decoded_bytes: 6,
+                max_bytes: 5,
+            })
+        );
+        assert_eq!(
+            try_reserve_bytes(usize::MAX / 2),
+            Err(ExtradataDecodeError::AllocationFailed {
+                requested_bytes: usize::MAX / 2,
+            })
+        );
     }
 
     #[test]

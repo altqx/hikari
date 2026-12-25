@@ -6,6 +6,7 @@ mod merge_folder;
 mod scan;
 mod scripts;
 mod segment;
+mod suggest;
 mod user_dict;
 mod walk;
 
@@ -28,6 +29,7 @@ pub use segment::{
     CaseMapping, CustomSegmenter, SpellingText, WordSegment, WordSegmenter,
     ascii_word_segments_into, icu_word_segments_into, legacy_case_mapping, legacy_spelling_text,
 };
+pub use suggest::{bounded_edit_distance, is_subsequence, suggest_from_words};
 pub use user_dict::{
     RemovedUserWords, append_to_project_words, append_to_word_list, append_user_word,
     available_dictionaries, available_dictionaries_in_folders, dictionary_aff_problem,

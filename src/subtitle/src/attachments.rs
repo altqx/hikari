@@ -3,6 +3,32 @@ use crate::parts::DocumentParts;
 use crate::records::{Record, Section, SectionKind, SourceSpan};
 use std::sync::Arc;
 
+/// Maximum decoded size accepted for a single ASS `[Fonts]` or `[Graphics]` attachment (64 MiB).
+pub const MAX_ASS_ATTACHMENT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_ENCODED_ATTACHMENT_BYTES: usize = MAX_ASS_ATTACHMENT_BYTES / 3 * 4 + 4;
+
+/// Failure returned by [`try_decode_ass_attachment`] on malformed or oversized inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentDecodeError {
+    InvalidLength,
+    TooLarge {
+        decoded_bytes: usize,
+        max_bytes: usize,
+    },
+    AllocationFailed {
+        requested_bytes: usize,
+    },
+}
+
+fn try_reserve_attachment_buffer(len: usize) -> Result<Vec<u8>, AttachmentDecodeError> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(|_| AttachmentDecodeError::AllocationFailed {
+            requested_bytes: len,
+        })?;
+    Ok(out)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttachmentKind {
     Font,
@@ -122,12 +148,23 @@ pub fn encode_ass_attachment(bytes: &[u8]) -> Vec<Vec<u8>> {
     lines
 }
 
-pub fn decode_ass_attachment(text: &[u8]) -> Vec<u8> {
+/// Fallibly decodes a uuencoded ASS attachment up to `max_decoded_bytes` without aborting on OOM.
+pub fn try_decode_ass_attachment(
+    text: &[u8],
+    max_decoded_bytes: usize,
+) -> Result<Vec<u8>, AttachmentDecodeError> {
     let size = text.len();
     if size % 4 == 1 {
-        return Vec::new();
+        return Err(AttachmentDecodeError::InvalidLength);
     }
-    let mut out = Vec::with_capacity(size / 4 * 3 + 2);
+    let decoded_len = decoded_size(size);
+    if decoded_len > max_decoded_bytes {
+        return Err(AttachmentDecodeError::TooLarge {
+            decoded_bytes: decoded_len,
+            max_bytes: max_decoded_bytes,
+        });
+    }
+    let mut out = try_reserve_attachment_buffer(decoded_len)?;
     let at = |i: usize| -> u8 { text[i].wrapping_sub(33) & 63 };
     let whole = size & !3;
     for i in (0..whole).step_by(4) {
@@ -147,7 +184,11 @@ pub fn decode_ass_attachment(text: &[u8]) -> Vec<u8> {
             out.push(((b & 15) << 4) | (at(whole + 2) >> 2));
         }
     }
-    out
+    Ok(out)
+}
+
+pub fn decode_ass_attachment(text: &[u8]) -> Vec<u8> {
+    try_decode_ass_attachment(text, MAX_ASS_ATTACHMENT_BYTES).unwrap_or_default()
 }
 
 pub fn attachment_name(kind: AttachmentKind, file_name: &[u8]) -> Vec<u8> {
@@ -303,6 +344,23 @@ fn embedded_lines<L: LineFields + Clone>(
     }
 }
 
+fn append_bounded_encoded(data: &mut Vec<u8>, line: &[u8], overflowed: &mut bool) {
+    if *overflowed {
+        return;
+    }
+    let Some(next_len) = data.len().checked_add(line.len()) else {
+        *overflowed = true;
+        data.clear();
+        return;
+    };
+    if next_len > MAX_ENCODED_ATTACHMENT_BYTES || data.try_reserve(line.len()).is_err() {
+        *overflowed = true;
+        data.clear();
+        return;
+    }
+    data.extend_from_slice(line);
+}
+
 fn each_attachment<L: LineFields + Clone>(
     document: &DocumentParts<L>,
     mut on_entry: impl FnMut(AttachmentKind, &[u8], &[u8]),
@@ -310,12 +368,19 @@ fn each_attachment<L: LineFields + Clone>(
     let mut kind: Option<AttachmentKind> = None;
     let mut name: Vec<u8> = Vec::new();
     let mut data: Vec<u8> = Vec::new();
-    let mut finish = |kind: &mut Option<AttachmentKind>, name: &mut Vec<u8>, data: &mut Vec<u8>| {
-        if let Some(k) = kind.take() {
+    let mut overflowed = false;
+    let mut finish = |kind: &mut Option<AttachmentKind>,
+                      name: &mut Vec<u8>,
+                      data: &mut Vec<u8>,
+                      overflowed: &mut bool| {
+        if let Some(k) = kind.take()
+            && !*overflowed
+        {
             on_entry(k, name, data);
         }
         name.clear();
         data.clear();
+        *overflowed = false;
     };
     embedded_lines(document, true, |event| match event {
         EmbeddedEvent::Line(in_kind, text) => {
@@ -325,14 +390,14 @@ fn each_attachment<L: LineFields + Clone>(
             }
             let prefix = in_kind.entry_prefix();
             if let Some(rest) = line.strip_prefix(prefix) {
-                finish(&mut kind, &mut name, &mut data);
+                finish(&mut kind, &mut name, &mut data, &mut overflowed);
                 kind = Some(in_kind);
                 name.extend_from_slice(trim_attachment_line(rest));
             } else if kind.is_some() {
-                data.extend_from_slice(line);
+                append_bounded_encoded(&mut data, line, &mut overflowed);
             }
         }
-        EmbeddedEvent::End => finish(&mut kind, &mut name, &mut data),
+        EmbeddedEvent::End => finish(&mut kind, &mut name, &mut data, &mut overflowed),
     });
 }
 
@@ -347,22 +412,25 @@ fn decoded_size(encoded: usize) -> usize {
 pub fn attached_fonts<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<AttachedFont> {
     let mut fonts = Vec::new();
     let mut in_font = false;
+    let mut overflowed = false;
     let mut name = Vec::new();
     let mut data = Vec::new();
-    let mut finish = |in_font: &mut bool, name: &mut Vec<u8>, data: &mut Vec<u8>| {
-        if *in_font {
-            let bytes = decode_ass_attachment(data);
-            if !bytes.is_empty() {
-                fonts.push(AttachedFont {
-                    name: std::mem::take(name),
-                    bytes,
-                });
+    let mut finish =
+        |in_font: &mut bool, overflowed: &mut bool, name: &mut Vec<u8>, data: &mut Vec<u8>| {
+            if *in_font && !*overflowed {
+                let bytes = decode_ass_attachment(data);
+                if !bytes.is_empty() {
+                    fonts.push(AttachedFont {
+                        name: std::mem::take(name),
+                        bytes,
+                    });
+                }
             }
-        }
-        *in_font = false;
-        name.clear();
-        data.clear();
-    };
+            *in_font = false;
+            *overflowed = false;
+            name.clear();
+            data.clear();
+        };
     embedded_lines(document, false, |event| match event {
         EmbeddedEvent::Line(_, text) => {
             let line = trim_attachment_line(text);
@@ -370,14 +438,14 @@ pub fn attached_fonts<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec
                 return;
             }
             if let Some(rest) = line.strip_prefix(b"fontname:") {
-                finish(&mut in_font, &mut name, &mut data);
+                finish(&mut in_font, &mut overflowed, &mut name, &mut data);
                 in_font = true;
                 name.extend_from_slice(trim_attachment_line(rest));
             } else if in_font {
-                data.extend_from_slice(line);
+                append_bounded_encoded(&mut data, line, &mut overflowed);
             }
         }
-        EmbeddedEvent::End => finish(&mut in_font, &mut name, &mut data),
+        EmbeddedEvent::End => finish(&mut in_font, &mut overflowed, &mut name, &mut data),
     });
     fonts
 }
@@ -449,4 +517,41 @@ pub fn names_windows_device(name: &str) -> bool {
             (Some('0'..='9' | '¹' | '²' | '³'), None)
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_decode_ass_attachment_rejects_malformed_oversized_and_unallocatable_inputs() {
+        assert_eq!(
+            try_decode_ass_attachment(b"!!!!!", MAX_ASS_ATTACHMENT_BYTES),
+            Err(AttachmentDecodeError::InvalidLength)
+        );
+
+        let payload = b"hello world";
+        let encoded: Vec<u8> = encode_ass_attachment(payload)
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(
+            try_decode_ass_attachment(&encoded, payload.len()),
+            Ok(payload.to_vec())
+        );
+        assert_eq!(
+            try_decode_ass_attachment(&encoded, payload.len() - 1),
+            Err(AttachmentDecodeError::TooLarge {
+                decoded_bytes: payload.len(),
+                max_bytes: payload.len() - 1,
+            })
+        );
+
+        assert_eq!(
+            try_reserve_attachment_buffer(usize::MAX / 2),
+            Err(AttachmentDecodeError::AllocationFailed {
+                requested_bytes: usize::MAX / 2,
+            })
+        );
+    }
 }

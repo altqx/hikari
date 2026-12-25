@@ -57,7 +57,7 @@ pub use service::{
 };
 pub use session::{SessionFonts, memory_fonts, sha256_bytes, sha256_hex};
 pub use sfnt::{
-    external_faces, face_covers_all, font_names, has_glyph, has_symbol_cmap, measure_face_extents,
-    read_face_names,
+    FontParseError, external_faces, face_covers_all, font_names, has_glyph, has_symbol_cmap,
+    measure_face_extents, read_face_names, try_external_faces,
 };
 pub use text_outline::{FaceBytes, outline_face_text};

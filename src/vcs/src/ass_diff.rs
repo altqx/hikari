@@ -1,9 +1,11 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use hikari_ass::{ass_line_text, load_ass};
 use hikari_hss::is_view_state_key;
-use hikari_subtitle::{DocumentParts, LineFields, Record, SectionKind, SharedLine, SourceSpan};
+use hikari_subtitle::{
+    DocumentParts, FxHashMap, LineFields, Record, SectionKind, SharedLine, SourceSpan,
+};
 use serde::{Deserialize, Serialize};
 
 /// Canonical snapshot of one ASS event line for per-Line diffing, merging, and history tracing.
@@ -546,26 +548,21 @@ fn diff_style_sections(
     diffs
 }
 
+const MYERS_D_LIMIT: usize = 512;
+const BIT_PARALLEL_CELL_BUDGET: usize = 64 * 65_536;
+
 pub(crate) fn match_identical_lines(
     old: &[AssLineSnapshot],
     new: &[AssLineSnapshot],
 ) -> Vec<(usize, usize)> {
     let mut anchors = Vec::new();
-    match_range(old, 0, old.len(), new, 0, new.len(), &mut anchors);
-    anchors
-}
+    let mut old_lo = 0usize;
+    let mut old_hi = old.len();
+    let mut new_lo = 0usize;
+    let mut new_hi = new.len();
 
-fn match_range(
-    old: &[AssLineSnapshot],
-    mut old_lo: usize,
-    mut old_hi: usize,
-    new: &[AssLineSnapshot],
-    mut new_lo: usize,
-    mut new_hi: usize,
-    out: &mut Vec<(usize, usize)>,
-) {
     while old_lo < old_hi && new_lo < new_hi && old[old_lo].semantic_eq(&new[new_lo]) {
-        out.push((old_lo, new_lo));
+        anchors.push((old_lo, new_lo));
         old_lo += 1;
         new_lo += 1;
     }
@@ -578,24 +575,151 @@ fn match_range(
     }
 
     if old_lo < old_hi && new_lo < new_hi {
-        let mut old_counts: HashMap<SemanticKey<'_>, (usize, usize)> = HashMap::new();
-        for (idx, line) in old.iter().enumerate().take(old_hi).skip(old_lo) {
-            let entry = old_counts.entry(SemanticKey(line)).or_insert((0, idx));
-            entry.0 += 1;
+        let mut intern: FxHashMap<SemanticKey<'_>, u32> = FxHashMap::with_capacity_and_hasher(
+            (old_hi - old_lo).max(new_hi - new_lo),
+            Default::default(),
+        );
+        let mut next_id = 0u32;
+        let mut old_ids = Vec::with_capacity(old_hi - old_lo);
+        for line in &old[old_lo..old_hi] {
+            let id = *intern.entry(SemanticKey(line)).or_insert_with(|| {
+                let id = next_id;
+                next_id += 1;
+                id
+            });
+            old_ids.push(id);
         }
-        let mut new_counts: HashMap<SemanticKey<'_>, (usize, usize)> = HashMap::new();
-        for (idx, line) in new.iter().enumerate().take(new_hi).skip(new_lo) {
-            let entry = new_counts.entry(SemanticKey(line)).or_insert((0, idx));
-            entry.0 += 1;
+        let mut new_ids = Vec::with_capacity(new_hi - new_lo);
+        for line in &new[new_lo..new_hi] {
+            let id = *intern.entry(SemanticKey(line)).or_insert_with(|| {
+                let id = next_id;
+                next_id += 1;
+                id
+            });
+            new_ids.push(id);
+        }
+
+        let mut scratch = MatchScratch::new(next_id as usize);
+        let base_anchor = anchors.len();
+        match_ids_range(
+            &old_ids,
+            0,
+            old_ids.len(),
+            &new_ids,
+            0,
+            new_ids.len(),
+            &mut scratch,
+            &mut anchors,
+        );
+        for (oi, ni) in &mut anchors[base_anchor..] {
+            *oi += old_lo;
+            *ni += new_lo;
+        }
+    }
+
+    suffix.reverse();
+    anchors.extend(suffix);
+    anchors
+}
+
+struct MatchScratch {
+    epoch: u32,
+    old_gen: Vec<u32>,
+    old_cnt: Vec<u32>,
+    old_pos: Vec<u32>,
+    new_gen: Vec<u32>,
+    new_cnt: Vec<u32>,
+    new_pos: Vec<u32>,
+    myers: MyersScratch,
+}
+
+impl MatchScratch {
+    fn new(vocab: usize) -> Self {
+        Self {
+            epoch: 0,
+            old_gen: vec![0; vocab],
+            old_cnt: vec![0; vocab],
+            old_pos: vec![0; vocab],
+            new_gen: vec![0; vocab],
+            new_cnt: vec![0; vocab],
+            new_pos: vec![0; vocab],
+            myers: MyersScratch::default(),
+        }
+    }
+
+    fn next_gen(&mut self) -> u32 {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.old_gen.fill(0);
+            self.new_gen.fill(0);
+            self.epoch = 1;
+        }
+        self.epoch
+    }
+}
+
+#[derive(Default)]
+struct MyersScratch {
+    vf: Vec<isize>,
+    vb: Vec<isize>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn match_ids_range(
+    old: &[u32],
+    mut old_lo: usize,
+    mut old_hi: usize,
+    new: &[u32],
+    mut new_lo: usize,
+    mut new_hi: usize,
+    scratch: &mut MatchScratch,
+    out: &mut Vec<(usize, usize)>,
+) {
+    while old_lo < old_hi && new_lo < new_hi && old[old_lo] == new[new_lo] {
+        out.push((old_lo, new_lo));
+        old_lo += 1;
+        new_lo += 1;
+    }
+
+    let mut suffix = Vec::new();
+    while old_lo < old_hi && new_lo < new_hi && old[old_hi - 1] == new[new_hi - 1] {
+        old_hi -= 1;
+        new_hi -= 1;
+        suffix.push((old_hi, new_hi));
+    }
+
+    if old_lo < old_hi && new_lo < new_hi {
+        let g = scratch.next_gen();
+        for (idx, &id) in old.iter().enumerate().take(old_hi).skip(old_lo) {
+            let slot = id as usize;
+            if scratch.old_gen[slot] != g {
+                scratch.old_gen[slot] = g;
+                scratch.old_cnt[slot] = 1;
+                scratch.old_pos[slot] = idx as u32;
+            } else {
+                scratch.old_cnt[slot] = scratch.old_cnt[slot].saturating_add(1);
+            }
+        }
+        for (idx, &id) in new.iter().enumerate().take(new_hi).skip(new_lo) {
+            let slot = id as usize;
+            if scratch.new_gen[slot] != g {
+                scratch.new_gen[slot] = g;
+                scratch.new_cnt[slot] = 1;
+                scratch.new_pos[slot] = idx as u32;
+            } else {
+                scratch.new_cnt[slot] = scratch.new_cnt[slot].saturating_add(1);
+            }
         }
 
         let mut unique_pairs: Vec<(usize, usize)> = Vec::new();
-        for (oi, line) in old.iter().enumerate().take(old_hi).skip(old_lo) {
-            let key = SemanticKey(line);
-            if old_counts.get(&key).is_some_and(|&(c, _)| c == 1)
-                && let Some(&(1, ni)) = new_counts.get(&key)
+        for (oi, &id) in old.iter().enumerate().take(old_hi).skip(old_lo) {
+            let slot = id as usize;
+            if scratch.old_gen[slot] == g
+                && scratch.old_cnt[slot] == 1
+                && scratch.new_gen[slot] == g
+                && scratch.new_cnt[slot] == 1
             {
-                unique_pairs.push((oi, ni));
+                unique_pairs.push((oi, scratch.new_pos[slot] as usize));
             }
         }
 
@@ -604,14 +728,21 @@ fn match_range(
             let mut prev_o = old_lo;
             let mut prev_n = new_lo;
             for (oi, ni) in lis {
-                match_range(old, prev_o, oi, new, prev_n, ni, out);
+                match_ids_range(old, prev_o, oi, new, prev_n, ni, scratch, out);
                 out.push((oi, ni));
                 prev_o = oi + 1;
                 prev_n = ni + 1;
             }
-            match_range(old, prev_o, old_hi, new, prev_n, new_hi, out);
+            match_ids_range(old, prev_o, old_hi, new, prev_n, new_hi, scratch, out);
         } else {
-            match_duplicates_ordered(old, old_lo, old_hi, new, new_lo, new_hi, out);
+            myers_lcs_u32(
+                &old[old_lo..old_hi],
+                old_lo,
+                &new[new_lo..new_hi],
+                new_lo,
+                &mut scratch.myers,
+                out,
+            );
         }
     }
 
@@ -648,57 +779,307 @@ fn longest_increasing_pairs(pairs: &[(usize, usize)]) -> Vec<(usize, usize)> {
     result
 }
 
-fn match_duplicates_ordered(
-    old: &[AssLineSnapshot],
-    old_lo: usize,
-    old_hi: usize,
-    new: &[AssLineSnapshot],
-    new_lo: usize,
-    new_hi: usize,
+/// Linear-space Myers divide-and-conquer with 64-wide bit-parallel Hirschberg fallback for high-divergence blocks.
+fn myers_lcs_u32(
+    a: &[u32],
+    a_off: usize,
+    b: &[u32],
+    b_off: usize,
+    scratch: &mut MyersScratch,
     out: &mut Vec<(usize, usize)>,
 ) {
-    let m = old_hi - old_lo;
-    let n = new_hi - new_lo;
-    if m.saturating_mul(n) <= 65_536 {
-        let mut dp = vec![0u32; (m + 1) * (n + 1)];
-        let stride = n + 1;
-        for i in (0..m).rev() {
-            for j in (0..n).rev() {
-                dp[i * stride + j] = if old[old_lo + i].semantic_eq(&new[new_lo + j]) {
-                    dp[(i + 1) * stride + (j + 1)] + 1
-                } else {
-                    dp[(i + 1) * stride + j].max(dp[i * stride + (j + 1)])
-                };
+    let mut a_lo = 0usize;
+    let mut a_hi = a.len();
+    let mut b_lo = 0usize;
+    let mut b_hi = b.len();
+
+    while a_lo < a_hi && b_lo < b_hi && a[a_lo] == b[b_lo] {
+        out.push((a_off + a_lo, b_off + b_lo));
+        a_lo += 1;
+        b_lo += 1;
+    }
+
+    let mut suffix = Vec::new();
+    while a_lo < a_hi && b_lo < b_hi && a[a_hi - 1] == b[b_hi - 1] {
+        a_hi -= 1;
+        b_hi -= 1;
+        suffix.push((a_off + a_hi, b_off + b_hi));
+    }
+
+    let a_mid = &a[a_lo..a_hi];
+    let b_mid = &b[b_lo..b_hi];
+    let a_base = a_off + a_lo;
+    let b_base = b_off + b_lo;
+
+    if !a_mid.is_empty() && !b_mid.is_empty() {
+        if a_mid.len() == 1 {
+            if let Some(j) = b_mid.iter().position(|&x| x == a_mid[0]) {
+                out.push((a_base, b_base + j));
             }
+        } else if b_mid.len() == 1 {
+            if let Some(i) = a_mid.iter().position(|&x| x == b_mid[0]) {
+                out.push((a_base + i, b_base));
+            }
+        } else if let Some((x1, y1, x2, y2)) =
+            myers_middle_snake(a_mid, b_mid, MYERS_D_LIMIT, scratch)
+        {
+            myers_lcs_u32(&a_mid[..x1], a_base, &b_mid[..y1], b_base, scratch, out);
+            for step in 0..(x2 - x1) {
+                out.push((a_base + x1 + step, b_base + y1 + step));
+            }
+            myers_lcs_u32(
+                &a_mid[x2..],
+                a_base + x2,
+                &b_mid[y2..],
+                b_base + y2,
+                scratch,
+                out,
+            );
+        } else if a_mid.len().saturating_mul(b_mid.len()) <= BIT_PARALLEL_CELL_BUDGET {
+            bit_parallel_hirschberg(a_mid, a_base, b_mid, b_base, out);
+        } else {
+            greedy_ordered_u32(a_mid, a_base, b_mid, b_base, out);
         }
-        let mut i = 0;
-        let mut j = 0;
-        while i < m && j < n {
-            if old[old_lo + i].semantic_eq(&new[new_lo + j]) {
-                out.push((old_lo + i, new_lo + j));
-                i += 1;
-                j += 1;
-            } else if dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)] {
-                i += 1;
+    }
+
+    suffix.reverse();
+    out.extend(suffix);
+}
+
+fn myers_middle_snake(
+    a: &[u32],
+    b: &[u32],
+    d_limit: usize,
+    scratch: &mut MyersScratch,
+) -> Option<(usize, usize, usize, usize)> {
+    let n = a.len() as isize;
+    let m = b.len() as isize;
+    let delta = n - m;
+    let odd = (delta & 1) != 0;
+    let max_d = ((n + m + 1) / 2).min(d_limit as isize);
+    let offset = max_d + 1;
+    let size = (2 * max_d + 3) as usize;
+
+    scratch.vf.resize(size, -1);
+    scratch.vb.resize(size, -1);
+    scratch.vf[..size].fill(-1);
+    scratch.vb[..size].fill(-1);
+
+    for d in 0..=max_d {
+        let mut k = -d;
+        while k <= d {
+            let idx = (k + offset) as usize;
+            let x_start = if d == 0 {
+                0
             } else {
-                j += 1;
+                let down = (k != d)
+                    .then(|| scratch.vf[idx + 1])
+                    .filter(|&x| x >= 0 && x - k <= m);
+                let right = (k != -d)
+                    .then(|| scratch.vf[idx - 1])
+                    .filter(|&x| x >= 0 && x < n)
+                    .map(|x| x + 1);
+                match (down, right) {
+                    (Some(dx), Some(rx)) => dx.max(rx),
+                    (Some(dx), None) => dx,
+                    (None, Some(rx)) => rx,
+                    (None, None) => {
+                        scratch.vf[idx] = -1;
+                        k += 2;
+                        continue;
+                    }
+                }
+            };
+            let y_start = x_start - k;
+            let mut x = x_start;
+            let mut y = y_start;
+            while x < n && y < m && a[x as usize] == b[y as usize] {
+                x += 1;
+                y += 1;
             }
+            scratch.vf[idx] = x;
+
+            if odd && d > 0 {
+                let c = delta - k;
+                if c >= -(d - 1) && c < d {
+                    let rev_u = scratch.vb[(c + offset) as usize];
+                    if rev_u >= 0 && x + rev_u >= n {
+                        let (x1, y1, x2, y2) =
+                            (x_start as usize, y_start as usize, x as usize, y as usize);
+                        if (x1 < a.len() || y1 < b.len()) && (x2 > 0 || y2 > 0) {
+                            return Some((x1, y1, x2, y2));
+                        }
+                    }
+                }
+            }
+            k += 2;
+        }
+
+        let mut c = -d;
+        while c <= d {
+            let idx = (c + offset) as usize;
+            let u_start = if d == 0 {
+                0
+            } else {
+                let down = (c != d)
+                    .then(|| scratch.vb[idx + 1])
+                    .filter(|&u| u >= 0 && u - c <= m);
+                let right = (c != -d)
+                    .then(|| scratch.vb[idx - 1])
+                    .filter(|&u| u >= 0 && u < n)
+                    .map(|u| u + 1);
+                match (down, right) {
+                    (Some(du), Some(ru)) => du.max(ru),
+                    (Some(du), None) => du,
+                    (None, Some(ru)) => ru,
+                    (None, None) => {
+                        scratch.vb[idx] = -1;
+                        c += 2;
+                        continue;
+                    }
+                }
+            };
+            let v_start = u_start - c;
+            let mut u = u_start;
+            let mut v = v_start;
+            while u < n && v < m && a[(n - 1 - u) as usize] == b[(m - 1 - v) as usize] {
+                u += 1;
+                v += 1;
+            }
+            scratch.vb[idx] = u;
+
+            if !odd && d > 0 {
+                let k = delta - c;
+                if k >= -d && k <= d {
+                    let fwd_x = scratch.vf[(k + offset) as usize];
+                    if fwd_x >= 0 && fwd_x + u >= n {
+                        let x1 = (n - u) as usize;
+                        let y1 = (m - v) as usize;
+                        let x2 = (n - u_start) as usize;
+                        let y2 = (m - v_start) as usize;
+                        if (x1 < a.len() || y1 < b.len()) && (x2 > 0 || y2 > 0) {
+                            return Some((x1, y1, x2, y2));
+                        }
+                    }
+                }
+            }
+            c += 2;
+        }
+    }
+
+    None
+}
+
+/// Computes the full last row `L[0..=a.len()]` of `LCS(a, b)` in `O((a.len()/64) * b.len())` time
+/// and `O(a.len())` space using the Allison-Dix/Hyyrö 64-bit word-parallel recurrence.
+fn bit_parallel_lcs_row(a: &[u32], b: &[u32], reverse: bool) -> Vec<u32> {
+    let m = a.len();
+    let mut row = vec![0u32; m + 1];
+    if m == 0 || b.is_empty() {
+        return row;
+    }
+
+    let words = m.div_ceil(64);
+    let mut masks: FxHashMap<u32, Vec<u64>> =
+        FxHashMap::with_capacity_and_hasher(m.min(1024), Default::default());
+    for i in 0..m {
+        let sym = if reverse { a[m - 1 - i] } else { a[i] };
+        let entry = masks.entry(sym).or_insert_with(|| vec![0u64; words]);
+        entry[i / 64] |= 1u64 << (i % 64);
+    }
+
+    let mut s = vec![!0u64; words];
+    let n = b.len();
+    for j in 0..n {
+        let sym = if reverse { b[n - 1 - j] } else { b[j] };
+        let Some(mask) = masks.get(&sym) else {
+            continue;
+        };
+        let mut carry = 0u64;
+        for w in 0..words {
+            let s_w = s[w];
+            let m_w = mask[w];
+            let u = s_w & m_w;
+            let (sum1, c1) = s_w.overflowing_add(u);
+            let (sum2, c2) = sum1.overflowing_add(carry);
+            carry = u64::from(c1 || c2);
+            s[w] = sum2 | (s_w & !m_w);
+        }
+    }
+
+    let mut acc = 0u32;
+    for i in 0..m {
+        let bit = (!s[i / 64] >> (i % 64)) & 1;
+        acc += bit as u32;
+        row[i + 1] = acc;
+    }
+    row
+}
+
+fn bit_parallel_hirschberg(
+    a: &[u32],
+    a_off: usize,
+    b: &[u32],
+    b_off: usize,
+    out: &mut Vec<(usize, usize)>,
+) {
+    if a.is_empty() || b.is_empty() {
+        return;
+    }
+    if a.len() == 1 {
+        if let Some(j) = b.iter().position(|&x| x == a[0]) {
+            out.push((a_off, b_off + j));
+        }
+        return;
+    }
+    if b.len() == 1 {
+        if let Some(i) = a.iter().position(|&x| x == b[0]) {
+            out.push((a_off + i, b_off));
         }
         return;
     }
 
-    let mut positions: HashMap<SemanticKey<'_>, Vec<usize>> = HashMap::new();
-    for (j, line) in new.iter().enumerate().take(new_hi).skip(new_lo) {
-        positions.entry(SemanticKey(line)).or_default().push(j);
+    let mid = b.len() / 2;
+    let fwd = bit_parallel_lcs_row(a, &b[..mid], false);
+    let rev = bit_parallel_lcs_row(a, &b[mid..], true);
+
+    let m = a.len();
+    let mut split = 0usize;
+    let mut best = 0u32;
+    for i in 0..=m {
+        let score = fwd[i] + rev[m - i];
+        if score > best {
+            best = score;
+            split = i;
+        }
     }
-    let mut next_new = new_lo;
-    for (i, line) in old.iter().enumerate().take(old_hi).skip(old_lo) {
-        if let Some(list) = positions.get(&SemanticKey(line)) {
-            let p = list.partition_point(|&idx| idx < next_new);
+    if best == 0 {
+        return;
+    }
+
+    bit_parallel_hirschberg(&a[..split], a_off, &b[..mid], b_off, out);
+    bit_parallel_hirschberg(&a[split..], a_off + split, &b[mid..], b_off + mid, out);
+}
+
+fn greedy_ordered_u32(
+    a: &[u32],
+    a_off: usize,
+    b: &[u32],
+    b_off: usize,
+    out: &mut Vec<(usize, usize)>,
+) {
+    let mut positions: FxHashMap<u32, Vec<usize>> = Default::default();
+    for (j, &sym) in b.iter().enumerate() {
+        positions.entry(sym).or_default().push(j);
+    }
+    let mut next_b = 0usize;
+    for (i, &sym) in a.iter().enumerate() {
+        if let Some(list) = positions.get(&sym) {
+            let p = list.partition_point(|&idx| idx < next_b);
             if p < list.len() {
-                let ni = list[p];
-                out.push((i, ni));
-                next_new = ni + 1;
+                let bj = list[p];
+                out.push((a_off + i, b_off + bj));
+                next_b = bj + 1;
             }
         }
     }
@@ -979,48 +1360,84 @@ pub fn diff_ass_text(old: &str, new: &str) -> Vec<TextDiffSpan> {
         });
     };
 
-    let m = a.len();
-    let n = b.len();
-    if m.saturating_mul(n) > 16_384 {
-        push(&mut spans, TextDiffKind::Removed, old);
-        push(&mut spans, TextDiffKind::Added, new);
-        return spans;
+    let mut a_lo = 0usize;
+    let mut a_hi = a.len();
+    let mut b_lo = 0usize;
+    let mut b_hi = b.len();
+
+    while a_lo < a_hi && b_lo < b_hi && a[a_lo] == b[b_lo] {
+        push(&mut spans, TextDiffKind::Equal, a[a_lo]);
+        a_lo += 1;
+        b_lo += 1;
+    }
+    while a_lo < a_hi && b_lo < b_hi && a[a_hi - 1] == b[b_hi - 1] {
+        a_hi -= 1;
+        b_hi -= 1;
     }
 
-    let stride = n + 1;
-    let mut dp = vec![0u32; (m + 1) * stride];
-    for i in (0..m).rev() {
-        for j in (0..n).rev() {
-            dp[i * stride + j] = if a[i] == b[j] {
-                dp[(i + 1) * stride + (j + 1)] + 1
-            } else {
-                dp[(i + 1) * stride + j].max(dp[i * stride + (j + 1)])
-            };
+    if a_lo < a_hi && b_lo < b_hi {
+        let mut intern: FxHashMap<&str, u32> =
+            FxHashMap::with_capacity_and_hasher((a_hi - a_lo).max(b_hi - b_lo), Default::default());
+        let mut next_id = 0u32;
+        let a_ids: Vec<u32> = a[a_lo..a_hi]
+            .iter()
+            .map(|&tok| {
+                *intern.entry(tok).or_insert_with(|| {
+                    let id = next_id;
+                    next_id += 1;
+                    id
+                })
+            })
+            .collect();
+        let b_ids: Vec<u32> = b[b_lo..b_hi]
+            .iter()
+            .map(|&tok| {
+                *intern.entry(tok).or_insert_with(|| {
+                    let id = next_id;
+                    next_id += 1;
+                    id
+                })
+            })
+            .collect();
+
+        let mut matches = Vec::new();
+        let mut scratch = MyersScratch::default();
+        myers_lcs_u32(&a_ids, a_lo, &b_ids, b_lo, &mut scratch, &mut matches);
+
+        let mut cur_a = a_lo;
+        let mut cur_b = b_lo;
+        for (mi, mj) in matches {
+            while cur_a < mi {
+                push(&mut spans, TextDiffKind::Removed, a[cur_a]);
+                cur_a += 1;
+            }
+            while cur_b < mj {
+                push(&mut spans, TextDiffKind::Added, b[cur_b]);
+                cur_b += 1;
+            }
+            push(&mut spans, TextDiffKind::Equal, a[mi]);
+            cur_a = mi + 1;
+            cur_b = mj + 1;
+        }
+        while cur_a < a_hi {
+            push(&mut spans, TextDiffKind::Removed, a[cur_a]);
+            cur_a += 1;
+        }
+        while cur_b < b_hi {
+            push(&mut spans, TextDiffKind::Added, b[cur_b]);
+            cur_b += 1;
+        }
+    } else {
+        for &tok in &a[a_lo..a_hi] {
+            push(&mut spans, TextDiffKind::Removed, tok);
+        }
+        for &tok in &b[b_lo..b_hi] {
+            push(&mut spans, TextDiffKind::Added, tok);
         }
     }
 
-    let mut i = 0;
-    let mut j = 0;
-    while i < m && j < n {
-        if a[i] == b[j] {
-            push(&mut spans, TextDiffKind::Equal, a[i]);
-            i += 1;
-            j += 1;
-        } else if dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)] {
-            push(&mut spans, TextDiffKind::Removed, a[i]);
-            i += 1;
-        } else {
-            push(&mut spans, TextDiffKind::Added, b[j]);
-            j += 1;
-        }
-    }
-    while i < m {
-        push(&mut spans, TextDiffKind::Removed, a[i]);
-        i += 1;
-    }
-    while j < n {
-        push(&mut spans, TextDiffKind::Added, b[j]);
-        j += 1;
+    for &tok in &a[a_hi..] {
+        push(&mut spans, TextDiffKind::Equal, tok);
     }
     spans
 }
@@ -1135,4 +1552,121 @@ fn copy_lines(
     }
     out.extend_from_slice(&target[copied..]);
     Some(out)
+}
+
+#[cfg(test)]
+mod myers_tests {
+    use super::*;
+
+    fn reference_lcs_len(a: &[u32], b: &[u32]) -> usize {
+        let mut prev = vec![0usize; b.len() + 1];
+        let mut cur = vec![0usize; b.len() + 1];
+        for &xa in a {
+            for (j, &xb) in b.iter().enumerate() {
+                cur[j + 1] = if xa == xb {
+                    prev[j] + 1
+                } else {
+                    prev[j + 1].max(cur[j])
+                };
+            }
+            std::mem::swap(&mut prev, &mut cur);
+        }
+        prev[b.len()]
+    }
+
+    fn verify_lcs_pairs(a: &[u32], b: &[u32], pairs: &[(usize, usize)], expected_len: usize) {
+        assert_eq!(pairs.len(), expected_len);
+        let mut prev: Option<(usize, usize)> = None;
+        for &(i, j) in pairs {
+            assert_eq!(a[i], b[j]);
+            if let Some((pi, pj)) = prev {
+                assert!(i > pi && j > pj);
+            }
+            prev = Some((i, j));
+        }
+    }
+
+    #[test]
+    fn myers_and_bit_parallel_hirschberg_match_exact_lcs_across_multiword_and_random_inputs() {
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next_u32 = |bound: u32| -> u32 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((seed >> 33) as u32) % bound
+        };
+
+        let cases: Vec<(Vec<u32>, Vec<u32>)> = vec![
+            (vec![], vec![]),
+            (vec![1], vec![2]),
+            (vec![1], vec![2, 1]),
+            (vec![1, 2], vec![2, 1]),
+            (vec![0, 1, 0, 1, 0], vec![1, 0, 1, 0, 1]),
+            (vec![7; 140], vec![7; 135]),
+            (
+                (0..135).map(|i| i % 5).collect(),
+                (0..139).map(|i| (i + 2) % 5).collect(),
+            ),
+        ];
+
+        let mut all_cases = cases;
+        for _ in 0..80 {
+            let m = next_u32(140) as usize;
+            let n = next_u32(140) as usize;
+            let alphabet = 2 + next_u32(12);
+            let a: Vec<u32> = (0..m).map(|_| next_u32(alphabet)).collect();
+            let b: Vec<u32> = (0..n).map(|_| next_u32(alphabet)).collect();
+            all_cases.push((a, b));
+        }
+
+        let mut scratch = MyersScratch::default();
+        for (a, b) in &all_cases {
+            let expected = reference_lcs_len(a, b);
+
+            let mut myers_pairs = Vec::new();
+            myers_lcs_u32(a, 0, b, 0, &mut scratch, &mut myers_pairs);
+            verify_lcs_pairs(a, b, &myers_pairs, expected);
+
+            let mut bp_pairs = Vec::new();
+            bit_parallel_hirschberg(a, 0, b, 0, &mut bp_pairs);
+            verify_lcs_pairs(a, b, &bp_pairs, expected);
+        }
+    }
+
+    #[test]
+    fn long_ass_text_diff_preserves_inline_spans_without_quadratic_bailout() {
+        let mut old = String::new();
+        let mut new = String::new();
+        for i in 0..200 {
+            old.push_str(&format!("{{\\k20}}tok{i} "));
+            if i == 100 {
+                new.push_str("{\\k40}EDITED ");
+            } else {
+                new.push_str(&format!("{{\\k20}}tok{i} "));
+            }
+        }
+        let spans = diff_ass_text(&old, &new);
+        let reconstructed_old: String = spans
+            .iter()
+            .filter(|s| s.kind != TextDiffKind::Added)
+            .map(|s| s.text.as_str())
+            .collect();
+        let reconstructed_new: String = spans
+            .iter()
+            .filter(|s| s.kind != TextDiffKind::Removed)
+            .map(|s| s.text.as_str())
+            .collect();
+        assert_eq!(reconstructed_old, old);
+        assert_eq!(reconstructed_new, new);
+        assert_eq!(
+            spans
+                .iter()
+                .filter(|s| s.kind == TextDiffKind::Equal)
+                .count(),
+            2
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.kind == TextDiffKind::Added && s.text.contains("EDITED"))
+        );
+    }
 }

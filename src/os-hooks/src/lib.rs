@@ -12,6 +12,7 @@ pub mod hang_watchdog;
 pub mod high_contrast;
 mod loaded;
 pub mod locale_formats;
+pub mod memory_pressure;
 pub mod message_box;
 pub mod os_sandbox;
 #[cfg(target_os = "linux")]
@@ -45,6 +46,11 @@ pub use hang_watchdog::{
     fault_for_test,
 };
 pub use locale_formats::{UserLocaleFormats, user_locale_formats};
+pub use memory_pressure::{
+    MAX_PSI_WINDOW_US, MIN_PSI_WINDOW_US, MemoryPressureConfig, MemoryPressureError,
+    MemoryPressureLevel, MemoryPressureWatcher, PsiKind, PsiMetrics, PsiReading, PsiTrigger,
+    classify_psi_reading, parse_psi_memory,
+};
 pub use message_box::show_error_box;
 pub use os_sandbox::{OsSandbox, lua_node_sandbox};
 pub use private_pipe::channel_problem;

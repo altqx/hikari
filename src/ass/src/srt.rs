@@ -7,7 +7,7 @@ use hikari_subtitle::{
 };
 
 use crate::legacy::atoi;
-use crate::reader::Loaded;
+use crate::reader::{Loaded, SubtitleLoadError, try_reserve_vec};
 use crate::text::{find, find_byte, split_all, trim, trim_right, valid_utf8, wx_sub_string};
 
 struct PhysicalLine<'a> {
@@ -79,7 +79,7 @@ fn parse_cue(raw: &[u8]) -> LegacyCue {
         Some(pos) => &rest[pos + 1..],
         None => &[],
     };
-    let mut text = Vec::with_capacity(body.len());
+    let mut text = try_reserve_vec(body.len()).unwrap_or_default();
     for &c in body {
         if c == b'\r' {
             continue;
@@ -188,8 +188,25 @@ pub fn srt_time_text(milliseconds: i64) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Fallibly parses an SRT byte buffer up to `max_bytes`, returning a typed error on oversized inputs or OOM.
+pub fn try_load_srt(bytes: &[u8], max_bytes: usize) -> Result<Loaded, SubtitleLoadError> {
+    if bytes.len() > max_bytes {
+        return Err(SubtitleLoadError::InputTooLarge {
+            bytes: bytes.len(),
+            max_bytes,
+        });
+    }
+    let lines = try_reserve_vec(bytes.len() / 64)?;
+    Ok(load_srt_with_lines(bytes, lines))
+}
+
 /// Parses an SRT byte buffer while keeping every input byte in a record span.
 pub fn load_srt(bytes: &[u8]) -> Loaded {
+    let lines = try_reserve_vec(bytes.len() / 64).unwrap_or_default();
+    load_srt_with_lines(bytes, lines)
+}
+
+fn load_srt_with_lines<'a>(bytes: &'a [u8], mut lines: Vec<PhysicalLine<'a>>) -> Loaded {
     let mut diagnostics = Vec::new();
     let (encoding, mut pos) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         (TextEncoding::Utf8WithBom, 3)
@@ -197,12 +214,8 @@ pub fn load_srt(bytes: &[u8]) -> Loaded {
         (TextEncoding::Utf8, 0)
     };
 
-    let mut lines = Vec::new();
     while pos < bytes.len() {
-        let mut end = pos;
-        while end < bytes.len() && bytes[end] != b'\n' {
-            end += 1;
-        }
+        let end = find_byte(&bytes[pos..], b'\n').map_or(bytes.len(), |n| pos + n);
         let mut span = SourceSpan {
             offset: pos,
             length: end - pos,

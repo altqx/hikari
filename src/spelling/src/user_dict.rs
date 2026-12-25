@@ -61,11 +61,17 @@ pub struct RemovedUserWords {
 
 /// Removes any line matching `words`; remaining lines are each followed by CRLF.
 pub fn remove_user_words<S: AsRef<str>>(content: &str, words: &[S]) -> RemovedUserWords {
+    let lookup: Option<HashSet<&str>> =
+        (words.len() > 8).then(|| words.iter().map(AsRef::as_ref).collect());
     let mut remaining = String::new();
     let mut removed = Vec::new();
     for line in non_empty_lines(content) {
         let current = trim_right(line);
-        if words.iter().any(|w| w.as_ref() == current) {
+        let matched = match &lookup {
+            Some(set) => set.contains(current),
+            None => words.iter().any(|w| w.as_ref() == current),
+        };
+        if matched {
             removed.push(current.to_owned());
         } else {
             remaining.push_str(current);
@@ -164,9 +170,10 @@ pub fn read_word_list(file: &Path) -> Vec<String> {
         return Vec::new();
     };
     let mut words = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     for raw in content.split('\n') {
         let line = raw.trim_matches(['\r', ' ', '\t']);
-        if !line.is_empty() && !words.iter().any(|w| w == line) {
+        if !line.is_empty() && seen.insert(line) {
             words.push(line.to_owned());
         }
     }
