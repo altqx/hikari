@@ -17,7 +17,7 @@ export const kGroups = {
     karaoke: "Karaoke: audio peaks and vocal onsets; splitting, timing and snapping syllables; the kanji timer and " +
         "furigana; the karaoke check; the templater's preview and apply; the user's own forced aligner.",
     automation: "Automation macros and AI-written Lua.",
-    hss: ".hss validation and patching.",
+    hss: ".hss check and patch.",
     effects: "The node-effect editor's node types and graphs, and a .hss's generated lines.",
     plugins: "Plugins: the installed ones, their manifests, commands and subtitle formats; installing a " +
         "package the user granted, once they approve.",

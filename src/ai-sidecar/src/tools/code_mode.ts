@@ -20,7 +20,7 @@ const kPageSize = 5_000;
 
 export const kDocumentScriptTool: Tool = tool(
     "document_script",
-    "Sandboxed sync JS/TS (no I/O, 2s) with doc, tags, time, log for atomic bulk edits.",
+    "Sandboxed JS/TS (doc, tags, time, log) for bulk edits.",
     {
         type: "object",
         properties: {

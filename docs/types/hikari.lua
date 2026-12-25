@@ -310,6 +310,18 @@ function Change:set_info(key, value) end
 ---A started program, such as p1.
 ---@alias hikari.ProgramProcess string
 
+---A parse or compile diagnostic in a .hss document.
+---@class hikari.HssDiagnostic
+---@field line integer
+---@field column integer
+---@field severity "error"|"warning"|"info"
+---@field code string
+---@field message string
+---@field excerpt? string
+
+---One targeted edit to a .hss source document.
+---@alias hikari.HssPatchEdit { op: "replace_block", id: string, source: string }|{ op: "upsert_block", source: string, id?: string, afterId?: string }|{ op: "delete_block", id: string }|{ op: "replace_lines", startLine: integer, endLine: integer, text: string }|{ op: "replace_text", search: string, replace: string, all?: boolean }
+
 ---The params of documents.list.
 ---@alias hikari.DocumentsListParams table<string, any>
 
@@ -1939,6 +1951,38 @@ function Change:set_info(key, value) end
 ---@field video { open: boolean, path?: string, width?: integer, height?: integer, aspect?: integer[], fps?: number, frameCount?: integer, duration?: integer, frameShown?: integer, keyframes?: integer[], renderer?: string, streams: { index: integer, kind: string, codec?: string, language?: string, title?: string }[] }
 ---@field audio { open: boolean, ready?: boolean, path?: string, duration?: integer, sampleRate?: integer, channels?: integer }
 
+---The params of hss.check.
+---@class hikari.HssCheckParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field source? string Optional candidate .hss source to validate instead of the open Document.
+
+---The result of hss.check.
+---@class hikari.HssCheckResult
+---@field revision? hikari.Revision
+---@field valid boolean
+---@field diagnostics hikari.HssDiagnostic[]
+---@field blockCount integer
+---@field compiledLines? integer
+
+---The params of hss.patch.
+---@class hikari.HssPatchParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field revision? hikari.Revision Expected revision; defaults to current.
+---@field name? string Undo step label.
+---@field edits hikari.HssPatchEdit[] Ordered block, line-range, or text edits.
+---@field allow_errors? boolean Apply even when compile diagnostics contain errors.
+---@field dry_run? boolean Validate and return diagnostics without mutating the Document.
+
+---The result of hss.patch.
+---@class hikari.HssPatchResult
+---@field revision hikari.Revision
+---@field applied boolean
+---@field changed boolean
+---@field valid boolean
+---@field diagnostics hikari.HssDiagnostic[]
+---@field blockCount integer
+---@field compiledLines? integer
+
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
 ---@field project hikari.Project
@@ -2520,6 +2564,8 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "fonts.attach", params?: hikari.FontsAttachParams): hikari.FontsAttachResult?, hikari.Error?
 ---@overload fun(operation: "hss.inspect", params?: hikari.HssInspectParams): hikari.HssInspectResult?, hikari.Error?
 ---@overload fun(operation: "media.active", params?: hikari.MediaActiveParams): hikari.MediaActiveResult?, hikari.Error?
+---@overload fun(operation: "hss.check", params?: hikari.HssCheckParams): hikari.HssCheckResult?, hikari.Error?
+---@overload fun(operation: "hss.patch", params: hikari.HssPatchParams): hikari.HssPatchResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result

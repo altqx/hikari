@@ -289,6 +289,41 @@ export type MarkColour = "accent" | "warning" | "danger" | "success" | "muted";
 /** A started program, such as p1. */
 export type ProgramProcess = string;
 
+/** A parse or compile diagnostic in a .hss document. */
+export interface HssDiagnostic {
+    line: number;
+    column: number;
+    severity: "error" | "warning" | "info";
+    code: string;
+    message: string;
+    excerpt?: string;
+}
+
+/** One targeted edit to a .hss source document. */
+export type HssPatchEdit = {
+    op: "replace_block";
+    id: string;
+    source: string;
+} | {
+    op: "upsert_block";
+    source: string;
+    id?: string;
+    afterId?: string;
+} | {
+    op: "delete_block";
+    id: string;
+} | {
+    op: "replace_lines";
+    startLine: number;
+    endLine: number;
+    text: string;
+} | {
+    op: "replace_text";
+    search: string;
+    replace: string;
+    all?: boolean;
+};
+
 /** The params of `documents.list`: The open Documents, in tab order, with the protected reference last. */
 export type DocumentsListParams = Record<string, never>;
 
@@ -3173,6 +3208,50 @@ export interface MediaActiveResult {
     };
 }
 
+/** The params of `hss.check`: Compiles and validates the active .hss document (or candidate source), returning line/column diagnostics. */
+export interface HssCheckParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional candidate .hss source to validate instead of the open Document. */
+    source?: string;
+}
+
+/** The result of `hss.check`. */
+export interface HssCheckResult {
+    revision?: Revision;
+    valid: boolean;
+    diagnostics: HssDiagnostic[];
+    blockCount: number;
+    compiledLines?: number;
+}
+
+/** The params of `hss.patch`: Applies targeted .hss edits, compile-verifies them, rolls back on errors unless allow_errors is true, and commits atomically. */
+export interface HssPatchParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Expected revision; defaults to current. */
+    revision?: Revision;
+    /** Undo step label. */
+    name?: string;
+    /** Ordered block, line-range, or text edits. */
+    edits: HssPatchEdit[];
+    /** Apply even when compile diagnostics contain errors. */
+    allow_errors?: boolean;
+    /** Validate and return diagnostics without mutating the Document. */
+    dry_run?: boolean;
+}
+
+/** The result of `hss.patch`. */
+export interface HssPatchResult {
+    revision: Revision;
+    applied: boolean;
+    changed: boolean;
+    valid: boolean;
+    diagnostics: HssDiagnostic[];
+    blockCount: number;
+    compiledLines?: number;
+}
+
 /** Every Hikari API operation: a method of its own name, with its params and result. */
 export interface Operations {
     "documents.list": { params: DocumentsListParams; result: DocumentsListResult };
@@ -3314,6 +3393,8 @@ export interface Operations {
     "fonts.attach": { params: FontsAttachParams; result: FontsAttachResult };
     "hss.inspect": { params: HssInspectParams; result: HssInspectResult };
     "media.active": { params: MediaActiveParams; result: MediaActiveResult };
+    "hss.check": { params: HssCheckParams; result: HssCheckResult };
+    "hss.patch": { params: HssPatchParams; result: HssPatchResult };
 }
 
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
