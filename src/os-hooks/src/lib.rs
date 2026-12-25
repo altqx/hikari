@@ -35,7 +35,7 @@ pub use crash::{
 };
 pub use credentials::{
     APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, OsCredentialStore,
-    app_key_store,
+    app_key_store, local_only_key_store,
 };
 pub use drives::is_remote_drive;
 pub use freed_memory::{arenas, cap_arenas, trim_freed_memory};

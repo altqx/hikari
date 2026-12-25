@@ -14,6 +14,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea,
     accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
 };
+use hikari_accounts_ui::AccountTitleBarButton;
 use hikari_ai_ui::{AiReviewHub, ReviewHubChanged};
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
@@ -360,6 +361,7 @@ pub struct WindowChrome {
     menu_bar: Entity<MenuBarHost>,
     context_menu: Entity<ContextMenuHost>,
     tabs: Entity<DocumentTabBar>,
+    account_button: Entity<AccountTitleBarButton>,
     quick_open: Entity<QuickOpen>,
     home_view: Entity<HomePageView>,
     strip: Entity<BannerStrip>,
@@ -412,6 +414,7 @@ impl WindowChrome {
         set_tab_focus_marker(mark_focused_as_tab, cx);
         let strip = cx.new(BannerStrip::new);
         let tabs = cx.new(|cx| DocumentTabBar::new(shell, cx));
+        let account_button = cx.new(AccountTitleBarButton::new);
         let home =
             cx.new(|cx| HomePageView::new(version, hikari_os_hooks::is_remote_drive, window, cx));
         let quick_open = cx.new(|cx| QuickOpen::new(window, cx));
@@ -485,6 +488,7 @@ impl WindowChrome {
             menu_bar,
             context_menu,
             tabs,
+            account_button,
             quick_open,
             home_view: home,
             strip,
@@ -1119,6 +1123,15 @@ impl Render for WindowChrome {
             .items_center()
             .h_full()
             .child(trail)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .when(!rtl, |d| d.mr(px(SIDE_BAR_TOOLS_GAP)))
+                    .when(rtl, |d| d.ml(px(SIDE_BAR_TOOLS_GAP)))
+                    .child(self.account_button.clone()),
+            )
             .when(custom, |d| d.child(self.render_window_buttons(window, cx)))
             .child(record_bounds(&self.tail_bounds));
         let title_row = div()
