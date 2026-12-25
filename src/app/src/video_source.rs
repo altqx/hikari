@@ -1102,6 +1102,7 @@ struct LiveState {
     cached_subtitle_bounds: Option<SubtitleDirtyRect>,
     cached_subtitle_from_pool: bool,
     subtitle_dirty: SubtitleDirtyTracker,
+    last_window_id: Option<gpui::WindowId>,
     cached_meta: Option<VideoSourceMeta>,
     last_polled_video_gen: u64,
     last_polled_sub_gen: u64,
@@ -1138,6 +1139,7 @@ impl LiveState {
             cached_subtitle_bounds: None,
             cached_subtitle_from_pool: false,
             subtitle_dirty: SubtitleDirtyTracker::default(),
+            last_window_id: None,
             cached_meta: None,
             last_polled_video_gen: 0,
             last_polled_sub_gen: 0,
@@ -1991,6 +1993,7 @@ impl LiveVideoFrameSource {
             .clear();
         s.last_presented_gen = 0;
         s.last_overlay_gen = 0;
+        s.last_window_id = None;
         s.last_pts_us = None;
         s.metrics.reset();
         self.window_memory.free();
@@ -2138,12 +2141,20 @@ impl VideoFrameSource for LiveVideoFrameSource {
         changed
     }
 
-    fn use_window_memory(&self, uploads: Option<Arc<dyn VideoUploads>>) {
+    fn use_window_memory(
+        &self,
+        window_id: Option<gpui::WindowId>,
+        uploads: Option<Arc<dyn VideoUploads>>,
+    ) {
         self.window_memory.use_window(uploads);
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .reset_subtitle_dirty_for_window();
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = s.last_window_id;
+        if let Some(next) = window_id {
+            s.last_window_id = Some(next);
+            if prev.is_some_and(|prev| prev != next) {
+                s.reset_subtitle_dirty_for_window();
+            }
+        }
     }
 
     fn rest(&self) {
@@ -3395,7 +3406,10 @@ mod tests {
         let mut paused_at = 0;
         for round in 0..2_u64 {
             let start = round * 5_000;
-            source.use_window_memory(Some(Arc::clone(&uploads) as Arc<dyn VideoUploads>));
+            source.use_window_memory(
+                Some(gpui::WindowId::from(1)),
+                Some(Arc::clone(&uploads) as Arc<dyn VideoUploads>),
+            );
             let mut borrowed = 0;
             for tick in 0..20 {
                 source.poll_vsync(at(start + tick * 40), 0, true);
@@ -3429,7 +3443,10 @@ mod tests {
 
         let after_device_loss = Arc::new(FakeUploads::default());
         for (start, memory) in [(20_000, &uploads), (25_000, &after_device_loss)] {
-            source.use_window_memory(Some(Arc::clone(memory) as Arc<dyn VideoUploads>));
+            source.use_window_memory(
+                Some(gpui::WindowId::from(1)),
+                Some(Arc::clone(memory) as Arc<dyn VideoUploads>),
+            );
             for tick in 0..20 {
                 source.poll_vsync(at(start + tick * 40), 0, true);
             }
@@ -3686,10 +3703,26 @@ mod tests {
         );
         source.on_subtitle_overlay_painted(f4_after_stale_paint.generation);
 
+        let win1 = gpui::WindowId::from(1);
+        let win2 = gpui::WindowId::from(2);
+        source.use_window_memory(Some(win1), None);
+
         source.seek_at(2, t0 + Duration::from_millis(400));
         let f2_partial = source.current_subtitle_overlay().expect("f2 partial");
         assert_eq!(f2_partial.dirty_rect, Some([8, 1, 6, 5]));
-        source.use_window_memory(None);
+        source.use_window_memory(Some(win1), None);
+        let f2_same_window = source.current_subtitle_overlay().expect("f2 same window");
+        assert_eq!(
+            f2_same_window.dirty_rect,
+            Some([8, 1, 6, 5]),
+            "repeated use_window_memory with the same WindowId must preserve dirty_rect"
+        );
+        assert_eq!(
+            f2_same_window.generation, f2_partial.generation,
+            "repeated use_window_memory with the same WindowId must not bump subtitle_generation"
+        );
+
+        source.use_window_memory(Some(win2), None);
         let f2_after_window_reset = source.current_subtitle_overlay().expect("f2 reset");
         assert_eq!(f2_after_window_reset.dirty_rect, None);
         assert!(f2_after_window_reset.generation > f2_partial.generation);

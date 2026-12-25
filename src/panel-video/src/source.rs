@@ -160,7 +160,12 @@ pub trait VideoFrameSource: Send + Sync + 'static {
     }
 
     /// Where the window that draws the next pictures wants them written. `None` for ordinary memory.
-    fn use_window_memory(&self, _uploads: Option<Arc<dyn VideoUploads>>) {}
+    fn use_window_memory(
+        &self,
+        _window_id: Option<gpui::WindowId>,
+        _uploads: Option<Arc<dyn VideoUploads>>,
+    ) {
+    }
 
     /// Playback has been over for a while: what it keeps ready may go.
     fn rest(&self) {}
