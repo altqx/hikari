@@ -829,7 +829,7 @@ agent-mention-audio-detail = Attach an audio segment and onsets
 
 agent-mention-glossary = Glossary
 
-agent-mention-glossary-detail = Attach project Honya glossary
+agent-mention-glossary-detail = Attach project translation glossary
 
 agent-mention-skill = Skill
 
