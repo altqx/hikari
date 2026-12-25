@@ -128,6 +128,37 @@ function validateLineRange(range: [number, number], label: string): [number, num
     return [start, end];
 }
 
+function validateTimeRange(range: [number, number], label: string): [number, number] {
+    const [start, end] = range;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= end)
+        throw new Error(`Invalid timeRange [${start}, ${end}] for ${label}; expected non-negative integers with start < end.`);
+    return [start, end];
+}
+
+function validateNonEmptyStrings(values: readonly string[], label: string): string[] {
+    const cleaned: string[] = [];
+    for (const raw of values) {
+        if (typeof raw !== "string" || raw.trim().length === 0)
+            throw new Error(`Invalid empty entry in ${label}; expected non-empty strings.`);
+        cleaned.push(raw.trim());
+    }
+    return cleaned;
+}
+
+function validateUniqueId(raw: string, seen: Set<string>, kind: string): string {
+    if (typeof raw !== "string" || raw.trim().length === 0)
+        throw new Error(`Episode swarm ${kind} requires a non-empty id.`);
+    const id = raw.trim();
+    if (seen.has(id))
+        throw new Error(`Duplicate episode swarm ${kind} id "${id}".`);
+    seen.add(id);
+    return id;
+}
+
+function nonNegativeInt(value: unknown, fallback = 0): number {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
+}
+
 function assertDisjointScopes(specs: readonly AddWorkerSpec[]): void {
     for (let i = 0; i < specs.length; i++) {
         const a = specs[i]!;
@@ -178,8 +209,15 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
         wake: false,
     };
 
-    const translatorWorkers: AddWorkerSpec[] = config.acts.map((act, index) => {
-        const range = validateLineRange(act.lineRange, act.id);
+    const seenActIds = new Set<string>();
+    const normalizedActs = config.acts.map((act) => {
+        const id = validateUniqueId(act.id, seenActIds, "act");
+        const range = validateLineRange(act.lineRange, id);
+        return { id, title: act.title, lineRange: range };
+    });
+
+    const translatorWorkers: AddWorkerSpec[] = normalizedActs.map((act, index) => {
+        const range = act.lineRange;
         const name = `honya-translator-${index + 1}`;
         return {
             name,
@@ -201,8 +239,8 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
         };
     });
 
-    const minLine = Math.min(...config.acts.map((a) => a.lineRange[0]));
-    const maxLine = Math.max(...config.acts.map((a) => a.lineRange[1]));
+    const minLine = Math.min(...normalizedActs.map((a) => a.lineRange[0]));
+    const maxLine = Math.max(...normalizedActs.map((a) => a.lineRange[1]));
     const tlcFields: LineFieldName[] = config.translationMode
         ? ["translation", "unconfirmed"]
         : ["text", "unconfirmed"];
@@ -226,14 +264,27 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
             wake: false,
         };
 
-    const typesetterWorkers: AddWorkerSpec[] = (config.signs ?? []).map((sign, index) => {
+    const seenSignIds = new Set<string>();
+    const normalizedSigns = (config.signs ?? []).map((sign) => {
+        const id = validateUniqueId(sign.id, seenSignIds, "sign");
+        const blocks = sign.blocks !== undefined ? validateNonEmptyStrings(sign.blocks, `sign "${id}" blocks`) : undefined;
+        const allowedStyles = sign.allowedStyles !== undefined
+            ? validateNonEmptyStrings(sign.allowedStyles, `sign "${id}" allowedStyles`)
+            : undefined;
+        const timeRange = sign.timeRange !== undefined
+            ? validateTimeRange(sign.timeRange, `sign "${id}"`)
+            : undefined;
+        return { id, title: sign.title, blocks, allowedStyles, timeRange };
+    });
+
+    const typesetterWorkers: AddWorkerSpec[] = normalizedSigns.map((sign, index) => {
         const name = `typesetter-${index + 1}`;
         const scope: Extract<SwarmScope, { kind: "signBlock" }> = {
             kind: "signBlock",
             document: config.document,
-            ...(sign.blocks?.length ? { blocks: [...sign.blocks] } : {}),
-            ...(sign.allowedStyles?.length ? { allowedStyles: [...sign.allowedStyles] } : {}),
-            ...(sign.timeRange ? { timeRange: [sign.timeRange[0], sign.timeRange[1]] } : {}),
+            ...(sign.blocks?.length ? { blocks: sign.blocks } : {}),
+            ...(sign.allowedStyles?.length ? { allowedStyles: sign.allowedStyles } : {}),
+            ...(sign.timeRange ? { timeRange: sign.timeRange } : {}),
             mayInsert: true,
             mayEditOwnLines: true,
         };
@@ -253,26 +304,37 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
     });
 
     const karaokeWorker: AddWorkerSpec | undefined = config.karaoke
-        ? {
-            name: "karaoke-kfx",
-            role: "karaoke-kfx",
-            model: models.karaokeKfx,
-            ...modeOpt,
-            channels: ["#general", "#typesetting", "#qa"],
-            scope: {
-                kind: "signBlock",
-                document: config.document,
-                ...(config.karaoke.blocks?.length ? { blocks: [...config.karaoke.blocks] } : {}),
-                ...(config.karaoke.allowedStyles?.length ? { allowedStyles: [...config.karaoke.allowedStyles] } : {}),
-                ...(config.karaoke.timeRange ? { timeRange: [config.karaoke.timeRange[0], config.karaoke.timeRange[1]] } : {}),
-                mayInsert: true,
-                mayEditOwnLines: true,
-            },
-            currentTask: config.karaoke.title ?? "OP/ED karaoke timing and styling",
-            brief: "Time OP/ED syllables with karaoke_* tools and author [karaoke]/[template]/[graph] effects. "
-                + "Post mid-syllable Screenshot: and chorus Clip: artifacts to #qa mentioning @qc-verifier.",
-            wake: false,
-        }
+        ? (() => {
+            const blocks = config.karaoke.blocks !== undefined
+                ? validateNonEmptyStrings(config.karaoke.blocks, "karaoke blocks")
+                : undefined;
+            const allowedStyles = config.karaoke.allowedStyles !== undefined
+                ? validateNonEmptyStrings(config.karaoke.allowedStyles, "karaoke allowedStyles")
+                : undefined;
+            const timeRange = config.karaoke.timeRange !== undefined
+                ? validateTimeRange(config.karaoke.timeRange, "karaoke")
+                : undefined;
+            return {
+                name: "karaoke-kfx",
+                role: "karaoke-kfx",
+                model: models.karaokeKfx,
+                ...modeOpt,
+                channels: ["#general", "#typesetting", "#qa"],
+                scope: {
+                    kind: "signBlock",
+                    document: config.document,
+                    ...(blocks?.length ? { blocks } : {}),
+                    ...(allowedStyles?.length ? { allowedStyles } : {}),
+                    ...(timeRange ? { timeRange } : {}),
+                    mayInsert: true,
+                    mayEditOwnLines: true,
+                },
+                currentTask: config.karaoke.title ?? "OP/ED karaoke timing and styling",
+                brief: "Time OP/ED syllables with karaoke_* tools and author [karaoke]/[template]/[graph] effects. "
+                    + "Post mid-syllable Screenshot: and chorus Clip: artifacts to #qa mentioning @qc-verifier.",
+                wake: false,
+            };
+        })()
         : undefined;
 
     const qcWorker: AddWorkerSpec = {
@@ -289,7 +351,10 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
         wake: false,
     };
 
-    const muxWorker: AddWorkerSpec | undefined = config.muxOutputs && config.muxOutputs.length > 0
+    const muxOutputs = config.muxOutputs !== undefined
+        ? validateNonEmptyStrings(config.muxOutputs, "muxOutputs")
+        : undefined;
+    const muxWorker: AddWorkerSpec | undefined = muxOutputs && muxOutputs.length > 0
         ? {
             name: "muxer",
             role: "muxer",
@@ -298,11 +363,12 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
             channels: ["#general", "#mux", "#qa"],
             scope: {
                 kind: "muxOutput",
-                outputPaths: [...config.muxOutputs],
+                outputPaths: muxOutputs,
             },
-            currentTask: "Font audit/collect and verified MKV mux",
-            brief: "After QC approval and clean Honya audit, run fonts_audit, fonts_collect, and mux_plan "
-                + "(plus mux_run once approved), verify output tracks/fonts, and report completion to @coordinator.",
+            currentTask: "Font audit and verified MKV mux",
+            brief: "After QC approval and clean Honya audit, run read-only fonts_audit, fonts_check_coverage, and "
+                + "mux_plan (escalate to @coordinator if standalone workspace fonts_collect is needed), then run "
+                + "mux_cut/mux_run on granted outputs and verify tracks/fonts for @coordinator.",
             wake: false,
         }
         : undefined;
@@ -354,8 +420,8 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
         status: "pending",
         owner: "glossary-bible",
     });
-    for (let i = 0; i < config.acts.length; i++) {
-        const act = config.acts[i]!;
+    for (let i = 0; i < normalizedActs.length; i++) {
+        const act = normalizedActs[i]!;
         pushTask("translation", {
             id: `tl-${act.id}`,
             title: `Translate ${act.title} (L${act.lineRange[0]}..${act.lineRange[1]})`,
@@ -373,8 +439,8 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
         });
     }
 
-    for (let i = 0; i < (config.signs ?? []).length; i++) {
-        const sign = config.signs![i]!;
+    for (let i = 0; i < normalizedSigns.length; i++) {
+        const sign = normalizedSigns[i]!;
         pushTask("typesetting", {
             id: `ts-${sign.id}`,
             title: `Typeset ${sign.title}`,
@@ -407,7 +473,7 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
 
     pushTask("mux", {
         id: "font-mux-plan",
-        title: "Font audit/collect & MKV mux plan",
+        title: "Font audit & MKV mux plan",
         status: "pending",
         owner: muxWorker ? "muxer" : "coordinator",
     });
@@ -447,13 +513,14 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
 }
 
 function mapHonyaPolicy(term: GlossaryTerm): HonyaTermPolicy {
-    if (term.do_not_translate)
+    if (term.do_not_translate === true)
         return "do_not_translate";
     switch (policyOf(term)) {
     case "hard_locked": return "locked";
     case "forbidden": return "forbidden";
     case "preferred":
     case "context_dependent":
+    default:
         return "preferred";
     }
 }
@@ -468,25 +535,47 @@ export function honyaLiveSnapshotFromReference(
         proposedBy?: ReadonlyMap<string, string>;
     } = {},
 ): { entries: HonyaBibleEntry[]; snapshot: HonyaLiveSnapshot } {
-    const conflicts = options.conflictTerms ?? new Set<string>();
-    const entries: HonyaBibleEntry[] = reference.terms.map((term) => {
+    const conflicts = new Set<string>();
+    for (const raw of options.conflictTerms ?? []) {
+        if (typeof raw === "string" && raw.trim().length > 0)
+            conflicts.add(raw.trim());
+    }
+    const proposedByMap = new Map<string, string>();
+    for (const [k, v] of options.proposedBy ?? []) {
+        if (typeof k === "string" && k.trim().length > 0 && typeof v === "string" && v.trim().length > 0)
+            proposedByMap.set(k.trim(), v.trim());
+    }
+
+    const deduped = new Map<string, HonyaBibleEntry>();
+    for (const term of reference.terms) {
+        if (typeof term.jp_term !== "string")
+            continue;
+        const key = term.jp_term.trim();
+        if (!key)
+            continue;
+        const translation = typeof term.translated_term === "string" ? term.translated_term : "";
         const policy = mapHonyaPolicy(term);
-        const conflict = conflicts.has(term.jp_term);
-        const notes = [term.context_rule, term.gloss].filter((v): v is string => Boolean(v && v.trim())).join(" · ");
-        const proposedBy = options.proposedBy?.get(term.jp_term);
-        return {
-            term: term.jp_term,
-            translation: term.translated_term,
+        const conflict = conflicts.has(key);
+        const notes = [term.context_rule, term.gloss]
+            .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+            .map((v) => v.trim())
+            .join(" · ");
+        const proposedBy = proposedByMap.get(key);
+        deduped.set(key, {
+            term: key,
+            translation,
             policy,
             ...(notes ? { notes } : {}),
             ...(proposedBy ? { proposedBy } : {}),
             conflict,
-        };
-    });
+        });
+    }
+
+    const entries = [...deduped.values()];
     const lockedTerms = entries.filter((e) => e.policy === "locked" || e.policy === "do_not_translate").length;
     const conflictCount = entries.filter((e) => e.conflict).length;
     const auditFindings = options.auditFindings?.length ?? 0;
-    const unconfirmedLines = Math.max(0, options.unconfirmedLines ?? 0);
+    const unconfirmedLines = nonNegativeInt(options.unconfirmedLines, 0);
     return {
         entries,
         snapshot: {

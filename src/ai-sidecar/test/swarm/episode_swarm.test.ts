@@ -6,6 +6,7 @@ import {
     honyaLiveSnapshotFromReference,
     initializeEpisodeSwarm,
     SwarmRuntime,
+    SwarmTools,
     type LineFieldName,
     type SwarmClock,
     type SwarmEvent,
@@ -584,5 +585,156 @@ describe("episode-swarm end-to-end", () => {
         expect(prompt.status).toBe(200);
         expect(prompt.reply.result.messages[0].content.text).toContain("skill://episode-swarm/SKILL.md");
         expect(prompt.reply.result.messages[0].content.text).toContain("Episode 04");
+    });
+
+    test("hardens Honya projection, blueprint validation, swarm_status honya exposure, and muxer font scope contract", async () => {
+        const malformedRef = new ProjectReference({
+            "GLOSSARY.md": withData("# Glossary\n", {
+                terms: [
+                    { jp_term: "   ", translated_term: "Blank", policy: "hard_locked" },
+                    {
+                        jp_term: " 魔王 ",
+                        translated_term: "Old Demon",
+                        policy: "preferred",
+                        context_rule: 42,
+                        gloss: { bad: true },
+                    },
+                    {
+                        jp_term: "魔王",
+                        translated_term: "Demon King",
+                        policy: "hard_locked",
+                        context_rule: "Royal title",
+                        gloss: 999,
+                    },
+                    {
+                        jp_term: "異世界",
+                        translated_term: "Another World",
+                        policy: "experimental_unknown_policy",
+                        context_rule: true,
+                    },
+                ],
+            }),
+            "CHARACTERS.md": withData("# Characters\n", {
+                characters: [{ id: "allen", jp_name: "アレン", translated_name: "Allen" }],
+            }),
+        });
+
+        const projected = honyaLiveSnapshotFromReference(malformedRef, {
+            unconfirmedLines: Number.NaN,
+            conflictTerms: new Set([" 異世界 "]),
+            proposedBy: new Map([[" 魔王 ", "glossary-bible"]]),
+        });
+        expect(projected.entries).toEqual([
+            {
+                term: "魔王",
+                translation: "Demon King",
+                policy: "locked",
+                notes: "Royal title",
+                proposedBy: "glossary-bible",
+                conflict: false,
+            },
+            {
+                term: "異世界",
+                translation: "Another World",
+                policy: "preferred",
+                conflict: true,
+            },
+        ]);
+        expect(projected.snapshot).toEqual({
+            glossaryTerms: 2,
+            lockedTerms: 1,
+            characters: 1,
+            conflictCount: 1,
+            unconfirmedLines: 0,
+            auditFindings: 0,
+            auditClean: false,
+        });
+        for (const badUnconfirmed of [-5, Number.POSITIVE_INFINITY, Number.NaN]) {
+            expect(honyaLiveSnapshotFromReference(malformedRef, { unconfirmedLines: badUnconfirmed }).snapshot.unconfirmedLines)
+                .toBe(0);
+        }
+        expect(honyaLiveSnapshotFromReference(malformedRef, { unconfirmedLines: 3.9 }).snapshot.unconfirmedLines).toBe(3);
+
+        const runtime = new SwarmRuntime({
+            swarmId: "swarm-status-honya",
+            sessionId: "sess-status-honya",
+            coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
+            coordinatorMode: "auto",
+        });
+        runtime.syncHonyaSnapshot(projected.snapshot, projected.entries);
+        const snap = runtime.snapshot();
+        expect(snap.honyaBible).toHaveLength(snap.honya!.glossaryTerms);
+
+        const tools = new SwarmTools(() => runtime, "coordinator", true);
+        const statusRes = await tools.call("swarm_status", {});
+        expect(statusRes.isError).toBeUndefined();
+        expect(statusRes.structuredContent?.honya).toEqual(projected.snapshot);
+        expect(statusRes.structuredContent?.honyaBible).toEqual(projected.entries);
+
+        const baseConfig = {
+            episodeTitle: "Episode 05",
+            document: 1,
+            projectDir: "/projects/ep05",
+            acts: [{ id: "act1", title: "Act 1", lineRange: [1, 10] as [number, number] }],
+        };
+        for (const badRange of [
+            [2000, 1000],
+            [1000, 1000],
+            [-10, 500],
+            [Number.NaN, 500],
+            [0, 10.5],
+        ] as [number, number][]) {
+            expect(() => buildEpisodeSwarmBlueprint({
+                ...baseConfig,
+                signs: [{ id: "s1", title: "Sign", timeRange: badRange }],
+            })).toThrow(/Invalid timeRange/);
+            expect(() => buildEpisodeSwarmBlueprint({
+                ...baseConfig,
+                karaoke: { timeRange: badRange },
+            })).toThrow(/Invalid timeRange/);
+        }
+
+        expect(() => buildEpisodeSwarmBlueprint({
+            ...baseConfig,
+            acts: [
+                { id: "act1", title: "Act 1", lineRange: [1, 5] },
+                { id: " act1 ", title: "Act 1 Dup", lineRange: [6, 10] },
+            ],
+        })).toThrow(/Duplicate episode swarm act id/);
+        expect(() => buildEpisodeSwarmBlueprint({
+            ...baseConfig,
+            acts: [{ id: "   ", title: "Blank", lineRange: [1, 5] }],
+        })).toThrow(/act requires a non-empty id/);
+        expect(() => buildEpisodeSwarmBlueprint({
+            ...baseConfig,
+            signs: [
+                { id: "sign-1", title: "S1", blocks: ["b1"] },
+                { id: "sign-1", title: "S2", blocks: ["b2"] },
+            ],
+        })).toThrow(/Duplicate episode swarm sign id/);
+        expect(() => buildEpisodeSwarmBlueprint({
+            ...baseConfig,
+            signs: [{ id: "   ", title: "Blank", blocks: ["b1"] }],
+        })).toThrow(/sign requires a non-empty id/);
+        expect(() => buildEpisodeSwarmBlueprint({
+            ...baseConfig,
+            signs: [{ id: "s1", title: "S1", blocks: ["  "] }],
+        })).toThrow(/Invalid empty entry/);
+        expect(() => buildEpisodeSwarmBlueprint({
+            ...baseConfig,
+            signs: [{ id: "s1", title: "S1", allowedStyles: [""] }],
+        })).toThrow(/Invalid empty entry/);
+        expect(() => buildEpisodeSwarmBlueprint({
+            ...baseConfig,
+            muxOutputs: ["out/ep05.mkv", "   "],
+        })).toThrow(/Invalid empty entry/);
+
+        const valid = buildEpisodeSwarmBlueprint({
+            ...baseConfig,
+            muxOutputs: [" out/ep05.mkv "],
+        });
+        expect(valid.muxWorker?.scope).toEqual({ kind: "muxOutput", outputPaths: ["out/ep05.mkv"] });
+        expect(valid.muxWorker?.brief).toContain("fonts_audit");
+        expect(valid.muxWorker?.brief).toContain("escalate to @coordinator");
     });
 });

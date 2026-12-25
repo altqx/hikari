@@ -428,6 +428,8 @@ export class SwarmTools implements ToolSource {
                     boardHeadSeq: snap.boardHeadSeq,
                     messages,
                     qaTimeline: snap.qaTimeline,
+                    honyaBible: snap.honyaBible,
+                    ...(snap.honya ? { honya: snap.honya } : {}),
                     budget: snap.budget,
                 });
             }

@@ -13,7 +13,7 @@ Every worker starts fresh unless spawned with `fork`, sleeps at zero cost in `wa
 | `typesetter-1..N` | Raw video/vision + geometry solvers | `gpt-6.3-astra` (`video_read` client), `gemini-4-neon`, `gemini-2.5-pro` | Spots moving signs accurately; pairs with deterministic `typeset_*` & `hss_patch`. |
 | `karaoke-kfx` | Fast structured code / graph model | `claude-sonnet-4-6`, `gemini-3.8-flash` | Clean `[karaoke]`/`[template]`/`[graph]` authoring and `karaoke_*` timing. |
 | `qc-verifier` | Raw video+audio multimodal model | `gpt-6.3-astra`, `gemini-4-neon`, `gemini-2.5-pro` (Claude: filmstrip fallback) | Watches burned `media_burn_clip` previews with audio sync; catches overlap/clipping. |
-| `muxer` | Fast mechanical tool caller | `gemini-3.8-flash`, `claude-haiku-4-5`, `gpt-5-mini` | Deterministic `fonts_audit`/`fonts_collect` and `mux_plan`/`mux_run` execution. |
+| `muxer` | Fast mechanical tool caller | `gemini-3.8-flash`, `claude-haiku-4-5`, `gpt-5-mini` | Deterministic `fonts_audit` and `mux_plan`/`mux_run` execution. |
 | `monitor` | Cheapest fast model | `gemini-3.8-flash`, `claude-haiku-4-5` | Pure read-only stall detection; minimal token spend per tick. |
 
 Use `swarm_model` to switch any `waiting` or `stopped` worker (or `<name>` shard group) mid-episode on quota exhaustion or model upgrade without losing conversation history.
@@ -106,7 +106,7 @@ Use `swarm_model` to switch any `waiting` or `stopped` worker (or `<name>` shard
     "outputPaths": ["out/episode-04.mkv"]
   }
   ```
-- **Brief:** Wait until `@coordinator` confirms QC approval and clean Honya audit. Run `fonts_audit`, `fonts_check_coverage`, `fonts_collect` (respecting `fsType` flags), and `mux_plan` (verifying tracks, BCP 47 languages, chapters, and zero missing glyphs). Never overwrite source video or subtitle files. Run `mux_cut` for preview cuts or `mux_run` once approved, verify the resulting MKV via `media_inspect`, and report completion to `@coordinator`.
+- **Brief:** Wait until `@coordinator` confirms QC approval and clean Honya audit (check `swarm_status` `honya.auditClean === true`). Run read-only `fonts_audit`, `fonts_check_coverage`, and `mux_plan` (verifying tracks, BCP 47 languages, chapters, and zero missing glyphs). `MuxOutputScope` permits only `mux.run`, `mux.cut`, and `media.burn_video` on granted outputs — escalate to `@coordinator` if standalone workspace `fonts_collect` is needed before muxing. Never overwrite source video or subtitle files. Run `mux_cut` for preview cuts or `mux_run` once approved, verify the resulting MKV via `media_inspect`, and report completion to `@coordinator`.
 
 ### 8. `monitor` (Optional Read-Only Stall Breaker)
 - **Channels:** `["#general", "#bible", "#translation", "#typesetting", "#qa", "#mux"]`

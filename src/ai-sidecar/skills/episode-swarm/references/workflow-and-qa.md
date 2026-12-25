@@ -9,7 +9,7 @@ Initialize `swarm_plan_update` with these six canonical groups so the GPUI Swarm
 3. `typesetting` (`Typesetting`) — Sharded onscreen signs, `.hss` blocks, node-effects, and OP/ED karaoke.
 4. `timing` (`Timing`) — Keyframe snapping, lead-in/out, overlap fixes, and syllable/forced alignment checks.
 5. `qc` (`QC`) — Automated checks (`problems_list`, `typeset_check`, `karaoke_check`) + burned-clip visual QA.
-6. `mux` (`Mux`) — Font audit/collection, `mux_plan`, and verified MKV output.
+6. `mux` (`Mux`) — Font audit, `mux_plan`, and verified MKV output (with coordinator `fonts_collect` when requested).
 
 Keep task statuses accurate (`pending` -> `in_progress` -> `done` / `blocked` / `failed`) as each worker reports on the board.
 
@@ -41,8 +41,8 @@ Keep task statuses accurate (`pending` -> `in_progress` -> `done` / `blocked` / 
 3. If the user or `qc-verifier` requests a fix (`SetQaStatus::fix_requested` or `@typesetter-1` on `#qa`), ONLY the owning worker wakes, commits a minimal fix, and posts an updated artifact for approval.
 
 ### Stage 4 — Font Audit & MKV Mux
-1. Confirm: (a) all `qaTimeline` entries are `approved`, (b) `HonyaLiveSnapshot.auditClean === true`, and (c) `problems_list` has zero blocking errors.
-2. Wake `muxer` (`MuxOutputScope`) to run `fonts_audit`, `fonts_check_coverage`, `fonts_collect`, and `mux_plan` (and `mux_run` once user-approved).
+1. Confirm via `swarm_status`: (a) all `qaTimeline` entries are `approved`, (b) `honya.auditClean === true` and `honya.conflictCount === 0`, and (c) `problems_list` has zero blocking errors.
+2. If a standalone workspace font directory is requested, `@coordinator` runs `fonts_collect` (respecting `fsType` flags). Wake `muxer` (`MuxOutputScope`) to run read-only `fonts_audit`, `fonts_check_coverage`, and `mux_plan` (plus `mux_cut` / `mux_run` on granted outputs once user-approved).
 3. Update all `plan.json` groups to `done`, summarize per-worker `AiReview` counts and mux verification on `#general`, and conclude with `[done]`.
 
 ## Stall Recovery & Emergency Controls

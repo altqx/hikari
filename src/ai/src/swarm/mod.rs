@@ -738,6 +738,43 @@ mod tests {
             b"Let's go"
         );
 
+        let mux_lease = SwarmScope::MuxOutput(MuxOutputScope {
+            output_paths: BTreeSet::from(["out/ep04.mkv".to_owned()]),
+        });
+        for allowed in [
+            ("fonts.audit", json!({})),
+            ("fonts.check_coverage", json!({})),
+            ("mux.plan", json!({})),
+            ("mux.run", json!({ "output": "out/ep04.mkv" })),
+        ] {
+            assert!(
+                check_operation_in_scope(&mux_lease, allowed.0, &allowed.1, Some(doc_id), &[])
+                    .is_ok(),
+                "muxer should allow {}",
+                allowed.0
+            );
+        }
+        assert!(
+            check_operation_in_scope(
+                &mux_lease,
+                "fonts.collect",
+                &json!({ "directory": "fonts" }),
+                Some(doc_id),
+                &[],
+            )
+            .is_err()
+        );
+        assert!(
+            check_operation_in_scope(
+                &mux_lease,
+                "mux.run",
+                &json!({ "output": "out/other.mkv" }),
+                Some(doc_id),
+                &[],
+            )
+            .is_err()
+        );
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

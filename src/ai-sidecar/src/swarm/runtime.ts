@@ -490,14 +490,20 @@ export class SwarmRuntime {
         override?: Partial<HonyaLiveSnapshot>,
     ): HonyaLiveSnapshot {
         const prev = this.honyaLive;
-        const glossaryTerms = override?.glossaryTerms ?? entries.length;
-        const lockedTerms = override?.lockedTerms ?? entries.filter(
-            (e) => e.policy === "locked" || e.policy === "do_not_translate",
-        ).length;
-        const conflictCount = override?.conflictCount ?? entries.filter((e) => e.conflict === true).length;
-        const characters = override?.characters ?? prev?.characters ?? 0;
-        const unconfirmedLines = override?.unconfirmedLines ?? prev?.unconfirmedLines ?? 0;
-        const auditFindings = override?.auditFindings ?? prev?.auditFindings ?? 0;
+        const sanitize = (v: number | undefined, fallback: number) =>
+            typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : fallback;
+        const glossaryTerms = sanitize(override?.glossaryTerms, entries.length);
+        const lockedTerms = sanitize(
+            override?.lockedTerms,
+            entries.filter((e) => e.policy === "locked" || e.policy === "do_not_translate").length,
+        );
+        const conflictCount = sanitize(
+            override?.conflictCount,
+            entries.filter((e) => e.conflict === true).length,
+        );
+        const characters = sanitize(override?.characters, prev?.characters ?? 0);
+        const unconfirmedLines = sanitize(override?.unconfirmedLines, prev?.unconfirmedLines ?? 0);
+        const auditFindings = sanitize(override?.auditFindings, prev?.auditFindings ?? 0);
         const auditClean = override?.auditClean ?? (auditFindings === 0 && conflictCount === 0);
         this.honyaLive = {
             glossaryTerms,

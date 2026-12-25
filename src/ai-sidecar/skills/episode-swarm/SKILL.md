@@ -22,7 +22,7 @@ Run a multi-stage, `$swarm`-structured episode production using disjoint `SwarmS
    - Retire completed translator shards before waking `tlc-editor` for whole-episode coherence, phrasing, and CPS polish (preserving timing and locked glossary terms).
    - Run read-only `qc-verifier` with `problems_list`, `typeset_check`, `karaoke_check`, `video_frame`, and `media_burn_clip` (using raw video+audio models like `gpt-6.3-astra` / Gemini 2.5/3.x/4.x, or Claude filmstrip fallback), posting `Screenshot:` and `Clip:` artifacts to `#qa`.
 5. **Font Audit & MKV Mux (`muxer`).**
-   - Once visual QA artifacts are approved and Honya audit is clean, wake `muxer` (`MuxOutputScope`) to run `fonts_audit` / `fonts_collect` and `mux_plan` (and `mux_cut` / `mux_run` once approved), then mark the swarm `[done]`.
+   - Once visual QA artifacts are approved and Honya audit is clean, wake `muxer` (`MuxOutputScope`) to run read-only `fonts_audit` / `fonts_check_coverage` and `mux_plan` (plus `mux_cut` / `mux_run` on granted outputs once approved; `@coordinator` runs workspace `fonts_collect` if a separate collected font directory is requested), then mark the swarm `[done]`.
 
 ## Hard Rules
 
