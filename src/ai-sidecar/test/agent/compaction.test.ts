@@ -262,4 +262,50 @@ describe("compaction", () => {
         const after = (sessions.get("huge") as unknown as { history: Message[] }).history;
         expect(after.length).toBe(history.length + 2);
     });
+
+    test("stage 2 compaction keeps videoReadCall and videoReadOutput paired", async () => {
+        const history: Message[] = [
+            { author: "user", parts: [{ type: "text", text: "first prompt" }] },
+            { author: "assistant", parts: [{ type: "text", text: "x".repeat(40_000) }] },
+            { author: "user", parts: [{ type: "text", text: "check clip" }] },
+            {
+                author: "assistant",
+                parts: [{
+                    type: "videoReadCall",
+                    id: "vrc_1",
+                    callId: "call_vr_1",
+                    execution: "client",
+                    videoId: "ep1",
+                    startSeconds: 0,
+                    endSeconds: 2,
+                    modalities: ["frames"],
+                }],
+            },
+            {
+                author: "user",
+                parts: [{
+                    type: "videoReadOutput",
+                    callId: "call_vr_1",
+                    execution: "client",
+                    frames: [{ timestampSeconds: 0, imageUrl: "data:image/png;base64,AA==" }],
+                }],
+            },
+            { author: "assistant", parts: [{ type: "text", text: "checked clip" }] },
+            { author: "user", parts: [{ type: "text", text: "latest prompt" }] },
+            { author: "assistant", parts: [{ type: "text", text: "latest reply" }] },
+        ];
+        const model = new ScriptedModel([], [{
+            text: "## Goal\n- Check clip\n## Decisions\n- None\n## Files and Lines touched\n- None\n## Open work\n- None\n## User preferences\n- None",
+        }]);
+        const updates: SessionUpdate[] = [];
+        const sessions = new AgentSessions(() => new ToolSet(new BigReads()), model.complete,
+            (_method, params: SessionUpdateParams) => updates.push(params.update));
+        sessions.open({ sessionId: "vr-compact", model: { providerId: "p", model: "m" }, system: "Be brief.", history });
+        const result = await sessions.compact({ sessionId: "vr-compact" });
+        expect(result.compacted).toBe(true);
+        const after = (sessions.get("vr-compact") as unknown as { history: Message[] }).history;
+        const outIdx = after.findIndex((m) => m.parts.some((p) => p.type === "videoReadOutput"));
+        expect(outIdx).toBeGreaterThan(0);
+        expect(after[outIdx - 1]!.parts.some((p) => p.type === "videoReadCall" && p.callId === "call_vr_1")).toBe(true);
+    });
 });

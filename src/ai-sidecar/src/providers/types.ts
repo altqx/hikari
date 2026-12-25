@@ -22,12 +22,99 @@ export interface ProvidersSetParams {
     searchService?: SearchService;
 }
 
+export type MediaResolution = "low" | "medium" | "high";
+
+export interface FallbackFrame {
+    timestampMs: number;
+    mediaType: string;
+    base64: string;
+}
+
+export interface AudioPart {
+    type: "audio";
+    /** Base64-encoded audio bytes for inline transfer. */
+    data?: string;
+    /** Opaque ClipStore handle (clipId) streamed directly by Rust via bodyFileHandle. */
+    fileHandle?: string;
+    mimeType: string;
+    durationMs?: number;
+    /** Optional pre-uploaded Files API file_id (OpenAI) or fileUri (Gemini). */
+    fileId?: string;
+    fileUri?: string;
+    /** Optional audio_peaks summary for non-audio model fallback. */
+    audioPeaksSummary?: string;
+}
+
+export interface VideoPart {
+    type: "video";
+    /** Base64-encoded video bytes for inline transfer (< 20 MiB). */
+    data?: string;
+    /** Opaque ClipStore handle (clipId) streamed directly by Rust via bodyFileHandle. */
+    fileHandle?: string;
+    mimeType: string;
+    /** Start offset in seconds or Gemini duration string (e.g. "12.5s"). */
+    startOffset?: string | number;
+    /** End offset in seconds or Gemini duration string. */
+    endOffset?: string | number;
+    fps?: number;
+    mediaResolution?: MediaResolution;
+    durationMs?: number;
+    /** Client video_id for OpenAI gpt-6.3-astra execution: "client". */
+    videoId?: string;
+    /** Execution mode for OpenAI video_read ("client" default, "server" fallback). */
+    execution?: "client" | "server";
+    /** Optional pre-uploaded Files API file_id (OpenAI) or fileUri (Gemini). */
+    fileId?: string;
+    fileUri?: string;
+    /** Whether subtitles should be composited when answering client video_read calls. */
+    burned?: boolean;
+    document?: number;
+    line?: number;
+    /** Optional pre-extracted filmstrip frames and peaks summary for non-video models. */
+    fallbackFrames?: FallbackFrame[];
+    audioPeaksSummary?: string;
+}
+
+export interface VideoReadFrameOptions {
+    fps: number;
+    crop?: { x: number; y: number; width: number; height: number };
+    size?: { width: number; height: number };
+}
+
+export interface VideoReadCall {
+    type: "videoReadCall";
+    id: string;
+    callId: string;
+    execution: "client" | "server";
+    videoId?: string;
+    fileId?: string;
+    startSeconds: number;
+    endSeconds: number;
+    modalities: ("frames" | "audio")[];
+    frames?: VideoReadFrameOptions;
+}
+
+export interface VideoReadCallOutput {
+    type: "videoReadOutput";
+    callId: string;
+    execution: "client" | "server";
+    frames?: { timestampSeconds: number; imageUrl: string }[];
+    audio?: { startSeconds: number; audioUrl: string };
+    error?: string;
+}
+
 export type Part =
     | { type: "text"; text: string }
     | { type: "image"; mediaType: string; base64: string }
+    | AudioPart
+    | VideoPart
     | ToolCall
     | { type: "toolResult"; callId: string; content: string; isError?: boolean }
+    | VideoReadCall
+    | VideoReadCallOutput
     | ProviderState;
+
+export type ContentPart = Part;
 
 /**
  * An assistant message's content as the provider sent it, which goes back in its place on the same wire: the server
@@ -151,6 +238,7 @@ export interface Finished {
     reason: StopReason;
     text: string;
     toolCalls: ToolCall[];
+    videoReadCalls?: VideoReadCall[];
     usage: Usage;
     citations?: Citation[];
     /** Google's search suggestions as the HTML Gemini returned; its terms require showing them with the answer. */

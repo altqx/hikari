@@ -3,11 +3,12 @@ import { cacheControl, foundTools, markLast, marksCache, prefixTexts, prefixTool
 import { catalogueModels } from "./catalogue";
 import { type Client, type ClientOptions, messageInside } from "./client";
 import { argumentsObject, schemaObject } from "./collector";
-import { kKeyPlaceholder } from "./relay";
 import { ProviderError, wrapsProviderError } from "./errors";
+import { formatDurationSeconds, formatTimestampMs, kMaxFilmstripFrames } from "./fallback";
+import { kKeyPlaceholder } from "./relay";
 import { sdk } from "./sdks";
 import { nativeSearch, providerState } from "./search";
-import type { ErrorKind, ProviderConfig, Request, StopReason, ToolDefinition, Usage, WebAction } from "./types";
+import type { AudioPart, ErrorKind, ProviderConfig, Request, StopReason, ToolDefinition, Usage, VideoPart, WebAction } from "./types";
 
 type Json = Record<string, unknown>;
 
@@ -64,6 +65,34 @@ function toolReferences(request: Request): Map<string, Json[]> {
     return references;
 }
 
+function videoFallbackBlocks(part: VideoPart): Json[] {
+    const frames = (part.fallbackFrames ?? []).slice(0, kMaxFilmstripFrames);
+    const duration = formatDurationSeconds(part.durationMs);
+    const out: Json[] = [{
+        type: "text",
+        text: frames.length > 0
+            ? `[Native video unsupported on Anthropic Claude — ${frames.length}-frame filmstrip fallback for ${part.mimeType} (${duration})]`
+            : `[Native video unsupported on Anthropic Claude — ${part.mimeType} (${duration}); use video_frame / audio_peaks to inspect]`,
+    }];
+    for (let i = 0; i < frames.length; ++i) {
+        const f = frames[i]!;
+        out.push({ type: "text", text: `[Frame ${i + 1}/${frames.length} @ ${formatTimestampMs(f.timestampMs)}]` });
+        out.push({ type: "image", source: { type: "base64", media_type: f.mediaType, data: f.base64 } });
+    }
+    if (part.audioPeaksSummary)
+        out.push({ type: "text", text: part.audioPeaksSummary });
+    return out;
+}
+
+function audioFallbackBlock(part: AudioPart): Json {
+    const duration = formatDurationSeconds(part.durationMs);
+    const header = `[Native audio unsupported on Anthropic Claude — ${part.mimeType} (${duration})]`;
+    return {
+        type: "text",
+        text: part.audioPeaksSummary ? `${header}\n${part.audioPeaksSummary}` : header,
+    };
+}
+
 function messages(request: Request, references = new Map<string, Json[]>()): Json[] {
     const out: Json[] = [];
     for (const message of request.messages) {
@@ -83,6 +112,10 @@ function messages(request: Request, references = new Map<string, Json[]>()): Jso
                 content.push({ type: "text", text: p.text });
             else if (p.type === "image")
                 content.push({ type: "image", source: { type: "base64", media_type: p.mediaType, data: p.base64 } });
+            else if (p.type === "video")
+                content.push(...videoFallbackBlocks(p));
+            else if (p.type === "audio")
+                content.push(audioFallbackBlock(p));
             else if (p.type === "toolCall")
                 content.push({ type: "tool_use", id: p.id, name: p.name, input: argumentsObject(p.argumentsJson) });
         }

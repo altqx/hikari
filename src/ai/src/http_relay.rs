@@ -1,14 +1,18 @@
+use crate::mentions::is_path_excluded;
 use crate::providers::{
-    AiError, ConfigStore, ErrorKind, KeyStore, Providers, SearchKeys, SearchService, error_kind_id,
-    search_service_from_id,
+    AiError, ConfigStore, ErrorKind, KeyStore, Preset, Provider, Providers, SearchKeys,
+    SearchService, error_kind_id, search_service_from_id,
 };
 use crate::sidecar_host::{AiSidecarHost, SidecarRequest, rpc};
+use hikari_api::clip_store::{ClipStore, MAX_SINGLE_CLIP_BYTES, is_valid_clip_id};
 use hikari_net_sys::{SystemProxy, system_proxy_for};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::{Value, json};
-use std::io::{Read, Write};
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -22,6 +26,8 @@ pub const KEY_PLACEHOLDER: &str = "hikari-key";
 pub const NPM_REGISTRY: &str = "https://registry.npmjs.org";
 
 const CHUNK_BYTES: usize = 1 << 20;
+const FILE_STREAM_CHUNK_BYTES: usize = 64 * 1024;
+pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = MAX_SINGLE_CLIP_BYTES;
 const KEY_MASK: &[u8] = b"[key]";
 const ALLOWED_METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
 const DROPPED_REQUEST_HEADERS: &[&str] = &[
@@ -57,12 +63,66 @@ pub type ResolveFn = Arc<dyn Fn(&str) -> Vec<IpAddr> + Send + Sync>;
 pub type LocalAddressesFn = Arc<dyn Fn() -> Vec<IpAddr> + Send + Sync>;
 pub type ProxyFn = Arc<dyn Fn(&Url) -> Option<SystemProxy> + Send + Sync>;
 
+#[derive(Debug, Clone)]
+pub struct ResolvedBodyFile {
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+pub type BodyFileResolver = Arc<dyn Fn(&str) -> Result<ResolvedBodyFile, AiError> + Send + Sync>;
+pub type ExcludeGlobsFn = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// Resolves an opaque `ClipStore` handle to a strictly confined regular file path.
+pub fn clip_store_file_resolver(
+    store: ClipStore,
+    max_upload_bytes: u64,
+    extra_excludes: Option<ExcludeGlobsFn>,
+) -> BodyFileResolver {
+    let cap = max_upload_bytes.min(MAX_SINGLE_CLIP_BYTES);
+    Arc::new(move |handle: &str| {
+        if !is_valid_clip_id(handle) {
+            return Err(AiError::with_detail(
+                ErrorKind::Rejected,
+                "invalid bodyFileHandle",
+            ));
+        }
+        let (_meta, path) = store
+            .get(handle)
+            .map_err(|err| AiError::with_detail(ErrorKind::Rejected, err.to_string()))?;
+        let sym_meta = fs::symlink_metadata(&path)
+            .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "clip file unavailable"))?;
+        if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
+            return Err(AiError::with_detail(
+                ErrorKind::Rejected,
+                "bodyFileHandle must reference a regular confined file",
+            ));
+        }
+        let excludes = extra_excludes.as_ref().map(|f| f()).unwrap_or_default();
+        if is_path_excluded(&path, Some(store.root()), &excludes) {
+            return Err(AiError::with_detail(
+                ErrorKind::Rejected,
+                "bodyFileHandle is excluded by ai.exclude",
+            ));
+        }
+        let size = sym_meta.len();
+        if size > cap {
+            return Err(AiError::with_detail(
+                ErrorKind::Rejected,
+                format!("bodyFileHandle size {size} exceeds upload cap {cap}"),
+            ));
+        }
+        Ok(ResolvedBodyFile { path, size })
+    })
+}
+
 #[derive(Clone)]
 pub struct RelayTarget {
     pub base: Url,
+    pub extra_bases: Vec<Url>,
     pub key: String,
     pub read_only: bool,
     pub exact_url: bool,
+    pub allow_body_file: bool,
     pub headers: Vec<(String, String)>,
     pub guard_body: Option<BodyGuard>,
     pub observer: Option<BodyObserverFactory>,
@@ -72,14 +132,36 @@ impl RelayTarget {
     pub fn new(base: Url, key: impl Into<String>) -> Self {
         Self {
             base,
+            extra_bases: Vec::new(),
             key: key.into(),
             read_only: false,
             exact_url: false,
+            allow_body_file: false,
             headers: Vec::new(),
             guard_body: None,
             observer: None,
         }
     }
+}
+
+/// Builds a [`RelayTarget`] for a configured provider, opting into `bodyFileHandle` and Gemini's `/upload/.../files` prefix.
+pub fn relay_target_for_provider(provider: &Provider, key: String) -> Result<RelayTarget, AiError> {
+    let base = Url::parse(&provider.base_url)
+        .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "invalid endpoint"))?;
+    let mut target = RelayTarget::new(base.clone(), key);
+    target.allow_body_file = true;
+    if provider.preset == Preset::Gemini {
+        let mut upload_base = base;
+        let path = upload_base.path().trim_matches('/');
+        let upload_path = if path.is_empty() {
+            "/upload/files".to_owned()
+        } else {
+            format!("/upload/{path}/files")
+        };
+        upload_base.set_path(&upload_path);
+        target.extra_bases.push(upload_base);
+    }
+    Ok(target)
 }
 
 pub type RelayTargetResult = Result<RelayTarget, AiError>;
@@ -121,9 +203,7 @@ where
         let Some(key) = guard.read_key(&provider.id) else {
             return Err(AiError::new(ErrorKind::Key));
         };
-        let base = Url::parse(&provider.base_url)
-            .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "invalid endpoint"))?;
-        Ok(RelayTarget::new(base, key))
+        relay_target_for_provider(&provider, key)
     })
 }
 
@@ -219,7 +299,8 @@ pub fn key_safe_over_plain_http(address: IpAddr, local: &[IpAddr]) -> bool {
 
 fn has_dot_segments(raw_path: &str) -> bool {
     let decoded = percent_decode_path(raw_path);
-    decoded.contains("/../")
+    decoded.contains('\\')
+        || decoded.contains("/../")
         || decoded.ends_with("/..")
         || decoded.contains("/./")
         || decoded.ends_with("/.")
@@ -258,7 +339,7 @@ fn raw_path_part(raw_url: &str) -> &str {
         return "";
     };
     let after_scheme = &raw_url[scheme_end + 3..];
-    let Some(slash) = after_scheme.find('/') else {
+    let Some(slash) = after_scheme.find(['/', '\\']) else {
         return "/";
     };
     let path_and_more = &after_scheme[slash..];
@@ -461,6 +542,8 @@ pub struct HttpRelay {
     targets: RelayTargets,
     network: RelayNetwork,
     connect_timeout: Duration,
+    body_files: Option<BodyFileResolver>,
+    max_upload_bytes: u64,
 }
 
 impl HttpRelay {
@@ -469,11 +552,33 @@ impl HttpRelay {
             targets,
             network,
             connect_timeout: Duration::from_secs(15),
+            body_files: None,
+            max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,
         }
     }
 
     pub fn with_system_network(targets: RelayTargets) -> Self {
         Self::new(targets, RelayNetwork::system())
+    }
+
+    pub fn with_body_file_resolver(mut self, resolver: BodyFileResolver) -> Self {
+        self.body_files = Some(resolver);
+        self
+    }
+
+    pub fn with_clip_store(
+        mut self,
+        store: ClipStore,
+        extra_excludes: Option<ExcludeGlobsFn>,
+    ) -> Self {
+        let cap = self.max_upload_bytes;
+        self.body_files = Some(clip_store_file_resolver(store, cap, extra_excludes));
+        self
+    }
+
+    pub fn with_max_upload_bytes(mut self, max_upload_bytes: u64) -> Self {
+        self.max_upload_bytes = max_upload_bytes.min(MAX_SINGLE_CLIP_BYTES);
+        self
     }
 
     pub fn attach(self: &Arc<Self>, host: &AiSidecarHost) {
@@ -558,10 +663,9 @@ impl HttpRelay {
         }
 
         let mut req_body = Vec::new();
-        if let Some(body_val) = params.get("body")
-            && !body_val.is_null()
-        {
-            let Some(b64) = body_val.as_str() else {
+        let has_inline_body = params.get("body").is_some_and(|v| !v.is_null());
+        if has_inline_body {
+            let Some(b64) = params.get("body").and_then(Value::as_str) else {
                 return invalid("body must be base64", exchange);
             };
             let Some(decoded) = hikari_base64::decode(b64.as_bytes()) else {
@@ -569,6 +673,64 @@ impl HttpRelay {
             };
             req_body = decoded;
         }
+
+        let body_file_spec = if let Some(handle_val) =
+            params.get("bodyFileHandle").filter(|v| !v.is_null())
+        {
+            if has_inline_body {
+                return invalid("cannot combine body and bodyFileHandle", exchange);
+            }
+            let Some(handle) = handle_val.as_str() else {
+                return invalid("bodyFileHandle must be a string", exchange);
+            };
+            let offset = match params.get("bodyFileOffset").filter(|v| !v.is_null()) {
+                Some(v) => match v.as_u64() {
+                    Some(n) => n,
+                    None => return invalid("bodyFileOffset must be an unsigned integer", exchange),
+                },
+                None => 0,
+            };
+            let length = match params.get("bodyFileLength").filter(|v| !v.is_null()) {
+                Some(v) => match v.as_u64() {
+                    Some(n) => Some(n),
+                    None => return invalid("bodyFileLength must be an unsigned integer", exchange),
+                },
+                None => None,
+            };
+            let prefix = match params.get("bodyPrefix").filter(|v| !v.is_null()) {
+                Some(v) => {
+                    let Some(b64) = v.as_str() else {
+                        return invalid("bodyPrefix must be base64", exchange);
+                    };
+                    let Some(decoded) = hikari_base64::decode(b64.as_bytes()) else {
+                        return invalid("bodyPrefix must be base64", exchange);
+                    };
+                    decoded
+                }
+                None => Vec::new(),
+            };
+            let suffix = match params.get("bodySuffix").filter(|v| !v.is_null()) {
+                Some(v) => {
+                    let Some(b64) = v.as_str() else {
+                        return invalid("bodySuffix must be base64", exchange);
+                    };
+                    let Some(decoded) = hikari_base64::decode(b64.as_bytes()) else {
+                        return invalid("bodySuffix must be base64", exchange);
+                    };
+                    decoded
+                }
+                None => Vec::new(),
+            };
+            Some(BodyFileSpec {
+                handle: handle.to_owned(),
+                offset,
+                length,
+                prefix,
+                suffix,
+            })
+        } else {
+            None
+        };
 
         let notify = exchange.notify;
         let state = Arc::new(Mutex::new(ExchangeCallbacks {
@@ -582,6 +744,8 @@ impl HttpRelay {
         let targets = Arc::clone(&self.targets);
         let network = self.network.clone();
         let connect_timeout = self.connect_timeout;
+        let body_files = self.body_files.clone();
+        let max_upload_bytes = self.max_upload_bytes;
         let state_worker = Arc::clone(&state);
         let cancelled_worker = Arc::clone(&cancelled);
 
@@ -613,6 +777,18 @@ impl HttpRelay {
             let url = if destination.exact_url {
                 destination.base.clone()
             } else {
+                let raw_allowed = within_base(&raw_url, &destination.base)
+                    || destination
+                        .extra_bases
+                        .iter()
+                        .any(|extra| within_base(&raw_url, extra));
+                if !raw_allowed {
+                    fail_provider(AiError::with_detail(
+                        ErrorKind::Rejected,
+                        "invalid endpoint",
+                    ));
+                    return;
+                }
                 let Ok(parsed) = Url::parse(&raw_url) else {
                     fail_provider(AiError::with_detail(
                         ErrorKind::Rejected,
@@ -624,7 +800,12 @@ impl HttpRelay {
             };
 
             let is_web = matches!(url.scheme(), "http" | "https");
-            if !is_web || !within_base_url(&url, &destination.base) {
+            let url_allowed = within_base_url(&url, &destination.base)
+                || destination
+                    .extra_bases
+                    .iter()
+                    .any(|extra| within_base_url(&url, extra));
+            if !is_web || !url_allowed {
                 fail_provider(AiError::with_detail(
                     ErrorKind::Rejected,
                     "invalid endpoint",
@@ -638,13 +819,51 @@ impl HttpRelay {
                 ));
                 return;
             }
-            if let Some(guard) = &destination.guard_body
-                && !req_body.is_empty()
-                && let Some(reason) = guard(&req_body)
+            if body_file_spec.is_some()
+                && (!destination.allow_body_file
+                    || destination.read_only
+                    || !matches!(method.as_str(), "POST" | "PUT" | "PATCH"))
             {
-                fail_provider(AiError::with_detail(ErrorKind::Rejected, reason));
+                fail_provider(AiError::with_detail(
+                    ErrorKind::Rejected,
+                    "bodyFileHandle is only permitted on provider POST/PUT/PATCH requests",
+                ));
                 return;
             }
+            if let Some(guard) = &destination.guard_body {
+                if body_file_spec.is_some() {
+                    fail_provider(AiError::with_detail(
+                        ErrorKind::Rejected,
+                        "bodyFileHandle is not permitted on guarded targets",
+                    ));
+                    return;
+                }
+                if !req_body.is_empty()
+                    && let Some(reason) = guard(&req_body)
+                {
+                    fail_provider(AiError::with_detail(ErrorKind::Rejected, reason));
+                    return;
+                }
+            }
+
+            let resolved_file = if let Some(spec) = body_file_spec {
+                let Some(resolver) = &body_files else {
+                    fail_provider(AiError::with_detail(
+                        ErrorKind::Rejected,
+                        "bodyFileHandle streaming is not configured",
+                    ));
+                    return;
+                };
+                match prepare_streamed_body_file(resolver.as_ref(), spec, max_upload_bytes) {
+                    Ok(prepared) => Some(prepared),
+                    Err(err) => {
+                        fail_provider(err);
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
 
             let host_str = match url.host_str() {
                 Some(h) => h.to_owned(),
@@ -753,10 +972,15 @@ impl HttpRelay {
                 Some(q) => format!("{}?{q}", url.path()),
                 None => url.path().to_owned(),
             };
-            let mut wire = Vec::with_capacity(512 + req_body.len());
-            let _ = write!(wire, "{method} {path_and_query} HTTP/1.1\r\n");
-            let _ = write!(wire, "host: {host_header}\r\n");
-            let _ = write!(wire, "connection: close\r\n");
+            let body_payload = match resolved_file {
+                Some(file) => RequestBody::File(file),
+                None => RequestBody::Inline(req_body),
+            };
+            let content_len = body_payload.total_len();
+            let mut head_wire = Vec::with_capacity(512);
+            let _ = write!(head_wire, "{method} {path_and_query} HTTP/1.1\r\n");
+            let _ = write!(head_wire, "host: {host_header}\r\n");
+            let _ = write!(head_wire, "connection: close\r\n");
             for (name, mut value) in final_headers {
                 if value.contains(KEY_PLACEHOLDER) {
                     if destination.key.is_empty() {
@@ -764,13 +988,12 @@ impl HttpRelay {
                     }
                     value = value.replace(KEY_PLACEHOLDER, &destination.key);
                 }
-                let _ = write!(wire, "{name}: {value}\r\n");
+                let _ = write!(head_wire, "{name}: {value}\r\n");
             }
-            if !req_body.is_empty() || matches!(method.as_str(), "POST" | "PUT" | "PATCH") {
-                let _ = write!(wire, "content-length: {}\r\n", req_body.len());
+            if content_len > 0 || matches!(method.as_str(), "POST" | "PUT" | "PATCH") {
+                let _ = write!(head_wire, "content-length: {content_len}\r\n");
             }
-            wire.extend_from_slice(b"\r\n");
-            wire.extend_from_slice(&req_body);
+            head_wire.extend_from_slice(b"\r\n");
 
             let mut observer = destination.observer.as_ref().map(|f| f());
             let mut redactor = Redactor::new(destination.key.as_bytes().to_vec());
@@ -783,7 +1006,8 @@ impl HttpRelay {
                                 let mut tls = StreamOwned::new(conn, tcp);
                                 drive_http_exchange(
                                     &mut tls,
-                                    &wire,
+                                    &head_wire,
+                                    body_payload,
                                     &method,
                                     &stream_id,
                                     &destination.key,
@@ -808,7 +1032,8 @@ impl HttpRelay {
                 let mut stream = tcp;
                 drive_http_exchange(
                     &mut stream,
-                    &wire,
+                    &head_wire,
+                    body_payload,
                     &method,
                     &stream_id,
                     &destination.key,
@@ -879,10 +1104,225 @@ fn answer_fail(state: &Arc<Mutex<ExchangeCallbacks>>, code: i32, message: String
     }
 }
 
+struct BodyFileSpec {
+    handle: String,
+    offset: u64,
+    length: Option<u64>,
+    prefix: Vec<u8>,
+    suffix: Vec<u8>,
+}
+
+struct PreparedBodyFile {
+    file: File,
+    offset: u64,
+    length: u64,
+    prefix: Vec<u8>,
+    suffix: Vec<u8>,
+}
+
+enum RequestBody {
+    Inline(Vec<u8>),
+    File(PreparedBodyFile),
+}
+
+impl RequestBody {
+    fn total_len(&self) -> u64 {
+        match self {
+            Self::Inline(bytes) => bytes.len() as u64,
+            Self::File(f) => f.prefix.len() as u64 + f.length + f.suffix.len() as u64,
+        }
+    }
+}
+
+fn open_body_file_nofollow(path: &std::path::Path) -> std::io::Result<File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_arch = "x86_64",
+                target_arch = "x86",
+                target_arch = "riscv64",
+                target_arch = "s390x"
+            )
+        ))]
+        const NOFOLLOW_NONBLOCK: i32 = 0x20000 | 0x800;
+        #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+        const NOFOLLOW_NONBLOCK: i32 = 0x10000 | 0x800;
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+        const NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
+        #[cfg(not(any(
+            all(
+                target_os = "linux",
+                any(
+                    target_arch = "x86_64",
+                    target_arch = "x86",
+                    target_arch = "riscv64",
+                    target_arch = "s390x",
+                    target_arch = "aarch64",
+                    target_arch = "arm"
+                )
+            ),
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd"
+        )))]
+        const NOFOLLOW_NONBLOCK: i32 = 0;
+
+        if NOFOLLOW_NONBLOCK != 0 {
+            opts.custom_flags(NOFOLLOW_NONBLOCK);
+        }
+    }
+    opts.open(path)
+}
+
+fn prepare_streamed_body_file(
+    resolver: &dyn Fn(&str) -> Result<ResolvedBodyFile, AiError>,
+    spec: BodyFileSpec,
+    max_upload_bytes: u64,
+) -> Result<PreparedBodyFile, AiError> {
+    if !is_valid_clip_id(&spec.handle) {
+        return Err(AiError::with_detail(
+            ErrorKind::Rejected,
+            "invalid bodyFileHandle",
+        ));
+    }
+    let resolved = resolver(&spec.handle)?;
+    let sym_meta = fs::symlink_metadata(&resolved.path)
+        .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "clip file unavailable"))?;
+    if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
+        return Err(AiError::with_detail(
+            ErrorKind::Rejected,
+            "bodyFileHandle must reference a regular confined file",
+        ));
+    }
+    let actual_size = sym_meta.len();
+    if actual_size > max_upload_bytes || resolved.size > max_upload_bytes {
+        return Err(AiError::with_detail(
+            ErrorKind::Rejected,
+            format!("bodyFileHandle size {actual_size} exceeds upload cap {max_upload_bytes}"),
+        ));
+    }
+    if spec.offset > actual_size {
+        return Err(AiError::with_detail(
+            ErrorKind::Rejected,
+            "bodyFileOffset exceeds file size",
+        ));
+    }
+    let available = actual_size - spec.offset;
+    let length = spec.length.unwrap_or(available);
+    if length > available {
+        return Err(AiError::with_detail(
+            ErrorKind::Rejected,
+            "bodyFileLength exceeds remaining file size",
+        ));
+    }
+    let total = (spec.prefix.len() as u64)
+        .checked_add(length)
+        .and_then(|v| v.checked_add(spec.suffix.len() as u64))
+        .ok_or_else(|| AiError::with_detail(ErrorKind::Rejected, "upload size overflow"))?;
+    if total > max_upload_bytes {
+        return Err(AiError::with_detail(
+            ErrorKind::Rejected,
+            format!("upload size {total} exceeds cap {max_upload_bytes}"),
+        ));
+    }
+    let mut file = open_body_file_nofollow(&resolved.path)
+        .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "could not open clip file"))?;
+    let opened_meta = file
+        .metadata()
+        .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "clip file metadata unavailable"))?;
+    if !opened_meta.file_type().is_file() || opened_meta.len() < spec.offset + length {
+        return Err(AiError::with_detail(
+            ErrorKind::Rejected,
+            "clip file changed during open",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if opened_meta.dev() != sym_meta.dev() || opened_meta.ino() != sym_meta.ino() {
+            return Err(AiError::with_detail(
+                ErrorKind::Rejected,
+                "clip file replaced during open",
+            ));
+        }
+    }
+    if spec.offset > 0 {
+        file.seek(SeekFrom::Start(spec.offset))
+            .map_err(|_| AiError::with_detail(ErrorKind::Rejected, "clip file seek failed"))?;
+    }
+    Ok(PreparedBodyFile {
+        file,
+        offset: spec.offset,
+        length,
+        prefix: spec.prefix,
+        suffix: spec.suffix,
+    })
+}
+
+fn write_request_body<S: Write>(
+    stream: &mut S,
+    body: RequestBody,
+    cancelled: &Arc<AtomicBool>,
+    mask: &dyn Fn(&str) -> String,
+) -> Result<(), AiError> {
+    match body {
+        RequestBody::Inline(bytes) => {
+            if !bytes.is_empty() {
+                stream
+                    .write_all(&bytes)
+                    .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+            }
+            Ok(())
+        }
+        RequestBody::File(mut prepared) => {
+            if !prepared.prefix.is_empty() {
+                stream
+                    .write_all(&prepared.prefix)
+                    .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+            }
+            let _ = prepared.offset;
+            let mut remaining = prepared.length;
+            let mut buf = [0u8; FILE_STREAM_CHUNK_BYTES];
+            while remaining > 0 {
+                if cancelled.load(Ordering::SeqCst) {
+                    return Err(AiError::new(ErrorKind::Cancelled));
+                }
+                let to_read = (buf.len() as u64).min(remaining) as usize;
+                let n = prepared
+                    .file
+                    .read(&mut buf[..to_read])
+                    .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+                if n == 0 {
+                    return Err(AiError::with_detail(
+                        ErrorKind::Network,
+                        "clip file ended unexpectedly during upload",
+                    ));
+                }
+                stream
+                    .write_all(&buf[..n])
+                    .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+                remaining -= n as u64;
+            }
+            if !prepared.suffix.is_empty() {
+                stream
+                    .write_all(&prepared.suffix)
+                    .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+            }
+            Ok(())
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn drive_http_exchange<S: Read + Write>(
     stream: &mut S,
-    request_wire: &[u8],
+    request_head: &[u8],
+    request_body: RequestBody,
     method: &str,
     stream_id: &Value,
     key: &str,
@@ -898,10 +1338,26 @@ fn drive_http_exchange<S: Read + Write>(
             s.replace(key, "[key]")
         }
     };
-    stream
-        .write_all(request_wire)
-        .and_then(|_| stream.flush())
-        .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+    match request_body {
+        RequestBody::Inline(bytes) => {
+            let mut wire = Vec::with_capacity(request_head.len() + bytes.len());
+            wire.extend_from_slice(request_head);
+            wire.extend_from_slice(&bytes);
+            stream
+                .write_all(&wire)
+                .and_then(|_| stream.flush())
+                .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+        }
+        body @ RequestBody::File(_) => {
+            stream
+                .write_all(request_head)
+                .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+            write_request_body(stream, body, cancelled, &mask)?;
+            stream
+                .flush()
+                .map_err(|e| AiError::with_detail(ErrorKind::Network, mask(&e.to_string())))?;
+        }
+    }
 
     let mut head_buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
@@ -1632,5 +2088,481 @@ mod tests {
         let (code, _, data) = out.result.expect_err("unknown provider");
         assert_eq!(code, rpc::PROVIDER_FAILED);
         assert_eq!(data["kind"], json!("noProvider"));
+    }
+
+    fn temp_clip_dir(tag: &str) -> PathBuf {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "hikari-relay-clips-{tag}-{}-{n}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn spawn_one_shot_http_raw(
+        handler: impl FnOnce(Vec<u8>, TcpStream) + Send + 'static,
+    ) -> (u16, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 8192];
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                loop {
+                    match stream.read(&mut tmp) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&tmp[..n]);
+                            if let Some(head_end) = find_header_end(&buf) {
+                                let head = String::from_utf8_lossy(&buf[..head_end]);
+                                let cl = head
+                                    .lines()
+                                    .find_map(|l| {
+                                        let (k, v) = l.split_once(':')?;
+                                        k.eq_ignore_ascii_case("content-length")
+                                            .then(|| v.trim().parse::<usize>().ok())
+                                            .flatten()
+                                    })
+                                    .unwrap_or(0);
+                                if buf.len() >= head_end + cl {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                handler(buf, stream);
+            }
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn body_file_handle_streams_confined_clip_bytes_and_multipart_over_loopback() {
+        use hikari_api::clip_store::ClipCommit;
+
+        let dir = temp_clip_dir("stream");
+        let store = ClipStore::with_limit(dir.clone(), 4 * 1024 * 1024);
+        let payload: Vec<u8> = (0..(150 * 1024)).map(|i| (i % 251) as u8).collect();
+        let meta = store
+            .put_bytes(
+                &payload,
+                ClipCommit {
+                    extension: "mp4".to_owned(),
+                    mime_type: "video/mp4".to_owned(),
+                    duration_ms: 4200,
+                    renderer: Some("libass".to_owned()),
+                    width: Some(1280),
+                    height: Some(720),
+                },
+            )
+            .unwrap();
+
+        let (port, server) = spawn_one_shot_http_raw({
+            let expected = payload.clone();
+            move |req, mut stream| {
+                let head_end = find_header_end(&req).unwrap();
+                let head = String::from_utf8_lossy(&req[..head_end]);
+                assert!(head.contains("POST /upload/v1beta/files?upload_id=u1 HTTP/1.1"));
+                assert!(head.contains("x-goog-api-key: sk-gem-secret"));
+                assert!(head.contains(&format!("content-length: {}", expected.len())));
+                assert_eq!(&req[head_end..], expected.as_slice());
+                let resp_body = r#"{"file":{"name":"files/abc","uri":"https://example.invalid/files/abc","state":"ACTIVE"}}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut gemini = crate::providers::preset_provider(Preset::Gemini, "gem", "Gemini");
+        gemini.base_url = format!("http://127.0.0.1:{port}/v1beta");
+        let target = relay_target_for_provider(&gemini, "sk-gem-secret".to_owned()).unwrap();
+        let relay = HttpRelay::with_system_network(Arc::new(move |_| Ok(target.clone())))
+            .with_clip_store(store.clone(), None);
+
+        let out = run_relay(
+            &relay,
+            json!({
+                "stream": "gem-upload",
+                "target": { "kind": "provider", "id": "gem" },
+                "method": "POST",
+                "url": format!("http://127.0.0.1:{port}/upload/v1beta/files?upload_id=u1"),
+                "headers": [
+                    ["x-goog-api-key", KEY_PLACEHOLDER],
+                    ["x-goog-upload-command", "upload, finalize"],
+                ],
+                "bodyFileHandle": meta.clip_id,
+            }),
+        );
+        server.join().unwrap();
+        assert!(out.result.is_ok(), "unexpected error: {:?}", out.result);
+        assert_eq!(out.status, Some(200));
+        assert!(String::from_utf8_lossy(&out.body).contains("files/abc"));
+
+        let slice_prefix = b"--bnd\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\n";
+        let slice_suffix = b"\r\n--bnd--\r\n";
+        let expected_slice = [
+            slice_prefix.as_slice(),
+            &payload[100..228],
+            slice_suffix.as_slice(),
+        ]
+        .concat();
+        let (port2, server2) = spawn_one_shot_http_raw(move |req, mut stream| {
+            let head_end = find_header_end(&req).unwrap();
+            assert_eq!(&req[head_end..], expected_slice.as_slice());
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{\"id\":\"file_1\"}");
+        });
+        let base2 = Url::parse(&format!("http://127.0.0.1:{port2}/v1")).unwrap();
+        let relay2 = HttpRelay::with_system_network(Arc::new(move |_| {
+            let mut t = RelayTarget::new(base2.clone(), "sk-openai");
+            t.allow_body_file = true;
+            Ok(t)
+        }))
+        .with_clip_store(store, None);
+        let out2 = run_relay(
+            &relay2,
+            json!({
+                "stream": "oa-mp",
+                "target": { "kind": "provider", "id": "oa" },
+                "method": "POST",
+                "url": format!("http://127.0.0.1:{port2}/v1/files"),
+                "headers": [["content-type", "multipart/form-data; boundary=bnd"]],
+                "bodyFileHandle": meta.clip_id,
+                "bodyFileOffset": 100,
+                "bodyFileLength": 128,
+                "bodyPrefix": hikari_base64::encode(slice_prefix),
+                "bodySuffix": hikari_base64::encode(slice_suffix),
+            }),
+        );
+        server2.join().unwrap();
+        assert!(out2.result.is_ok(), "unexpected error: {:?}", out2.result);
+        assert_eq!(out2.body, br#"{"id":"file_1"}"#);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn body_file_handle_rejects_raw_paths_traversal_symlinks_excluded_and_oversized() {
+        use hikari_api::clip_store::{CLIP_URI_PREFIX, ClipCommit, ClipMetadata};
+
+        let dir = temp_clip_dir("security");
+        let outside = temp_clip_dir("outside");
+        let secret_file = outside.join("secret.mp4");
+        fs::write(&secret_file, b"top-secret-bytes").unwrap();
+
+        let store = ClipStore::with_limit(dir.clone(), 4096);
+        let big = store
+            .put_bytes(
+                &[0x42u8; 256],
+                ClipCommit {
+                    extension: "wav".to_owned(),
+                    mime_type: "audio/wav".to_owned(),
+                    duration_ms: 1000,
+                    renderer: None,
+                    width: None,
+                    height: None,
+                },
+            )
+            .unwrap();
+
+        let base = Url::parse("http://127.0.0.1:1/v1").unwrap();
+        let base_c = base.clone();
+        let relay = HttpRelay::with_system_network(Arc::new(move |_| {
+            let mut t = RelayTarget::new(base_c.clone(), "sk-test");
+            t.allow_body_file = true;
+            Ok(t)
+        }))
+        .with_max_upload_bytes(128)
+        .with_clip_store(store.clone(), None);
+
+        for bad_handle in [
+            "/etc/passwd",
+            "../outside/secret.mp4",
+            "sub/deadbeef1234",
+            "deadbeef.mp4",
+            "-badhandle1234",
+            "short",
+            "missingclip12345",
+        ] {
+            let out = run_relay(
+                &relay,
+                json!({
+                    "stream": "bad",
+                    "target": { "kind": "provider", "id": "p" },
+                    "method": "POST",
+                    "url": "http://127.0.0.1:1/v1/files",
+                    "bodyFileHandle": bad_handle,
+                }),
+            );
+            let (code, _, data) = out.result.expect_err(&format!("must reject {bad_handle}"));
+            assert_eq!(code, rpc::PROVIDER_FAILED);
+            assert_eq!(data["kind"], json!("rejected"), "handle={bad_handle}");
+        }
+
+        let oversized = run_relay(
+            &relay,
+            json!({
+                "stream": "big",
+                "target": { "kind": "provider", "id": "p" },
+                "method": "POST",
+                "url": "http://127.0.0.1:1/v1/files",
+                "bodyFileHandle": big.clip_id,
+            }),
+        );
+        assert_eq!(oversized.result.unwrap_err().2["kind"], json!("rejected"));
+
+        let combined = run_relay(
+            &relay,
+            json!({
+                "stream": "both",
+                "target": { "kind": "provider", "id": "p" },
+                "method": "POST",
+                "url": "http://127.0.0.1:1/v1/files",
+                "body": hikari_base64::encode(b"abc"),
+                "bodyFileHandle": big.clip_id,
+            }),
+        );
+        assert_eq!(combined.result.unwrap_err().0, rpc::INVALID_PARAMS);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let sym_id = "symclip012345678";
+            let meta = ClipMetadata {
+                clip_id: sym_id.to_owned(),
+                uri: format!("{CLIP_URI_PREFIX}{sym_id}"),
+                mime_type: "video/mp4".to_owned(),
+                extension: "mp4".to_owned(),
+                duration_ms: 1000,
+                bytes: 16,
+                renderer: None,
+                width: None,
+                height: None,
+                created_at_ms: 1,
+                last_accessed_ms: 1,
+            };
+            fs::write(
+                dir.join(format!("{sym_id}.meta.json")),
+                serde_json::to_vec(&meta).unwrap(),
+            )
+            .unwrap();
+            symlink(&secret_file, dir.join(format!("{sym_id}.mp4"))).unwrap();
+
+            let sym_out = run_relay(
+                &relay,
+                json!({
+                    "stream": "sym",
+                    "target": { "kind": "provider", "id": "p" },
+                    "method": "POST",
+                    "url": "http://127.0.0.1:1/v1/files",
+                    "bodyFileHandle": sym_id,
+                }),
+            );
+            assert_eq!(sym_out.result.unwrap_err().2["kind"], json!("rejected"));
+        }
+
+        let small = store
+            .put_bytes(
+                b"ok",
+                ClipCommit {
+                    extension: "wav".to_owned(),
+                    mime_type: "audio/wav".to_owned(),
+                    duration_ms: 100,
+                    renderer: None,
+                    width: None,
+                    height: None,
+                },
+            )
+            .unwrap();
+        let base_ex = base.clone();
+        let excluded_relay = HttpRelay::with_system_network(Arc::new(move |_| {
+            let mut t = RelayTarget::new(base_ex.clone(), "sk-test");
+            t.allow_body_file = true;
+            Ok(t)
+        }))
+        .with_clip_store(store, Some(Arc::new(|| vec!["*.wav".to_owned()])));
+        let ex_out = run_relay(
+            &excluded_relay,
+            json!({
+                "stream": "ex",
+                "target": { "kind": "provider", "id": "p" },
+                "method": "POST",
+                "url": "http://127.0.0.1:1/v1/files",
+                "bodyFileHandle": small.clip_id,
+            }),
+        );
+        assert_eq!(ex_out.result.unwrap_err().2["kind"], json!("rejected"));
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn relay_blocks_raw_dot_segments_narrowed_upload_prefix_methods_and_non_provider_targets() {
+        use hikari_api::clip_store::ClipCommit;
+
+        let dir = temp_clip_dir("adr0029");
+        let store = ClipStore::with_limit(dir.clone(), 4096);
+        let clip = store
+            .put_bytes(
+                b"clip-bytes",
+                ClipCommit {
+                    extension: "mp4".to_owned(),
+                    mime_type: "video/mp4".to_owned(),
+                    duration_ms: 500,
+                    renderer: None,
+                    width: None,
+                    height: None,
+                },
+            )
+            .unwrap();
+
+        let mut gemini = crate::providers::preset_provider(Preset::Gemini, "gem", "Gemini");
+        gemini.base_url = "http://127.0.0.1:1/v1beta".to_owned();
+        let gem_target = relay_target_for_provider(&gemini, "sk-gem".to_owned()).unwrap();
+        let gem_relay = HttpRelay::with_system_network(Arc::new(move |_| Ok(gem_target.clone())))
+            .with_clip_store(store.clone(), None);
+
+        for bad_url in [
+            "http://127.0.0.1:1/upload/v1beta/../v1beta/files",
+            "http://127.0.0.1:1/v1beta/./models",
+            "http://127.0.0.1:1/v1beta\\..\\v1beta/models",
+            "http://127.0.0.1:1/upload/v1beta/other",
+        ] {
+            let out = run_relay(
+                &gem_relay,
+                json!({
+                    "stream": "trav",
+                    "target": { "kind": "provider", "id": "gem" },
+                    "method": "POST",
+                    "url": bad_url,
+                    "bodyFileHandle": clip.clip_id,
+                }),
+            );
+            let (code, _, data) = out.result.expect_err(&format!("must reject {bad_url}"));
+            assert_eq!(code, rpc::PROVIDER_FAILED);
+            assert_eq!(data["kind"], json!("rejected"), "url={bad_url}");
+        }
+
+        for disallowed_method in ["GET", "HEAD", "DELETE"] {
+            let out = run_relay(
+                &gem_relay,
+                json!({
+                    "stream": "meth",
+                    "target": { "kind": "provider", "id": "gem" },
+                    "method": disallowed_method,
+                    "url": "http://127.0.0.1:1/upload/v1beta/files",
+                    "bodyFileHandle": clip.clip_id,
+                }),
+            );
+            assert_eq!(
+                out.result.unwrap_err().2["kind"],
+                json!("rejected"),
+                "method={disallowed_method}"
+            );
+        }
+
+        let reg = Url::parse("http://127.0.0.1:1").unwrap();
+        let search_keys = Arc::new(Mutex::new(SearchKeys::new(MemKeys::default())));
+        let targets = with_search_targets(
+            with_registry_targets(
+                Arc::new(|_| Err(AiError::with_detail(ErrorKind::Rejected, "unknown"))),
+                reg.clone(),
+            ),
+            search_keys,
+            Arc::new(|_| {
+                Some(SearchAccess {
+                    typed_key: Some("sk-search".to_owned()),
+                })
+            }),
+        );
+        let non_provider_relay =
+            HttpRelay::with_system_network(targets).with_clip_store(store, None);
+
+        let npm_get = run_relay(
+            &non_provider_relay,
+            json!({
+                "stream": "npm-exfil",
+                "target": { "kind": "npm" },
+                "method": "GET",
+                "url": format!("{reg}/pkg"),
+                "bodyFileHandle": clip.clip_id,
+            }),
+        );
+        assert_eq!(npm_get.result.unwrap_err().2["kind"], json!("rejected"));
+
+        let search_post = run_relay(
+            &non_provider_relay,
+            json!({
+                "stream": "search-exfil",
+                "target": { "kind": "search", "id": "brave" },
+                "method": "POST",
+                "url": "https://api.search.brave.com/res/v1/web/search",
+                "bodyFileHandle": clip.clip_id,
+            }),
+        );
+        assert_eq!(search_post.result.unwrap_err().2["kind"], json!("rejected"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_body_file_nofollow_rejects_symlinks_and_fifos_without_blocking() {
+        use std::os::unix::fs::symlink;
+        use std::process::Command;
+
+        let dir = temp_clip_dir("nofollow");
+        let target = dir.join("real.mp4");
+        fs::write(&target, b"regular-video").unwrap();
+        let link = dir.join("link.mp4");
+        symlink(&target, &link).unwrap();
+
+        let fifo = dir.join("pipe.mp4");
+        let status = Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo available on unix");
+        assert!(status.success());
+
+        assert!(open_body_file_nofollow(&link).is_err());
+
+        let fifo_opened = open_body_file_nofollow(&fifo);
+        if let Ok(file) = fifo_opened {
+            assert!(!file.metadata().unwrap().file_type().is_file());
+        }
+
+        let fifo_resolver: BodyFileResolver = Arc::new({
+            let fifo = fifo.clone();
+            move |_| {
+                Ok(ResolvedBodyFile {
+                    path: fifo.clone(),
+                    size: 0,
+                })
+            }
+        });
+        let err = prepare_streamed_body_file(
+            fifo_resolver.as_ref(),
+            BodyFileSpec {
+                handle: "validclip1234567".to_owned(),
+                offset: 0,
+                length: None,
+                prefix: Vec::new(),
+                suffix: Vec::new(),
+            },
+            1024,
+        )
+        .err()
+        .expect("FIFO must be rejected");
+        assert_eq!(err.kind, ErrorKind::Rejected);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

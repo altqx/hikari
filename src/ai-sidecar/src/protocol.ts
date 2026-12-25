@@ -419,6 +419,14 @@ export interface HttpRequestParams {
     headers: [string, string][];
     /** Base64. */
     body?: string;
+    /** Opaque ClipStore handle streamed directly from Rust without base64 over IPC. */
+    bodyFileHandle?: string;
+    bodyFileOffset?: number;
+    bodyFileLength?: number;
+    /** Base64 preamble written before bodyFileHandle bytes. */
+    bodyPrefix?: string;
+    /** Base64 epilogue written after bodyFileHandle bytes. */
+    bodySuffix?: string;
 }
 
 export interface HttpResponseParams {

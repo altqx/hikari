@@ -1,18 +1,83 @@
 import type OpenAI from "openai";
 
+import { uploadMultipartFileHandle } from "../http";
 import { cacheControl, markLast, marksCache, prefixTexts, sortedTools, usage } from "./cache";
-import { catalogueModels } from "./catalogue";
+import { catalogueModels, isAstraVideoModel } from "./catalogue";
 import { type Client, type ClientOptions, messageInside } from "./client";
 import { type Collector, type Placement, schemaObject } from "./collector";
-import { kKeyPlaceholder } from "./relay";
 import { ProviderError, streamError, wrapsProviderError } from "./errors";
+import { kKeyPlaceholder } from "./relay";
 import { sdk as loadSdk } from "./sdks";
 import { nativeSearch } from "./search";
-import type { Message, Part, ProviderConfig, Request, StopReason } from "./types";
+import type { AudioPart, Message, Part, ProviderConfig, Request, StopReason, VideoPart, VideoReadCall } from "./types";
 
 type Json = Record<string, unknown>;
 
 const dataUrl = (part: Extract<Part, { type: "image" }>) => `data:${part.mediaType};base64,${part.base64}`;
+
+function audioFormatOf(mimeType: string): string {
+    const lower = mimeType.toLowerCase().split(";")[0]!.trim();
+    if (lower === "audio/mpeg" || lower === "audio/mp3")
+        return "mp3";
+    if (lower === "audio/wav" || lower === "audio/x-wav" || lower === "audio/wave")
+        return "wav";
+    if (lower === "audio/ogg" || lower === "audio/opus")
+        return "ogg";
+    if (lower === "audio/flac")
+        return "flac";
+    if (lower === "audio/mp4" || lower === "audio/m4a")
+        return "m4a";
+    if (lower === "audio/webm")
+        return "webm";
+    return "wav";
+}
+
+function fileExtensionOf(mimeType: string, fallback: string): string {
+    const lower = mimeType.toLowerCase().split(";")[0]!.trim();
+    if (lower === "video/mp4")
+        return "mp4";
+    if (lower === "video/webm")
+        return "webm";
+    if (lower === "audio/wav" || lower === "audio/x-wav")
+        return "wav";
+    if (lower === "audio/mpeg" || lower === "audio/mp3")
+        return "mp3";
+    if (lower === "audio/ogg" || lower === "audio/opus")
+        return "ogg";
+    if (lower === "audio/mp4" || lower === "audio/m4a")
+        return "m4a";
+    return fallback;
+}
+
+function formatDurationLabel(ms: number | undefined): string {
+    if (ms === undefined || !Number.isFinite(ms))
+        return "unknown duration";
+    return `${(ms / 1000).toFixed(2)}s`;
+}
+
+function formatTimestamp(ms: number): string {
+    const clamped = Math.max(0, Math.round(ms));
+    const minutes = Math.floor(clamped / 60_000);
+    const seconds = ((clamped % 60_000) / 1000).toFixed(3).padStart(6, "0");
+    return `${String(minutes).padStart(2, "0")}:${seconds}`;
+}
+
+function fallbackBlocksForVideo(part: VideoPart, imageBlock: (mediaType: string, base64: string) => Json,
+    textBlock: (text: string) => Json): Json[] {
+    const blocks: Json[] = [];
+    const header = `[Video attachment (${part.mimeType}, ${formatDurationLabel(part.durationMs)}) — represented as filmstrip frames]`;
+    blocks.push(textBlock(header));
+    if (part.fallbackFrames?.length) {
+        for (let i = 0; i < part.fallbackFrames.length; ++i) {
+            const frame = part.fallbackFrames[i]!;
+            blocks.push(textBlock(`[Frame ${i + 1}/${part.fallbackFrames.length} @ ${formatTimestamp(frame.timestampMs)}]`));
+            blocks.push(imageBlock(frame.mediaType, frame.base64));
+        }
+    }
+    if (part.audioPeaksSummary)
+        blocks.push(textBlock(part.audioPeaksSummary));
+    return blocks;
+}
 
 function sdk({ config, fetch }: ClientOptions): OpenAI {
     const openRouter = config.preset === "openrouter";
@@ -79,6 +144,22 @@ function chatMessages(request: Request, markCache: boolean): Json[] {
                 return [{ type: "text", text: p.text }];
             if (p.type === "image")
                 return [{ type: "image_url", image_url: { url: dataUrl(p) } }];
+            if (p.type === "audio") {
+                if (p.data)
+                    return [{ type: "input_audio", input_audio: { data: p.data, format: audioFormatOf(p.mimeType) } }];
+                const summary = p.audioPeaksSummary
+                    ?? `[Audio attachment (${p.mimeType}, ${formatDurationLabel(p.durationMs)}) — inline data unavailable]`;
+                return [{ type: "text", text: summary }];
+            }
+            if (p.type === "video") {
+                if (p.data)
+                    return [{ type: "video_url", video_url: { url: `data:${p.mimeType};base64,${p.data}` } }];
+                return fallbackBlocksForVideo(
+                    p,
+                    (mediaType, base64) => ({ type: "image_url", image_url: { url: `data:${mediaType};base64,${base64}` } }),
+                    (text) => ({ type: "text", text }),
+                );
+            }
             return [];
         });
         if (content.length)
@@ -165,34 +246,196 @@ function chatClient(options: ClientOptions): Client {
     };
 }
 
-function responsesInput(messages: Message[], context: string | undefined): Json[] {
+async function uploadOpenAiFile(
+    options: ClientOptions,
+    part: AudioPart | VideoPart,
+    signal: AbortSignal,
+): Promise<string> {
+    if (!options.relay || !options.target)
+        throw new ProviderError("rejected", "fileHandle upload requires an active relay target");
+    if (!part.fileHandle)
+        throw new ProviderError("rejected", "fileHandle is required for streamed file upload");
+    const cacheKey = `${options.config.id}\0openai\0${part.fileHandle}`;
+    const cached = options.uploadedFiles?.get(cacheKey);
+    if (cached)
+        return cached;
+    const ext = fileExtensionOf(part.mimeType, part.type === "audio" ? "wav" : "mp4");
+    const base = options.config.baseUrl.replace(/\/+$/, "");
+    const res = await uploadMultipartFileHandle(options.relay, {
+        target: options.target,
+        url: `${base}/files`,
+        headers: [["authorization", `Bearer ${kKeyPlaceholder}`]],
+        fields: { purpose: "user_data" },
+        fileFieldName: "file",
+        fileName: `${part.fileHandle}.${ext}`,
+        mimeType: part.mimeType,
+        fileHandle: part.fileHandle,
+    }, signal);
+    const parsed = JSON.parse(res.text || "{}") as { id?: unknown };
+    if (typeof parsed.id !== "string" || !parsed.id)
+        throw new ProviderError("malformed", "OpenAI Files API returned no file id");
+    options.uploadedFiles?.set(cacheKey, parsed.id);
+    return parsed.id;
+}
+
+function parseVideoReadCall(item: Json, fallbackExecution: "client" | "server"): VideoReadCall | undefined {
+    const callId = typeof item.call_id === "string" ? item.call_id : "";
+    if (!callId)
+        return undefined;
+    const execution = item.execution === "server" ? "server" : item.execution === "client" ? "client" : fallbackExecution;
+    const rawModalities = Array.isArray(item.modalities)
+        ? item.modalities.filter((m): m is "frames" | "audio" => m === "frames" || m === "audio")
+        : [];
+    const modalities: ("frames" | "audio")[] = rawModalities.length > 0 ? rawModalities : ["frames"];
+    const framesObj = typeof item.frames === "object" && item.frames !== null ? item.frames as Json : undefined;
+    const cropObj = typeof framesObj?.crop === "object" && framesObj.crop !== null ? framesObj.crop as Json : undefined;
+    const sizeObj = typeof framesObj?.size === "object" && framesObj.size !== null ? framesObj.size as Json : undefined;
+    const frames = framesObj
+        ? {
+            fps: typeof framesObj.fps === "number" && framesObj.fps > 0 ? framesObj.fps : 1,
+            ...(cropObj && typeof cropObj.x === "number" && typeof cropObj.y === "number"
+                && typeof cropObj.width === "number" && typeof cropObj.height === "number"
+                ? { crop: { x: cropObj.x, y: cropObj.y, width: cropObj.width, height: cropObj.height } }
+                : {}),
+            ...(sizeObj && typeof sizeObj.width === "number" && typeof sizeObj.height === "number"
+                ? { size: { width: sizeObj.width, height: sizeObj.height } }
+                : {}),
+        }
+        : undefined;
+    return {
+        type: "videoReadCall",
+        id: typeof item.id === "string" && item.id ? item.id : callId,
+        callId,
+        execution,
+        ...(typeof item.video_id === "string" ? { videoId: item.video_id } : {}),
+        ...(typeof item.file_id === "string" ? { fileId: item.file_id } : {}),
+        startSeconds: typeof item.start_seconds === "number" ? item.start_seconds : 0,
+        endSeconds: typeof item.end_seconds === "number" ? item.end_seconds : 0,
+        modalities,
+        ...(frames ? { frames } : {}),
+    };
+}
+
+interface ResponsesBuildResult {
+    input: Json[];
+    videoReadExecution?: "client" | "server";
+}
+
+async function responsesInput(
+    options: ClientOptions,
+    request: Request,
+    signal: AbortSignal,
+): Promise<ResponsesBuildResult> {
+    const astra = isAstraVideoModel(request.model);
+    const openRouter = options.config.preset === "openrouter";
     const input: Json[] = [];
-    if (context)
-        input.push({ role: "developer", content: [{ type: "input_text", text: context }] });
-    for (const message of messages) {
+    let videoReadExecution: "client" | "server" | undefined;
+    let videoSeq = 0;
+
+    if (request.context)
+        input.push({ role: "developer", content: [{ type: "input_text", text: request.context }] });
+
+    for (const message of request.messages) {
         if (message.author === "assistant") {
             for (const p of message.parts) {
-                if (p.type === "text")
+                if (p.type === "text") {
                     input.push({ role: "assistant", content: [{ type: "output_text", text: p.text }] });
-                else if (p.type === "toolCall")
+                } else if (p.type === "toolCall") {
                     input.push({ type: "function_call", call_id: p.id, name: p.name, arguments: p.argumentsJson });
+                } else if (p.type === "videoReadCall") {
+                    input.push({
+                        type: "video_read_call",
+                        id: p.id,
+                        call_id: p.callId,
+                        execution: p.execution,
+                        status: "completed",
+                        start_seconds: p.startSeconds,
+                        end_seconds: p.endSeconds,
+                        modalities: p.modalities,
+                        ...(p.videoId ? { video_id: p.videoId } : {}),
+                        ...(p.fileId ? { file_id: p.fileId } : {}),
+                        ...(p.frames ? { frames: p.frames } : {}),
+                    });
+                }
             }
             continue;
         }
-        for (const p of message.parts)
-            if (p.type === "toolResult")
+        for (const p of message.parts) {
+            if (p.type === "toolResult") {
                 input.push({ type: "function_call_output", call_id: p.callId, output: p.content });
-        const content = message.parts.flatMap((p): Json[] => {
-            if (p.type === "text")
-                return [{ type: "input_text", text: p.text }];
-            if (p.type === "image")
-                return [{ type: "input_image", image_url: dataUrl(p) }];
-            return [];
-        });
+            } else if (p.type === "videoReadOutput") {
+                const outputPayload: Json | string = p.error !== undefined
+                    ? p.error
+                    : {
+                        ...(p.frames
+                            ? {
+                                frames: p.frames.map((f) => ({
+                                    timestamp_seconds: f.timestampSeconds,
+                                    image_url: f.imageUrl,
+                                })),
+                            }
+                            : {}),
+                        ...(p.audio
+                            ? { audio: { start_seconds: p.audio.startSeconds, audio_url: p.audio.audioUrl } }
+                            : {}),
+                    };
+                input.push({
+                    type: "video_read_call_output",
+                    call_id: p.callId,
+                    execution: p.execution,
+                    status: "completed",
+                    output: outputPayload,
+                });
+            }
+        }
+        const content: Json[] = [];
+        for (const p of message.parts) {
+            if (p.type === "text") {
+                content.push({ type: "input_text", text: p.text });
+            } else if (p.type === "image") {
+                content.push({ type: "input_image", image_url: dataUrl(p) });
+            } else if (p.type === "audio") {
+                if (p.fileId) {
+                    content.push({ type: "input_audio", file_id: p.fileId });
+                } else if (p.data) {
+                    content.push({ type: "input_audio", audio_url: `data:${p.mimeType};base64,${p.data}` });
+                } else if (p.fileHandle && options.relay && options.target) {
+                    const fileId = await uploadOpenAiFile(options, p, signal);
+                    content.push({ type: "input_audio", file_id: fileId });
+                } else {
+                    content.push({
+                        type: "input_text",
+                        text: p.audioPeaksSummary
+                            ?? `[Audio attachment (${p.mimeType}, ${formatDurationLabel(p.durationMs)})]`,
+                    });
+                }
+            } else if (p.type === "video") {
+                if (astra) {
+                    const wantsServer = p.execution === "server" || (Boolean(p.fileId) && p.execution !== "client" && !p.videoId);
+                    const mode: "client" | "server" = videoReadExecution ?? (wantsServer ? "server" : "client");
+                    videoReadExecution = mode;
+                    if (mode === "client") {
+                        const videoId = p.videoId ?? p.fileHandle ?? `video_${videoSeq++}`;
+                        content.push({ type: "input_video_reference", execution: "client", video_id: videoId });
+                    } else {
+                        const fileId = p.fileId ?? await uploadOpenAiFile(options, p, signal);
+                        content.push({ type: "input_video_reference", execution: "server", file_id: fileId });
+                    }
+                } else if (openRouter && p.data) {
+                    content.push({ type: "input_video", video_url: `data:${p.mimeType};base64,${p.data}` });
+                } else {
+                    content.push(...fallbackBlocksForVideo(
+                        p,
+                        (mediaType, base64) => ({ type: "input_image", image_url: `data:${mediaType};base64,${base64}` }),
+                        (text) => ({ type: "input_text", text }),
+                    ));
+                }
+            }
+        }
         if (content.length)
             input.push({ role: "user", content });
     }
-    return input;
+    return { input, videoReadExecution };
 }
 
 function responsesClient(options: ClientOptions): Client {
@@ -200,8 +443,9 @@ function responsesClient(options: ClientOptions): Client {
     return {
         models: (signal) => models(client, signal),
         async complete(request, out, signal) {
+            const built = await responsesInput(options, request, signal);
             const body: Json = {
-                model: request.model, input: responsesInput(request.messages, request.context), stream: true, store: false,
+                model: request.model, input: built.input, stream: true, store: false,
             };
             if (request.system)
                 body.instructions = request.system;
@@ -213,6 +457,8 @@ function responsesClient(options: ClientOptions): Client {
                 type: "function", name: t.name, description: t.description,
                 parameters: schemaObject(t.parametersJson), strict: false,
             }));
+            if (built.videoReadExecution)
+                tools.push({ type: "video_read", execution: built.videoReadExecution });
             if (nativeSearch(options.config, request)) {
                 tools.push({ type: "web_search" });
                 body.include = ["web_search_call.action.sources"];
@@ -249,6 +495,16 @@ function responsesClient(options: ClientOptions): Client {
                     }
                     case "response.output_item.done": {
                         const item = (event.item ?? {}) as Json;
+                        if (item.type === "video_read_call") {
+                            if (built.videoReadExecution === "client") {
+                                const call = parseVideoReadCall(item, "client");
+                                if (call && call.execution === "client") {
+                                    hasCalls = true;
+                                    out.addVideoReadCall(call);
+                                }
+                            }
+                            break;
+                        }
                         const action = (item.action ?? {}) as Json;
                         if (item.type !== "web_search_call")
                             break;

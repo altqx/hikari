@@ -13,6 +13,11 @@ export interface RelayRequest {
     url: string;
     headers: [string, string][];
     body?: Uint8Array;
+    bodyFileHandle?: string;
+    bodyFileOffset?: number;
+    bodyFileLength?: number;
+    bodyPrefix?: Uint8Array;
+    bodySuffix?: Uint8Array;
 }
 
 export interface RelayResponse {
@@ -151,11 +156,16 @@ export class LinkRelay implements Relay {
                         body.enqueue(bytes);
                 },
             });
+            const encodeBytes = (bytes: Uint8Array) =>
+                Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
             const params: HttpRequestParams = {
                 stream, target: request.target, method: request.method, url: request.url, headers: request.headers,
-                ...(request.body?.length
-                    ? { body: Buffer.from(request.body.buffer, request.body.byteOffset, request.body.byteLength).toString("base64") }
-                    : {}),
+                ...(request.body?.length ? { body: encodeBytes(request.body) } : {}),
+                ...(request.bodyFileHandle ? { bodyFileHandle: request.bodyFileHandle } : {}),
+                ...(request.bodyFileOffset !== undefined ? { bodyFileOffset: request.bodyFileOffset } : {}),
+                ...(request.bodyFileLength !== undefined ? { bodyFileLength: request.bodyFileLength } : {}),
+                ...(request.bodyPrefix?.length ? { bodyPrefix: encodeBytes(request.bodyPrefix) } : {}),
+                ...(request.bodySuffix?.length ? { bodySuffix: encodeBytes(request.bodySuffix) } : {}),
             };
             this.peer.request(Method.httpRequest, params, cancel.signal).then(
                 () => {

@@ -22,6 +22,7 @@ const kDroppedResponseHeaders = new Set(["content-encoding", "content-length", "
 export class TestRelay implements Relay {
     key = kKey;
     sent: RelayRequest[] = [];
+    files = new Map<string, Uint8Array>();
 
     async send(request: RelayRequest, signal: AbortSignal): Promise<RelayResponse> {
         this.sent.push(request);
@@ -30,9 +31,25 @@ export class TestRelay implements Relay {
                 return [[name, value]];
             return this.key ? [[name, value.replaceAll(kKeyPlaceholder, this.key)]] : [];
         });
+        let body: Uint8Array | undefined = request.body;
+        if (request.bodyFileHandle) {
+            const fileBytes = this.files.get(request.bodyFileHandle);
+            if (!fileBytes)
+                throw new ProviderError("rejected", `unknown bodyFileHandle ${request.bodyFileHandle}`);
+            const offset = request.bodyFileOffset ?? 0;
+            const length = request.bodyFileLength ?? (fileBytes.byteLength - offset);
+            const slice = fileBytes.subarray(offset, offset + length);
+            const prefix = request.bodyPrefix ?? new Uint8Array(0);
+            const suffix = request.bodySuffix ?? new Uint8Array(0);
+            const combined = new Uint8Array(prefix.byteLength + slice.byteLength + suffix.byteLength);
+            combined.set(prefix, 0);
+            combined.set(slice, prefix.byteLength);
+            combined.set(suffix, prefix.byteLength + slice.byteLength);
+            body = combined;
+        }
         let response: Response;
         try {
-            response = await fetch(request.url, { method: request.method, headers, body: request.body, redirect: "manual", signal });
+            response = await fetch(request.url, { method: request.method, headers, body, redirect: "manual", signal });
         } catch (error) {
             if (signal.aborted)
                 throw new ProviderError("cancelled");
@@ -66,8 +83,10 @@ export class RelayPlayer {
         const controller = new AbortController();
         this.running.set(id, controller);
         const body = params.body ? new Uint8Array(Buffer.from(params.body, "base64")) : undefined;
+        const bodyPrefix = params.bodyPrefix ? new Uint8Array(Buffer.from(params.bodyPrefix, "base64")) : undefined;
+        const bodySuffix = params.bodySuffix ? new Uint8Array(Buffer.from(params.bodySuffix, "base64")) : undefined;
         try {
-            const response = await this.relay.send({ ...params, body }, controller.signal);
+            const response = await this.relay.send({ ...params, body, bodyPrefix, bodySuffix }, controller.signal);
             this.feed({ jsonrpc: "2.0", method: Method.httpResponse,
                 params: { stream: params.stream, status: response.status, headers: response.headers } });
             for await (const chunk of response.body)
@@ -96,6 +115,8 @@ export class Harness {
     relay = new TestRelay();
     idleTimeoutMs?: number;
     clock = 0;
+    sleptMs: number[] = [];
+    inlineMediaLimitBytes?: number;
     private nextStream = 1;
 
     install(): this {
@@ -104,13 +125,24 @@ export class Harness {
             this.relay = new TestRelay();
             this.idleTimeoutMs = undefined;
             this.clock = 0;
+            this.sleptMs = [];
+            this.inlineMediaLimitBytes = undefined;
         });
         afterEach(() => this.mock.stop());
         return this;
     }
 
     service(wire: Wire, baseUrl = this.mock.base, preset = kPresetOf[wire]): ProviderService {
-        const service = new ProviderService({ relay: this.relay, idleTimeoutMs: this.idleTimeoutMs, now: () => this.clock });
+        const service = new ProviderService({
+            relay: this.relay,
+            idleTimeoutMs: this.idleTimeoutMs,
+            now: () => this.clock,
+            sleep: async (ms) => {
+                this.sleptMs.push(ms);
+                this.clock += ms;
+            },
+            inlineMediaLimitBytes: this.inlineMediaLimitBytes,
+        });
         service.set({ providers: [{ id: "mock", preset, wire, baseUrl }] });
         return service;
     }

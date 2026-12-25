@@ -122,3 +122,29 @@ test("relayFetch passes a Uint8Array body without copying its backing buffer", a
     expect(sentBody!.byteOffset).toBe(payload.byteOffset);
     expect(sentBody!.byteLength).toBe(payload.byteLength);
 });
+
+test("LinkRelay forwards opaque bodyFileHandle and framing without inline body", async () => {
+    const l = link();
+    const relay = new LinkRelay(new Peer((line) => l.sent.push(JSON.parse(line)), () => {}));
+    const controller = new AbortController();
+    void relay.send({
+        target: { kind: "provider", id: "gem" },
+        method: "POST",
+        url: "https://generativelanguage.googleapis.com/upload/v1beta/files",
+        headers: [["content-type", "video/mp4"]],
+        bodyFileHandle: "clip0123456789ab",
+        bodyFileOffset: 64,
+        bodyFileLength: 512,
+        bodyPrefix: new TextEncoder().encode("--pre"),
+        bodySuffix: new TextEncoder().encode("--suf"),
+    }, controller.signal).catch(() => {});
+    expect(await waitFor(() => l.request() !== undefined)).toBe(true);
+    const { params } = l.request()!;
+    expect(params.body).toBeUndefined();
+    expect(params.bodyFileHandle).toBe("clip0123456789ab");
+    expect(params.bodyFileOffset).toBe(64);
+    expect(params.bodyFileLength).toBe(512);
+    expect(Buffer.from(params.bodyPrefix, "base64").toString()).toBe("--pre");
+    expect(Buffer.from(params.bodySuffix, "base64").toString()).toBe("--suf");
+    controller.abort();
+});

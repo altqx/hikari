@@ -1,5 +1,6 @@
 import { anthropicClient } from "./anthropic";
 import { prefixTexts, sortedTools, withCaching } from "./cache";
+import { inferModelCapabilities } from "./catalogue";
 import type { Client, ClientOptions } from "./client";
 import { Collector } from "./collector";
 import { ProviderError, providerErrorOf } from "./errors";
@@ -8,7 +9,7 @@ import { openAiClient } from "./openai";
 import { type ImageBudget, kDefaultImageBudget, kImageBudgets } from "../tools/images";
 import { type Relay, relayFetch } from "./relay";
 import { kSchemas, type Schema, validate } from "./schema";
-import type { CompleteParams, ConversationEndParams, Finished, ModelsListParams, ModelsListResult, ProviderConfig,
+import type { Capabilities, CompleteParams, ConversationEndParams, Finished, ModelsListParams, ModelsListResult, ProviderConfig,
     ProvidersSetParams, Request, SearchService, Update } from "./types";
 
 export const kIdleTimeoutMs = 2 * 60 * 1000;
@@ -52,11 +53,33 @@ function watched(fetchFn: typeof fetch, touch: () => void): typeof fetch {
     return wrapped as typeof fetch;
 }
 
+/** Wraps a Relay so every upload/poll request and streamed chunk refreshes the idle timer. */
+function watchedRelay(relay: Relay, touch: () => void): Relay {
+    return {
+        async send(request, signal) {
+            touch();
+            const response = await relay.send(request, signal);
+            touch();
+            const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+                transform(chunk, controller) {
+                    touch();
+                    controller.enqueue(chunk);
+                },
+            }));
+            return { ...response, body };
+        },
+    };
+}
+
 export interface ServiceOptions {
     relay: Relay;
     idleTimeoutMs?: number;
     /** Milliseconds, for explicit cache expiry. */
     now?: () => number;
+    /** Injectable sleep for deterministic polling (e.g. Gemini File API). */
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+    /** Byte threshold above which media uses File API upload instead of inlineData. */
+    inlineMediaLimitBytes?: number;
 }
 
 /** A cache with less than this left is made again rather than used. */
@@ -87,12 +110,18 @@ export class ProviderService {
     private readonly relay: Relay;
     private readonly idleTimeoutMs: number;
     private readonly now: () => number;
+    private readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+    private readonly inlineMediaLimitBytes?: number;
     private readonly caches = new Map<string, ConversationCache>();
+    private readonly modelCapabilities = new Map<string, Capabilities>();
+    private readonly uploadedFiles = new Map<string, string>();
 
     constructor(options: ServiceOptions) {
         this.relay = options.relay;
         this.idleTimeoutMs = options.idleTimeoutMs ?? kIdleTimeoutMs;
         this.now = options.now ?? Date.now;
+        this.sleep = options.sleep;
+        this.inlineMediaLimitBytes = options.inlineMediaLimitBytes;
     }
 
     set(params: unknown): null {
@@ -102,6 +131,11 @@ export class ProviderService {
         for (const [key, cache] of this.caches)
             if (!this.providers.has(cache.providerId))
                 this.caches.delete(key);
+        for (const key of this.uploadedFiles.keys()) {
+            const providerId = key.split("\0", 1)[0] ?? "";
+            if (!this.providers.has(providerId))
+                this.uploadedFiles.delete(key);
+        }
         return null;
     }
 
@@ -115,6 +149,12 @@ export class ProviderService {
         return config ? kImageBudgets[config.wire] : kDefaultImageBudget;
     }
 
+    capabilitiesFor(providerId: string, modelId: string): Capabilities {
+        const config = this.providers.get(providerId);
+        const cached = this.modelCapabilities.get(`${providerId}\0${modelId}`);
+        return inferModelCapabilities(config?.preset ?? "custom", modelId, cached);
+    }
+
     async endConversation(params: unknown, signal: AbortSignal): Promise<null> {
         const p = checked<ConversationEndParams>(kSchemas.conversationEndParams, params);
         const cache = this.caches.get(p.cacheKey);
@@ -126,7 +166,11 @@ export class ProviderService {
 
     async models(params: unknown, signal: AbortSignal): Promise<ModelsListResult> {
         const p = checked<ModelsListParams>(kSchemas.modelsListParams, params);
-        return { models: await this.run(p.providerId, signal, (client, s) => client.models(s)) };
+        const models = await this.run(p.providerId, signal, (client, s) => client.models(s));
+        for (const model of models)
+            if (model.capabilities)
+                this.modelCapabilities.set(`${p.providerId}\0${model.id}`, model.capabilities);
+        return { models };
     }
 
     complete(params: unknown, signal: AbortSignal, emit: (stream: number, update: Update) => void): Promise<Finished> {
@@ -201,8 +245,19 @@ export class ProviderService {
             onCancel();
         touch();
         try {
-            const fetchFn = watched(relayFetch(this.relay, { kind: "provider", id: providerId }), touch);
-            const client = clientFor({ config, fetch: fetchFn });
+            const target = { kind: "provider" as const, id: providerId };
+            const relay = watchedRelay(this.relay, touch);
+            const fetchFn = watched(relayFetch(relay, target), touch);
+            const client = clientFor({
+                config,
+                fetch: fetchFn,
+                relay,
+                target,
+                now: this.now,
+                sleep: this.sleep,
+                inlineMediaLimitBytes: this.inlineMediaLimitBytes,
+                uploadedFiles: this.uploadedFiles,
+            });
             const aborted = new Promise<never>((_, reject) => {
                 controller.signal.addEventListener("abort", () => reject(controller.signal.reason));
             });
