@@ -48,7 +48,7 @@ mv "$work/nsis-unzip/nsis-$version" "$dest"
 rm -rf "$work/nsis-unzip"
 tar -xjf "$src" -C "$work/nsis-src" --strip-components=1
 (cd "$work/nsis-src" &&
-  scons -Q SKIPSTUBS=all SKIPPLUGINS=all SKIPUTILS=all SKIPMISC=all NSIS_CONFIG_CONST_DATA_PATH=no \
+  scons -Q -j"$(nproc 2>/dev/null || echo 4)" SKIPSTUBS=all SKIPPLUGINS=all SKIPUTILS=all SKIPMISC=all NSIS_CONFIG_CONST_DATA_PATH=no \
     "VERSION=$version" "VER_MAJOR=${version%%.*}" "VER_MINOR=${version#*.}" \
     "PREFIX=$dest" install-compiler) >&2
 rm -rf "$work/nsis-src"
