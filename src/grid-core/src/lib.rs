@@ -13,6 +13,7 @@ pub mod line_details;
 pub mod made_rows;
 pub mod minimap;
 pub mod model;
+pub mod prefix;
 pub mod selection;
 pub mod source_rows;
 pub mod split;
@@ -65,6 +66,7 @@ pub use model::{
     ScriptReadingLimits, SelectionChange, SpellMarksFn, UnplacedRunsFn, UnplacedRunsRule,
     cps_severity, is_foldable_generated_line, label_slot, line_state, script_reading_limits,
 };
+pub use prefix::{grow_prefix_end, has_bidi_or_rtl, initial_prefix_end, prefix_target_width};
 pub use selection::GridSelection;
 pub use source_rows::{SourceKind, SourceNote, SourceRow, SourceRows, SourceTool, StripSyllable};
 pub use split::{

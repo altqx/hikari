@@ -25,8 +25,8 @@ use hikari_grid_core::{
     GridSelection, GridTagsMode, HiddenBlockKind, LegacyTimebase, LineComparison, LineFilterModel,
     LineTableModel, MadeRow, MarkColour, MinimapExternalMarks, OriginalColumns, PasteConversion,
     ReviewMark, ReviewState, RowKind, RowMarkKind as ShownMark, ShowOnly, ShownRow,
-    SourceControlMark, SourceKind, column, copy_columns, filter_by, label_slot, line_state,
-    paste_columns,
+    SourceControlMark, SourceKind, column, copy_columns, filter_by, grow_prefix_end,
+    initial_prefix_end, label_slot, line_state, paste_columns, prefix_target_width,
 };
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{HssBinding, is_split_group, move_together};
@@ -235,6 +235,7 @@ pub struct GridView {
     selection_facts: SelectionFacts,
     strips: StripCache,
     pub(crate) elided_cache: ShapeCache<ElidedKey>,
+    ellipsis_widths: [Option<f32>; 4],
     has_document: bool,
     has_review_marks: bool,
     pub(crate) focus_handle: FocusHandle,
@@ -312,6 +313,7 @@ impl GridView {
             selection_facts: SelectionFacts::default(),
             strips: StripCache::default(),
             elided_cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
+            ellipsis_widths: [None; 4],
             has_document: false,
             has_review_marks: false,
             focus_handle: cx.focus_handle().tab_stop(true),
@@ -972,6 +974,7 @@ impl GridView {
     fn clear_shaped_lines(&mut self) {
         self.cache.clear();
         self.elided_cache.clear();
+        self.ellipsis_widths = [None; 4];
     }
 
     pub fn last_prepaint_ms(&self) -> f64 {
@@ -2970,6 +2973,7 @@ impl Element for SubtitleGridElement {
             if view.shaped_look.as_ref() != Some(&look) {
                 view.shaped_look = Some(look);
                 view.theme_gen += 1;
+                view.ellipsis_widths = [None; 4];
             }
             let fit_key = ColumnFitKey {
                 headers: view.header_i18n_state,
@@ -3178,20 +3182,24 @@ impl Element for SubtitleGridElement {
                     } else {
                         row_ink
                     });
-                    let (cell_font, cell_font_size) = if muted_cell {
-                        (&muted_font, muted_font_size)
+                    let (cell_font, cell_font_size, font_slot) = if muted_cell {
+                        (&muted_font, muted_font_size, 3usize)
                     } else if untranslated_text {
-                        (&italic_ui_font, font_size)
+                        (&italic_ui_font, font_size, 1usize)
                     } else if folded && col == GridColumn::Text {
-                        (&folded_run_font, font_size)
+                        (&folded_run_font, font_size, 2usize)
                     } else {
-                        (&ui_font, font_size)
+                        (&ui_font, font_size, 0usize)
                     };
+                    let (indent, gutter) = match col {
+                        GridColumn::Number => (qc_gutter, marks_gutter + karaoke_gutter),
+                        GridColumn::Text => (row_text_indent, label_room),
+                        _ => (0.0, 0.0),
+                    };
+                    let room = widths[vis_col] - CELL_PAD_X * 2.0 - indent - gutter;
                     if col == GridColumn::Text
                         && let Some(SourceKind::Karaoke(syllables)) = source_kind
                     {
-                        let room =
-                            widths[vis_col] - CELL_PAD_X * 2.0 - row_text_indent - label_room;
                         let ink = colour_to_hsla(palette.text);
                         strip = Some(view.strips.strip(
                             line_id,
@@ -3203,12 +3211,17 @@ impl Element for SubtitleGridElement {
                         cells.push(Arc::default());
                         continue;
                     }
-                    let shaped = view.cache.get_or_shape(key, || {
+                    let target_width = prefix_target_width(room, f32::from(cell_font_size));
+                    let shaped = view.cache.get_or_shape_for_width(key, target_width, || {
                         let text = shown_text(&view.model, &view.row_labels, src, col);
-                        if text.is_empty() {
-                            return ShapedLine::default();
-                        }
-                        shape_one_line(&text_system, &text, cell_font, ink, cell_font_size)
+                        shape_prefix_for_room(
+                            &text_system,
+                            &text,
+                            cell_font,
+                            ink,
+                            cell_font_size,
+                            target_width,
+                        )
                     });
 
                     if col == GridColumn::Text {
@@ -3261,19 +3274,34 @@ impl Element for SubtitleGridElement {
                         }
                     }
 
-                    let (indent, gutter) = match col {
-                        GridColumn::Number => (qc_gutter, marks_gutter + karaoke_gutter),
-                        GridColumn::Text => (row_text_indent, label_room),
-                        _ => (0.0, 0.0),
-                    };
-                    let room = widths[vis_col] - CELL_PAD_X * 2.0 - indent - gutter;
                     let shaped = if f32::from(shaped.width) > room {
                         let elided_key = ElidedKey {
                             cell: key,
                             room_bits: room.to_bits(),
                         };
+                        let tail_width =
+                            *view.ellipsis_widths[font_slot].get_or_insert_with(|| {
+                                f32::from(
+                                    shape_one_line(
+                                        &text_system,
+                                        "\u{2026}",
+                                        cell_font,
+                                        ink,
+                                        cell_font_size,
+                                    )
+                                    .width,
+                                )
+                            });
                         view.elided_cache.get_or_shape(elided_key, || {
-                            elided(&shaped, room, cell_font, cell_font_size, ink, &text_system)
+                            elided_with_tail_width(
+                                &shaped,
+                                room,
+                                cell_font,
+                                cell_font_size,
+                                ink,
+                                &text_system,
+                                Some(tail_width),
+                            )
                         })
                     } else {
                         shaped
@@ -4182,6 +4210,18 @@ pub(crate) fn elided(
     color: gpui::Hsla,
     text_system: &gpui::WindowTextSystem,
 ) -> ShapedLine {
+    elided_with_tail_width(shaped, room, font, font_size, color, text_system, None)
+}
+
+pub(crate) fn elided_with_tail_width(
+    shaped: &ShapedLine,
+    room: f32,
+    font: &Font,
+    font_size: Pixels,
+    color: gpui::Hsla,
+    text_system: &gpui::WindowTextSystem,
+    cached_tail_width: Option<f32>,
+) -> ShapedLine {
     let text = shaped.text.as_ref();
     let right_to_left = starts_right_to_left(text);
     let tail = if right_to_left {
@@ -4193,34 +4233,99 @@ pub(crate) fn elided(
         let mut out = String::with_capacity(kept + tail.len());
         out.push_str(&text[..kept]);
         out.push_str(tail);
-        shape_one_line(text_system, &out, font, color, font_size)
+        shape_sanitized_line(text_system, out, font, color, font_size)
     };
     let ends: Vec<usize> = text
         .char_indices()
         .map(|(at, ch)| at + ch.len_utf8())
         .collect();
-    let fits = |count: usize| {
+    let mut best: Option<(usize, ShapedLine)> = None;
+    let probe = |count: usize, best: &mut Option<(usize, ShapedLine)>| -> bool {
         let kept = if count == 0 { 0 } else { ends[count - 1] };
-        f32::from(shape(kept).width) <= room
+        let line = shape(kept);
+        let ok = f32::from(line.width) <= room;
+        if ok {
+            *best = Some((count, line));
+        }
+        ok
     };
-    let fitting = if right_to_left {
-        None
+    let (mut lo, mut hi) = if right_to_left {
+        (0, ends.len())
     } else {
-        let tail_width = f32::from(shape(0).width);
+        let tail_width = cached_tail_width.unwrap_or_else(|| f32::from(shape(0).width));
         let guess =
             ends.partition_point(|&end| f32::from(shaped.x_for_index(end)) + tail_width <= room);
-        (fits(guess) && (guess == ends.len() || !fits(guess + 1))).then_some(guess)
+        if probe(guess, &mut best) {
+            let clearly_over = text.is_ascii()
+                && guess < ends.len()
+                && f32::from(shaped.x_for_index(ends[guess])) + tail_width
+                    > room + (f32::from(font_size) * 0.30).max(3.0);
+            if guess == ends.len() || clearly_over || !probe(guess + 1, &mut best) {
+                (guess, guess)
+            } else if guess + 1 == ends.len() || !probe(guess + 2, &mut best) {
+                (guess + 1, guess + 1)
+            } else {
+                (guess + 2, ends.len())
+            }
+        } else if guess == 0 {
+            (0, 0)
+        } else if probe(guess - 1, &mut best) {
+            (guess - 1, guess - 1)
+        } else {
+            (0, guess.saturating_sub(2))
+        }
     };
-    let (mut lo, mut hi) = fitting.map_or((0, ends.len()), |count| (count, count));
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
-        if fits(mid) {
+        if probe(mid, &mut best) {
             lo = mid;
         } else {
             hi = mid - 1;
         }
     }
-    shape(if lo == 0 { 0 } else { ends[lo - 1] })
+    match best {
+        Some((count, line)) if count == lo => line,
+        _ => shape(if lo == 0 { 0 } else { ends[lo - 1] }),
+    }
+}
+
+pub(crate) fn shape_prefix_for_room(
+    text_system: &gpui::WindowTextSystem,
+    text: &str,
+    font: &Font,
+    color: gpui::Hsla,
+    font_size: Pixels,
+    target_width: f32,
+) -> (ShapedLine, bool) {
+    if text.is_empty() {
+        return (ShapedLine::default(), false);
+    }
+    let font_px = f32::from(font_size);
+    let mut end = initial_prefix_end(text, target_width, font_px);
+    if end == text.len() {
+        return (
+            shape_one_line(text_system, text, font, color, font_size),
+            false,
+        );
+    }
+    for attempt in 0..2 {
+        let shaped = shape_one_line(text_system, &text[..end], font, color, font_size);
+        let width = f32::from(shaped.width);
+        if width > target_width {
+            return (shaped, true);
+        }
+        if attempt == 1 {
+            break;
+        }
+        end = grow_prefix_end(text, end, width, target_width);
+        if end == text.len() {
+            break;
+        }
+    }
+    (
+        shape_one_line(text_system, text, font, color, font_size),
+        false,
+    )
 }
 
 pub(crate) fn shape_one_line(
@@ -4230,13 +4335,26 @@ pub(crate) fn shape_one_line(
     color: gpui::Hsla,
     font_size: Pixels,
 ) -> ShapedLine {
-    let text: String = text
-        .chars()
-        .map(|ch| match ch {
-            '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => ' ',
-            _ => ch,
-        })
-        .collect();
+    let sanitized = if text.bytes().all(|b| (0x20..0x80).contains(&b)) {
+        text.to_owned()
+    } else {
+        text.chars()
+            .map(|ch| match ch {
+                '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => ' ',
+                _ => ch,
+            })
+            .collect()
+    };
+    shape_sanitized_line(text_system, sanitized, font, color, font_size)
+}
+
+fn shape_sanitized_line(
+    text_system: &gpui::WindowTextSystem,
+    text: String,
+    font: &Font,
+    color: gpui::Hsla,
+    font_size: Pixels,
+) -> ShapedLine {
     let run = TextRun {
         len: text.len(),
         font: font.clone(),
@@ -5420,5 +5538,434 @@ impl PanelRegistration for GridPanelRegistration {
         let entity = cx.new(|cx| GridPanelView::new(i18n, shell, cx));
         meta.min_size = entity.read(cx).grid().read(cx).min_body_size();
         DockPanelEntry::new(meta, entity)
+    }
+}
+
+#[cfg(test)]
+mod prefix_shaping_tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext, WindowTextSystem};
+    use hikari_ass::load_ass;
+    use hikari_document::Document;
+    use hikari_grid_core::format_grid_text;
+    use hikari_shell::install_shell_globals;
+
+    struct TestRoot {
+        grid: Entity<GridView>,
+    }
+
+    impl Render for TestRoot {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(1280.0)).h(px(720.0)).child(self.grid.clone())
+        }
+    }
+
+    fn reference_elide(
+        text_system: &WindowTextSystem,
+        full: &ShapedLine,
+        room: f32,
+        font: &Font,
+        font_size: Pixels,
+        ink: gpui::Hsla,
+    ) -> ShapedLine {
+        if f32::from(full.width) <= room {
+            return full.clone();
+        }
+        let text = full.text.as_ref();
+        let rtl = starts_right_to_left(text);
+        let tail = if rtl { "\u{2026}\u{200F}" } else { "\u{2026}" };
+        let shape = |kept: usize| {
+            let mut out = String::with_capacity(kept + tail.len());
+            out.push_str(&text[..kept]);
+            out.push_str(tail);
+            shape_one_line(text_system, &out, font, ink, font_size)
+        };
+        let ends: Vec<usize> = text
+            .char_indices()
+            .map(|(at, ch)| at + ch.len_utf8())
+            .collect();
+        let (mut lo, mut hi) = (0, ends.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let kept = if mid == 0 { 0 } else { ends[mid - 1] };
+            if f32::from(shape(kept).width) <= room {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        shape(if lo == 0 { 0 } else { ends[lo - 1] })
+    }
+
+    fn assert_shaped_lines_equal(
+        label: &str,
+        room: f32,
+        actual: &ShapedLine,
+        expected: &ShapedLine,
+    ) {
+        assert_eq!(
+            actual.text, expected.text,
+            "{label} (room={room}): text mismatch"
+        );
+        assert_eq!(
+            actual.width, expected.width,
+            "{label} (room={room}): width mismatch"
+        );
+        assert_eq!(
+            actual.runs.len(),
+            expected.runs.len(),
+            "{label} (room={room}): run count mismatch"
+        );
+        for (r_idx, (ar, er)) in actual.runs.iter().zip(expected.runs.iter()).enumerate() {
+            assert_eq!(
+                ar.font_id, er.font_id,
+                "{label} (room={room}) run {r_idx}: font_id mismatch"
+            );
+            assert_eq!(
+                ar.glyphs.len(),
+                er.glyphs.len(),
+                "{label} (room={room}) run {r_idx}: glyph count mismatch"
+            );
+            for (g_idx, (ag, eg)) in ar.glyphs.iter().zip(er.glyphs.iter()).enumerate() {
+                assert_eq!(
+                    (ag.id, ag.position, ag.index, ag.is_emoji),
+                    (eg.id, eg.position, eg.index, eg.is_emoji),
+                    "{label} (room={room}) run {r_idx} glyph {g_idx}: mismatch"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn prefix_shaping_matches_full_shaping_across_scripts_and_widths() {
+        let platform = gpui_platform::current_platform(true);
+        let text_system =
+            WindowTextSystem::new(Arc::new(gpui::TextSystem::new(platform.text_system())));
+        let font = Font {
+            family: "Sans".into(),
+            ..Default::default()
+        };
+        let font_size = px(13.0);
+        let ink = gpui::white();
+        let tail_width =
+            f32::from(shape_one_line(&text_system, "\u{2026}", &font, ink, font_size).width);
+
+        let long_latin = "The quick brown fox jumps over the lazy dog with official office waffle ligatures AV To We and plenty of extra dialogue text that extends well past a normal seventy character subtitle grid column width so elision triggers reliably.";
+        let short_latin = "Short subtitle.";
+        let narrow = "i".repeat(260);
+        let wide = "W".repeat(260);
+        let cjk =
+            "これはとても長い日本語の字幕テキストです。漢字とひらがなとカタカナが混ざっています。"
+                .repeat(6);
+        let combining = "Cafe\u{0301} nai\u{0308}ve re\u{0301}sume\u{0301} ".repeat(16);
+        let thai = "ภาษาไทยที่มีวรรณยุกต์และสระผสมอยู่ในประโยคยาวมาก ".repeat(8);
+        let emoji_zwj = "👩\u{200D}🔬 test 🇯🇵 ".repeat(30);
+        let arabic = "مرحبا بالعالم هذا نص عربي طويل جدا يتجاوز عرض العمود في جدول الترجمة بكثير للتأكد من عدم تلف التشكيل أو الاتجاه ".repeat(3);
+        let hebrew =
+            "שלום עולם זהו טקסט עברי ארוך מאוד שחורג מרוחב העמודה בטבלת הכתוביות ".repeat(4);
+        let mixed_ltr_rtl = format!(
+            "English start before العربية والكتابة المختلطة {}",
+            "more English words ".repeat(15)
+        );
+        let bidi_control = format!(
+            "Visible start \u{202E}reversed bidi override\u{202C} {}",
+            "trailing words ".repeat(15)
+        );
+        let karaoke_raw =
+            "{\\k30}ka{\\k25}ra{\\k40}o{\\k35}ke {\\k50}syl{\\k30}la{\\k45}bles ".repeat(12);
+        let karaoke_sym = format_grid_text(&karaoke_raw, GridTagsMode::ReplaceWithSymbol, "◆").0;
+        let karaoke_hide = format_grid_text(&karaoke_raw, GridTagsMode::Hide, "◆").0;
+
+        let cases: &[(&str, &str, bool)] = &[
+            ("long_latin", long_latin, false),
+            ("short_latin", short_latin, false),
+            ("narrow_i", &narrow, false),
+            ("wide_W", &wide, false),
+            ("cjk", &cjk, false),
+            ("combining", &combining, false),
+            ("thai", &thai, false),
+            ("emoji_zwj", &emoji_zwj, false),
+            ("arabic_rtl", &arabic, true),
+            ("hebrew_rtl", &hebrew, true),
+            ("mixed_ltr_rtl", &mixed_ltr_rtl, true),
+            ("bidi_control", &bidi_control, true),
+            ("karaoke_show", &karaoke_raw, false),
+            ("karaoke_symbol", &karaoke_sym, false),
+            ("karaoke_hide", &karaoke_hide, false),
+        ];
+
+        for &(label, text, expect_no_truncation) in cases {
+            let full = shape_one_line(&text_system, text, &font, ink, font_size);
+            for room in [48.0f32, 220.0, 480.0, 900.0, 2600.0] {
+                let target = prefix_target_width(room, f32::from(font_size));
+                let (prefix, truncated) =
+                    shape_prefix_for_room(&text_system, text, &font, ink, font_size, target);
+                if expect_no_truncation {
+                    assert!(
+                        !truncated,
+                        "{label} (room={room}): RTL/bidi line must not be truncated"
+                    );
+                }
+                if label == "long_latin" && room == 480.0 {
+                    assert!(truncated, "long_latin at room=480 must use prefix shaping");
+                    assert!(
+                        prefix.text.len() < text.len(),
+                        "prefix ({}) must be shorter than full ({})",
+                        prefix.text.len(),
+                        text.len()
+                    );
+                }
+                let actual = if f32::from(prefix.width) > room {
+                    elided_with_tail_width(
+                        &prefix,
+                        room,
+                        &font,
+                        font_size,
+                        ink,
+                        &text_system,
+                        Some(tail_width),
+                    )
+                } else {
+                    prefix
+                };
+                let expected = reference_elide(&text_system, &full, room, &font, font_size, ink);
+                assert_shaped_lines_equal(label, room, &actual, &expected);
+            }
+        }
+
+        let kern_lig =
+            "AV To We LT VA T. V. W. Y. F. P. official office waffle ffl fi fl ".repeat(4);
+        let full_kl = shape_one_line(&text_system, &kern_lig, &font, ink, font_size);
+        for room_int in 120..320 {
+            let room = room_int as f32;
+            let target = prefix_target_width(room, f32::from(font_size));
+            let (prefix, _) =
+                shape_prefix_for_room(&text_system, &kern_lig, &font, ink, font_size, target);
+            let actual = if f32::from(prefix.width) > room {
+                elided_with_tail_width(
+                    &prefix,
+                    room,
+                    &font,
+                    font_size,
+                    ink,
+                    &text_system,
+                    Some(tail_width),
+                )
+            } else {
+                prefix
+            };
+            let expected = reference_elide(&text_system, &full_kl, room, &font, font_size, ink);
+            assert_shaped_lines_equal("kern_lig_1px_sweep", room, &actual, &expected);
+        }
+    }
+
+    #[gpui::test]
+    fn column_widening_and_marks_stay_exact_across_prefix_and_tag_modes(cx: &mut TestAppContext) {
+        let long_text = "First mispellword appears early, and then plenty of filler dialogue keeps going well past the default column width until latebadword appears near the far end of this two hundred thirty character line for widening verification.";
+        let rtl_text = "مرحبا بالعالم هذا نص عربي طويل جدا يتجاوز عرض العمود في جدول الترجمة بكثير للتأكد من عدم تلف الاتجاه في النص العربي الطويل";
+        let karaoke_text = "{\\k40}First {\\k30}karaoke {\\k50}line {\\k35}with {\\k40}many {\\k30}syllable {\\k45}tags {\\k30}that {\\k50}make {\\k40}the {\\k35}raw {\\k30}display {\\k45}string {\\k40}very {\\k35}long {\\k30}across {\\k40}wide {\\k30}grid {\\k50}columns {\\k35}so {\\k40}show {\\k30}mode {\\k45}truncates {\\k30}while {\\k50}hide {\\k40}fits.";
+        let ass = format!(
+            "[Events]\n\
+             Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{long_text}\n\
+             Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,{rtl_text}\n\
+             Dialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,{karaoke_text}\n"
+        );
+        let doc = Document::new(load_ass(ass.as_bytes()).document);
+        cx.update(install_shell_globals);
+
+        let mut grid_slot: Option<Entity<GridView>> = None;
+        let (_root, vcx) = cx.add_window_view(|window, cx| {
+            window.resize(size(px(1280.0), px(720.0)));
+            let grid = cx.new(|cx| {
+                let mut view = GridView::new(cx);
+                view.set_size(1280.0, 720.0);
+                view.set_document(doc, None, cx);
+                view.model.set_spelling(Box::new(|text, _, _| {
+                    let mut spans = Vec::new();
+                    for needle in ["mispellword", "latebadword"] {
+                        if let Some(byte_start) = text.find(needle) {
+                            let u16_start = text[..byte_start].encode_utf16().count();
+                            let u16_len = needle.encode_utf16().count();
+                            spans.push((u16_start, u16_start + u16_len - 1));
+                        }
+                    }
+                    spans
+                }));
+                view
+            });
+            grid_slot = Some(grid.clone());
+            TestRoot { grid }
+        });
+        let grid = grid_slot.expect("grid");
+        let vcx: &mut VisualTestContext = vcx;
+        vcx.run_until_parked();
+
+        let (long_id, rtl_id, karaoke_id) = vcx.read(|cx| {
+            let g = grid.read(cx);
+            (
+                g.model.line_at(0).unwrap(),
+                g.model.line_at(1).unwrap(),
+                g.model.line_at(2).unwrap(),
+            )
+        });
+        let early_u16 = long_text[..long_text.find("mispellword").unwrap()]
+            .encode_utf16()
+            .count();
+        let late_u16 = long_text[..long_text.find("latebadword").unwrap()]
+            .encode_utf16()
+            .count();
+
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.layout.set_column_width(GridColumn::Text, 240.0);
+                g.recompute_layout();
+                g.set_current_misspell(
+                    Some(CurrentMisspell {
+                        line: long_id,
+                        start: early_u16,
+                        end: early_u16 + "mispellword".len() - 1,
+                    }),
+                    gcx,
+                );
+            });
+        });
+
+        let text_key_of = |cx: &App, id: LineId| {
+            let g = grid.read(cx);
+            ShapeKey {
+                line_id: id,
+                column: GridColumn::Text,
+                tags_mode: g.model.tags_mode(),
+                style_bits: 4,
+                content_gen: g.model.minimap_generation(),
+                theme_gen: g.theme_gen,
+            }
+        };
+
+        vcx.read(|cx| {
+            let g = grid.read(cx);
+            let long_key = text_key_of(cx, long_id);
+            let (cached_prefix, truncated) = g
+                .cache
+                .peek(&long_key)
+                .expect("long LTR line must be cached");
+            assert!(truncated, "long LTR line must be prefix-cached when narrow");
+            assert!(
+                cached_prefix.text.len() < long_text.len(),
+                "prefix must be shorter than full line"
+            );
+            let text_col = g.layout.index_of(GridColumn::Text).unwrap();
+            let room = g.layout.widths()[text_col] - CELL_PAD_X * 2.0;
+            let elided_key = ElidedKey {
+                cell: long_key,
+                room_bits: room.to_bits(),
+            };
+            let (elided_line, _) = g
+                .elided_cache
+                .peek(&elided_key)
+                .expect("narrow long line must be elided");
+            assert!(elided_line.text.ends_with('\u{2026}'));
+            let early_b0 = utf16_to_utf8_offset(long_text, early_u16);
+            let early_b1 = utf16_to_utf8_offset(long_text, early_u16 + "mispellword".len());
+            assert!(
+                f32::from(elided_line.x_for_index(early_b1))
+                    > f32::from(elided_line.x_for_index(early_b0)),
+                "visible spelling mark must have positive width on elided prefix"
+            );
+            assert_eq!(
+                elided_line.x_for_index(early_b0),
+                cached_prefix.x_for_index(early_b0),
+                "visible spelling mark start x must match prefix shaping"
+            );
+            assert_eq!(
+                elided_line.x_for_index(early_b1),
+                cached_prefix.x_for_index(early_b1),
+                "visible spelling mark end x must match prefix shaping"
+            );
+            assert_eq!(
+                g.cache.is_truncated(&text_key_of(cx, rtl_id)),
+                Some(false),
+                "RTL line must never be prefix-truncated"
+            );
+        });
+
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.layout.set_column_width(GridColumn::Text, 2600.0);
+                g.recompute_layout();
+                g.set_current_misspell(
+                    Some(CurrentMisspell {
+                        line: long_id,
+                        start: late_u16,
+                        end: late_u16 + "latebadword".len() - 1,
+                    }),
+                    gcx,
+                );
+            });
+        });
+
+        vcx.read(|cx| {
+            let g = grid.read(cx);
+            let key = text_key_of(cx, long_id);
+            let (full_cached, truncated) = g.cache.peek(&key).expect("widened line cached");
+            assert!(
+                !truncated,
+                "widening column must upgrade cached prefix to full line"
+            );
+            assert_eq!(full_cached.text.as_ref(), long_text);
+            let late_b0 = utf16_to_utf8_offset(&full_cached.text, late_u16);
+            let late_b1 = utf16_to_utf8_offset(&full_cached.text, late_u16 + "latebadword".len());
+            assert!(
+                f32::from(full_cached.x_for_index(late_b1))
+                    > f32::from(full_cached.x_for_index(late_b0)),
+                "previously off-screen spelling mark must have positive width after widening"
+            );
+        });
+
+        let misses_before_narrow = vcx.read(|cx| grid.read(cx).cache.misses);
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.layout.set_column_width(GridColumn::Text, 240.0);
+                g.recompute_layout();
+                gcx.notify();
+            });
+        });
+        vcx.read(|cx| {
+            let g = grid.read(cx);
+            assert_eq!(
+                g.cache.misses, misses_before_narrow,
+                "narrowing after full shape must hit cache without re-shaping"
+            );
+        });
+
+        for mode in [
+            GridTagsMode::Show,
+            GridTagsMode::ReplaceWithSymbol,
+            GridTagsMode::Hide,
+        ] {
+            vcx.update(|_, cx| {
+                grid.update(cx, |g, gcx| {
+                    g.set_tags_mode_setting(mode, gcx);
+                });
+            });
+            vcx.read(|cx| {
+                let g = grid.read(cx);
+                let shown = g.model.display_text(2, GridColumn::Text);
+                let key = text_key_of(cx, karaoke_id);
+                let truncated = g.cache.is_truncated(&key);
+                assert!(
+                    truncated.is_some(),
+                    "karaoke line must be cached in {mode:?} mode"
+                );
+                match mode {
+                    GridTagsMode::Show => {
+                        assert!(shown.contains("{\\k40}"));
+                        assert_eq!(truncated, Some(true));
+                    }
+                    GridTagsMode::ReplaceWithSymbol => assert!(!shown.contains("{\\k40}")),
+                    GridTagsMode::Hide => assert!(!shown.contains('{')),
+                }
+            });
+        }
     }
 }
