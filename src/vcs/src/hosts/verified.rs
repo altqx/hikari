@@ -215,6 +215,14 @@ mod tests {
             Arc::new(NoopCredentialStore),
             PathBuf::new(),
         ));
+        let account = HostSignIn::new(
+            "ana".to_owned(),
+            SignInMethod::Token,
+            TokenGrant::pasted("tok"),
+        );
+        sign_ins
+            .save(&instance.host, &account, Keep::UntilClosed)
+            .unwrap();
         (RestHostClient::new(instance, transport, sign_ins), requests)
     }
 
