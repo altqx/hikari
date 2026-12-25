@@ -20,7 +20,9 @@ hikari-override-tags.workspace = true
 hikari-seams.workspace = true
 hikari-shape.workspace = true
 hikari-subtitle.workspace = true
+image = { workspace = true, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 serde_json.workspace = true
+sha2.workspace = true
 unicode-segmentation.workspace = true
 
 [lints]

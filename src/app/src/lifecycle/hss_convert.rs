@@ -21,7 +21,7 @@ use hikari_hss_session::{
     BeforeBlocks, Conversion, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, NameOnDisk,
     NotCarried, convert_to_hss, hss_save_as_path, karaoke_to_blocks, templates_to_blocks,
 };
-use hikari_node_effects::GraphLines;
+use hikari_node_effects::{FsImageSource, GraphLines};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
@@ -33,6 +33,7 @@ use hikari_shell::{
 };
 use hikari_subtitle::{SavePlace, SubtitleFormat};
 use hikari_vcs_panel::{commit_replacement, repository_to_commit};
+use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
 use super::ass_conversion::has_extension;
@@ -270,7 +271,7 @@ impl Trial {
         let mut document = self.document;
         let conversion = convert_to_hss(&document, &self.source).ok()?;
         document.set_native(Some(conversion.native.clone()));
-        makers_to_blocks(&mut document);
+        makers_to_blocks(&mut document, &self.source);
         let placed_media = edited_keys(&self.edits);
         apply_project_garbage_edits(&mut document, self.edits);
         let place = SavePlace {
@@ -287,15 +288,29 @@ impl Trial {
 }
 
 /// Puts what makes Lines in blocks, as ASS import does. `false` when there was nothing.
-fn makers_to_blocks(document: &mut SubtitleDocument) -> bool {
+fn makers_to_blocks(document: &mut SubtitleDocument, source: &Path) -> bool {
     let templater = match decided_mode(document) {
         Some(Mode::KaraOK) => TemplaterKind::Karaok,
         _ => TemplaterKind::Aegisub,
     };
+    let images = (!source.as_os_str().is_empty()).then(|| {
+        let abs = std::path::absolute(source).ok();
+        let folder = abs
+            .as_deref()
+            .and_then(Path::parent)
+            .or_else(|| source.parent())
+            .unwrap_or(Path::new("."));
+        let project = abs
+            .as_deref()
+            .and_then(nearest_project_root)
+            .or_else(|| nearest_project_root(source));
+        FsImageSource::new(folder, project.as_deref())
+    });
     let graphs = GraphLines::of(document);
     let karaoke = karaoke_to_blocks(document);
     let templates = templates_to_blocks(document, templater);
-    karaoke + templates + graphs.into_blocks(document) > 0
+    karaoke + templates + graphs.into_blocks_with_images(document, images.as_ref().map(|p| p as _))
+        > 0
 }
 
 /// The paths that `save` leaves out or that lead nowhere from its folder, each with the text that says so.
@@ -711,12 +726,13 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
         session.update_session(cx, |session| {
             let before = session.document().clone();
             let chosen = session.selection().active;
+            let source_for_cmd = plan.source.clone();
             let command = Command::new(
                 "Convert to .hss",
                 session.revision(),
                 BTreeSet::new(),
                 false,
-                makers_to_blocks,
+                move |document| makers_to_blocks(document, &source_for_cmd),
             );
             session.run(command).ok()?;
             let blocks = BeforeBlocks::new(before, session.document().clone());

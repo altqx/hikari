@@ -4611,7 +4611,9 @@ dependencies = [
  "hikari-seams",
  "hikari-shape",
  "hikari-subtitle",
+ "image",
  "serde_json",
+ "sha2 0.11.3",
  "unicode-segmentation",
 ]
 

@@ -3504,6 +3504,32 @@ impl Render for NodeInspectorView {
                     .w_full()
                     .child(code_spans(&source, pal.muted, pal.raised, cx)),
             );
+            if let Some(note) = &i.export_note {
+                body = body.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row_for(pal.dir)
+                        .items_start()
+                        .gap(px(6.0))
+                        .child(icon(
+                            "notice-info",
+                            14.0,
+                            pal.accent,
+                            pal.accent,
+                            window,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .type_role(TypeRole::SMALL, cx)
+                                .text_color(pal.muted)
+                                .child(SharedString::from(note.clone())),
+                        ),
+                );
+            }
         }
         if !fields.is_empty() {
             body = body.child(self.section(

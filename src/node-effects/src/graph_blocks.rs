@@ -10,6 +10,7 @@ use crate::graph::{
     DocumentGraph, GraphLineRef, GraphTarget, NodeGraph, graph_json, graph_name_of, line_ref,
     parse_graph, resolve_line_refs,
 };
+use crate::image_source::{ImageSourcePort, populate_graph_image_hashes};
 
 /// Block ids stand above every real Line's id, and stay exact as a JavaScript number.
 const FIRST_BLOCK_ID: u64 = 1 << 52;
@@ -223,6 +224,15 @@ impl GraphLines {
 
     /// Puts them in blocks of `document`, which is a `.hss` by now. Run it in a Command. Gives how many it put in.
     pub fn into_blocks(self, document: &mut SubtitleDocument) -> usize {
+        self.into_blocks_with_images(document, None)
+    }
+
+    /// As [`Self::into_blocks`], attaching content SHA-256 digests to `textures.image` nodes when `images` is provided.
+    pub fn into_blocks_with_images(
+        self,
+        document: &mut SubtitleDocument,
+        images: Option<&dyn ImageSourcePort>,
+    ) -> usize {
         let mut blocks = Vec::with_capacity(self.0.len());
         let mut taken = BTreeSet::new();
         for (line, mut block, named) in self.0 {
@@ -232,6 +242,9 @@ impl GraphLines {
                 match graph.target {
                     GraphTarget::Lines => graph.sources = refs,
                     GraphTarget::Karaoke => graph.skip = refs,
+                }
+                if let Some(images) = images {
+                    populate_graph_image_hashes(&mut graph, images);
                 }
                 block.body = graph_body(&graph);
             }

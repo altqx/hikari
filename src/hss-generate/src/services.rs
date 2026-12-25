@@ -1,4 +1,4 @@
-use hikari_node_effects::NodeEffectCache;
+use hikari_node_effects::{ImageSourcePort, NodeEffectCache};
 use hikari_seams::{AudioPeaksPort, GlyphOutlinePort, LuaNodeExecutor, TextMeasurePort};
 use std::fmt;
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ pub struct Services {
     pub glyphs: Option<Arc<dyn GlyphOutlinePort>>,
     pub audio: Option<AudioPeaks>,
     pub lua_nodes: Option<Arc<dyn LuaNodeExecutor>>,
+    pub images: Option<Arc<dyn ImageSourcePort>>,
     /// Keeps what each graph made from each source, so an edit runs a graph only on the sources it changed.
     pub graph_cache: Option<Arc<NodeEffectCache>>,
     /// Without it no template is run.
@@ -39,6 +40,7 @@ impl fmt::Debug for Services {
             .field("glyphs", &self.glyphs.is_some())
             .field("audio", &self.audio.as_ref().map(|audio| &audio.identity))
             .field("lua_nodes", &self.lua_nodes.is_some())
+            .field("images", &self.images.is_some())
             .field("graph_cache", &self.graph_cache.is_some())
             .field("templater", &self.templater)
             .finish()

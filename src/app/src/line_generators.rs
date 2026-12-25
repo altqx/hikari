@@ -22,6 +22,7 @@ use hikari_hss_generate::{
     Services, Stop,
 };
 use hikari_matroska::mux::resolved;
+use hikari_node_effects::FsImageSource;
 use hikari_settings::WindowId;
 use hikari_shell::{RememberedLua, WorkspaceHandle};
 use hikari_tools_ui::hss_export::WithGenerators;
@@ -150,6 +151,19 @@ impl LineGenerators {
         let mut inputs = self.inputs.clone();
         let fonts = self.fonts.as_ref();
         let fonts = fonts.map(|fonts| fonts.measure_in(&mut inputs.services));
+        if inputs.services.images.is_none() && !file.as_os_str().is_empty() {
+            let abs = absolute(file).ok();
+            let folder = abs
+                .as_deref()
+                .and_then(Path::parent)
+                .or_else(|| file.parent())
+                .unwrap_or(Path::new("."));
+            let project = abs
+                .as_deref()
+                .and_then(nearest_project_root)
+                .or_else(|| nearest_project_root(file));
+            inputs.services.images = Some(Arc::new(FsImageSource::new(folder, project.as_deref())));
+        }
         let generators = Generators { inputs };
         use_it(CacheSetup {
             generators: &generators,

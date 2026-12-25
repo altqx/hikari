@@ -33,7 +33,7 @@ pub use generated_change::{
     ChangeBlock, ChangePlace, Changed, Laid, LaidLine, LineChange, MadePlace, PlaceNumber,
     PlacePart, SourceTimes, change_place, lay_changes,
 };
-pub use graph_scope::GraphScope;
+pub use graph_scope::{GraphScope, rewrite_graph_image_paths};
 pub use hikari_subtitle::{AttachmentKind, LineStatus};
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{
@@ -42,7 +42,7 @@ pub use import::{
 };
 pub use includes::{
     IncludeError, IncludeLimits, IncludeResolver, MAX_INCLUDE_DEPTH, MAX_INCLUDED_FILES,
-    MAX_TOTAL_INCLUDED_BYTES, ResolvedDocument, resolve_includes,
+    MAX_TOTAL_INCLUDED_BYTES, ResolvedDocument, is_absolute_path, resolve_includes,
 };
 pub use karaoke::{draws_karaoke_marks, has_karaoke_marks};
 pub use merge::{

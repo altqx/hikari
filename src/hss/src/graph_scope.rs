@@ -118,3 +118,82 @@ impl GraphScope {
         named.any(|id| id == source)
     }
 }
+
+fn split_hashed_image_path(raw: &str) -> (&str, Option<&str>) {
+    let trimmed = raw.trim();
+    if let Some((path, hash)) = trimmed.rsplit_once(' ')
+        && !path.is_empty()
+        && hash.len() == 64
+        && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return (path, Some(hash));
+    }
+    (trimmed, None)
+}
+
+fn rewrite_image_nodes(value: &mut Value, rewrite: &mut dyn FnMut(&str) -> String) -> bool {
+    let Some(nodes) = value.get_mut("nodes").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let mut changed = false;
+    for node in nodes {
+        let Some(node_type) = node.get("type").and_then(Value::as_str).map(str::to_owned) else {
+            continue;
+        };
+        if node_type == "textures.image" {
+            if let Some(fields) = node.get_mut("fields").and_then(Value::as_object_mut)
+                && let Some(Value::String(raw)) = fields.get("file")
+            {
+                let next = rewrite(raw);
+                if next != *raw {
+                    fields.insert("file".to_owned(), Value::String(next));
+                    changed = true;
+                }
+            }
+        } else if node_type == "groups.group"
+            && let Some(inner) = node.get_mut("fields").and_then(|f| f.get_mut("graph"))
+        {
+            changed |= rewrite_image_nodes(inner, rewrite);
+        }
+    }
+    changed
+}
+
+/// Rewrites the relative paths in `textures.image` nodes of a `[graph]` body, keeping any SHA-256 suffix.
+///
+/// Returns `Some(updated_body)` only when at least one path changed.
+pub fn rewrite_graph_image_paths(
+    body: &[String],
+    mut rewrite_path: impl FnMut(&mut String),
+) -> Option<Vec<String>> {
+    let mut parsed: Value = serde_json::from_str(&body.join("\n")).ok()?;
+    let changed = rewrite_image_nodes(&mut parsed, &mut |raw| {
+        let (path, hash) = split_hashed_image_path(raw);
+        if path.is_empty() {
+            return raw.to_owned();
+        }
+        let mut moved = path.to_owned();
+        rewrite_path(&mut moved);
+        match hash {
+            Some(sha) => format!("{moved} {sha}"),
+            None => moved,
+        }
+    });
+    changed.then(|| format!("{parsed:#}").lines().map(str::to_owned).collect())
+}
+
+/// Compact graph JSON for an ASS Comment Line, stripping `.hss` SHA-256 hashes from `textures.image` fields.
+pub(crate) fn graph_body_for_ass(body: &[String]) -> String {
+    if let Ok(mut parsed) = serde_json::from_str::<Value>(&body.join("\n"))
+        && rewrite_image_nodes(&mut parsed, &mut |raw| {
+            split_hashed_image_path(raw).0.to_owned()
+        })
+        && let Ok(compact) = serde_json::to_string(&parsed)
+    {
+        return compact;
+    }
+    body.iter()
+        .map(|line| line.trim_start())
+        .collect::<Vec<_>>()
+        .join(" ")
+}

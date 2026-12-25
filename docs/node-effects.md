@@ -480,6 +480,7 @@ A new port type, **Texture** (Q988). It carries a recipe (the node, its fields a
 | `textures.cells` | `offset` (Point) | `size`, px per cell (80); `jitter`, 0 to 1 (1); `output`: `distance` (to the nearest point), `edge` (the second-nearest minus the nearest) or `cell` (one flat value per cell, a mosaic); `seed`; `scope`; `space` | `texture` |
 | `textures.mix` | `a`, `b` (Texture), `amount` (Number) | `op`: `mix`, `add`, `multiply`, `minimum` or `maximum`; `amount`, 0 to 1 (0.5), for `mix` | `texture`, clamped to 0 to 1 |
 | `textures.adjust` | `texture` | `low` (0) and `high` (1), mapped to 0 and 1 and clamped; `invert` (off) | `texture` |
+| `textures.image` | `offset` (Point) | `file`, relative path to an image beside the script (in `.hss`, path and SHA-256); `scale`, % of pixel size (100); `channel`: `luma`, `alpha`, `red`, `green` or `blue` (`luma`); `repeat`: `none` or `tile` (`none`); `space` | `texture` |
 | `drawings.trace` | `units`, `texture`, `threshold` (Number) | `threshold`, 0 to 1 (0.5), and Texture levels' `region`, `padding`, `cell`, `tolerance`, `mode` and `scale` | `drawing`: where the texture is at or above the threshold, for Combine drawings, Array's `path` or a `\clip` tag |
 
 - **Values** run from 0 to 1. Noise and cells are scaled into that range, and every texture node clamps its output to it.
@@ -539,20 +540,28 @@ Q994. Both come in beta.7:
 - **Readout.** The Node panel shows, under `levels`, the size of the drawings for the current source Line: “4 levels · 5.3 KB per Line”.
 - **Limit.** A generated Line larger than 256 KB is a problem at the node that made it (Q995), and the run writes nothing, as with any problem. Cropping to `line` or `unit`, fewer levels, a larger `cell` or `tolerance`, or `blocky` makes it smaller.
 
+### Tracing image files
+
+[#1626](https://github.com/altqx/hikari/issues/1626), beta.9. `textures.image` (catalogue `since` 1, format stays 1) loads a raster image file (PNG, JPEG, WebP, GIF or BMP) beside the script and exposes it as a `Texture` so `units.texture_levels`, `drawings.trace`, `textures.sample`, `textures.mix` and `textures.adjust` trace it into portable ASS vector drawings under the same per-Line 256 KB limit.
+
+- **Where the image lives.** In a `.hss`, `file` holds a relative path and the file's lowercase hex SHA-256 (`art/logo.png <sha256>`), matching `font-file:` and `graphic-file:` ([hss.md](formats/hss.md#the-header)). In an `.ass`, the graph's Comment Line holds only the relative path. Paths are confined to the Project folder (or the document's folder outside a Project); absolute paths, traversals outside the root, files over 64 MB, and images past 8192 px per side or 16 million pixels are refused.
+- **Cache.** Both the in-memory `NodeEffectCache` and the disk-backed `.hss` `GeneratedCache` key `textures.image` on the image file's actual content SHA-256 on disk, so editing the image invalidates the cache immediately.
+- **Source control and mux.** Image files are binary in Source control (no diff) and images over 50 MB trigger the [large-file question](ux/source-control.md#large-files-and-media). They are not attached by the MKV mux (`hss-mux`).
+- **Export.** `textures.image` cannot export to template lines (`reads an image file, which the templater can't`), and the Node panel explains why.
+
 ### Exporting textures
 
-Every texture node exports to template lines, and its Lines match the engine's byte for byte (Q993):
+Every procedural texture node exports to template lines, and its Lines match the engine's byte for byte (Q993):
 
 - The export runtime gains a texture part (`hk_tx_*`): the seeded permutation from the runtime's seeded generator, noise, patterns, sampling, the tracer with its Ramer–Douglas–Peucker pass, and the polygon clip, in the engine's operations and order. The 64 corners of the circle polygons are written as literals from the engine's own values. Each texture node and each Texture levels compiles to a Lua table of its recipe, written once in the `code once` Line.
 - Texture levels becomes a `loop N` template with `j` as the level, as Repeat does, or a step in the Build function. The runtime keeps each traced region for the karaoke Line, so a `line` region is traced once per karaoke Line, not once per syllable.
 - **Levels with no area.** The template's first expression moves `j` to the next level with area (`loopctl`) and ends the loop after the last one. A unit whose levels all have no area is one whose region is empty: karaOK leaves it out with `maxloop`, and a stock template with a `code` Line that clears its `fxgroup`, which needs a constant `padding` outside the `frame` region. Code Lines run per syllable, not per character or highlight, so a stock export refuses a Texture levels over each character's or highlight's own box (`region` `unit`) unless `padding` is a constant above 0.
 - **Tests:** `texture_exports_give_the_engine_lines_through_every_templater` in `src/lua-helper/tests/karaoke_presets.rs` runs the engine and the exported template on the KE3 fixtures through the unchanged 3.2.2 templater and the built-in one, in 3.2.2 and karaOK Documents: noise, the five patterns and a mixed texture, at the `line`, `unit` and `frame` regions, stacked and banded, smooth and blocky, per syllable, character, furigana, Line and highlight, under a Build, a scrolling drawing and evolving noise. Frames itself doesn't export yet, so evolving noise there takes its time from Info's `start`.
-- **Still blocked:** Combine drawings (so a Trace intersected with text through it) and Text to drawing, as today.
+- **Still blocked:** Combine drawings (so a Trace intersected with text through it), Text to drawing, and `textures.image`.
 
 ### Not in this card
 
 - **No image fills** (Q996). `\1img` renders only in VSFilterMod and its forks; libass, which most players and HikariSub's preview use, has none.
-- **Tracing image files into drawings** is a later card, after this one ships. It would reuse this card's tracer, and couldn't export.
 - **Simplex noise and domain warp** wait for users to ask.
 
 ### Parts

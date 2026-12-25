@@ -99,18 +99,28 @@ impl GitEngine {
                 let old = self.stored_as_on_disk(repo, was_at, before.or(staged))?;
                 (old, self.on_disk(repo, path)?)
             }
-            Compared::Staged => {
-                self.stored_sides(repo, format!("HEAD:{was_at}"), format!(":0:{path}"))?
-            }
+            Compared::Staged => self.stored_sides(
+                repo,
+                was_at,
+                format!("HEAD:{was_at}"),
+                path,
+                format!(":0:{path}"),
+            )?,
             Compared::Commit(commit) => {
                 validate_ref_syntax(commit)?;
                 let (old, new) = (format!("{commit}^1:{was_at}"), format!("{commit}:{path}"));
-                self.stored_sides(repo, old, new)?
+                self.stored_sides(repo, was_at, old, path, new)?
             }
             Compared::Between { base, head } => {
                 validate_ref_syntax(base)?;
                 validate_ref_syntax(head)?;
-                self.stored_sides(repo, format!("{base}:{was_at}"), format!("{head}:{path}"))?
+                self.stored_sides(
+                    repo,
+                    was_at,
+                    format!("{base}:{was_at}"),
+                    path,
+                    format!("{head}:{path}"),
+                )?
             }
         };
         Ok(FileChange {
@@ -240,17 +250,22 @@ impl GitEngine {
         validate_ref_syntax(revision)?;
         require_repository_path(path)?;
         let [stored] = self.find_stored(repo, [format!("{revision}:{path}")])?;
-        self.stored(repo, stored)
+        self.stored(repo, path, stored)
     }
 
     fn stored_sides(
         &self,
         repo: &Path,
+        old_path: &str,
         old: String,
+        new_path: &str,
         new: String,
     ) -> Result<(FileVersion, FileVersion), VcsFailure> {
         let [old, new] = self.find_stored(repo, [old, new])?;
-        Ok((self.stored(repo, old)?, self.stored(repo, new)?))
+        Ok((
+            self.stored(repo, old_path, old)?,
+            self.stored(repo, new_path, new)?,
+        ))
     }
 
     fn find_stored<const N: usize>(
@@ -280,7 +295,12 @@ impl GitEngine {
         Ok(std::array::from_fn(|_| found.next().flatten()))
     }
 
-    fn stored(&self, repo: &Path, file: Option<StoredFile>) -> Result<FileVersion, VcsFailure> {
+    fn stored(
+        &self,
+        repo: &Path,
+        path: &str,
+        file: Option<StoredFile>,
+    ) -> Result<FileVersion, VcsFailure> {
         let Some(StoredFile { id, size }) = file else {
             return Ok(FileVersion::Missing);
         };
@@ -292,7 +312,7 @@ impl GitEngine {
         check_output(&out, repo)?;
         Ok(match lfs_size(&out.stdout) {
             Some(size) => FileVersion::Binary { size },
-            None => version_of(out.stdout),
+            None => version_of(path, out.stdout),
         })
     }
 
@@ -303,7 +323,7 @@ impl GitEngine {
         file: Option<StoredFile>,
     ) -> Result<FileVersion, VcsFailure> {
         let id = file.as_ref().map(|file| file.id.clone());
-        let stored = self.stored(repo, file)?;
+        let stored = self.stored(repo, path, file)?;
         let (Some(id), FileVersion::Text(_)) = (id, &stored) else {
             return Ok(stored);
         };
@@ -315,7 +335,7 @@ impl GitEngine {
             self.run_untrusted_on_files(repo, &args, most)?
         };
         check_output(&out, repo)?;
-        Ok(version_of(out.stdout))
+        Ok(version_of(path, out.stdout))
     }
 
     pub(crate) fn on_disk(&self, repo: &Path, path: &str) -> Result<FileVersion, VcsFailure> {
@@ -325,9 +345,10 @@ impl GitEngine {
         if size > self.file_bytes() as u64 {
             return Ok(FileVersion::TooLarge { size });
         }
-        let path = repo.join(path);
+        let full = repo.join(path);
         Ok(version_of(
-            fs::read(&path).map_err(|e| unreadable(&path, &e))?,
+            path,
+            fs::read(&full).map_err(|e| unreadable(&full, &e))?,
         ))
     }
 
@@ -444,7 +465,23 @@ fn not_in_parts() -> VcsFailure {
     VcsFailure::new(VcsProblem::NotInParts, message)
 }
 
-fn version_of(bytes: Vec<u8>) -> FileVersion {
+const RASTER_IMAGE_EXTENSIONS: &[&str] = &[
+    "avif", "bmp", "gif", "ico", "jpeg", "jpg", "png", "qoi", "tif", "tiff", "webp",
+];
+
+fn is_raster_image(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| RASTER_IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+fn version_of(path: &str, bytes: Vec<u8>) -> FileVersion {
+    if is_raster_image(path) {
+        return FileVersion::Binary {
+            size: bytes.len() as u64,
+        };
+    }
     let is_utf16 = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
     if !is_utf16 && bytes[..bytes.len().min(BINARY_CHECK)].contains(&0) {
         return FileVersion::Binary {
@@ -458,4 +495,30 @@ fn lfs_size(pointer: &[u8]) -> Option<u64> {
     let fields = std::str::from_utf8(pointer.strip_prefix(LFS_POINTER)?).ok()?;
     let size = fields.lines().find_map(|line| line.strip_prefix("size "))?;
     size.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::guards::{LARGE_FILE_BYTES, is_video_or_audio};
+
+    #[test]
+    fn image_files_are_binary_and_subject_to_large_file_limit() {
+        for ext in ["png", "jpg", "jpeg", "webp", "gif", "bmp"] {
+            let path = format!("art/logo.{ext}");
+            assert!(
+                !is_video_or_audio(&path),
+                "{path} should still be stageable"
+            );
+            assert_eq!(
+                version_of(&path, b"non-nul-bytes".to_vec()),
+                FileVersion::Binary { size: 13 }
+            );
+        }
+        assert_eq!(LARGE_FILE_BYTES, 50 << 20);
+        assert!(matches!(
+            version_of("ep01.hss", b"HikariSub Source 1\n".to_vec()),
+            FileVersion::Text(_)
+        ));
+    }
 }

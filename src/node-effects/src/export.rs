@@ -9,8 +9,8 @@ use hikari_subtitle::{IntField, LineId, SharedLine};
 use crate::build::{SeedContext, effective_graph_seed};
 use crate::catalogue::{PluginNodesHeld, PortType};
 use crate::eval::{
-    CInput, CNode, Compiled, Kind, NodeEffectProblem, ProblemSeverity, UNWIRED, UnitKind,
-    clip_tag_of, colour_of, compile, constant_of, gradient_at, to_thousandths,
+    CInput, CNode, Compiled, ImageLoading, Kind, NodeEffectProblem, ProblemSeverity, UNWIRED,
+    UnitKind, clip_tag_of, colour_of, compile, constant_of, gradient_at, to_thousandths,
 };
 use crate::graph::{NodeGraph, document_graphs, flatten_graph, node_field};
 use crate::karaoke_layout::number_text;
@@ -648,6 +648,9 @@ impl<'a> TemplateWriter<'a> {
             }
             TextureRecipe::Source(fields) => fields,
         };
+        if matches!(fields, TextureFields::Image { .. }) {
+            return self.refuse(src, "reads an image file, which the templater can't");
+        }
         let recipe = self.texture_def("hk_tx_", src, || match fields {
             TextureFields::Noise {
                 kind,
@@ -707,6 +710,7 @@ impl<'a> TemplateWriter<'a> {
                     CellsOutput::Cell => 2,
                 }
             ),
+            TextureFields::Image { .. } => String::new(),
         });
         let offset = self.get_point(src, "offset", ctx)?;
         let (mut ox, mut oy) = (operand(&offset.x), operand(&offset.y));
@@ -3031,7 +3035,7 @@ fn export_template_internal(
             severity: ProblemSeverity::Error,
         }]
     })?;
-    let compiled = compile(flat);
+    let compiled = compile(flat, ImageLoading::Skip);
     if !compiled.problems.is_empty() {
         return Err(compiled.problems);
     }
