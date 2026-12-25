@@ -44,10 +44,19 @@ pub(crate) fn install(user_folder: Option<&Path>, version: &str, cx: &mut App) {
     let cloud_store = Arc::new(CloudStyleStore::new(client, cache_dir.clone()));
     let cloud_styles = cx.new(|_| CloudStylesController::new(cloud_store));
     let usage_controller = controller.downgrade();
+    let online_controller = controller.downgrade();
     cloud_styles.update(cx, |cs, _| {
         cs.set_usage_callback(Rc::new(move |count, limit, cx| {
             let _ = usage_controller.update(cx, |ctrl, cx| {
                 ctrl.set_cloud_style_usage(count, limit, cx);
+            });
+        }));
+        cs.set_online_callback(Rc::new(move |cx| {
+            let _ = online_controller.update(cx, |ctrl, cx| {
+                if ctrl.state().sync_status() == SyncBadgeStatus::Offline {
+                    ctrl.set_sync_status(SyncBadgeStatus::Off, cx);
+                    ctrl.refresh_profile(cx);
+                }
             });
         }));
     });
@@ -72,13 +81,14 @@ pub(crate) fn install(user_folder: Option<&Path>, version: &str, cx: &mut App) {
         match status {
             AccountStatus::SignedIn(profile) => {
                 let is_offline = sync_status == SyncBadgeStatus::Offline;
+                let became_offline = !was_offline && is_offline;
                 let recovered = was_offline && !is_offline;
                 was_offline = is_offline;
                 cloud_for_observe.update(cx, |cs, cx| {
                     cs.handle_sign_in(profile.id, cx);
-                    if is_offline {
+                    if became_offline {
                         cs.set_offline(true, cx);
-                    } else if recovered {
+                    } else if recovered && cs.is_offline() {
                         cs.set_offline(false, cx);
                         cs.refresh(cx);
                     }

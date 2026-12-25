@@ -906,4 +906,23 @@ fn cloud_tier_slot_quota_offline_readonly_and_sign_out_fallback() {
     assert!(!catalogs.cloud_enabled());
     assert_eq!(catalogs.current(), b"Default");
     assert_eq!(names(catalogs.styles()), vecs(&["Local Default"]));
+
+    let plugin_file = dirs.mine.join("plugin.sty");
+    std::fs::write(&plugin_file, write_catalog(&[named_arial("Plugin Style")])).unwrap();
+    catalogs.set_plugin_catalogs(vec![PluginCatalog {
+        name: b"Plugin Pack".to_vec(),
+        file: plugin_file,
+    }]);
+    assert!(catalogs.choose_plugin(b"Plugin Pack"));
+    assert!(catalogs.from_plugin());
+    catalogs.set_cloud_state(true, false, 2, vec![slot(0)]);
+    assert!(catalogs.choose_cloud());
+    assert!(catalogs.in_cloud());
+    assert!(!catalogs.from_plugin());
+    assert_eq!(catalogs.current(), b"Default");
+    assert_eq!(catalogs.current_tier(), Tier::Mine);
+    assert!(catalogs.choose_in(
+        catalogs.current().to_vec().as_slice(),
+        catalogs.current_tier()
+    ));
 }

@@ -198,6 +198,7 @@ pub struct StyleEditorState {
     pub active: bool,
     pub in_store: bool,
     pub row: Option<usize>,
+    pub cloud_id: Option<String>,
     pub copy_of: Option<Vec<u8>>,
     pub original: Option<StyleValues>,
     pub draft: StyleValues,
@@ -408,16 +409,42 @@ impl StyleManagerView {
             )
         };
         let was_in_cloud = self.catalogs.in_cloud();
+        let selected_cloud_ids: Vec<String> = if was_in_cloud {
+            self.store_selected
+                .iter()
+                .filter_map(|&row| self.catalogs.cloud_slot(row).map(|s| s.id.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.catalogs
             .set_cloud_state(signed_in, offline, limit, slots);
-        let len = self.catalogs.styles().len();
-        self.store_selected.retain(|&row| row < len);
-        if was_in_cloud
-            && self.editor.active
-            && self.editor.in_store
-            && (!self.catalogs.in_cloud() || self.editor.row.is_some_and(|row| row >= len))
-        {
-            self.end_edit(cx);
+        if was_in_cloud && self.catalogs.in_cloud() {
+            self.store_selected = selected_cloud_ids
+                .iter()
+                .filter_map(|id| self.catalogs.cloud_slots().iter().position(|s| &s.id == id))
+                .collect();
+            if self.editor.active
+                && self.editor.in_store
+                && let Some(cloud_id) = self.editor.cloud_id.as_deref()
+            {
+                if let Some(new_row) = self
+                    .catalogs
+                    .cloud_slots()
+                    .iter()
+                    .position(|s| s.id == cloud_id)
+                {
+                    self.editor.row = Some(new_row);
+                } else {
+                    self.end_edit(cx);
+                }
+            }
+        } else {
+            let len = self.catalogs.styles().len();
+            self.store_selected.retain(|&row| row < len);
+            if was_in_cloud && self.editor.active && self.editor.in_store {
+                self.end_edit(cx);
+            }
         }
         cx.notify();
     }
@@ -641,7 +668,7 @@ impl StyleManagerView {
 
     pub fn delete_catalog(&mut self, name: &str, tier: &str, cx: &mut Context<Self>) -> bool {
         let tier = match tier {
-            "plugin" => return false,
+            "plugin" | "cloud" => return false,
             "project" => Tier::Project,
             _ => Tier::Mine,
         };
@@ -750,6 +777,9 @@ impl StyleManagerView {
         self.editor.active = true;
         self.editor.in_store = in_store;
         self.editor.row = Some(row);
+        self.editor.cloud_id = (in_store && self.catalogs.in_cloud())
+            .then(|| self.catalogs.cloud_slot(row).map(|s| s.id.clone()))
+            .flatten();
         self.editor.original = Some(style.clone());
         self.editor.draft = style.clone();
         self.editor.opened_mixed = 0;
@@ -776,6 +806,7 @@ impl StyleManagerView {
         self.editor.active = true;
         self.editor.in_store = in_store;
         self.editor.row = None;
+        self.editor.cloud_id = None;
         self.editor.copy_of = None;
         self.editor.original = None;
         self.editor.draft = style.clone();
@@ -820,6 +851,7 @@ impl StyleManagerView {
     pub fn end_edit(&mut self, cx: &mut Context<Self>) {
         self.editor.active = false;
         self.editor.row = None;
+        self.editor.cloud_id = None;
         self.editor.original = None;
         self.editor.opened_mixed = 0;
         self.editor.direction = None;
@@ -978,7 +1010,7 @@ impl StyleManagerView {
     fn commit_cloud_edit(
         &mut self,
         values: StyleValues,
-        edit: StyleEdit,
+        mut edit: StyleEdit,
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
         let Some(cloud) = self.cloud_controller(cx) else {
@@ -988,6 +1020,21 @@ impl StyleManagerView {
             return Err(self.format_cloud_error(CloudMutationError::Offline, cx));
         }
         let mut simulated = self.catalogs.styles().clone();
+        let before_len = simulated.len();
+        if let Some(cloud_id) = self.editor.cloud_id.as_deref() {
+            let Some(resolved_row) = self
+                .catalogs
+                .cloud_slots()
+                .iter()
+                .position(|s| s.id == cloud_id)
+            else {
+                return Err(self.format_cloud_error(CloudMutationError::NotFound, cx));
+            };
+            edit.row = Some(resolved_row);
+            edit.old_name = simulated[resolved_row].name.clone();
+        } else {
+            edit.row = None;
+        }
         let row = commit_style(&mut simulated, &edit).map_err(|dup| {
             let name = String::from_utf8_lossy(&dup);
             let mut args = FluentArgs::new();
@@ -996,10 +1043,7 @@ impl StyleManagerView {
                 .read(cx)
                 .format("styles-style-named-already-exists", &args)
         })?;
-        let is_new = self
-            .editor
-            .row
-            .is_none_or(|r| r >= self.catalogs.cloud_count());
+        let is_new = self.editor.cloud_id.is_none() || row >= before_len;
         let final_row = if is_new {
             let created = cloud.update(cx, |c, cx| c.create_style(values.clone(), Vec::new(), cx));
             created.map_err(|err| self.format_cloud_error(err, cx))?
@@ -1007,7 +1051,7 @@ impl StyleManagerView {
             let mut targets: Vec<usize> = vec![row];
             if edit.fields != 0 {
                 for &r in &edit.selected {
-                    if r != row && r < simulated.len() && !targets.contains(&r) {
+                    if r != row && r < before_len && !targets.contains(&r) {
                         targets.push(r);
                     }
                 }
@@ -1035,6 +1079,7 @@ impl StyleManagerView {
         };
         self.sync_cloud_catalog(cloud, cx);
         self.editor.row = Some(final_row);
+        self.editor.cloud_id = self.catalogs.cloud_slot(final_row).map(|s| s.id.clone());
         self.editor.original = Some(values.clone());
         self.editor.draft = values;
         cx.notify();

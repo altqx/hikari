@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hikari_subtitle::{Colour, StyleValues};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -116,12 +116,29 @@ impl From<&StyleValues> for AssStylePayload {
     }
 }
 
+fn sanitize_ass_field(value: String) -> Vec<u8> {
+    if !value.bytes().any(|b| matches!(b, b',' | b'\r' | b'\n' | 0)) {
+        return value.into_bytes();
+    }
+    value
+        .bytes()
+        .filter(|&b| !matches!(b, b',' | b'\r' | b'\n' | 0))
+        .collect()
+}
+
+const fn normalize_border_style(border_style: i32) -> i32 {
+    match border_style {
+        1 | 3 | 4 => border_style,
+        _ => 1,
+    }
+}
+
 impl From<AssStylePayload> for StyleValues {
     fn from(payload: AssStylePayload) -> Self {
         Self {
-            name: payload.name.into_bytes(),
-            fontname: payload.fontname.into_bytes(),
-            fontsize: payload.fontsize.into_bytes(),
+            name: sanitize_ass_field(payload.name),
+            fontname: sanitize_ass_field(payload.fontname),
+            fontsize: sanitize_ass_field(payload.fontsize),
             primary: payload.primary.into(),
             secondary: payload.secondary.into(),
             outline: payload.outline.into(),
@@ -130,18 +147,18 @@ impl From<AssStylePayload> for StyleValues {
             italic: payload.italic,
             underline: payload.underline,
             strike_out: payload.strike_out,
-            scale_x: payload.scale_x.into_bytes(),
-            scale_y: payload.scale_y.into_bytes(),
-            spacing: payload.spacing.into_bytes(),
-            angle: payload.angle.into_bytes(),
-            border_style: payload.border_style,
-            outline_width: payload.outline_width.into_bytes(),
-            shadow: payload.shadow.into_bytes(),
-            alignment: payload.alignment.into_bytes(),
-            margin_left: payload.margin_left.into_bytes(),
-            margin_right: payload.margin_right.into_bytes(),
-            margin_vertical: payload.margin_vertical.into_bytes(),
-            encoding: payload.encoding.into_bytes(),
+            scale_x: sanitize_ass_field(payload.scale_x),
+            scale_y: sanitize_ass_field(payload.scale_y),
+            spacing: sanitize_ass_field(payload.spacing),
+            angle: sanitize_ass_field(payload.angle),
+            border_style: normalize_border_style(payload.border_style),
+            outline_width: sanitize_ass_field(payload.outline_width),
+            shadow: sanitize_ass_field(payload.shadow),
+            alignment: sanitize_ass_field(payload.alignment),
+            margin_left: sanitize_ass_field(payload.margin_left),
+            margin_right: sanitize_ass_field(payload.margin_right),
+            margin_vertical: sanitize_ass_field(payload.margin_vertical),
+            encoding: sanitize_ass_field(payload.encoding),
             complete: true,
             ssa_tertiary_colour: None,
             ssa_alpha_level: None,
@@ -419,11 +436,16 @@ pub fn is_valid_uuid_v4(id: &str) -> bool {
 pub struct CloudStyleStore {
     client: Arc<AccountClient>,
     cache_dir: Option<PathBuf>,
+    cache_lock: Arc<Mutex<()>>,
 }
 
 impl CloudStyleStore {
     pub fn new(client: Arc<AccountClient>, cache_dir: Option<PathBuf>) -> Self {
-        Self { client, cache_dir }
+        Self {
+            client,
+            cache_dir,
+            cache_lock: Arc::new(Mutex::new(())),
+        }
     }
 
     pub fn client(&self) -> &Arc<AccountClient> {
@@ -440,37 +462,29 @@ impl CloudStyleStore {
             .map(|dir| dir.join(ACCOUNT_CACHE_SUBDIR).join(CLOUD_STYLES_CACHE_FILE))
     }
 
-    /// Loads the cached Cloud styles snapshot from disk, if present and valid.
-    pub fn load_cache(&self) -> Option<CloudStylesSnapshot> {
+    fn lock_cache(&self) -> MutexGuard<'_, ()> {
+        self.cache_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn load_cache_unlocked(&self) -> Option<CloudStylesSnapshot> {
         let path = self.cache_path()?;
         let bytes = fs::read(path).ok()?;
         let snapshot: CloudStylesSnapshot = serde_json::from_slice(&bytes).ok()?;
         (snapshot.schema_version == CLOUD_STYLE_SCHEMA_VERSION).then_some(snapshot)
     }
 
-    /// Loads the cached Cloud styles snapshot only if it belongs to `account_id`, clearing any stale cache from another account.
-    pub fn load_cache_for(&self, account_id: &str) -> Option<CloudStylesSnapshot> {
-        let snapshot = self.load_cache()?;
-        if let Some(cached_id) = snapshot.account_id.as_deref()
-            && cached_id != account_id
-        {
-            self.clear_cache();
+    fn load_cache_for_unlocked(&self, account_id: &str) -> Option<CloudStylesSnapshot> {
+        let snapshot = self.load_cache_unlocked()?;
+        if snapshot.account_id.as_deref() != Some(account_id) {
+            self.clear_cache_unlocked();
             return None;
         }
         Some(snapshot)
     }
 
-    fn current_account_id(&self) -> Option<String> {
-        self.client
-            .store()
-            .load_session()
-            .ok()
-            .flatten()
-            .map(|s| s.account.id.clone())
-    }
-
-    /// Atomically persists a Cloud styles snapshot to the local cache directory.
-    pub fn save_cache(&self, snapshot: &CloudStylesSnapshot) -> std::io::Result<()> {
+    fn save_cache_unlocked(&self, snapshot: &CloudStylesSnapshot) -> std::io::Result<()> {
         let Some(target) = self.cache_path() else {
             return Ok(());
         };
@@ -483,19 +497,83 @@ impl CloudStyleStore {
         let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let tmp = target.with_extension(format!("json.{}.{seq}.tmp", std::process::id()));
         fs::write(&tmp, encoded)?;
-        fs::rename(&tmp, &target)?;
+        if let Err(err) = fs::rename(&tmp, &target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
         Ok(())
     }
 
-    /// Removes the cached Cloud styles file from disk (called on sign-out).
-    pub fn clear_cache(&self) {
+    fn clear_cache_unlocked(&self) {
         if let Some(path) = self.cache_path() {
             let _ = fs::remove_file(path);
         }
     }
 
+    /// Loads the cached Cloud styles snapshot from disk, if present and valid.
+    pub fn load_cache(&self) -> Option<CloudStylesSnapshot> {
+        let _guard = self.lock_cache();
+        self.load_cache_unlocked()
+    }
+
+    /// Loads the cached Cloud styles snapshot only if it belongs to `account_id`, clearing any stale or unowned cache.
+    pub fn load_cache_for(&self, account_id: &str) -> Option<CloudStylesSnapshot> {
+        let _guard = self.lock_cache();
+        self.load_cache_for_unlocked(account_id)
+    }
+
+    fn current_account_id(&self) -> Option<String> {
+        self.client
+            .store()
+            .load_session()
+            .ok()
+            .flatten()
+            .map(|s| s.account.id.clone())
+    }
+
+    fn capture_session(&self) -> Option<(String, u64)> {
+        let epoch = self.client.session_epoch();
+        let account_id = self.current_account_id()?;
+        if self.client.session_epoch() != epoch {
+            return None;
+        }
+        Some((account_id, epoch))
+    }
+
+    fn session_matches(&self, expected_account_id: &str, expected_epoch: u64) -> bool {
+        self.client.session_epoch() == expected_epoch
+            && self.current_account_id().as_deref() == Some(expected_account_id)
+    }
+
+    /// Atomically persists a Cloud styles snapshot to the local cache directory.
+    pub fn save_cache(&self, snapshot: &CloudStylesSnapshot) -> std::io::Result<()> {
+        let _guard = self.lock_cache();
+        self.save_cache_unlocked(snapshot)
+    }
+
+    /// Removes the cached Cloud styles file from disk (called on sign-out).
+    pub fn clear_cache(&self) {
+        let _guard = self.lock_cache();
+        self.clear_cache_unlocked();
+    }
+
+    /// Removes the cached Cloud styles file if it belongs to `account_id` or has no valid owner.
+    pub fn clear_cache_for(&self, account_id: &str) {
+        let _guard = self.lock_cache();
+        if let Some(snapshot) = self.load_cache_unlocked()
+            && snapshot
+                .account_id
+                .as_deref()
+                .is_some_and(|id| id != account_id)
+        {
+            return;
+        }
+        self.clear_cache_unlocked();
+    }
+
     /// Fetches all Cloud styles (`GET /v1/styles`) with optional `If-None-Match` ETag validation.
     pub fn list(&self, if_none_match: Option<&str>) -> Result<CloudStylesFetch, AccountError> {
+        let expected = self.capture_session();
         match self.client.get_with_etag("/v1/styles", if_none_match)? {
             ConditionalGet::NotModified => Ok(CloudStylesFetch::NotModified),
             ConditionalGet::Ok(resource) => {
@@ -515,12 +593,17 @@ impl CloudStyleStore {
                     .collect();
                 let snapshot = CloudStylesSnapshot {
                     schema_version: CLOUD_STYLE_SCHEMA_VERSION,
-                    account_id: self.current_account_id(),
+                    account_id: expected.as_ref().map(|(id, _)| id.clone()),
                     etag: resource.etag,
                     limit,
                     styles,
                 };
-                let _ = self.save_cache(&snapshot);
+                if let Some((account_id, epoch)) = expected {
+                    let _guard = self.lock_cache();
+                    if self.session_matches(&account_id, epoch) {
+                        let _ = self.save_cache_unlocked(&snapshot);
+                    }
+                }
                 Ok(CloudStylesFetch::Updated(snapshot))
             }
         }
@@ -602,9 +685,12 @@ impl CloudStyleStore {
                 "expected ETag is required to delete a Cloud style".to_owned(),
             ));
         }
+        let expected = self.capture_session();
         let path = format!("/v1/styles/{style_id}");
         self.client.delete_resource(&path, Some(expected_etag))?;
-        self.remove_from_cache(style_id);
+        if let Some((account_id, epoch)) = expected {
+            self.remove_from_cache_for(&account_id, epoch, style_id);
+        }
         Ok(())
     }
 
@@ -616,6 +702,7 @@ impl CloudStyleStore {
         additional_fonts: &[String],
     ) -> Result<CloudStyle, AccountError> {
         validate_style_id(style_id)?;
+        let expected = self.capture_session();
         let font_names = extract_font_names(&style, additional_fonts);
         let payload = PutCloudStyleRequest {
             schema_version: CLOUD_STYLE_SCHEMA_VERSION,
@@ -660,33 +747,39 @@ impl CloudStyleStore {
             etag,
             updated_at: resp.updated_at,
         };
-        self.upsert_cache(&saved);
+        if let Some((account_id, epoch)) = expected {
+            self.upsert_cache_for(&account_id, epoch, &saved);
+        }
         Ok(saved)
     }
 
-    fn upsert_cache(&self, style: &CloudStyle) {
-        let account_id = self.current_account_id();
-        let mut snapshot = match account_id.as_deref() {
-            Some(id) => self.load_cache_for(id).unwrap_or_default(),
-            None => self.load_cache().unwrap_or_default(),
-        };
-        snapshot.account_id = account_id;
+    fn upsert_cache_for(&self, account_id: &str, epoch: u64, style: &CloudStyle) {
+        let _guard = self.lock_cache();
+        if !self.session_matches(account_id, epoch) {
+            return;
+        }
+        let mut snapshot = self.load_cache_for_unlocked(account_id).unwrap_or_default();
+        snapshot.account_id = Some(account_id.to_owned());
         snapshot.etag = None;
         if let Some(existing) = snapshot.styles.iter_mut().find(|s| s.id == style.id) {
             *existing = style.clone();
         } else {
             snapshot.styles.push(style.clone());
         }
-        let _ = self.save_cache(&snapshot);
+        let _ = self.save_cache_unlocked(&snapshot);
     }
 
-    fn remove_from_cache(&self, style_id: &str) {
-        let Some(mut snapshot) = self.load_cache() else {
+    fn remove_from_cache_for(&self, account_id: &str, epoch: u64, style_id: &str) {
+        let _guard = self.lock_cache();
+        if !self.session_matches(account_id, epoch) {
+            return;
+        }
+        let Some(mut snapshot) = self.load_cache_for_unlocked(account_id) else {
             return;
         };
         snapshot.etag = None;
         snapshot.styles.retain(|s| s.id != style_id);
-        let _ = self.save_cache(&snapshot);
+        let _ = self.save_cache_unlocked(&snapshot);
     }
 }
 
@@ -1145,5 +1238,190 @@ mod tests {
         assert!(!is_valid_font_family_name(
             &"a".repeat(MAX_FONT_NAME_LEN + 1)
         ));
+
+        let mut hostile = AssStylePayload::from(&style);
+        hostile.name = "Bad,Name\r\nStyle: Injected".to_owned();
+        hostile.fontname = "Noto,Sans\nJP\0".to_owned();
+        hostile.border_style = 99;
+        let sanitized: StyleValues = hostile.into();
+        assert_eq!(sanitized.name, b"BadNameStyle: Injected");
+        assert_eq!(sanitized.fontname, b"NotoSansJP");
+        assert_eq!(sanitized.border_style, 1);
+
+        let mut valid_border = AssStylePayload::from(&style);
+        valid_border.border_style = 3;
+        assert_eq!(StyleValues::from(valid_border).border_style, 3);
+    }
+
+    #[test]
+    fn sign_out_and_account_switch_during_in_flight_cloud_styles_never_resurrect_cache() {
+        use std::sync::Barrier;
+
+        let style_id = "770e8400-e29b-41d4-a716-446655440000";
+        let style = sample_style();
+        let style_json = serde_json::to_value(AssStylePayload::from(&style)).unwrap();
+
+        let list_entered = Arc::new(Barrier::new(2));
+        let list_release = Arc::new(Barrier::new(2));
+        let put_entered = Arc::new(Barrier::new(2));
+        let put_release = Arc::new(Barrier::new(2));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}");
+
+        let list_entered_srv = Arc::clone(&list_entered);
+        let list_release_srv = Arc::clone(&list_release);
+        let put_entered_srv = Arc::clone(&put_entered);
+        let put_release_srv = Arc::clone(&put_release);
+        let style_json_srv = style_json.clone();
+
+        let server_handle = thread::spawn(move || {
+            let mut workers = Vec::new();
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let list_entered_c = Arc::clone(&list_entered_srv);
+                let list_release_c = Arc::clone(&list_release_srv);
+                let put_entered_c = Arc::clone(&put_entered_srv);
+                let put_release_c = Arc::clone(&put_release_srv);
+                let style_json_c = style_json_srv.clone();
+                workers.push(thread::spawn(move || {
+                    let req = read_http_request(&mut stream);
+                    let (status, headers, body) = match (req.method.as_str(), req.path.as_str()) {
+                        ("GET", "/v1/styles") => {
+                            list_entered_c.wait();
+                            list_release_c.wait();
+                            (
+                                200,
+                                vec![("ETag", "\"etag-a-1\"".to_owned())],
+                                serde_json::to_vec(&json!({
+                                    "count": 1,
+                                    "limit": 100,
+                                    "styles": [{
+                                        "id": style_id,
+                                        "etag": "etag-style-a",
+                                        "updated_at": 1766678401,
+                                        "style": style_json_c,
+                                        "fonts": ["Noto Sans JP"]
+                                    }]
+                                }))
+                                .unwrap(),
+                            )
+                        }
+                        ("POST", "/v1/auth/sign-out") => (204, vec![], Vec::new()),
+                        ("PUT", p) if p == format!("/v1/styles/{style_id}") => {
+                            put_entered_c.wait();
+                            put_release_c.wait();
+                            (
+                                201,
+                                vec![("ETag", "\"etag-put-a\"".to_owned())],
+                                serde_json::to_vec(&json!({
+                                    "id": style_id,
+                                    "etag": "etag-put-a",
+                                    "updated_at": 1766678402
+                                }))
+                                .unwrap(),
+                            )
+                        }
+                        other => panic!("unexpected request: {other:?}"),
+                    };
+                    let mut out = format!(
+                        "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n",
+                        body.len()
+                    );
+                    for (k, v) in headers {
+                        out.push_str(&format!("{k}: {v}\r\n"));
+                    }
+                    out.push_str("\r\n");
+                    stream.write_all(out.as_bytes()).unwrap();
+                    stream.write_all(&body).unwrap();
+                    stream.flush().unwrap();
+                }));
+            }
+            for w in workers {
+                w.join().unwrap();
+            }
+        });
+
+        let cache_root = std::env::temp_dir().join(format!(
+            "hikari-cloud-styles-isolation-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&cache_root);
+
+        let local_store = Arc::new(LocalAccountStore::new(Arc::new(MemoryKeyring::default())));
+        let make_session = |id: &str, token: &str| {
+            SessionTokens::new(
+                token.to_owned(),
+                format!("hkr_{id}"),
+                3600,
+                AccountProfile {
+                    id: id.to_owned(),
+                    github_login: id.to_owned(),
+                    display_name: None,
+                    avatar_url: None,
+                    created_at: 1766678400,
+                },
+            )
+        };
+        local_store
+            .save_session(&make_session("acc-a", "hka_acc_a"))
+            .unwrap();
+        let client = Arc::new(
+            AccountClient::new(
+                AccountClientConfig::with_base_url(&base_url, "0.1.0"),
+                Arc::clone(&local_store),
+            )
+            .unwrap(),
+        );
+        let store = Arc::new(CloudStyleStore::new(
+            Arc::clone(&client),
+            Some(cache_root.clone()),
+        ));
+
+        let store_for_list = Arc::clone(&store);
+        let list_thread = thread::spawn(move || store_for_list.list(None).unwrap());
+        list_entered.wait();
+        client.sign_out().unwrap();
+        store.clear_cache();
+        list_release.wait();
+        let CloudStylesFetch::Updated(fetched) = list_thread.join().unwrap() else {
+            panic!("expected Updated");
+        };
+        assert_eq!(fetched.styles.len(), 1);
+        assert!(store.load_cache().is_none());
+        assert!(!store.cache_path().unwrap().exists());
+
+        local_store
+            .save_session(&make_session("acc-a", "hka_acc_a_2"))
+            .unwrap();
+        let store_for_put = Arc::clone(&store);
+        let style_for_put = style.clone();
+        let put_thread =
+            thread::spawn(move || store_for_put.create_with_id(style_id, style_for_put, &[]));
+        put_entered.wait();
+        local_store
+            .save_session(&make_session("acc-b", "hka_acc_b"))
+            .unwrap();
+        store.clear_cache_for("acc-a");
+        put_release.wait();
+        put_thread.join().unwrap().unwrap();
+        assert!(store.load_cache_for("acc-b").is_none());
+        assert!(!store.cache_path().unwrap().exists());
+
+        let legacy_snapshot = CloudStylesSnapshot {
+            schema_version: CLOUD_STYLE_SCHEMA_VERSION,
+            account_id: None,
+            etag: Some("legacy-etag".to_owned()),
+            limit: CLOUD_STYLE_LIMIT,
+            styles: fetched.styles,
+        };
+        store.save_cache(&legacy_snapshot).unwrap();
+        assert!(store.cache_path().unwrap().exists());
+        assert!(store.load_cache_for("acc-b").is_none());
+        assert!(!store.cache_path().unwrap().exists());
+
+        server_handle.join().unwrap();
+        let _ = fs::remove_dir_all(&cache_root);
     }
 }

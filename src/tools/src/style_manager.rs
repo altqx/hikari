@@ -1148,8 +1148,12 @@ impl StyleCatalogs {
         if !self.cloud_enabled || !self.save() {
             return false;
         }
+        if self.from_plugin {
+            self.from_plugin = false;
+            self.current = b"Default".to_vec();
+            self.current_tier = Tier::Mine;
+        }
         self.in_cloud = true;
-        self.from_plugin = false;
         self.styles = self.cloud_styles.iter().map(|s| s.style.clone()).collect();
         self.changed = false;
         true

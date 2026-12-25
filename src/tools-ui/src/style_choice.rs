@@ -199,6 +199,9 @@ impl StyleManagerView {
     ) {
         if self.opened_as_it_is(store, Some(row), cx) {
             self.editor.row = Some(row);
+            self.editor.cloud_id = (store && self.catalogs.in_cloud())
+                .then(|| self.catalogs.cloud_slot(row).map(|s| s.id.clone()))
+                .flatten();
             return;
         }
         let changed = self.changed_fields();

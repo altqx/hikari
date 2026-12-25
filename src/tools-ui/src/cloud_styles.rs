@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,6 +17,8 @@ use hikari_tools::style_manager::{
 
 /// Callback invoked whenever the Cloud style count or quota limit changes.
 pub type CloudUsageCallback = Rc<dyn Fn(u32, u32, &mut App)>;
+/// Callback invoked when a Cloud styles network call succeeds (confirming online connectivity).
+pub type CloudOnlineCallback = Rc<dyn Fn(&mut App)>;
 
 /// Global handle to the app-wide [`CloudStylesController`].
 #[derive(Clone)]
@@ -44,9 +47,13 @@ pub struct CloudStylesController {
     etag: Option<String>,
     limit: u32,
     styles: Vec<CloudStyle>,
+    pending_ids: HashSet<String>,
+    deleting_ids: HashSet<String>,
     generation: u64,
+    cache_task: Option<Task<()>>,
     refresh_task: Option<Task<()>>,
     on_usage_change: Option<CloudUsageCallback>,
+    on_online: Option<CloudOnlineCallback>,
 }
 
 impl CloudStylesController {
@@ -59,14 +66,22 @@ impl CloudStylesController {
             etag: None,
             limit: CLOUD_STYLE_LIMIT,
             styles: Vec::new(),
+            pending_ids: HashSet::new(),
+            deleting_ids: HashSet::new(),
             generation: 0,
+            cache_task: None,
             refresh_task: None,
             on_usage_change: None,
+            on_online: None,
         }
     }
 
     pub fn set_usage_callback(&mut self, callback: CloudUsageCallback) {
         self.on_usage_change = Some(callback);
+    }
+
+    pub fn set_online_callback(&mut self, callback: CloudOnlineCallback) {
+        self.on_online = Some(callback);
     }
 
     pub fn is_signed_in(&self) -> bool {
@@ -102,44 +117,72 @@ impl CloudStylesController {
             .collect()
     }
 
-    /// Loads cached Cloud styles immediately for `account_id` and starts a background refresh.
+    /// Loads cached Cloud styles off the UI thread for `account_id`, then starts a background refresh.
     pub fn handle_sign_in(&mut self, account_id: String, cx: &mut Context<Self>) {
         if self.signed_in_account_id.as_deref() == Some(account_id.as_str()) {
             return;
         }
-        let cached = self.store.load_cache_for(&account_id);
-        self.signed_in_account_id = Some(account_id);
+        self.signed_in_account_id = Some(account_id.clone());
         self.generation = self.generation.wrapping_add(1);
+        self.cache_task = None;
+        self.refresh_task = None;
         self.offline = false;
+        self.loading = true;
         self.etag = None;
         self.limit = CLOUD_STYLE_LIMIT;
         self.styles.clear();
-        if let Some(cached) = cached {
-            self.etag = cached.etag;
-            self.limit = if cached.limit == 0 {
-                CLOUD_STYLE_LIMIT
-            } else {
-                cached.limit
-            };
-            self.styles = cached.styles;
-        }
+        self.pending_ids.clear();
+        self.deleting_ids.clear();
         self.notify_usage(cx);
         cx.notify();
-        self.refresh(cx);
+
+        let generation = self.generation;
+        let store = Arc::clone(&self.store);
+        let load = cx.background_spawn(async move { store.load_cache_for(&account_id) });
+        self.cache_task = Some(cx.spawn(async move |this, cx| {
+            let cached = load.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation || !this.is_signed_in() {
+                    return;
+                }
+                if let Some(cached) = cached {
+                    this.etag = cached.etag;
+                    this.limit = if cached.limit == 0 {
+                        CLOUD_STYLE_LIMIT
+                    } else {
+                        cached.limit
+                    };
+                    this.styles = cached.styles;
+                    this.notify_usage(cx);
+                    cx.notify();
+                }
+                this.refresh(cx);
+            });
+        }));
     }
 
-    /// Clears in-memory Cloud styles and deletes the local disk cache on sign-out.
+    /// Clears in-memory Cloud styles and deletes the local disk cache off the UI thread on sign-out.
     pub fn handle_sign_out(&mut self, cx: &mut Context<Self>) {
         let had_state = self.signed_in_account_id.is_some() || !self.styles.is_empty();
-        self.signed_in_account_id = None;
+        let prev_account = self.signed_in_account_id.take();
         self.generation = self.generation.wrapping_add(1);
+        self.cache_task = None;
         self.refresh_task = None;
         self.offline = false;
         self.loading = false;
         self.etag = None;
         self.limit = CLOUD_STYLE_LIMIT;
         self.styles.clear();
-        self.store.clear_cache();
+        self.pending_ids.clear();
+        self.deleting_ids.clear();
+        let store = Arc::clone(&self.store);
+        cx.background_spawn(async move {
+            match prev_account {
+                Some(account_id) => store.clear_cache_for(&account_id),
+                None => store.clear_cache(),
+            }
+        })
+        .detach();
         if had_state {
             cx.notify();
         }
@@ -174,6 +217,7 @@ impl CloudStylesController {
                 match result {
                     Ok(CloudStylesFetch::NotModified) => {
                         this.offline = false;
+                        this.notify_online(cx);
                     }
                     Ok(CloudStylesFetch::Updated(snapshot)) => {
                         this.offline = false;
@@ -183,8 +227,32 @@ impl CloudStylesController {
                         } else {
                             snapshot.limit
                         };
-                        this.styles = snapshot.styles;
+                        let pending_local: Vec<CloudStyle> = this
+                            .styles
+                            .iter()
+                            .filter(|s| this.pending_ids.contains(&s.id))
+                            .cloned()
+                            .collect();
+                        let mut merged: Vec<CloudStyle> = snapshot
+                            .styles
+                            .into_iter()
+                            .filter(|s| !this.deleting_ids.contains(&s.id))
+                            .map(|server_style| {
+                                pending_local
+                                    .iter()
+                                    .find(|p| p.id == server_style.id)
+                                    .cloned()
+                                    .unwrap_or(server_style)
+                            })
+                            .collect();
+                        for pending in pending_local {
+                            if !merged.iter().any(|s| s.id == pending.id) {
+                                merged.push(pending);
+                            }
+                        }
+                        this.styles = merged;
                         this.notify_usage(cx);
+                        this.notify_online(cx);
                     }
                     Err(AccountError::Network(_)) | Err(AccountError::Timeout) => {
                         this.offline = true;
@@ -223,6 +291,7 @@ impl CloudStylesController {
             updated_at: 0,
         };
         let row = self.styles.len();
+        self.pending_ids.insert(id.clone());
         self.styles.push(pending);
         self.etag = None;
         self.notify_usage(cx);
@@ -239,14 +308,18 @@ impl CloudStylesController {
                 if this.generation != generation {
                     return;
                 }
+                this.pending_ids.remove(&rollback_id);
                 match result {
                     Ok(saved) => {
                         this.offline = false;
                         this.etag = None;
                         if let Some(entry) = this.styles.iter_mut().find(|s| s.id == saved.id) {
                             *entry = saved;
+                        } else {
+                            this.styles.push(saved);
                         }
                         this.notify_usage(cx);
+                        this.notify_online(cx);
                         cx.notify();
                     }
                     Err(err) => {
@@ -275,15 +348,17 @@ impl CloudStylesController {
             return Err(CloudMutationError::NotFound);
         };
         let previous = self.styles[index].clone();
-        if previous.etag.is_empty() {
+        if self.pending_ids.contains(id) || previous.etag.is_empty() {
             return Err(CloudMutationError::Busy);
         }
         let expected_etag = previous.etag.clone();
         let font_names = extract_font_names(&style, &additional_fonts);
         let name = String::from_utf8_lossy(&style.name).into_owned();
+        self.pending_ids.insert(id.to_owned());
         self.styles[index].name = name;
         self.styles[index].style = style.clone();
         self.styles[index].font_names = font_names;
+        self.styles[index].etag.clear();
         self.etag = None;
         cx.notify();
 
@@ -299,13 +374,17 @@ impl CloudStylesController {
                 if this.generation != generation {
                     return;
                 }
+                this.pending_ids.remove(&previous.id);
                 match result {
                     Ok(saved) => {
                         this.offline = false;
                         this.etag = None;
                         if let Some(entry) = this.styles.iter_mut().find(|s| s.id == saved.id) {
                             *entry = saved;
+                        } else {
+                            this.styles.push(saved);
                         }
+                        this.notify_online(cx);
                         cx.notify();
                     }
                     Err(err) => {
@@ -332,16 +411,21 @@ impl CloudStylesController {
         let mut to_delete = Vec::new();
         for id in ids {
             if let Some(existing) = self.styles.iter().find(|s| &s.id == id) {
-                if existing.etag.is_empty() {
+                if self.pending_ids.contains(&existing.id) || existing.etag.is_empty() {
                     return Err(CloudMutationError::Busy);
                 }
-                to_delete.push(existing.clone());
+                if !to_delete.iter().any(|d: &CloudStyle| d.id == existing.id) {
+                    to_delete.push(existing.clone());
+                }
             }
         }
         if to_delete.is_empty() {
             return Ok(());
         }
         let deleting_ids: Vec<String> = to_delete.iter().map(|s| s.id.clone()).collect();
+        for id in &deleting_ids {
+            self.deleting_ids.insert(id.clone());
+        }
         self.styles.retain(|s| !deleting_ids.contains(&s.id));
         self.etag = None;
         self.notify_usage(cx);
@@ -360,11 +444,16 @@ impl CloudStylesController {
         });
         cx.spawn(async move |this, cx| {
             let failed = task.await;
-            if failed.is_empty() {
-                return;
-            }
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
+                    return;
+                }
+                for id in &deleting_ids {
+                    this.deleting_ids.remove(id);
+                }
+                if failed.is_empty() {
+                    this.offline = false;
+                    this.notify_online(cx);
                     return;
                 }
                 let mut last_err = None;
@@ -412,16 +501,25 @@ impl CloudStylesController {
         let mut next = current;
         let before_len = next.len();
         let landed = transfer_styles_with_choices(&mut next, styles, choices);
-        if landed.is_empty() {
-            return Ok(landed);
+        let mut unique_landed = Vec::with_capacity(landed.len());
+        for row in landed {
+            if !unique_landed.contains(&row) {
+                unique_landed.push(row);
+            }
         }
-        for &row in &landed {
-            if row < before_len && self.styles[row].etag.is_empty() {
+        if unique_landed.is_empty() {
+            return Ok(unique_landed);
+        }
+        for &row in &unique_landed {
+            if row < before_len
+                && (self.pending_ids.contains(&self.styles[row].id)
+                    || self.styles[row].etag.is_empty())
+            {
                 return Err(CloudMutationError::Busy);
             }
         }
-        let mut result_rows = Vec::with_capacity(landed.len());
-        for row in landed {
+        let mut result_rows = Vec::with_capacity(unique_landed.len());
+        for row in unique_landed {
             let style = next[row].clone();
             if row < before_len {
                 let id = self.styles[row].id.clone();
@@ -451,6 +549,12 @@ impl CloudStylesController {
             let count = self.styles.len() as u32;
             let limit = self.limit;
             cx.defer(move |cx| cb(count, limit, cx));
+        }
+    }
+
+    fn notify_online(&self, cx: &mut Context<Self>) {
+        if let Some(cb) = self.on_online.clone() {
+            cx.defer(move |cx| cb(cx));
         }
     }
 

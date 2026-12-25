@@ -2384,10 +2384,17 @@ impl StyleManagerView {
         let missing = missing_font(&self.editor.draft, cx)
             .map(|shown| missing_font_text(&shown, self.i18n.read(cx)));
         let cloud_font_info = (self.editor.in_store && self.catalogs.in_cloud()).then(|| {
-            let extra = self
+            let slot = self
                 .editor
-                .row
-                .and_then(|row| self.catalogs.cloud_slot(row))
+                .cloud_id
+                .as_deref()
+                .and_then(|id| self.catalogs.cloud_slots().iter().find(|s| s.id == id))
+                .or_else(|| {
+                    self.editor
+                        .row
+                        .and_then(|row| self.catalogs.cloud_slot(row))
+                });
+            let extra = slot
                 .map(|slot| extra_font_names(&slot.style, &slot.fonts))
                 .unwrap_or_default();
             let fonts = extract_font_names(&self.editor.draft, &extra);

@@ -116,6 +116,7 @@ pub(crate) struct ListsKey {
     in_cloud: bool,
     in_file: Vec<Vec<u8>>,
     in_catalogue: Vec<Vec<u8>>,
+    in_cloud_styles: Vec<Vec<u8>>,
 }
 
 fn style_file_filter() -> FileFilter {
@@ -162,6 +163,12 @@ impl StyleManagerView {
             in_cloud: self.catalogs.in_cloud(),
             in_file: names(&self.file_styles(cx)),
             in_catalogue: names(self.catalogs.styles()),
+            in_cloud_styles: self
+                .catalogs
+                .cloud_slots()
+                .iter()
+                .map(|slot| slot.style.name.clone())
+                .collect(),
         }
     }
 
