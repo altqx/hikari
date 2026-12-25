@@ -34,6 +34,20 @@ pub struct Picture {
     reserved: i32,
 }
 
+impl Picture {
+    pub const NV12: i32 = crate::sys::PIX_NV12;
+
+    pub const fn new(pts: i64, width: i32, height: i32, format_kind: i32) -> Self {
+        Self {
+            pts,
+            width,
+            height,
+            format_kind,
+            reserved: 0,
+        }
+    }
+}
+
 #[repr(C)]
 struct Plane {
     data: *mut u8,

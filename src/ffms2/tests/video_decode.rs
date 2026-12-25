@@ -297,10 +297,12 @@ fn an_index_file_is_reused_only_while_it_fits_the_video() {
 
 mod playing {
     use super::*;
-    use hikari_ffms2::ahead::{Answer, DecodeAhead, FrameStamps, Limits, PictureSource, Stop};
+    use hikari_ffms2::ahead::{
+        Answer, DecodeAhead, FrameStamps, Limits, PictureMemory, PictureSource, Stop,
+    };
     use hikari_ffms2::media::MediaError;
     use hikari_ffms2::playback::{Device, Picture, Stream};
-    use hikari_ffms2::playing::{PlayingDecoder, hardware_devices};
+    use hikari_ffms2::playing::{Ahead, PlayingDecoder, hardware_devices};
     use hikari_video::frame::{FrameStorage, LentMemory, Loan, PictureLender, PixelFormat};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, mpsc};
@@ -583,5 +585,352 @@ mod playing {
             matches!(answer, Answer::Stopped(Stop::NoAnswer)),
             "{answer:?}"
         );
+    }
+
+    struct MemoryDriver {
+        next_pts: i64,
+        width: i32,
+        height: i32,
+        end: i64,
+    }
+
+    impl PictureSource for MemoryDriver {
+        fn seek(&mut self, pts: i64) -> Result<(), MediaError> {
+            self.next_pts = pts.max(0);
+            Ok(())
+        }
+
+        fn next_picture(&mut self) -> Result<Option<Picture>, MediaError> {
+            if self.next_pts >= self.end {
+                return Ok(None);
+            }
+            let pts = self.next_pts;
+            self.next_pts += 1;
+            Ok(Some(Picture::new(
+                pts,
+                self.width,
+                self.height,
+                Picture::NV12,
+            )))
+        }
+
+        fn copy_picture(&mut self, planes: &mut [(&mut [u8], usize)]) -> Result<(), MediaError> {
+            let luma = ((self.next_pts - 1) as u8).wrapping_add(17);
+            planes[0].0.fill(luma);
+            planes[1].0.fill(128);
+            Ok(())
+        }
+    }
+
+    enum DriverOutcome {
+        Hang(mpsc::Receiver<()>),
+        Work(MemoryDriver),
+        Picture(Option<Picture>),
+    }
+
+    impl PictureSource for DriverOutcome {
+        fn seek(&mut self, pts: i64) -> Result<(), MediaError> {
+            match self {
+                Self::Hang(_) | Self::Picture(_) => Ok(()),
+                Self::Work(driver) => driver.seek(pts),
+            }
+        }
+
+        fn next_picture(&mut self) -> Result<Option<Picture>, MediaError> {
+            match self {
+                Self::Hang(rx) => {
+                    let _ = rx.recv();
+                    Ok(None)
+                }
+                Self::Work(driver) => driver.next_picture(),
+                Self::Picture(picture) => Ok(*picture),
+            }
+        }
+
+        fn copy_picture(&mut self, planes: &mut [(&mut [u8], usize)]) -> Result<(), MediaError> {
+            match self {
+                Self::Work(driver) => driver.copy_picture(planes),
+                Self::Hang(_) | Self::Picture(_) => Ok(()),
+            }
+        }
+    }
+
+    fn test_stamps() -> Arc<FrameStamps> {
+        Arc::new(FrameStamps::new((0..100).collect(), vec![0]).expect("distinct timestamps"))
+    }
+
+    fn fast_no_answer_limits() -> Limits {
+        Limits {
+            open: Duration::from_secs(60),
+            picture: Duration::from_millis(50),
+            catch_up: Duration::from_secs(60),
+        }
+    }
+
+    #[test]
+    fn a_driver_that_does_not_answer_once_is_tried_again_after_pause() {
+        let stamps = test_stamps();
+        let limits = fast_no_answer_limits();
+        let opens = Arc::new(AtomicUsize::new(0));
+        let mut releases = Vec::new();
+        let mut ahead = Ahead::new();
+
+        let mut open_attempt = || {
+            let attempt = opens.fetch_add(1, Ordering::SeqCst);
+            let stamps = Arc::clone(&stamps);
+            let outcome = match attempt {
+                0 | 2 => {
+                    let (tx, rx) = mpsc::channel();
+                    releases.push(tx);
+                    DriverOutcome::Hang(rx)
+                }
+                _ => DriverOutcome::Work(MemoryDriver {
+                    next_pts: 0,
+                    width: 16,
+                    height: 16,
+                    end: 100,
+                }),
+            };
+            Ok(DecodeAhead::start(
+                stamps,
+                (16, 16),
+                limits,
+                None,
+                move || Ok(outcome),
+            ))
+        };
+
+        assert!(
+            ahead
+                .take_waiting(0, &mut open_attempt, |n| vec![0; n])
+                .is_none()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert_eq!(ahead.stopped(), None);
+        assert_eq!(ahead.take_fallback_reason(), None);
+
+        assert!(
+            ahead
+                .take_waiting(1, &mut open_attempt, |n| vec![0; n])
+                .is_none()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+
+        ahead.pause();
+        let decoded = ahead
+            .take_waiting(2, &mut open_attempt, |n| vec![0; n])
+            .expect("card decoder should be used again after pause");
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+        assert_eq!(decoded.picture.pts, 2);
+        let PictureMemory::Own(planes) = decoded.memory else {
+            panic!("expected owned planes");
+        };
+        assert!(planes[0].0.iter().all(|&b| b == 19));
+        assert_eq!(ahead.stopped(), None);
+
+        ahead.rest();
+        assert!(
+            ahead
+                .take_waiting(3, &mut open_attempt, |n| vec![0; n])
+                .is_none()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 3);
+        assert_eq!(ahead.stopped(), Some(&Stop::NoAnswer));
+        assert_eq!(
+            ahead.take_fallback_reason().as_deref(),
+            Some("the driver does not answer")
+        );
+        assert_eq!(ahead.take_fallback_reason(), None);
+
+        ahead.pause();
+        ahead.rest();
+        assert!(
+            ahead
+                .take_waiting(4, &mut open_attempt, |n| vec![0; n])
+                .is_none()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 3);
+
+        let mut after_rest = Ahead::new();
+        let rest_opens = Arc::new(AtomicUsize::new(0));
+        let mut open_after_rest = || {
+            let attempt = rest_opens.fetch_add(1, Ordering::SeqCst);
+            let stamps = Arc::clone(&stamps);
+            let outcome = if attempt == 0 {
+                let (tx, rx) = mpsc::channel();
+                releases.push(tx);
+                DriverOutcome::Hang(rx)
+            } else {
+                DriverOutcome::Work(MemoryDriver {
+                    next_pts: 0,
+                    width: 16,
+                    height: 16,
+                    end: 100,
+                })
+            };
+            Ok(DecodeAhead::start(
+                stamps,
+                (16, 16),
+                limits,
+                None,
+                move || Ok(outcome),
+            ))
+        };
+        assert!(
+            after_rest
+                .take_waiting(0, &mut open_after_rest, |n| vec![0; n])
+                .is_none()
+        );
+        assert_eq!(rest_opens.load(Ordering::SeqCst), 1);
+        after_rest.rest();
+        let recovered = after_rest
+            .take_waiting(1, &mut open_after_rest, |n| vec![0; n])
+            .expect("card decoder should be tried again after rest");
+        assert_eq!(rest_opens.load(Ordering::SeqCst), 2);
+        assert_eq!(recovered.picture.pts, 1);
+    }
+
+    #[test]
+    fn a_driver_that_never_answers_is_tried_exactly_twice() {
+        let stamps = test_stamps();
+        let limits = fast_no_answer_limits();
+        let opens = Arc::new(AtomicUsize::new(0));
+        let mut releases = Vec::new();
+        let mut ahead = Ahead::new();
+
+        let mut open_hung = || {
+            opens.fetch_add(1, Ordering::SeqCst);
+            let (tx, rx) = mpsc::channel();
+            releases.push(tx);
+            let stamps = Arc::clone(&stamps);
+            Ok(DecodeAhead::start(
+                stamps,
+                (16, 16),
+                limits,
+                None,
+                move || Ok(HungDriver(rx)),
+            ))
+        };
+
+        assert!(
+            ahead
+                .take_waiting(0, &mut open_hung, |n| vec![0; n])
+                .is_none()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert_eq!(ahead.stopped(), None);
+        assert_eq!(ahead.take_fallback_reason(), None);
+
+        assert!(
+            ahead
+                .take_waiting(1, &mut open_hung, |n| vec![0; n])
+                .is_none()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+
+        ahead.pause();
+        assert!(
+            ahead
+                .take_waiting(2, &mut open_hung, |n| vec![0; n])
+                .is_none()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+        assert_eq!(ahead.stopped(), Some(&Stop::NoAnswer));
+        assert_eq!(
+            ahead.take_fallback_reason().as_deref(),
+            Some("the driver does not answer")
+        );
+        assert_eq!(ahead.take_fallback_reason(), None);
+
+        ahead.pause();
+        ahead.rest();
+        assert!(
+            ahead
+                .take_waiting(3, &mut open_hung, |n| vec![0; n])
+                .is_none()
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn other_stop_reasons_stay_final_after_pause() {
+        let stamps = test_stamps();
+        let mut releases = Vec::new();
+
+        let cases: [(&str, Stop); 5] = [
+            ("failed", Stop::Failed("broken".to_owned())),
+            ("unknown_timestamp", Stop::UnknownTimestamp),
+            ("missing_picture", Stop::MissingPicture),
+            ("other_size", Stop::OtherSize),
+            ("too_slow", Stop::TooSlow),
+        ];
+
+        for (label, expected) in cases {
+            let opens = Arc::new(AtomicUsize::new(0));
+            let mut ahead = Ahead::new();
+            let limits = if expected == Stop::TooSlow {
+                Limits {
+                    open: Duration::from_secs(60),
+                    picture: Duration::from_secs(60),
+                    catch_up: Duration::ZERO,
+                }
+            } else {
+                PATIENT
+            };
+
+            let mut open_case =
+                || {
+                    opens.fetch_add(1, Ordering::SeqCst);
+                    let stamps = Arc::clone(&stamps);
+                    let expected = expected.clone();
+                    let (tx, rx) = mpsc::channel();
+                    releases.push(tx);
+                    Ok(DecodeAhead::start(
+                        stamps,
+                        (16, 16),
+                        limits,
+                        None,
+                        move || match expected {
+                            Stop::Failed(reason) => Err(MediaError(reason.into_bytes())),
+                            Stop::UnknownTimestamp => Ok(DriverOutcome::Picture(Some(
+                                Picture::new(999, 16, 16, Picture::NV12),
+                            ))),
+                            Stop::MissingPicture => Ok(DriverOutcome::Picture(None)),
+                            Stop::OtherSize => Ok(DriverOutcome::Picture(Some(Picture::new(
+                                0,
+                                32,
+                                32,
+                                Picture::NV12,
+                            )))),
+                            Stop::TooSlow => Ok(DriverOutcome::Hang(rx)),
+                            Stop::NoAnswer => unreachable!(),
+                        },
+                    ))
+                };
+
+            assert!(
+                ahead
+                    .take_waiting(0, &mut open_case, |n| vec![0; n])
+                    .is_none(),
+                "{label}"
+            );
+            assert_eq!(opens.load(Ordering::SeqCst), 1, "{label}");
+            assert_eq!(ahead.stopped(), Some(&expected), "{label}");
+            assert_eq!(
+                ahead.take_fallback_reason().as_deref(),
+                Some(expected.to_string().as_str()),
+                "{label}"
+            );
+
+            ahead.pause();
+            ahead.rest();
+            assert!(
+                ahead
+                    .take_waiting(1, &mut open_case, |n| vec![0; n])
+                    .is_none(),
+                "{label}"
+            );
+            assert_eq!(opens.load(Ordering::SeqCst), 1, "{label}");
+        }
     }
 }

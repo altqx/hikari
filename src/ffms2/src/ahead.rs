@@ -29,7 +29,7 @@ impl Default for Limits {
     }
 }
 
-/// Why playback went back to FFMS2 for the rest of the file.
+/// Why playback went back to FFMS2.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stop {
     Failed(String),
@@ -303,10 +303,15 @@ impl DecodeAhead {
                 state.wanted = Some(frame + 1);
                 return Answer::NotYet;
             }
+            let wait = if self.caught_up {
+                limit / 8
+            } else {
+                (limit / 8).min(self.limits.catch_up.max(Duration::from_millis(1)))
+            };
             state = self
                 .shared
                 .changed
-                .wait_timeout(state, limit / 8)
+                .wait_timeout(state, wait)
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
@@ -345,6 +350,7 @@ fn run<S: PictureSource>(
         let mut state = shared.lock();
         state.busy_since = None;
         state.opened = true;
+        shared.changed.notify_all();
     }
     let mut previous = None;
     while let Some(wanted) = next_work(shared, &mut previous) {
