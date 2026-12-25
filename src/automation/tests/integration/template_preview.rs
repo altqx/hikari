@@ -43,9 +43,9 @@ fn edit_line(doc: &mut SubtitleDocument, id: LineId, f: impl FnOnce(&mut Line)) 
 fn fixture() -> (SubtitleDocument, Vec<LineId>) {
     let mut doc = load_doc(SONG);
     let ids: Vec<LineId> = doc.lines().map(|l| l.id).collect();
-    edit_line(&mut doc, ids[5], |l| l.generated_from = ids[4]);
-    edit_line(&mut doc, ids[6], |l| l.generated_from = ids[4]);
-    edit_line(&mut doc, ids[8], |l| l.generated_from = ids[7]);
+    edit_line(&mut doc, ids[5], |l| l.set_generated_from(ids[4]));
+    edit_line(&mut doc, ids[6], |l| l.set_generated_from(ids[4]));
+    edit_line(&mut doc, ids[8], |l| l.set_generated_from(ids[7]));
     (doc, ids)
 }
 
@@ -146,7 +146,7 @@ fn the_snapshot_holds_the_templates_and_the_source_only() {
 fn a_translated_templates_text_stands_for_its_translation() {
     let (mut doc, ids) = fixture();
     edit_line(&mut doc, ids[1], |l| {
-        l.translation = b"{\\pos(1,1)}".to_vec()
+        l.set_translation(b"{\\pos(1,1)}".to_vec())
     });
     let texts = BTreeMap::from([(ids[1], b"{\\pos(2,2)}".to_vec())]);
     let s = template_preview_snapshot(&doc, ids[7], &texts).unwrap();

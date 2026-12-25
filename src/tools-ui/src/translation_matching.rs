@@ -490,7 +490,7 @@ mod tests {
         let pasted: Vec<_> = session
             .document()
             .lines()
-            .map(|line| String::from_utf8_lossy(&line.translation).into_owned())
+            .map(|line| String::from_utf8_lossy(line.translation()).into_owned())
             .collect();
         assert_eq!(pasted, ["Song", "Where to?\\NTell me.", "The temple, now."]);
 

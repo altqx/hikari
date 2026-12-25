@@ -408,10 +408,10 @@ fn active_row(session: &DocumentSession) -> i32 {
 }
 
 fn karaoke_source(line: &Line) -> &[u8] {
-    if line.translation.is_empty() {
+    if line.translation().is_empty() {
         &line.text
     } else {
-        &line.translation
+        line.translation()
     }
 }
 

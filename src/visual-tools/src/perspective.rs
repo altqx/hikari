@@ -1160,10 +1160,10 @@ fn animates_the_box(text: &str) -> bool {
 }
 
 fn rendered_size(line: &Line) -> usize {
-    if line.translation.is_empty() {
+    if line.translation().is_empty() {
         line.text.len()
     } else {
-        line.translation.len()
+        line.translation().len()
     }
 }
 
@@ -2367,7 +2367,7 @@ impl ReadState {
     }
 
     fn saved_plane(&self, line: &Line) -> Option<Quad> {
-        let saved = extradata_value(&line.extra, PLANE_KEY).map(<[u8]>::to_vec);
+        let saved = extradata_value(line.extra(), PLANE_KEY).map(<[u8]>::to_vec);
         if let Some((quad, kept_saved)) = self.planes.get(&line.id)
             && *kept_saved == saved
         {
@@ -2379,7 +2379,7 @@ impl ReadState {
     fn keep_plane(&mut self, line: &Line, active_line: Option<LineId>) {
         if self.valid && active_line == Some(line.id) {
             let o = self.outer();
-            let saved = extradata_value(&line.extra, PLANE_KEY).map(<[u8]>::to_vec);
+            let saved = extradata_value(line.extra(), PLANE_KEY).map(<[u8]>::to_vec);
             self.planes.insert(line.id, (o, saved));
         }
     }
@@ -2709,7 +2709,7 @@ impl PerspectiveTool {
                     r.planes.remove(&id);
                     Some((
                         id,
-                        with_extradata(before.extra.clone(), PLANE_KEY, value.clone()),
+                        with_extradata(before.extra().to_vec(), PLANE_KEY, value.clone()),
                     ))
                 })
                 .collect()

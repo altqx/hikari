@@ -1057,10 +1057,10 @@ fn undo_name(command: TextCommand) -> &'static [u8] {
 }
 
 fn edited_text(line: &Line) -> &[u8] {
-    if line.translation.is_empty() {
+    if line.translation().is_empty() {
         &line.text
     } else {
-        &line.translation
+        line.translation()
     }
 }
 
@@ -1141,7 +1141,7 @@ pub fn run(
         if next.as_slice() != text || toggle {
             changes.push(Change {
                 id: line.id,
-                translation: !line.translation.is_empty(),
+                translation: !line.translation().is_empty(),
                 text: next,
                 toggle_comment: toggle,
             });
@@ -1165,7 +1165,7 @@ pub fn run(
                 };
                 let mut next = (**existing).clone();
                 if c.translation {
-                    next.translation = c.text;
+                    next.set_translation(c.text);
                 } else {
                     next.text = c.text;
                 }

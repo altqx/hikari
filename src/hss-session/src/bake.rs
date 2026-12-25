@@ -224,16 +224,16 @@ fn baked_line(made: &GeneratedAssLine, source: &Line, direction: TextDirection) 
         layer: int_field(made.layer),
         start: time_field(made.start),
         end: time_field(made.end),
-        style: shown_style_name(&made.style).into_bytes(),
+        style: shown_style_name(&made.style).into_bytes().into(),
         actor: made.actor.as_bytes().to_vec(),
         margin_left: int_field(made.margin_left),
         margin_right: int_field(made.margin_right),
         margin_vertical: int_field(made.margin_vertical),
         effect: made.effect.as_bytes().to_vec(),
         text: without_direction_marks(&made.text, direction).into_bytes(),
-        extra: extra.collect(),
         ..Line::default()
-    };
+    }
+    .with_extra(extra.collect());
     in_place_of(line, source)
 }
 
@@ -305,9 +305,8 @@ impl<'a> KaraokeMakers<'a> {
 type Beside = Vec<(SharedLine, bool)>;
 
 fn in_place_of(line: Line, source: &Line) -> SharedLine {
-    SharedLine::new(Line {
+    let mut out = Line {
         group: source.group,
-        outer_groups: source.outer_groups.clone(),
         details: source.details.clone(),
         visibility: if source.is_in_closed_group() {
             LineVisibility::Hidden
@@ -317,7 +316,9 @@ fn in_place_of(line: Line, source: &Line) -> SharedLine {
         edited: true,
         inserted: true,
         ..line
-    })
+    };
+    out.set_outer_groups(source.outer_groups().to_vec());
+    SharedLine::new(out)
 }
 
 fn apply(

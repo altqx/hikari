@@ -57,21 +57,25 @@ pub fn retime(
             let before = (
                 existing.start.value,
                 existing.end.value,
-                existing.start_frame,
-                existing.end_frame,
+                existing.start_frame(),
+                existing.end_frame(),
             );
             let mut updated = (**existing).clone();
             if let Some(start) = t.start_ms {
-                apply_time(&mut updated.start, &mut updated.start_frame, start, fps);
+                let mut frame = updated.start_frame();
+                apply_time(&mut updated.start, &mut frame, start, fps);
+                updated.set_start_frame(frame);
             }
             if let Some(end) = t.end_ms {
-                apply_time(&mut updated.end, &mut updated.end_frame, end, fps);
+                let mut frame = updated.end_frame();
+                apply_time(&mut updated.end, &mut frame, end, fps);
+                updated.set_end_frame(frame);
             }
             let after = (
                 updated.start.value,
                 updated.end.value,
-                updated.start_frame,
-                updated.end_frame,
+                updated.start_frame(),
+                updated.end_frame(),
             );
             if before != after {
                 changed = true;

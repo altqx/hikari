@@ -73,14 +73,8 @@ impl FakeInlineHost {
         for (text, start_ms, end_ms) in lines_text {
             let line = Line {
                 text: text.as_bytes().to_vec(),
-                start: TimeField {
-                    lexeme: Vec::new(),
-                    value: DocumentTime::from_microseconds(start_ms * 1000),
-                },
-                end: TimeField {
-                    lexeme: Vec::new(),
-                    value: DocumentTime::from_microseconds(end_ms * 1000),
-                },
+                start: TimeField::empty(DocumentTime::from_microseconds(start_ms * 1000)),
+                end: TimeField::empty(DocumentTime::from_microseconds(end_ms * 1000)),
                 ..Line::default()
             };
             let shared = SharedLine::from(line);
@@ -142,7 +136,7 @@ impl InlineDocumentHost for FakeInlineHost {
                     line.text = t.as_bytes().to_vec();
                 }
                 if let Some(tr) = &edit.translation {
-                    line.translation = tr.as_bytes().to_vec();
+                    line.set_translation(tr.as_bytes().to_vec());
                 }
                 let _ = doc.replace_line(SharedLine::from(line));
             }

@@ -113,7 +113,7 @@ mod tests {
         document.replace_line(SharedLine::new(typed.clone()));
         assert!(!follow(&document), "only a text changed");
 
-        typed.style = b"Sign".to_vec();
+        typed.style = b"Sign".as_slice().into();
         document.replace_line(SharedLine::new(typed));
         assert!(follow(&document));
         document.remove_lines_if(|line| line.style == b"Sign");

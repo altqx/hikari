@@ -213,7 +213,7 @@ impl StylesPanelView {
                                 return None;
                             }
                             let mut next = (**line).clone();
-                            next.style = style_bytes.clone();
+                            next.style = style_bytes.clone().into();
                             Some(next.into())
                         }) > 0
                     },
@@ -298,7 +298,7 @@ impl StylesPanelView {
                         let mut included_files: HashMap<Vec<u8>, String> = HashMap::new();
                         if let Some(ref list) = styles {
                             for line in session.document().lines() {
-                                *counts.entry(line.style.clone()).or_default() += 1;
+                                *counts.entry(line.style.to_vec()).or_default() += 1;
                             }
                             if let Some(binding) = HssBinding::of(session.document()) {
                                 for style in list {
@@ -316,7 +316,7 @@ impl StylesPanelView {
                         let active_style = selection
                             .active
                             .and_then(|id| session.document().line(id))
-                            .map(|line| line.style.clone());
+                            .map(|line| line.style.to_vec());
                         (styles, counts, included_files, has_selected, active_style)
                     };
                     match styles {

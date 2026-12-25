@@ -147,9 +147,9 @@ pub(super) fn rows_of(
             Srv3StyleRowState {
                 style_name: String::from_utf8_lossy(&style.name).into_owned(),
                 used: Srv3StyleUse {
-                    all: in_all.contains(&style.name),
-                    selected: in_selected.contains(&style.name),
-                    shown: in_shown.contains(&style.name),
+                    all: in_all.contains(style.name.as_slice()),
+                    selected: in_selected.contains(style.name.as_slice()),
+                    shown: in_shown.contains(style.name.as_slice()),
                 },
                 built_in: is_srv3_built_in_style(&style.name),
                 has_shadow: std::str::from_utf8(&style.shadow)

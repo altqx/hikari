@@ -410,7 +410,7 @@ struct Signature {
 }
 
 fn signature_of(line: &Line) -> Option<Signature> {
-    let raw = extradata_value(&line.extra, AMO_KEY)?;
+    let raw = extradata_value(line.extra(), AMO_KEY)?;
     let parsed: serde_json::Value = serde_json::from_slice(raw).ok()?;
     let obj = parsed.as_object()?;
     let original_text = obj.get("originalText")?.as_str()?.to_owned();
@@ -570,7 +570,8 @@ fn outputs_in(
                 "uuid": new_set(),
             })
             .to_string();
-            base.extra = with_extradata(&base.extra, AMO_KEY, payload.as_bytes());
+            let next_extra = with_extradata(base.extra(), AMO_KEY, payload.as_bytes());
+            base.set_extra(next_extra);
         }
         let line_first = times.frame_from_ms(start);
         let line_end = times.frame_from_ms(end);
@@ -878,7 +879,8 @@ pub fn revert_motion(
                 updated.text = g.original_text.as_bytes().to_vec();
                 updated.start.value = g.start;
                 updated.end.value = g.end;
-                updated.extra = without_extradata(&updated.extra, AMO_KEY);
+                let next_extra = without_extradata(updated.extra(), AMO_KEY);
+                updated.set_extra(next_extra);
                 if !doc.replace_line(SharedLine::new(updated)) {
                     return false;
                 }

@@ -10,6 +10,9 @@ publish.workspace = true
 [package.metadata.hikari]
 layer = "L0"
 
+[dependencies]
+memchr.workspace = true
+
 [dev-dependencies]
 serde_json = { workspace = true }
 

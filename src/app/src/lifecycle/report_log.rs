@@ -106,7 +106,7 @@ fn texts(workspace: &WorkspaceEntity, cx: &App) -> Vec<String> {
     let sessions = workspace.open_documents().iter();
     let sessions = sessions.filter_map(|&id| workspace.session(id, cx));
     for line in sessions.flat_map(|session| session.document().lines()) {
-        for body in [&line.text, &line.translation] {
+        for body in [line.text.as_slice(), line.translation()] {
             let text = String::from_utf8_lossy(body).into_owned();
             let plain = without_tags(&text);
             if plain != text {

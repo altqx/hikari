@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hikari_ass::ass_time_text;
 use hikari_document::SubtitleDocument;
-use hikari_subtitle::{DocumentTime, IntField, Line, LineId, TimeField};
+use hikari_subtitle::{IntField, Line, LineId, TimeField};
 use serde_json::{Map, Value, json};
 
 use crate::catalogue::{
@@ -1126,20 +1126,14 @@ pub fn is_generated_by(line: &Line, graph_name: &str) -> bool {
 
 /// Builds a `Comment` line storing `graph` under `graph <name>` with the given `style`.
 pub fn graph_line(name: &str, style: &str, graph: &NodeGraph) -> Line {
-    let zero_time = TimeField {
-        lexeme: ass_time_text(0).into_bytes(),
-        value: DocumentTime::from_microseconds(0),
-    };
-    let zero_int = IntField {
-        lexeme: b"0".to_vec(),
-        value: 0,
-    };
+    let zero_time = TimeField::canonical(0);
+    let zero_int = IntField::canonical(0);
     Line {
         comment: true,
         layer: zero_int.clone(),
         start: zero_time.clone(),
         end: zero_time,
-        style: style.as_bytes().to_vec(),
+        style: style.as_bytes().into(),
         margin_left: zero_int.clone(),
         margin_right: zero_int.clone(),
         margin_vertical: zero_int,

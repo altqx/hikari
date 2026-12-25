@@ -269,14 +269,14 @@ fn translation_mode(session: &DocumentSession) -> bool {
 
 fn field_text(line: &Line, field: SelectField, format: SubtitleFormat, tl_mode: bool) -> Vec<u8> {
     match field {
-        SelectField::Style => line.style.clone(),
+        SelectField::Style => line.style.to_vec(),
         SelectField::Actor => line.actor.clone(),
         SelectField::Effect => line.effect.clone(),
-        SelectField::Start => raw_time_field(&line.start, line.start_frame, format),
-        SelectField::End => raw_time_field(&line.end, line.end_frame, format),
+        SelectField::Start => raw_time_field(&line.start, line.start_frame(), format),
+        SelectField::End => raw_time_field(&line.end, line.end_frame(), format),
         SelectField::Text | SelectField::Overlaps => {
-            if tl_mode && !line.translation.is_empty() {
-                line.translation.clone()
+            if tl_mode && !line.translation().is_empty() {
+                line.translation().to_vec()
             } else {
                 line.text.clone()
             }
@@ -536,11 +536,8 @@ pub fn select_lines(
                 }
                 if doc.lines().next().is_none() {
                     let line = Line {
-                        style: b"Default".to_vec(),
-                        end: TimeField {
-                            lexeme: Vec::new(),
-                            value: DocumentTime::from_microseconds(5_000_000),
-                        },
+                        style: b"Default".into(),
+                        end: TimeField::empty(DocumentTime::from_microseconds(5_000_000)),
                         ..Line::default()
                     };
                     return doc.append_line(&SharedLine::new(line)).is_some();

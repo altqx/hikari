@@ -391,12 +391,15 @@ fn macro_generated_lines_are_marked_in_the_runs_undo_step() {
     assert_eq!(session.history_size(), steps + 1);
     let lines: Vec<_> = session.document().lines().collect();
     assert_eq!(lines.len(), 4);
-    let token = extradata_value(&lines[0].extra, KARA_SOURCE_KEY).expect("source token");
-    assert_eq!(extradata_value(&lines[1].extra, KARA_FROM_KEY), Some(token));
-    assert!(extradata_value(&lines[1].extra, KARA_SOURCE_KEY).is_none());
+    let token = extradata_value(lines[0].extra(), KARA_SOURCE_KEY).expect("source token");
+    assert_eq!(
+        extradata_value(lines[1].extra(), KARA_FROM_KEY),
+        Some(token)
+    );
+    assert!(extradata_value(lines[1].extra(), KARA_SOURCE_KEY).is_none());
     let reopened = load_doc(&save(&session));
     let reopened_lines: Vec<_> = reopened.lines().collect();
-    assert_eq!(reopened_lines[1].generated_from, reopened_lines[0].id);
+    assert_eq!(reopened_lines[1].generated_from(), reopened_lines[0].id);
     assert!(session.undo());
     assert_eq!(save(&session), loaded);
 }

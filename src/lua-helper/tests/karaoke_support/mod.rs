@@ -64,15 +64,15 @@ pub fn line_text(line: &Line) -> String {
 pub fn without_karaoke_marks(doc: &SubtitleDocument) -> SubtitleDocument {
     let mut out = doc.clone();
     out.update_lines(|line| {
-        if extradata_value(&line.extra, KARA_SOURCE_KEY).is_none()
-            && extradata_value(&line.extra, KARA_FROM_KEY).is_none()
+        if extradata_value(line.extra(), KARA_SOURCE_KEY).is_none()
+            && extradata_value(line.extra(), KARA_FROM_KEY).is_none()
         {
             return None;
         }
         let mut updated = (**line).clone();
-        updated
-            .extra
-            .retain(|e| e.key != KARA_SOURCE_KEY && e.key != KARA_FROM_KEY);
+        updated.edit_extra(|extra| {
+            extra.retain(|e| e.key != KARA_SOURCE_KEY && e.key != KARA_FROM_KEY);
+        });
         Some(SharedLine::new(updated))
     });
     out

@@ -103,9 +103,9 @@ impl<'a> Templates<'a> {
             return LineKind::Template;
         }
         let made_from = |key: &[u8]| key == KARA_FROM_KEY || key == EFFECT_FROM_KEY;
-        if line.generated_from != LineId(0)
+        if line.generated_from() != LineId(0)
             || is_any(&["fx"])
-            || line.extra.iter().any(|entry| made_from(&entry.key))
+            || line.extra().iter().any(|entry| made_from(&entry.key))
         {
             return LineKind::Generated;
         }

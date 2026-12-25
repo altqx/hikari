@@ -163,10 +163,10 @@ fn translation_filters_show_only_the_lines_left_to_do() {
     let (a, c) = (LineId(1), LineId(3));
     common::set_unconfirmed(&mut document, c, true);
     let mut la = (**document.line(a).unwrap()).clone();
-    la.translation = b"done".to_vec();
+    la.set_translation(b"done".to_vec());
     assert!(document.replace_line(SharedLine::new(la)));
     let mut lc = (**document.line(c).unwrap()).clone();
-    lc.translation = b"draft".to_vec();
+    lc.set_translation(b"draft".to_vec());
     assert!(document.replace_line(SharedLine::new(lc)));
 
     let mut tl = DocumentSession::new(document, false);

@@ -114,7 +114,7 @@ fn set_details_survive_save_undo_paste_split_and_join() {
     select(&mut ass, &[0]);
     paste_rows(&mut ass, &rows, None, &conversion, &extra).expect("it pastes");
     let pasted = ass.document().lines().next().unwrap();
-    assert!(pasted.details.is_empty() && pasted.extra.is_empty());
+    assert!(pasted.details.is_empty() && pasted.extra().is_empty());
 
     assert!(session.undo());
     let first = line_ids(session.document())[own[0]];

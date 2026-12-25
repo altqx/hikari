@@ -102,7 +102,7 @@ fn corpus_session() -> DocumentSession {
 
 fn extra_json(line: &Line) -> Value {
     let mut entries: Vec<(String, Value)> = Vec::new();
-    for e in &line.extra {
+    for e in line.extra() {
         let key = String::from_utf8_lossy(&e.key).into_owned();
         let raw = String::from_utf8_lossy(&e.value).into_owned();
         let mut val = Value::String(raw.clone());
@@ -145,7 +145,7 @@ fn events_of(session: &DocumentSession) -> Value {
         if l.comment {
             map.insert("comment".to_owned(), Value::Bool(true));
         }
-        if !l.extra.is_empty() {
+        if !l.extra().is_empty() {
             map.insert("extra".to_owned(), extra_json(l));
         }
         out.push(sorted_json(&Value::Object(map)));
@@ -369,7 +369,7 @@ fn run_native(spec: &Value, session: &mut DocumentSession, times: &FrameTimes) -
     if spec.get("then").is_some() {
         let mut tracked = Selection::default();
         for line in session.document().lines() {
-            if extradata_value(&line.extra, b"a-mo").is_some() {
+            if extradata_value(line.extra(), b"a-mo").is_some() {
                 tracked.selected.insert(line.id);
             }
         }
@@ -589,7 +589,7 @@ fn revert_from_one_tracked_line_restores_the_original_over_all_of_them_in_one_st
     assert_eq!(back.text, source.text);
     assert_eq!(back.start.value, first_start);
     assert_eq!(back.end.value, last_end);
-    assert!(back.extra.is_empty());
+    assert!(back.extra().is_empty());
     assert_eq!(session.selection().active, Some(back.id));
 }
 

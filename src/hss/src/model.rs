@@ -374,19 +374,10 @@ impl LineBlock {
         Line {
             id: line_id,
             comment: self.comment,
-            layer: IntField {
-                lexeme: self.layer.to_string().into_bytes(),
-                value: self.layer,
-            },
-            start: TimeField {
-                lexeme: Vec::new(),
-                value: self.start,
-            },
-            end: TimeField {
-                lexeme: Vec::new(),
-                value: self.end,
-            },
-            style: self.style.as_bytes().to_vec(),
+            layer: IntField::canonical(self.layer),
+            start: TimeField::empty(self.start),
+            end: TimeField::empty(self.end),
+            style: self.style.as_bytes().into(),
             actor: self.actor.as_bytes().to_vec(),
             bookmark: self.bookmark,
             visibility: if self.hidden {
@@ -394,25 +385,14 @@ impl LineBlock {
             } else {
                 LineVisibility::Visible
             },
-            margin_left: IntField {
-                lexeme: self.margin_left.to_string().into_bytes(),
-                value: self.margin_left,
-            },
-            margin_right: IntField {
-                lexeme: self.margin_right.to_string().into_bytes(),
-                value: self.margin_right,
-            },
-            margin_vertical: IntField {
-                lexeme: self.margin_vertical.to_string().into_bytes(),
-                value: self.margin_vertical,
-            },
+            margin_left: IntField::canonical(self.margin_left),
+            margin_right: IntField::canonical(self.margin_right),
+            margin_vertical: IntField::canonical(self.margin_vertical),
             effect: self.effect.as_bytes().to_vec(),
             text: text.as_bytes().to_vec(),
             span: self.meta.span,
             edited: true,
             inserted: true,
-            translation: translation.as_bytes().to_vec(),
-            extra,
             details: LineDetails {
                 speaker: (self.speaker.clone()).filter(|name| !name.trim().is_empty()),
                 status: self.status,
@@ -422,6 +402,8 @@ impl LineBlock {
             .into(),
             ..Line::default()
         }
+        .with_translation(translation.as_bytes().to_vec())
+        .with_extra(extra)
     }
 }
 

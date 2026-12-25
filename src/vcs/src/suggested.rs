@@ -38,11 +38,11 @@ pub fn suggested_lines(
     let sides = before.lines().zip(after.lines()).enumerate();
     let mut suggested = Vec::new();
     for (row, (was, wanted)) in sides {
-        if old[row].semantic_eq(&new[row]) && was.translation == wanted.translation {
+        if old[row].semantic_eq(&new[row]) && was.translation() == wanted.translation() {
             continue;
         }
         let shown = now[*places.get(&row)?];
-        let line = Line {
+        let mut line = Line {
             comment: wanted.comment,
             layer: wanted.layer.clone(),
             start: wanted.start.clone(),
@@ -54,9 +54,9 @@ pub fn suggested_lines(
             margin_vertical: wanted.margin_vertical.clone(),
             effect: wanted.effect.clone(),
             text: wanted.text.clone(),
-            translation: wanted.translation.clone(),
             ..Line::clone(shown)
         };
+        line.set_translation(wanted.translation().to_vec());
         suggested.push((shown.id, line));
     }
     (!suggested.is_empty()).then_some(suggested)

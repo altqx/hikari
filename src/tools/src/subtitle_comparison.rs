@@ -108,8 +108,8 @@ fn code_points(s: &[u16]) -> Vec<u32> {
 
 /// Returns the compared UTF-16 text for `line` (translation in translation mode when present, else text).
 pub fn compared_text(line: &Line, translation_mode: bool) -> Vec<u16> {
-    let bytes = if translation_mode && !line.translation.is_empty() {
-        &line.translation
+    let bytes = if translation_mode && !line.translation().is_empty() {
+        line.translation()
     } else {
         &line.text
     };

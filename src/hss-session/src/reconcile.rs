@@ -50,9 +50,9 @@ fn same_fields(a: &Line, b: &Line) -> bool {
         && a.margin_vertical.value == b.margin_vertical.value
         && a.effect == b.effect
         && a.text == b.text
-        && a.translation == b.translation
+        && a.translation() == b.translation()
         && a.details == b.details
-        && same_extradata(&a.extra, &b.extra)
+        && same_extradata(a.extra(), b.extra())
 }
 
 /// Extradata has no order of its own.
@@ -81,7 +81,7 @@ struct LineExtras {
 
 fn line_extras(line: &Line) -> LineExtras {
     let mut extras = LineExtras::default();
-    for entry in &line.extra {
+    for entry in line.extra() {
         let value = std::str::from_utf8(&entry.value).ok();
         match (entry.key.as_slice(), value) {
             (TM_ORDER_KEY, Some(value))
@@ -182,11 +182,11 @@ pub(crate) fn apply_line(
     styles: &StyleNames,
     data: &mut LineData,
 ) {
-    if line.text != shown.text || line.translation != shown.translation {
-        let (written, source) = if line.translation.is_empty() {
-            (&line.text, None)
+    if line.text != shown.text || line.translation() != shown.translation() {
+        let (written, source) = if line.translation().is_empty() {
+            (line.text.as_slice(), None)
         } else {
-            (&line.translation, Some(text(&line.text)))
+            (line.translation(), Some(text(&line.text)))
         };
         let written = text(written);
         if block.text != written {
@@ -205,7 +205,7 @@ pub(crate) fn apply_line(
         block.effect = text(&line.effect);
     }
     apply_details(block, &shown.details, &line.details);
-    if !same_extradata(&line.extra, &shown.extra) {
+    if !same_extradata(line.extra(), shown.extra()) {
         let extras = line_extras(line);
         block.run_order = extras.run_order;
         block.plane = extras.plane;

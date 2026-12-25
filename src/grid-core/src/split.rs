@@ -380,8 +380,8 @@ pub fn line_pieces(
             line_duration,
         };
         piece.text = retime_animations(&line.text, window);
-        if !line.translation.is_empty() {
-            piece.translation = retime_animations(&line.translation, window);
+        if !line.translation().is_empty() {
+            piece.set_translation(retime_animations(line.translation(), window));
         }
         out.push(piece);
         from = to;
@@ -1642,10 +1642,10 @@ pub fn split_by_text(
 
     let mut plans: Vec<(LineId, Vec<Vec<u8>>)> = Vec::new();
     for line in &selected {
-        let src = if line.translation.is_empty() {
+        let src = if line.translation().is_empty() {
             &line.text
         } else {
-            &line.translation
+            line.translation()
         };
         let text = to_u16(src);
         if stripped_u16(&text).is_empty() {
@@ -1841,11 +1841,11 @@ pub fn split_by_text(
                     return false;
                 };
                 let copy = (*source).clone();
-                let translated = !copy.translation.is_empty();
+                let translated = !copy.translation().is_empty();
                 let first_text = texts[0].clone();
                 if !edit_line(doc, id, |l| {
                     if translated {
-                        l.translation = first_text;
+                        l.set_translation(first_text);
                     } else {
                         l.text = first_text;
                     }
@@ -1856,7 +1856,7 @@ pub fn split_by_text(
                 for t in texts.into_iter().skip(1) {
                     let mut next_line = copy.clone();
                     if translated {
-                        next_line.translation = t;
+                        next_line.set_translation(t);
                     } else {
                         next_line.text = t;
                     }
@@ -2166,10 +2166,10 @@ pub fn split_by_karaoke(
     let has_layout = layout.is_some();
     let mut plans: Vec<(LineId, Vec<SyllableLine>)> = Vec::new();
     for line in &selected {
-        let src = if line.translation.is_empty() {
+        let src = if line.translation().is_empty() {
             &line.text
         } else {
-            &line.translation
+            line.translation()
         };
         let text = to_u16(src);
         let syllables = syllable_lines(line, &text, layout.as_deref_mut(), &styles, resolution);
@@ -2200,10 +2200,10 @@ pub fn split_by_karaoke(
                 let copy = (*source).clone();
                 let make_line = |s: &SyllableLine| {
                     let mut l = copy.clone();
-                    if copy.translation.is_empty() {
+                    if copy.translation().is_empty() {
                         l.text = s.text.clone();
                     } else {
-                        l.translation = s.text.clone();
+                        l.set_translation(s.text.clone());
                     }
                     l.start.value = ms(s.start_ms);
                     l.end.value = ms(s.end_ms);

@@ -158,7 +158,7 @@ fn ass_line_key(line: &Line) -> Vec<u8> {
     let view = line.view();
     ass_line_text(line, &view, b"", &mut out);
     out.push(0x1f);
-    out.extend_from_slice(&line.translation);
+    out.extend_from_slice(line.translation());
     out
 }
 
@@ -196,10 +196,10 @@ fn on_one_line(text: &str) -> String {
 fn edited_line(mut line: Line, pending: &PendingEdit) -> Line {
     let mut changed = false;
     if let Some(ref text) = pending.text {
-        if line.translation.is_empty() {
+        if line.translation().is_empty() {
             line.text = text.clone();
         } else {
-            line.translation = text.clone();
+            line.set_translation(text.clone());
         }
         changed = true;
     }
@@ -208,14 +208,11 @@ fn edited_line(mut line: Line, pending: &PendingEdit) -> Line {
         changed = true;
     }
     if let Some(ref style) = pending.style {
-        line.style = style.clone();
+        line.style = style.clone().into();
         changed = true;
     }
     if let Some(layer) = pending.layer {
-        line.layer = IntField {
-            lexeme: layer.to_string().into_bytes(),
-            value: layer,
-        };
+        line.layer = IntField::canonical(layer);
         changed = true;
     }
     if changed {
@@ -235,14 +232,14 @@ fn template_key_of(line: &Line) -> String {
         String::from_utf8_lossy(&line.style),
         line.layer.value,
         String::from_utf8_lossy(&line.text),
-        String::from_utf8_lossy(&line.translation),
+        String::from_utf8_lossy(line.translation()),
     )
 }
 
 fn generated_key(doc: &SubtitleDocument) -> String {
     let mut out = String::new();
     for line in doc.lines() {
-        if is_generated_fx_line(line) && line.generated_from.0 == 0 {
+        if is_generated_fx_line(line) && line.generated_from().0 == 0 {
             let mut raw = Vec::new();
             let view = line.view();
             ass_line_text(line, &view, b"", &mut raw);
@@ -250,7 +247,7 @@ fn generated_key(doc: &SubtitleDocument) -> String {
             out.push(':');
             out.push_str(&String::from_utf8_lossy(&raw));
             out.push('\x1f');
-            out.push_str(&String::from_utf8_lossy(&line.translation));
+            out.push_str(&String::from_utf8_lossy(line.translation()));
             out.push('\n');
         }
     }
@@ -537,7 +534,7 @@ impl TemplateEditorController {
         }
         if let Some(now) = session.document().line(pending.line) {
             return (pending.text.is_some()
-                && (now.text != base.text || now.translation != base.translation))
+                && (now.text != base.text || now.translation() != base.translation()))
                 || (pending.effect.is_some() && now.effect != base.effect)
                 || (pending.style.is_some() && now.style != base.style)
                 || (pending.layer.is_some() && now.layer.value != base.layer.value);
@@ -642,10 +639,10 @@ impl TemplateEditorController {
                     .as_ref()
                     .and_then(|o| o.issue.as_ref())
                     .is_some_and(|i| i.line == line.id);
-            let text_bytes = if record.translation.is_empty() {
-                &record.text
+            let text_bytes = if record.translation().is_empty() {
+                record.text.as_slice()
             } else {
-                &record.translation
+                record.translation()
             };
             out.push(TemplateListRow {
                 id: line.id,
@@ -706,10 +703,10 @@ impl TemplateEditorController {
     pub fn text(&self, session: &DocumentSession) -> String {
         self.current_record(session)
             .map(|r| {
-                let bytes = if r.translation.is_empty() {
-                    &r.text
+                let bytes = if r.translation().is_empty() {
+                    r.text.as_slice()
                 } else {
-                    &r.translation
+                    r.translation()
                 };
                 String::from_utf8_lossy(bytes).into_owned()
             })
@@ -797,10 +794,10 @@ impl TemplateEditorController {
     pub fn source_text(&self, session: &DocumentSession) -> String {
         self.source_record(session)
             .map(|r| {
-                let bytes = if r.translation.is_empty() {
-                    &r.text
+                let bytes = if r.translation().is_empty() {
+                    r.text.as_slice()
                 } else {
-                    &r.translation
+                    r.translation()
                 };
                 strip_ass_tags_plain(bytes)
             })
@@ -830,10 +827,10 @@ impl TemplateEditorController {
             .skip(rows.start)
             .map(|(k, l)| {
                 let (start_ms, end_ms) = line_ms(l);
-                let text_bytes = if l.translation.is_empty() {
-                    &l.text
+                let text_bytes = if l.translation().is_empty() {
+                    l.text.as_slice()
                 } else {
-                    &l.translation
+                    l.translation()
                 };
                 PreviewLineRow {
                     layer: l.layer.value,
@@ -976,7 +973,7 @@ impl TemplateEditorController {
         doc.lines().any(|l| {
             selected.contains(&l.id)
                 && (karaoke.contains(&l.id)
-                    || (is_generated_fx_line(l) && karaoke.contains(&l.generated_from)))
+                    || (is_generated_fx_line(l) && karaoke.contains(&l.generated_from())))
         })
     }
 
@@ -1773,7 +1770,7 @@ impl TemplateEditorController {
                 "{}\n{}\x1f{}",
                 d.id.0,
                 macro_line_of(&d).raw,
-                String::from_utf8_lossy(&d.translation)
+                String::from_utf8_lossy(d.translation())
             )
         });
         self.replaced
@@ -1845,7 +1842,7 @@ impl TemplateEditorController {
         let mut unknown = false;
         if let Some(line) = active_line
             && is_generated_fx_line(line)
-            && line.generated_from.0 == 0
+            && line.generated_from().0 == 0
         {
             if self.owners_revision == Some(rev) {
                 match self.owners.get(&line.id) {
@@ -2041,10 +2038,10 @@ impl TemplateEditorController {
         let Some(source) = self.source else {
             return;
         };
-        let marked = doc.lines().any(|l| l.generated_from == source);
+        let marked = doc.lines().any(|l| l.generated_from() == source);
         let unmarked: BTreeSet<LineId> = doc
             .lines()
-            .filter(|l| is_generated_fx_line(l) && l.generated_from.0 == 0)
+            .filter(|l| is_generated_fx_line(l) && l.generated_from().0 == 0)
             .map(|l| l.id)
             .collect();
         let generated = if unmarked.is_empty() {
@@ -2417,10 +2414,10 @@ impl TemplateEditorController {
                     {
                         let lines = template_preview_lines(&result, source);
                         if let Some(first) = lines.first() {
-                            let written = if first.translation.is_empty() {
-                                &first.text
+                            let written = if first.translation().is_empty() {
+                                first.text.as_slice()
                             } else {
-                                &first.translation
+                                first.translation()
                             };
                             let text = String::from_utf8_lossy(written);
                             let parts: Vec<&str> = text.split(VALUE_SEPARATOR).collect();

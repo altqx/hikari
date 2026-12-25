@@ -46,14 +46,14 @@ fn generated(pairs: &[(usize, usize)]) -> SubtitleDocument {
     let mut doc = load_doc(KARAOKE_SCRIPT);
     let ids: Vec<LineId> = doc.lines().map(|l| l.id).collect();
     for &(line, source) in pairs {
-        edit_line(&mut doc, ids[line], |l| l.generated_from = ids[source]);
+        edit_line(&mut doc, ids[line], |l| l.set_generated_from(ids[source]));
     }
     doc
 }
 
 fn value_at(doc: &SubtitleDocument, row: usize, key: &[u8]) -> Option<Vec<u8>> {
     let line = doc.lines().nth(row)?;
-    extradata_value(&line.extra, key).map(<[u8]>::to_vec)
+    extradata_value(line.extra(), key).map(<[u8]>::to_vec)
 }
 
 fn token_seq(given: &'static [&'static [u8]]) -> impl FnMut() -> Vec<u8> {
@@ -82,14 +82,14 @@ fn a_generated_line_and_its_karaoke_line_share_a_token() {
         Some(b"1;abcdefgh".as_slice())
     );
     for row in [0usize, 4] {
-        assert!(doc.lines().nth(row).expect("row").extra.is_empty());
+        assert!(doc.lines().nth(row).expect("row").extra().is_empty());
     }
     let file = save_doc(&doc);
     let reopened = load_doc(&file);
     let lines: Vec<_> = reopened.lines().collect();
-    assert_eq!(lines[2].generated_from, lines[1].id);
-    assert_eq!(lines[3].generated_from, lines[1].id);
-    assert_eq!(lines[1].generated_from.0, 0);
+    assert_eq!(lines[2].generated_from(), lines[1].id);
+    assert_eq!(lines[3].generated_from(), lines[1].id);
+    assert_eq!(lines[1].generated_from().0, 0);
     let mut again = load_doc(&file);
     mark_generated_lines_with(&mut again, token_seq(&[]));
     assert_eq!(save_doc(&again), file);
@@ -100,10 +100,10 @@ fn a_generated_line_loses_the_karaoke_lines_token_it_was_copied_with() {
     let mut doc = generated(&[(2, 1)]);
     mark_generated_lines_with(&mut doc, token_seq(&[b"abcdefgh"]));
     let ids: Vec<LineId> = doc.lines().map(|l| l.id).collect();
-    let source_extra = doc.line(ids[1]).expect("row 1").extra.clone();
+    let source_extra = doc.line(ids[1]).expect("row 1").extra().to_vec();
     edit_line(&mut doc, ids[3], |l| {
-        l.extra = source_extra;
-        l.generated_from = ids[1];
+        l.set_extra(source_extra);
+        l.set_generated_from(ids[1]);
     });
     mark_generated_lines_with(&mut doc, token_seq(&[]));
     assert_eq!(value_at(&doc, 3, KARA_SOURCE_KEY), None);

@@ -70,8 +70,10 @@ fn applied(session: &mut DocumentSession) -> BTreeMap<LineId, Vec<String>> {
     apply_macro_result(session, &snapshot, &res, "Apply", "").expect("apply");
     let mut out: BTreeMap<LineId, Vec<String>> = BTreeMap::new();
     for l in session.document().lines() {
-        if l.generated_from.0 != 0 {
-            out.entry(l.generated_from).or_default().push(line_text(l));
+        if l.generated_from().0 != 0 {
+            out.entry(l.generated_from())
+                .or_default()
+                .push(line_text(l));
         }
     }
     out

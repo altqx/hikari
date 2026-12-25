@@ -564,7 +564,7 @@ fn raw_element(dial: &RawDialogueFields, field: FindField) -> Vec<u16> {
 fn set_element(line: &mut Line, field: FindField, value: &[u16], translation_mode: bool) {
     match field {
         FindField::Style => {
-            line.style = to_u8(value);
+            line.style = to_u8(value).into();
             return;
         }
         FindField::Actor => {
@@ -579,7 +579,7 @@ fn set_element(line: &mut Line, field: FindField, value: &[u16], translation_mod
     }
     if translation_mode && let Some(nl) = value.iter().position(|&c| c == b'\n' as u16) {
         line.text = to_u8(&value[..nl]);
-        line.translation = to_u8(&value[nl + 1..]);
+        line.set_translation(to_u8(&value[nl + 1..]));
     } else {
         line.text = to_u8(value);
     }
@@ -1087,7 +1087,7 @@ impl FindReplace {
             FindField::Actor => Some(line.actor.as_slice()),
             FindField::Effect => Some(line.effect.as_slice()),
             FindField::Text => {
-                (!(tl && !line.translation.is_empty())).then_some(line.text.as_slice())
+                (!(tl && !line.translation().is_empty())).then_some(line.text.as_slice())
             }
         }
     }
@@ -1100,9 +1100,9 @@ impl FindReplace {
             FindField::Text => {}
         }
         let mut out = to_u16(&line.text);
-        if tl && !line.translation.is_empty() {
+        if tl && !line.translation().is_empty() {
             out.push(b'\n' as u16);
-            out.extend_from_slice(&to_u16(&line.translation));
+            out.extend_from_slice(&to_u16(line.translation()));
         }
         out
     }
@@ -2546,10 +2546,10 @@ impl FindReplace {
 
                 let elem = self.element(line, tl);
                 let shown = if self.field != FindField::Text {
-                    if line.translation.is_empty() {
+                    if line.translation().is_empty() {
                         to_u16(&line.text)
                     } else {
-                        to_u16(&line.translation)
+                        to_u16(line.translation())
                     }
                 } else {
                     Vec::new()
@@ -3342,9 +3342,9 @@ impl FindReplace {
             let mut count = 0;
             for part in found.chunk_by(|a, b| a.translation == b.translation) {
                 let field = if part[0].translation {
-                    &mut updated.translation
+                    updated.translation()
                 } else {
-                    &mut updated.text
+                    updated.text.as_slice()
                 };
                 let mut text = to_u16(field);
                 if text != part[0].text {
@@ -3363,7 +3363,11 @@ impl FindReplace {
                     count +=
                         self.replace_checked_line(host, &mut text, r.start, r.length, &mut diff);
                 }
-                *field = to_u8(&text);
+                if part[0].translation {
+                    updated.set_translation(to_u8(&text));
+                } else {
+                    updated.text = to_u8(&text);
+                }
             }
             if count > 0 {
                 edit.lines.push(updated);
@@ -3456,7 +3460,7 @@ impl FindReplace {
             } else {
                 1
             }
-        } else if tl && line.translation.is_empty() {
+        } else if tl && line.translation().is_empty() {
             0
         } else {
             1
@@ -3678,7 +3682,7 @@ impl FindReplace {
                 s.document()
                     .lines()
                     .nth(r.key_line)
-                    .map(|l| (l.id, to_u16(&l.text), to_u16(&l.translation)))
+                    .map(|l| (l.id, to_u16(&l.text), to_u16(l.translation())))
             }) else {
                 continue;
             };
@@ -3772,7 +3776,7 @@ impl FindReplace {
                             };
                             let mut updated = (**existing).clone();
                             updated.text = to_u8(text_u16);
-                            updated.translation = to_u8(tl_u16);
+                            updated.set_translation(to_u8(tl_u16));
                             updated.edited = true;
                             updated.change_version = version;
                             if !doc.replace_line(SharedLine::new(updated)) {

@@ -1033,7 +1033,7 @@ pub(crate) fn apply_new_file_styles(document: &mut SubtitleDocument, styles: &Ne
     document.rearrange_styles(&slots);
     document.set_script_info(b"Last Style Storage", styles.catalog.clone());
     if !styles.styles.iter().any(|s| s.name == b"Default") {
-        let first_name = styles.styles[0].name.clone();
+        let first_name: hikari_subtitle::SharedBytes = styles.styles[0].name.as_slice().into();
         document.update_lines(|line| {
             let mut next = (**line).clone();
             next.style = first_name.clone();

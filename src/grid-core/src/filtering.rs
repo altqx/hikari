@@ -190,7 +190,7 @@ pub fn filter_lines(
                 result ^= filter_by::UNTRANSLATED;
             }
         }
-        if filter_by & filter_by::UNTRANSLATED != 0 && l.translation.is_empty() {
+        if filter_by & filter_by::UNTRANSLATED != 0 && l.translation().is_empty() {
             result ^= filter_by::UNTRANSLATED;
             if filter_by & filter_by::UNCONFIRMED != 0 {
                 result ^= filter_by::UNCONFIRMED;

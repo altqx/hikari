@@ -230,10 +230,10 @@ mod tests {
                 change(doc, main, |line| line.actor = b"Ren".to_vec())
             }),
             ("style", |doc, [main, ..]| {
-                change(doc, main, |line| line.style = b"Kanji".to_vec())
+                change(doc, main, |line| line.style = b"Kanji".as_slice().into())
             }),
             ("kanji style", |doc, [_, kanji, _]| {
-                change(doc, kanji, |line| line.style = b"Kanji".to_vec())
+                change(doc, kanji, |line| line.style = b"Kanji".as_slice().into())
             }),
             ("comment", |doc, [main, ..]| {
                 change(doc, main, |line| line.comment = true)

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use crate::fxhash::FxHashSet;
 use std::sync::Arc;
 
 const MAX_CHUNK: usize = 256;
@@ -6,7 +6,7 @@ const NON_UNIFORM_BIT: usize = 1usize << (usize::BITS - 1);
 const LEN_MASK: usize = !NON_UNIFORM_BIT;
 
 /// The chunks a set of vectors hold, for [`Chunked::items_outside`].
-pub struct ChunkSet(HashSet<usize>);
+pub struct ChunkSet(FxHashSet<usize>);
 
 impl ChunkSet {
     pub fn of<'a, T: 'a>(vectors: impl IntoIterator<Item = &'a Chunked<T>>) -> Self {

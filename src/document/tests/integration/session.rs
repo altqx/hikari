@@ -129,10 +129,10 @@ fn commit_to_selected_respects_own_fields_carried_translation_and_amending() {
     assert_eq!(session.document().line(ids[0]).unwrap().actor, b"Lead");
     assert_eq!(session.document().line(ids[1]).unwrap().actor, b"");
     assert_eq!(
-        session.document().line(ids[0]).unwrap().translation,
+        session.document().line(ids[0]).unwrap().translation(),
         b"Carried"
     );
-    assert_eq!(session.document().line(ids[1]).unwrap().translation, b"");
+    assert_eq!(session.document().line(ids[1]).unwrap().translation(), b"");
 
     let first_content = session.content_id();
     session.mark_saved(first_content);

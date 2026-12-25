@@ -233,9 +233,9 @@ fn apply_fields(line: &mut Line, edit: &InlineLineEdit) -> bool {
         changed = true;
     }
     if let Some(translation) = &edit.translation
-        && line.translation != translation.as_bytes()
+        && line.translation() != translation.as_bytes()
     {
-        line.translation = translation.as_bytes().to_vec();
+        line.set_translation(translation.as_bytes().to_vec());
         changed = true;
     }
     if let Some(unconfirmed) = edit.unconfirmed
@@ -330,7 +330,7 @@ struct NotWritten {
 }
 
 fn is_as_it_was(now: &Line, made_for: &Line) -> bool {
-    now.text == made_for.text && now.translation == made_for.translation
+    now.text == made_for.text && now.translation() == made_for.translation()
 }
 
 fn write_edits(
@@ -697,7 +697,7 @@ Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Bye\n";
         inline.write(cx);
         let line = inline.line(first, cx);
         assert_eq!(
-            (line.text.as_slice(), line.translation.as_slice()),
+            (line.text.as_slice(), line.translation()),
             (&b"Hello"[..], &b"Bonjour"[..])
         );
         assert!(line.unconfirmed);
@@ -733,16 +733,16 @@ Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Bye\n";
                 false,
                 |doc: &mut SubtitleDocument| {
                     let mut line = (**doc.line(lines[0]).expect("line")).clone();
-                    line.translation = b"Salut".to_vec();
+                    line.set_translation(b"Salut".to_vec());
                     doc.replace_line(SharedLine::new(line))
                 },
             );
             entity.run(typed, cx).expect("the user's edit");
         });
         inline.write(cx);
-        assert_eq!(inline.line(lines[0], cx).translation, b"Salut");
+        assert_eq!(inline.line(lines[0], cx).translation(), b"Salut");
         assert!(!inline.line(lines[0], cx).unconfirmed);
-        assert_eq!(inline.line(lines[1], cx).translation, b"Au revoir");
+        assert_eq!(inline.line(lines[1], cx).translation(), b"Au revoir");
         let _ = std::fs::remove_dir_all(&folder);
     }
 

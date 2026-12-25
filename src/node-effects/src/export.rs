@@ -3104,10 +3104,7 @@ pub fn export_template_lines_session(
                 let mut after = graph_line;
                 for t in &lines {
                     let mut next = (*source).clone();
-                    next.layer = IntField {
-                        lexeme: t.layer.to_string().into_bytes(),
-                        value: i64::from(t.layer),
-                    };
+                    next.layer = IntField::canonical(i64::from(t.layer));
                     next.effect = t.effect.as_bytes().to_vec();
                     next.text = t.text.as_bytes().to_vec();
                     next.edited = true;

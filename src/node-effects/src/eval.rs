@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use hikari_ass::ass_time_text;
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_seams::{
     AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, GlyphOutlinePort, GlyphStyle,
@@ -14,7 +13,7 @@ use hikari_seams::{
 };
 use hikari_shape::{CombineOp, Point, combine, read_drawing, write_drawing};
 use hikari_subtitle::{
-    Arranged, DocumentTime, IntField, Line, LineId, Record, SectionKind, SharedLine, TimeField,
+    Arranged, IntField, Line, LineId, Record, SectionKind, SharedLine, TimeField,
 };
 use serde_json::Value;
 
@@ -1572,43 +1571,25 @@ struct Generated {
 }
 
 fn line_from_macro(d: &MacroDialogueLine) -> Line {
-    let time_of = |ms: i64| {
-        let ms = ms.max(0);
-        TimeField {
-            lexeme: ass_time_text(ms).into_bytes(),
-            value: DocumentTime::from_microseconds(ms.saturating_mul(1000)),
-        }
-    };
+    let time_of = |ms: i64| TimeField::canonical(ms.max(0));
     Line {
         id: LineId(0),
         comment: d.comment,
-        layer: IntField {
-            lexeme: d.layer.to_string().into_bytes(),
-            value: i64::from(d.layer),
-        },
+        layer: IntField::canonical(i64::from(d.layer)),
         start: time_of(d.start_ms),
         end: time_of(d.end_ms),
-        style: d.style.as_bytes().to_vec(),
+        style: d.style.as_bytes().into(),
         actor: d.actor.as_bytes().to_vec(),
-        margin_left: IntField {
-            lexeme: d.margin_l.to_string().into_bytes(),
-            value: i64::from(d.margin_l),
-        },
-        margin_right: IntField {
-            lexeme: d.margin_r.to_string().into_bytes(),
-            value: i64::from(d.margin_r),
-        },
-        margin_vertical: IntField {
-            lexeme: d.margin_v.to_string().into_bytes(),
-            value: i64::from(d.margin_v),
-        },
+        margin_left: IntField::canonical(i64::from(d.margin_l)),
+        margin_right: IntField::canonical(i64::from(d.margin_r)),
+        margin_vertical: IntField::canonical(i64::from(d.margin_v)),
         effect: d.effect.as_bytes().to_vec(),
         text: d.text.as_bytes().to_vec(),
         edited: true,
         inserted: true,
-        generated_from: d.id,
         ..Line::default()
     }
+    .with_generated_from(d.id)
 }
 
 fn contours_at(d: &NodeDrawing) -> Vec<Vec<Point>> {
@@ -4226,8 +4207,8 @@ fn stored_choice_with(
     let mut last: Option<LineId> = None;
     for l in document.lines() {
         if is_generated_by(l, name) {
-            if let Some(owner) = (l.generated_from.0 != 0)
-                .then_some(l.generated_from)
+            if let Some(owner) = (l.generated_from().0 != 0)
+                .then_some(l.generated_from())
                 .or(last)
             {
                 choice.lines.insert(owner);
@@ -4626,7 +4607,7 @@ pub fn run_node_effect(
                 }
             }
             for g in &mut out {
-                g.line.generated_from = lines[i].macro_line.id;
+                g.line.set_generated_from(lines[i].macro_line.id);
             }
             counts[k].fetch_add(out.len(), Ordering::Relaxed);
             nanos[k].fetch_add(t0.elapsed().as_nanos() as i64, Ordering::Relaxed);
@@ -4771,8 +4752,8 @@ fn apply_typesetting(document: &mut SubtitleDocument, run: &NodeEffectRun) -> bo
             following = sources.contains(&l.id).then_some(l.id);
             continue;
         }
-        let owner = (l.generated_from.0 != 0)
-            .then_some(l.generated_from)
+        let owner = (l.generated_from().0 != 0)
+            .then_some(l.generated_from())
             .or(following);
         if owner.is_some_and(|id| sources.contains(&id)) {
             old.insert(l.id);
@@ -4787,7 +4768,10 @@ fn apply_typesetting(document: &mut SubtitleDocument, run: &NodeEffectRun) -> bo
     let mut new_after: BTreeMap<LineId, Vec<Arranged<SharedLine>>> = BTreeMap::new();
     for line in &run.lines {
         let new = Arranged::New(SharedLine::new(line.clone()));
-        new_after.entry(line.generated_from).or_default().push(new);
+        new_after
+            .entry(line.generated_from())
+            .or_default()
+            .push(new);
     }
     let mut order = Vec::new();
     for l in document.lines() {
@@ -4823,13 +4807,13 @@ fn apply_run_lines(
     if let Some(ow) = owners {
         let mut used = vec![false; ow.lines.len()];
         for l in document.lines() {
-            if !is_generated_by(l, &run.name) || l.generated_from.0 != 0 {
+            if !is_generated_by(l, &run.name) || l.generated_from().0 != 0 {
                 continue;
             }
             for (k, cand) in ow.lines.iter().enumerate() {
                 if !used[k] && same_output(l, cand) {
                     used[k] = true;
-                    owner_of.insert(l.id, cand.generated_from);
+                    owner_of.insert(l.id, cand.generated_from());
                     break;
                 }
             }
@@ -4842,7 +4826,7 @@ fn apply_run_lines(
         if !is_generated_by(l, &run.name) {
             continue;
         }
-        let source = owner_of.get(&l.id).copied().unwrap_or(l.generated_from);
+        let source = owner_of.get(&l.id).copied().unwrap_or(l.generated_from());
         if !run.complete && !sources.contains(&source) {
             continue;
         }

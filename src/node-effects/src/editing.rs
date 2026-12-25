@@ -1084,7 +1084,7 @@ pub fn set_graph_style(
             return false;
         };
         let mut updated: Line = (**existing).clone();
-        updated.style = style_bytes;
+        updated.style = style_bytes.into();
         doc.replace_line(SharedLine::new(updated))
     })
 }

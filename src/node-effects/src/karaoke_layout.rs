@@ -47,10 +47,10 @@ pub struct MacroDialogueLine {
 impl MacroDialogueLine {
     /// Takes the translation as the text where the line has one.
     pub fn from_doc_line(line: &DocLine) -> Self {
-        let shown_text = if line.translation.is_empty() {
+        let shown_text = if line.translation().is_empty() {
             &line.text
         } else {
-            &line.translation
+            line.translation()
         };
         Self {
             id: line.id,
@@ -66,7 +66,7 @@ impl MacroDialogueLine {
             effect: String::from_utf8_lossy(&line.effect).into_owned(),
             text: String::from_utf8_lossy(shown_text).into_owned(),
             extra: line
-                .extra
+                .extra()
                 .iter()
                 .map(|e| {
                     (

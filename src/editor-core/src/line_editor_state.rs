@@ -254,10 +254,7 @@ pub struct TagRunInfo {
 }
 
 fn untyped_time(value: DocumentTime) -> TimeField {
-    TimeField {
-        lexeme: Vec::new(),
-        value,
-    }
+    TimeField::empty(value)
 }
 
 #[derive(Clone)]
@@ -347,8 +344,8 @@ fn run_colour(run: &TagRun) -> Option<[u8; 3]> {
 }
 
 fn line_run_order(line: &Line) -> Vec<i32> {
-    let trans = String::from_utf8_lossy(&line.translation);
-    for entry in &line.extra {
+    let trans = String::from_utf8_lossy(line.translation());
+    for entry in line.extra() {
         if entry.key == RUN_ORDER_KEY.as_bytes()
             && let Ok(val) = std::str::from_utf8(&entry.value)
             && let Some(order) = saved_run_order(val, &trans)
@@ -756,7 +753,7 @@ impl LineEditorState {
             return 0;
         }
         self.active_record(session)
-            .filter(|line| !line.translation.is_empty())
+            .filter(|line| !line.translation().is_empty())
             .and_then(|line| self.carry_for_line(&line))
             .map_or(0, |carry| carry.tags.leading.len())
     }
@@ -1059,7 +1056,7 @@ impl LineEditorState {
             return false;
         };
         orig.text != self.stored_text(EditorTextRole::Original).as_bytes()
-            || orig.translation != self.raw_text[1].as_bytes()
+            || orig.translation() != self.raw_text[1].as_bytes()
     }
 
     /// The shown text of `role` when its line became active, word by word against the shown text
@@ -1101,7 +1098,7 @@ impl LineEditorState {
         }
         if self.styles.len() > MAX_TAG_TRANSFER_STYLES
             || line.text.len() > 3 * MAX_TAG_TRANSFER_UNITS
-            || line.translation.len() > 3 * MAX_TAG_TRANSFER_UNITS
+            || line.translation().len() > 3 * MAX_TAG_TRANSFER_UNITS
         {
             return None;
         }
@@ -1118,7 +1115,7 @@ impl LineEditorState {
         }
         let leading = to_utf8(&tags.leading).into_bytes();
         let trailing = to_utf8(&tags.trailing).into_bytes();
-        let t = &line.translation;
+        let t = line.translation();
         if !t.is_empty()
             && (t.len() < leading.len() + trailing.len()
                 || !t.starts_with(&leading)
@@ -1136,13 +1133,14 @@ impl LineEditorState {
     fn without_carry(&self, line: &Line) -> Line {
         let mut out = line.clone();
         if let Some(c) = self.carry_for_line(line)
-            && !out.translation.is_empty()
-            && out.translation.len() >= c.leading.len() + c.trailing.len()
-            && out.translation.starts_with(&c.leading)
-            && out.translation.ends_with(&c.trailing)
+            && !out.translation().is_empty()
+            && out.translation().len() >= c.leading.len() + c.trailing.len()
+            && out.translation().starts_with(&c.leading)
+            && out.translation().ends_with(&c.trailing)
         {
-            let end = out.translation.len() - c.trailing.len();
-            out.translation = out.translation[c.leading.len()..end].to_vec();
+            let end = out.translation().len() - c.trailing.len();
+            let inner = out.translation()[c.leading.len()..end].to_vec();
+            out.set_translation(inner);
         }
         out
     }
@@ -1162,11 +1160,11 @@ impl LineEditorState {
 
     fn inner_translation(&self, line: &Line) -> String {
         let stripped = self.without_carry(line);
-        String::from_utf8_lossy(&stripped.translation).into_owned()
+        String::from_utf8_lossy(stripped.translation()).into_owned()
     }
 
     fn draft_for_line(&self, tags: &OriginalTags, line: &Line) -> TranslationDraft {
-        let full = to_utf16(&String::from_utf8_lossy(&line.translation));
+        let full = to_utf16(&String::from_utf8_lossy(line.translation()));
         let drafted = (self.cached_active == Some(line.id))
             .then(|| self.saved_run_order_draft.clone())
             .flatten();
@@ -1180,18 +1178,18 @@ impl LineEditorState {
 
     /// The translation of `before` under the tags `after` now has, or `None` when it isn't carried.
     fn carried_translation(&self, before: &Line, after: &Line) -> Option<CarriedTranslation> {
-        if before.translation.is_empty() {
+        if before.translation().is_empty() {
             return None;
         }
         let old = self.carry_for_line(before)?;
         let mut draft = self.draft_for_line(&old.tags, before);
         let mut bare = after.clone();
-        bare.translation.clear();
+        bare.clear_translation();
         let Some(now) = self.carry_for_line(&bare) else {
             return draft.carried.then(|| CarriedTranslation {
                 translation: to_utf8(&draft.body).into_bytes(),
                 order: Vec::new(),
-                extra: with_run_order_extradata(&before.extra, None),
+                extra: with_run_order_extradata(before.extra(), None),
             });
         };
         let became = match_runs(&old.tags, &now.tags);
@@ -1209,7 +1207,7 @@ impl LineEditorState {
             order.clear();
         }
         Some(CarriedTranslation {
-            extra: with_run_order_extradata(&before.extra, value),
+            extra: with_run_order_extradata(before.extra(), value),
             translation: translation.into_bytes(),
             order,
         })
@@ -1221,7 +1219,7 @@ impl LineEditorState {
             after.text.clone_from(text);
         }
         if let Some(ref style) = change.style {
-            after.style.clone_from(style);
+            after.style = style.as_slice().into();
         }
         if let Some(carried) = self.carried_translation(line, &after) {
             self.saved_run_order_draft = Some(carried.order).filter(|order| !order.is_empty());
@@ -1298,7 +1296,7 @@ impl LineEditorState {
         draft: &TranslationDraft,
     ) -> Vec<RunPlacement> {
         let mut out = suggest_placements(tags, draft);
-        if self.dismissed_for.as_ref() == Some(&(line.id, line.text.clone(), line.style.clone())) {
+        if self.dismissed_for.as_ref() == Some(&(line.id, line.text.clone(), line.style.to_vec())) {
             out.retain(|p| !self.dismissed_runs.contains(&p.run));
         }
         if out.is_empty() {
@@ -1336,7 +1334,7 @@ impl LineEditorState {
         let mut landed = Vec::new();
         let mut suggested = Vec::new();
         let mut body_proj = project("");
-        if !real.translation.is_empty() {
+        if !real.translation().is_empty() {
             let draft = self.draft_for_line(tags, &real);
             compose_translation(tags, &draft, Some(&mut landed));
             suggested = self.suggested_runs_for(tags, &real, &draft);
@@ -1414,8 +1412,8 @@ impl LineEditorState {
             return Vec::new();
         };
         let before_bytes = match role {
-            EditorTextRole::Original => &orig.text,
-            EditorTextRole::Translation => &orig.translation,
+            EditorTextRole::Original => orig.text.as_slice(),
+            EditorTextRole::Translation => orig.translation(),
         };
         let before = to_utf16(&String::from_utf8_lossy(before_bytes));
         let after = to_utf16(&self.raw_text[role.index()]);
@@ -1614,7 +1612,7 @@ impl LineEditorState {
             Some(syllables) => syllables.text().to_owned(),
             None => String::from_utf8_lossy(&line.text).into_owned(),
         };
-        self.raw_text[1] = String::from_utf8_lossy(&line.translation).into_owned();
+        self.raw_text[1] = String::from_utf8_lossy(line.translation()).into_owned();
         let committed_effect = session
             .document()
             .line(line.id)
@@ -1813,7 +1811,7 @@ impl LineEditorState {
             if next_inner.is_empty() {
                 next_raw.clear();
                 self.saved_run_order_draft = None;
-            } else if !self.show_tags && !active_line.translation.is_empty() {
+            } else if !self.show_tags && !active_line.translation().is_empty() {
                 let mut draft = self.draft_for_line(&c.tags, &active_line);
                 let old_body_proj = project(&to_utf8(&draft.body));
                 let old_u16 = to_utf16(&old_body_proj.text);
@@ -1856,7 +1854,7 @@ impl LineEditorState {
                 let order = run_order(&draft.placements);
                 let order_val = run_order_value(&c.tags, &next_raw, &order);
                 self.saved_run_order_draft = order_val.as_ref().map(|_| order);
-                next_extradata = Some(with_run_order_extradata(&active_line.extra, order_val));
+                next_extradata = Some(with_run_order_extradata(active_line.extra(), order_val));
             } else {
                 let mut full =
                     Vec::with_capacity(c.leading.len() + next_inner.len() + c.trailing.len());
@@ -1871,7 +1869,7 @@ impl LineEditorState {
                 if !order.is_empty() {
                     let order_val = run_order_value(&c.tags, &next_raw, &order);
                     self.saved_run_order_draft = order_val.as_ref().map(|_| order);
-                    next_extradata = Some(with_run_order_extradata(&active_line.extra, order_val));
+                    next_extradata = Some(with_run_order_extradata(active_line.extra(), order_val));
                 }
             }
         }
@@ -1956,8 +1954,8 @@ impl LineEditorState {
     ) -> bool {
         let mut companion = |before: &Line, after: &mut Line| {
             if let Some(carried) = self.carried_translation(before, after) {
-                after.translation = carried.translation;
-                after.extra = carried.extra;
+                after.set_translation(carried.translation);
+                after.set_extra(carried.extra);
             }
         };
         session.commit_draft_to_selected(b"Edit Line", leaving, Some(&mut companion), amending);
@@ -2051,14 +2049,16 @@ impl LineEditorState {
         let end = copied.end.value.microseconds().saturating_add(5_000_000);
         let mut next = (**copied).clone();
         next.text.clear();
-        next.translation.clear();
+        next.clear_translation();
         next.visibility = LineVisibility::Visible;
         next.start = untyped_time(copied.end.value);
         next.end = untyped_time(DocumentTime::from_microseconds(end));
         if document.parts().format == SubtitleFormat::MicroDvd {
-            next.start_frame = copied.end_frame;
-            next.end_frame = micro_dvd_field_time(end / 1000, document.parts().frame_rate)
-                .map(|time| time.frame);
+            next.set_start_frame(copied.end_frame());
+            next.set_end_frame(
+                micro_dvd_field_time(end / 1000, document.parts().frame_rate)
+                    .map(|time| time.frame),
+            );
         }
         next.change_version = session.next_change_version();
         let next = SharedLine::new(next);
@@ -2175,15 +2175,15 @@ impl LineEditorState {
         let Some(now) = session.document().line(orig.id) else {
             return false;
         };
-        if now.text == orig.text && now.translation == orig.translation {
+        if now.text == orig.text && now.translation() == orig.translation() {
             return true;
         }
         let rev = session.revision();
         let mut touches = BTreeSet::new();
         touches.insert(orig.id);
         let orig_id = orig.id;
+        let orig_trans = orig.translation().to_vec();
         let orig_text = orig.text;
-        let orig_trans = orig.translation;
         let res = session.run(Command::new(
             b"Reverting the line".to_vec(),
             rev,
@@ -2195,7 +2195,7 @@ impl LineEditorState {
                 };
                 let mut next = (**shared).clone();
                 next.text = orig_text;
-                next.translation = orig_trans;
+                next.set_translation(orig_trans);
                 next.edited = true;
                 doc.replace_line(next.into())
             },
@@ -2595,7 +2595,7 @@ impl LineEditorState {
                     change.end = Some(DocumentTime::from_microseconds(new_end * 1000));
                 }
                 if self.format == SubtitleFormat::MicroDvd {
-                    let start_f = line.start_frame.unwrap_or(0);
+                    let start_f = line.start_frame().unwrap_or(0);
                     if let Some(df) = parsed.frame {
                         change.end_frame = Some(Some(start_f + df.max(0)));
                     } else if parsed.time_resolved {
@@ -2956,14 +2956,15 @@ impl LineEditorState {
                             continue;
                         };
                         let mut line = (**shared).clone();
-                        let use_trans = !line.translation.is_empty();
+                        let use_trans = !line.translation().is_empty();
                         let carry = if use_trans { carries.get(&id) } else { None };
                         let cur_utf8 = if let Some((lead, trail)) = carry {
-                            let end = line.translation.len().saturating_sub(trail.len());
-                            String::from_utf8_lossy(&line.translation[lead.len()..end]).into_owned()
+                            let end = line.translation().len().saturating_sub(trail.len());
+                            String::from_utf8_lossy(&line.translation()[lead.len()..end])
+                                .into_owned()
                         } else {
                             String::from_utf8_lossy(if use_trans {
-                                &line.translation
+                                line.translation()
                             } else {
                                 &line.text
                             })
@@ -3008,13 +3009,17 @@ impl LineEditorState {
                         } else {
                             inner_bytes
                         };
-                        let target = if use_trans {
-                            &mut line.translation
+                        let current = if use_trans {
+                            line.translation()
                         } else {
-                            &mut line.text
+                            line.text.as_slice()
                         };
-                        if next_bytes != *target {
-                            *target = next_bytes;
+                        if next_bytes.as_slice() != current {
+                            if use_trans {
+                                line.set_translation(next_bytes);
+                            } else {
+                                line.text = next_bytes;
+                            }
                             line.edited = true;
                             doc.replace_line(line.into());
                             changed = true;
@@ -3208,16 +3213,18 @@ impl LineEditorState {
                         let Some(orig) = doc.line(id) else {
                             continue;
                         };
-                        let use_tr = translation_mode && !orig.translation.is_empty();
+                        let use_tr = translation_mode && !orig.translation().is_empty();
                         let mut next = (**orig).clone();
                         if use_tr {
-                            let tr_src = String::from_utf8_lossy(&orig.translation);
-                            next.translation = to_utf8(&crate::tag_commands::put_tag_in_line(
-                                to_utf16(&tr_src),
-                                &pat,
-                                &tag,
-                            ))
-                            .into_bytes();
+                            let tr_src = String::from_utf8_lossy(orig.translation());
+                            next.set_translation(
+                                to_utf8(&crate::tag_commands::put_tag_in_line(
+                                    to_utf16(&tr_src),
+                                    &pat,
+                                    &tag,
+                                ))
+                                .into_bytes(),
+                            );
                             if move_tags {
                                 let orig_src = String::from_utf8_lossy(&orig.text);
                                 next.text = to_utf8(&crate::tag_commands::put_tag_in_line(
@@ -3379,7 +3386,7 @@ impl LineEditorState {
         let ok = self.find_next_matching(
             session,
             &mut cursor,
-            |line| line.translation.is_empty(),
+            |line| line.translation().is_empty(),
             EditorProblem::NoUntranslatedLines,
         );
         self.next_untranslated = cursor;
@@ -3448,7 +3455,7 @@ impl LineEditorState {
             self.saved_run_order_draft = order_val.as_ref().map(|_| order);
             (
                 composed,
-                Some(with_run_order_extradata(&line.extra, order_val)),
+                Some(with_run_order_extradata(line.extra(), order_val)),
             )
         } else {
             (self.raw_text[0].clone(), None)
@@ -3578,7 +3585,7 @@ impl LineEditorState {
         let order = run_order(&draft.placements);
         let order_val = run_order_value(&c.tags, &composed, &order);
         self.saved_run_order_draft = order_val.as_ref().map(|_| order);
-        let extradata = with_run_order_extradata(&real.extra, order_val);
+        let extradata = with_run_order_extradata(real.extra(), order_val);
         let dc = DraftChange {
             translation: Some(composed.into_bytes()),
             extra: Some(extradata),
@@ -3620,7 +3627,7 @@ impl LineEditorState {
         let Some(real) = self.active_record(session) else {
             return false;
         };
-        if real.translation.is_empty() {
+        if real.translation().is_empty() {
             return false;
         }
         let Some(c) = self.carry_for_line(&real) else {
@@ -3639,7 +3646,7 @@ impl LineEditorState {
         let order = run_order(&draft.placements);
         let order_val = run_order_value(&c.tags, &composed, &order);
         self.saved_run_order_draft = order_val.as_ref().map(|_| order);
-        let extradata = with_run_order_extradata(&real.extra, order_val);
+        let extradata = with_run_order_extradata(real.extra(), order_val);
         let dc = DraftChange {
             translation: Some(composed.into_bytes()),
             extra: Some(extradata),
@@ -3657,7 +3664,7 @@ impl LineEditorState {
         let Some(real) = self.active_record(session) else {
             return false;
         };
-        if real.translation.is_empty() {
+        if real.translation().is_empty() {
             return false;
         }
         let Some(c) = self.carry_for_line(&real) else {
@@ -3668,7 +3675,7 @@ impl LineEditorState {
         if suggestions.is_empty() {
             return false;
         }
-        let key = (real.id, real.text.clone(), real.style.clone());
+        let key = (real.id, real.text.clone(), real.style.to_vec());
         if self.dismissed_for.as_ref() != Some(&key) {
             self.dismissed_for = Some(key);
             self.dismissed_runs.clear();
@@ -3930,13 +3937,13 @@ impl LineEditorState {
                         };
                         let mut line = (**shared).clone();
                         let mut text = to_utf16(&String::from_utf8_lossy(&line.text));
-                        let mut trans = to_utf16(&String::from_utf8_lossy(&line.translation));
+                        let mut trans = to_utf16(&String::from_utf8_lossy(line.translation()));
                         several(&mut text, &mut trans, fmt);
                         let next_text = to_utf8(&text).into_bytes();
                         let next_trans = to_utf8(&trans).into_bytes();
-                        if next_text != line.text || next_trans != line.translation {
+                        if next_text != line.text || next_trans != line.translation() {
                             line.text = next_text;
-                            line.translation = next_trans;
+                            line.set_translation(next_trans);
                             line.edited = true;
                             doc.replace_line(line.into());
                             changed = true;

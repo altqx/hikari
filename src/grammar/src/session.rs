@@ -36,7 +36,7 @@ pub fn replace_grammar(
             .ok_or(CommandRefusal::UnknownLine)?
     };
     let raw_bytes = if translation {
-        &record.translation
+        record.translation()
     } else {
         &record.text
     };

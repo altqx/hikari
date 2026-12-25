@@ -1074,8 +1074,8 @@ pub fn commit_audio_times(
     };
 
     let mut fields = DraftChange::default();
-    let mut start_frame = current.start_frame;
-    let mut end_frame = current.end_frame;
+    let mut start_frame = current.start_frame();
+    let mut end_frame = current.end_frame();
     if format == SubtitleFormat::MicroDvd {
         if let Some(s) = micro_dvd_field_time(i64::from(request.start_ms), frame_rate) {
             start_frame = Some(s.frame);
@@ -1092,10 +1092,10 @@ pub fn commit_audio_times(
     if current.end.value != end {
         fields.end = Some(end);
     }
-    if start_frame != current.start_frame {
+    if start_frame != current.start_frame() {
         fields.start_frame = Some(start_frame);
     }
-    if end_frame != current.end_frame {
+    if end_frame != current.end_frame() {
         fields.end_frame = Some(end_frame);
     }
     let tl_mode = session.document().script_info(b"TLMode") == Some(b"Yes");
@@ -1119,7 +1119,7 @@ pub fn commit_audio_times(
         if let Some(kept) = keep(&current.text) {
             fields.text = Some(kept);
         }
-        if let Some(kept) = keep(&current.translation) {
+        if let Some(kept) = keep(current.translation()) {
             fields.translation = Some(kept);
         }
     }
@@ -1222,7 +1222,7 @@ pub fn commit_audio_times(
         .as_ref()
         .is_some_and(|r| r.text != line.text || (request.karaoke_text.is_some() && !tl_mode));
     let translation_changed = record.as_ref().is_some_and(|r| {
-        r.translation != line.translation || (request.karaoke_text.is_some() && tl_mode)
+        r.translation() != line.translation() || (request.karaoke_text.is_some() && tl_mode)
     });
     let start_changed = record
         .as_ref()
@@ -1246,9 +1246,9 @@ pub fn commit_audio_times(
     let style_changed = record.as_ref().is_some_and(|r| r.style != line.style);
     let actor_changed = record.as_ref().is_some_and(|r| r.actor != line.actor);
     let effect_changed = record.as_ref().is_some_and(|r| r.effect != line.effect);
-    let frames_changed = record
-        .as_ref()
-        .is_some_and(|r| r.start_frame != line.start_frame || r.end_frame != line.end_frame);
+    let frames_changed = record.as_ref().is_some_and(|r| {
+        r.start_frame() != line.start_frame() || r.end_frame() != line.end_frame()
+    });
     let cells = text_changed
         || translation_changed
         || start_changed
@@ -1336,7 +1336,7 @@ pub fn commit_audio_times(
                         l.text = rec.text.clone();
                     }
                     if translation_changed && !(other && own.translation.is_some()) {
-                        l.translation = rec.translation.clone();
+                        l.set_translation(rec.translation().to_vec());
                     }
                     if start_changed && !(other && own.start.is_some()) {
                         l.start.value = rec.start.value;
@@ -1370,10 +1370,10 @@ pub fn commit_audio_times(
                     }
                     if frames_changed {
                         if !(other && own.start_frame.is_some()) {
-                            l.start_frame = rec.start_frame;
+                            l.set_start_frame(rec.start_frame());
                         }
                         if !(other && own.end_frame.is_some()) {
-                            l.end_frame = rec.end_frame;
+                            l.set_end_frame(rec.end_frame());
                         }
                     }
                     l.edited = true;
@@ -1397,11 +1397,12 @@ pub fn commit_audio_times(
                     eend.microseconds() + i64::from(append_duration_ms) * 1000,
                 );
                 copy.text.clear();
-                copy.translation.clear();
+                copy.clear_translation();
                 copy.change_version = version;
                 if d.parts().format == SubtitleFormat::MicroDvd {
-                    copy.start_frame = copy.end_frame;
-                    copy.end_frame = None;
+                    let prev_end = copy.end_frame();
+                    copy.set_start_frame(prev_end);
+                    copy.set_end_frame(None);
                     if let Some(rate) = d.parts().frame_rate
                         && let Some(frame) = mul_div_ceil(
                             copy.end.value.microseconds(),
@@ -1410,7 +1411,7 @@ pub fn commit_audio_times(
                             1_000_000,
                         )
                     {
-                        copy.end_frame = Some(frame);
+                        copy.set_end_frame(Some(frame));
                     }
                 }
                 if let Some(last) = now.last() {
@@ -1478,19 +1479,12 @@ mod tests {
             let end_t = micro_dvd_frame_time(ef, Some(rate)).unwrap();
             let line = Line {
                 id: LineId((idx + 1) as u64),
-                start: TimeField {
-                    lexeme: Vec::new(),
-                    value: start_t,
-                },
-                end: TimeField {
-                    lexeme: Vec::new(),
-                    value: end_t,
-                },
-                start_frame: Some(sf),
-                end_frame: Some(ef),
+                start: TimeField::empty(start_t),
+                end: TimeField::empty(end_t),
                 text: text.as_bytes().to_vec(),
                 ..Line::default()
-            };
+            }
+            .with_frames(Some(sf), Some(ef));
             records.push(Record::Line(SharedLine::new(line)));
         }
         let section = Section {

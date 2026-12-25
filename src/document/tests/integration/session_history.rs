@@ -614,14 +614,14 @@ fn session_commit_to_selected_keeps_others_translations_when_carried() {
     let mut companions = Vec::new();
     let mut companion_fn = |before: &Line, after: &mut Line| {
         companions.push(before.id);
-        let mut tr = before.translation.clone();
+        let mut tr = before.translation().to_vec();
         tr.push(b'!');
-        after.translation = tr;
+        after.set_translation(tr);
     };
     assert!(session.commit_draft_to_selected("Edit Line", false, Some(&mut companion_fn), None));
-    assert_eq!(session.document().line(l1).unwrap().translation, b"nowy");
+    assert_eq!(session.document().line(l1).unwrap().translation(), b"nowy");
     assert_eq!(session.document().line(l3).unwrap().text, b"new");
-    assert_eq!(session.document().line(l3).unwrap().translation, b"!");
+    assert_eq!(session.document().line(l3).unwrap().translation(), b"!");
     assert_eq!(companions, vec![l3]);
 
     session.set_selection(sel);
@@ -642,7 +642,10 @@ fn session_commit_to_selected_keeps_others_translations_when_carried() {
         }
     ));
     assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
-    assert_eq!(session.document().line(l3).unwrap().translation, b"typed2");
+    assert_eq!(
+        session.document().line(l3).unwrap().translation(),
+        b"typed2"
+    );
 }
 
 #[test]
@@ -703,7 +706,7 @@ fn session_restored_draft_texts_leave_out_what_the_draft_did_not_change_then() {
     assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
     let other = session.document().line(l2).unwrap();
     assert_eq!(
-        (&other.text, other.translation.as_slice()),
+        (&other.text, other.translation()),
         (&own_text, &b"nowy"[..])
     );
 

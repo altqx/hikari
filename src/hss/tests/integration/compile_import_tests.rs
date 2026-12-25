@@ -360,27 +360,32 @@ track:
     assert!(
         lines[0]
             .extra()
-            .any(|(k, v)| k == EFFECT_FROM_KEY && v == b"1;a2b3c4d5")
+            .iter()
+            .any(|e| e.key == EFFECT_FROM_KEY && e.value == b"1;a2b3c4d5")
     );
     assert!(
         lines[1]
             .extra()
-            .any(|(k, v)| k == EFFECT_FROM_KEY && v == b"1;b2b3c4d5")
+            .iter()
+            .any(|e| e.key == EFFECT_FROM_KEY && e.value == b"1;b2b3c4d5")
     );
     assert!(
         lines[2]
             .extra()
-            .any(|(k, v)| k == EFFECT_FROM_KEY && v == b"1;c2b3c4d5")
+            .iter()
+            .any(|e| e.key == EFFECT_FROM_KEY && e.value == b"1;c2b3c4d5")
     );
     assert!(
         lines[3]
             .extra()
-            .any(|(k, v)| k == hikari_ass::KARA_FROM_KEY && v == b"1;k2b3c4d5")
+            .iter()
+            .any(|e| e.key == hikari_ass::KARA_FROM_KEY && e.value == b"1;k2b3c4d5")
     );
     assert!(
         lines[4]
             .extra()
-            .any(|(k, v)| k == hikari_ass::KARA_FROM_KEY && v == b"1;k2b3c4d5")
+            .iter()
+            .any(|e| e.key == hikari_ass::KARA_FROM_KEY && e.value == b"1;k2b3c4d5")
     );
 
     let ass_str = String::from_utf8(compiled.ass_bytes.clone()).unwrap();
@@ -821,7 +826,15 @@ alpha=beta
     };
     let (parts, _) = reparsed.document.to_subtitle_parts();
     assert_eq!(
-        tm_order_values(parts.lines().flat_map(|l| l.extra()).collect()),
+        tm_order_values(
+            parts
+                .lines()
+                .flat_map(|l| l
+                    .extra()
+                    .iter()
+                    .map(|e| (e.key.as_slice(), e.value.as_slice())))
+                .collect(),
+        ),
         vec![b"1;0123456789abcdef;2,1".to_vec()]
     );
 
@@ -850,11 +863,21 @@ alpha=beta
     );
     let has_custom_extradata = final_ass.document.lines().any(|l| {
         l.extra()
-            .any(|(k, v)| k == b"custom_key" && v == b"custom:val,x")
+            .iter()
+            .any(|e| e.key == b"custom_key" && e.value == b"custom:val,x")
     });
     assert!(has_custom_extradata);
     assert_eq!(
-        tm_order_values(final_ass.document.lines().flat_map(|l| l.extra()).collect()),
+        tm_order_values(
+            final_ass
+                .document
+                .lines()
+                .flat_map(|l| l
+                    .extra()
+                    .iter()
+                    .map(|e| (e.key.as_slice(), e.value.as_slice())))
+                .collect(),
+        ),
         vec![b"1;0123456789abcdef;2,1".to_vec()]
     );
     for view_state in [
@@ -907,7 +930,7 @@ fn an_edited_template_line_changes_only_what_the_user_changed_in_its_block() {
         },
         effect
     );
-    let style = edited(1, |line| line.style = b"Kanji".to_vec());
+    let style = edited(1, |line| line.style = b"Kanji".into());
     assert_eq!(style.styles, ["Romaji", "Kanji"]);
     let body = edited(0, |line| line.text = b"{\\an7}\n\n$x".to_vec());
     assert_eq!(body.body, ["{\\an7}", "", "$x"]);

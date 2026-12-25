@@ -485,69 +485,52 @@ fn from_line(line: &Line, format: SubtitleFormat) -> Dialogue {
         layer: line.layer.value,
         start: LegacyTime {
             ms: line.start.value.microseconds() / 1000,
-            frame: line.start_frame.unwrap_or(0),
+            frame: line.start_frame().unwrap_or(0),
             form: raw_fmt,
         },
         end: LegacyTime {
             ms: line.end.value.microseconds() / 1000,
-            frame: line.end_frame.unwrap_or(0),
+            frame: line.end_frame().unwrap_or(0),
             form: raw_fmt,
         },
-        style: line.style.clone(),
+        style: line.style.to_vec(),
         actor: line.actor.clone(),
         bookmark: line.bookmark,
         visibility: line.visibility,
         group: line.group,
-        outer_groups: line.outer_groups.clone(),
+        outer_groups: line.outer_groups().to_vec(),
         margin_left: line.margin_left.value,
         margin_right: line.margin_right.value,
         margin_vertical: line.margin_vertical.value,
         effect: line.effect.clone(),
         text: line.text.clone(),
-        translation: line.translation.clone(),
+        translation: line.translation().to_vec(),
     }
 }
 
 fn to_line(d: &Dialogue) -> Line {
-    Line {
+    let mut line = Line {
         comment: d.comment,
-        layer: IntField {
-            lexeme: Vec::new(),
-            value: d.layer,
-        },
-        start: TimeField {
-            lexeme: Vec::new(),
-            value: DocumentTime::from_microseconds(d.start.ms * 1000),
-        },
-        end: TimeField {
-            lexeme: Vec::new(),
-            value: DocumentTime::from_microseconds(d.end.ms * 1000),
-        },
-        start_frame: (d.format == RawFormat::Mdvd).then_some(d.start.frame),
-        end_frame: (d.format == RawFormat::Mdvd).then_some(d.end.frame),
-        style: d.style.clone(),
+        layer: IntField::empty(d.layer),
+        start: TimeField::empty(DocumentTime::from_microseconds(d.start.ms * 1000)),
+        end: TimeField::empty(DocumentTime::from_microseconds(d.end.ms * 1000)),
+        style: d.style.clone().into(),
         actor: d.actor.clone(),
         bookmark: d.bookmark,
         visibility: d.visibility,
         group: d.group,
-        outer_groups: d.outer_groups.clone(),
-        margin_left: IntField {
-            lexeme: Vec::new(),
-            value: d.margin_left,
-        },
-        margin_right: IntField {
-            lexeme: Vec::new(),
-            value: d.margin_right,
-        },
-        margin_vertical: IntField {
-            lexeme: Vec::new(),
-            value: d.margin_vertical,
-        },
+        margin_left: IntField::empty(d.margin_left),
+        margin_right: IntField::empty(d.margin_right),
+        margin_vertical: IntField::empty(d.margin_vertical),
         effect: d.effect.clone(),
         text: d.text.clone(),
-        translation: d.translation.clone(),
         ..Line::default()
-    }
+    };
+    line.set_start_frame((d.format == RawFormat::Mdvd).then_some(d.start.frame));
+    line.set_end_frame((d.format == RawFormat::Mdvd).then_some(d.end.frame));
+    line.set_outer_groups(d.outer_groups.clone());
+    line.set_translation(d.translation.clone());
+    line
 }
 
 fn get_raw(mut d: Dialogue, line: &SharedLine, translation: bool) -> Vec<u8> {
@@ -556,7 +539,7 @@ fn get_raw(mut d: Dialogue, line: &SharedLine, translation: bool) -> Vec<u8> {
         RawFormat::Plain | RawFormat::Ass => {
             let mut view = line.view();
             if translation {
-                view.text = &line.translation;
+                view.text = line.translation();
             }
             ass_line_text(line, &view, b"", &mut out);
         }
@@ -606,7 +589,7 @@ pub(crate) fn clipboard_rows_unnumbered(
         let Some(line) = document.line(id) else {
             continue;
         };
-        let use_tl = translation_mode && !line.translation.is_empty();
+        let use_tl = translation_mode && !line.translation().is_empty();
         let d = from_line(line, format);
         out.extend_from_slice(&get_raw(d, line, use_tl));
     }

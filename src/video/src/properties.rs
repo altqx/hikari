@@ -451,7 +451,7 @@ pub fn convert_colours(document: &mut SubtitleDocument, conversion: &MatrixConve
             return None;
         }
         let next_text = convert_colour_tags(&line.text, conversion);
-        let next_trans = convert_colour_tags(&line.translation, conversion);
+        let next_trans = convert_colour_tags(line.translation(), conversion);
         if next_text.is_none() && next_trans.is_none() {
             return None;
         }
@@ -460,7 +460,7 @@ pub fn convert_colours(document: &mut SubtitleDocument, conversion: &MatrixConve
             updated.text = t;
         }
         if let Some(tr) = next_trans {
-            updated.translation = tr;
+            updated.set_translation(tr);
         }
         Some(Arc::new(updated).into())
     });

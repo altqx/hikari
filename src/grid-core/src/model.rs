@@ -561,8 +561,8 @@ fn strip_text(syllables: &[StripSyllable]) -> String {
 }
 
 fn compared_text(line: &Line, translation_mode: bool) -> &[u8] {
-    if translation_mode && !line.translation.is_empty() {
-        &line.translation
+    if translation_mode && !line.translation().is_empty() {
+        line.translation()
     } else {
         &line.text
     }
@@ -1293,7 +1293,7 @@ impl LineTableModel {
                 }
                 if old_row.line.visibility != new_line.visibility
                     || old_row.line.group != new_line.group
-                    || old_row.line.outer_groups != new_line.outer_groups
+                    || old_row.line.outer_groups() != new_line.outer_groups()
                     || is_foldable_generated_line(&old_row.line)
                         != is_foldable_generated_line(new_line)
                 {
@@ -1325,13 +1325,13 @@ impl LineTableModel {
                 let row = &mut self.rows[row_idx];
                 if !row.line.comment {
                     self.translatable_lines -= 1;
-                    if !row.line.translation.is_empty() {
+                    if !row.line.translation().is_empty() {
                         self.translated_lines -= 1;
                     }
                 }
                 if !new_line.comment {
                     self.translatable_lines += 1;
-                    if !new_line.translation.is_empty() {
+                    if !new_line.translation().is_empty() {
                         self.translated_lines += 1;
                     }
                 }
@@ -1379,7 +1379,7 @@ impl LineTableModel {
             }
             if !line.comment {
                 translatable += 1;
-                if !line.translation.is_empty() {
+                if !line.translation().is_empty() {
                     translated += 1;
                 }
             }
@@ -1994,7 +1994,7 @@ impl LineTableModel {
             self.translation_mode
                 && !self.show_original
                 && !r.line.comment
-                && r.line.translation.is_empty()
+                && r.line.translation().is_empty()
         })
     }
 
@@ -2016,8 +2016,8 @@ impl LineTableModel {
             Some(SourceKind::Karaoke(_) | SourceKind::KaraokePart { .. })
         );
         if !r.line.comment && !karaoke {
-            let text_bytes = if self.translation_mode && !r.line.translation.is_empty() {
-                &r.line.translation
+            let text_bytes = if self.translation_mode && !r.line.translation().is_empty() {
+                r.line.translation()
             } else {
                 &r.line.text
             };
@@ -2078,12 +2078,12 @@ impl LineTableModel {
         if let Some(SourceKind::Karaoke(syllables)) = self.source_kind(r.line.id) {
             return strip_text(syllables);
         }
-        let src = if !self.show_original && self.translation_mode && !r.line.translation.is_empty()
-        {
-            &r.line.translation
-        } else {
-            &r.line.text
-        };
+        let src =
+            if !self.show_original && self.translation_mode && !r.line.translation().is_empty() {
+                r.line.translation()
+            } else {
+                &r.line.text
+            };
         let mut text = String::from_utf8_lossy(src).into_owned();
         let is_kanji = matches!(
             self.source_kind(r.line.id),
@@ -2204,11 +2204,11 @@ impl LineTableModel {
     }
 
     fn start_text(&self, line: &Line) -> String {
-        self.start_time_text(line.start.value, line.start_frame)
+        self.start_time_text(line.start.value, line.start_frame())
     }
 
     fn end_text(&self, line: &Line) -> String {
-        self.end_time_text(line.end.value, line.end_frame)
+        self.end_time_text(line.end.value, line.end_frame())
     }
 
     pub fn start_time_text(&self, start: DocumentTime, frame: Option<i64>) -> String {
@@ -2305,7 +2305,7 @@ impl LineTableModel {
                     .unwrap_or_default()
             }
             GridColumn::Text => self.shown_text_of(r),
-            GridColumn::Translation => String::from_utf8_lossy(&r.line.translation).into_owned(),
+            GridColumn::Translation => String::from_utf8_lossy(r.line.translation()).into_owned(),
         }
     }
 
@@ -2326,7 +2326,7 @@ impl LineTableModel {
                 .contains(&lower_needle)
         };
         has_without_tags(&line.text)
-            || (self.translation_mode && has_without_tags(&line.translation))
+            || (self.translation_mode && has_without_tags(line.translation()))
             || has(&line.actor)
             || (self.has_source_rows()
                 && (line.details.speaker.as_deref()).is_some_and(|speaker| has(speaker.as_bytes())))

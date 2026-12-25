@@ -37,7 +37,7 @@ fn shape(session: &DocumentSession) -> String {
     let mut out = String::new();
     for line in session.document().lines() {
         out.push_str(&String::from_utf8_lossy(&line.text));
-        for &g in &line.outer_groups {
+        for &g in line.outer_groups() {
             out.push_str(marker(g));
         }
         out.push_str(marker(line.group));

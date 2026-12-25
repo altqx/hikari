@@ -338,7 +338,7 @@ fn a_new_document_starts_with_the_new_file_styles() {
                     .unwrap_or_default(),
             )
             .unwrap(),
-            String::from_utf8(document.lines().next().unwrap().style.clone()).unwrap(),
+            String::from_utf8(document.lines().next().unwrap().style.to_vec()).unwrap(),
         ];
         for style in decode_styles(document) {
             out.push(format!(

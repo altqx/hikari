@@ -4297,9 +4297,7 @@ impl EditorPanel {
         };
         let (against, shown) = match role {
             EditorTextRole::Original => (line.text.as_slice(), self.state.text()),
-            EditorTextRole::Translation => {
-                (line.translation.as_slice(), self.state.translation_text())
-            }
+            EditorTextRole::Translation => (line.translation(), self.state.translation_text()),
         };
         let i18n = self.i18n.read(cx).runtime();
         let marks = problems

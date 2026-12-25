@@ -522,7 +522,7 @@ fn build_legacy_case(c: &LegacyCase) -> BuiltCase {
             line.text.clear();
         }
         if spec.has('T') {
-            line.translation = b"tl".to_vec();
+            line.set_translation(b"tl".to_vec());
         }
         doc.replace_line(Arc::new(line).into());
         if spec.has('H') {

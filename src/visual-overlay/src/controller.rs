@@ -116,7 +116,10 @@ impl SeenLine {
             draft: session
                 .draft_record()
                 .filter(|line| Some(line.id) == active)
-                .map(|line| (line.text, line.translation)),
+                .map(|line| {
+                    let translation = line.translation().to_vec();
+                    (line.text, translation)
+                }),
         }
     }
 }
@@ -1745,7 +1748,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                 });
                 let shown = document_on_video(doc_id, document, cx);
                 let line = shown.lines().next().expect("line on the video");
-                assert_eq!(line.translation, b"{\\pos(100,200)}Brama");
+                assert_eq!(line.translation(), b"{\\pos(100,200)}Brama");
 
                 settings.update(cx, |s, cx| {
                     s.set(ids::VIDEO_HANDLE_SIZE, SettingValue::Int(10), cx)

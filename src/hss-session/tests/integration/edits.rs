@@ -122,9 +122,9 @@ fn shown(doc: &SubtitleDocument) -> Shown {
                 text(&l.style),
                 text(&l.actor),
                 text(&l.text),
-                text(&l.translation),
+                text(l.translation()),
                 {
-                    let mut extra = l.extra.clone();
+                    let mut extra = l.extra().to_vec();
                     extra.sort_by(|a, b| (&a.key, &a.value).cmp(&(&b.key, &b.value)));
                     extra
                 },
@@ -187,11 +187,12 @@ const KEPT: [(&str, Edit); 15] = [
     }),
     ("translation source and plane", |d| {
         change(d, "k3m5x2qa", |l| {
-            l.translation = std::mem::replace(&mut l.text, "どこ？".as_bytes().to_vec());
-            l.extra = vec![Extradata {
+            let previous = std::mem::replace(&mut l.text, "どこ？".as_bytes().to_vec());
+            l.set_translation(previous);
+            l.set_extra(vec![Extradata {
                 key: b"_aegi_perspective_ambient_plane".to_vec(),
                 value: b"1;2;3;4".to_vec(),
-            }];
+            }]);
         });
     }),
     ("extradata of tools", |d| {
@@ -200,19 +201,17 @@ const KEPT: [(&str, Edit); 15] = [
             value: value.to_vec(),
         };
         change(d, "p7d4n2ce", |l| {
-            l.extra.clear();
-            l.extra
-                .push(entry(b"_aegi_perspective_ambient_plane", b"1;2"));
+            l.set_extra(vec![entry(b"_aegi_perspective_ambient_plane", b"1;2")]);
         });
         change(d, "k3m5x2qa", |l| {
-            l.extra = vec![
+            l.set_extra(vec![
                 entry(b"_tool", b"a,b|c:d #1\n "),
                 entry(b"_tool", b"second"),
                 entry(b"a key", b""),
                 entry(b"_bytes", b"\xff\x00 \xfe"),
                 entry(b"_hikari_tm_order", b"2;later"),
                 entry(b"_hikari_tm_order", b"1;abc;2,1"),
-            ];
+            ]);
         });
     }),
     ("insert, move, delete", |d| {
@@ -226,7 +225,9 @@ const KEPT: [(&str, Edit); 15] = [
         assert!(d.remove_line(line_of(d, "p7d4n2ce", 0).id));
     }),
     ("line to the style with a comma", |d| {
-        change(d, "k3m5x2qa", |l| l.style = b"Sign; large".to_vec());
+        change(d, "k3m5x2qa", |l| {
+            l.style = b"Sign; large".as_slice().into()
+        });
     }),
     ("edit the style with a comma", |d| {
         let mut fields = style_fields(d, 2);
@@ -238,7 +239,7 @@ const KEPT: [(&str, Edit); 15] = [
         fields[0] = b"Board".to_vec();
         fields[2] = b"51".to_vec();
         assert!(d.edit_style(2, fields));
-        change(d, "p7d4n2ce", |l| l.style = b"Board".to_vec());
+        change(d, "p7d4n2ce", |l| l.style = b"Board".as_slice().into());
     }),
     ("add and remove styles", |d| {
         let mut fields = style_fields(d, 1);
@@ -382,7 +383,7 @@ fn an_edit_keeps_what_the_document_cant_show() {
     fields[2] = b"51".to_vec();
     assert!(doc.edit_style(2, fields));
     change(&mut doc, "p7d4n2ce", |l| {
-        l.style = b"Board".to_vec();
+        l.style = b"Board".as_slice().into();
     });
     change(&mut doc, "k3m5x2qa", |l| l.text = b"Hm?".to_vec());
     assert!(doc.set_project_garbage(b"Audio File", b"/home/me/ep04.flac".to_vec()));
@@ -395,7 +396,7 @@ fn an_edit_keeps_what_the_document_cant_show() {
 
     let hana = line_of(&doc, "p7d4n2ce", 0);
     assert_eq!(text(&hana.text), "どこへ行くの？");
-    assert_eq!(text(&hana.translation), "To the shrine.");
+    assert_eq!(text(hana.translation()), "To the shrine.");
     let hss = parse_hss(&save.bytes).document;
     let style = hss
         .blocks

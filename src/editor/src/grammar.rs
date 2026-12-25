@@ -62,8 +62,8 @@ fn stored_text(
 ) -> Option<String> {
     let line = state.active_record(session)?;
     let bytes = match role {
-        EditorTextRole::Original => &line.text,
-        EditorTextRole::Translation => &line.translation,
+        EditorTextRole::Original => line.text.as_slice(),
+        EditorTextRole::Translation => line.translation(),
     };
     Some(String::from_utf8_lossy(bytes).into_owned())
 }

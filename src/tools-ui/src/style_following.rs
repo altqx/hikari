@@ -70,7 +70,7 @@ impl StyleManagerView {
         let active = session.and_then(|session| session.selection().active);
         let line = active.and_then(|active| {
             let document = document?;
-            Some((document.row(active)?, document.line(active)?.style.clone()))
+            Some((document.row(active)?, document.line(active)?.style.to_vec()))
         });
         let beside_styles = (line, document.map(script_info_for_the_picture));
         let changed = counts_changed || self.ui.seen_beside_styles != beside_styles;

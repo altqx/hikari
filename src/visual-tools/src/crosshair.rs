@@ -198,8 +198,8 @@ impl CrosshairTool {
             let Some(line) = gesture.before(active) else {
                 return;
             };
-            let istl = istl_mode && !line.translation.is_empty();
-            let raw = String::from_utf8_lossy(if istl { &line.translation } else { &line.text })
+            let istl = istl_mode && !line.translation().is_empty();
+            let raw = String::from_utf8_lossy(if istl { line.translation() } else { &line.text })
                 .into_owned();
             (istl, raw)
         };

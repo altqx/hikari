@@ -107,7 +107,7 @@ pub fn make_groups(
             .ok_or(CommandRefusal::Invalid)?;
         let level = group_depth(shallowest);
         let context = group_memberships(shallowest);
-        let style = lines[first].style.clone();
+        let style = lines[first].style.to_vec();
         while last + 1 < lines.len()
             && !is_shown(&lines[last + 1])
             && group_depth(&lines[last + 1]) > level
@@ -143,7 +143,7 @@ pub fn make_groups(
                 };
                 let mut description = Line {
                     comment: true,
-                    style: group.style.clone(),
+                    style: group.style.as_slice().into(),
                     ..Line::default()
                 };
                 description.set_group_markers(group.context.clone(), true);

@@ -2903,7 +2903,7 @@ pub fn kanji_timer_lines(
         let text: Vec<u16> = String::from_utf8_lossy(&line.text).encode_utf16().collect();
         let start_ms = (line.start.value.microseconds() / 1000) as i32;
         let end_ms = (line.end.value.microseconds() / 1000) as i32;
-        let skipped = extradata_value(&line.extra, KANJI_SKIP_KEY) == Some(b"1");
+        let skipped = extradata_value(line.extra(), KANJI_SKIP_KEY) == Some(b"1");
         if line.style == romaji_style && has_karaoke_tags(&text) {
             romaji.push(KanjiTimerLine {
                 id: line.id,
@@ -2978,11 +2978,12 @@ pub fn apply_kanji_timer(
                     return false;
                 };
                 let mut updated = (**existing).clone();
-                updated.extra = if skipped {
-                    with_extradata(&updated.extra, KANJI_SKIP_KEY, b"1")
+                let next_extra = if skipped {
+                    with_extradata(updated.extra(), KANJI_SKIP_KEY, b"1")
                 } else {
-                    without_extradata(&updated.extra, KANJI_SKIP_KEY)
+                    without_extradata(updated.extra(), KANJI_SKIP_KEY)
                 };
+                updated.set_extra(next_extra);
                 updated.edited = true;
                 if !doc.replace_line(SharedLine::new(updated)) {
                     return false;

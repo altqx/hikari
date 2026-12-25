@@ -154,7 +154,7 @@ pub fn attachment_name(kind: AttachmentKind, file_name: &[u8]) -> Vec<u8> {
     if kind != AttachmentKind::Font {
         return file_name.to_vec();
     }
-    let Some(dot) = file_name.iter().rposition(|&b| b == b'.') else {
+    let Some(dot) = memchr::memrchr(b'.', file_name) else {
         let mut out = Vec::with_capacity(file_name.len() + 2);
         out.extend_from_slice(file_name);
         out.extend_from_slice(b"_0");

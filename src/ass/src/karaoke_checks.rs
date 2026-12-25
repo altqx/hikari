@@ -114,7 +114,7 @@ fn editor_k(text: &[u8], i: usize) -> usize {
 }
 
 fn audio_editor_reads(text: &[u8]) -> bool {
-    let last_close = text.iter().rposition(|&b| b == b'}');
+    let last_close = memchr::memrchr(b'}', text);
     let mut in_block = false;
     for i in 0..text.len() {
         match text[i] {
@@ -187,9 +187,7 @@ impl<'a> EditorSyllables<'a> {
         if self.text[self.pos + 1] == b'k' && matches!(self.text.get(from), Some(b'f' | b'o')) {
             from += 1;
         }
-        let end = self.text[from..]
-            .iter()
-            .position(|&b| b == b'}' || b == b'\\')
+        let end = memchr::memchr2(b'}', b'\\', &self.text[from..])
             .map_or(self.text.len(), |off| from + off);
         self.pos = end;
         if end == self.text.len() {
@@ -223,7 +221,7 @@ fn syllables_of(text: &[u8], mut each: impl FnMut(Option<i64>)) -> bool {
             pos += 1;
             continue;
         }
-        let Some(close_rel) = text[pos..].iter().position(|&b| b == b'}') else {
+        let Some(close_rel) = memchr::memchr(b'}', &text[pos..]) else {
             unclosed = unclosed || has_karaoke_tag(&text[pos..]);
             break;
         };
@@ -311,19 +309,14 @@ pub fn check_karaoke<L: Borrow<Line> + Clone + LinePayload>(
         let mut zero = KaraokeProblem::new(line.id, row, KaraokeProblemKind::ZeroLength);
         let mut outside = KaraokeProblem::new(line.id, row, KaraokeProblemKind::OutsideLine);
 
-        let text: &[u8] = if line.translation.is_empty() {
+        let text: &[u8] = if line.translation().is_empty() {
             &line.text
         } else {
-            &line.translation
+            line.translation()
         };
         let editor_reads = audio_editor_reads(text);
-        let after_last_close = text
-            .iter()
-            .rposition(|&b| b == b'}')
-            .map_or(0, |pos| pos + 1);
-        let editor_slice = text[after_last_close..]
-            .iter()
-            .position(|&b| b == b'{')
+        let after_last_close = memchr::memrchr(b'}', text).map_or(0, |pos| pos + 1);
+        let editor_slice = memchr::memchr(b'{', &text[after_last_close..])
             .map(|off| after_last_close + off)
             .filter(|&open| has_karaoke_tag(&text[open..]))
             .map_or(text, |open| &text[..open]);
@@ -757,7 +750,7 @@ mod tests {
                 .lines()
                 .next()
                 .expect("line")
-                .translation
+                .translation()
                 .is_empty()
         );
         assert_eq!(

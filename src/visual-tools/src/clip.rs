@@ -72,12 +72,12 @@ fn active_record(host: &dyn VisualHost) -> Option<Line> {
 
 fn edits_translation(host: &dyn VisualHost, line: &Line) -> bool {
     host.session()
-        .is_some_and(|s| translation_mode(s) && !line.translation.is_empty())
+        .is_some_and(|s| translation_mode(s) && !line.translation().is_empty())
 }
 
 fn edited_text(host: &dyn VisualHost, line: &Line) -> String {
     let bytes = if edits_translation(host, line) {
-        &line.translation
+        line.translation()
     } else {
         &line.text
     };
@@ -1362,10 +1362,10 @@ impl VisualTool for VectorClipTool {
             return Vec::new();
         }
         line.text = text.into_bytes();
-        line.translation.clear();
-        line.original_span = None;
+        line.clear_translation();
+        line.set_original_span(None);
         line.layer.value = i64::from(i32::MAX);
-        line.layer.lexeme = b"2147483647".to_vec();
+        line.layer.lexeme = b"2147483647".into();
         line.edited = true;
         vec![line]
     }

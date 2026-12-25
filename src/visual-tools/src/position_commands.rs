@@ -266,18 +266,26 @@ fn put_start_tag(text: &mut Vec<u8>, name: &[u8], tag: &[u8]) {
 }
 
 fn edited(line: &Line) -> &[u8] {
-    if line.translation.is_empty() {
+    if line.translation().is_empty() {
         &line.text
     } else {
-        &line.translation
+        line.translation()
     }
 }
 
-fn edited_mut(line: &mut Line) -> &mut Vec<u8> {
-    if line.translation.is_empty() {
-        &mut line.text
+fn set_edited(line: &mut Line, next: Vec<u8>) {
+    if line.translation().is_empty() {
+        line.text = next;
     } else {
-        &mut line.translation
+        line.set_translation(next);
+    }
+}
+
+fn edit_edited(line: &mut Line, f: impl FnOnce(&mut Vec<u8>)) {
+    if line.translation().is_empty() {
+        f(&mut line.text);
+    } else {
+        line.edit_translation(f);
     }
 }
 
@@ -782,11 +790,12 @@ pub fn position_to_margins_line(line: &mut Line, g: &Geometry<'_>) -> bool {
     }
     line.margin_left.value = lua_round(ml) as i64;
     line.margin_right.value = lua_round(mr) as i64;
-    let text = edited_mut(line);
-    text.drain(tag.begin..tag.end);
-    if let Some(empty) = find_subslice(text, b"{}", 0) {
-        text.drain(empty..empty + 2);
-    }
+    edit_edited(line, |text| {
+        text.drain(tag.begin..tag.end);
+        if let Some(empty) = find_subslice(text, b"{}", 0) {
+            text.drain(empty..empty + 2);
+        }
+    });
     true
 }
 
@@ -828,11 +837,12 @@ pub fn margins_to_position_line(line: &mut Line, g: &Geometry<'_>) -> bool {
         f64::from(g.height) / 2.0
     };
     let pos = format!("{{\\pos({},{})}}", x.trunc() as i64, y.trunc() as i64);
-    let text = edited_mut(line);
-    text.splice(0..0, pos.bytes());
-    if let Some(joint) = find_subslice(text, b"}{", 0) {
-        text.drain(joint..joint + 2);
-    }
+    edit_edited(line, |text| {
+        text.splice(0..0, pos.bytes());
+        if let Some(joint) = find_subslice(text, b"}{", 0) {
+            text.drain(joint..joint + 2);
+        }
+    });
     true
 }
 
@@ -1027,7 +1037,7 @@ pub fn cycle_text(source: &[u8], tag: CycleTag, values: &[Vec<u8>], back: bool) 
 
 fn same_line_fields(a: &Line, b: &Line) -> bool {
     a.text == b.text
-        && a.translation == b.translation
+        && a.translation() == b.translation()
         && a.margin_left.value == b.margin_left.value
         && a.margin_right.value == b.margin_right.value
         && a.margin_vertical.value == b.margin_vertical.value
@@ -1063,7 +1073,7 @@ fn commit_changes(
                 return false;
             };
             record.text = c.text.clone();
-            record.translation = c.translation.clone();
+            record.set_translation(c.translation().to_vec());
             record.margin_left = c.margin_left.clone();
             record.margin_right = c.margin_right.clone();
             record.margin_vertical = c.margin_vertical.clone();
@@ -1110,7 +1120,8 @@ pub fn change_alignment(
         return Err(CommandRefusal::Invalid);
     }
     each_selected(session, b"Change alignment".to_vec(), visible, |l| {
-        *edited_mut(l) = change_alignment_text(l, an, g);
+        let next = change_alignment_text(l, an, g);
+        set_edited(l, next);
     })
 }
 
@@ -1123,7 +1134,8 @@ pub fn shift(
     visible: Option<&dyn Fn(LineId) -> bool>,
 ) -> Result<(), CommandRefusal> {
     each_selected(session, b"Shift position".to_vec(), visible, |l| {
-        *edited_mut(l) = shifted_text(l, dx, dy, g, parts);
+        let next = shifted_text(l, dx, dy, g, parts);
+        set_edited(l, next);
     })
 }
 
@@ -1177,7 +1189,8 @@ pub fn align(
             ),
             Edge::Bottom => (0.0, reference.bottom - b.bottom),
         };
-        *edited_mut(l) = shifted_text(l, dx, dy, g, ShiftParts::default());
+        let next = shifted_text(l, dx, dy, g, ShiftParts::default());
+        set_edited(l, next);
     })
 }
 
@@ -1210,11 +1223,12 @@ pub fn distribute(
     for (i, (line, centre)) in placed.iter().enumerate().take(placed.len() - 1).skip(1) {
         let d = first + step * (i as f64) - centre;
         let mut copy = line.clone();
-        *edited_mut(&mut copy) = if axis == Axis::Horizontal {
+        let next = if axis == Axis::Horizontal {
             shifted_text(&copy, d, 0.0, g, ShiftParts::default())
         } else {
             shifted_text(&copy, 0.0, d, g, ShiftParts::default())
         };
+        set_edited(&mut copy, next);
         if !same_line_fields(&copy, line) {
             changed.push(copy);
         }
@@ -1260,7 +1274,7 @@ pub fn phantom(
     };
     let mut copy = line.clone();
     let src = String::from_utf8_lossy(edited(&line)).into_owned();
-    *edited_mut(&mut copy) = phantom_text(&src, keep, selection).into_bytes();
+    set_edited(&mut copy, phantom_text(&src, keep, selection).into_bytes());
     let changed = if same_line_fields(&copy, &line) {
         Vec::new()
     } else {
@@ -1288,6 +1302,7 @@ pub fn cycle(
     };
     name.extend_from_slice(cycle_tag_name(tag));
     each_selected(session, name, visible, |l| {
-        *edited_mut(l) = cycle_text(edited(l), tag, values, back);
+        let next = cycle_text(edited(l), tag, values, back);
+        set_edited(l, next);
     })
 }

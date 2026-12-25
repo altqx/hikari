@@ -86,7 +86,7 @@ fn run_graph(
     let parts = karaoke_parts(ctx.blocks, &file);
     let mut by_source = BySource::new();
     for (line, place) in run.lines.iter().zip(&run.places) {
-        if let Some(source) = block_of.get(&line.generated_from)
+        if let Some(source) = block_of.get(&line.generated_from())
             && let Ok(lines) = by_source
                 .entry((*source).clone())
                 .or_insert_with(|| Ok(Vec::new()))
@@ -94,7 +94,7 @@ fn run_graph(
             lines.push(GeneratedAssLine {
                 place: Some(made_place(
                     &block.id,
-                    parts.get(&line.generated_from).copied(),
+                    parts.get(&line.generated_from()).copied(),
                     place,
                 )),
                 ..generated_line(line)

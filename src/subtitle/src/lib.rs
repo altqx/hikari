@@ -4,6 +4,7 @@ mod attachments;
 mod checked;
 mod chunked;
 mod document;
+mod fxhash;
 mod history;
 mod line;
 mod line_details;
@@ -25,12 +26,14 @@ pub use checked::{
 };
 pub use chunked::{ChunkSet, Chunked};
 pub use document::{Arranged, Document, LinePayload, PropertySlot, StyleSlot, Touched};
+pub use fxhash::{FxBuildHasher, FxHashMap, FxHashSet, FxHasher};
 pub use history::{
     BYTE_BUDGET, History, Jump, LinesTouched, MIN_STEPS, STEP_CAPACITY, Step, StepSelection,
     lines_touched,
 };
 pub use line::{
-    GroupMarker, Line, LineFields, LineId, LineView, LineVisibility, SharedLine, same_line,
+    GroupMarker, Line, LineFields, LineId, LineRare, LineView, LineVisibility, SharedBytes,
+    SharedLine, same_line,
 };
 pub use line_details::{DetailsChange, HeldDetails, LineDetails, LineStatus};
 pub use native::{LockReason, LockedLine, NativeCopy, NativeFormat, NativeSource, SavePlace};
@@ -45,8 +48,8 @@ pub use style::{
     style_tag_value,
 };
 pub use time::{
-    AudioSampleFrame, DocumentTime, DocumentTimeConversion, FrameRate, IntField, MICROS_PER_SECOND,
-    MediaTimestamp, Provenance, Rational, TimeDelta, TimeField, TimeRange, VideoFrameIndex,
-    to_document_time,
+    AudioSampleFrame, CompactLexeme, DocumentTime, DocumentTimeConversion, FrameRate, IntField,
+    MICROS_PER_SECOND, MediaTimestamp, Provenance, Rational, TimeDelta, TimeField, TimeRange,
+    VideoFrameIndex, to_document_time,
 };
 pub use timeline::{FrameTimeline, TimelineDiagnostic, TimelineDiagnosticKind, frame_offset};

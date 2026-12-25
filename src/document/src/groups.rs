@@ -1,5 +1,4 @@
-use hikari_subtitle::{Document, GroupMarker, Line, LineId, LinePayload};
-use std::collections::HashMap;
+use hikari_subtitle::{Document, FxHashMap, GroupMarker, Line, LineId, LinePayload};
 
 fn is_member(marker: GroupMarker) -> bool {
     matches!(marker, GroupMarker::Opened | GroupMarker::Closed)
@@ -7,7 +6,7 @@ fn is_member(marker: GroupMarker) -> bool {
 
 /// One `[tree_opened]` / `[tree_closed]` marker per group the line is inside, outermost first.
 pub fn group_memberships(line: &Line) -> Vec<GroupMarker> {
-    let mut out = line.outer_groups.clone();
+    let mut out = line.outer_groups().to_vec();
     if is_member(line.group) {
         out.push(line.group);
     }
@@ -36,8 +35,8 @@ fn walk_groups<L: LinePayload + std::ops::Deref<Target = Line>>(
 /// The description of each line's innermost group, or `None` for an orphan. Unboxed lines are absent.
 pub fn group_owners<L: LinePayload + std::ops::Deref<Target = Line>>(
     document: &Document<L>,
-) -> HashMap<LineId, Option<LineId>> {
-    let mut owners = HashMap::new();
+) -> FxHashMap<LineId, Option<LineId>> {
+    let mut owners = FxHashMap::default();
     walk_groups(document, |line, enclosing| {
         if let Some(&owner) = enclosing.last() {
             owners.insert(line.id, owner);
@@ -75,7 +74,8 @@ pub fn group_breaks<L: LinePayload + std::ops::Deref<Target = Line>>(
                     && old_owner != current_owner
                 {
                     let regrouped = before.line(line.id).is_some_and(|prev| {
-                        prev.group != line.group || prev.outer_groups != line.outer_groups
+                        let prev: &Line = prev;
+                        prev.group != line.group || prev.outer_groups() != line.outer_groups()
                     });
                     if !regrouped {
                         broken.push(line.id);

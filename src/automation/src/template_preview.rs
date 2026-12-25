@@ -111,8 +111,8 @@ pub fn template_preview_source(
         if is_karaoke_line(line) {
             return Some(line.id);
         }
-        if line.generated_from.0 != 0
-            && let Some(source) = doc.line(line.generated_from)
+        if line.generated_from().0 != 0
+            && let Some(source) = doc.line(line.generated_from())
             && is_karaoke_line(source)
         {
             return Some(source.id);
@@ -148,7 +148,7 @@ pub fn template_owners_snapshot(doc: &SubtitleDocument) -> Option<MacroSnapshot>
 pub fn template_owners(doc: &SubtitleDocument, result: &MacroResult) -> BTreeMap<LineId, LineId> {
     let mut free: BTreeMap<String, VecDeque<LineId>> = BTreeMap::new();
     for line in doc.lines() {
-        if is_generated_line(line) && line.generated_from.0 == 0 {
+        if is_generated_line(line) && line.generated_from().0 == 0 {
             free.entry(line_key(&macro_line_of(line)))
                 .or_default()
                 .push_back(line.id);
@@ -164,8 +164,8 @@ pub fn template_owners(doc: &SubtitleDocument, result: &MacroResult) -> BTreeMap
     }
     let mut marked: HashSet<LineId> = HashSet::new();
     for line in doc.lines() {
-        if is_generated_line(line) && line.generated_from.0 != 0 {
-            marked.insert(line.generated_from);
+        if is_generated_line(line) && line.generated_from().0 != 0 {
+            marked.insert(line.generated_from());
         }
     }
     let held: HashSet<String> = free.keys().cloned().collect();
@@ -212,10 +212,10 @@ pub fn template_preview_snapshot(
             return macro_line_of(line);
         };
         let mut edited = line.clone();
-        if edited.translation.is_empty() {
+        if edited.translation().is_empty() {
             edited.text = override_text.clone();
         } else {
-            edited.translation = override_text.clone();
+            edited.set_translation(override_text.clone());
         }
         macro_line_of(&edited)
     };
@@ -332,7 +332,7 @@ pub fn template_preview_document(
 
     let source_goes = !preview.is_empty();
     let replaced_here = |line: &Line| -> bool {
-        (line.generated_from == source && is_generated_line(line)) || replaced.contains(&line.id)
+        (line.generated_from() == source && is_generated_line(line)) || replaced.contains(&line.id)
     };
     let goes = |line: &Line| -> bool {
         line.comment
@@ -347,7 +347,7 @@ pub fn template_preview_document(
     }
     let replacing = doc.lines().any(|l| replaced_here(l));
     let later = |line: &Line| -> bool {
-        let mut owner = line.generated_from;
+        let mut owner = line.generated_from();
         if owner.0 == 0
             && let Some(&known) = owners.get(&line.id)
         {

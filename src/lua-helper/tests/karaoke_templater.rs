@@ -390,7 +390,7 @@ fn compiled_hss(file: &HssDocument, lua: LuaPermission) -> Result<SubtitleDocume
     };
     let compiled = compile_to_ass(file, None, &generators, &CompileOptions::default())?;
     let mut document = SubtitleDocument::new(load_ass(&compiled.ass_bytes).document);
-    document.remove_lines_if(|line| extradata_value(&line.extra, KARA_FROM_KEY).is_none());
+    document.remove_lines_if(|line| extradata_value(line.extra(), KARA_FROM_KEY).is_none());
     Ok(document)
 }
 

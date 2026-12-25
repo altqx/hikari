@@ -325,7 +325,7 @@ impl GrammarWalk {
     fn line_text(&self, id: LineId, session: &DocumentSession) -> Option<String> {
         let line = session.document().line(id)?;
         let raw = if self.translation {
-            &line.translation
+            line.translation()
         } else {
             &line.text
         };

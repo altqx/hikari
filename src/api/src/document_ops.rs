@@ -68,13 +68,13 @@ fn line_field_value(line: &Line, field: &str, kinds: Option<&LineKinds<'_>>) -> 
         "marginV" => Value::from(line.margin_vertical.value),
         "effect" => Value::String(String::from_utf8_lossy(&line.effect).into_owned()),
         "text" => Value::String(String::from_utf8_lossy(&line.text).into_owned()),
-        "translation" => Value::String(String::from_utf8_lossy(&line.translation).into_owned()),
+        "translation" => Value::String(String::from_utf8_lossy(line.translation()).into_owned()),
         "unconfirmed" => Value::Bool(line.unconfirmed),
         "generatedFrom" => {
-            if line.generated_from.0 == 0 {
+            if line.generated_from().0 == 0 {
                 Value::Null
             } else {
-                Value::from(line.generated_from.0)
+                Value::from(line.generated_from().0)
             }
         }
         _ => Value::Null,
@@ -336,7 +336,7 @@ pub(crate) fn op_lines_find(host: &ApiHost<'_>, caller: &Caller, params: &Value)
         }
         if text_needle.is_some() || compiled_regex.is_some() {
             let haystack_bytes = match search_in {
-                "translation" => line.translation.as_slice(),
+                "translation" => line.translation(),
                 "actor" => line.actor.as_slice(),
                 "effect" => line.effect.as_slice(),
                 "style" => line.style.as_slice(),

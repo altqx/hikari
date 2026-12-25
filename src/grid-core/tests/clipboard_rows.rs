@@ -159,9 +159,9 @@ fn clipboard_paste_stacked_tree_markers_paste_as_nested_groups() {
     );
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].group, GroupMarker::Description);
-    assert_eq!(lines[0].outer_groups, vec![GroupMarker::Opened]);
+    assert_eq!(lines[0].outer_groups(), &[GroupMarker::Opened]);
     assert_eq!(lines[1].group, GroupMarker::Closed);
-    assert_eq!(lines[1].outer_groups, vec![GroupMarker::Opened]);
+    assert_eq!(lines[1].outer_groups(), &[GroupMarker::Opened]);
     assert_eq!(lines[1].visibility, LineVisibility::Hidden);
     assert_eq!(lines[1].actor, b"Ann");
 }

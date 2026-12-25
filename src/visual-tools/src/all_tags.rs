@@ -2564,7 +2564,7 @@ impl VisualTool for AllTagsTool {
             .map(|d| {
                 let mut k = d.text.clone();
                 k.push(0);
-                k.extend_from_slice(&d.translation);
+                k.extend_from_slice(d.translation());
                 k
             })
             .unwrap_or_default();
@@ -2634,7 +2634,7 @@ impl VisualTool for AllTagsTool {
                             copy.text = b.to_vec();
                         }
                         if let Some(b) = tl {
-                            copy.translation = b.to_vec();
+                            copy.set_translation(b.to_vec());
                         }
                         staged_line = copy;
                         &staged_line

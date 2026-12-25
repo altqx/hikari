@@ -1,6 +1,7 @@
 use crate::document::{Document, LinePayload, Touched};
+use crate::fxhash::FxHashMap;
 use crate::line::{LineId, same_line};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
 /// At most this many steps, as before the byte budget.
 pub const STEP_CAPACITY: usize = 500;
@@ -114,7 +115,7 @@ fn outside_longest_increasing_run(order: &[usize]) -> Vec<bool> {
 /// Every Line `after` added, removed, changed or moved against `before`, by id.
 pub fn lines_touched<L: LinePayload>(before: &Document<L>, after: &Document<L>) -> LinesTouched {
     let old: Vec<&L> = before.lines().collect();
-    let old_row: HashMap<LineId, usize> = old
+    let old_row: FxHashMap<LineId, usize> = old
         .iter()
         .enumerate()
         .map(|(row, line)| (line.id(), row))

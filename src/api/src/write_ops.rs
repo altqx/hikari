@@ -115,17 +115,14 @@ pub(crate) fn op_selection_set(
 const NEW_STYLE_TEMPLATE: &[u8] = b"Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1";
 
 fn int_field(value: i64) -> IntField {
-    IntField {
-        lexeme: value.to_string().into_bytes(),
-        value,
-    }
+    IntField::canonical(value)
 }
 
 fn time_field(ms: i64) -> TimeField {
-    TimeField {
-        lexeme: ass_time_text(ms).into_bytes(),
-        value: DocumentTime::from_microseconds(ms * 1000),
-    }
+    TimeField::new(
+        DocumentTime::from_microseconds(ms * 1000),
+        ass_time_text(ms).into_bytes(),
+    )
 }
 
 fn fresh_line() -> Line {
@@ -133,7 +130,7 @@ fn fresh_line() -> Line {
         layer: int_field(0),
         start: time_field(0),
         end: time_field(0),
-        style: b"Default".to_vec(),
+        style: b"Default".as_slice().into(),
         margin_left: int_field(0),
         margin_right: int_field(0),
         margin_vertical: int_field(0),
@@ -218,7 +215,7 @@ fn apply_line_fields(line: &mut Line, obj: &Value) -> bool {
                 if let Some(s) = v.as_str()
                     && line.style.as_slice() != s.as_bytes()
                 {
-                    line.style = s.as_bytes().to_vec();
+                    line.style = s.as_bytes().into();
                     changed = true;
                 }
             }
@@ -248,9 +245,9 @@ fn apply_line_fields(line: &mut Line, obj: &Value) -> bool {
             }
             "translation" => {
                 if let Some(s) = v.as_str()
-                    && line.translation.as_slice() != s.as_bytes()
+                    && line.translation() != s.as_bytes()
                 {
-                    line.translation = s.as_bytes().to_vec();
+                    line.set_translation(s.as_bytes().to_vec());
                     changed = true;
                 }
             }

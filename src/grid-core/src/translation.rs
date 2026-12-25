@@ -293,7 +293,7 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
     let touches: BTreeSet<LineId> = session
         .document()
         .lines()
-        .filter(|l| !l.translation.is_empty() || l.unconfirmed || l.original_span.is_some())
+        .filter(|l| !l.translation().is_empty() || l.unconfirmed || l.original_span().is_some())
         .filter(|l| session.edit_lock(l.id).is_none())
         .map(|l| l.id)
         .collect();
@@ -311,8 +311,8 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
             }
             for id in touch_list {
                 if !edit_line(doc, id, |l| {
-                    if !l.translation.is_empty() {
-                        l.text = std::mem::take(&mut l.translation);
+                    if !l.translation().is_empty() {
+                        l.text = l.take_translation();
                     }
                     l.unconfirmed = false;
                 }) {
@@ -392,7 +392,7 @@ fn entry_to_line(raw: &[u8], format: SubtitleFormat, conversion: &PasteConversio
     }
     if let Some(rest) = strip_srt_timing_prefix(raw) {
         let mut line = Line {
-            style: conversion.style.clone(),
+            style: conversion.style.as_slice().into(),
             ..Line::default()
         };
         let mut text = Vec::new();
@@ -408,7 +408,7 @@ fn entry_to_line(raw: &[u8], format: SubtitleFormat, conversion: &PasteConversio
     }
     let clean = raw.strip_suffix(b"\r").unwrap_or(raw);
     let mut line = Line {
-        style: conversion.style.clone(),
+        style: conversion.style.as_slice().into(),
         ..Line::default()
     };
     let mut text = conversion.prefix.clone();
@@ -466,8 +466,9 @@ pub fn paste_translation(
         } else {
             parsed.start.value = DocumentTime::default();
             parsed.end.value = DocumentTime::default();
-            parsed.style = style_name.clone();
-            parsed.translation = std::mem::take(&mut parsed.text);
+            parsed.style = style_name.as_slice().into();
+            let text = std::mem::take(&mut parsed.text);
+            parsed.set_translation(text);
             appended.push(parsed);
         }
     }
@@ -479,7 +480,7 @@ pub fn paste_translation(
         true,
         move |doc| {
             for (id, text) in translations {
-                if !edit_line(doc, id, |l| l.translation = text) {
+                if !edit_line(doc, id, |l| l.set_translation(text)) {
                     return false;
                 }
             }
@@ -576,28 +577,31 @@ pub fn move_translation(
             if i < first + count.max(0) as usize {
                 if mode == 1 {
                     if let Some(next_idx) = next {
-                        let first_tl = rows[first].line.translation.clone();
-                        let next_tl = rows[next_idx].line.translation.clone();
+                        let first_tl = rows[first].line.translation().to_vec();
+                        let next_tl = rows[next_idx].line.translation().to_vec();
                         let mut joined = first_tl;
                         if !joined.is_empty() && !next_tl.is_empty() {
                             joined.extend_from_slice(b"\\N");
                         }
                         joined.extend_from_slice(&next_tl);
-                        rows[first].line.translation = joined;
+                        rows[first].line.set_translation(joined);
                         rows[first].changed = true;
                         if i != first
                             && let Some(last_idx) = last
                         {
-                            rows[i].line.translation = rows[last_idx].line.translation.clone();
+                            let tr = rows[last_idx].line.translation().to_vec();
+                            rows[i].line.set_translation(tr);
                             rows[i].changed = true;
                         }
                     }
                 } else if let Some(last_idx) = last {
-                    rows[i].line.translation = rows[last_idx].line.translation.clone();
+                    let tr = rows[last_idx].line.translation().to_vec();
+                    rows[i].line.set_translation(tr);
                     rows[i].changed = true;
                 }
             } else if let Some(last_idx) = last {
-                rows[i].line.translation = rows[last_idx].line.translation.clone();
+                let tr = rows[last_idx].line.translation().to_vec();
+                rows[i].line.set_translation(tr);
                 rows[i].changed = true;
             } else if !rows[i].line.text.is_empty() {
                 count -= 1;
@@ -615,7 +619,7 @@ pub fn move_translation(
         let blank = TlRow {
             id: None,
             line: Line {
-                style: tl_style,
+                style: tl_style.into(),
                 ..Line::default()
             },
             visible: true,
@@ -630,7 +634,7 @@ pub fn move_translation(
             i -= 1;
             if i < first + count.max(0) as usize {
                 if mode == 3 {
-                    rows[i].line.translation.clear();
+                    rows[i].line.clear_translation();
                     rows[i].changed = true;
                 } else {
                     if mode == 4 {
@@ -650,7 +654,8 @@ pub fn move_translation(
                 }
             } else {
                 let src = i - count.max(0) as usize;
-                rows[i].line.translation = rows[src].line.translation.clone();
+                let tr = rows[src].line.translation().to_vec();
+                rows[i].line.set_translation(tr);
                 rows[i].changed = true;
             }
         }
@@ -690,7 +695,7 @@ pub fn move_translation(
                 if let Some(id) = row.id {
                     if row.changed
                         && !edit_line(doc, id, |l| {
-                            l.translation = row.line.translation.clone();
+                            l.set_translation(row.line.translation().to_vec());
                             l.text = row.line.text.clone();
                             l.start = row.line.start.clone();
                         })

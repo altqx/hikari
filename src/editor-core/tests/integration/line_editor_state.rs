@@ -279,7 +279,7 @@ fn a_carried_translation_stays_with_its_own_line() {
     let translations = |session: &DocumentSession| -> Vec<String> {
         let lines = session.document().lines();
         lines
-            .map(|line| String::from_utf8_lossy(&line.translation).into_owned())
+            .map(|line| String::from_utf8_lossy(line.translation()).into_owned())
             .collect()
     };
     assert_eq!(

@@ -34,7 +34,7 @@ fn shape(doc: &SubtitleDocument) -> String {
     let mut out = String::new();
     for line in doc.lines() {
         out.push_str(&String::from_utf8_lossy(&line.text));
-        for &g in &line.outer_groups {
+        for &g in line.outer_groups() {
             out.push_str(marker(g));
         }
         out.push_str(marker(line.group));
@@ -48,7 +48,7 @@ fn shape(doc: &SubtitleDocument) -> String {
 }
 
 fn has_fold_entry(line: &Line) -> bool {
-    line.extra.iter().any(|e| e.key == FOLD_KEY)
+    line.extra().iter().any(|e| e.key == FOLD_KEY)
 }
 
 const CONVERTED: &str = "Outer fold opens[D]|Outer fold opens[o]|Inner fold opens, collapsed[o][D]|\
@@ -99,8 +99,8 @@ fn converted_delimiters_lose_only_their_fold_entry() {
     assert!(folds.folds.is_empty());
     assert!(folds.dropped.is_empty());
     let script_value = common::line_at(&reopened, 12);
-    assert_eq!(script_value.extra.len(), 1);
-    assert_eq!(script_value.extra[0].key, b"hikari.fixture");
+    assert_eq!(script_value.extra().len(), 1);
+    assert_eq!(script_value.extra()[0].key, b"hikari.fixture");
 }
 
 #[test]

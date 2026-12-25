@@ -63,7 +63,7 @@ impl DraftTexts {
 /// Whether the user-editable fields of two lines are equal (ignoring ids, spans and change marks).
 pub fn same_line_fields(a: &Line, b: &Line) -> bool {
     a.text == b.text
-        && a.translation == b.translation
+        && a.translation() == b.translation()
         && a.start.value == b.start.value
         && a.end.value == b.end.value
         && a.margin_left.value == b.margin_left.value
@@ -74,9 +74,9 @@ pub fn same_line_fields(a: &Line, b: &Line) -> bool {
         && a.style == b.style
         && a.actor == b.actor
         && a.effect == b.effect
-        && a.start_frame == b.start_frame
-        && a.end_frame == b.end_frame
-        && a.extra == b.extra
+        && a.start_frame() == b.start_frame()
+        && a.end_frame() == b.end_frame()
+        && a.extra() == b.extra()
         && a.details == b.details
 }
 
@@ -188,7 +188,7 @@ pub(crate) fn apply(line: &mut Line, change: &DraftChange) {
         line.text = v.clone();
     }
     if let Some(ref v) = change.translation {
-        line.translation = v.clone();
+        line.set_translation(v.clone());
     }
     if let Some(v) = change.start {
         line.start.value = v;
@@ -212,7 +212,7 @@ pub(crate) fn apply(line: &mut Line, change: &DraftChange) {
         line.layer.value = v;
     }
     if let Some(ref v) = change.style {
-        line.style = v.clone();
+        line.style = v.as_slice().into();
     }
     if let Some(ref v) = change.actor {
         line.actor = v.clone();
@@ -221,13 +221,13 @@ pub(crate) fn apply(line: &mut Line, change: &DraftChange) {
         line.effect = v.clone();
     }
     if let Some(v) = change.start_frame {
-        line.start_frame = v;
+        line.set_start_frame(v);
     }
     if let Some(v) = change.end_frame {
-        line.end_frame = v;
+        line.set_end_frame(v);
     }
     if let Some(ref v) = change.extra {
-        line.extra = v.clone();
+        line.set_extra(v.clone());
     }
     change.details.apply(&mut line.details);
 }
@@ -237,7 +237,7 @@ pub(crate) fn apply_owned(line: &mut Line, change: DraftChange) {
         line.text = v;
     }
     if let Some(v) = change.translation {
-        line.translation = v;
+        line.set_translation(v);
     }
     if let Some(v) = change.start {
         line.start.value = v;
@@ -261,7 +261,7 @@ pub(crate) fn apply_owned(line: &mut Line, change: DraftChange) {
         line.layer.value = v;
     }
     if let Some(v) = change.style {
-        line.style = v;
+        line.style = v.into();
     }
     if let Some(v) = change.actor {
         line.actor = v;
@@ -270,13 +270,13 @@ pub(crate) fn apply_owned(line: &mut Line, change: DraftChange) {
         line.effect = v;
     }
     if let Some(v) = change.start_frame {
-        line.start_frame = v;
+        line.set_start_frame(v);
     }
     if let Some(v) = change.end_frame {
-        line.end_frame = v;
+        line.set_end_frame(v);
     }
     if let Some(v) = change.extra {
-        line.extra = v;
+        line.set_extra(v);
     }
     change.details.apply(&mut line.details);
 }

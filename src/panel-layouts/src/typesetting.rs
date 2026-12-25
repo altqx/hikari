@@ -306,7 +306,7 @@ impl StylesPanelController {
                         return None;
                     }
                     let mut next = (**line).clone();
-                    next.style = style_bytes.clone();
+                    next.style = style_bytes.clone().into();
                     Some(next.into())
                 }) > 0
             }))
@@ -349,7 +349,7 @@ impl StylesPanelController {
                                 return None;
                             }
                             let mut next = (**line).clone();
-                            next.style = new_bytes.clone();
+                            next.style = new_bytes.clone().into();
                             Some(next.into())
                         });
                     }

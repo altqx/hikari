@@ -2433,7 +2433,7 @@ impl StyleManagerView {
         let session = self.active_session(cx)?;
         let session = session.read(cx).session();
         let active = session.selection().active?;
-        Some(session.document().line(active)?.style.clone())
+        Some(session.document().line(active)?.style.to_vec())
     }
 
     fn active_line_style_row(&self, cx: &App) -> Option<usize> {

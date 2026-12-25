@@ -301,7 +301,7 @@ pub fn with_extradata(extra: &[Extradata], key: &[u8], value: &[u8]) -> Vec<Extr
 
 fn kara_token<'a>(line: &'a Line, key: &[u8]) -> Option<&'a [u8]> {
     const BASE32: &[u8] = b"abcdefghijklmnopqrstuvwxyz234567";
-    let value = extradata_value(&line.extra, key)?;
+    let value = extradata_value(line.extra(), key)?;
     let token = value.strip_prefix(b"1;")?;
     (value.len() == 10 && token.iter().all(|c| BASE32.contains(c))).then_some(token)
 }
@@ -320,7 +320,7 @@ pub fn link_generated_lines<'a>(lines: impl Iterator<Item = &'a mut Line>) {
             .and_then(|token| sources.get(token))
             .copied();
         if let Some(source) = source.filter(|source| *source != line.id) {
-            line.generated_from = source;
+            line.set_generated_from(source);
         }
     }
 }

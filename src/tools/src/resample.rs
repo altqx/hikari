@@ -713,10 +713,10 @@ fn resize_subtitles_versioned(
                     any_candidate = true;
                     break 'scan;
                 }
-                let raw = if line.translation.is_empty() {
+                let raw = if line.translation().is_empty() {
                     &line.text
                 } else {
-                    &line.translation
+                    line.translation()
                 };
                 if memchr::memchr(b'{', raw).is_some() {
                     any_candidate = true;
@@ -745,19 +745,16 @@ fn resize_subtitles_versioned(
             let nv = ((v + shift) as f32 * scale) as i32;
             let mut lex = Vec::with_capacity(12);
             append_i64(&mut lex, nv as i64);
-            Some(IntField {
-                value: nv as i64,
-                lexeme: lex,
-            })
+            Some(IntField::new(nv as i64, lex))
         };
         let ml = scale_margin(&line.margin_left, edges.left, xnsize);
         let mr = scale_margin(&line.margin_right, edges.right, xnsize);
         let mv = scale_margin(&line.margin_vertical, edges.top, ynsize);
         let margin_changed = ml.is_some() || mr.is_some() || mv.is_some();
 
-        let is_translation = !line.translation.is_empty();
+        let is_translation = !line.translation().is_empty();
         let target: &[u8] = if is_translation {
-            &line.translation
+            line.translation()
         } else {
             &line.text
         };
@@ -838,7 +835,7 @@ fn resize_subtitles_versioned(
         }
         if let Some(rebuilt) = rebuilt_text {
             if is_translation {
-                next.translation = rebuilt;
+                next.set_translation(rebuilt);
             } else {
                 next.text = rebuilt;
             }
@@ -1020,10 +1017,10 @@ fn keep_shapes(
     for (id, text) in edits {
         if let Some(existing) = d.line(id) {
             let mut next = (**existing).clone();
-            if next.translation.is_empty() {
+            if next.translation().is_empty() {
                 next.text = text;
             } else {
-                next.translation = text;
+                next.set_translation(text);
             }
             next.edited = true;
             if change_version != 0 {
