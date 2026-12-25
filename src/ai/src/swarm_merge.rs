@@ -177,12 +177,26 @@ struct CommittedWrite {
 }
 
 /// Deterministic non-overlapping patch rebaser for concurrent `$swarm` workers.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SwarmMerger {
     commits: BTreeMap<DocumentId, Vec<CommittedWrite>>,
     hss_blocks: BTreeMap<(DocumentId, String), String>,
-    owned_lines: HashMap<String, BTreeSet<LineId>>,
+    owned_lines: HashMap<String, BTreeSet<(DocumentId, LineId)>>,
     logical_revisions: BTreeMap<DocumentId, u64>,
+    snapshots: BTreeMap<(DocumentId, u64), SubtitleDocument>,
+    observed_review_revisions: BTreeMap<(DocumentId, u64), u64>,
+}
+
+impl std::fmt::Debug for SwarmMerger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SwarmMerger")
+            .field("commits", &self.commits.len())
+            .field("hss_blocks", &self.hss_blocks.len())
+            .field("owned_lines", &self.owned_lines.len())
+            .field("logical_revisions", &self.logical_revisions)
+            .field("snapshots", &self.snapshots.len())
+            .finish()
+    }
 }
 
 impl SwarmMerger {
@@ -196,8 +210,27 @@ impl SwarmMerger {
             .map(String::as_str)
     }
 
-    pub fn owned_lines(&self, worker_id: &str) -> Option<&BTreeSet<LineId>> {
+    pub fn owned_lines(&self, worker_id: &str) -> Option<&BTreeSet<(DocumentId, LineId)>> {
         self.owned_lines.get(worker_id)
+    }
+
+    /// Captures the current document snapshot and known `AiReview` changes at `session.revision()`
+    /// so later rebases detect direct non-review edits and ignore pre-`base_revision` review changes.
+    pub fn observe_revision(
+        &mut self,
+        document: DocumentId,
+        session: &DocumentSession,
+        review: &AiReview,
+    ) {
+        let rev = self.effective_revision(document, session);
+        self.snapshots
+            .entry((document, rev))
+            .or_insert_with(|| session.document().clone());
+        for change in review.changes(document) {
+            self.observed_review_revisions
+                .entry((document, change.id))
+                .or_insert(rev);
+        }
     }
 
     /// Validates scope, detects `(line, field)` / block / path conflicts since `base_revision`,
@@ -234,7 +267,9 @@ impl SwarmMerger {
             self.collect_conflicts(
                 patch.document,
                 patch.base_revision,
+                current_revision,
                 &desired,
+                session,
                 review,
                 &mut conflicts,
             );
@@ -259,6 +294,8 @@ impl SwarmMerger {
             }));
         }
 
+        self.validate_line_existence(patch, session, current_revision)?;
+
         let has_doc_ops = patch.ops.iter().any(|op| {
             matches!(
                 op,
@@ -276,7 +313,7 @@ impl SwarmMerger {
 
         let mut inserted_lines = Vec::new();
         let mut review_change_id = None;
-        let preserve_existing_tags = matches!(
+        let strip_text_tags = matches!(
             &patch.lease,
             SwarmScope::LineField(lf)
                 if lf.covers_field(LineField::Text) && !lf.covers_field(LineField::Tags)
@@ -285,9 +322,11 @@ impl SwarmMerger {
         if has_doc_ops {
             let before = session.document().clone();
             let previous = session.content_id();
+            self.snapshots
+                .entry((patch.document, current_revision))
+                .or_insert_with(|| before.clone());
             let ops = patch.ops.clone();
             let mut created_ids = Vec::new();
-            let mut missing_line: Option<LineId> = None;
 
             let command = Command::new(
                 patch.name.clone().into_bytes(),
@@ -300,11 +339,10 @@ impl SwarmMerger {
                         match op {
                             SwarmPatchOp::SetLineFields { line, fields } => {
                                 let Some(existing) = doc.line(line) else {
-                                    missing_line = Some(line);
                                     return false;
                                 };
                                 let mut updated = (**existing).clone();
-                                apply_field_patch(&mut updated, &fields, preserve_existing_tags);
+                                apply_field_patch(&mut updated, &fields, strip_text_tags);
                                 if doc.replace_line(SharedLine::new(updated)) {
                                     changed = true;
                                 }
@@ -319,6 +357,8 @@ impl SwarmMerger {
                                 if let Some(new_id) = inserted {
                                     created_ids.push(new_id);
                                     changed = true;
+                                } else {
+                                    return false;
                                 }
                             }
                             SwarmPatchOp::DeleteLine { line } => {
@@ -341,23 +381,6 @@ impl SwarmMerger {
                     refusal,
                 )));
             }
-            if let Some(missing) = missing_line {
-                return Err(Box::new(MergeConflict {
-                    code: "merge_conflict".to_owned(),
-                    document: patch.document.0,
-                    worker: patch.worker_id.clone(),
-                    lease: patch.lease.label(),
-                    base_revision: patch.base_revision,
-                    current_revision,
-                    conflicts: vec![ConflictEntry {
-                        target: ConflictTarget::LineExistence { line: missing.0 },
-                        conflicting_worker: "unknown".to_owned(),
-                        conflicting_lease: "document".to_owned(),
-                        conflicting_revision: current_revision,
-                    }],
-                    message: format!("Target line {} no longer exists.", missing.0),
-                }));
-            }
 
             let changes_before = review.changes(patch.document).len();
             review.record(
@@ -376,7 +399,7 @@ impl SwarmMerger {
             if !created_ids.is_empty() {
                 let entry = self.owned_lines.entry(patch.worker_id.clone()).or_default();
                 for id in &created_ids {
-                    entry.insert(*id);
+                    entry.insert((patch.document, *id));
                 }
                 inserted_lines = created_ids;
             }
@@ -424,6 +447,12 @@ impl SwarmMerger {
             current_revision
         };
 
+        if let Some(cid) = review_change_id {
+            self.observed_review_revisions
+                .insert((patch.document, cid), new_revision);
+        }
+        self.snapshots
+            .insert((patch.document, new_revision), session.document().clone());
         self.commits
             .entry(patch.document)
             .or_default()
@@ -539,7 +568,7 @@ impl SwarmMerger {
                     let owns_line = self
                         .owned_lines
                         .get(&patch.worker_id)
-                        .is_some_and(|set| set.contains(line));
+                        .is_some_and(|set| set.contains(&(patch.document, *line)));
                     if !(sb.may_edit_own_lines && owns_line) {
                         return Err(violation(format!(
                             "SignBlockScope worker \"{}\" cannot modify unowned line {}.",
@@ -560,10 +589,15 @@ impl SwarmMerger {
                     }
                 }
                 (SwarmScope::SignBlock(sb), SwarmPatchOp::DeleteLine { line }) => {
+                    if sb.document_id() != patch.document {
+                        return Err(violation(
+                            "Patch document does not match SignBlockScope.".to_owned(),
+                        ));
+                    }
                     let owns_line = self
                         .owned_lines
                         .get(&patch.worker_id)
-                        .is_some_and(|set| set.contains(line));
+                        .is_some_and(|set| set.contains(&(patch.document, *line)));
                     if !(sb.may_edit_own_lines && owns_line) {
                         return Err(violation(format!(
                             "SignBlockScope worker \"{}\" cannot delete unowned line {}.",
@@ -598,22 +632,81 @@ impl SwarmMerger {
         Ok(())
     }
 
+    fn validate_line_existence(
+        &self,
+        patch: &SwarmPatch,
+        session: &DocumentSession,
+        current_revision: u64,
+    ) -> Result<(), Box<MergeConflict>> {
+        let mut missing = Vec::new();
+        for op in &patch.ops {
+            match op {
+                SwarmPatchOp::SetLineFields { line, .. } | SwarmPatchOp::DeleteLine { line } => {
+                    if session.document().line(*line).is_none() {
+                        missing.push(*line);
+                    }
+                }
+                SwarmPatchOp::InsertLine {
+                    after: Some(after_id),
+                    ..
+                } if session.document().line(*after_id).is_none() => {
+                    missing.push(*after_id);
+                }
+                _ => {}
+            }
+        }
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let conflicts = missing
+            .iter()
+            .map(|id| ConflictEntry {
+                target: ConflictTarget::LineExistence { line: id.0 },
+                conflicting_worker: "document".to_owned(),
+                conflicting_lease: "document".to_owned(),
+                conflicting_revision: current_revision,
+            })
+            .collect();
+        Err(Box::new(MergeConflict {
+            code: "merge_conflict".to_owned(),
+            document: patch.document.0,
+            worker: patch.worker_id.clone(),
+            lease: patch.lease.label(),
+            base_revision: patch.base_revision,
+            current_revision,
+            conflicts,
+            message: format!(
+                "Target or anchor line {} no longer exists at revision {}.",
+                missing[0].0, current_revision
+            ),
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn collect_conflicts(
         &self,
         document: DocumentId,
         base_revision: u64,
+        current_revision: u64,
         desired: &BTreeSet<ConflictTarget>,
+        session: &DocumentSession,
         review: &AiReview,
         out: &mut Vec<ConflictEntry>,
     ) {
         let mut recorded_change_ids = BTreeSet::new();
+        let mut committed_after_base = BTreeSet::new();
+        let mut max_committed_rev = 0u64;
         if let Some(history) = self.commits.get(&document) {
             for commit in history {
                 if let Some(cid) = commit.review_change_id {
                     recorded_change_ids.insert(cid);
                 }
+                max_committed_rev = max_committed_rev.max(commit.revision);
                 if commit.revision <= base_revision {
                     continue;
+                }
+                for target in &commit.touched {
+                    committed_after_base.insert(target.clone());
                 }
                 for target in desired {
                     if targets_collide(target, &commit.touched) {
@@ -628,10 +721,64 @@ impl SwarmMerger {
             }
         }
 
+        if let Some(base_doc) = self.snapshots.get(&(document, base_revision)) {
+            let live_diff = diff_documents_targets(base_doc, session.document());
+            let mut review_after_base: Vec<(&ReviewChange, BTreeSet<ConflictTarget>)> = Vec::new();
+            for change in review.changes(document) {
+                if recorded_change_ids.contains(&change.id) {
+                    continue;
+                }
+                if self
+                    .observed_review_revisions
+                    .get(&(document, change.id))
+                    .is_some_and(|&rev| rev <= base_revision)
+                {
+                    continue;
+                }
+                review_after_base.push((change, targets_from_review_change(change)));
+            }
+            for target in desired {
+                if targets_collide(target, &committed_after_base) {
+                    continue;
+                }
+                if targets_collide(target, &live_diff) {
+                    if let Some((change, _)) = review_after_base
+                        .iter()
+                        .rev()
+                        .find(|(_, touched)| targets_collide(target, touched))
+                    {
+                        out.push(ConflictEntry {
+                            target: target.clone(),
+                            conflicting_worker: change.caller.clone(),
+                            conflicting_lease: "external".to_owned(),
+                            conflicting_revision: current_revision,
+                        });
+                    } else {
+                        out.push(ConflictEntry {
+                            target: target.clone(),
+                            conflicting_worker: "direct_edit".to_owned(),
+                            conflicting_lease: "document".to_owned(),
+                            conflicting_revision: current_revision,
+                        });
+                    }
+                }
+            }
+            return;
+        }
+
+        let mut accounted_external = false;
         for change in review.changes(document) {
             if recorded_change_ids.contains(&change.id) {
                 continue;
             }
+            if self
+                .observed_review_revisions
+                .get(&(document, change.id))
+                .is_some_and(|&rev| rev <= base_revision)
+            {
+                continue;
+            }
+            accounted_external = true;
             let touched = targets_from_review_change(change);
             for target in desired {
                 if targets_collide(target, &touched) {
@@ -639,12 +786,55 @@ impl SwarmMerger {
                         target: target.clone(),
                         conflicting_worker: change.caller.clone(),
                         conflicting_lease: "external".to_owned(),
-                        conflicting_revision: change.id,
+                        conflicting_revision: current_revision,
+                    });
+                }
+            }
+        }
+
+        if session.revision() > max_committed_rev && !accounted_external && out.is_empty() {
+            for target in desired {
+                if matches!(
+                    target,
+                    ConflictTarget::LineField { .. } | ConflictTarget::LineExistence { .. }
+                ) {
+                    out.push(ConflictEntry {
+                        target: target.clone(),
+                        conflicting_worker: "direct_edit".to_owned(),
+                        conflicting_lease: "document".to_owned(),
+                        conflicting_revision: current_revision,
                     });
                 }
             }
         }
     }
+}
+
+fn diff_documents_targets(
+    before_doc: &SubtitleDocument,
+    after_doc: &SubtitleDocument,
+) -> BTreeSet<ConflictTarget> {
+    let mut out = BTreeSet::new();
+    let before_map: BTreeMap<u64, &Line> = before_doc.lines().map(|l| (l.id.0, &**l)).collect();
+    let after_map: BTreeMap<u64, &Line> = after_doc.lines().map(|l| (l.id.0, &**l)).collect();
+    for (&id, before) in &before_map {
+        match after_map.get(&id) {
+            None => {
+                out.insert(ConflictTarget::LineExistence { line: id });
+            }
+            Some(after) => {
+                for field in diff_line_fields(before, after).to_fields() {
+                    out.insert(ConflictTarget::LineField { line: id, field });
+                }
+            }
+        }
+    }
+    for &id in after_map.keys() {
+        if !before_map.contains_key(&id) {
+            out.insert(ConflictTarget::LineExistence { line: id });
+        }
+    }
+    out
 }
 
 fn targets_collide(target: &ConflictTarget, committed: &BTreeSet<ConflictTarget>) -> bool {
@@ -767,7 +957,7 @@ fn diff_line_fields(before: &Line, after: &Line) -> LineFieldMask {
     mask
 }
 
-fn apply_field_patch(line: &mut Line, patch: &LineFieldPatch, preserve_existing_tags: bool) {
+fn apply_field_patch(line: &mut Line, patch: &LineFieldPatch, strip_text_tags: bool) {
     match (&patch.tags, &patch.text) {
         (Some(new_tags), Some(new_text)) => {
             let (_, body) = split_leading_ass_tags(new_text);
@@ -784,9 +974,9 @@ fn apply_field_patch(line: &mut Line, patch: &LineFieldPatch, preserve_existing_
             line.text = merged;
         }
         (None, Some(new_text)) => {
-            if preserve_existing_tags {
+            let (new_tags, new_body) = split_leading_ass_tags(new_text);
+            if strip_text_tags || new_tags.is_empty() {
                 let (existing_tags, _) = split_leading_ass_tags(&line.text);
-                let (_, new_body) = split_leading_ass_tags(new_text);
                 let mut merged = Vec::with_capacity(existing_tags.len() + new_body.len());
                 merged.extend_from_slice(existing_tags);
                 merged.extend_from_slice(new_body);
@@ -1185,6 +1375,7 @@ mod tests {
                 "GLOSSARY.md".to_owned(),
                 ".env.local".to_owned(),
                 "escape.md".to_owned(),
+                "dangling.md".to_owned(),
             ]),
         };
 
@@ -1206,6 +1397,13 @@ mod tests {
             std::os::unix::fs::symlink(outside.join("secret.md"), project.join("escape.md"))
                 .expect("symlink");
             assert!(scope.validate_write_path("escape.md", &[]).is_err());
+
+            std::os::unix::fs::symlink(
+                outside.join("does_not_exist_yet.md"),
+                project.join("dangling.md"),
+            )
+            .expect("dangling symlink");
+            assert!(scope.validate_write_path("dangling.md", &[]).is_err());
         }
 
         let loaded = load_ass(DEFAULT_ASS_SCRIPT);
@@ -1232,5 +1430,195 @@ mod tests {
         assert_eq!(review.pending_files()[0].caller, "Glossary Bible");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merger_detects_missing_lines_direct_edits_pre_base_review_and_preserves_tags_on_combined_lease()
+     {
+        let mut session = sample_session();
+        let mut review = AiReview::new();
+        let mut merger = SwarmMerger::new();
+        let doc_id = DocumentId(1);
+        let lines: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
+        let line1 = lines[0];
+        let line2 = lines[1];
+
+        let before_pre = session.document().clone();
+        let prev_pre = session.content_id();
+        let cmd_pre = Command::new(
+            b"Pre-base review edit".to_vec(),
+            session.revision(),
+            BTreeSet::new(),
+            false,
+            |doc: &mut SubtitleDocument| {
+                let mut l = (**doc.line(line1).expect("l1")).clone();
+                l.text = b"{\\an8}Pre-base".to_vec();
+                doc.replace_line(SharedLine::new(l))
+            },
+        );
+        session.run_keeping_marks(cmd_pre).expect("pre-base edit");
+        review.record(
+            doc_id,
+            "external",
+            "External",
+            "Pre-base",
+            &before_pre,
+            prev_pre,
+            &session,
+        );
+        let rev_after_pre = session.revision();
+        merger.observe_revision(doc_id, &session, &review);
+
+        let cmd_direct = Command::new(
+            b"Direct user edit on line2".to_vec(),
+            session.revision(),
+            BTreeSet::new(),
+            false,
+            |doc: &mut SubtitleDocument| {
+                let mut l = (**doc.line(line2).expect("l2")).clone();
+                l.text = b"User edited line2".to_vec();
+                doc.replace_line(SharedLine::new(l))
+            },
+        );
+        session
+            .run_keeping_marks(cmd_direct)
+            .expect("direct user edit");
+
+        let combined_lease_patch = SwarmPatch {
+            worker_id: "tl-combo".to_owned(),
+            worker_label: "TL Combo".to_owned(),
+            lease: SwarmScope::LineField(LineFieldScope {
+                document: 1,
+                lines: BTreeSet::from([line1.0, line2.0]),
+                line_range: None,
+                fields: LineFieldMask::TEXT.union(LineFieldMask::TAGS),
+            }),
+            document: doc_id,
+            base_revision: rev_after_pre,
+            name: "Rebase over pre-base review and disjoint direct edit".to_owned(),
+            ops: vec![SwarmPatchOp::SetLineFields {
+                line: line1,
+                fields: LineFieldPatch {
+                    text: Some(b"New dialogue".to_vec()),
+                    ..LineFieldPatch::default()
+                },
+            }],
+        };
+        let out = merger
+            .apply_patch(&mut session, &mut review, &combined_lease_patch, &[])
+            .expect("no false conflict from pre-base review or disjoint direct edit");
+        assert!(out.rebased);
+        assert_eq!(
+            session.document().line(line1).expect("line1").text,
+            b"{\\an8}New dialogue",
+            "TEXT|TAGS lease patching text-only must preserve existing leading tags"
+        );
+
+        let overlapping_direct = SwarmPatch {
+            worker_id: "tl-direct-clash".to_owned(),
+            worker_label: "TL Clash".to_owned(),
+            lease: SwarmScope::LineField(LineFieldScope {
+                document: 1,
+                lines: BTreeSet::from([line2.0]),
+                line_range: None,
+                fields: LineFieldMask::TEXT,
+            }),
+            document: doc_id,
+            base_revision: rev_after_pre,
+            name: "Collide with direct user edit".to_owned(),
+            ops: vec![SwarmPatchOp::SetLineFields {
+                line: line2,
+                fields: LineFieldPatch {
+                    text: Some(b"Stale overwrite".to_vec()),
+                    ..LineFieldPatch::default()
+                },
+            }],
+        };
+        let direct_err = merger
+            .apply_patch(&mut session, &mut review, &overlapping_direct, &[])
+            .expect_err("direct non-review edit on line2 must conflict");
+        assert_eq!(direct_err.code, "merge_conflict");
+        assert_eq!(direct_err.conflicts[0].conflicting_worker, "direct_edit");
+
+        let ghost_id = LineId(99_999);
+        let missing_edit = SwarmPatch {
+            worker_id: "tl-missing".to_owned(),
+            worker_label: "TL Missing".to_owned(),
+            lease: SwarmScope::LineField(LineFieldScope {
+                document: 1,
+                lines: BTreeSet::from([ghost_id.0]),
+                line_range: None,
+                fields: LineFieldMask::TEXT,
+            }),
+            document: doc_id,
+            base_revision: session.revision(),
+            name: "Edit missing line".to_owned(),
+            ops: vec![SwarmPatchOp::SetLineFields {
+                line: ghost_id,
+                fields: LineFieldPatch {
+                    text: Some(b"Ghost".to_vec()),
+                    ..LineFieldPatch::default()
+                },
+            }],
+        };
+        let missing_err = merger
+            .apply_patch(&mut session, &mut review, &missing_edit, &[])
+            .expect_err("missing line must return LineExistence conflict");
+        assert_eq!(
+            missing_err.conflicts[0].target,
+            ConflictTarget::LineExistence { line: ghost_id.0 }
+        );
+
+        let insert_after_missing = SwarmPatch {
+            worker_id: "ts-ghost".to_owned(),
+            worker_label: "TS Ghost".to_owned(),
+            lease: SwarmScope::SignBlock(SignBlockScope {
+                document: 1,
+                blocks: BTreeSet::new(),
+                allowed_styles: BTreeSet::from(["Sign".to_owned()]),
+                time_range: None,
+                may_insert: true,
+                may_edit_own_lines: true,
+            }),
+            document: doc_id,
+            base_revision: session.revision(),
+            name: "Insert after deleted line".to_owned(),
+            ops: vec![SwarmPatchOp::InsertLine {
+                after: Some(ghost_id),
+                line: Line {
+                    style: b"Sign".as_slice().into(),
+                    text: b"SIGN".to_vec(),
+                    ..Line::default()
+                },
+            }],
+        };
+        let insert_err = merger
+            .apply_patch(&mut session, &mut review, &insert_after_missing, &[])
+            .expect_err("InsertLine after missing anchor must conflict");
+        assert_eq!(
+            insert_err.conflicts[0].target,
+            ConflictTarget::LineExistence { line: ghost_id.0 }
+        );
+
+        let cross_doc_delete = SwarmPatch {
+            worker_id: "ts-ghost".to_owned(),
+            worker_label: "TS Ghost".to_owned(),
+            lease: SwarmScope::SignBlock(SignBlockScope {
+                document: 1,
+                blocks: BTreeSet::new(),
+                allowed_styles: BTreeSet::new(),
+                time_range: None,
+                may_insert: true,
+                may_edit_own_lines: true,
+            }),
+            document: DocumentId(2),
+            base_revision: 0,
+            name: "Cross-doc delete".to_owned(),
+            ops: vec![SwarmPatchOp::DeleteLine { line: line1 }],
+        };
+        let cross_err = merger
+            .apply_patch(&mut session, &mut review, &cross_doc_delete, &[])
+            .expect_err("DeleteLine on wrong document must fail scope check");
+        assert_eq!(cross_err.code, "scope_violation");
     }
 }

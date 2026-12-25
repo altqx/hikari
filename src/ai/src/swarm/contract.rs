@@ -129,6 +129,8 @@ pub struct WorkerTokenUsage {
 pub struct WorkerSnapshot {
     pub name: String,
     pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawned_by: Option<String>,
     pub model: SwarmModelRef,
     pub mode: String,
     pub state: WorkerState,
@@ -167,6 +169,8 @@ pub struct BoardMessage {
 #[serde(rename_all = "camelCase")]
 pub struct QaTimelineEntry {
     pub seq: u64,
+    #[serde(default)]
+    pub artifact_index: usize,
     pub worker: String,
     pub kind: QaArtifactKind,
     pub uri: String,
@@ -362,6 +366,8 @@ pub enum SwarmCommand {
     #[serde(rename_all = "camelCase")]
     SetQaStatus {
         seq: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifact_index: Option<usize>,
         status: QaStatus,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
@@ -460,7 +466,11 @@ impl SwarmProjection {
                 entry: qa,
             } => {
                 let snap = self.entry_mut(&swarm_id);
-                if let Some(existing) = snap.qa_timeline.iter_mut().find(|e| e.seq == qa.seq) {
+                if let Some(existing) = snap
+                    .qa_timeline
+                    .iter_mut()
+                    .find(|e| e.seq == qa.seq && e.artifact_index == qa.artifact_index)
+                {
                     *existing = qa;
                 } else {
                     snap.qa_timeline.push(qa);

@@ -9,7 +9,7 @@ import {
     normalizeChannel,
 } from "./types";
 
-const kMentionPattern = /(?:^|[\s([{"',;:!])@([a-z0-9][a-z0-9_-]{0,23})/gi;
+const kMentionPattern = /(?:^|[\s([{"',;!?])@([a-z0-9][a-z0-9_-]{0,23})(?=$|[\s)\]}"',;!?]|\.(?:$|[\s)\]}"',;!?]))/gi;
 const kArtifactLine = /^\s*(Screenshot|Clip)\s*:\s*([^|\r\n]+?)(?:\s*\|\s*(.+))?\s*$/i;
 const kTimestampPattern = /@(?:(\d+):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?/;
 const kLineIdPattern = /\bL(\d+)\b/;
@@ -24,8 +24,9 @@ export function extractMentions(body: string, extraTo: readonly string[] = []): 
     kMentionPattern.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = kMentionPattern.exec(body)) !== null) {
-        if (match[1])
-            found.add(match[1].toLowerCase());
+        const token = match[1]?.toLowerCase();
+        if (token && !/^\d+$/.test(token))
+            found.add(token);
     }
     return [...found];
 }
@@ -43,6 +44,7 @@ function parseTimestampMs(text: string): number {
 
 export function parseQaArtifacts(seq: number, worker: string, body: string): QaTimelineEntry[] {
     const entries: QaTimelineEntry[] = [];
+    let artifactIndex = 0;
     for (const line of body.split(/\r?\n/)) {
         const match = kArtifactLine.exec(line);
         if (!match)
@@ -53,6 +55,7 @@ export function parseQaArtifacts(seq: number, worker: string, body: string): QaT
         const lineMatch = kLineIdPattern.exec(caption);
         entries.push({
             seq,
+            artifactIndex: artifactIndex++,
             worker,
             kind,
             uri,

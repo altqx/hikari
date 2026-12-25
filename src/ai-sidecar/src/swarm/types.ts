@@ -87,6 +87,7 @@ export interface WorkerTokenUsage {
 export interface WorkerSnapshot {
     name: string;
     role: string;
+    spawnedBy?: string;
     model: SessionModel;
     mode: AgentModeId;
     state: WorkerState;
@@ -112,6 +113,7 @@ export interface BoardMessage {
 
 export interface QaTimelineEntry {
     seq: number;
+    artifactIndex: number;
     worker: string;
     kind: QaArtifactKind;
     uri: string;
@@ -185,7 +187,7 @@ export type SwarmCommand =
     | { command: "switch_worker_model"; target: string; model: SessionModel; reason?: string; resume?: boolean }
     | { command: "post_message"; from?: string; channel?: string; to?: string[]; body: string }
     | { command: "kill_worker"; worker: string; reason?: string }
-    | { command: "set_qa_status"; seq: number; status: QaStatus; note?: string }
+    | { command: "set_qa_status"; seq: number; artifactIndex?: number; status: QaStatus; note?: string }
     | { command: "update_honya_term"; entry: HonyaBibleEntry };
 
 export interface SwarmTimerHandle {
@@ -328,6 +330,8 @@ export function scopesOverlap(a: SwarmScope, b: SwarmScope): boolean {
             const set = new Set(aBlocks);
             return bBlocks.some((id) => set.has(id));
         }
+        if (aBlocks.length > 0 || bBlocks.length > 0)
+            return true;
         const aStyles = a.allowedStyles ?? [];
         const bStyles = b.allowedStyles ?? [];
         if (aStyles.length > 0 && bStyles.length > 0) {

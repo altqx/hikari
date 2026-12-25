@@ -8,7 +8,7 @@ import { AgentRelay } from "./agents/relay";
 import { type ClaudeAgentSdk, loadClaudeAgentSdk } from "./agents/vendor";
 import { connector, mcpAgent, McpClients } from "./mcp/client";
 import { McpServer, type ServerInfo } from "./mcp/server";
-import { ErrorCode, kProtocolVersion, kRequiredApiVersion, Method, type ApiCallParams, type InitializeParams,
+import { ErrorCode, kProtocolVersion, kRequiredApiVersion, Method, type AgentModeId, type ApiCallParams, type InitializeParams,
     type InitializeResult, type McpClosedParams, type McpMessageParams, type McpServerConfig, type McpServersSetParams, type McpMessageResult, type McpVia,
     type SessionCompactParams, type SessionIdParams, type SessionModelsResult, type SessionNewParams, type SessionPromptParams, type SessionSteerParams,
     type ToolCallKind, type ToolsCallParams, type ToolsListParams } from "./protocol";
@@ -87,6 +87,10 @@ function isTask(value: unknown): boolean {
         || (Array.isArray(lines) && lines.every((line) => typeof line === "number")));
 }
 
+function isAgentMode(value: unknown): value is AgentModeId {
+    return value === "manual" || value === "auto" || value === "full";
+}
+
 function checkedNew(params: unknown): SessionNewParams {
     sessionId(Method.sessionNew, params);
     const p = params as Record<string, unknown>;
@@ -98,6 +102,8 @@ function checkedNew(params: unknown): SessionNewParams {
         throw new RpcError(ErrorCode.invalidParams, "session/new's agent is a name");
     if (p.delegate !== undefined && typeof p.delegate !== "boolean")
         throw new RpcError(ErrorCode.invalidParams, "session/new's delegate is true or false");
+    if (p.mode !== undefined && !isAgentMode(p.mode))
+        throw new RpcError(ErrorCode.invalidParams, "session/new's mode must be manual, auto or full");
     if (p.task !== undefined && !isTask(p.task))
         throw new RpcError(ErrorCode.invalidParams, "session/new's task needs a parent, a taskId and a scope with a document");
     return p as unknown as SessionNewParams;
@@ -110,6 +116,8 @@ function checkedPrompt<T extends SessionPromptParams | SessionSteerParams>(metho
         throw new RpcError(ErrorCode.invalidParams, `${method} needs a prompt`);
     if (p.model !== undefined && !isSessionModel(p.model))
         throw new RpcError(ErrorCode.invalidParams, `${method}'s model needs a providerId and a model`);
+    if (p.mode !== undefined && !isAgentMode(p.mode))
+        throw new RpcError(ErrorCode.invalidParams, `${method}'s mode must be manual, auto or full`);
     return p as unknown as T;
 }
 
@@ -159,6 +167,7 @@ export class Sidecar {
     readonly swarms: SwarmManager;
     /** Each agent session's private tools channel, by connection. */
     private readonly channels = new Map<string, McpServer>();
+    private readonly sessionModes = new Map<string, AgentModeId>();
     private initialized = false;
     /** Some session asked for tools, so a server added now connects at once. */
     private toolsWanted = false;
@@ -219,7 +228,9 @@ export class Sidecar {
             (id) => new Skills(new HikariApi(peer, undefined, id)));
         peer.onRequest(Method.initialize, (params) => this.initialize(params));
         this.handle(Method.sessionNew, (params) => {
-            const opened = this.sessions.open(checkedNew(params));
+            const checked = checkedNew(params);
+            this.sessionModes.set(checked.sessionId, checked.mode ?? "manual");
+            const opened = this.sessions.open(checked);
             this.toolsWanted = true;
             if (this.mcpClients.size === 0)
                 return opened;
@@ -240,7 +251,14 @@ export class Sidecar {
             return null;
         });
         this.handle(Method.sessionPrompt, (params) =>
-            wire(() => this.sessions.prompt(checkedPrompt<SessionPromptParams>(Method.sessionPrompt, params))));
+            wire(() => {
+                const checked = checkedPrompt<SessionPromptParams>(Method.sessionPrompt, params);
+                if (checked.mode !== undefined) {
+                    this.sessionModes.set(checked.sessionId, checked.mode);
+                    this.swarms.forSession(checked.sessionId)?.setCoordinatorMode(checked.mode);
+                }
+                return this.sessions.prompt(checked);
+            }));
         this.handle(Method.sessionSteer, (params) =>
             this.sessions.steer(checkedPrompt<SessionSteerParams>(Method.sessionSteer, params)));
         this.handle(Method.sessionCancel, (params) => {
@@ -269,7 +287,9 @@ export class Sidecar {
             }
         }));
         this.handle(Method.sessionClose, (params) => {
-            this.sessions.close(sessionId(Method.sessionClose, params));
+            const id = sessionId(Method.sessionClose, params);
+            this.sessions.close(id);
+            this.sessionModes.delete(id);
             return null;
         });
         this.handle(Method.providersSet, (params) => wire(() => this.providers.set(params)));
@@ -351,10 +371,11 @@ export class Sidecar {
 
     private swarmForSession(sessionId: string, params: SessionNewParams | undefined): SwarmRuntime {
         const model = params?.model ?? { providerId: "", model: "" };
+        const coordinatorMode = this.sessionModes.get(sessionId) ?? params?.mode ?? "manual";
         return this.swarms.getOrCreate({
             sessionId,
             coordinatorModel: model,
-            coordinatorMode: "auto",
+            coordinatorMode,
             coordinatorHistory: () => {
                 const session = this.sessions.get(sessionId);
                 return session && "history" in session && Array.isArray(session.history) ? session.history : [];

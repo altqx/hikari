@@ -474,4 +474,224 @@ describe("$swarm runtime", () => {
         expect(sent.some((e) => (e.params as SwarmEvent).event === "board_posted")).toBe(true);
         expect(sent.some((e) => (e.params as SwarmEvent).event === "state_changed")).toBe(true);
     });
+
+    test("worker posting while working does not skip unread mentions queued for pendingWake", async () => {
+        const turn1Started = deferred<void>();
+        const turn1Gate = deferred<WorkerTurnResult>();
+        const deliveredBodies: string[][] = [];
+        let turnNum = 0;
+
+        const swarm = new SwarmRuntime({
+            sessionId: "sess-unread",
+            coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
+            coordinatorMode: "auto",
+            runWorkerTurn: async (ctx) => {
+                turnNum++;
+                deliveredBodies.push(ctx.unreadMessages.map((m) => m.body));
+                if (turnNum === 1) {
+                    turn1Started.resolve();
+                    return turn1Gate.promise;
+                }
+                return { replyText: "handled follow-up" };
+            },
+        });
+
+        swarm.addWorkers({
+            name: "tl-1",
+            brief: "Start act 1",
+            scope: { kind: "lineField", document: 1, lineRange: [1, 10], fields: ["text"] },
+        });
+        await turn1Started.promise;
+
+        swarm.post({ from: "coordinator", body: "@tl-1 urgent glossary change" });
+        turn1Gate.resolve({ replyText: "finished initial draft" });
+        await swarm.settle();
+
+        expect(turnNum).toBe(2);
+        expect(deliveredBodies[1]).toEqual(["@tl-1 urgent glossary change"]);
+    });
+
+    test("enforces caller authorization, atomic swarm_model, anti-spoofing, and Sidecar mode ceiling", async () => {
+        const events: SwarmEvent[] = [];
+        const holdGate = deferred<WorkerTurnResult>();
+        const workerStarted = deferred<void>();
+
+        const swarm = new SwarmRuntime({
+            sessionId: "sess-auth",
+            coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
+            coordinatorMode: "auto",
+            onEvent: (e) => events.push(e),
+            runWorkerTurn: async (ctx) => {
+                if (ctx.worker.name === "w-busy") {
+                    workerStarted.resolve();
+                    return holdGate.promise;
+                }
+                return { replyText: "ok" };
+            },
+        });
+        expect(events[0]?.event).toBe("snapshot");
+
+        swarm.addWorkers({ name: "w-idle", brief: "Idle worker", mode: "manual", wake: false });
+        swarm.addWorkers({ name: "w-busy", brief: "Busy worker", mode: "auto" });
+        await workerStarted.promise;
+
+        const idleTools = new SwarmTools(() => swarm, "w-idle", true);
+        expect((await idleTools.call("swarm_title", { title: "Hijack" })).isError).toBe(true);
+        expect((await idleTools.call("swarm_post", { from: "coordinator", body: "spoof" })).isError).toBe(true);
+        expect((await idleTools.call("swarm_kill", { worker: "w-busy" })).isError).toBe(true);
+        expect((await idleTools.call("swarm_model", {
+            target: "w-busy",
+            model: { providerId: "openai", model: "gpt-6.3-astra" },
+        })).isError).toBe(true);
+        expect((await idleTools.call("swarm_add", {
+            name: "helper",
+            brief: "escalate",
+            mode: "auto",
+            wake: false,
+        })).isError).toBe(true);
+
+        const helperRes = await idleTools.call("swarm_add", {
+            name: "helper",
+            brief: "manual helper",
+            mode: "manual",
+            wake: false,
+        });
+        expect(helperRes.isError).toBeUndefined();
+        expect((await idleTools.call("swarm_kill", { worker: "helper" })).isError).toBeUndefined();
+
+        const beforeModel = swarm.snapshot().workers.find((w) => w.name === "w-idle")!.model;
+        expect(() => swarm.switchModel({
+            target: "all",
+            model: { providerId: "openai", model: "gpt-6.3-astra" },
+        })).toThrow(/currently working/);
+        expect(swarm.snapshot().workers.find((w) => w.name === "w-idle")!.model).toEqual(beforeModel);
+
+        const coordSwitch = swarm.switchModel({
+            target: "coordinator",
+            model: { providerId: "openai", model: "gpt-6.3-astra" },
+        });
+        expect(coordSwitch.switched).toEqual(["coordinator"]);
+        expect(events.some((e) => e.event === "snapshot" && e.snapshot.coordinatorModel.model === "gpt-6.3-astra")).toBe(true);
+
+        holdGate.resolve({ replyText: "done" });
+        await swarm.settle();
+
+        let sidecarPeer!: Peer;
+        let hostPeer!: Peer;
+        const enc = new TextEncoder();
+        hostPeer = new Peer((line) => sidecarPeer.feed(enc.encode(line)), () => {});
+        sidecarPeer = new Peer((line) => hostPeer.feed(enc.encode(line)), () => {});
+        const sidecar = new Sidecar(sidecarPeer, {
+            buildId: "test",
+            hikariApiVersion: 1,
+            version: "0.1.0",
+            packages: {},
+        });
+        await hostPeer.request(Method.initialize, { protocolVersion: 1, hikariApiVersion: 1, buildId: "test" });
+        await hostPeer.request(Method.sessionNew, {
+            sessionId: "manual-sess",
+            model: { providerId: "anthropic", model: "claude-sonnet-4-6" },
+            delegate: true,
+            mode: "manual",
+        });
+        const manualRuntime = sidecar.swarms.forSession("manual-sess")
+            ?? sidecar.swarms.getOrCreate({
+                sessionId: "manual-sess",
+                coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
+                coordinatorMode: "manual",
+            });
+        expect(manualRuntime.snapshot().coordinatorMode).toBe("manual");
+        expect(() => manualRuntime.addWorkers({ name: "bad", brief: "escalate", mode: "auto" }))
+            .toThrow(/Mode escalation denied/);
+    });
+
+    test("fails closed on malformed scopes, sharded writable self-overlap, @all echo, paused wakes, timestamps, and multi-artifact QA", async () => {
+        const woken: string[] = [];
+        const swarm = new SwarmRuntime({
+            sessionId: "sess-hardening",
+            coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
+            coordinatorMode: "auto",
+            runWorkerTurn: async (ctx) => {
+                woken.push(ctx.worker.name);
+                return { replyText: ctx.worker.name === "w1" ? "@all echo attempt @04:12.400 user@example.com" : "ok" };
+            },
+        });
+        const tools = new SwarmTools(() => swarm, "coordinator", true);
+
+        expect((await tools.call("swarm_add", {
+            name: "bad-range",
+            brief: "malformed",
+            scope: { kind: "lineField", document: 1, lineRange: [10, 5], fields: ["text"] },
+            wake: false,
+        })).isError).toBe(true);
+        expect((await tools.call("swarm_add", {
+            name: "bad-lines",
+            brief: "malformed",
+            scope: { kind: "lineField", document: 1, lines: ["not-a-num"], fields: ["text"] },
+            wake: false,
+        })).isError).toBe(true);
+        expect((await tools.call("swarm_add", {
+            name: "bad-shard",
+            brief: "shared writable",
+            n: 2,
+            scope: { kind: "lineField", document: 1, lineRange: [1, 10], fields: ["text"] },
+            wake: false,
+        })).isError).toBe(true);
+
+        const disjointShards = await tools.call("swarm_add", {
+            name: "tl",
+            brief: "disjoint shards",
+            tasks: ["part 1", "part 2"],
+            scopes: [
+                { kind: "lineField", document: 1, lineRange: [1, 5], fields: ["text"] },
+                { kind: "lineField", document: 1, lineRange: [6, 10], fields: ["text"] },
+            ],
+            wake: false,
+        });
+        expect(disjointShards.isError).toBeUndefined();
+
+        swarm.addWorkers({
+            name: "sb-wild",
+            brief: "wildcard block",
+            scope: { kind: "signBlock", document: 2, allowedStyles: ["StyleA"] },
+            wake: false,
+        });
+        expect(() => swarm.addWorkers({
+            name: "sb-named",
+            brief: "named block",
+            scope: { kind: "signBlock", document: 2, blocks: ["sign-1"], allowedStyles: ["StyleB"] },
+            wake: false,
+        })).toThrow(/Scope overlap/);
+
+        swarm.addWorkers({ name: "w1", brief: "w1", wake: false });
+        swarm.addWorkers({ name: "w2", brief: "w2", wake: false });
+
+        swarm.post({ from: "coordinator", body: "@w1 run" });
+        await swarm.settle();
+        expect(woken).toEqual(["w1"]);
+        const echoMsg = swarm.board.allMessages().find((m) => m.from === "w1")!;
+        expect(echoMsg.mentions).toEqual(["all"]);
+
+        swarm.pauseAll();
+        swarm.post({ from: "coordinator", body: "@w2 queued while paused" });
+        await swarm.settle();
+        expect(woken).toEqual(["w1"]);
+        swarm.resumeAll();
+        await swarm.settle();
+        expect(woken).toEqual(["w1", "w2"]);
+
+        const multiMsg = swarm.post({
+            from: "w2",
+            channel: "#qa",
+            body: "Screenshot: hikari://clips/s1 | @01:02.500 L10 First\nClip: hikari://clips/c2 | @02:03.000 L20 Second",
+        });
+        expect(swarm.snapshot().qaTimeline).toHaveLength(2);
+        expect(swarm.snapshot().qaTimeline.map((e) => [e.seq, e.artifactIndex])).toEqual([
+            [multiMsg.seq, 0],
+            [multiMsg.seq, 1],
+        ]);
+        swarm.setQaStatus(multiMsg.seq, "approved", undefined, 1);
+        expect(swarm.snapshot().qaTimeline[0]?.status).toBe("pending");
+        expect(swarm.snapshot().qaTimeline[1]?.status).toBe("approved");
+    });
 });

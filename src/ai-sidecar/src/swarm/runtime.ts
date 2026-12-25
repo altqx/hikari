@@ -55,6 +55,7 @@ export interface AddWorkerSpec {
     model?: SessionModel;
     mode?: AgentModeId;
     scope?: SwarmScope;
+    scopes?: SwarmScope[];
     channels?: string[];
     fork?: string;
     n?: number;
@@ -73,6 +74,7 @@ export interface SwitchModelSpec {
 interface WorkerRecord {
     name: string;
     role: string;
+    spawnedBy: string;
     model: SessionModel;
     mode: AgentModeId;
     state: WorkerState;
@@ -113,7 +115,7 @@ export class SwarmRuntime {
     private state: SwarmRunState = "running";
     private reason?: string;
     private coordinatorModel: SessionModel;
-    private readonly coordinatorMode: AgentModeId;
+    private coordinatorMode: AgentModeId;
     private readonly maxActiveWorkers: number;
     private readonly budgetConfig: SwarmBudgetConfig;
     private readonly clock: SwarmClock;
@@ -155,13 +157,23 @@ export class SwarmRuntime {
                 { clock: this.clock, ...options.monitor },
             );
         }
+        this.emit({ event: "snapshot", swarmId: this.swarmId, snapshot: this.snapshot() });
     }
 
     get runState(): SwarmRunState {
         return this.state;
     }
 
-    setTitle(title: string, goal?: SwarmGoal): { title: string; plan?: SwarmPlan } {
+    setCoordinatorMode(mode: AgentModeId): void {
+        if (this.coordinatorMode === mode)
+            return;
+        this.coordinatorMode = mode;
+        this.emit({ event: "snapshot", swarmId: this.swarmId, snapshot: this.snapshot() });
+    }
+
+    setTitle(title: string, goal?: SwarmGoal, caller = "coordinator"): { title: string; plan?: SwarmPlan } {
+        if (caller !== "coordinator")
+            throw new Error(`Only coordinator may call swarm_title (called by "${caller}").`);
         const trimmed = title.trim();
         if (!trimmed)
             throw new Error("swarm_title requires a non-empty title.");
@@ -181,51 +193,66 @@ export class SwarmRuntime {
         return plan;
     }
 
-    addWorkers(spec: AddWorkerSpec): WorkerSnapshot[] {
+    addWorkers(spec: AddWorkerSpec, caller = "coordinator"): WorkerSnapshot[] {
         this.assertCanDispatch();
         if (!spec.brief || !spec.brief.trim())
             throw new Error("swarm_add requires a non-empty brief.");
         if (spec.n !== undefined && spec.tasks !== undefined)
             throw new Error("swarm_add accepts either n or tasks, not both.");
+        if (spec.scope !== undefined && spec.scopes !== undefined)
+            throw new Error("swarm_add accepts either scope or scopes, not both.");
 
-        const requestedMode = spec.mode ?? this.coordinatorMode;
-        if (agentModeRank(requestedMode) > agentModeRank(this.coordinatorMode)) {
+        const callerMode = this.resolveCallerMode(caller);
+        const requestedMode = spec.mode ?? callerMode;
+        if (agentModeRank(requestedMode) > agentModeRank(callerMode)) {
             throw new Error(
-                `Mode escalation denied: worker mode "${requestedMode}" exceeds coordinator mode "${this.coordinatorMode}".`,
+                `Mode escalation denied: worker mode "${requestedMode}" exceeds caller "${caller}" mode "${callerMode}".`,
             );
         }
 
         const targets = this.resolveShardTargets(spec);
+        const targetScopes = this.resolveShardScopes(targets.length, spec.scope, spec.scopes);
         const channels = this.resolveChannels(spec.channels);
         const baseModel = spec.model ? { ...spec.model } : { ...this.coordinatorModel };
-        const baseScope: SwarmScope = spec.scope ?? { kind: "readOnly" };
         const forkedHistory = this.resolveForkHistory(spec.fork);
 
-        for (const item of targets) {
+        for (let i = 0; i < targets.length; i++) {
+            const item = targets[i]!;
+            const scope = targetScopes[i]!;
             if (!isValidWorkerName(item.name))
                 throw new Error(`Invalid worker name "${item.name}".`);
             if (this.workers.has(item.name))
                 throw new Error(`Worker "${item.name}" already exists.`);
+            for (let j = i + 1; j < targets.length; j++) {
+                if (scopesOverlap(scope, targetScopes[j]!)) {
+                    throw new Error(
+                        `Scope overlap between sharded workers "${item.name}" and "${targets[j]!.name}".`,
+                    );
+                }
+            }
             for (const existing of this.workers.values()) {
                 if (existing.state === "killed")
                     continue;
-                if (scopesOverlap(existing.scope, baseScope)) {
+                if (scopesOverlap(existing.scope, scope)) {
                     throw new Error(
-                        `Scope overlap: "${item.name}" (${scopeLabel(baseScope)}) overlaps active worker "${existing.name}" (${scopeLabel(existing.scope)}).`,
+                        `Scope overlap: "${item.name}" (${scopeLabel(scope)}) overlaps active worker "${existing.name}" (${scopeLabel(existing.scope)}).`,
                     );
                 }
             }
         }
 
         const created: WorkerSnapshot[] = [];
-        for (const item of targets) {
+        for (let i = 0; i < targets.length; i++) {
+            const item = targets[i]!;
+            const scope = targetScopes[i]!;
             const record: WorkerRecord = {
                 name: item.name,
                 role: spec.role?.trim() || spec.name,
+                spawnedBy: caller,
                 model: { ...baseModel },
                 mode: requestedMode,
                 state: "waiting",
-                scope: structuredClone(baseScope),
+                scope: structuredClone(scope),
                 channels: [...channels],
                 history: cloneHistory(forkedHistory),
                 tokens: { inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0 },
@@ -243,7 +270,7 @@ export class SwarmRuntime {
                 ? `@${item.name} ${spec.brief.trim()}\nSlice: ${item.taskLabel}`
                 : `@${item.name} ${spec.brief.trim()}`;
             if (spec.wake !== false) {
-                this.post({ from: "coordinator", channel: channels[0], to: [item.name], body });
+                this.post({ from: caller, channel: channels[0], to: [item.name], body });
             }
         }
         return created.map((w) => this.workerSnapshot(this.workers.get(w.name)!));
@@ -262,7 +289,6 @@ export class SwarmRuntime {
         const sender = this.workers.get(input.from);
         if (sender) {
             sender.lastPostSeq = message.seq;
-            sender.readSeq = Math.max(sender.readSeq, message.seq);
             this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: this.workerSnapshot(sender) });
         }
         this.monitor?.noteActivity(message.seq);
@@ -273,31 +299,51 @@ export class SwarmRuntime {
             this.emit({ event: "qa_updated", swarmId: this.swarmId, entry: structuredClone(entry) });
         }
 
-        if (this.state === "running" && !this.budgetExceeded) {
+        if ((this.state === "running" || this.state === "paused") && !this.budgetExceeded) {
             const targets = this.mentionedWorkers(message);
-            for (const worker of targets)
-                this.wakeWorker(worker);
+            for (const worker of targets) {
+                if (this.state === "running")
+                    this.wakeWorker(worker);
+                else
+                    this.queuePausedWake(worker);
+            }
         }
         return message;
     }
 
-    switchModel(spec: SwitchModelSpec): { switched: string[]; model: SessionModel } {
-        const targets = this.resolveModelTargets(spec.target);
+    switchModel(spec: SwitchModelSpec, caller = "coordinator"): { switched: string[]; model: SessionModel } {
+        const targets = this.resolveModelTargets(spec.target, caller);
         if (targets.length === 0)
             throw new Error(`No swarm member matches "${spec.target}".`);
 
-        const switched: string[] = [];
         for (const target of targets) {
             if (target === "coordinator") {
-                this.coordinatorModel = { ...spec.model };
-                switched.push("coordinator");
+                if (caller !== "coordinator")
+                    throw new Error(`Worker "${caller}" cannot switch coordinator's model.`);
                 continue;
             }
             const worker = this.workers.get(target)!;
+            if (caller !== "coordinator" && worker.name !== caller && worker.spawnedBy !== caller) {
+                throw new Error(
+                    `Worker "${caller}" is not authorized to switch model for "${worker.name}".`,
+                );
+            }
             if (worker.state === "working")
                 throw new Error(`Worker "${worker.name}" is currently working; switch its model once it is waiting or stopped.`);
             if (worker.state === "killed")
                 throw new Error(`Worker "${worker.name}" is killed and cannot switch models.`);
+        }
+
+        const switched: string[] = [];
+        let coordinatorSwitched = false;
+        for (const target of targets) {
+            if (target === "coordinator") {
+                this.coordinatorModel = { ...spec.model };
+                coordinatorSwitched = true;
+                switched.push("coordinator");
+                continue;
+            }
+            const worker = this.workers.get(target)!;
             worker.model = { ...spec.model };
             const notice = spec.reason
                 ? `Model switched to ${spec.model.providerId}/${spec.model.model} (${spec.reason}). Continue with existing history.`
@@ -310,13 +356,20 @@ export class SwarmRuntime {
             if (spec.resume !== false && this.state === "running" && !this.budgetExceeded)
                 this.wakeWorker(worker);
         }
+        if (coordinatorSwitched)
+            this.emit({ event: "snapshot", swarmId: this.swarmId, snapshot: this.snapshot() });
         return { switched, model: { ...spec.model } };
     }
 
-    killWorker(name: string, reason?: string): WorkerSnapshot {
+    killWorker(name: string, reason?: string, caller = "coordinator"): WorkerSnapshot {
         const worker = this.workers.get(name);
         if (!worker)
             throw new Error(`Unknown worker "${name}".`);
+        if (caller !== "coordinator" && worker.spawnedBy !== caller) {
+            throw new Error(
+                `Worker "${caller}" is not authorized to kill "${name}" (spawned by "${worker.spawnedBy}").`,
+            );
+        }
         if (worker.state === "killed")
             return this.workerSnapshot(worker);
         worker.pendingWake = false;
@@ -378,10 +431,10 @@ export class SwarmRuntime {
         this.emit({ event: "state_changed", swarmId: this.swarmId, state: this.state, ...(reason ? { reason } : {}) });
     }
 
-    setQaStatus(seq: number, status: QaStatus, note?: string): QaTimelineEntry {
-        const entry = this.qaTimeline.find((item) => item.seq === seq);
+    setQaStatus(seq: number, status: QaStatus, note?: string, artifactIndex = 0): QaTimelineEntry {
+        const entry = this.qaTimeline.find((item) => item.seq === seq && item.artifactIndex === artifactIndex);
         if (!entry)
-            throw new Error(`No QA timeline entry at #${seq}.`);
+            throw new Error(`No QA timeline entry at #${seq}[${artifactIndex}].`);
         entry.status = status;
         if (status === "fix_requested") {
             const detail = note?.trim() ? note.trim() : "Please inspect and fix this artifact.";
@@ -458,7 +511,7 @@ export class SwarmRuntime {
             return { ok: true, worker };
         }
         case "set_qa_status": {
-            const entry = this.setQaStatus(cmd.seq, cmd.status, cmd.note);
+            const entry = this.setQaStatus(cmd.seq, cmd.status, cmd.note, cmd.artifactIndex ?? 0);
             return { ok: true, entry };
         }
         case "update_honya_term": {
@@ -577,12 +630,45 @@ export class SwarmRuntime {
         return source.history;
     }
 
-    private resolveModelTargets(target: string): string[] {
+    private resolveCallerMode(caller: string): AgentModeId {
+        if (caller === "coordinator")
+            return this.coordinatorMode;
+        const worker = this.workers.get(caller);
+        if (!worker || worker.state === "killed")
+            throw new Error(`Unknown or killed caller "${caller}".`);
+        return worker.mode;
+    }
+
+    private resolveShardScopes(
+        count: number,
+        scope: SwarmScope | undefined,
+        scopes: SwarmScope[] | undefined,
+    ): SwarmScope[] {
+        if (scopes !== undefined) {
+            if (scopes.length !== count)
+                throw new Error(`swarm_add: scopes length (${scopes.length}) must match shard count (${count}).`);
+            return scopes;
+        }
+        const shared: SwarmScope = scope ?? { kind: "readOnly" };
+        if (count > 1 && shared.kind !== "readOnly") {
+            throw new Error(
+                "Sharded workers cannot share a writable SwarmScope; provide disjoint per-shard scopes or use readOnly.",
+            );
+        }
+        return Array.from({ length: count }, () => shared);
+    }
+
+    private resolveModelTargets(target: string, caller: string): string[] {
         const cleaned = target.trim().toLowerCase();
         if (!cleaned || cleaned === "coordinator")
             return ["coordinator"];
-        if (cleaned === "all")
-            return [...this.workers.values()].filter((w) => w.state !== "killed").map((w) => w.name);
+        if (cleaned === "all") {
+            return [...this.workers.values()]
+                .filter((w) =>
+                    w.state !== "killed"
+                    && (caller === "coordinator" || w.name === caller || w.spawnedBy === caller))
+                .map((w) => w.name);
+        }
         if (this.workers.has(cleaned))
             return [cleaned];
         const prefix = `${cleaned}-`;
@@ -594,7 +680,8 @@ export class SwarmRuntime {
     private mentionedWorkers(message: BoardMessage): WorkerRecord[] {
         if (message.mentions.length === 0)
             return [];
-        const allMentioned = message.mentions.includes("all");
+        const canBroadcastAll = message.from === "coordinator" || message.from === "user";
+        const allMentioned = canBroadcastAll && message.mentions.includes("all");
         const out: WorkerRecord[] = [];
         for (const worker of this.workers.values()) {
             if (worker.state === "killed" || worker.name === message.from)
@@ -606,6 +693,17 @@ export class SwarmRuntime {
             out.push(worker);
         }
         return out;
+    }
+
+    private queuePausedWake(worker: WorkerRecord): void {
+        if (worker.state === "killed" || !this.runWorkerTurn)
+            return;
+        if (worker.state === "working") {
+            worker.pendingWake = true;
+            return;
+        }
+        if (!this.wakeQueue.includes(worker.name))
+            this.wakeQueue.push(worker.name);
     }
 
     private activeWorkingCount(): number {
@@ -654,11 +752,12 @@ export class SwarmRuntime {
         const runner = this.runWorkerTurn;
         if (!runner)
             return;
-        const unread = this.board.read({
+        const fetched = this.board.read({
             since: worker.readSeq,
             channels: [...new Set([...worker.channels, "#general", "#qa"])],
         });
-        const maxSeq = unread.reduce((acc, m) => Math.max(acc, m.seq), worker.readSeq);
+        const maxSeq = fetched.reduce((acc, m) => Math.max(acc, m.seq), worker.readSeq);
+        const unread = fetched.filter((m) => m.from !== worker.name);
         worker.readSeq = maxSeq;
         worker.pendingWake = false;
         worker.state = "working";
@@ -752,6 +851,7 @@ export class SwarmRuntime {
         return {
             name: worker.name,
             role: worker.role,
+            spawnedBy: worker.spawnedBy,
             model: { ...worker.model },
             mode: worker.mode,
             state: worker.state,

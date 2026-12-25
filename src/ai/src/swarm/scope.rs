@@ -71,7 +71,7 @@ impl LineField {
             "actor" => Some(Self::Actor),
             "effect" => Some(Self::Effect),
             "comment" => Some(Self::Comment),
-            "marginLeft" | "marginRight" | "marginVertical" | "margins" => Some(Self::Margins),
+            "marginL" | "marginR" | "marginV" => Some(Self::Margins),
             "unconfirmed" => Some(Self::Unconfirmed),
             _ => None,
         }
@@ -239,7 +239,7 @@ pub struct HonyaFilesScope {
 const DEFAULT_HONYA_FILES: &[&str] = &["PROJECT.md", "GLOSSARY.md", "CHARACTERS.md", "STYLE.md"];
 
 impl HonyaFilesScope {
-    /// Confines `relative_path` inside `project_dir`, rejecting symlink escapes, traversal, and `ai.exclude` matches.
+    /// Confines `relative_path` inside `project_dir`, rejecting symlink escapes (including dangling symlinks), traversal, and `ai.exclude` matches.
     pub fn validate_write_path(
         &self,
         relative_path: &str,
@@ -252,8 +252,13 @@ impl HonyaFilesScope {
             ));
         }
         let normalized = normalize_rel_path(relative_path);
-        let root = Path::new(&self.project_dir);
-        let real = path_inside(root, &normalized)
+        let root = std::fs::canonicalize(Path::new(&self.project_dir)).map_err(|_| {
+            ScopeViolation::new(
+                "path_confined",
+                "HonyaFilesScope project_dir does not exist.",
+            )
+        })?;
+        let real = path_inside(&root, &normalized)
             .map_err(|why| ScopeViolation::new("path_confined", why))?;
 
         let mut globs: Vec<String> = AI_EXCLUDE_DEFAULTS
@@ -262,15 +267,52 @@ impl HonyaFilesScope {
             .collect();
         globs.extend(extra_exclude_globs.iter().cloned());
 
+        let mut cursor = root.clone();
+        for segment in normalized.split('/') {
+            cursor.push(segment);
+            match std::fs::symlink_metadata(&cursor) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    let resolved = std::fs::canonicalize(&cursor).map_err(|_| {
+                        ScopeViolation::new(
+                            "symlink_escape",
+                            format!("\"{relative_path}\" traverses a dangling symlink."),
+                        )
+                    })?;
+                    if !resolved.starts_with(&root) {
+                        return Err(ScopeViolation::new(
+                            "symlink_escape",
+                            format!("\"{relative_path}\" resolves outside project_dir."),
+                        ));
+                    }
+                    if let Ok(rel_resolved) = resolved.strip_prefix(&root) {
+                        let rel_str = rel_resolved.to_string_lossy().replace('\\', "/");
+                        if excluded_path(&rel_str, resolved.is_dir(), &globs) {
+                            return Err(ScopeViolation::new(
+                                "excluded",
+                                format!("\"{relative_path}\" resolves to an ai.exclude path."),
+                            ));
+                        }
+                    }
+                    cursor = resolved;
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => {
+                    return Err(ScopeViolation::new(
+                        "path_confined",
+                        format!("\"{relative_path}\" cannot be inspected."),
+                    ));
+                }
+            }
+        }
+
         if excluded_path(&normalized, false, &globs) {
             return Err(ScopeViolation::new(
                 "excluded",
                 format!("\"{relative_path}\" matches ai.exclude."),
             ));
         }
-        if let Ok(canonical_root) = std::fs::canonicalize(root)
-            && let Ok(rel_real) = real.strip_prefix(&canonical_root)
-        {
+        if let Ok(rel_real) = real.strip_prefix(&root) {
             let real_rel_str = rel_real.to_string_lossy().replace('\\', "/");
             if excluded_path(&real_rel_str, false, &globs) {
                 return Err(ScopeViolation::new(
@@ -295,7 +337,7 @@ impl HonyaFilesScope {
                 format!("\"{relative_path}\" is outside this worker's HonyaFilesScope."),
             ));
         }
-        Ok(real)
+        Ok(cursor)
     }
 }
 
@@ -474,6 +516,9 @@ pub fn swarm_scopes_overlap(a: &SwarmScope, b: &SwarmScope) -> bool {
             if !a.blocks.is_empty() && !b.blocks.is_empty() {
                 return a.blocks.iter().any(|id| b.blocks.contains(id));
             }
+            if !a.blocks.is_empty() || !b.blocks.is_empty() {
+                return true;
+            }
             if !a.allowed_styles.is_empty()
                 && !b.allowed_styles.is_empty()
                 && !a
@@ -536,6 +581,25 @@ pub fn check_operation_in_scope(
     params: &Value,
     editing_target: Option<DocumentId>,
     extra_excludes: &[String],
+) -> Result<(), ScopeViolation> {
+    check_operation_in_scope_with_owned(
+        scope,
+        operation,
+        params,
+        editing_target,
+        extra_excludes,
+        None,
+    )
+}
+
+/// Like [`check_operation_in_scope`], with optional worker-owned `(DocumentId, LineId)` tracking for `SignBlockScope`.
+pub fn check_operation_in_scope_with_owned(
+    scope: &SwarmScope,
+    operation: &str,
+    params: &Value,
+    editing_target: Option<DocumentId>,
+    extra_excludes: &[String],
+    owned_lines: Option<&BTreeSet<(DocumentId, LineId)>>,
 ) -> Result<(), ScopeViolation> {
     if !asks_permission(operation) {
         return Ok(());
@@ -646,6 +710,104 @@ pub fn check_operation_in_scope(
                     format!("Block \"{block_id}\" is outside this worker's SignBlockScope."),
                 ));
             }
+            if operation == "effects.save"
+                && let Some(style) = params.get("style").and_then(Value::as_str)
+                && !sb.allows_style(style)
+            {
+                return Err(ScopeViolation::new(
+                    "outside_style_slice",
+                    format!("Style \"{style}\" is outside this worker's SignBlockScope."),
+                ));
+            }
+            if operation == "document.apply" {
+                let Some(edits) = params.get("edits").and_then(Value::as_array) else {
+                    return Err(ScopeViolation::new(
+                        "invalid_params",
+                        "document.apply requires an edits array.",
+                    ));
+                };
+                for edit in edits {
+                    let op = string_at(edit, "op");
+                    match op {
+                        "insert_line" => {
+                            if !sb.may_insert {
+                                return Err(ScopeViolation::new(
+                                    "outside_scope",
+                                    "SignBlockScope does not permit insert_line.",
+                                ));
+                            }
+                            let fields = edit.get("fields").and_then(Value::as_object);
+                            if !sb.allowed_styles.is_empty() {
+                                let style = fields
+                                    .and_then(|f| f.get("style"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("");
+                                if style.is_empty() || !sb.allows_style(style) {
+                                    return Err(ScopeViolation::new(
+                                        "outside_style_slice",
+                                        format!(
+                                            "Inserted style \"{style}\" is outside this worker's SignBlockScope."
+                                        ),
+                                    ));
+                                }
+                            }
+                            if sb.time_range.is_some() {
+                                let start =
+                                    fields.and_then(|f| f.get("start")).and_then(Value::as_i64);
+                                let end = fields.and_then(|f| f.get("end")).and_then(Value::as_i64);
+                                match (start, end) {
+                                    (Some(s), Some(e)) if sb.allows_time(s, e) => {}
+                                    _ => {
+                                        return Err(ScopeViolation::new(
+                                            "outside_time_range",
+                                            "Inserted line timing is outside this worker's SignBlockScope.",
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        "set_line" | "delete_line" => {
+                            let Some(line_id) =
+                                edit.get("line").and_then(Value::as_u64).map(LineId)
+                            else {
+                                return Err(ScopeViolation::new(
+                                    "invalid_params",
+                                    format!("{op} edit requires a line id."),
+                                ));
+                            };
+                            let owns = owned_lines
+                                .is_some_and(|set| set.contains(&(sb.document_id(), line_id)));
+                            if !(sb.may_edit_own_lines && owns) {
+                                return Err(ScopeViolation::new(
+                                    "outside_scope",
+                                    format!(
+                                        "SignBlockScope cannot {op} unowned line {}.",
+                                        line_id.0
+                                    ),
+                                ));
+                            }
+                            if op == "set_line"
+                                && let Some(fields) = edit.get("fields").and_then(Value::as_object)
+                                && let Some(style) = fields.get("style").and_then(Value::as_str)
+                                && !sb.allows_style(style)
+                            {
+                                return Err(ScopeViolation::new(
+                                    "outside_style_slice",
+                                    format!(
+                                        "Style \"{style}\" is outside this worker's SignBlockScope."
+                                    ),
+                                ));
+                            }
+                        }
+                        _ => {
+                            return Err(ScopeViolation::new(
+                                "outside_scope",
+                                format!("SignBlockScope does not allow \"{op}\" edits."),
+                            ));
+                        }
+                    }
+                }
+            }
             Ok(())
         }
         SwarmScope::HonyaFiles(hf) => {
@@ -655,7 +817,17 @@ pub fn check_operation_in_scope(
                     format!("HonyaFilesScope does not permit \"{operation}\"."),
                 ));
             }
-            let rel = string_at(params, "path");
+            let rel = if operation == "translation.project_write" {
+                string_at(params, "file")
+            } else {
+                if params.get("file").is_some() && params.get("path").is_none() {
+                    return Err(ScopeViolation::new(
+                        "outside_scope",
+                        "HonyaFilesScope requires a folder+path write rather than an opaque file handle.",
+                    ));
+                }
+                string_at(params, "path")
+            };
             hf.validate_write_path(rel, extra_excludes)?;
             Ok(())
         }

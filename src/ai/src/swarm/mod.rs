@@ -9,7 +9,8 @@ pub use contract::{
 };
 pub use scope::{
     HonyaFilesScope, LineField, LineFieldMask, LineFieldScope, MuxOutputScope, ScopeViolation,
-    SignBlockScope, SwarmScope, check_operation_in_scope, check_worker_mode, swarm_scopes_overlap,
+    SignBlockScope, SwarmScope, check_operation_in_scope, check_operation_in_scope_with_owned,
+    check_worker_mode, swarm_scopes_overlap,
 };
 
 #[cfg(test)]
@@ -123,6 +124,120 @@ mod tests {
             )
             .is_ok()
         );
+
+        let sign_wild = SwarmScope::SignBlock(SignBlockScope {
+            document: 1,
+            blocks: BTreeSet::new(),
+            allowed_styles: BTreeSet::from(["StyleA".to_owned()]),
+            time_range: None,
+            may_insert: true,
+            may_edit_own_lines: true,
+        });
+        assert!(swarm_scopes_overlap(&sign_wild, &sign_a));
+
+        let margins_scope = SwarmScope::LineField(LineFieldScope {
+            document: 1,
+            lines: BTreeSet::from([10]),
+            line_range: None,
+            fields: LineFieldMask::MARGINS,
+        });
+        assert!(
+            check_operation_in_scope(
+                &margins_scope,
+                "document.apply",
+                &json!({
+                    "document": 1,
+                    "edits": [{ "op": "set_line", "line": 10, "fields": { "marginL": 20, "marginR": 20, "marginV": 15 } }]
+                }),
+                Some(DocumentId(1)),
+                &[],
+            )
+            .is_ok()
+        );
+
+        assert!(
+            check_operation_in_scope(
+                &sign_a,
+                "document.apply",
+                &json!({
+                    "document": 1,
+                    "edits": [{ "op": "insert_line", "fields": { "style": "Sign", "text": "OPEN" } }]
+                }),
+                Some(DocumentId(1)),
+                &[],
+            )
+            .is_ok()
+        );
+        assert!(
+            check_operation_in_scope(
+                &sign_a,
+                "document.apply",
+                &json!({
+                    "document": 1,
+                    "edits": [{ "op": "insert_line", "fields": { "style": "Default", "text": "Dialogue" } }]
+                }),
+                Some(DocumentId(1)),
+                &[],
+            )
+            .is_err()
+        );
+        assert!(
+            check_operation_in_scope(
+                &sign_a,
+                "document.apply",
+                &json!({
+                    "document": 1,
+                    "edits": [{ "op": "set_line", "line": 99, "fields": { "text": "Hijack" } }]
+                }),
+                Some(DocumentId(1)),
+                &[],
+            )
+            .is_err()
+        );
+        let owned = BTreeSet::from([(DocumentId(1), hikari_document::LineId(99))]);
+        assert!(
+            check_operation_in_scope_with_owned(
+                &sign_a,
+                "document.apply",
+                &json!({
+                    "document": 1,
+                    "edits": [{ "op": "set_line", "line": 99, "fields": { "style": "Sign", "text": "Own" } }]
+                }),
+                Some(DocumentId(1)),
+                &[],
+                Some(&owned),
+            )
+            .is_ok()
+        );
+
+        let root = std::env::temp_dir().join(format!("hikari-honya-op-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("honya dir");
+        let honya = SwarmScope::HonyaFiles(HonyaFilesScope {
+            project_dir: root.to_string_lossy().into_owned(),
+            allowed_paths: BTreeSet::new(),
+        });
+        assert!(
+            check_operation_in_scope(
+                &honya,
+                "translation.project_write",
+                &json!({ "file": "GLOSSARY.md", "data": "x" }),
+                None,
+                &[],
+            )
+            .is_ok()
+        );
+        assert!(
+            check_operation_in_scope(
+                &honya,
+                "files.write",
+                &json!({ "file": "opaque-handle", "data": "x" }),
+                None,
+                &[],
+            )
+            .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -180,6 +295,7 @@ mod tests {
                 "swarmId": "swarm-ep04",
                 "entry": {
                     "seq": 2,
+                    "artifactIndex": 0,
                     "worker": "ts-1",
                     "kind": "clip",
                     "uri": "hikari://clips/c1",
@@ -187,6 +303,21 @@ mod tests {
                     "lineId": 42,
                     "caption": "Neon sign",
                     "status": "pending"
+                }
+            }),
+            json!({
+                "event": "qa_updated",
+                "swarmId": "swarm-ep04",
+                "entry": {
+                    "seq": 2,
+                    "artifactIndex": 1,
+                    "worker": "ts-1",
+                    "kind": "screenshot",
+                    "uri": "hikari://clips/s2",
+                    "timestampMs": 253000,
+                    "lineId": 43,
+                    "caption": "Second sign",
+                    "status": "approved"
                 }
             }),
             json!({
@@ -215,7 +346,9 @@ mod tests {
         assert_eq!(snap.workers.len(), 1);
         assert_eq!(snap.workers[0].state, WorkerState::Waiting);
         assert_eq!(snap.board_head_seq, 1);
-        assert_eq!(snap.qa_timeline.len(), 1);
+        assert_eq!(snap.qa_timeline.len(), 2);
+        assert_eq!(snap.qa_timeline[0].artifact_index, 0);
+        assert_eq!(snap.qa_timeline[1].artifact_index, 1);
         assert_eq!(snap.honya_bible.len(), 1);
 
         let snap_roundtrip: SwarmSnapshot =

@@ -2789,6 +2789,7 @@ impl AgentThreads {
                 json!(thread.reasoning_effort.as_str()),
             );
         }
+        open.insert("mode".to_owned(), json!(agent_mode_id(thread.mode)));
         if let Some(agent) = external_agent_of(model) {
             open.insert("agent".to_owned(), json!(agent));
         }
@@ -2966,6 +2967,7 @@ impl AgentThreads {
                 json!(thread_snap.reasoning_effort.as_str()),
             );
         }
+        prompt_params.insert("mode".to_owned(), json!(agent_mode_id(thread_snap.mode)));
         let req_id = h
             .request(
                 "session/prompt",

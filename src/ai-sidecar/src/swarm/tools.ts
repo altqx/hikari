@@ -122,6 +122,7 @@ export const kSwarmTools: Tool[] = [
             model: kModelSchema,
             mode: { type: "string", enum: ["manual", "auto", "full"] },
             scope: kScopeSchema,
+            scopes: { type: "array", items: kScopeSchema, minItems: 1, maxItems: 32 },
             channels: { type: "array", items: { type: "string" } },
             fork: { type: "string" },
             n: { type: "integer", minimum: 1, maximum: 32 },
@@ -149,7 +150,6 @@ export const kSwarmTools: Tool[] = [
             body: { type: "string", minLength: 1 },
             channel: { type: "string" },
             to: { type: "array", items: { type: "string" } },
-            from: { type: "string" },
         },
         ["body"],
         { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
@@ -248,6 +248,22 @@ function parseModel(value: unknown): SessionModel {
     return { providerId: value.providerId, model: value.model };
 }
 
+function parsePositiveIntArray(value: unknown, label: string): number[] {
+    if (!Array.isArray(value) || value.length === 0
+        || !value.every((n) => typeof n === "number" && Number.isInteger(n) && n >= 1)) {
+        throw new Error(`${label} must be a non-empty array of positive integers.`);
+    }
+    return value as number[];
+}
+
+function parseNonEmptyStringArray(value: unknown, label: string): string[] {
+    if (!Array.isArray(value) || value.length === 0
+        || !value.every((s) => typeof s === "string" && s.trim().length > 0)) {
+        throw new Error(`${label} must be a non-empty array of non-empty strings.`);
+    }
+    return (value as string[]).map((s) => s.trim());
+}
+
 function parseScope(value: unknown): SwarmScope {
     if (!isObject(value) || typeof value.kind !== "string")
         throw new Error("scope must be an object with a kind.");
@@ -266,10 +282,14 @@ function parseScope(value: unknown): SwarmScope {
             document: value.document,
             fields: value.fields as LineFieldName[],
         };
-        if (Array.isArray(value.lines) && value.lines.every((l) => typeof l === "number" && Number.isInteger(l)))
-            out.lines = value.lines as number[];
-        if (Array.isArray(value.lineRange) && value.lineRange.length === 2
-            && value.lineRange.every((l) => typeof l === "number" && Number.isInteger(l))) {
+        if (value.lines !== undefined)
+            out.lines = parsePositiveIntArray(value.lines, "lineField.lines");
+        if (value.lineRange !== undefined) {
+            if (!Array.isArray(value.lineRange) || value.lineRange.length !== 2
+                || !value.lineRange.every((l) => typeof l === "number" && Number.isInteger(l) && l >= 1)
+                || (value.lineRange[0] as number) > (value.lineRange[1] as number)) {
+                throw new Error("lineField.lineRange must be [start, end] of positive integers with start <= end.");
+            }
             out.lineRange = [value.lineRange[0] as number, value.lineRange[1] as number];
         }
         return out;
@@ -277,33 +297,50 @@ function parseScope(value: unknown): SwarmScope {
     case "signBlock": {
         if (typeof value.document !== "number" || !Number.isInteger(value.document) || value.document < 1)
             throw new Error("signBlock scope requires a positive integer document.");
-        return {
+        const out: Extract<SwarmScope, { kind: "signBlock" }> = {
             kind: "signBlock",
             document: value.document,
-            ...(Array.isArray(value.blocks) ? { blocks: value.blocks.map(String) } : {}),
-            ...(Array.isArray(value.allowedStyles) ? { allowedStyles: value.allowedStyles.map(String) } : {}),
-            ...(Array.isArray(value.timeRange) && value.timeRange.length === 2
-                ? { timeRange: [Number(value.timeRange[0]), Number(value.timeRange[1])] as [number, number] }
-                : {}),
-            ...(typeof value.mayInsert === "boolean" ? { mayInsert: value.mayInsert } : {}),
-            ...(typeof value.mayEditOwnLines === "boolean" ? { mayEditOwnLines: value.mayEditOwnLines } : {}),
         };
+        if (value.blocks !== undefined)
+            out.blocks = parseNonEmptyStringArray(value.blocks, "signBlock.blocks");
+        if (value.allowedStyles !== undefined)
+            out.allowedStyles = parseNonEmptyStringArray(value.allowedStyles, "signBlock.allowedStyles");
+        if (value.timeRange !== undefined) {
+            if (!Array.isArray(value.timeRange) || value.timeRange.length !== 2
+                || !value.timeRange.every((t) => typeof t === "number" && Number.isInteger(t))
+                || (value.timeRange[0] as number) >= (value.timeRange[1] as number)) {
+                throw new Error("signBlock.timeRange must be [startMs, endMs] integers with startMs < endMs.");
+            }
+            out.timeRange = [value.timeRange[0] as number, value.timeRange[1] as number];
+        }
+        if (value.mayInsert !== undefined) {
+            if (typeof value.mayInsert !== "boolean")
+                throw new Error("signBlock.mayInsert must be a boolean.");
+            out.mayInsert = value.mayInsert;
+        }
+        if (value.mayEditOwnLines !== undefined) {
+            if (typeof value.mayEditOwnLines !== "boolean")
+                throw new Error("signBlock.mayEditOwnLines must be a boolean.");
+            out.mayEditOwnLines = value.mayEditOwnLines;
+        }
+        return out;
     }
     case "honyaFiles": {
-        if (typeof value.projectDir !== "string" || !value.projectDir)
+        if (typeof value.projectDir !== "string" || !value.projectDir.trim())
             throw new Error("honyaFiles scope requires a non-empty projectDir.");
-        return {
+        const out: Extract<SwarmScope, { kind: "honyaFiles" }> = {
             kind: "honyaFiles",
             projectDir: value.projectDir,
-            ...(Array.isArray(value.allowedPaths) ? { allowedPaths: value.allowedPaths.map(String) } : {}),
         };
+        if (value.allowedPaths !== undefined)
+            out.allowedPaths = parseNonEmptyStringArray(value.allowedPaths, "honyaFiles.allowedPaths");
+        return out;
     }
     case "muxOutput": {
-        if (!Array.isArray(value.outputPaths) || value.outputPaths.length === 0
-            || !value.outputPaths.every((p) => typeof p === "string" && p.length > 0)) {
-            throw new Error("muxOutput scope requires non-empty outputPaths.");
-        }
-        return { kind: "muxOutput", outputPaths: value.outputPaths as string[] };
+        return {
+            kind: "muxOutput",
+            outputPaths: parseNonEmptyStringArray(value.outputPaths, "muxOutput.outputPaths"),
+        };
     }
     default:
         throw new Error(`Unknown SwarmScope kind "${value.kind}".`);
@@ -342,12 +379,18 @@ export class SwarmTools implements ToolSource {
                 if (typeof args.title !== "string")
                     return fail("swarm_title requires a title string.");
                 const goal = args.goal !== undefined ? parseGoal(args.goal) : undefined;
-                const result = swarm.setTitle(args.title, goal);
+                const result = swarm.setTitle(args.title, goal, this.callerName);
                 return ok({ swarmId: swarm.swarmId, ...result });
             }
             case "swarm_add": {
                 if (typeof args.name !== "string" || typeof args.brief !== "string")
                     return fail("swarm_add requires name and brief.");
+                let scopes: SwarmScope[] | undefined;
+                if (args.scopes !== undefined) {
+                    if (!Array.isArray(args.scopes) || args.scopes.length === 0)
+                        return fail("swarm_add: scopes must be a non-empty array of SwarmScope objects.");
+                    scopes = args.scopes.map((s) => parseScope(s));
+                }
                 const spec: AddWorkerSpec = {
                     name: args.name,
                     brief: args.brief,
@@ -355,6 +398,7 @@ export class SwarmTools implements ToolSource {
                     ...(args.model !== undefined ? { model: parseModel(args.model) } : {}),
                     ...(typeof args.mode === "string" ? { mode: args.mode as AgentModeId } : {}),
                     ...(args.scope !== undefined ? { scope: parseScope(args.scope) } : {}),
+                    ...(scopes !== undefined ? { scopes } : {}),
                     ...(Array.isArray(args.channels) ? { channels: args.channels.map(String) } : {}),
                     ...(typeof args.fork === "string" ? { fork: args.fork } : {}),
                     ...(typeof args.n === "number" ? { n: args.n } : {}),
@@ -362,7 +406,7 @@ export class SwarmTools implements ToolSource {
                     ...(typeof args.currentTask === "string" ? { currentTask: args.currentTask } : {}),
                     ...(typeof args.wake === "boolean" ? { wake: args.wake } : {}),
                 };
-                const workers = swarm.addWorkers(spec);
+                const workers = swarm.addWorkers(spec, this.callerName);
                 return ok({ swarmId: swarm.swarmId, workers });
             }
             case "swarm_status": {
@@ -390,8 +434,10 @@ export class SwarmTools implements ToolSource {
             case "swarm_post": {
                 if (typeof args.body !== "string")
                     return fail("swarm_post requires a body string.");
+                if (args.from !== undefined && args.from !== this.callerName)
+                    return fail(`Cannot spoof sender "${String(args.from)}" as "${this.callerName}".`);
                 const message = swarm.post({
-                    from: typeof args.from === "string" && args.from.trim() ? args.from.trim() : this.callerName,
+                    from: this.callerName,
                     channel: typeof args.channel === "string" ? args.channel : undefined,
                     to: Array.isArray(args.to) ? args.to.map(String) : undefined,
                     body: args.body,
@@ -406,13 +452,17 @@ export class SwarmTools implements ToolSource {
                     model: parseModel(args.model),
                     reason: typeof args.reason === "string" ? args.reason : undefined,
                     resume: typeof args.resume === "boolean" ? args.resume : undefined,
-                });
+                }, this.callerName);
                 return ok({ swarmId: swarm.swarmId, ...result });
             }
             case "swarm_kill": {
                 if (typeof args.worker !== "string")
                     return fail("swarm_kill requires worker.");
-                const worker = swarm.killWorker(args.worker, typeof args.reason === "string" ? args.reason : undefined);
+                const worker = swarm.killWorker(
+                    args.worker,
+                    typeof args.reason === "string" ? args.reason : undefined,
+                    this.callerName,
+                );
                 return ok({ swarmId: swarm.swarmId, worker });
             }
             case "swarm_plan_update": {
