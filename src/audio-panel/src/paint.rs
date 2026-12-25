@@ -2,12 +2,12 @@ use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use gpui::{
     App, Bounds, Corners, Font, FontWeight, Hsla, PathBuilder, Pixels, Point, RenderImage,
-    ShapedLine, SharedString, TextAlign, TextRun, Window, fill, point, px, size,
+    ShapedLine, SharedString, TextAlign, TextRun, Window, WindowTextSystem, fill, point, px, size,
 };
 use hikari_audio_core::{
     AudioDisplayOptions, AudioShape, AudioShapeAlign, AudioShapeFont, AudioShapeKind,
@@ -112,7 +112,9 @@ const fn font_role_id(font: AudioShapeFont) -> u8 {
 }
 
 fn canonical_scale_bits(scale_factor: f32) -> u32 {
-    if scale_factor == 0.0 {
+    if scale_factor.is_nan() {
+        f32::NAN.to_bits()
+    } else if scale_factor == 0.0 {
         0.0_f32.to_bits()
     } else {
         scale_factor.to_bits()
@@ -125,14 +127,15 @@ pub enum TextColourKey {
     BlackOutline,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 struct TextEnv {
     base_font: Font,
     scale_factor_bits: u32,
     text_system_ptr: usize,
+    text_system: Option<Weak<WindowTextSystem>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct ShapedKey {
     role: u8,
     colour: TextColourKey,
@@ -152,6 +155,12 @@ impl ShapedKeyRef for ShapedKey {
 impl ShapedKeyRef for (u8, TextColourKey, &str) {
     fn parts(&self) -> (u8, TextColourKey, &str) {
         *self
+    }
+}
+
+impl Hash for ShapedKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.parts().hash(state);
     }
 }
 
@@ -175,7 +184,7 @@ impl<'a> Borrow<dyn ShapedKeyRef + 'a> for ShapedKey {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct WidthKey {
     role: u8,
     text: String,
@@ -194,6 +203,12 @@ impl WidthKeyRef for WidthKey {
 impl WidthKeyRef for (u8, &str) {
     fn parts(&self) -> (u8, &str) {
         *self
+    }
+}
+
+impl Hash for WidthKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.parts().hash(state);
     }
 }
 
@@ -370,6 +385,7 @@ impl AudioTextCache {
     }
 
     pub fn clear(&mut self) {
+        self.env = None;
         self.lines.clear();
         self.widths.clear();
     }
@@ -391,11 +407,45 @@ impl AudioTextCache {
     }
 
     pub fn sync_env(&mut self, base_font: &Font, scale_factor: f32, text_system_ptr: usize) {
+        self.sync_env_with_system(base_font, scale_factor, text_system_ptr, None);
+    }
+
+    pub fn sync_window(&mut self, window: &Window) {
+        let base_font = window.text_style().font();
+        self.sync_text_system(&base_font, window.scale_factor(), window.text_system());
+    }
+
+    fn sync_text_system(
+        &mut self,
+        base_font: &Font,
+        scale_factor: f32,
+        text_system: &Rc<WindowTextSystem>,
+    ) {
+        self.sync_env_with_system(
+            base_font,
+            scale_factor,
+            Rc::as_ptr(text_system) as usize,
+            Some(text_system),
+        );
+    }
+
+    fn sync_env_with_system(
+        &mut self,
+        base_font: &Font,
+        scale_factor: f32,
+        text_system_ptr: usize,
+        text_system: Option<&Rc<WindowTextSystem>>,
+    ) {
         let scale_factor_bits = canonical_scale_bits(scale_factor);
         let unchanged = self.env.as_ref().is_some_and(|env| {
-            env.scale_factor_bits == scale_factor_bits
-                && env.text_system_ptr == text_system_ptr
-                && env.base_font == *base_font
+            let same_system = match (text_system, env.text_system.as_ref()) {
+                (Some(current), Some(prev)) => {
+                    prev.strong_count() > 0 && std::ptr::eq(prev.as_ptr(), Rc::as_ptr(current))
+                }
+                (None, None) => env.text_system_ptr == text_system_ptr,
+                _ => false,
+            };
+            same_system && env.scale_factor_bits == scale_factor_bits && env.base_font == *base_font
         });
         if !unchanged {
             self.clear();
@@ -403,14 +453,9 @@ impl AudioTextCache {
                 base_font: base_font.clone(),
                 scale_factor_bits,
                 text_system_ptr,
+                text_system: text_system.map(Rc::downgrade),
             });
         }
-    }
-
-    pub fn sync_window(&mut self, window: &Window) {
-        let base_font = window.text_style().font();
-        let text_system_ptr = Rc::as_ptr(window.text_system()) as usize;
-        self.sync_env(&base_font, window.scale_factor(), text_system_ptr);
     }
 
     pub fn get_or_shape_line(
@@ -467,13 +512,12 @@ pub(crate) fn audio_text_width_cached(
     let text_system = Rc::clone(window.text_system());
     let base = window.text_style().font();
     let scale_factor = window.scale_factor();
-    let text_system_ptr = Rc::as_ptr(&text_system) as usize;
     cache
         .borrow_mut()
-        .sync_env(&base, scale_factor, text_system_ptr);
+        .sync_text_system(&base, scale_factor, &text_system);
     Rc::new(move |role, text| {
         let mut cache = cache.borrow_mut();
-        cache.sync_env(&base, scale_factor, text_system_ptr);
+        cache.sync_text_system(&base, scale_factor, &text_system);
         cache.get_or_measure_width(role, text, || {
             let (size, weight) = shape_font(role);
             let mut font = base.clone();
@@ -664,8 +708,11 @@ fn paint_audio_shapes_inner(
                     None => {
                         let font = window.text_style().font();
                         if let Some(cache) = cache.as_deref_mut() {
-                            let text_system_ptr = Rc::as_ptr(window.text_system()) as usize;
-                            cache.sync_env(&font, window.scale_factor(), text_system_ptr);
+                            cache.sync_text_system(
+                                &font,
+                                window.scale_factor(),
+                                window.text_system(),
+                            );
                         }
                         base_font.insert(font)
                     }
@@ -816,5 +863,11 @@ mod tests {
 
         cache.sync_env(&font_b, 2.0, 2);
         assert!(cache.is_empty());
+
+        assert_eq!(
+            canonical_scale_bits(f32::from_bits(0x7fc0_0001)),
+            canonical_scale_bits(f32::from_bits(0xffc0_0002))
+        );
+        assert_eq!(canonical_scale_bits(-0.0), canonical_scale_bits(0.0));
     }
 }

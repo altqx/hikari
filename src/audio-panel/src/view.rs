@@ -2563,16 +2563,14 @@ impl AudioPanelView {
         }
     }
 
-    fn sync_chrome(&mut self, window: Option<&Window>, cx: &mut Context<Self>) -> (bool, bool) {
+    fn sync_chrome(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
         let scroll_snap = ScrollTrackSnapshot {
             bar: self.view.scrollbar(),
         };
-        let scroll_changed = if self.scroll_track_view.read(cx).snapshot() != scroll_snap {
+        if self.scroll_track_view.read(cx).snapshot() != scroll_snap {
             self.scroll_track_view
-                .update(cx, |view, cx| view.sync(scroll_snap, cx))
-        } else {
-            false
-        };
+                .update(cx, |view, cx| view.sync(scroll_snap, cx));
+        }
 
         let slider_snap = self.slider_column_snapshot();
         if self.slider_column_view.read(cx).snapshot() != slider_snap {
@@ -2581,25 +2579,43 @@ impl AudioPanelView {
         }
 
         let open_menu = self.open_menu_for_chrome(window, cx);
-        let button_changed =
-            if !self.button_row_matches(self.button_row_view.read(cx).snapshot(), open_menu) {
-                let next = self.build_button_row_snapshot(open_menu);
-                self.button_row_view
-                    .update(cx, |view, cx| view.sync(next, cx))
-            } else {
-                false
-            };
-
-        (scroll_changed, button_changed)
+        if !self.button_row_matches(self.button_row_view.read(cx).snapshot(), open_menu) {
+            let next = self.build_button_row_snapshot(open_menu);
+            self.button_row_view
+                .update(cx, |view, cx| view.sync(next, cx));
+        }
     }
 
     fn sync_chrome_in_render(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (scroll_changed, button_changed) = self.sync_chrome(Some(window), cx);
-        if scroll_changed {
+        let scroll_snap = ScrollTrackSnapshot {
+            bar: self.view.scrollbar(),
+        };
+        if self.scroll_track_view.read(cx).snapshot() != scroll_snap
+            && self
+                .scroll_track_view
+                .update(cx, |view, _| view.replace_snapshot(scroll_snap))
+        {
             self.scroll_render_gen = self.scroll_render_gen.wrapping_add(1);
         }
-        if button_changed {
-            self.button_row_render_gen = self.button_row_render_gen.wrapping_add(1);
+
+        let slider_snap = self.slider_column_snapshot();
+        if self.slider_column_view.read(cx).snapshot() != slider_snap
+            && self
+                .slider_column_view
+                .update(cx, |view, cx| view.sync(slider_snap, cx))
+        {
+            window.request_animation_frame();
+        }
+
+        let open_menu = self.open_menu_for_chrome(window.into(), cx);
+        if !self.button_row_matches(self.button_row_view.read(cx).snapshot(), open_menu) {
+            let next = self.build_button_row_snapshot(open_menu);
+            if self
+                .button_row_view
+                .update(cx, |view, _| view.replace_snapshot(next))
+            {
+                self.button_row_render_gen = self.button_row_render_gen.wrapping_add(1);
+            }
         }
     }
 
@@ -3221,5 +3237,43 @@ mod tests {
             );
             assert_eq!(p.waveform_cache.columns(), &expected);
         });
+
+        let before_render_sync = read_counters(cx);
+        let before_scroll_gen = panel.read_with(cx, |p, _| p.scroll_render_gen);
+        panel.update(cx, |p, cx| {
+            p.shown_video = Some(ShownVideo {
+                paused_frame: None,
+                playing_ms: Some(15_000),
+            });
+            p.audio_settings.sync_video = true;
+            p.hover_x = Some(150.0);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let after_render_sync = read_counters(cx);
+        assert_eq!(
+            panel.read_with(cx, |p, _| p.scroll_render_gen),
+            before_scroll_gen + 1
+        );
+        assert_eq!(
+            after_render_sync.scroll_renders,
+            before_render_sync.scroll_renders + 1
+        );
+
+        panel.update(cx, |p, cx| {
+            p.shown_video = None;
+            p.hover_x = Some(190.0);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let after_followup_scrub = read_counters(cx);
+        assert_eq!(
+            after_followup_scrub.scroll_renders,
+            after_render_sync.scroll_renders
+        );
+        assert_eq!(
+            after_followup_scrub.button_renders,
+            after_render_sync.button_renders
+        );
     }
 }

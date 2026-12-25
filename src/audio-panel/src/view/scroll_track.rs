@@ -47,11 +47,18 @@ impl AudioScrollTrackView {
         self.snapshot
     }
 
-    pub(super) fn sync(&mut self, next: ScrollTrackSnapshot, cx: &mut Context<Self>) -> bool {
+    pub(super) fn replace_snapshot(&mut self, next: ScrollTrackSnapshot) -> bool {
         if self.snapshot == next {
             return false;
         }
         self.snapshot = next;
+        true
+    }
+
+    pub(super) fn sync(&mut self, next: ScrollTrackSnapshot, cx: &mut Context<Self>) -> bool {
+        if !self.replace_snapshot(next) {
+            return false;
+        }
         cx.notify();
         true
     }

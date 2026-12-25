@@ -16,7 +16,9 @@ struct WaveformCacheKey {
 }
 
 fn canonical_scale_bits(scale: f32) -> u32 {
-    if scale == 0.0 {
+    if scale.is_nan() {
+        f32::NAN.to_bits()
+    } else if scale == 0.0 {
         0.0_f32.to_bits()
     } else {
         scale.to_bits()
@@ -195,5 +197,11 @@ mod tests {
         cache.update(2, &audio2, &view);
         assert_eq!(cache.computations(), 9);
         assert_eq!(cache.columns(), &fresh(&audio2, &view));
+
+        assert_eq!(
+            canonical_scale_bits(f32::from_bits(0x7fc0_0001)),
+            canonical_scale_bits(f32::from_bits(0xffc0_0002))
+        );
+        assert_eq!(canonical_scale_bits(-0.0), canonical_scale_bits(0.0));
     }
 }
