@@ -2,8 +2,8 @@ use std::path::Path;
 
 use hikari_ass::load_ass;
 use hikari_hss::{
-    CompileOptions, HssDiagnosticKind, HssSeverity, IncludeError, NoopGeneratorProvider,
-    ParseLimits, ReadOnlyReason, compile_to_ass, parse_hss_with_limits,
+    CompileOptions, HssDiagnosticKind, HssSeverity, IncludeError, IncludeResolver,
+    NoopGeneratorProvider, ParseLimits, ReadOnlyReason, compile_to_ass, parse_hss_with_limits,
 };
 
 use crate::{Problem, ProblemKind, SourceFiles};
@@ -342,6 +342,16 @@ fn describe_problem(problem: &Problem) -> (&'static str, String) {
 
 /// Validates and compile-checks `.hss` source bytes without writing to disk.
 pub fn check_source(source: &[u8], file: &Path, project: Option<&Path>) -> CheckReport {
+    let files = SourceFiles::new(file, project, &[]);
+    check_source_with_resolver(source, file, Some(&files))
+}
+
+/// Validates and compile-checks `.hss` source bytes using an explicit include resolver.
+pub fn check_source_with_resolver(
+    source: &[u8],
+    file: &Path,
+    resolver: Option<&dyn IncludeResolver>,
+) -> CheckReport {
     let parsed = parse_hss_with_limits(source, ParseLimits::default());
     let block_count = parsed.document.blocks.len();
     let mut diagnostics = Vec::with_capacity(parsed.diagnostics.len());
@@ -390,7 +400,6 @@ pub fn check_source(source: &[u8], file: &Path, project: Option<&Path>) -> Check
         };
     }
 
-    let files = SourceFiles::new(file, project, &[]);
     let root_path = file
         .file_name()
         .and_then(|name| name.to_str())
@@ -400,46 +409,42 @@ pub fn check_source(source: &[u8], file: &Path, project: Option<&Path>) -> Check
         ..CompileOptions::default()
     };
 
-    let compiled_lines = match compile_to_ass(
-        &parsed.document,
-        Some(&files),
-        &NoopGeneratorProvider,
-        &options,
-    ) {
-        Ok(ass) => {
-            for diag in ass.diagnostics {
-                let severity = severity_of(diag.severity);
-                let excerpt = (!diag.excerpt.is_empty()).then(|| diag.excerpt.clone());
-                let problem = Problem::in_file(file, source, diag);
+    let compiled_lines =
+        match compile_to_ass(&parsed.document, resolver, &NoopGeneratorProvider, &options) {
+            Ok(ass) => {
+                for diag in ass.diagnostics {
+                    let severity = severity_of(diag.severity);
+                    let excerpt = (!diag.excerpt.is_empty()).then(|| diag.excerpt.clone());
+                    let problem = Problem::in_file(file, source, diag);
+                    let (code, message) = describe_problem(&problem);
+                    let entry = CheckDiagnostic {
+                        line: problem.line,
+                        column: problem.column,
+                        severity,
+                        code: code.to_owned(),
+                        message,
+                        excerpt,
+                    };
+                    if !diagnostics.contains(&entry) {
+                        diagnostics.push(entry);
+                    }
+                }
+                Some(load_ass(&ass.ass_bytes).document.lines().count())
+            }
+            Err(error) => {
+                let problem = Problem::of_compile_error(file, source, error, None);
                 let (code, message) = describe_problem(&problem);
-                let entry = CheckDiagnostic {
+                diagnostics.push(CheckDiagnostic {
                     line: problem.line,
                     column: problem.column,
-                    severity,
+                    severity: CheckSeverity::Error,
                     code: code.to_owned(),
                     message,
-                    excerpt,
-                };
-                if !diagnostics.contains(&entry) {
-                    diagnostics.push(entry);
-                }
+                    excerpt: None,
+                });
+                None
             }
-            Some(load_ass(&ass.ass_bytes).document.lines().count())
-        }
-        Err(error) => {
-            let problem = Problem::of_compile_error(file, source, error, &files);
-            let (code, message) = describe_problem(&problem);
-            diagnostics.push(CheckDiagnostic {
-                line: problem.line,
-                column: problem.column,
-                severity: CheckSeverity::Error,
-                code: code.to_owned(),
-                message,
-                excerpt: None,
-            });
-            None
-        }
-    };
+        };
 
     let valid = !diagnostics
         .iter()

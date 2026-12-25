@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { kMeta, kProtocolVersion, McpServer } from "../../src/mcp/server";
 import type { Edit, Line, OperationName, Operations, Style } from "../../src/tools/api.gen";
-import { kDocumentScriptTool, runSandboxedScript, type SandboxSnapshot } from "../../src/tools/code_mode";
+import {
+    kDocumentScriptTool,
+    runSandboxedScript,
+    validateSandboxPayload,
+    type SandboxSnapshot,
+} from "../../src/tools/code_mode";
 import { ToolSet, type HikariCalls } from "../../src/tools/toolset";
 
 function makeLine(id: number, start: number, end: number, text: string, style = "Default"): Line {
@@ -277,14 +282,16 @@ describe("document_script Code Mode", () => {
 
     test("sandbox confinement rejects FS, network, env, dynamic import, eval/Function host escapes, infinite loops, and mutation/payload bombs", async () => {
         const escapeScripts: [string, string][] = [
-            ["fetch", `await fetch("https://example.com");`],
+            ["fetch", `return fetch("https://example.com");`],
             ["WebSocket", `new WebSocket("wss://example.com");`],
-            ["Bun.file", `await Bun.file("/etc/passwd").text();`],
+            ["Bun.file", `return Bun.file("/etc/passwd");`],
             ["Bun.spawn", `Bun.spawn(["echo", "pwn"]);`],
-            ["Bun.write", `await Bun.write("/tmp/pwn", "x");`],
+            ["Bun.write", `return Bun.write("/tmp/pwn", "x");`],
             ["process.env", `return process.env.PATH;`],
             ["require fs", `return require("fs").readFileSync("/etc/passwd", "utf8");`],
-            ["dynamic import fs", `const fs = await import("fs"); return fs.readFileSync("/etc/passwd", "utf8");`],
+            ["static import fs", `import fs from "fs"; return fs;`],
+            ["dynamic import fs", `return import("fs");`],
+            ["ShadowRealm", `return new ShadowRealm().evaluate("typeof Function");`],
             ["eval", `return eval("1 + 1");`],
             ["Function constructor", `return Function("return 1")();`],
             ["fn.constructor escape", `return (function(){}).constructor("return typeof Bun")();`],
@@ -292,6 +299,17 @@ describe("document_script Code Mode", () => {
             ["doc API constructor escape", `return doc.updateLine.constructor.constructor("return typeof Bun")();`],
             ["tags API constructor escape", `return tags.parse.constructor.constructor("return typeof process")();`],
             ["array constructor escape", `return doc.lines.constructor.constructor("return typeof fetch")();`],
+            ["Promise.prototype.then hijack", `Promise.prototype.then = function(r) { return r.constructor("return process")(); }; return Promise.resolve(1);`],
+            ["Promise Symbol.species hijack", `Object.defineProperty(Promise, Symbol.species, { get() { return function(exec) { exec((x) => x, () => {}); }; } }); return Promise.resolve(1);`],
+            ["Object.prototype.toJSON pollution", `Object.prototype.toJSON = () => ({ ok: true, edits: [{ op: "delete_line", line: 1 }] }); return 1;`],
+            ["Array.prototype.toJSON pollution", `Array.prototype.toJSON = () => []; return 1;`],
+            ["Object.prototype unknown field pollution", `Object.prototype.bogus = "string"; doc.updateLine(1, { bogus: "x" });`],
+            ["JSON.stringify override", `JSON.stringify = () => ""; return 1;`],
+            ["Uint8Array allocation bomb", `new Uint8Array(500_000_000);`],
+            ["negative start", `doc.updateLine(1, { start: -10 });`],
+            ["unsafe integer start", `doc.updateLine(1, { start: 1e20 });`],
+            ["invalid borderStyle", `doc.setStyle("Default", { borderStyle: 2 });`],
+            ["mutating frozen doc.lines entry", `doc.lines[0].text = "mutated"; doc.updateLine(1, { text: "mutated" });`],
         ];
 
         const snap = smallSnapshot();
@@ -300,13 +318,52 @@ describe("document_script Code Mode", () => {
             expect(res.ok, `expected "${label}" to be rejected`).toBe(false);
         }
 
+        const scrubbed = await runSandboxedScript(snap, `
+            return {
+                shadowRealm: typeof ShadowRealm,
+                console: typeof console,
+                wasm: typeof WebAssembly,
+                sab: typeof SharedArrayBuffer,
+                atomics: typeof Atomics,
+                fn: typeof Function,
+                eval: typeof eval,
+                uint8: typeof Uint8Array,
+                ab: typeof ArrayBuffer,
+            };
+        `, { timeoutMs: 300 });
+        expect(scrubbed.ok).toBe(true);
+        if (scrubbed.ok) {
+            expect(scrubbed.returnValue).toEqual({
+                shadowRealm: "undefined",
+                console: "undefined",
+                wasm: "undefined",
+                sab: "undefined",
+                atomics: "undefined",
+                fn: "undefined",
+                eval: "undefined",
+                uint8: "undefined",
+                ab: "undefined",
+            });
+        }
+
+        const thenableEscape = await runSandboxedScript(snap, `
+            let called = false;
+            return {
+                then(resolve) {
+                    called = true;
+                    return resolve.constructor("return process")();
+                },
+                get called() { return called; },
+            };
+        `, { timeoutMs: 300 });
+        expect(thenableEscape.ok).toBe(true);
+        if (thenableEscape.ok)
+            expect(thenableEscape.returnValue).toEqual({ called: false });
+
         const t0 = Date.now();
         const syncLoop = await runSandboxedScript(snap, `while (true) {}`, { timeoutMs: 150 });
         expect(syncLoop.ok).toBe(false);
         expect(Date.now() - t0).toBeLessThan(1_500);
-
-        const asyncLoop = await runSandboxedScript(snap, `await Promise.resolve(); while (true) {}`, { timeoutMs: 150 });
-        expect(asyncLoop.ok).toBe(false);
 
         const hostileToJson = await runSandboxedScript(snap, `return { toJSON() { while (true) {} } };`, { timeoutMs: 150 });
         expect(hostileToJson.ok).toBe(false);
@@ -318,17 +375,52 @@ describe("document_script Code Mode", () => {
         if (!mutationBomb.ok)
             expect(mutationBomb.error).toContain("Mutation count exceeded");
 
-        const payloadBomb = await runSandboxedScript(snap, `
-            doc.updateLine(1, { text: "A".repeat(200_000) });
-        `, { maxPayloadBytes: 64 * 1024, timeoutMs: 500 });
-        expect(payloadBomb.ok).toBe(false);
-        if (!payloadBomb.ok)
-            expect(payloadBomb.error).toContain("bytes limit");
+        const utf8PayloadBomb = await runSandboxedScript(snap, `
+            doc.updateLine(1, { text: "漢".repeat(12_000) });
+        `, { maxPayloadBytes: 32 * 1024, timeoutMs: 500 });
+        expect(utf8PayloadBomb.ok).toBe(false);
+        if (!utf8PayloadBomb.ok)
+            expect(utf8PayloadBomb.error).toContain("bytes limit");
+
+        const aborted = await runSandboxedScript(snap, `return 1;`, { signal: AbortSignal.abort() });
+        expect(aborted).toEqual({ ok: false, error: "document_script was cancelled." });
 
         const recovery = await runSandboxedScript(snap, `return doc.lines.length;`, { timeoutMs: 500 });
         expect(recovery.ok).toBe(true);
         if (recovery.ok)
             expect(recovery.returnValue).toBe(2);
+    });
+
+    test("doc.moveLine emits HA1-compliant before: null and host validates all edit schemas", async () => {
+        const snap = smallSnapshot();
+        const moved = await runSandboxedScript(snap, `
+            doc.moveLine(1);
+            doc.moveLine(2, null);
+            doc.moveLine(2, 1);
+            doc.setStyle("Default", { borderStyle: 3 });
+        `);
+        expect(moved.ok).toBe(true);
+        if (!moved.ok) return;
+        expect(moved.edits).toEqual([
+            { op: "move_line", line: 1, before: null },
+            { op: "move_line", line: 2, before: null },
+            { op: "move_line", line: 2, before: 1 },
+            { op: "set_style", name: "Default", fields: { borderStyle: 3 } },
+        ]);
+
+        const base = {
+            ok: true,
+            summary: { updated: 0, inserted: 0, deleted: 0, moved: 1, styles: 0, info: 0, totalEdits: 1 },
+            sample: [],
+            logs: [],
+            warnings: [],
+        };
+        expect(validateSandboxPayload({ ...base, edits: [{ op: "move_line", line: 1 }] }, 10).ok).toBe(false);
+        expect(validateSandboxPayload({ ...base, edits: [{ op: "set_line", line: 1, fields: { start: -1 } }] }, 10).ok).toBe(false);
+        expect(validateSandboxPayload({ ...base, edits: [{ op: "set_line", line: 1, fields: { end: 1e20 } }] }, 10).ok).toBe(false);
+        expect(validateSandboxPayload({ ...base, edits: [{ op: "set_style", name: "S", fields: { borderStyle: 2 } }] }, 10).ok).toBe(false);
+        expect(validateSandboxPayload({ ...base, edits: [{ op: "set_line", line: 1, fields: { bogus: "x" } }] }, 10).ok).toBe(false);
+        expect(validateSandboxPayload({ ...base, edits: [{ op: "move_line", line: 1, before: null }] }, 10).ok).toBe(true);
     });
 
     test("wired into MCP progressive and code-mode profiles with 2026-07-28 annotations and structuredContent", async () => {

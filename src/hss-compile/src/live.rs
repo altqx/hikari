@@ -95,7 +95,7 @@ impl LiveLines {
                 job.file,
                 &save.bytes,
                 error,
-                &files,
+                Some(&files),
             )],
             reasons: Vec::new(),
         };

@@ -11,11 +11,16 @@ export const kMaxScriptBytes = 256 * 1024;
 export const kMaxLogs = 200;
 export const kMaxLogBytes = 64 * 1024;
 export const kMaxSampleEntries = 20;
+export const kMaxSnapshotLines = 200_000;
+export const kMaxSnapshotStyles = 10_000;
+export const kMaxTimeMs = 9_000_000_000_000;
+const kMinInt32 = -2_147_483_648;
+const kMaxInt32 = 2_147_483_647;
 const kPageSize = 5_000;
 
 export const kDocumentScriptTool: Tool = tool(
     "document_script",
-    "Sandboxed JS/TS (no I/O, 2s) with doc, tags, time, log for atomic bulk edits.",
+    "Sandboxed sync JS/TS (no I/O, 2s) with doc, tags, time, log for atomic bulk edits.",
     {
         type: "object",
         properties: {
@@ -45,8 +50,10 @@ export const kDocumentScriptTool: Tool = tool(
                 changed: { type: "boolean" },
                 summary: { type: "object" },
                 sample: { type: "array" },
+                inserted: { type: "array" },
                 logs: { type: "array" },
                 warnings: { type: "array" },
+                returnValue: {},
             },
             required: ["revision", "dry_run", "applied", "changed", "summary", "sample", "logs", "warnings"],
         },
@@ -92,32 +99,122 @@ export type SandboxRunResult = SandboxRunSuccess | SandboxRunError;
 const kSandboxBootstrapSource = String.raw`
 (function () {
     "use strict";
-    const snapshot = JSON.parse(__hikari_snapshot_json__);
-    const limits = JSON.parse(__hikari_limits_json__);
+    const safeJsonStringify = JSON.stringify;
+    const safeJsonParse = JSON.parse;
+    const safeHasOwn = Object.prototype.hasOwnProperty;
+    const safeObjectKeys = Object.keys;
+    const safeObjectCreate = Object.create;
+    const safeObjectFreeze = Object.freeze;
+    const safeObjectDefineProperty = Object.defineProperty;
+    const safeObjectGetOwnPropertyNames = Object.getOwnPropertyNames;
+    const safeObjectGetOwnPropertySymbols = Object.getOwnPropertySymbols;
+    const safeObjectGetPrototypeOf = Object.getPrototypeOf;
+    const safeArrayIsArray = Array.isArray;
+    const safeArrayPush = Array.prototype.push;
+    const safeNumberIsSafeInteger = Number.isSafeInteger;
+    const safeNumberIsFinite = Number.isFinite;
+    const safeNumber = Number;
+    const safeMath = Math;
+    const safeString = String;
+    const safeTypeError = TypeError;
+    const safeRangeError = RangeError;
+    const safeRegExp = RegExp;
+    const safeMap = Map;
+    const safeSet = Set;
+    const safeFnProto = safeObjectGetPrototypeOf(function () {});
+    const safeAsyncFnProto = safeObjectGetPrototypeOf(async function () {});
+    const safeGenFnProto = safeObjectGetPrototypeOf(function* () {});
+    const safeAsyncGenFnProto = safeObjectGetPrototypeOf(async function* () {});
+
+    const snapshot = safeJsonParse(__hikari_snapshot_json__);
+    const limits = safeJsonParse(__hikari_limits_json__);
     delete globalThis.__hikari_snapshot_json__;
     delete globalThis.__hikari_limits_json__;
 
-    for (const key of ["WebAssembly", "SharedArrayBuffer", "Atomics", "eval", "Function"]) {
+    const ALLOWED_GLOBALS = new safeSet([
+        "globalThis", "undefined", "NaN", "Infinity",
+        "isFinite", "isNaN", "parseFloat", "parseInt",
+        "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent",
+        "Object", "Array", "Boolean", "Number", "BigInt", "String", "Symbol",
+        "Math", "Date", "RegExp", "JSON", "Map", "Set", "WeakMap", "WeakSet",
+        "Error", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError",
+        "Promise", "Intl",
+    ]);
+
+    function scrubKey(key) {
         try { delete globalThis[key]; } catch {}
+        if (key in globalThis) {
+            try {
+                safeObjectDefineProperty(globalThis, key, {
+                    value: undefined,
+                    writable: false,
+                    configurable: false,
+                    enumerable: false,
+                });
+            } catch {}
+        }
     }
 
-    const ALLOWED_LINE_FIELDS = Object.freeze({
+    for (const key of safeObjectGetOwnPropertyNames(globalThis)) {
+        if (!ALLOWED_GLOBALS.has(key)) scrubKey(key);
+    }
+    for (const sym of safeObjectGetOwnPropertySymbols(globalThis)) {
+        scrubKey(sym);
+    }
+    for (const key of [
+        "ShadowRealm", "console", "WebAssembly", "SharedArrayBuffer", "Atomics",
+        "eval", "Function", "Proxy", "Reflect", "ArrayBuffer", "DataView",
+        "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
+        "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array",
+        "BigInt64Array", "BigUint64Array", "FinalizationRegistry", "WeakRef",
+    ]) {
+        scrubKey(key);
+    }
+
+    const MAX_TIME_MS = limits.maxTimeMs;
+    const MIN_INT32 = -2147483648;
+    const MAX_INT32 = 2147483647;
+
+    function utf8ByteLength(str) {
+        let bytes = 0;
+        for (let i = 0; i < str.length; i++) {
+            const code = str.charCodeAt(i);
+            if (code < 0x80) {
+                bytes += 1;
+            } else if (code < 0x800) {
+                bytes += 2;
+            } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+                const next = str.charCodeAt(i + 1);
+                if (next >= 0xdc00 && next <= 0xdfff) {
+                    bytes += 4;
+                    i++;
+                } else {
+                    bytes += 3;
+                }
+            } else {
+                bytes += 3;
+            }
+        }
+        return bytes;
+    }
+
+    const ALLOWED_LINE_FIELDS = safeObjectFreeze(Object.assign(safeObjectCreate(null), {
         comment: "boolean",
         unconfirmed: "boolean",
-        layer: "integer",
-        start: "integer",
-        end: "integer",
+        layer: "int32",
+        start: "time",
+        end: "time",
         style: "string",
         actor: "string",
-        marginL: "integer",
-        marginR: "integer",
-        marginV: "integer",
+        marginL: "int32",
+        marginR: "int32",
+        marginV: "int32",
         effect: "string",
         text: "string",
         translation: "string",
-    });
+    }));
 
-    const ALLOWED_STYLE_FIELDS = Object.freeze({
+    const ALLOWED_STYLE_FIELDS = safeObjectFreeze(Object.assign(safeObjectCreate(null), {
         name: "string",
         fontname: "string",
         fontsize: "string",
@@ -133,7 +230,7 @@ const kSandboxBootstrapSource = String.raw`
         scaleY: "string",
         spacing: "string",
         angle: "string",
-        borderStyle: "integer",
+        borderStyle: "borderStyle",
         outline: "string",
         shadow: "string",
         alignment: "string",
@@ -141,9 +238,9 @@ const kSandboxBootstrapSource = String.raw`
         marginR: "string",
         marginV: "string",
         encoding: "string",
-    });
+    }));
 
-    const ASS_TAG_NAMES = [
+    const ASS_TAG_NAMES = safeObjectFreeze([
         "distort", "moves3", "jitter", "alpha", "xbord", "ybord", "xshad", "yshad",
         "iclip", "mover", "1img", "2img", "3img", "4img", "blur", "bord", "shad",
         "fscx", "fscy", "fsvp", "fade", "move", "clip", "rndx", "rndy", "rndz",
@@ -151,7 +248,7 @@ const kSandboxBootstrapSource = String.raw`
         "fsp", "frx", "fry", "frz", "frs", "fax", "fay", "fad", "pos", "org", "pbo", "rnd",
         "1c", "2c", "3c", "4c", "1a", "2a", "3a", "4a", "an", "be", "fn", "fs", "fr", "fe", "kf", "ko", "kt",
         "a", "b", "c", "i", "k", "K", "p", "q", "r", "s", "t", "u", "z",
-    ];
+    ]);
 
     function matchTagName(content, start, end) {
         const rest = content.slice(start, end);
@@ -203,9 +300,9 @@ const kSandboxBootstrapSource = String.raw`
         return items;
     }
 
-    const tags = Object.freeze({
+    const tags = safeObjectFreeze({
         parse(text) {
-            if (typeof text !== "string") throw new TypeError("tags.parse expects a string");
+            if (typeof text !== "string") throw new safeTypeError("tags.parse expects a string");
             const segments = [];
             let i = 0;
             while (i < text.length) {
@@ -226,21 +323,21 @@ const kSandboxBootstrapSource = String.raw`
             return segments;
         },
         format(segments) {
-            if (!Array.isArray(segments)) throw new TypeError("tags.format expects an array of segments");
+            if (!safeArrayIsArray(segments)) throw new safeTypeError("tags.format expects an array of segments");
             let out = "";
             for (let i = 0; i < segments.length; i++) {
                 const seg = segments[i];
-                if (!seg || typeof seg !== "object") throw new TypeError("Invalid segment at index " + i);
+                if (!seg || typeof seg !== "object") throw new safeTypeError("Invalid segment at index " + i);
                 if (seg.type === "text") {
-                    out += String(seg.text ?? "");
+                    out += safeString(seg.text ?? "");
                 } else if (seg.type === "block") {
-                    const items = Array.isArray(seg.items) ? seg.items : [];
+                    const items = safeArrayIsArray(seg.items) ? seg.items : [];
                     if (items.length === 0) continue;
                     let inner = "";
                     for (let j = 0; j < items.length; j++) {
                         const item = items[j];
-                        if (item.type === "comment") inner += String(item.text ?? "");
-                        else if (item.type === "tag") inner += "\\" + String(item.name ?? "") + String(item.value ?? "");
+                        if (item.type === "comment") inner += safeString(item.text ?? "");
+                        else if (item.type === "tag") inner += "\\" + safeString(item.name ?? "") + safeString(item.value ?? "");
                     }
                     out += "{" + inner + "}";
                 }
@@ -251,7 +348,7 @@ const kSandboxBootstrapSource = String.raw`
             return tags.parse(text).filter((s) => s.type === "text").map((s) => s.text).join("");
         },
         get(text, tagName) {
-            const clean = String(tagName).replace(/^\\+/, "");
+            const clean = safeString(tagName).replace(/^\\+/, "");
             let found = null;
             for (const seg of tags.parse(text)) {
                 if (seg.type !== "block") continue;
@@ -262,8 +359,8 @@ const kSandboxBootstrapSource = String.raw`
             return found;
         },
         set(text, tagName, value) {
-            const clean = String(tagName).replace(/^\\+/, "");
-            const val = String(value);
+            const clean = safeString(tagName).replace(/^\\+/, "");
+            const val = safeString(value);
             const segments = tags.parse(text);
             let replaced = false;
             for (const seg of segments) {
@@ -285,7 +382,7 @@ const kSandboxBootstrapSource = String.raw`
             return tags.format(segments);
         },
         remove(text, tagName) {
-            const clean = String(tagName).replace(/^\\+/, "");
+            const clean = safeString(tagName).replace(/^\\+/, "");
             const segments = tags.parse(text);
             for (const seg of segments) {
                 if (seg.type === "block") {
@@ -296,36 +393,36 @@ const kSandboxBootstrapSource = String.raw`
         },
     });
 
-    const time = Object.freeze({
+    const time = safeObjectFreeze({
         parseMs(raw) {
-            if (typeof raw !== "string") throw new TypeError("time.parseMs expects an ASS timestamp string");
+            if (typeof raw !== "string") throw new safeTypeError("time.parseMs expects an ASS timestamp string");
             const m = /^(\d+):([0-5]\d):([0-5]\d)(?:\.(\d{1,3}))?$/.exec(raw.trim());
-            if (!m) throw new RangeError("Invalid ASS timestamp: " + raw);
-            const h = Number(m[1]);
-            const min = Number(m[2]);
-            const sec = Number(m[3]);
-            const frac = m[4] ? Number(m[4].padEnd(3, "0")) : 0;
+            if (!m) throw new safeRangeError("Invalid ASS timestamp: " + raw);
+            const h = safeNumber(m[1]);
+            const min = safeNumber(m[2]);
+            const sec = safeNumber(m[3]);
+            const frac = m[4] ? safeNumber(m[4].padEnd(3, "0")) : 0;
             return ((h * 60 + min) * 60 + sec) * 1000 + frac;
         },
         formatMs(ms) {
-            if (typeof ms !== "number" || !Number.isFinite(ms)) throw new TypeError("time.formatMs expects a finite number");
-            const clamped = Math.max(0, Math.round(ms / 10) * 10);
-            const cs = Math.floor((clamped % 1000) / 10);
-            const totalSec = Math.floor(clamped / 1000);
+            if (typeof ms !== "number" || !safeNumberIsFinite(ms)) throw new safeTypeError("time.formatMs expects a finite number");
+            const clamped = safeMath.max(0, safeMath.round(ms / 10) * 10);
+            const cs = safeMath.floor((clamped % 1000) / 10);
+            const totalSec = safeMath.floor(clamped / 1000);
             const sec = totalSec % 60;
-            const totalMin = Math.floor(totalSec / 60);
+            const totalMin = safeMath.floor(totalSec / 60);
             const min = totalMin % 60;
-            const hours = Math.floor(totalMin / 60);
-            return hours + ":" + String(min).padStart(2, "0") + ":" + String(sec).padStart(2, "0") + "." + String(cs).padStart(2, "0");
+            const hours = safeMath.floor(totalMin / 60);
+            return hours + ":" + safeString(min).padStart(2, "0") + ":" + safeString(sec).padStart(2, "0") + "." + safeString(cs).padStart(2, "0");
         },
         snapToKeyframe(ms, keyframes, thresholdMs) {
-            if (!Array.isArray(keyframes) || keyframes.length === 0) return ms;
+            if (!safeArrayIsArray(keyframes) || keyframes.length === 0) return ms;
             const threshold = typeof thresholdMs === "number" ? thresholdMs : 150;
             let best = ms;
             let bestDiff = threshold + 1;
             for (let i = 0; i < keyframes.length; i++) {
                 const kf = keyframes[i];
-                const diff = Math.abs(kf - ms);
+                const diff = safeMath.abs(kf - ms);
                 if (diff <= threshold && diff < bestDiff) {
                     best = kf;
                     bestDiff = diff;
@@ -335,18 +432,18 @@ const kSandboxBootstrapSource = String.raw`
         },
     });
 
-    const lines = snapshot.lines.map((l) => ({ ...l }));
-    const lineById = new Map();
-    const originalById = new Map();
+    const lines = snapshot.lines.map((l) => safeObjectFreeze({ ...l }));
+    const lineById = new safeMap();
+    const originalById = new safeMap();
     for (const l of lines) {
         lineById.set(l.id, l);
-        originalById.set(l.id, { ...l });
+        originalById.set(l.id, l);
     }
-    const styles = snapshot.styles.map((s) => ({ ...s }));
-    const info = snapshot.info.map((entry) => ({ ...entry }));
-    const selection = Object.freeze({
+    const styles = snapshot.styles.map((s) => safeObjectFreeze({ ...s }));
+    const info = snapshot.info.map((entry) => safeObjectFreeze({ ...entry }));
+    const selection = safeObjectFreeze({
         active: snapshot.selection.active,
-        selected: Object.freeze(snapshot.selection.selected.slice()),
+        selected: safeObjectFreeze(snapshot.selection.selected.slice()),
     });
 
     const edits = [];
@@ -360,38 +457,53 @@ const kSandboxBootstrapSource = String.raw`
     function accountBytes(delta) {
         payloadBytes += delta;
         if (payloadBytes > limits.maxPayloadBytes) {
-            throw new RangeError("Mutation payload exceeded " + limits.maxPayloadBytes + " bytes limit.");
+            throw new safeRangeError("Mutation payload exceeded " + limits.maxPayloadBytes + " bytes limit.");
         }
     }
 
     function pushEdit(edit, sampleEntry) {
         if (edits.length >= limits.maxMutations) {
-            throw new RangeError("Mutation count exceeded limit of " + limits.maxMutations + " edits.");
+            throw new safeRangeError("Mutation count exceeded limit of " + limits.maxMutations + " edits.");
         }
-        accountBytes(JSON.stringify(edit).length);
-        edits.push(edit);
+        accountBytes(utf8ByteLength(safeJsonStringify(edit)));
+        safeArrayPush.call(edits, edit);
         summary.totalEdits++;
         if (sampleEntry && sample.length < limits.maxSampleEntries) {
-            sample.push(sampleEntry);
+            safeArrayPush.call(sample, sampleEntry);
         }
     }
 
     function checkFields(fields, spec, kind) {
-        if (!fields || typeof fields !== "object" || Array.isArray(fields)) {
-            throw new TypeError(kind + " fields must be a plain object.");
+        if (!fields || typeof fields !== "object" || safeArrayIsArray(fields)) {
+            throw new safeTypeError(kind + " fields must be a plain object.");
         }
-        const out = {};
-        for (const [key, value] of Object.entries(fields)) {
+        const out = safeObjectCreate(null);
+        const keys = safeObjectKeys(fields);
+        for (let i = 0; i < keys.length; i++) {
+            const key = keys[i];
+            if (!safeHasOwn.call(spec, key)) throw new safeRangeError("Unknown " + kind + " field: " + key);
             const expected = spec[key];
-            if (!expected) throw new RangeError("Unknown " + kind + " field: " + key);
+            const value = fields[key];
             if (expected === "boolean" && typeof value !== "boolean") {
-                throw new TypeError(kind + " field " + key + " must be a boolean.");
+                throw new safeTypeError(kind + " field " + key + " must be a boolean.");
             }
-            if (expected === "integer" && (typeof value !== "number" || !Number.isInteger(value))) {
-                throw new TypeError(kind + " field " + key + " must be an integer.");
+            if (expected === "time") {
+                if (typeof value !== "number" || !safeNumberIsSafeInteger(value) || value < 0 || value > MAX_TIME_MS) {
+                    throw new safeRangeError(kind + " field " + key + " must be a non-negative safe integer <= " + MAX_TIME_MS + ".");
+                }
+            }
+            if (expected === "int32") {
+                if (typeof value !== "number" || !safeNumberIsSafeInteger(value) || value < MIN_INT32 || value > MAX_INT32) {
+                    throw new safeRangeError(kind + " field " + key + " must be a 32-bit integer.");
+                }
+            }
+            if (expected === "borderStyle") {
+                if (value !== 1 && value !== 3 && value !== 4) {
+                    throw new safeRangeError("style field borderStyle must be 1, 3, or 4.");
+                }
             }
             if (expected === "string" && typeof value !== "string") {
-                throw new TypeError(kind + " field " + key + " must be a string.");
+                throw new safeTypeError(kind + " field " + key + " must be a string.");
             }
             out[key] = value;
         }
@@ -400,23 +512,24 @@ const kSandboxBootstrapSource = String.raw`
 
     function formatArg(arg) {
         if (typeof arg === "string") return arg;
-        try { return JSON.stringify(arg); } catch { return String(arg); }
+        try { return safeJsonStringify(arg); } catch { return safeString(arg); }
     }
 
     function log(...args) {
         if (logs.length >= limits.maxLogs) return;
         const text = args.map(formatArg).join(" ");
-        if (logBytes + text.length > limits.maxLogBytes) return;
-        logBytes += text.length;
-        logs.push(text);
+        const bytes = utf8ByteLength(text);
+        if (logBytes + bytes > limits.maxLogBytes) return;
+        logBytes += bytes;
+        safeArrayPush.call(logs, text);
     }
 
-    const doc = Object.freeze({
+    const doc = safeObjectFreeze({
         document: snapshot.document,
         revision: snapshot.revision,
-        get lines() { return lines; },
-        get styles() { return styles; },
-        get info() { return info; },
+        get lines() { return lines.slice(); },
+        get styles() { return styles.slice(); },
+        get info() { return info.slice(); },
         selection,
         getLine(id) {
             return lineById.get(id);
@@ -430,8 +543,8 @@ const kSandboxBootstrapSource = String.raw`
             }
             const f = filterOrPredicate;
             const re = typeof f.regex === "string"
-                ? new RegExp(f.regex, f.ignoreCase ? "i" : "")
-                : (f.regex instanceof RegExp ? f.regex : null);
+                ? new safeRegExp(f.regex, f.ignoreCase ? "i" : "")
+                : (f.regex instanceof safeRegExp ? f.regex : null);
             return lines.filter((line) => {
                 if (f.style !== undefined && line.style !== f.style) return false;
                 if (f.actor !== undefined && line.actor !== f.actor) return false;
@@ -439,10 +552,10 @@ const kSandboxBootstrapSource = String.raw`
                 if (f.comment !== undefined && line.comment !== f.comment) return false;
                 if (f.from !== undefined && line.end <= f.from) return false;
                 if (f.to !== undefined && line.start >= f.to) return false;
-                const fieldVal = String(line[f.in || "text"] ?? "");
+                const fieldVal = safeString(line[f.in || "text"] ?? "");
                 if (f.text !== undefined) {
                     const hay = f.ignoreCase ? fieldVal.toLowerCase() : fieldVal;
-                    const needle = f.ignoreCase ? String(f.text).toLowerCase() : String(f.text);
+                    const needle = f.ignoreCase ? safeString(f.text).toLowerCase() : safeString(f.text);
                     if (!hay.includes(needle)) return false;
                 }
                 if (re && !re.test(fieldVal)) return false;
@@ -450,22 +563,30 @@ const kSandboxBootstrapSource = String.raw`
             });
         },
         updateLine(id, fields) {
-            if (typeof id !== "number" || !Number.isInteger(id)) throw new TypeError("updateLine id must be an integer.");
+            if (typeof id !== "number" || !safeNumberIsSafeInteger(id) || id < 1) {
+                throw new safeTypeError("updateLine id must be a positive integer.");
+            }
             const existing = lineById.get(id);
-            if (!existing) throw new RangeError("No line has id " + id + ".");
+            if (!existing) throw new safeRangeError("No line has id " + id + ".");
             const clean = checkFields(fields, ALLOWED_LINE_FIELDS, "line");
-            const before = {};
-            const after = {};
+            const before = safeObjectCreate(null);
+            const after = safeObjectCreate(null);
             let changed = false;
-            for (const [k, v] of Object.entries(clean)) {
+            const keys = safeObjectKeys(clean);
+            for (let i = 0; i < keys.length; i++) {
+                const k = keys[i];
+                const v = clean[k];
                 if (existing[k] !== v) {
                     before[k] = existing[k];
                     after[k] = v;
-                    existing[k] = v;
                     changed = true;
                 }
             }
             if (!changed) return false;
+            const updated = safeObjectFreeze({ ...existing, ...after });
+            lineById.set(id, updated);
+            const idx = lines.findIndex((l) => l.id === id);
+            if (idx >= 0) lines[idx] = updated;
             summary.updated++;
             pushEdit({ op: "set_line", line: id, fields: after }, { op: "set_line", line: id, before, after });
             return true;
@@ -483,11 +604,11 @@ const kSandboxBootstrapSource = String.raw`
             const clean = checkFields(fieldsObj, ALLOWED_LINE_FIELDS, "line");
             const edit = { op: "insert_line", fields: clean };
             if (position && typeof position === "object") {
-                if (typeof position.after === "number" && Number.isInteger(position.after)) {
-                    if (!lineById.has(position.after)) throw new RangeError("No line has id " + position.after + ".");
+                if (typeof position.after === "number" && safeNumberIsSafeInteger(position.after) && position.after >= 1) {
+                    if (!lineById.has(position.after)) throw new safeRangeError("No line has id " + position.after + ".");
                     edit.after = position.after;
-                } else if (typeof position.before === "number" && Number.isInteger(position.before)) {
-                    if (!lineById.has(position.before)) throw new RangeError("No line has id " + position.before + ".");
+                } else if (typeof position.before === "number" && safeNumberIsSafeInteger(position.before) && position.before >= 1) {
+                    if (!lineById.has(position.before)) throw new safeRangeError("No line has id " + position.before + ".");
                     edit.before = position.before;
                 }
             }
@@ -501,9 +622,11 @@ const kSandboxBootstrapSource = String.raw`
             return true;
         },
         deleteLine(id) {
-            if (typeof id !== "number" || !Number.isInteger(id)) throw new TypeError("deleteLine id must be an integer.");
+            if (typeof id !== "number" || !safeNumberIsSafeInteger(id) || id < 1) {
+                throw new safeTypeError("deleteLine id must be a positive integer.");
+            }
             const existing = lineById.get(id);
-            if (!existing) throw new RangeError("No line has id " + id + ".");
+            if (!existing) throw new safeRangeError("No line has id " + id + ".");
             lineById.delete(id);
             const idx = lines.findIndex((l) => l.id === id);
             if (idx >= 0) lines.splice(idx, 1);
@@ -516,12 +639,14 @@ const kSandboxBootstrapSource = String.raw`
             return true;
         },
         moveLine(id, beforeId) {
-            if (typeof id !== "number" || !Number.isInteger(id)) throw new TypeError("moveLine id must be an integer.");
-            if (!lineById.has(id)) throw new RangeError("No line has id " + id + ".");
-            const edit = { op: "move_line", line: id };
+            if (typeof id !== "number" || !safeNumberIsSafeInteger(id) || id < 1) {
+                throw new safeTypeError("moveLine id must be a positive integer.");
+            }
+            if (!lineById.has(id)) throw new safeRangeError("No line has id " + id + ".");
+            const edit = { op: "move_line", line: id, before: null };
             if (beforeId !== undefined && beforeId !== null) {
-                if (typeof beforeId !== "number" || !Number.isInteger(beforeId) || !lineById.has(beforeId)) {
-                    throw new RangeError("No line has id " + beforeId + ".");
+                if (typeof beforeId !== "number" || !safeNumberIsSafeInteger(beforeId) || beforeId < 1 || !lineById.has(beforeId)) {
+                    throw new safeRangeError("No line has id " + beforeId + ".");
                 }
                 edit.before = beforeId;
             }
@@ -530,7 +655,7 @@ const kSandboxBootstrapSource = String.raw`
             return true;
         },
         setStyle(name, fields) {
-            if (typeof name !== "string" || name.length === 0) throw new TypeError("setStyle name must be a non-empty string.");
+            if (typeof name !== "string" || name.length === 0) throw new safeTypeError("setStyle name must be a non-empty string.");
             const clean = checkFields(fields ?? {}, ALLOWED_STYLE_FIELDS, "style");
             summary.styles++;
             const edit = { op: "set_style", name, fields: clean };
@@ -538,36 +663,40 @@ const kSandboxBootstrapSource = String.raw`
             return true;
         },
         deleteStyle(name) {
-            if (typeof name !== "string" || name.length === 0) throw new TypeError("deleteStyle name must be a non-empty string.");
+            if (typeof name !== "string" || name.length === 0) throw new safeTypeError("deleteStyle name must be a non-empty string.");
             summary.styles++;
             const edit = { op: "delete_style", name };
             pushEdit(edit, edit);
             return true;
         },
         setInfo(key, value) {
-            if (typeof key !== "string" || key.length === 0) throw new TypeError("setInfo key must be a non-empty string.");
-            const edit = { op: "set_info", key, value: value === null || value === undefined ? null : String(value) };
+            if (typeof key !== "string" || key.length === 0) throw new safeTypeError("setInfo key must be a non-empty string.");
+            const edit = { op: "set_info", key, value: value === null || value === undefined ? null : safeString(value) };
             summary.info++;
             pushEdit(edit, edit);
             return true;
         },
         warn(message) {
-            if (warnings.length < limits.maxLogs) warnings.push(String(message));
+            if (warnings.length < limits.maxLogs) safeArrayPush.call(warnings, safeString(message));
         },
     });
-
-    const safeJsonStringify = JSON.stringify;
-    const safeJsonParse = JSON.parse;
-    const safePromiseThen = Promise.prototype.then;
 
     function formatError(err) {
         try {
             if (err && typeof err === "object" && typeof err.message === "string" && err.message.length > 0) {
                 return typeof err.name === "string" && err.name.length > 0 ? err.name + ": " + err.message : err.message;
             }
-            return String(err);
+            return safeString(err);
         } catch {
             return "Script threw an unprintable error.";
+        }
+    }
+
+    function fail(err) {
+        try {
+            return safeJsonStringify({ ok: false, error: formatError(err) });
+        } catch {
+            return '{"ok":false,"error":"Script failed inside sandbox."}';
         }
     }
 
@@ -578,11 +707,11 @@ const kSandboxBootstrapSource = String.raw`
                 try {
                     const encoded = safeJsonStringify(returnValue);
                     if (encoded !== undefined) {
-                        accountBytes(encoded.length);
+                        accountBytes(utf8ByteLength(encoded));
                         safeReturn = safeJsonParse(encoded);
                     }
                 } catch {
-                    safeReturn = String(returnValue);
+                    safeReturn = safeString(returnValue);
                 }
             }
             const out = safeJsonStringify({
@@ -594,24 +723,34 @@ const kSandboxBootstrapSource = String.raw`
                 warnings,
                 ...(safeReturn !== undefined ? { returnValue: safeReturn } : {}),
             });
-            if (out.length > limits.maxPayloadBytes) {
+            if (utf8ByteLength(out) > limits.maxPayloadBytes) {
                 return safeJsonStringify({ ok: false, error: "Script output exceeded " + limits.maxPayloadBytes + " bytes limit." });
             }
             return out;
         } catch (err) {
-            return safeJsonStringify({ ok: false, error: formatError(err) });
+            return fail(err);
         }
     }
 
-    function fail(err) {
-        return safeJsonStringify({ ok: false, error: formatError(err) });
+    for (const target of [
+        Object, Object.prototype, Array, Array.prototype, String, String.prototype,
+        Number, Number.prototype, Boolean, Boolean.prototype, RegExp, RegExp.prototype,
+        Map, Map.prototype, Set, Set.prototype, WeakMap, WeakMap.prototype, WeakSet, WeakSet.prototype,
+        Date, Date.prototype, Math, JSON, Symbol, Symbol.prototype, BigInt, BigInt.prototype,
+        Promise, Promise.prototype, Intl,
+        Error, Error.prototype, TypeError, TypeError.prototype, RangeError, RangeError.prototype,
+        SyntaxError, SyntaxError.prototype, ReferenceError, ReferenceError.prototype,
+        URIError, URIError.prototype, AggregateError, AggregateError.prototype,
+        safeFnProto, safeAsyncFnProto, safeGenFnProto, safeAsyncGenFnProto,
+    ]) {
+        try { safeObjectFreeze(target); } catch {}
     }
 
-    Object.defineProperty(globalThis, "__hikari_invoke__", {
+    safeObjectDefineProperty(globalThis, "__hikari_invoke__", {
         value: function (userFn) {
             try {
-                const promise = userFn(doc, tags, time, log);
-                return safePromiseThen.call(promise, finalize, fail);
+                const value = userFn(doc, tags, time, log);
+                return finalize(value);
             } catch (err) {
                 return fail(err);
             }
@@ -627,8 +766,22 @@ const kWorkerSource = `
 "use strict";
 const vm = require("node:vm");
 const send = self.postMessage.bind(self);
+const HostError = Error;
+const defineProp = Object.defineProperty;
 
-self.onmessage = async (event) => {
+for (const key of [
+    "fetch", "WebSocket", "Worker", "XMLHttpRequest", "importScripts",
+    "ShadowRealm", "Bun", "process", "require", "eval", "Function",
+    "SharedArrayBuffer", "Atomics", "WebAssembly", "EventSource",
+    "ReadableStream", "WritableStream", "TransformStream", "global",
+]) {
+    try { delete globalThis[key]; } catch {}
+    if (key in globalThis) {
+        try { defineProp(globalThis, key, { value: undefined, writable: false, configurable: false }); } catch {}
+    }
+}
+
+self.onmessage = (event) => {
     const { snapshotJson, limitsJson, bootstrapSource, scriptJs, timeoutMs } = event.data;
     try {
         const ctx = vm.createContext(Object.create(null), {
@@ -639,15 +792,16 @@ self.onmessage = async (event) => {
         vm.runInContext(bootstrapSource, ctx, { timeout: Math.min(timeoutMs, 2000) });
 
         const runner = "__hikari_invoke__((" + scriptJs + "))";
-        const resultOrPromise = vm.runInContext(runner, ctx, { timeout: timeoutMs });
-        const serialized = typeof resultOrPromise === "string" ? resultOrPromise : await resultOrPromise;
+        const serialized = vm.runInContext(runner, ctx, { timeout: timeoutMs });
         if (typeof serialized !== "string") {
             send({ ok: false, error: "Sandbox returned invalid payload." });
             return;
         }
         send({ ok: true, json: serialized });
     } catch (error) {
-        const message = error instanceof Error ? (error.message || String(error)) : String(error);
+        const message = error instanceof HostError && typeof error.message === "string" && error.message.length > 0
+            ? error.message
+            : "Script execution failed inside sandbox.";
         send({ ok: false, error: message });
     }
 };
@@ -655,8 +809,223 @@ self.onmessage = async (event) => {
 
 const kTranspiler = new Bun.Transpiler({ loader: "ts" });
 
+const kLineFieldTypes: Record<string, "boolean" | "time" | "int32" | "string"> = {
+    comment: "boolean",
+    unconfirmed: "boolean",
+    layer: "int32",
+    start: "time",
+    end: "time",
+    style: "string",
+    actor: "string",
+    marginL: "int32",
+    marginR: "int32",
+    marginV: "int32",
+    effect: "string",
+    text: "string",
+    translation: "string",
+};
+
+const kStyleFieldTypes: Record<string, "boolean" | "borderStyle" | "string"> = {
+    name: "string",
+    fontname: "string",
+    fontsize: "string",
+    primaryColour: "string",
+    secondaryColour: "string",
+    outlineColour: "string",
+    backColour: "string",
+    bold: "boolean",
+    italic: "boolean",
+    underline: "boolean",
+    strikeOut: "boolean",
+    scaleX: "string",
+    scaleY: "string",
+    spacing: "string",
+    angle: "string",
+    borderStyle: "borderStyle",
+    outline: "string",
+    shadow: "string",
+    alignment: "string",
+    marginL: "string",
+    marginR: "string",
+    marginV: "string",
+    encoding: "string",
+};
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isLineId(value: unknown): value is number {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+function hasOnlyKeys(obj: Record<string, unknown>, allowed: readonly string[]): boolean {
+    for (const key of Object.keys(obj)) {
+        if (!allowed.includes(key))
+            return false;
+    }
+    return true;
+}
+
+function validateLineFields(fields: unknown): string | null {
+    if (!isPlainRecord(fields))
+        return "line fields must be an object.";
+    for (const [key, value] of Object.entries(fields)) {
+        if (!Object.prototype.hasOwnProperty.call(kLineFieldTypes, key))
+            return `unknown line field: ${key}.`;
+        const kind = kLineFieldTypes[key];
+        if (kind === "boolean" && typeof value !== "boolean")
+            return `line field ${key} must be a boolean.`;
+        if (kind === "time" && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > kMaxTimeMs))
+            return `line field ${key} out of range.`;
+        if (kind === "int32" && (typeof value !== "number" || !Number.isSafeInteger(value) || value < kMinInt32 || value > kMaxInt32))
+            return `line field ${key} must be a 32-bit integer.`;
+        if (kind === "string" && typeof value !== "string")
+            return `line field ${key} must be a string.`;
+    }
+    return null;
+}
+
+function validateStyleFields(fields: unknown): string | null {
+    if (!isPlainRecord(fields))
+        return "style fields must be an object.";
+    for (const [key, value] of Object.entries(fields)) {
+        if (!Object.prototype.hasOwnProperty.call(kStyleFieldTypes, key))
+            return `unknown style field: ${key}.`;
+        const kind = kStyleFieldTypes[key];
+        if (kind === "boolean" && typeof value !== "boolean")
+            return `style field ${key} must be a boolean.`;
+        if (kind === "borderStyle" && value !== 1 && value !== 3 && value !== 4)
+            return "style field borderStyle must be 1, 3, or 4.";
+        if (kind === "string" && typeof value !== "string")
+            return `style field ${key} must be a string.`;
+    }
+    return null;
+}
+
+function validateEdit(edit: unknown, index: number): string | null {
+    if (!isPlainRecord(edit) || typeof edit.op !== "string")
+        return `edit ${index} must be an object with an op.`;
+    switch (edit.op) {
+    case "set_line": {
+        if (!hasOnlyKeys(edit, ["op", "line", "fields"]))
+            return `edit ${index}: unexpected keys for set_line.`;
+        if (!isLineId(edit.line))
+            return `edit ${index}: set_line.line must be a positive integer.`;
+        const err = validateLineFields(edit.fields);
+        return err ? `edit ${index}: ${err}` : null;
+    }
+    case "insert_line": {
+        if (!hasOnlyKeys(edit, ["op", "after", "before", "fields"]))
+            return `edit ${index}: unexpected keys for insert_line.`;
+        if (edit.after !== undefined && edit.before !== undefined)
+            return `edit ${index}: insert_line cannot specify both after and before.`;
+        if (edit.after !== undefined && !isLineId(edit.after))
+            return `edit ${index}: insert_line.after must be a positive integer.`;
+        if (edit.before !== undefined && !isLineId(edit.before))
+            return `edit ${index}: insert_line.before must be a positive integer.`;
+        if (edit.fields !== undefined) {
+            const err = validateLineFields(edit.fields);
+            if (err) return `edit ${index}: ${err}`;
+        }
+        return null;
+    }
+    case "delete_line": {
+        if (!hasOnlyKeys(edit, ["op", "line"]))
+            return `edit ${index}: unexpected keys for delete_line.`;
+        return isLineId(edit.line) ? null : `edit ${index}: delete_line.line must be a positive integer.`;
+    }
+    case "move_line": {
+        if (!hasOnlyKeys(edit, ["op", "line", "before"]) || !Object.prototype.hasOwnProperty.call(edit, "before"))
+            return `edit ${index}: move_line requires op, line, and before.`;
+        if (!isLineId(edit.line))
+            return `edit ${index}: move_line.line must be a positive integer.`;
+        if (edit.before !== null && !isLineId(edit.before))
+            return `edit ${index}: move_line.before must be a positive integer or null.`;
+        return null;
+    }
+    case "set_style": {
+        if (!hasOnlyKeys(edit, ["op", "name", "fields"]))
+            return `edit ${index}: unexpected keys for set_style.`;
+        if (typeof edit.name !== "string" || edit.name.length === 0)
+            return `edit ${index}: set_style.name must be a non-empty string.`;
+        if (edit.fields !== undefined) {
+            const err = validateStyleFields(edit.fields);
+            if (err) return `edit ${index}: ${err}`;
+        }
+        return null;
+    }
+    case "delete_style": {
+        if (!hasOnlyKeys(edit, ["op", "name"]))
+            return `edit ${index}: unexpected keys for delete_style.`;
+        return typeof edit.name === "string" && edit.name.length > 0
+            ? null
+            : `edit ${index}: delete_style.name must be a non-empty string.`;
+    }
+    case "set_info": {
+        if (!hasOnlyKeys(edit, ["op", "key", "value"]) || !Object.prototype.hasOwnProperty.call(edit, "value"))
+            return `edit ${index}: set_info requires op, key, and value.`;
+        if (typeof edit.key !== "string" || edit.key.length === 0)
+            return `edit ${index}: set_info.key must be a non-empty string.`;
+        if (edit.value !== null && typeof edit.value !== "string")
+            return `edit ${index}: set_info.value must be a string or null.`;
+        return null;
+    }
+    default:
+        return `edit ${index}: unknown op ${edit.op}.`;
+    }
+}
+
+export function validateSandboxPayload(raw: unknown, maxMutations: number): SandboxRunResult {
+    if (!isPlainRecord(raw))
+        return { ok: false, error: "Sandbox output must be an object." };
+    if (raw.ok !== true)
+        return { ok: false, error: typeof raw.error === "string" && raw.error.length > 0 ? raw.error : "Script failed inside sandbox." };
+    if (!Array.isArray(raw.edits) || raw.edits.length > maxMutations)
+        return { ok: false, error: `Mutation count exceeded limit of ${maxMutations} edits.` };
+    for (let i = 0; i < raw.edits.length; i++) {
+        const err = validateEdit(raw.edits[i], i);
+        if (err)
+            return { ok: false, error: `Sandbox emitted invalid edit (${err})` };
+    }
+    if (!isPlainRecord(raw.summary))
+        return { ok: false, error: "Sandbox output is missing a valid summary." };
+    for (const key of ["updated", "inserted", "deleted", "moved", "styles", "info", "totalEdits"]) {
+        const val = raw.summary[key];
+        if (typeof val !== "number" || !Number.isSafeInteger(val) || val < 0)
+            return { ok: false, error: `Sandbox summary.${key} must be a non-negative integer.` };
+    }
+    if (!Array.isArray(raw.sample) || raw.sample.length > kMaxSampleEntries || !raw.sample.every(isPlainRecord))
+        return { ok: false, error: "Sandbox output has invalid sample entries." };
+    if (!Array.isArray(raw.logs) || raw.logs.length > kMaxLogs || !raw.logs.every((entry) => typeof entry === "string"))
+        return { ok: false, error: "Sandbox output has invalid logs." };
+    let totalLogBytes = 0;
+    for (const entry of raw.logs) {
+        totalLogBytes += Buffer.byteLength(entry, "utf8");
+        if (totalLogBytes > kMaxLogBytes)
+            return { ok: false, error: "Sandbox logs exceeded byte budget." };
+    }
+    if (!Array.isArray(raw.warnings) || raw.warnings.length > kMaxLogs || !raw.warnings.every((entry) => typeof entry === "string"))
+        return { ok: false, error: "Sandbox output has invalid warnings." };
+
+    return {
+        ok: true,
+        edits: raw.edits as Edit[],
+        summary: raw.summary as unknown as SandboxSummary,
+        sample: raw.sample,
+        logs: raw.logs,
+        warnings: raw.warnings,
+        ...(Object.prototype.hasOwnProperty.call(raw, "returnValue") && raw.returnValue !== undefined
+            ? { returnValue: raw.returnValue }
+            : {}),
+    };
+}
+
 export function transpileUserScript(script: string): string {
-    const wrapped = `async function __hikari_user_main__(doc, tags, time, log) {\n"use strict";\n${script}\n}`;
+    const wrapped = `function __hikari_user_main__(doc, tags, time, log) {\n"use strict";\n${script}\n}`;
+    const imports = kTranspiler.scanImports(wrapped);
+    if (imports.length > 0)
+        throw new Error(`Imports and require() are forbidden in document_script (found "${imports[0]!.path}").`);
     const transformed = kTranspiler.transformSync(wrapped).trim();
     return transformed.endsWith(";") ? transformed.slice(0, -1) : transformed;
 }
@@ -666,10 +1035,16 @@ export async function runSandboxedScript(
     script: string,
     options: { timeoutMs?: number; maxMutations?: number; maxPayloadBytes?: number; signal?: AbortSignal } = {},
 ): Promise<SandboxRunResult> {
+    if (options.signal?.aborted)
+        return { ok: false, error: "document_script was cancelled." };
     if (script.length === 0)
         return { ok: false, error: "document_script: script must not be empty." };
     if (Buffer.byteLength(script, "utf8") > kMaxScriptBytes)
         return { ok: false, error: `document_script: script exceeds ${kMaxScriptBytes} bytes.` };
+    if (snapshot.lines.length > kMaxSnapshotLines)
+        return { ok: false, error: `document_script: document exceeds ${kMaxSnapshotLines} lines limit.` };
+    if (snapshot.styles.length > kMaxSnapshotStyles)
+        return { ok: false, error: `document_script: document exceeds ${kMaxSnapshotStyles} styles limit.` };
 
     const timeoutMs = Math.min(Math.max(Math.floor(options.timeoutMs ?? kDefaultTimeoutMs), kMinTimeoutMs), kMaxTimeoutMs);
     const maxMutations = options.maxMutations ?? kMaxMutations;
@@ -692,23 +1067,25 @@ export async function runSandboxedScript(
         maxLogs: kMaxLogs,
         maxLogBytes: kMaxLogBytes,
         maxSampleEntries: kMaxSampleEntries,
+        maxTimeMs: kMaxTimeMs,
     });
 
     const blobUrl = URL.createObjectURL(new Blob([kWorkerSource], { type: "application/javascript" }));
     return await new Promise<SandboxRunResult>((resolve) => {
         let settled = false;
         let worker: Worker | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+
         const finish = (result: SandboxRunResult) => {
             if (settled)
                 return;
             settled = true;
-            clearTimeout(timer);
+            if (timer !== undefined)
+                clearTimeout(timer);
             options.signal?.removeEventListener("abort", onAbort);
             try {
                 worker?.terminate();
-            } catch {
-                // Worker may already be terminated.
-            }
+            } catch {}
             URL.revokeObjectURL(blobUrl);
             resolve(result);
         };
@@ -720,11 +1097,12 @@ export async function runSandboxedScript(
         }
         options.signal?.addEventListener("abort", onAbort, { once: true });
 
-        const timer = setTimeout(() => {
+        timer = setTimeout(() => {
             finish({ ok: false, error: `document_script timed out after ${timeoutMs}ms.` });
         }, timeoutMs + 50);
 
         try {
+            // Bun Worker smol reduces JSC GC headroom; hard heap ceilings are bounded by payload/line caps and 2s wall timeout.
             worker = new Worker(blobUrl, { smol: true });
         } catch (error) {
             finish({ ok: false, error: `Failed to start sandbox worker: ${error instanceof Error ? error.message : String(error)}` });
@@ -746,16 +1124,8 @@ export async function runSandboxedScript(
                 return;
             }
             try {
-                const parsed = JSON.parse(payload.json) as SandboxRunResult;
-                if (!parsed || typeof parsed !== "object" || !parsed.ok) {
-                    finish({ ok: false, error: (parsed as SandboxRunError | undefined)?.error ?? "Script failed inside sandbox." });
-                    return;
-                }
-                if (!Array.isArray(parsed.edits) || parsed.edits.length > maxMutations) {
-                    finish({ ok: false, error: `Mutation count exceeded limit of ${maxMutations} edits.` });
-                    return;
-                }
-                finish(parsed);
+                const parsed: unknown = JSON.parse(payload.json);
+                finish(validateSandboxPayload(parsed, maxMutations));
             } catch (error) {
                 finish({ ok: false, error: `Failed to decode sandbox output: ${error instanceof Error ? error.message : String(error)}` });
             }
@@ -790,11 +1160,20 @@ async function loadSnapshot(api: HikariCalls, docId: number | undefined, signal?
         api.call("lines.list", { ...baseParam, offset: 0, limit: kPageSize }, signal),
     ]);
 
+    const baseRev = firstPage.revision;
+    if (stylesRes.revision !== baseRev || infoRes.revision !== baseRev || selRes.revision !== baseRev)
+        throw new Error("Document changed while loading snapshot; retry document_script.");
+
+    const totalLines = firstPage.total ?? firstPage.lines.length;
+    if (totalLines > kMaxSnapshotLines)
+        throw new Error(`Document has ${totalLines} lines, exceeding the ${kMaxSnapshotLines}-line Code Mode limit.`);
+
     const lines: Line[] = [...firstPage.lines];
-    const totalLines = firstPage.total ?? lines.length;
     let offset = firstPage.lines.length;
-    while (offset < totalLines && lines.length < 200_000) {
+    while (offset < totalLines) {
         const page = await api.call("lines.list", { ...baseParam, offset, limit: kPageSize }, signal);
+        if (page.revision !== baseRev)
+            throw new Error("Document changed while loading snapshot; retry document_script.");
         if (page.lines.length === 0)
             break;
         lines.push(...page.lines);
@@ -803,7 +1182,7 @@ async function loadSnapshot(api: HikariCalls, docId: number | undefined, signal?
 
     return {
         document: resolvedDoc,
-        revision: firstPage.revision,
+        revision: baseRev,
         lines,
         styles: stylesRes.styles,
         info: infoRes.info,

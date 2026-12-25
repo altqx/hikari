@@ -317,6 +317,11 @@ impl DocumentSession {
         self.read_only || native.is_some_and(|native| native.format().is_read_only())
     }
 
+    /// Whether the session itself is locked read-only (ignoring native-format read-only flags).
+    pub fn is_session_read_only(&self) -> bool {
+        self.read_only
+    }
+
     pub fn set_protected(&mut self, protected: bool) {
         self.protected = protected;
     }
@@ -812,10 +817,35 @@ impl DocumentSession {
     where
         F: FnOnce(&mut SubtitleDocument) -> bool,
     {
+        self.run_command_inner(command, mark, leave_locked, false)
+    }
+
+    /// Runs a command that edits the native source directly, honoring session read-only locks even when the native format is read-only.
+    pub fn run_native_source_edit<F>(&mut self, command: Command<F>) -> Result<(), CommandRefusal>
+    where
+        F: FnOnce(&mut SubtitleDocument) -> bool,
+    {
+        self.run_command_inner(command, true, false, true)
+    }
+
+    fn run_command_inner<F>(
+        &mut self,
+        command: Command<F>,
+        mark: bool,
+        leave_locked: bool,
+        allow_native_read_only: bool,
+    ) -> Result<(), CommandRefusal>
+    where
+        F: FnOnce(&mut SubtitleDocument) -> bool,
+    {
         if self.protected {
             return Err(CommandRefusal::Protected);
         }
-        if self.is_read_only() {
+        if if allow_native_read_only {
+            self.read_only
+        } else {
+            self.is_read_only()
+        } {
             return Err(CommandRefusal::ReadOnly);
         }
         if let Some(ref draft) = self.draft

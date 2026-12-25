@@ -119,7 +119,7 @@ pub fn lines_of_source(
             job.file,
             &save.bytes,
             error,
-            &files,
+            Some(&files),
         )],
         reasons: Vec::new(),
     };

@@ -76,7 +76,7 @@ pub(crate) fn dispatch_operation(
         OpKind::LinesFind => op_lines_find(host, caller, params),
         OpKind::BlocksList => op_blocks_list(api, host, caller, params),
         OpKind::HssInspect => op_hss_inspect(api, host, caller, params),
-        OpKind::HssCheck => op_hss_check(host, caller, params),
+        OpKind::HssCheck => op_hss_check(api, host, caller, params),
         OpKind::HssPatch => op_hss_patch(api, host, caller, params),
         OpKind::GeneratedBake => op_generated_bake(api, host, caller, params),
         OpKind::GeneratedRemove => op_generated_remove(api, host, caller, params),
