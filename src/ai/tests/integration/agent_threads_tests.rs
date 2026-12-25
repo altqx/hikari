@@ -971,17 +971,20 @@ fn a_slow_git_holds_up_no_other_thread_and_asks_nothing_for_a_stopped_turn() {
 }
 
 #[test]
-fn staging_asks_in_full_access_only_when_it_loses_a_staged_version() {
+fn staging_always_asks_in_full_access() {
     let h = Harness::new("staging");
     let id = h.with_mode(AgentMode::FullAccess);
     let stage = |path: &str| op_call("vcs.stage", json!({ "paths": [path] }));
     let calls = vec![stage("edited.ass"), stage("staged and edited.ass")];
     h.threads.send(&id, script(calls, Value::Null));
-    let ask = h.open_ask();
-    assert_eq!(h.threads.asks()[&ask].kind, Decision::AlwaysAsk);
-    h.threads.answer(ask, AgentAnswer::AllowOnce, "");
+    let first = h.open_ask();
+    assert_eq!(h.threads.asks()[&first].kind, Decision::AlwaysAsk);
+    h.threads.answer(first, AgentAnswer::AllowOnce, "");
+    let second = h.open_ask();
+    assert_eq!(h.threads.asks()[&second].kind, Decision::AlwaysAsk);
+    h.threads.answer(second, AgentAnswer::AllowOnce, "");
     assert!(h.idle(&id));
-    assert_eq!(h.items(&id, "ask").len(), 1);
+    assert_eq!(h.items(&id, "ask").len(), 2);
 }
 
 #[test]

@@ -4549,6 +4549,239 @@ export interface NodeTraceImageResult {
     lineIds: LineId[];
 }
 
+/** The params of `project.status`: Returns the confined active project root, open tabs, active video/audio/font associations, and granted folders. */
+export type ProjectStatusParams = Record<string, never>;
+
+/** The result of `project.status`. */
+export interface ProjectStatusResult {
+    project: {
+        name: string;
+        root: string;
+        trusted: boolean;
+    } | null;
+    activeDocument: DocumentId | null;
+    tabs: {
+        id: DocumentId;
+        title: string;
+        path: string | null;
+        kind: string;
+        dirty: boolean;
+        active: boolean;
+        reference: boolean;
+        readOnly: boolean;
+        revision: Revision;
+    }[];
+    media: {
+        video: {
+            open: boolean;
+            path?: string;
+            width?: number;
+            height?: number;
+            fps?: number;
+            frameCount?: number;
+            durationMs?: number;
+        };
+        audio: {
+            open: boolean;
+            path?: string;
+            ready?: boolean;
+            sampleRate?: number;
+            channels?: number;
+            durationMs?: number;
+        };
+        keyframesCount?: number;
+    };
+    fonts: {
+        projectFolders: string[];
+        attached: string[];
+    };
+    grantedFolders: {
+        folder: string;
+        name: string;
+        access: "read" | "write";
+    }[];
+}
+
+/** The params of `project.list_files`: Lists files and folders under the granted project root with bounded depth and count, enforcing ai.exclude and symlink confinement. */
+export interface ProjectListFilesParams {
+    /** Granted folder handle; defaults to project. */
+    folder?: string;
+    /** Relative subfolder inside the granted folder; defaults to the folder root. */
+    path?: string;
+    /** Maximum directory traversal depth (default 3). */
+    maxDepth?: number;
+    /** Maximum number of entries to return (default 200). */
+    limit?: number;
+    /** Optional file extension filter (case-insensitive, e.g. hss, ass, srt). */
+    extensions?: string[];
+    /** Include directory entries in results (default true when extensions is omitted). */
+    includeDirectories?: boolean;
+}
+
+/** The result of `project.list_files`. */
+export interface ProjectListFilesResult {
+    folder: string;
+    path: string;
+    entries: {
+        path: string;
+        kind: "file" | "directory";
+        category?: "subtitle" | "video" | "audio" | "font" | "other";
+        size?: number;
+    }[];
+    truncated: boolean;
+}
+
+/** The params of `project.open_document`: Switches to an already-open tab by document id or opens a confined subtitle file inside the granted project root. */
+export interface ProjectOpenDocumentParams {
+    /** Already-open document tab id to activate. */
+    document?: DocumentId;
+    /** Relative path to a subtitle file inside the granted folder. */
+    path?: string;
+    /** Granted folder handle for path; defaults to project. */
+    folder?: string;
+}
+
+/** The result of `project.open_document`. */
+export interface ProjectOpenDocumentResult {
+    opened: boolean;
+    alreadyOpen: boolean;
+    queued: boolean;
+    document: DocumentId | null;
+    path: string | null;
+}
+
+/** The params of `document.resample`: Resamples script resolution, borders, margins, override tags, drawings, and YCbCr color matrix with optional dryRun preview and single-step atomic undo. */
+export interface DocumentResampleParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Expected document revision for conflict checking. */
+    revision?: Revision;
+    /** Target PlayResX. */
+    width: number;
+    /** Target PlayResY. */
+    height: number;
+    /** Optional source PlayResX override. */
+    fromWidth?: number;
+    /** Optional source PlayResY override. */
+    fromHeight?: number;
+    /** Scale styles, margins, tags, and drawings (default true; false updates PlayRes headers only). */
+    resample?: boolean;
+    /** Stretch aspect ratio instead of preserving proportions (default false). */
+    stretch?: boolean;
+    /** Aspect-ratio adaptation mode when explicit borders are omitted. */
+    aspectMode?: "keep" | "add_borders" | "crop" | "stretch";
+    /** Pixels added (+) or cropped (-) on each edge before scaling. */
+    borders?: {
+        left?: number;
+        right?: number;
+        top?: number;
+        bottom?: number;
+    };
+    /** Target YCbCr Matrix for color conversion. */
+    matrix?: "TV.601" | "PC.601" | "TV.709" | "PC.709" | "TV.FCC" | "PC.FCC" | "TV.240M" | "PC.240M";
+    /** Preserve 3D rotated line shapes across aspect or layout changes (default true). */
+    adjustRotations?: boolean;
+    /** Optional target LayoutResX (requires layoutHeight). */
+    layoutWidth?: number;
+    /** Optional target LayoutResY (requires layoutWidth). */
+    layoutHeight?: number;
+    /** Preview resample counts and sample diffs without mutating the document (default false). */
+    dryRun?: boolean;
+    /** Optional undo step label. */
+    name?: string;
+}
+
+/** The result of `document.resample`. */
+export interface DocumentResampleResult {
+    document: DocumentId;
+    revision: Revision;
+    applied: boolean;
+    dryRun: boolean;
+    from: {
+        width: number;
+        height: number;
+        matrix?: string;
+    };
+    to: {
+        width: number;
+        height: number;
+        matrix?: string;
+    };
+    scaleX: number;
+    scaleY: number;
+    borders: {
+        left: number;
+        right: number;
+        top: number;
+        bottom: number;
+    };
+    stylesChanged: number;
+    linesChanged: number;
+    sampleChanges: {
+        line: LineId;
+        row: number;
+        beforeText: string;
+        afterText: string;
+    }[];
+    unscaledWarnings: {
+        row: number;
+        value: string;
+        tag: string;
+    }[];
+    unadjustedRotations: number[];
+}
+
+/** The params of `document.export`: Exports the active .hss or .ass Document to .ass, .srt, .vtt, or .srv3 with configurable export filters inside a confined output directory. */
+export interface DocumentExportParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Target subtitle export format. */
+    format: "ass" | "srt" | "vtt" | "srv3";
+    /** Relative output path inside the granted folder with an extension matching format. */
+    path: string;
+    /** Granted folder handle; defaults to project. */
+    folder?: string;
+    /** Allow replacing an existing output file (default false). */
+    overwrite?: boolean;
+    /** Compile and report export stats without writing or staging output (default false). */
+    dryRun?: boolean;
+    /** Optional export filter settings. */
+    filters?: {
+        stripComments?: boolean;
+        stripEmpty?: boolean;
+        stripTags?: boolean;
+        fixStyles?: boolean;
+        mergeOverlaps?: boolean;
+        srtFontColour?: boolean;
+        srtAlignmentTags?: boolean;
+        vttPositions?: boolean;
+        vttStyles?: boolean;
+        vttKaraoke?: boolean;
+        vttNotes?: boolean;
+        forcedOnly?: boolean;
+        noSdh?: boolean;
+        lineIds?: LineId[];
+    };
+}
+
+/** The result of `document.export`. */
+export interface DocumentExportResult {
+    document: DocumentId;
+    format: "ass" | "srt" | "vtt" | "srv3";
+    path: string;
+    bytes: number;
+    linesWritten: number;
+    commentsSkipped: number;
+    emptySkipped: number;
+    lossCount: number;
+    losses: string[];
+    warnings: string[];
+    exists: boolean;
+    written: boolean;
+    staged: boolean;
+    dryRun: boolean;
+}
+
 /** Every Hikari API operation: a method of its own name, with its params and result. */
 export interface Operations {
     "documents.list": { params: DocumentsListParams; result: DocumentsListResult };
@@ -4716,6 +4949,11 @@ export interface Operations {
     "motion.inspect": { params: MotionInspectParams; result: MotionInspectResult };
     "motion.apply_tracking": { params: MotionApplyTrackingParams; result: MotionApplyTrackingResult };
     "node.trace_image": { params: NodeTraceImageParams; result: NodeTraceImageResult };
+    "project.status": { params: ProjectStatusParams; result: ProjectStatusResult };
+    "project.list_files": { params: ProjectListFilesParams; result: ProjectListFilesResult };
+    "project.open_document": { params: ProjectOpenDocumentParams; result: ProjectOpenDocumentResult };
+    "document.resample": { params: DocumentResampleParams; result: DocumentResampleResult };
+    "document.export": { params: DocumentExportParams; result: DocumentExportResult };
 }
 
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */

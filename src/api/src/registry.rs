@@ -220,6 +220,11 @@ pub(crate) enum OpKind {
     StatusItemsSet,
     FormatsList,
     ProjectInfo,
+    ProjectStatus,
+    ProjectListFiles,
+    ProjectOpenDocument,
+    DocumentResample,
+    DocumentExport,
     CommandsList,
     CommandsRun,
     PanelsList,
@@ -391,6 +396,11 @@ impl OpKind {
             "status_items.set" => Self::StatusItemsSet,
             "formats.list" => Self::FormatsList,
             "project.info" => Self::ProjectInfo,
+            "project.status" => Self::ProjectStatus,
+            "project.list_files" => Self::ProjectListFiles,
+            "project.open_document" => Self::ProjectOpenDocument,
+            "document.resample" => Self::DocumentResample,
+            "document.export" => Self::DocumentExport,
             "commands.list" => Self::CommandsList,
             "commands.run" => Self::CommandsRun,
             "panels.list" => Self::PanelsList,
@@ -680,6 +690,11 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "motion.inspect" => Some(162),
         "motion.apply_tracking" => Some(163),
         "node.trace_image" => Some(164),
+        "project.status" => Some(165),
+        "project.list_files" => Some(166),
+        "project.open_document" => Some(167),
+        "document.resample" => Some(168),
+        "document.export" => Some(169),
         _ => None,
     }
 }
@@ -1560,7 +1575,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 165);
+        assert_eq!(reg.operations().len(), 170);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);

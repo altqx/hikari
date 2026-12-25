@@ -41,6 +41,7 @@ mod typeset_ops;
 pub mod undo_groups;
 mod vcs_ops;
 mod visual_ops;
+mod workspace_ops;
 mod write_ops;
 
 pub use clip_store::{
@@ -75,12 +76,13 @@ pub use host::{
     FileHost, FontHost, FormatInfo, GitHost, GrammarHost, GrammarHostError, KaraokeHost,
     KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest,
     MacroStart, MediaHost, MediaInspectRequest, MediaMuxHost, MediaStreamInfo, MotionHost,
-    MotionTrackKind, MuxJobSpec, OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect,
-    PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost,
-    ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, SettingInfo,
-    SettingRefusal, SettingsHost, SmallFrames, SpellingHost, SpellingHostError, StagedFile,
-    StatusItemChange, StatusItemSet, TemplatePreviewOutcome, TranslationHost, TypesetHost,
-    VideoFrameData, VideoFrameRequest, WorkspaceDocument,
+    MotionTrackKind, MuxJobSpec, OpenDocumentOutcome, OperationDelegate, OverlayFrame, PanelHost,
+    PanelState, PixelRect, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun,
+    PluginState, PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState,
+    RenderHost, SettingInfo, SettingRefusal, SettingsHost, SmallFrames, SpellingHost,
+    SpellingHostError, StagedFile, StatusItemChange, StatusItemSet, TemplatePreviewOutcome,
+    TranslationHost, TypesetHost, VideoFrameData, VideoFrameRequest, WorkspaceDocument,
+    WorkspaceHost,
 };
 pub use kept_files::{Kept, KeptFiles, ProjectList};
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};

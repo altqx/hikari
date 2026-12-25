@@ -8,21 +8,22 @@ export { defaultAnnotations, tool, type Tool, type ToolAnnotations, type ToolOpt
 
 /** The core tools are always offered; the others come through search_tools. */
 export const kGroups = {
-    core: "Documents, Lines, Styles, selection, video/audio facts, granted files and commands.",
-    typeset: "Typesetting: frames, ink bounds, colours, keyframes, tag solvers and render check.",
-    visual: "Frame color/contrast, offscreen bbox, 4-point perspective, motion tracking and image tracing.",
-    fonts: "Fonts: list, search, coverage, audit, collect and attach.",
-    qc: "QC & linguistics: audit, spelling, grammar, Japanese tokenize and script compare.",
-    translate: "Translation passes, glossary, characters and tag rules.",
-    karaoke: "Karaoke: audio peaks, vocal onsets, syllables, kanji/furigana, check, templater and aligner.",
-    timing: "Timing & alignment: silence, keyframe snap, overlap fix, lead/shift and align.",
+    core: "Documents, Lines, Styles, selection, video/audio facts, granted files, commands.",
+    typeset: "Typesetting: frames, ink bounds, colours, keyframes, tag solvers, render check.",
+    visual: "Frame color, offscreen bbox, 4-point perspective, motion tracking, image tracing.",
+    fonts: "Fonts: list, search, coverage, audit, collect, attach.",
+    qc: "QC & linguistics: audit, spelling, grammar, Japanese tokenize, compare.",
+    translate: "Translation passes, glossary, characters, tag rules.",
+    karaoke: "Karaoke: audio peaks, vocal onsets, syllables, kanji/furigana, templater, aligner.",
+    timing: "Timing & alignment: silence, keyframe snap, overlaps, lead/shift, align.",
     automation: "Automation macros and AI-written Lua.",
     hss: ".hss check and patch.",
-    effects: "Node-effect catalogue, graphs and .hss generated lines.",
-    plugins: "Plugins: manifests, commands, formats and approved installs.",
-    git: "Git: status, diffs, commits, branches, stashes, push/pull and PRs.",
-    media: "Media inspect, audio clips, MKV cut/mux and hardsub preview clips.",
-    app: "Workspace panels, settings and Problems quick fixes.",
+    effects: "Node-effect catalogue, graphs, .hss generated lines.",
+    plugins: "Plugins: manifests, commands, formats, approved installs.",
+    git: "Git: status, diffs, commits, branches, stashes, push/pull, PRs.",
+    media: "Media inspect, audio clips, MKV cut/mux, hardsub preview clips.",
+    workspace: "Project tabs, files, resample, export.",
+    app: "Panels, settings, Problems quick fixes.",
 } as const;
 export type Group = keyof typeof kGroups;
 
@@ -61,6 +62,12 @@ function grantedPackageParams(schema: JsonSchema): JsonSchema {
     const { oneOf: _, ...rest } = schema;
     const { file } = schema.properties as Record<string, JsonSchema>;
     return { ...rest, properties: { file }, required: ["file"] };
+}
+
+/** Without `amend`, which AI callers must not invoke. */
+function commitParams(schema: JsonSchema): JsonSchema {
+    const { amend: _, ...properties } = schema.properties as Record<string, JsonSchema>;
+    return { ...schema, properties };
 }
 
 /** Where each HA1 operation is offered. An operation added to HA1 is offered once it is placed here. */
@@ -173,10 +180,14 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "vcs.diff": { group: "git" },
     "vcs.log": { group: "git" },
     "vcs.line_history": { group: "git" },
-    "vcs.stage": { group: "git", annotations: { destructiveHint: false, idempotentHint: true } },
+    "vcs.stage": { group: "git", annotations: { destructiveHint: true, idempotentHint: true } },
     "vcs.unstage": { group: "git", annotations: { destructiveHint: false, idempotentHint: true } },
     "vcs.discard": { group: "git", annotations: { destructiveHint: true, idempotentHint: true } },
-    "vcs.commit": { group: "git", annotations: { destructiveHint: false, idempotentHint: false } },
+    "vcs.commit": {
+        group: "git",
+        params: commitParams,
+        annotations: { destructiveHint: true, idempotentHint: false },
+    },
     "vcs.branch_create": { group: "git", annotations: { destructiveHint: false, idempotentHint: false } },
     "vcs.switch": { group: "git", annotations: { destructiveHint: false, idempotentHint: true } },
     "vcs.stash_push": { group: "git", annotations: { destructiveHint: false, idempotentHint: false } },
@@ -239,6 +250,11 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "motion.inspect": { group: "visual" },
     "motion.apply_tracking": { group: "visual", annotations: { destructiveHint: false, idempotentHint: false } },
     "node.trace_image": { group: "visual", annotations: { destructiveHint: false, idempotentHint: false } },
+    "project.status": { group: "workspace" },
+    "project.list_files": { group: "workspace" },
+    "project.open_document": { group: "workspace", annotations: { destructiveHint: false, idempotentHint: true } },
+    "document.resample": { group: "workspace", annotations: { destructiveHint: false, idempotentHint: false } },
+    "document.export": { group: "workspace", annotations: { destructiveHint: true, idempotentHint: true } },
 };
 
 /**

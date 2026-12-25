@@ -75,7 +75,7 @@ use plugins::PluginsPort;
 pub(crate) use ports::project_list;
 use ports::{
     AppCell, DocumentsPort, FilesPort, FontsPort, GrammarPort, MotionPort, PresencePort,
-    ProjectPort, ReviewPort, SettingsPort, SpellingPort, TranslationPort,
+    ProjectPort, ReviewPort, SettingsPort, SpellingPort, TranslationPort, WorkspacePort,
 };
 use slow::{Done, SlowWork, Studio, Wanted};
 
@@ -357,6 +357,10 @@ fn with_plugin_reach<R>(
         let motion_port = MotionPort { cx: app };
         let mut presence_port = has_presence.then_some(PresencePort(app));
         let project_port = ProjectPort(app);
+        let mut workspace_port = WorkspacePort {
+            cx: app,
+            after: Rc::clone(&after),
+        };
         let translation_port = TranslationPort { cx: app, paths };
         let mut keyframes_port = KeyframesPort(app);
         let mut git_port = GitPort(slow);
@@ -399,6 +403,7 @@ fn with_plugin_reach<R>(
                 .as_mut()
                 .map(|port| port as &mut dyn PresenceHost),
             project: Some(&project_port),
+            workspace: Some(&mut workspace_port),
             translation: Some(&translation_port),
             problems: Some(match reach.problems {
                 Some(own) => own,

@@ -171,6 +171,11 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `motion.inspect` | read | 1 | 0.1.0 | Inspects attached motion tracks on the active Document and Project, returning track ids, frame ranges, transform channels, and summary statistics. |
 | `motion.apply_tracking` | write | 1 | 0.1.0 | Applies a 2D (translation/scale/rotation/clip) or 4-point perspective motion track to target Lines frame-by-frame with dryRun preview and single-step atomic undo. |
 | `node.trace_image` | write | 1 | 0.1.0 | Traces a confined workspace image into clean ASS vector drawing commands or a node-effect graph block, with dryRun preview and single-step atomic undo. |
+| `project.status` | read | 1 | 0.1.0 | Returns the confined active project root, open tabs, active video/audio/font associations, and granted folders. |
+| `project.list_files` | read | 1 | 0.1.0 | Lists files and folders under the granted project root with bounded depth and count, enforcing ai.exclude and symlink confinement. |
+| `project.open_document` | write | 1 | 0.1.0 | Switches to an already-open tab by document id or opens a confined subtitle file inside the granted project root. |
+| `document.resample` | write | 1 | 0.1.0 | Resamples script resolution, borders, margins, override tags, drawings, and YCbCr color matrix with optional dryRun preview and single-step atomic undo. |
+| `document.export` | write | 1 | 0.1.0 | Exports the active .hss or .ass Document to .ass, .srt, .vtt, or .srv3 with configurable export filters inside a confined output directory. |
 
 ### `documents.list`
 
@@ -4716,6 +4721,227 @@ Traces a confined workspace image into clean ASS vector drawing commands or a no
 | `graph` | object |  |  |
 | `graphLineId` | [LineId](#lineid) |  |  |
 | `lineIds` | array of [LineId](#lineid) | yes |  |
+
+### `project.status`
+
+Read. Since version 1.
+
+Returns the confined active project root, open tabs, active video/audio/font associations, and granted folders.
+
+**Parameters**: none.
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `project` | object or null | yes |  |
+| `activeDocument` | [DocumentId](#documentid) or null | yes |  |
+| `tabs` | array of objects | yes |  |
+| `tabs[].id` | [DocumentId](#documentid) | yes |  |
+| `tabs[].title` | string | yes |  |
+| `tabs[].path` | string or null | yes |  |
+| `tabs[].kind` | string | yes |  |
+| `tabs[].dirty` | boolean | yes |  |
+| `tabs[].active` | boolean | yes |  |
+| `tabs[].reference` | boolean | yes |  |
+| `tabs[].readOnly` | boolean | yes |  |
+| `tabs[].revision` | [Revision](#revision) | yes |  |
+| `media` | object | yes |  |
+| `media.video` | object | yes |  |
+| `media.video.open` | boolean | yes |  |
+| `media.video.path` | string |  |  |
+| `media.video.width` | integer |  | At least 1. |
+| `media.video.height` | integer |  | At least 1. |
+| `media.video.fps` | number |  |  |
+| `media.video.frameCount` | integer |  | At least 0. |
+| `media.video.durationMs` | integer |  | At least 0. |
+| `media.audio` | object | yes |  |
+| `media.audio.open` | boolean | yes |  |
+| `media.audio.path` | string |  |  |
+| `media.audio.ready` | boolean |  |  |
+| `media.audio.sampleRate` | integer |  | At least 1. |
+| `media.audio.channels` | integer |  | At least 1. |
+| `media.audio.durationMs` | integer |  | At least 0. |
+| `media.keyframesCount` | integer |  | At least 0. |
+| `fonts` | object | yes |  |
+| `fonts.projectFolders` | array of string | yes |  |
+| `fonts.attached` | array of string | yes |  |
+| `grantedFolders` | array of objects | yes |  |
+| `grantedFolders[].folder` | string | yes |  |
+| `grantedFolders[].name` | string | yes |  |
+| `grantedFolders[].access` | one of `read` or `write` | yes |  |
+
+### `project.list_files`
+
+Read. Since version 1.
+
+Lists files and folders under the granted project root with bounded depth and count, enforcing ai.exclude and symlink confinement.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `folder` | string |  | Granted folder handle; defaults to project. Not empty. |
+| `path` | string |  | Relative subfolder inside the granted folder; defaults to the folder root. |
+| `maxDepth` | integer |  | Maximum directory traversal depth (default 3). From 1 to 8. |
+| `limit` | integer |  | Maximum number of entries to return (default 200). From 1 to 500. |
+| `extensions` | array of string |  | Optional file extension filter (case-insensitive, e.g. hss, ass, srt). |
+| `includeDirectories` | boolean |  | Include directory entries in results (default true when extensions is omitted). |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `folder` | string | yes |  |
+| `path` | string | yes |  |
+| `entries` | array of objects | yes |  |
+| `entries[].path` | string | yes |  |
+| `entries[].kind` | one of `file` or `directory` | yes |  |
+| `entries[].category` | one of `subtitle`, `video`, `audio`, `font` or `other` |  |  |
+| `entries[].size` | integer |  | At least 0. |
+| `truncated` | boolean | yes |  |
+
+### `project.open_document`
+
+Write. Since version 1.
+
+Switches to an already-open tab by document id or opens a confined subtitle file inside the granted project root.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Already-open document tab id to activate. |
+| `path` | string |  | Relative path to a subtitle file inside the granted folder. Not empty. |
+| `folder` | string |  | Granted folder handle for path; defaults to project. Not empty. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `opened` | boolean | yes |  |
+| `alreadyOpen` | boolean | yes |  |
+| `queued` | boolean | yes |  |
+| `document` | [DocumentId](#documentid) or null | yes |  |
+| `path` | string or null | yes |  |
+
+### `document.resample`
+
+Write. Since version 1.
+
+Resamples script resolution, borders, margins, override tags, drawings, and YCbCr color matrix with optional dryRun preview and single-step atomic undo.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `revision` | [Revision](#revision) |  | Expected document revision for conflict checking. |
+| `width` | integer | yes | Target PlayResX. From 1 to 16384. |
+| `height` | integer | yes | Target PlayResY. From 1 to 16384. |
+| `fromWidth` | integer |  | Optional source PlayResX override. From 1 to 16384. |
+| `fromHeight` | integer |  | Optional source PlayResY override. From 1 to 16384. |
+| `resample` | boolean |  | Scale styles, margins, tags, and drawings (default true; false updates PlayRes headers only). |
+| `stretch` | boolean |  | Stretch aspect ratio instead of preserving proportions (default false). |
+| `aspectMode` | one of `keep`, `add_borders`, `crop` or `stretch` |  | Aspect-ratio adaptation mode when explicit borders are omitted. |
+| `borders` | object |  | Pixels added (+) or cropped (-) on each edge before scaling. |
+| `borders.left` | integer |  | From -16384 to 16384. |
+| `borders.right` | integer |  | From -16384 to 16384. |
+| `borders.top` | integer |  | From -16384 to 16384. |
+| `borders.bottom` | integer |  | From -16384 to 16384. |
+| `matrix` | one of `TV.601`, `PC.601`, `TV.709`, `PC.709`, `TV.FCC`, `PC.FCC`, `TV.240M` or `PC.240M` |  | Target YCbCr Matrix for color conversion. |
+| `adjustRotations` | boolean |  | Preserve 3D rotated line shapes across aspect or layout changes (default true). |
+| `layoutWidth` | integer |  | Optional target LayoutResX (requires layoutHeight). From 1 to 16384. |
+| `layoutHeight` | integer |  | Optional target LayoutResY (requires layoutWidth). From 1 to 16384. |
+| `dryRun` | boolean |  | Preview resample counts and sample diffs without mutating the document (default false). |
+| `name` | string |  | Optional undo step label. 1 to 120 characters. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `applied` | boolean | yes |  |
+| `dryRun` | boolean | yes |  |
+| `from` | object | yes |  |
+| `from.width` | integer | yes |  |
+| `from.height` | integer | yes |  |
+| `from.matrix` | string |  |  |
+| `to` | object | yes |  |
+| `to.width` | integer | yes |  |
+| `to.height` | integer | yes |  |
+| `to.matrix` | string |  |  |
+| `scaleX` | number | yes |  |
+| `scaleY` | number | yes |  |
+| `borders` | object | yes |  |
+| `borders.left` | integer | yes |  |
+| `borders.right` | integer | yes |  |
+| `borders.top` | integer | yes |  |
+| `borders.bottom` | integer | yes |  |
+| `stylesChanged` | integer | yes | At least 0. |
+| `linesChanged` | integer | yes | At least 0. |
+| `sampleChanges` | array of objects | yes |  |
+| `sampleChanges[].line` | [LineId](#lineid) | yes |  |
+| `sampleChanges[].row` | integer | yes | At least 1. |
+| `sampleChanges[].beforeText` | string | yes |  |
+| `sampleChanges[].afterText` | string | yes |  |
+| `unscaledWarnings` | array of objects | yes |  |
+| `unscaledWarnings[].row` | integer | yes | At least 1. |
+| `unscaledWarnings[].value` | string | yes |  |
+| `unscaledWarnings[].tag` | string | yes |  |
+| `unadjustedRotations` | array of integer | yes |  |
+
+### `document.export`
+
+Write. Since version 1.
+
+Exports the active .hss or .ass Document to .ass, .srt, .vtt, or .srv3 with configurable export filters inside a confined output directory.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `format` | one of `ass`, `srt`, `vtt` or `srv3` | yes | Target subtitle export format. |
+| `path` | string | yes | Relative output path inside the granted folder with an extension matching format. Not empty. |
+| `folder` | string |  | Granted folder handle; defaults to project. Not empty. |
+| `overwrite` | boolean |  | Allow replacing an existing output file (default false). |
+| `dryRun` | boolean |  | Compile and report export stats without writing or staging output (default false). |
+| `filters` | object |  | Optional export filter settings. |
+| `filters.stripComments` | boolean |  |  |
+| `filters.stripEmpty` | boolean |  |  |
+| `filters.stripTags` | boolean |  |  |
+| `filters.fixStyles` | boolean |  |  |
+| `filters.mergeOverlaps` | boolean |  |  |
+| `filters.srtFontColour` | boolean |  |  |
+| `filters.srtAlignmentTags` | boolean |  |  |
+| `filters.vttPositions` | boolean |  |  |
+| `filters.vttStyles` | boolean |  |  |
+| `filters.vttKaraoke` | boolean |  |  |
+| `filters.vttNotes` | boolean |  |  |
+| `filters.forcedOnly` | boolean |  |  |
+| `filters.noSdh` | boolean |  |  |
+| `filters.lineIds` | array of [LineId](#lineid) |  |  |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `format` | one of `ass`, `srt`, `vtt` or `srv3` | yes |  |
+| `path` | string | yes |  |
+| `bytes` | integer | yes | At least 0. |
+| `linesWritten` | integer | yes | At least 0. |
+| `commentsSkipped` | integer | yes | At least 0. |
+| `emptySkipped` | integer | yes | At least 0. |
+| `lossCount` | integer | yes | At least 0. |
+| `losses` | array of string | yes |  |
+| `warnings` | array of string | yes |  |
+| `exists` | boolean | yes |  |
+| `written` | boolean | yes |  |
+| `staged` | boolean | yes |  |
+| `dryRun` | boolean | yes |  |
 
 ## Events
 

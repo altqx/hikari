@@ -66,6 +66,10 @@ use crate::visual_ops::{
     op_motion_apply_tracking, op_motion_inspect, op_node_trace_image, op_visual_measure_text_bbox,
     op_visual_sample_frame_color, op_visual_solve_perspective,
 };
+use crate::workspace_ops::{
+    op_document_export, op_document_resample, op_project_list_files, op_project_open_document,
+    op_project_status,
+};
 use crate::write_ops::{op_document_apply, op_group_begin, op_group_end, op_selection_set};
 
 #[inline]
@@ -128,6 +132,11 @@ pub(crate) fn dispatch_operation(
         OpKind::StatusItemsSet => op_status_items_set(host, caller, params),
         OpKind::FormatsList => op_formats_list(host),
         OpKind::ProjectInfo => op_project_info(host),
+        OpKind::ProjectStatus => op_project_status(api, host, caller),
+        OpKind::ProjectListFiles => op_project_list_files(api, host, caller, params),
+        OpKind::ProjectOpenDocument => op_project_open_document(api, host, caller, params),
+        OpKind::DocumentResample => op_document_resample(api, host, caller, params),
+        OpKind::DocumentExport => op_document_export(api, host, caller, params),
         OpKind::CommandsList => op_commands_list(host, params),
         OpKind::CommandsRun => op_commands_run(host, caller, params),
         OpKind::PanelsList => op_panels_list(host),

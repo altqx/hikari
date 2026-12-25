@@ -2631,6 +2631,111 @@ function Change:set_info(key, value) end
 ---@field graphLineId? hikari.LineId
 ---@field lineIds hikari.LineId[]
 
+---The params of project.status.
+---@alias hikari.ProjectStatusParams table<string, any>
+
+---The result of project.status.
+---@class hikari.ProjectStatusResult
+---@field project { name: string, root: string, trusted: boolean }|hikari.Null
+---@field activeDocument hikari.DocumentId|hikari.Null
+---@field tabs { id: hikari.DocumentId, title: string, path: string|hikari.Null, kind: string, dirty: boolean, active: boolean, reference: boolean, readOnly: boolean, revision: hikari.Revision }[]
+---@field media { video: { open: boolean, path?: string, width?: integer, height?: integer, fps?: number, frameCount?: integer, durationMs?: integer }, audio: { open: boolean, path?: string, ready?: boolean, sampleRate?: integer, channels?: integer, durationMs?: integer }, keyframesCount?: integer }
+---@field fonts { projectFolders: string[], attached: string[] }
+---@field grantedFolders { folder: string, name: string, access: "read"|"write" }[]
+
+---The params of project.list_files.
+---@class hikari.ProjectListFilesParams
+---@field folder? string Granted folder handle; defaults to project.
+---@field path? string Relative subfolder inside the granted folder; defaults to the folder root.
+---@field maxDepth? integer Maximum directory traversal depth (default 3).
+---@field limit? integer Maximum number of entries to return (default 200).
+---@field extensions? string[] Optional file extension filter (case-insensitive, e.g. hss, ass, srt).
+---@field includeDirectories? boolean Include directory entries in results (default true when extensions is omitted).
+
+---The result of project.list_files.
+---@class hikari.ProjectListFilesResult
+---@field folder string
+---@field path string
+---@field entries { path: string, kind: "file"|"directory", category?: "subtitle"|"video"|"audio"|"font"|"other", size?: integer }[]
+---@field truncated boolean
+
+---The params of project.open_document.
+---@class hikari.ProjectOpenDocumentParams
+---@field document? hikari.DocumentId Already-open document tab id to activate.
+---@field path? string Relative path to a subtitle file inside the granted folder.
+---@field folder? string Granted folder handle for path; defaults to project.
+
+---The result of project.open_document.
+---@class hikari.ProjectOpenDocumentResult
+---@field opened boolean
+---@field alreadyOpen boolean
+---@field queued boolean
+---@field document hikari.DocumentId|hikari.Null
+---@field path string|hikari.Null
+
+---The params of document.resample.
+---@class hikari.DocumentResampleParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field revision? hikari.Revision Expected document revision for conflict checking.
+---@field width integer Target PlayResX.
+---@field height integer Target PlayResY.
+---@field fromWidth? integer Optional source PlayResX override.
+---@field fromHeight? integer Optional source PlayResY override.
+---@field resample? boolean Scale styles, margins, tags, and drawings (default true; false updates PlayRes headers only).
+---@field stretch? boolean Stretch aspect ratio instead of preserving proportions (default false).
+---@field aspectMode? "keep"|"add_borders"|"crop"|"stretch" Aspect-ratio adaptation mode when explicit borders are omitted.
+---@field borders? { left?: integer, right?: integer, top?: integer, bottom?: integer } Pixels added (+) or cropped (-) on each edge before scaling.
+---@field matrix? "TV.601"|"PC.601"|"TV.709"|"PC.709"|"TV.FCC"|"PC.FCC"|"TV.240M"|"PC.240M" Target YCbCr Matrix for color conversion.
+---@field adjustRotations? boolean Preserve 3D rotated line shapes across aspect or layout changes (default true).
+---@field layoutWidth? integer Optional target LayoutResX (requires layoutHeight).
+---@field layoutHeight? integer Optional target LayoutResY (requires layoutWidth).
+---@field dryRun? boolean Preview resample counts and sample diffs without mutating the document (default false).
+---@field name? string Optional undo step label.
+
+---The result of document.resample.
+---@class hikari.DocumentResampleResult
+---@field document hikari.DocumentId
+---@field revision hikari.Revision
+---@field applied boolean
+---@field dryRun boolean
+---@field from { width: integer, height: integer, matrix?: string }
+---@field to { width: integer, height: integer, matrix?: string }
+---@field scaleX number
+---@field scaleY number
+---@field borders { left: integer, right: integer, top: integer, bottom: integer }
+---@field stylesChanged integer
+---@field linesChanged integer
+---@field sampleChanges { line: hikari.LineId, row: integer, beforeText: string, afterText: string }[]
+---@field unscaledWarnings { row: integer, value: string, tag: string }[]
+---@field unadjustedRotations integer[]
+
+---The params of document.export.
+---@class hikari.DocumentExportParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field format "ass"|"srt"|"vtt"|"srv3" Target subtitle export format.
+---@field path string Relative output path inside the granted folder with an extension matching format.
+---@field folder? string Granted folder handle; defaults to project.
+---@field overwrite? boolean Allow replacing an existing output file (default false).
+---@field dryRun? boolean Compile and report export stats without writing or staging output (default false).
+---@field filters? { stripComments?: boolean, stripEmpty?: boolean, stripTags?: boolean, fixStyles?: boolean, mergeOverlaps?: boolean, srtFontColour?: boolean, srtAlignmentTags?: boolean, vttPositions?: boolean, vttStyles?: boolean, vttKaraoke?: boolean, vttNotes?: boolean, forcedOnly?: boolean, noSdh?: boolean, lineIds?: hikari.LineId[] } Optional export filter settings.
+
+---The result of document.export.
+---@class hikari.DocumentExportResult
+---@field document hikari.DocumentId
+---@field format "ass"|"srt"|"vtt"|"srv3"
+---@field path string
+---@field bytes integer
+---@field linesWritten integer
+---@field commentsSkipped integer
+---@field emptySkipped integer
+---@field lossCount integer
+---@field losses string[]
+---@field warnings string[]
+---@field exists boolean
+---@field written boolean
+---@field staged boolean
+---@field dryRun boolean
+
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
 ---@field project hikari.Project
@@ -3238,6 +3343,11 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "motion.inspect", params?: hikari.MotionInspectParams): hikari.MotionInspectResult?, hikari.Error?
 ---@overload fun(operation: "motion.apply_tracking", params: hikari.MotionApplyTrackingParams): hikari.MotionApplyTrackingResult?, hikari.Error?
 ---@overload fun(operation: "node.trace_image", params?: hikari.NodeTraceImageParams): hikari.NodeTraceImageResult?, hikari.Error?
+---@overload fun(operation: "project.status", params?: hikari.ProjectStatusParams): hikari.ProjectStatusResult?, hikari.Error?
+---@overload fun(operation: "project.list_files", params?: hikari.ProjectListFilesParams): hikari.ProjectListFilesResult?, hikari.Error?
+---@overload fun(operation: "project.open_document", params?: hikari.ProjectOpenDocumentParams): hikari.ProjectOpenDocumentResult?, hikari.Error?
+---@overload fun(operation: "document.resample", params: hikari.DocumentResampleParams): hikari.DocumentResampleResult?, hikari.Error?
+---@overload fun(operation: "document.export", params: hikari.DocumentExportParams): hikari.DocumentExportResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result
