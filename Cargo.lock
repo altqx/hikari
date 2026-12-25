@@ -3725,6 +3725,8 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "hikari-net-sys",
+ "hikari-plugin-protocol",
+ "hikari-plugin-runtime",
  "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",

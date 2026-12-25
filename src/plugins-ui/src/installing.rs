@@ -228,7 +228,7 @@ fn offer_package(
     offer(reviewed, Origin::File, cx);
 }
 
-fn download_problem_text(problem: &DownloadProblem, i18n: &I18n) -> String {
+pub(crate) fn download_problem_text(problem: &DownloadProblem, i18n: &I18n) -> String {
     match problem {
         DownloadProblem::OtherOrigin => say(i18n, "plugins-the-marketplace-lists-a-download", &[]),
         DownloadProblem::Failed(why) => say(i18n, "plugins-couldn-t-download-the-plugin", &[why]),
@@ -278,7 +278,7 @@ fn offer(reviewed: Reviewed, origin: Origin, cx: &mut App) {
     }
 }
 
-fn localized(package: &Package, locale: &str) -> Manifest {
+pub(crate) fn localized(package: &Package, locale: &str) -> Manifest {
     let mut manifest = package.manifest.clone();
     let texts: Vec<(String, Vec<u8>)> = package
         .files

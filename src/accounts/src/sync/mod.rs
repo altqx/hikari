@@ -2,6 +2,7 @@ pub mod engine;
 pub mod history;
 pub mod kinds;
 pub mod merge;
+pub mod plugins;
 
 use std::collections::BTreeMap;
 
@@ -26,6 +27,7 @@ pub use merge::{
     ConflictChoice, ConflictResolution, MergeOutcome, MergePolicy, SyncConflict, SyncConflictEntry,
     apply_conflict_resolution, build_local_payload, build_local_payload_with, merge_payloads,
 };
+pub use plugins::PluginsSyncKind;
 
 pub const SYNC_SCHEMA_VERSION: u32 = 1;
 pub const HISTORY_LIMIT: usize = 20;
@@ -223,6 +225,9 @@ pub trait SyncKind: Send + Sync {
 
     /// Applies the merged payload atomically to local storage without disturbing non-synced local state.
     fn apply_local(&self, payload: &SyncPayload) -> Result<(), AccountError>;
+
+    /// Clears auxiliary per-machine sync state on sign-out or Reset sync without altering local user files.
+    fn on_clear_sync_state(&self) {}
 }
 
 #[cfg(test)]

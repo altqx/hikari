@@ -30,6 +30,7 @@ mod stand_in;
 pub mod status_items;
 mod suggestions;
 mod surface;
+pub mod sync_approval;
 mod theme_copy;
 mod themes;
 pub mod widget_panel;
@@ -84,6 +85,10 @@ pub use stand_in::panel_stand_in;
 pub use status_items::{StatusItemOutcome, set_status_item};
 pub use suggestions::{
     EditorPlace, complete_with_plugins, hover_with_plugins, plugins_complete, plugins_hover,
+};
+pub use sync_approval::{
+    PluginSyncApprovalController, PluginSyncApprovalHandle, install_plugin_sync_approval,
+    plugin_sync_approval_controller,
 };
 pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{

@@ -13,6 +13,7 @@ layer = "L0"
 [dependencies]
 getrandom.workspace = true
 hikari-net-sys = { path = "../net-sys" }
+hikari-plugin-runtime = { path = "../plugin-runtime" }
 hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-subtitle.workspace = true
@@ -25,6 +26,7 @@ ureq.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+hikari-plugin-protocol.workspace = true
 hikari-vcs = { path = "../vcs" }
 
 [lints]

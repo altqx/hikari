@@ -665,10 +665,16 @@ impl SyncEngine {
             Some(list) if !list.is_empty() => {
                 for kind_id in list {
                     self.state.kinds.remove(kind_id);
+                    if let Some(adapter) = self.kinds.get(kind_id) {
+                        adapter.on_clear_sync_state();
+                    }
                 }
             }
             _ => {
                 self.state.kinds.clear();
+                for adapter in self.kinds.values() {
+                    adapter.on_clear_sync_state();
+                }
             }
         }
         self.persist()?;
@@ -715,6 +721,9 @@ impl SyncEngine {
     pub fn clear_on_sign_out(&mut self) {
         self.state = SyncState::default();
         let _ = fs::remove_file(&self.state_path);
+        for adapter in self.kinds.values() {
+            adapter.on_clear_sync_state();
+        }
     }
 
     fn sync_kind(

@@ -24,6 +24,7 @@ use crate::installing::tell;
 use crate::market::MarketplaceHandle;
 use crate::market_view::MarketView;
 use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal};
+use crate::sync_approval::sync_approval_section;
 use crate::wiring::{PluginsPanelRequest, set_plugin_enabled};
 
 mod details;
@@ -289,7 +290,12 @@ impl Render for PluginsPanelView {
         });
         root = root
             .child(list.filter_field(cx))
-            .children(project_rows(&needs, window, cx));
+            .children(project_rows(&needs, window, cx))
+            .children(
+                (view == PluginsTab::Installed)
+                    .then(|| sync_approval_section(window, cx))
+                    .flatten(),
+            );
         let empty = is_empty.then(|| self.empty_view(cx));
         if let Some(list) = &self.installed {
             root = root.child(list.list(shown, empty, cx));

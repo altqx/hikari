@@ -233,6 +233,20 @@ impl Marketplace {
         self.downloading.as_deref()
     }
 
+    pub(crate) fn client(&self) -> MarketClient {
+        self.client.clone()
+    }
+
+    pub(crate) fn index(&self) -> Option<&MarketIndex> {
+        self.controller.index()
+    }
+
+    pub(crate) fn runnable(&self, id: &str) -> Option<(Listing, ListedVersion)> {
+        self.controller
+            .runnable(id)
+            .map(|(listing, listed)| (listing.clone(), listed.clone()))
+    }
+
     /// Fetches the index again. It never says which plugins are installed.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.status == MarketStatus::Loading {

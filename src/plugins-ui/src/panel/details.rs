@@ -34,6 +34,7 @@ use crate::market_view::{
 use crate::marketplace::Offer;
 use crate::processes::{plugin_process_state, start_plugin};
 use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal, RetiredBuiltInPlugin};
+use crate::sync_approval::local_file_sync_note;
 use crate::wiring::{PluginMarks, PluginsUnsandboxed, clear_plugin_marks, plugin_marks, tr};
 
 const ICON_SIDE: f32 = 32.0;
@@ -598,6 +599,9 @@ impl PluginsPanelView {
             .children(icon("plugin-unverified", 14.0, window, cx))
             .child(div().flex_1().min_w_0().text_color(c.muted).child(trust));
         shown.push(trust.into_any_element());
+        if let Some(note) = local_file_sync_note(plugin, cx) {
+            shown.push(note);
+        }
         if plugin.from_marketplace && market.is_some() {
             let id = plugin.id.clone();
             let label = t(cx, "plugins-install-updates-automatically", &[]);
