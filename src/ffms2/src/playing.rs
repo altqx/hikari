@@ -63,10 +63,144 @@ fn open_first(path: &[u8], track: i32, devices: &[Device]) -> Result<Stream, Med
     Err(reason)
 }
 
-enum Ahead {
+enum AheadState {
     Unused,
     Running(DecodeAhead),
+    RetryNextPlay,
     Stopped(Stop),
+}
+
+/// Manages a playback [`DecodeAhead`] worker across plays, retrying once after [`Stop::NoAnswer`].
+pub struct Ahead {
+    state: AheadState,
+    retried_no_answer: bool,
+    untold: Option<String>,
+}
+
+impl Default for Ahead {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Ahead {
+    pub fn new() -> Self {
+        Self {
+            state: AheadState::Unused,
+            retried_no_answer: false,
+            untold: None,
+        }
+    }
+
+    pub fn stopped(&self) -> Option<&Stop> {
+        match &self.state {
+            AheadState::Stopped(stop) => Some(stop),
+            _ => None,
+        }
+    }
+
+    pub fn take_fallback_reason(&mut self) -> Option<String> {
+        self.untold.take()
+    }
+
+    pub fn take(
+        &mut self,
+        frame: i64,
+        start: impl FnOnce() -> Result<DecodeAhead, Stop>,
+        buffer: impl FnMut(usize) -> Vec<u8>,
+    ) -> Option<Decoded> {
+        self.take_with(frame, false, start, buffer)
+    }
+
+    /// [`Self::take`], waiting for the first picture or time limit.
+    pub fn take_waiting(
+        &mut self,
+        frame: i64,
+        start: impl FnOnce() -> Result<DecodeAhead, Stop>,
+        buffer: impl FnMut(usize) -> Vec<u8>,
+    ) -> Option<Decoded> {
+        self.take_with(frame, true, start, buffer)
+    }
+
+    fn take_with(
+        &mut self,
+        frame: i64,
+        wait_for_first: bool,
+        start: impl FnOnce() -> Result<DecodeAhead, Stop>,
+        buffer: impl FnMut(usize) -> Vec<u8>,
+    ) -> Option<Decoded> {
+        if matches!(self.state, AheadState::Unused) {
+            match start() {
+                Ok(ahead) => self.state = AheadState::Running(ahead),
+                Err(stop) => self.record_stop(stop),
+            }
+        }
+        let AheadState::Running(ahead) = &mut self.state else {
+            return None;
+        };
+        let answer = if wait_for_first {
+            ahead.take_waiting(frame, buffer)
+        } else {
+            ahead.take(frame, buffer)
+        };
+        match answer {
+            Answer::Picture(decoded) => Some(decoded),
+            Answer::NotYet => None,
+            Answer::Stopped(stop) => {
+                self.record_stop(stop);
+                None
+            }
+        }
+    }
+
+    pub fn pause(&mut self) {
+        match &mut self.state {
+            AheadState::Running(ahead) => ahead.pause(),
+            AheadState::RetryNextPlay => self.state = AheadState::Unused,
+            AheadState::Unused | AheadState::Stopped(_) => {}
+        }
+    }
+
+    pub fn rest(&mut self) {
+        if matches!(
+            self.state,
+            AheadState::Running(_) | AheadState::RetryNextPlay
+        ) {
+            self.state = AheadState::Unused;
+        }
+    }
+
+    fn record_stop(&mut self, stop: Stop) {
+        if stop == Stop::NoAnswer && !self.retried_no_answer {
+            self.retried_no_answer = true;
+            self.state = AheadState::RetryNextPlay;
+        } else {
+            self.untold = Some(stop.to_string());
+            self.state = AheadState::Stopped(stop);
+        }
+    }
+}
+
+fn start_ahead(
+    exact: &Ffms2VideoDecoder,
+    path: &[u8],
+    devices: &[Device],
+    limits: Limits,
+    lender: Option<Arc<dyn PictureLender>>,
+) -> Result<DecodeAhead, Stop> {
+    let stamps = FrameStamps::new(exact.raw_pts().to_vec(), exact.keyframes().to_vec());
+    let Some(stamps) = stamps else {
+        return Err(Stop::UnknownTimestamp);
+    };
+    let metadata = exact.metadata();
+    let (path, track, devices) = (path.to_vec(), exact.track(), devices.to_vec());
+    Ok(DecodeAhead::start(
+        Arc::new(stamps),
+        (metadata.width, metadata.height),
+        limits,
+        lender,
+        move || open_first(&path, track, &devices),
+    ))
 }
 
 /// FFMS2 for every single frame, and a decoder on the graphics card for playback when it can be trusted.
@@ -76,7 +210,6 @@ pub struct PlayingDecoder {
     devices: Vec<Device>,
     limits: Limits,
     ahead: Ahead,
-    untold: Option<String>,
     lender: Option<Arc<dyn PictureLender>>,
 }
 
@@ -92,42 +225,14 @@ impl PlayingDecoder {
             path: path.as_os_str().as_encoded_bytes().to_vec(),
             devices,
             limits,
-            ahead: Ahead::Unused,
-            untold: None,
+            ahead: Ahead::new(),
             lender: None,
         }
     }
 
     /// Why this file plays through FFMS2 after a faster decoder was tried.
     pub fn stopped(&self) -> Option<&Stop> {
-        match &self.ahead {
-            Ahead::Stopped(stop) => Some(stop),
-            _ => None,
-        }
-    }
-
-    fn stop(&mut self, stop: Stop) {
-        self.untold = Some(stop.to_string());
-        self.ahead = Ahead::Stopped(stop);
-    }
-
-    fn start(&self) -> Result<DecodeAhead, Stop> {
-        let stamps = FrameStamps::new(
-            self.exact.raw_pts().to_vec(),
-            self.exact.keyframes().to_vec(),
-        );
-        let Some(stamps) = stamps else {
-            return Err(Stop::UnknownTimestamp);
-        };
-        let metadata = self.exact.metadata();
-        let (path, track, devices) = (self.path.clone(), self.exact.track(), self.devices.clone());
-        Ok(DecodeAhead::start(
-            Arc::new(stamps),
-            (metadata.width, metadata.height),
-            self.limits,
-            self.lender.clone(),
-            move || open_first(&path, track, &devices),
-        ))
+        self.ahead.stopped()
     }
 
     pub fn video_frame(&self, frame: i64, decoded: Decoded) -> Option<VideoFrame> {
@@ -205,21 +310,21 @@ impl VideoDecoder for PlayingDecoder {
         pool: &mut FramePool,
         wait: &mut dyn FnMut(Duration) -> bool,
     ) -> Result<VideoFrame, VideoDecodeError> {
-        if matches!(self.ahead, Ahead::Unused) && !self.devices.is_empty() {
-            match self.start() {
-                Ok(ahead) => self.ahead = Ahead::Running(ahead),
-                Err(stop) => self.stop(stop),
-            }
-        }
-        if let Ahead::Running(ahead) = &mut self.ahead {
-            match ahead.take(frame, |bytes| pool.take(bytes)) {
-                Answer::Picture(decoded) => {
-                    if let Some(picture) = self.video_frame(frame, decoded) {
-                        return Ok(picture);
-                    }
-                }
-                Answer::NotYet => {}
-                Answer::Stopped(stop) => self.stop(stop),
+        if !self.devices.is_empty() {
+            let (exact, path, devices, limits, lender) = (
+                &self.exact,
+                &self.path,
+                &self.devices,
+                self.limits,
+                &self.lender,
+            );
+            if let Some(decoded) = self.ahead.take(
+                frame,
+                || start_ahead(exact, path, devices, limits, lender.clone()),
+                |bytes| pool.take(bytes),
+            ) && let Some(picture) = self.video_frame(frame, decoded)
+            {
+                return Ok(picture);
             }
         }
         self.exact.decode_playing_frame(frame, pool, wait)
@@ -231,19 +336,15 @@ impl VideoDecoder for PlayingDecoder {
     }
 
     fn playback_paused(&mut self) {
-        if let Ahead::Running(ahead) = &mut self.ahead {
-            ahead.pause();
-        }
+        self.ahead.pause();
     }
 
     fn rest(&mut self) {
-        if matches!(self.ahead, Ahead::Running(_)) {
-            self.ahead = Ahead::Unused;
-        }
+        self.ahead.rest();
     }
 
     fn take_fallback_reason(&mut self) -> Option<String> {
-        self.untold.take()
+        self.ahead.take_fallback_reason()
     }
 
     fn decode_bgra(

@@ -29,7 +29,7 @@ impl Default for Limits {
     }
 }
 
-/// Why playback went back to FFMS2 for the rest of the file.
+/// Why playback went back to FFMS2.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stop {
     Failed(String),
