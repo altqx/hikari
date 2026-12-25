@@ -22,49 +22,55 @@ The backend runs on **Cloudflare Workers + D1 + R2 + Secrets Store** at `https:/
 
 All user data is encrypted at rest using per-account envelope encryption. **This is not end-to-end encryption**: the service holds the wrapped account keys and decrypts data in Worker isolate memory only while serving an authenticated request.
 
-- **KEK (Key Encryption Key):** 256-bit CSPRNG master key stored in **Cloudflare Secrets Store** (`env.MASTER_KEK.get()`), formatted as versioned JSON `{ "active": 1, "keys": { "1": "<base64url-32B>" } }` to support key rotation without downtime. Never logged or written to D1/R2.
-- **DEK (Data Encryption Key):** Unique 256-bit AES-GCM key generated on account creation (`crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"])`).
+- **KEK (Key Encryption Key) and auxiliary Secrets Store keys:**
+  - `MASTER_KEK` (`env.MASTER_KEK.get()`): versioned JSON `{ "active": 1, "keys": { "1": "<base64url-32B>" } }` holding 256-bit CSPRNG KEKs to support key rotation without downtime. Never logged or written to D1/R2.
+  - `GITHUB_LOOKUP_KEY` (`env.GITHUB_LOOKUP_KEY.get()`): 256-bit CSPRNG HMAC-SHA256 key used to derive `accounts.github_user_hmac` so a D1 dump cannot resolve GitHub profiles via `https://api.github.com/user/<id>`.
+  - `OAUTH_COOKIE_KEY` (`env.OAUTH_COOKIE_KEY.get()`): 256-bit CSPRNG HMAC-SHA256 key authenticating short-lived `__Host-` OAuth state cookies.
+- **DEK (Data Encryption Key):** Unique 256-bit AES-GCM key generated on account creation (`crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"])`). In v1, `dek_version` is locked to `1`; KEK rotation re-wraps the existing DEK with `keys[active]` (lazily on authenticated requests and via an operator batch job) without changing `dek_version` or re-encrypting R2 objects.
 - **DEK wrapping (stored in D1 `accounts.wrapped_dek`):**
   - Cipher: AES-256-GCM with fresh CSPRNG 12-byte IV.
-  - AAD: UTF-8 `hikari:dek:v1:<account_id>:<kek_version>`.
-  - Wire/storage format: binary or base64url JSON `{ "v": 1, "kek": <u16>, "iv": "<b64u-12B>", "ct": "<b64u-48B>" }` (32-byte raw DEK + 16-byte GCM tag).
+  - AAD: UTF-8 `hikari:dek:v1:<account_id>:<dek_version>:<kek_version>`.
+  - Wire/storage format: base64url JSON `{ "v": 1, "kek": <u16>, "iv": "<b64u-12B>", "ct": "<b64u-48B>" }` (32-byte raw DEK + 16-byte GCM tag).
 - **Blob encryption (stored in R2 and encrypted D1 columns):**
   - Plaintext is UTF-8 JSON compressed with `gzip` (when > 512 bytes; header flag records `compression: "none" | "gzip"`).
   - Cipher: AES-256-GCM with fresh CSPRNG 12-byte IV per write.
-  - AAD:
-    - Sync snapshot / history: `hikari:sync:v1:<account_id>:<kind>:<version_id>`
-    - Cloud style: `hikari:style:v1:<account_id>:<style_id>:<etag>`
-    - Encrypted profile fields in D1: `hikari:profile:v1:<account_id>`
-    - Encrypted GitHub App refresh token in D1 (if cached server-side; see §3.4 — kept client-side in OS keychain by default): not stored on server unless explicitly opted in.
-  - R2 object binary envelope (`application/octet-stream`):
+  - Binary envelope (`HKE1`, `application/octet-stream`):
 
 ```text
 Offset  Size  Field
 0       4     Magic: b"HKE1"
-4       1     Flags: bit 0 = gzip compressed (0=raw JSON, 1=gzip JSON)
+4       1     Flags: bit 0 = gzip compressed (0=raw JSON, 1=gzip JSON); bits 1..7 = 0
 5       1     Reserved (0x00)
-6       2     DEK version (u16 big-endian, starts at 1)
+6       2     DEK version (u16 big-endian, 1 in v1)
 8       12    AES-256-GCM 96-bit IV (CSPRNG)
 20      N+16  AES-256-GCM ciphertext || 16-byte authentication tag
 ```
 
-- **Plaintext visibility boundary (Q1033):** D1 stores unencrypted only operational metadata needed to serve requests and enforce quotas: `account_id` (random UUIDv7/UUIDv4, never derived from GitHub ID), `github_user_id` (indexed integer for OAuth account lookup), timestamps, sync `epoch`, resource `kind`, `etag`, `version_id`, `plaintext_bytes`, `ciphertext_bytes`, active Cloud style count (`<= 100`), and hashed session/auth tokens (SHA-256). User display name, GitHub handle, avatar URL, sync settings, style names, font names, and plugin lists are stored **encrypted** and decrypted only in Worker memory during an authenticated request.
+  - **AAD (authenticates both the 8-byte header and logical context):** `header[0..8] || utf8(context_string)` — binding `Magic`, `Flags` (`gzip` bit), `Reserved`, and `DEK version` so none can be tampered with without invalidating the GCM tag. The `context_string` per object type is:
+    - Sync snapshot / history: `hikari:sync:v1:<account_id>:<kind>:<version_id>`
+    - Cloud style: `hikari:style:v1:<account_id>:<style_id>:<etag>`
+    - Encrypted profile fields in D1 (`accounts.profile_enc`): `hikari:profile:v1:<account_id>`
+    - Ephemeral GitHub Clone App grant in D1 (`auth_codes.payload_enc`, 60 s single-use handoff only, never persisted): `hikari:authcode:v1:<account_id>:<code_hash>`
+
+- **Plaintext visibility boundary (Q1033):** D1 stores unencrypted only operational metadata needed to serve requests and enforce quotas: `account_id` (random UUIDv4, never derived from GitHub ID), `github_user_hmac` (keyed HMAC-SHA256 of the GitHub numeric user ID for OAuth lookup without exposing the resolvable numeric ID), timestamps, sync `epoch`, `cloud_styles_etag`, resource `kind`, `etag`, `version_id`, `plaintext_bytes`, `ciphertext_bytes`, active Cloud style count (`<= 100`), and hashed session/auth tokens (SHA-256). GitHub numeric user ID, display name, GitHub handle, avatar URL, sync settings, style names, font names, and plugin lists are stored **encrypted** and decrypted only in Worker memory during an authenticated request.
 
 ### 2.2 D1 relational schema
 
 ```sql
 -- Accounts: one row per GitHub user
 CREATE TABLE accounts (
-  id                TEXT PRIMARY KEY,          -- random UUIDv4
-  github_user_id    INTEGER NOT NULL UNIQUE,   -- GitHub numeric user id
-  profile_enc       BLOB NOT NULL,             -- HKE1-encrypted { login, name, avatar_url }
-  wrapped_dek       TEXT NOT NULL,             -- JSON { v, kek, iv, ct }
-  dek_version       INTEGER NOT NULL DEFAULT 1,
-  sync_epoch        TEXT NOT NULL,             -- random UUIDv4, rotated on Reset sync
-  total_bytes       INTEGER NOT NULL DEFAULT 0,-- sum of active + history ciphertext bytes
-  cloud_style_count INTEGER NOT NULL DEFAULT 0,-- enforced <= 100 in transaction
-  created_at        INTEGER NOT NULL,          -- Unix seconds
-  updated_at        INTEGER NOT NULL
+  id                      TEXT PRIMARY KEY,          -- random UUIDv4
+  github_user_hmac        TEXT NOT NULL UNIQUE,      -- HMAC-SHA256(GITHUB_LOOKUP_KEY, "github:user:" || id)
+  profile_enc             BLOB NOT NULL,             -- HKE1-encrypted { github_user_id, login, name, avatar_url }
+  wrapped_dek             TEXT NOT NULL,             -- JSON { v, kek, iv, ct }
+  dek_version             INTEGER NOT NULL DEFAULT 1,-- locked to 1 in v1; KEK rotation re-wraps wrapped_dek
+  sync_epoch              TEXT NOT NULL,             -- random UUIDv4, rotated on Reset sync
+  total_bytes             INTEGER NOT NULL DEFAULT 0,-- sum of sync_history + cloud_styles ciphertext bytes
+  cloud_style_count       INTEGER NOT NULL DEFAULT 0,-- enforced <= 100 in transaction
+  cloud_styles_etag       TEXT NOT NULL,             -- CSPRNG 128-bit hex, rotated on any Cloud style PUT/DELETE
+  cloud_styles_updated_at INTEGER NOT NULL,          -- Unix seconds
+  created_at              INTEGER NOT NULL,          -- Unix seconds
+  updated_at              INTEGER NOT NULL
 );
 
 -- Short-lived PKCE authorization codes (60s TTL, single-use)
@@ -74,7 +80,7 @@ CREATE TABLE auth_codes (
   code_challenge    TEXT NOT NULL,             -- PKCE S256 challenge
   redirect_port     INTEGER NOT NULL,
   purpose           TEXT NOT NULL,             -- 'sign_in' | 'github_app'
-  payload_enc       BLOB,                      -- optional HKE1 payload (e.g. initial ghu/ghr grant)
+  payload_enc       BLOB,                      -- optional HKE1 payload (60s github_app ghu/ghr handoff only)
   expires_at        INTEGER NOT NULL,
   consumed_at       INTEGER
 );
@@ -98,33 +104,32 @@ CREATE INDEX idx_sessions_account ON sessions(account_id);
 CREATE TABLE sync_resources (
   account_id        TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   kind              TEXT NOT NULL,             -- settings | shortcuts | layouts | snippets_and_nodes | presets | style_catalogues | plugins
-  current_version   TEXT NOT NULL,             -- ULID/UUIDv7 of latest history entry
-  etag              TEXT NOT NULL,             -- strong opaque ETag (quoted in HTTP)
+  current_version   TEXT NOT NULL,             -- monotonic ULID/UUIDv7 of latest history entry
+  etag              TEXT NOT NULL,             -- CSPRNG 128-bit hex (quoted in HTTP)
   plaintext_bytes   INTEGER NOT NULL,
   ciphertext_bytes  INTEGER NOT NULL,
   updated_at        INTEGER NOT NULL,
   PRIMARY KEY (account_id, kind)
 );
 
--- Rolling 20-version history per (account, kind)
+-- Rolling 20-version history per (account, kind), ordered and pruned by monotonic version_id DESC
 CREATE TABLE sync_history (
   account_id        TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   kind              TEXT NOT NULL,
-  version_id        TEXT NOT NULL,             -- monotonic ULID/UUIDv7
-  etag              TEXT NOT NULL,
+  version_id        TEXT NOT NULL,             -- monotonic ULID/UUIDv7 (lexicographically time-ordered)
+  etag              TEXT NOT NULL,             -- CSPRNG 128-bit hex
   r2_key            TEXT NOT NULL,
   plaintext_bytes   INTEGER NOT NULL,
   ciphertext_bytes  INTEGER NOT NULL,
   created_at        INTEGER NOT NULL,
   PRIMARY KEY (account_id, kind, version_id)
 );
-CREATE INDEX idx_sync_history_order ON sync_history(account_id, kind, created_at DESC);
 
 -- Cloud styles (max 100 rows per account)
 CREATE TABLE cloud_styles (
   account_id        TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   style_id          TEXT NOT NULL,             -- client UUIDv4
-  etag              TEXT NOT NULL,
+  etag              TEXT NOT NULL,             -- CSPRNG 128-bit hex
   r2_key            TEXT NOT NULL,
   plaintext_bytes   INTEGER NOT NULL,
   ciphertext_bytes  INTEGER NOT NULL,
@@ -150,7 +155,9 @@ Bucket binding: `SYNC_BLOBS` (private, no public domain).
 - Cloud styles:
   `v1/accounts/<account_id>/styles/<style_id>/<etag>.hke1`
 
-Every R2 object carries custom metadata `{ "account_id": "<account_id>", "kind": "<kind|style>" }` and zero plaintext user attributes. When a write succeeds and history exceeds 20 versions for `(account_id, kind)`, the Worker prunes older rows in D1 and deletes their R2 keys in `ctx.waitUntil(...)` (plus a daily cron trigger sweeps any orphaned R2 keys).
+Every accepted `PUT` MUST generate a fresh **128-bit CSPRNG random hex `etag`** (32 lowercase hex chars, never a content hash), guaranteeing that a Cloud style update always writes to a distinct R2 key so deleting the previous `<style_id>/<old_etag>.hke1` object can never delete the newly written object on a no-op write.
+
+Every R2 object carries custom metadata `{ "account_id": "<account_id>", "kind": "<kind|style>" }` and zero plaintext user attributes. When a write succeeds and history exceeds 20 versions for `(account_id, kind)`, the Worker prunes older rows in D1 ordered by monotonic `version_id DESC` (avoiding 1-second `created_at` ties) and deletes their R2 keys in `ctx.waitUntil(...)` (plus a daily cron trigger sweeps any orphaned R2 keys).
 
 ---
 
@@ -160,12 +167,12 @@ All endpoints require TLS 1.2+. All JSON requests/responses use `Content-Type: a
 
 ### 3.1 Standard headers and error format
 
-- **Authentication:** `Authorization: Bearer <access_token>` (omitted only on `/v1/auth/start`, `/v1/auth/callback`, `/v1/auth/exchange`, `/v1/auth/refresh`, and `/v1/github-app/callback`).
+- **Authentication:** `Authorization: Bearer <access_token>` (omitted only on browser-initiated and unauthenticated endpoints: `/v1/auth/start`, `/v1/auth/callback`, `/v1/auth/exchange`, `/v1/auth/refresh`, `/v1/github-app/install/start`, and `/v1/github-app/callback`).
 - **Client identification:** `User-Agent: HikariSub/<semver> (<os>; <arch>)` — **never** includes a machine ID, `privacy.usageDataId`, or crash ID (Q1016).
 - **Concurrency headers:**
-  - Responses for manifest, sync resources, and Cloud styles return a strong quoted `ETag: "<32-hex>"`.
+  - Responses for manifest, sync resources, and Cloud styles return a strong quoted `ETag: "<32-hex>"` generated from 128-bit CSPRNG random bytes on every accepted write (never a content hash).
   - Conditional reads accept `If-None-Match: "<etag>"` and return `304 Not Modified` with empty body when unchanged.
-  - Mutations (`PUT`, `DELETE`) **require** `If-Match: "<etag>"` (or `If-None-Match: *` for first-time creation of a resource/style that does not exist yet). Missing precondition returns `428 Precondition Required`; mismatched ETag returns `412 Precondition Failed` with the current `ETag` header and `current_etag` in the JSON error body.
+  - Mutations (`PUT`, `DELETE`) **require** `If-Match: "<etag>"` (or `If-None-Match: *` for first-time creation of a resource/style that does not exist yet). Missing precondition returns `428 Precondition Required`; mismatched `If-Match` OR failed `If-None-Match: *` (when the object already exists, per RFC 9110 §13.1.2) returns `412 Precondition Failed` with the current `ETag` header and `current_etag` in the JSON error body.
 - **Error response envelope:**
 
 ```json
@@ -184,8 +191,7 @@ All endpoints require TLS 1.2+. All JSON requests/responses use `Content-Type: a
 | `401` | `unauthorized` | Missing, expired, or revoked bearer token; client refreshes or prompts sign-in |
 | `403` | `forbidden` | Account mismatch or invalid deletion confirmation |
 | `404` | `not_found` | Resource, version, or Cloud style does not exist |
-| `409` | `conflict` | `If-None-Match: *` failed because object already exists |
-| `412` | `precondition_failed` | `If-Match` ETag mismatch (`current_etag` returned) |
+| `412` | `precondition_failed` | `If-Match` ETag mismatch, or `If-None-Match: *` failed because object already exists (RFC 9110 §13.1.2; `current_etag` returned) |
 | `413` | `payload_too_large` | Single resource exceeds per-kind byte limit or account storage quota |
 | `422` | `cloud_style_limit_reached` | Attempted to create a 101st Cloud style |
 | `428` | `precondition_required` | Write omitted `If-Match` / `If-None-Match` |
@@ -195,16 +201,16 @@ All endpoints require TLS 1.2+. All JSON requests/responses use `Content-Type: a
 
 1. **`GET /v1/auth/start`** *(opened in user's browser)*
    - Query params: `port=<1024..65535>&state=<b64u-16B>&code_challenge=<b64u-sha256>&code_challenge_method=S256`
-   - Validates port range and PKCE params, sets an `HttpOnly; Secure; SameSite=Lax` short-lived cookie binding `(oauth_state, port, client_state, code_challenge)`, and returns `302` to `https://github.com/login/oauth/authorize?client_id=<id>&scope=read:user&state=<oauth_state>&redirect_uri=https://accounts.hikarisub.org/v1/auth/callback`.
+   - Validates `port` (`1024..65535`) and PKCE params, generates a 128-bit `oauth_state`, sets an **HMAC-SHA256-authenticated** `__Host-hikari_oauth` cookie (`Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`, signed with `OAUTH_COOKIE_KEY`) binding `{ oauth_state, port, client_state, code_challenge, exp }`, and returns `302` to `https://github.com/login/oauth/authorize?client_id=<id>&scope=read:user&state=<oauth_state>&redirect_uri=https://accounts.hikarisub.org/v1/auth/callback`.
 2. **`GET /v1/auth/callback`** *(GitHub OAuth redirect target)*
-   - Verifies `oauth_state` cookie, exchanges GitHub `code` at `https://github.com/login/oauth/access_token` using server-side `GITHUB_OAUTH_CLIENT_SECRET`, calls `GET https://api.github.com/user` to read `{ id, login, name, avatar_url }`, and **immediately discards** the GitHub access token.
-   - Upserts `accounts` row (generating a fresh DEK wrapped by `MASTER_KEK` on first sign-in; encrypting `{ login, name, avatar_url }` into `profile_enc`).
-   - Inserts a 60-second single-use `auth_codes` row bound to `code_challenge` and `redirect_port`.
+   - Verifies the HMAC signature, expiry, and `oauth_state` of `__Host-hikari_oauth` in constant time (and clears the cookie), exchanges GitHub `code` at `https://github.com/login/oauth/access_token` using server-side `GITHUB_OAUTH_CLIENT_SECRET`, calls `GET https://api.github.com/user` to read `{ id, login, name, avatar_url }`, and **immediately discards** the GitHub access token.
+   - Computes `github_user_hmac = HMAC-SHA256(GITHUB_LOOKUP_KEY, "github:user:" || id)` and upserts `accounts` (generating a fresh DEK wrapped by `MASTER_KEK` on first sign-in; encrypting `{ github_user_id: id, login, name, avatar_url }` into `profile_enc`).
+   - Inserts a 60-second single-use `auth_codes` row (`purpose = 'sign_in'`) bound to `code_challenge` and `redirect_port`.
    - Redirects browser (`302`) to `http://127.0.0.1:<port>/callback?code=<opaque_code>&state=<client_state>`.
    - The desktop app's loopback listener validates `state` in constant time, responds `302` to `https://accounts.hikarisub.org/signed-in` (a static "Signed in — you may close this tab" page), shuts down the loopback socket, and calls `/v1/auth/exchange`.
 3. **`POST /v1/auth/exchange`**
    - Request: `{ "code": "<opaque_code>", "code_verifier": "<b64u-32B>", "redirect_port": 54321 }`
-   - Verifies SHA-256(`code_verifier`) == stored `code_challenge`, marks code consumed atomically, creates a `sessions` row, returns `200`:
+   - Atomically checks and consumes the code in D1 (`UPDATE auth_codes SET consumed_at = ? WHERE code_hash = ? AND purpose = 'sign_in' AND redirect_port = ? AND expires_at >= ? AND consumed_at IS NULL RETURNING account_id, code_challenge`), then verifies `SHA-256(code_verifier) == code_challenge` in constant time (rejecting replay, expiry, port mismatch, or cross-purpose `github_app` codes with `400`). Creates a `sessions` row and returns `200`:
      ```json
      {
        "access_token": "hka_...",
@@ -251,12 +257,12 @@ Valid `:kind` path values: `settings`, `shortcuts`, `layouts`, `snippets_and_nod
 2. **`GET /v1/sync/resources/:kind/latest`** *(authenticated, supports `If-None-Match`)*
    - Fetches R2 object for `sync_resources.current_version`, unwraps DEK in memory, decrypts + verifies AAD, returns `200` with `ETag: "<etag>"`, `X-Hikari-Version-Id: <version_id>`, and the plaintext JSON payload (schema in §4). Returns `404` if `:kind` has never been synced.
 3. **`PUT /v1/sync/resources/:kind`** *(authenticated, requires `If-Match: "<etag>"` or `If-None-Match: *`)*
-   - Validates JSON schema and size limit, encrypts payload with per-account DEK into a new `version_id` R2 object, then atomically updates `sync_resources` and inserts into `sync_history` in D1 with a conditional `WHERE etag = ?` check.
-   - If the conditional D1 update affects 0 rows, deletes the newly written R2 object and returns `412 Precondition Failed` with current `ETag`.
-   - Trims `sync_history` for `(account_id, kind)` to the **20 most recent** versions (Q1010) and schedules R2 deletion of pruned keys.
-   - Returns `200` with new `ETag`, `version_id`, `updated_at`, `bytes`.
+   - Validates JSON schema and size limit, generates a fresh CSPRNG 128-bit hex `etag` and monotonic `version_id` (ULID/UUIDv7), encrypts the payload with the per-account DEK into a new `version_id` R2 object, then atomically updates `sync_resources` (`WHERE etag = ?`, or inserts when `If-None-Match: *`) and inserts into `sync_history` in D1.
+   - If `If-Match` misses or `If-None-Match: *` finds an existing row, deletes the newly written R2 object and returns `412 Precondition Failed` with current `ETag` and `current_etag`.
+   - Trims `sync_history` for `(account_id, kind)` to the **20 most recent** versions ordered by monotonic `version_id DESC` (Q1010), updates `accounts.total_bytes` (adding the new `sync_history` ciphertext size and subtracting any pruned versions), and schedules R2 deletion of pruned keys.
+   - Returns `200` (or `201` on first create) with new `ETag`, `version_id`, `updated_at`, `bytes`.
 4. **`GET /v1/sync/resources/:kind/history`** *(authenticated)*
-   - Returns up to 20 version headers ordered newest-first:
+   - Returns up to 20 version headers ordered newest-first (`version_id DESC`):
      ```json
      {
        "kind": "settings",
@@ -273,8 +279,8 @@ Valid `:kind` path values: `settings`, `shortcuts`, `layouts`, `snippets_and_nod
 
 ### 3.4 Cloud styles endpoints (max 100 per account, Q1009)
 
-1. **`GET /v1/styles`** *(authenticated, supports `If-None-Match` against `cloud_styles.etag`)*
-   - Decrypts and returns all Cloud styles for the account (at most 100 items, ~25–80 KB total):
+1. **`GET /v1/styles`** *(authenticated, supports `If-None-Match` against `accounts.cloud_styles_etag`)*
+   - Checks `accounts.cloud_styles_etag` first (returning `304 Not Modified` without scanning `cloud_styles` rows when unchanged); otherwise decrypts and returns all Cloud styles for the account (at most 100 items, ~25–80 KB total):
      ```json
      {
        "count": 2,
@@ -292,23 +298,28 @@ Valid `:kind` path values: `settings`, `shortcuts`, `layouts`, `snippets_and_nod
      ```
 2. **`PUT /v1/styles/:style_id`** *(authenticated, requires `If-Match` or `If-None-Match: *`)*
    - Validates `style_id` (UUIDv4), full 23-field ASS style, and `fonts` array (family name strings only, max 16 names, max 128 chars each; rejects binary/base64 payloads).
-   - On creation (`If-None-Match: *`), atomically increments `accounts.cloud_style_count` with `WHERE cloud_style_count < 100`; if 0 rows updated, returns `422 cloud_style_limit_reached`.
-   - On update (`If-Match: "<etag>"`), checks ETag match (`412` on mismatch), writes encrypted R2 object, updates D1 row and removes previous R2 object.
+   - Generates a fresh CSPRNG 128-bit hex `new_etag` (and a fresh `accounts.cloud_styles_etag`).
+   - On creation (`If-None-Match: *`), rejects with `412 Precondition Failed` (returning current `ETag`) if `:style_id` already exists; otherwise atomically increments `accounts.cloud_style_count` with `WHERE cloud_style_count < 100` and rotates `accounts.cloud_styles_etag` / `cloud_styles_updated_at` (if 0 rows updated because count == 100, returns `422 cloud_style_limit_reached`).
+   - On update (`If-Match: "<etag>"`), checks ETag match (`412` on mismatch), writes encrypted R2 object at `v1/accounts/<account_id>/styles/<style_id>/<new_etag>.hke1`, updates D1 row + `accounts.cloud_styles_etag` / `cloud_styles_updated_at` / `total_bytes`, and removes the previous `<old_etag>.hke1` R2 object.
    - Returns `200` (or `201`) with `ETag`, `id`, `updated_at`.
 3. **`DELETE /v1/styles/:style_id`** *(authenticated, requires `If-Match: "<etag>"`)*
-   - Atomically deletes row in `cloud_styles`, decrements `accounts.cloud_style_count`, deletes R2 object, returns `204 No Content`.
+   - Atomically deletes row in `cloud_styles`, decrements `accounts.cloud_style_count`, rotates `accounts.cloud_styles_etag` / `cloud_styles_updated_at`, updates `total_bytes`, deletes R2 object, returns `204 No Content`.
 
 ### 3.5 GitHub Clone App endpoints (read-only private repos, Q1013, Q1028)
 
-A separate GitHub App (`hikarisub-clone`) is registered by the owner with **only** repository permissions `Contents: Read-only` and `Metadata: Read-only`, and user-to-server token expiration enabled. The HikariSub desktop client holds the user's `ghu_` / `ghr_` token pair in its local non-roaming OS keychain; our Worker acts purely as the confidential OAuth broker (holding `GITHUB_APP_CLIENT_SECRET`) and never persists GitHub repo tokens in D1 or R2.
+A separate GitHub App (`hikarisub-clone`) is registered by the owner with **only** repository permissions `Contents: Read-only` and `Metadata: Read-only`, and user-to-server token expiration enabled. The HikariSub desktop client holds the user's `ghu_` / `ghr_` token pair in its local non-roaming OS keychain; our Worker acts purely as the confidential OAuth broker (holding `GITHUB_APP_CLIENT_SECRET`) and never persistently stores GitHub repo tokens in D1 or R2 (only holding the initial grant encrypted inside `auth_codes.payload_enc` for the 60-second single-use loopback handoff).
 
-1. **`GET /v1/github-app/install/start`** *(opened in browser, query: `port`, `state`, `code_challenge`, `code_challenge_method=S256`)*
-   - Redirects to `https://github.com/apps/hikarisub-clone/installations/new` (configured with "Request user authorization (OAuth) during installation" enabled so installing grants a `code` in one browser trip) or `https://github.com/login/oauth/authorize?client_id=<app_client_id>&...` when already installed.
-2. **`GET /v1/github-app/callback`**
+1. **`GET /v1/github-app/install/start`** *(opened in browser, unauthenticated; query: `port=<1024..65535>&state=<b64u-16B>&code_challenge=<b64u-sha256>&code_challenge_method=S256`)*
+   - Validates `port` (`1024..65535`) and PKCE params, generates a 128-bit `oauth_state`, sets an **HMAC-SHA256-authenticated** `__Host-hikari_ghapp` cookie (`Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`, signed with `OAUTH_COOKIE_KEY`) binding `{ oauth_state, port, client_state, code_challenge, exp }`, and redirects (`302`) with `state=<oauth_state>` to `https://github.com/apps/hikarisub-clone/installations/new` (configured with "Request user authorization (OAuth) during installation" enabled so installing grants a `code` in one browser trip) or `https://github.com/login/oauth/authorize?client_id=<app_client_id>&state=<oauth_state>&...` when already installed.
+2. **`GET /v1/github-app/callback`** *(GitHub App redirect target, unauthenticated)*
+   - Verifies the HMAC signature, expiry, and `oauth_state` of `__Host-hikari_ghapp` in constant time (and clears the cookie).
    - Exchanges GitHub `code` using `GITHUB_APP_CLIENT_SECRET` for `{ access_token: "ghu_...", expires_in: 28800, refresh_token: "ghr_...", refresh_token_expires_in: ... }`.
-   - Encrypts the grant into a 60-second single-use `auth_codes` row (`purpose = 'github_app'`), redirects browser to `http://127.0.0.1:<port>/callback?code=<opaque_code>&state=<client_state>`.
+   - Calls `GET https://api.github.com/user` with the returned `ghu_` token to read numeric `id`, computes `github_user_hmac`, and looks up `accounts.id` + `wrapped_dek` in D1 (rejecting with an error page if no matching HikariSub account exists).
+   - Unwraps that account's DEK in memory, generates a fresh opaque `code` (`code_hash = SHA-256(code)`), encrypts the grant JSON into `auth_codes.payload_enc` using `HKE1` with AAD `header[0..8] || utf8("hikari:authcode:v1:" + account_id + ":" + code_hash)`, inserts a 60-second single-use `auth_codes` row (`purpose = 'github_app'`, `account_id`, `code_challenge`, `redirect_port`), and redirects (`302`) to `http://127.0.0.1:<port>/callback?code=<opaque_code>&state=<client_state>`.
 3. **`POST /v1/github-app/exchange`** *(authenticated)*
-   - Redeems `code` + `code_verifier`, returns `{ access_token, expires_in, refresh_token, refresh_token_expires_in }` once, and immediately deletes the encrypted grant from `auth_codes`.
+   - Request: `{ "code": "<opaque_code>", "code_verifier": "<b64u-32B>", "redirect_port": 54321 }`
+   - Atomically checks and consumes `auth_codes` in D1 (`UPDATE auth_codes SET consumed_at = ? WHERE code_hash = ? AND purpose = 'github_app' AND account_id = ? AND redirect_port = ? AND expires_at >= ? AND consumed_at IS NULL RETURNING code_challenge, payload_enc`, binding `account_id = caller_session.account_id` so a browser signed into a different GitHub account can never inject its token into another HikariSub account's session; mismatches return `403` or `400`).
+   - Verifies `SHA-256(code_verifier) == code_challenge` in constant time, decrypts `payload_enc` using the caller's DEK, deletes the `auth_codes` row immediately, and returns `{ access_token, expires_in, refresh_token, refresh_token_expires_in }` once.
 4. **`POST /v1/github-app/refresh`** *(authenticated)*
    - Request: `{ "refresh_token": "ghr_..." }`
    - Calls `POST https://github.com/login/oauth/access_token` with `client_id`, `GITHUB_APP_CLIENT_SECRET`, `grant_type=refresh_token`, `refresh_token`, and streams back the rotated `{ access_token, expires_in, refresh_token, refresh_token_expires_in }` without storing it.
@@ -402,7 +413,7 @@ Font files (`.ttf`, `.otf`, `.ttc`, `.woff2`) are **never** uploaded. `fonts` co
 
 1. **All secrets:** OS keychain entries (AI provider API keys, plugin `secret: true` settings, Source Control Host tokens, HikariSub account tokens, GitHub Clone App tokens), `.hikari/credentials.toml`, MCP secret env vars.
 2. **Trust & security boundaries (`GIVEN_HERE_ONLY`):** `trust.folders`, `trust.hssLua`, plugin pinned keys, plugin folder/network/full-trust grants, Lua script approvals.
-3. **Machine-only settings:** Settings marked "this machine only" in schema — hardware/OS device picks (`audio.outputDevice`, `video.decoder`, `video.renderer`, `appearance.titleBar`), local filesystem paths (`paths.*`, `fonts.folder`, `program.gitPath`, `program.mkvmergePath`, `ai.sidecarPath`), `privacy.usageDataId`, `updater.*` machine flags, `account.sync.*` per-machine toggles.
+3. **Machine-only settings:** Settings marked "this machine only" in schema (`src/settings/src/ids.rs` / `definitions.rs`) — hardware/OS device and rendering picks (`audio.outputHostApi`, `audio.outputDevice`, `audio.outputDeviceName`, `video.hardwareDecoding`, `video.gpuConversion`, `video.subtitleProvider`, `appearance.titleBar`), local filesystem paths (`fonts.externalDirectory`, `fontCollector.directory`, `scm.gitPath`, `mux.mkvToolNixFolder`), `privacy.usageDataId`, `updater.*` machine flags, and `account.sync.*` per-machine toggles.
 4. **Recent files & session/window state:** `state.json`, everything matching `recent.*`, `starPrompt.*`, `REMEMBERED_IDS` (`src/settings/src/files.rs`), open windows/tabs, `recovery/` autosaves, `home.whatsNewClosed`, `home.aiCardClosed`.
 5. **AI data:** All AI settings/providers/models/threads/budgets (no AI sync per #1668).
 
@@ -534,9 +545,9 @@ To enable Wave 2 to implement the 6 streams in parallel with clean compilation b
 
 | Stream | Owner crate / repo | Disjoint files / modules | Consumes (read-only contract) |
 | --- | --- | --- | --- |
-| **(a) Cloudflare service** | `altqx/hikari-accounts` (separate repo) | `wrangler.jsonc`, `migrations/`, `src/worker.ts`, `src/crypto.ts`, `src/auth.ts`, `src/sync.ts`, `src/styles.ts`, `src/github_app.ts`, Vitest tests | §2 & §3 HTTP/D1/R2/envelope spec |
-| **(b) Foundation, sign-in & title bar** | `src/os-hooks`, new `src/accounts`, new `src/accounts-ui`, thin hook in `src/app/src/chrome.rs` | `src/os-hooks/src/credentials.rs` (`local_only_key_store()`), `src/accounts/src/{lib,auth,client,store,state,error}.rs`, `src/accounts-ui/src/{lib,title_bar_button,account_menu,manage_view}.rs` | `ureq`, `httparse`, `sha2`, `getrandom`, `hikari-seams::CredentialStore` |
-| **(c) Settings sync, history & conflicts** | `src/settings/src/schema.rs` (`syncable()`), `src/accounts/src/sync/{mod,engine,kinds,merge,history}.rs`, `src/accounts-ui/src/sync_ui.rs` | Sync adapters for `settings`, `shortcuts`, `layouts`, `snippets_and_nodes`, `presets`, `style_catalogues`; opt-in dialog; conflict banner & Compare dialog | Stream (b) `AccountClient` & `AccountState` |
+| **(a) Cloudflare service** | `altqx/hikari-accounts` (separate repo) | `wrangler.jsonc` (`MASTER_KEK`, `GITHUB_LOOKUP_KEY`, `OAUTH_COOKIE_KEY`, OAuth secrets), `migrations/`, `src/worker.ts`, `src/crypto.ts`, `src/auth.ts`, `src/sync.ts`, `src/styles.ts`, `src/github_app.ts`, Vitest tests | §2 & §3 HTTP/D1/R2/HKE1 spec |
+| **(b) Foundation, sign-in & title bar** | `src/os-hooks`, new `src/accounts`, new `src/accounts-ui`, thin hooks in `src/app/src/chrome.rs`, `src/settings-ui/src/`, `src/crash-report/src/scrub.rs` | `src/os-hooks/src/credentials.rs` (`local_only_key_store()`), `src/accounts/src/{lib,auth,client,store,state,error}.rs`, `src/accounts-ui/src/{lib,title_bar_button,account_menu,manage_view}.rs`, Settings › Account page registration in `src/settings-ui/src/`, token-prefix scrubbing in `src/crash-report/src/scrub.rs` | `ureq`, `httparse`, `sha2`, `getrandom`, `hikari-seams::CredentialStore` |
+| **(c) Settings sync, history & conflicts** | `src/settings/src/schema.rs` (`syncable()`), `src/accounts/src/sync/{mod,engine,kinds,merge,history}.rs`, `src/accounts-ui/src/sync_ui.rs`, `src/app/src/banners.rs` | Sync adapters for `settings`, `shortcuts`, `layouts`, `snippets_and_nodes`, `presets`, `style_catalogues`; opt-in dialog; Sync conflict `BannerStrip` hook in `src/app/src/banners.rs` & Compare dialog | Stream (b) `AccountClient` & `AccountState` |
 | **(d) Cloud styles tier** | `src/accounts/src/cloud_styles.rs`, `src/tools/src/style_manager.rs` (Cloud tier slot), `src/tools-ui/src/style_manager_window.rs` | `CloudStyleStore`, local cache, Style manager **Cloud** tier rows/actions/100-cap UI | Stream (b) `AccountClient`; `hikari-subtitle::style::StyleValues` |
 | **(e) Plugin sync** | `src/accounts/src/sync/plugins.rs`, `src/plugin-runtime/src/sync_bridge.rs`, `src/plugins-ui/src/sync_approval.rs` | Plugin manifest serializer/applier, non-secret setting filter, approval queue for permissioned/unrestricted/retrust plugins, read-only sideload rows | Stream (c) `SyncKind` trait; `hikari-plugin-runtime::installer` |
 | **(f) GitHub Clone Repository** | `src/accounts/src/github_clone.rs`, `src/vcs-panel/src/source_control/clone.rs`, `src/panel-home/src/` | GitHub App install/refresh client, repo search provider, `AskpassBridge` token hook for `github.com` clone | Stream (b) `AccountClient` + `LocalCredentialStore`; `hikari-vcs::askpass::AskpassBridge` |
