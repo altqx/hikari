@@ -10,7 +10,7 @@ use gpui::{
     HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent, Keystroke, LayoutId, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render,
     ScrollEvent, ShapedLine, SharedString, Style, Subscription, Task, TextAlign, TextRun, Window,
-    anchored, deferred, div, fill, font, outline, point, prelude::*, px, relative, size,
+    anchored, deferred, div, fill, outline, point, prelude::*, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::core::{LivePoliteness, ViewportWindow};
