@@ -5,14 +5,15 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, FontWeight, Render, Rgba, ScrollHandle, SharedString, Stateful, Subscription,
-    WeakEntity, Window, accesskit, canvas, div, prelude::*, px, relative,
+    FocusHandle, FontWeight, ListAlignment, ListOffset, ListState, Render, Rgba, SharedString,
+    Stateful, Subscription, WeakEntity, Window, accesskit, canvas, div, prelude::*, px, relative,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::agent_controller::{AgentController, OpenThreadView};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
-    Button, ButtonKind, ScrollBar, ToolButton, scroll_area, theme_icon, tinted_icon,
+    Button, ButtonKind, LazyRows, ScrollBar, ToolButton, follow_rows, scroll_area, theme_icon,
+    tinted_icon,
 };
 use hikari_shell::{
     CommandRegistry, EmptyStateView, LayoutDirection, active_theme, colour_to_rgba,
@@ -23,16 +24,105 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::Value;
 
-use super::answer::{self, answer_text};
+use super::action_dock::pending_action_index_set;
+use super::answer::{self, answer_text, has_inline_citations};
 use super::component::ComponentDownload;
 use super::items::TAG_SOURCES;
 use super::popups::PopupAnchors;
-use super::{AgentPanelView, RestoreCheckpointCb};
+use super::{AgentPanelView, RestoreCheckpointCb, TimelineAction, TimelineActionCb};
 use crate::commands::CMD_SHOW_AI_REVIEW;
 use crate::direction::{flow_row, padded};
 use crate::{tr_cx, tr_fmt_cx};
 
 const SOURCES_SHOWN: usize = 5;
+const TIMELINE_OVERSCAN_PX: f32 = 240.0;
+const TIMELINE_ROW_HEIGHT_PX: f32 = 64.0;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TimelineRow {
+    Item(usize),
+    ToolGroup {
+        first_index: usize,
+        indices: Vec<usize>,
+    },
+}
+
+pub fn is_groupable_read_tool(item: &Value) -> bool {
+    if str_of(item, "kind") != "tool" || str_of(item, "status") == "failed" {
+        return false;
+    }
+    if let Some(read) = item.get("read").and_then(Value::as_bool) {
+        return read;
+    }
+    let tool = str_of(item, "tool");
+    tool.starts_with("read_")
+        || tool.starts_with("get_")
+        || tool.starts_with("find_")
+        || tool.starts_with("list_")
+        || tool.starts_with("inspect_")
+        || matches!(tool, "web_search" | "web_fetch")
+}
+
+pub fn build_timeline_rows(
+    items: &[Value],
+    tail_index: Option<usize>,
+    pending_dock: &BTreeSet<usize>,
+) -> Vec<TimelineRow> {
+    let mut rows = Vec::new();
+    let mut read_run: Vec<usize> = Vec::new();
+
+    let flush_run = |rows: &mut Vec<TimelineRow>, read_run: &mut Vec<usize>| {
+        if read_run.len() >= 2 {
+            let first_index = read_run[0];
+            rows.push(TimelineRow::ToolGroup {
+                first_index,
+                indices: std::mem::take(read_run),
+            });
+        } else if let Some(only) = read_run.pop() {
+            rows.push(TimelineRow::Item(only));
+        }
+    };
+
+    for (index, item) in items.iter().enumerate() {
+        if tail_index == Some(index) || pending_dock.contains(&index) {
+            continue;
+        }
+        let kind = str_of(item, "kind");
+        if kind == "proposal" && str_of(item, "status") == "applied" {
+            continue;
+        }
+        if !matches!(
+            kind,
+            "user"
+                | "text"
+                | "thought"
+                | "thinking"
+                | "reasoning"
+                | "change"
+                | "proposal"
+                | "tool"
+                | "plan"
+                | "ask"
+                | "notice"
+                | "search"
+                | "script"
+                | "tasks"
+                | "estimate"
+                | "install"
+                | "compaction"
+        ) {
+            continue;
+        }
+        if is_groupable_read_tool(item) {
+            read_run.push(index);
+        } else {
+            flush_run(&mut rows, &mut read_run);
+            rows.push(TimelineRow::Item(index));
+        }
+    }
+    flush_run(&mut rows, &mut read_run);
+    rows
+}
 
 pub(super) fn token_text(n: i64) -> String {
     if n >= 1000 {
@@ -142,19 +232,20 @@ pub struct TimelineView {
     pub(super) panel_focus: FocusHandle,
     pub(super) controller: AgentController,
     pub(super) anchors: Rc<PopupAnchors>,
-    timeline_scroll: ScrollHandle,
-    timeline_count: usize,
+    timeline_list: ListState,
+    shown_rows: Vec<TimelineRow>,
+    cached_items: Vec<Value>,
     pub(super) timeline_unfolds: bool,
     timeline_thread: String,
     tail_index: Option<usize>,
     pub(super) expanded: BTreeSet<(usize, u32)>,
     pub(super) expanded_details: BTreeSet<u64>,
+    pub(super) copied_code_block: Option<(usize, usize)>,
     pub(super) replying: Option<u64>,
     pub(super) reply: Entity<InputState>,
     restore_checkpoint_cb: Option<RestoreCheckpointCb>,
+    timeline_action_cb: Option<TimelineActionCb>,
     pub(super) answer: answer::AnswerState,
-    pub(super) proposal_focus: FocusHandle,
-    proposal_wants_focus: bool,
     pub(super) download: ComponentDownload,
     render_count: Cell<usize>,
     _reply_sub: Subscription,
@@ -166,6 +257,7 @@ impl TimelineView {
         panel_focus: FocusHandle,
         controller: AgentController,
         anchors: Rc<PopupAnchors>,
+        timeline_action_cb: Option<TimelineActionCb>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -185,19 +277,20 @@ impl TimelineView {
             panel_focus,
             controller,
             anchors,
-            timeline_scroll: ScrollHandle::new(),
-            timeline_count: 0,
+            timeline_list: ListState::new(0, ListAlignment::Top, px(TIMELINE_OVERSCAN_PX)),
+            shown_rows: Vec::new(),
+            cached_items: Vec::new(),
             timeline_unfolds: false,
             timeline_thread: String::new(),
             tail_index,
             expanded: BTreeSet::new(),
             expanded_details: BTreeSet::new(),
+            copied_code_block: None,
             replying: None,
             reply,
             restore_checkpoint_cb: None,
+            timeline_action_cb,
             answer: answer::AnswerState::default(),
-            proposal_focus: cx.focus_handle(),
-            proposal_wants_focus: false,
             download,
             render_count: Cell::new(0),
             _reply_sub,
@@ -206,6 +299,24 @@ impl TimelineView {
 
     pub fn render_count(&self) -> usize {
         self.render_count.get()
+    }
+
+    pub fn visible_rows(&self) -> &[TimelineRow] {
+        &self.shown_rows
+    }
+
+    pub fn list_item_count(&self) -> usize {
+        self.timeline_list.item_count()
+    }
+
+    pub(super) fn set_timeline_action(&mut self, cb: TimelineActionCb) {
+        self.timeline_action_cb = Some(cb);
+    }
+
+    pub(super) fn dispatch_timeline_action(&self, action: TimelineAction, cx: &mut App) {
+        if let Some(cb) = &self.timeline_action_cb {
+            cb(action, cx);
+        }
     }
 
     pub(super) fn items(&self) -> Vec<Value> {
@@ -279,28 +390,6 @@ impl TimelineView {
 
     pub(super) fn follow_download(&mut self) {
         self.download.follow(self.controller.features());
-    }
-
-    pub(super) fn mark_proposal_wants_focus(&mut self, wants: bool) {
-        self.proposal_wants_focus = wants;
-    }
-
-    pub(super) fn newest_open_proposal(&self) -> Option<usize> {
-        self.items().iter().rposition(|item| {
-            str_of(item, "kind") == "proposal" && str_of(item, "status") == "open"
-        })
-    }
-
-    pub(super) fn focus_new_proposal(
-        &mut self,
-        composer_focused: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.proposal_wants_focus && !composer_focused && self.newest_open_proposal().is_some() {
-            self.proposal_wants_focus = false;
-            window.focus(&self.proposal_focus, cx);
-        }
     }
 
     pub(super) fn send_reply(
@@ -404,69 +493,118 @@ impl TimelineView {
 
     pub(super) fn render_timeline(
         &mut self,
-        window: &Window,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let items = self.items();
         let thread_id = self.controller.current();
-        if thread_id != self.timeline_thread {
+        let thread_changed = thread_id != self.timeline_thread;
+        if thread_changed {
             self.timeline_thread = thread_id;
             self.expanded.clear();
             self.answer.clear();
+            self.copied_code_block = None;
             self.replying = None;
-            self.timeline_count = usize::MAX;
+            self.shown_rows.clear();
+            self.timeline_list.reset(0);
         }
+
+        let max_y = self.timeline_list.max_offset_for_scrollbar().y;
+        let cur_y = -self.timeline_list.scroll_px_offset_for_scrollbar().y;
+        let was_at_bottom = thread_changed || max_y <= px(0.0) || cur_y + px(8.0) >= max_y;
+        let prev_len = self.shown_rows.len();
+
+        let pending = pending_action_index_set(&items);
+        let rows = build_timeline_rows(&items, self.tail_index, &pending);
+        self.cached_items = items;
+        follow_rows(
+            &self.timeline_list,
+            &mut self.shown_rows,
+            &rows,
+            px(TIMELINE_ROW_HEIGHT_PX),
+        );
+
         let unfolds = std::mem::take(&mut self.timeline_unfolds);
-        let at_end =
-            -self.timeline_scroll.offset().y + px(1.0) >= self.timeline_scroll.max_offset().y;
-        if items.len() != self.timeline_count || (at_end && !unfolds) {
-            self.timeline_count = items.len();
-            self.timeline_scroll.scroll_to_bottom();
+        let new_len = self.shown_rows.len();
+        if new_len > 0 && (thread_changed || (new_len > prev_len && was_at_bottom && !unfolds)) {
+            self.timeline_list.scroll_to(ListOffset {
+                item_ix: new_len,
+                offset_in_item: px(0.0),
+            });
         }
-        let running = self.controller.thread().is_some_and(|t| t.running);
-        let tail_index = self.tail_index;
-        let last = items.len().saturating_sub(1);
-        let mut timeline = div()
+
+        let lazy = div()
             .id("agentTimeline")
+            .role(accesskit::Role::List)
+            .aria_label(tr_cx(cx, "agent-conversation-timeline"))
             .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.timeline_scroll)
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(panel_padding_px());
-        for (index, item) in items.iter().enumerate() {
-            if tail_index == Some(index) {
-                continue;
-            }
-            let row = match str_of(item, "kind") {
-                "user" => self.render_user_item(index, item, window, cx),
-                "text" => self.render_text_item(index, item, index == last && running, window, cx),
-                "change" => self.render_change_item(index, item, window, cx),
-                "proposal" if str_of(item, "status") == "applied" => continue,
-                "proposal" => self.render_proposal_item(index, item, window, cx),
-                "tool" => self.render_tool_item(index, item, window, cx),
-                "plan" => self.render_plan_item(index, item, cx),
-                "ask" => self.render_ask_item(index, item, window, cx),
-                "notice" => self.render_notice_item(index, item, index == last, window, cx),
-                "search" => self.render_search_item(index, item, window, cx),
-                "script" => self.render_script_item(index, item, window, cx),
-                "tasks" => self.render_tasks_item(index, item, window, cx),
-                "estimate" => self.render_estimate_item(index, item, window, cx),
-                "install" => self.render_install_item(index, item, window, cx),
-                "compaction" => self.render_compaction_item(index, item, window, cx),
-                _ => continue,
-            };
-            timeline = timeline.child(div().flex_none().w_full().child(row));
-        }
+            .child(LazyRows::new(
+                &self.timeline_list,
+                px(TIMELINE_ROW_HEIGHT_PX),
+                cx.processor(Self::render_timeline_row),
+            ));
         scroll_area(
             div()
                 .flex_1()
                 .min_h(px(super::AGENT_TIMELINE_MIN_HEIGHT_PX)),
-            timeline,
-            ScrollBar::vertical("agentTimelineScrollBar", &self.timeline_scroll),
+            lazy,
+            ScrollBar::vertical("agentTimelineScrollBar", &self.timeline_list),
         )
         .into_any_element()
+    }
+
+    fn render_timeline_row(
+        &mut self,
+        row_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(row_spec) = self.shown_rows.get(row_ix).cloned() else {
+            return div().into_any_element();
+        };
+        let running = self.controller.thread().is_some_and(|t| t.running);
+        let last = self.cached_items.len().saturating_sub(1);
+        let content = match row_spec {
+            TimelineRow::ToolGroup {
+                first_index,
+                indices,
+            } => self.render_tool_group_item(first_index, &indices, &self.cached_items, window, cx),
+            TimelineRow::Item(index) => {
+                let Some(item) = self.cached_items.get(index) else {
+                    return div().into_any_element();
+                };
+                match str_of(item, "kind") {
+                    "user" => self.render_user_item(index, item, window, cx),
+                    "text" => {
+                        self.render_text_item(index, item, index == last && running, window, cx)
+                    }
+                    "thought" | "thinking" | "reasoning" => {
+                        self.render_thought_item(index, item, window, cx)
+                    }
+                    "change" => self.render_change_item(index, item, window, cx),
+                    "proposal" => self.render_proposal_item(index, item, window, cx),
+                    "tool" => self.render_tool_item(index, item, window, cx),
+                    "plan" => self.render_plan_item(index, item, cx),
+                    "ask" => self.render_ask_item(index, item, window, cx),
+                    "notice" => self.render_notice_item(index, item, index == last, window, cx),
+                    "search" => self.render_search_item(index, item, window, cx),
+                    "script" => self.render_script_item(index, item, window, cx),
+                    "tasks" => self.render_tasks_item(index, item, window, cx),
+                    "estimate" => self.render_estimate_item(index, item, window, cx),
+                    "install" => self.render_install_item(index, item, window, cx),
+                    "compaction" => self.render_compaction_item(index, item, window, cx),
+                    _ => div().into_any_element(),
+                }
+            }
+        };
+        let pad = panel_padding_px();
+        div()
+            .w_full()
+            .px(pad)
+            .when(row_ix == 0, |d| d.pt(pad))
+            .pb(px(8.0))
+            .child(content)
+            .into_any_element()
     }
 
     fn render_user_item(
@@ -576,13 +714,18 @@ impl TimelineView {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let body = if has_inline_citations(item) {
+            self.render_answer_text(index, answer_text(item, streaming), cx)
+        } else {
+            self.render_markdown_answer(index, str_of(item, "text"), streaming, window, cx)
+        };
         let mut answer = div()
             .id(("agentAnswer", index))
             .w_full()
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(self.render_answer_text(index, answer_text(item, streaming), cx))
+            .child(body)
             .children(
                 Some(str_of(item, "searchSuggestions"))
                     .filter(|html| !html.is_empty())
@@ -1083,5 +1226,55 @@ impl Render for TimelineView {
             .children(meter)
             .children(sub_agent_footer)
             .children(self.render_citation_hover(window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn groups_consecutive_read_tools_and_keeps_mutating_failed_and_thinking_distinct() {
+        let items = vec![
+            json!({ "kind": "user", "text": "Inspect episode" }),
+            json!({ "kind": "thought", "text": "Checking signs", "durationMs": 2400 }),
+            json!({ "kind": "tool", "tool": "read_lines", "read": true, "status": "done" }),
+            json!({ "kind": "tool", "tool": "get_frame", "read": true, "status": "done" }),
+            json!({ "kind": "tool", "tool": "find_lines", "read": true, "status": "done" }),
+            json!({ "kind": "tool", "tool": "apply_edits", "read": false, "status": "done" }),
+            json!({ "kind": "tool", "tool": "read_lines", "read": true, "status": "done" }),
+            json!({ "kind": "text", "text": "Checked L142 at 04:12.40" }),
+            json!({ "kind": "tool", "tool": "read_lines", "read": true, "status": "done" }),
+            json!({ "kind": "tool", "tool": "get_state", "read": true, "status": "done" }),
+            json!({ "kind": "tool", "tool": "get_frame", "read": true, "status": "failed" }),
+            json!({ "kind": "ask", "ask": 1, "status": "open", "summary": "Allow?" }),
+            json!({ "kind": "ask", "ask": 2, "status": "allowed", "summary": "Past ask" }),
+            json!({ "kind": "text", "text": "Streaming tail" }),
+        ];
+        let pending = pending_action_index_set(&items);
+        let rows = build_timeline_rows(&items, Some(13), &pending);
+
+        assert_eq!(
+            rows,
+            vec![
+                TimelineRow::Item(0),
+                TimelineRow::Item(1),
+                TimelineRow::ToolGroup {
+                    first_index: 2,
+                    indices: vec![2, 3, 4],
+                },
+                TimelineRow::Item(5),
+                TimelineRow::Item(6),
+                TimelineRow::Item(7),
+                TimelineRow::ToolGroup {
+                    first_index: 8,
+                    indices: vec![8, 9],
+                },
+                TimelineRow::Item(10),
+                TimelineRow::Item(12),
+            ]
+        );
     }
 }

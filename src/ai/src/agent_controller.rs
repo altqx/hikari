@@ -2050,29 +2050,24 @@ impl AgentController {
                 return;
             }
             let value = json!({ "kind": kind, "text": text });
+            let is_open_tail = |item: &Value| {
+                item.get("kind").and_then(Value::as_str) == Some(kind.as_str())
+                    && item.get("citations").is_none()
+                    && item.get("searchSuggestions").is_none()
+                    && (kind != "thought" || item.get("durationMs").is_none())
+            };
             let existing_idx = st.streaming_tail.as_ref().and_then(|existing| {
                 (existing.thread_id == id
                     && existing.kind == kind
                     && existing.item_index < st.items.len()
-                    && st.items[existing.item_index]
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        == Some(kind.as_str())
-                    && st.items[existing.item_index].get("citations").is_none()
-                    && st.items[existing.item_index]
-                        .get("searchSuggestions")
-                        .is_none())
+                    && is_open_tail(&st.items[existing.item_index]))
                 .then_some(existing.item_index)
             });
             let item_index = if let Some(idx) = existing_idx {
                 st.items[idx] = value;
                 idx
             } else {
-                let reuse_last = st.items.last().is_some_and(|last| {
-                    last.get("kind").and_then(Value::as_str) == Some(kind.as_str())
-                        && last.get("citations").is_none()
-                        && last.get("searchSuggestions").is_none()
-                });
+                let reuse_last = st.items.last().is_some_and(is_open_tail);
                 if reuse_last {
                     let idx = st.items.len() - 1;
                     st.items[idx] = value;
@@ -2123,6 +2118,7 @@ impl AgentController {
                 if !matches!(kind, "text" | "thought")
                     || last.get("citations").is_some()
                     || last.get("searchSuggestions").is_some()
+                    || (kind == "thought" && last.get("durationMs").is_some())
                 {
                     return None;
                 }
@@ -2617,5 +2613,53 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["text"], "Cited claim. Follow-up.");
         assert_eq!(items[0]["citations"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn thinking_done_settles_streaming_tail_and_separates_next_thinking_phase() {
+        let temp = TempDir::new("thinking-done");
+        let ctrl = controller_in(&temp.0);
+        let id = ctrl.new_thread().expect("thread");
+        let engine = ctrl.engine().expect("engine");
+        assert!(engine.begin_session_stream(&id));
+
+        engine.handle_session_update(&json!({
+            "sessionId": id,
+            "update": { "sessionUpdate": "thinking_chunk", "text": "Phase 1" }
+        }));
+        let tail = ctrl.streaming_tail().expect("phase 1 tail");
+        assert_eq!(tail.kind, "thought");
+        assert_eq!(tail.text, "Phase 1");
+        assert_eq!(tail.item_index, 0);
+
+        engine.handle_session_update(&json!({
+            "sessionId": id,
+            "update": { "sessionUpdate": "thinking_done", "durationMs": 1800 }
+        }));
+        assert!(
+            ctrl.streaming_tail().is_none(),
+            "thinking_done must settle the thought out of streaming_tail"
+        );
+        let after_done = ctrl.items();
+        assert_eq!(after_done.len(), 1);
+        assert_eq!(after_done[0]["kind"], "thought");
+        assert_eq!(after_done[0]["text"], "Phase 1");
+        assert_eq!(after_done[0]["durationMs"], 1800);
+
+        engine.handle_session_update(&json!({
+            "sessionId": id,
+            "update": { "sessionUpdate": "thinking_chunk", "text": "Phase 2" }
+        }));
+        let tail2 = ctrl.streaming_tail().expect("phase 2 tail");
+        assert_eq!(tail2.kind, "thought");
+        assert_eq!(tail2.text, "Phase 2");
+        assert_eq!(tail2.item_index, 1);
+
+        let items = ctrl.items();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["text"], "Phase 1");
+        assert_eq!(items[0]["durationMs"], 1800);
+        assert_eq!(items[1]["text"], "Phase 2");
+        assert!(items[1].get("durationMs").is_none());
     }
 }

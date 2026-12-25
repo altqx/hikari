@@ -698,3 +698,57 @@ agent-inspector-branch-of = Branched from turn { $arg1 }
 agent-streaming-reply = Streaming reply…
 
 agent-streaming-thought = Thinking…
+
+agent-thought = Thought
+
+agent-thought-for = Thought for { $arg1 }
+
+agent-thought-seconds = { $arg1 }s
+
+agent-thought-ms = { $arg1 } ms
+
+agent-toggle-thinking = Toggle thinking details
+
+agent-copy-code = Copy
+
+agent-code-copied = Copied
+
+agent-code-plain = code
+
+agent-seek-timestamp = Seek video to { $arg1 }
+
+agent-select-line = Select line { $arg1 }
+
+agent-inspected-items =
+    { $count ->
+        [one] Inspected { $count } item
+       *[other] Inspected { $count } items
+    }
+
+agent-inspecting-items =
+    { $count ->
+        [one] Inspecting { $count } item…
+       *[other] Inspecting { $count } items…
+    }
+
+agent-toggle-tool-group = Toggle inspected tool calls
+
+agent-pending-actions = Pending actions
+
+agent-pending-action-count =
+    { $count ->
+        [one] { $count } pending action
+       *[other] { $count } pending actions
+    }
+
+agent-pending-page-counter = { $arg1 } / { $arg2 }
+
+agent-previous-pending-action = Previous pending action
+
+agent-next-pending-action = Next pending action
+
+agent-pending-from-worker = From { $arg1 }
+
+agent-open-worker-thread = Open { $arg1 }
+
+agent-conversation-timeline = Conversation timeline

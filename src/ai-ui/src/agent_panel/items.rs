@@ -4,9 +4,13 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, SharedString,
     Window, accesskit, div, prelude::*, px,
 };
+use hikari_ai::agent_controller::AgentController;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, ButtonKind, TextField, theme_icon, tinted_icon};
-use hikari_shell::{CommandRegistry, active_theme, colour_to_rgba};
+use hikari_shell::{
+    CommandRegistry, LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba,
+    program_direction,
+};
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFont, UiFontStyled};
 use serde_json::Value;
 
@@ -21,14 +25,16 @@ use crate::{tr_cx, tr_fmt_cx};
 
 pub(super) const TAG_SOURCES: u32 = 0;
 const TAG_TOOL: u32 = 1;
-const TAG_ROWS: u32 = 2;
-const TAG_LINES: u32 = 3;
-const TAG_FILES: u32 = 4;
+pub(super) const TAG_ROWS: u32 = 2;
+pub(super) const TAG_LINES: u32 = 3;
+pub(super) const TAG_FILES: u32 = 4;
 const TAG_COMPACTION: u32 = 5;
+const TAG_THOUGHT: u32 = 6;
+const TAG_TOOL_GROUP: u32 = 7;
 const TAG_SEARCH_ROW: u32 = 1000;
 
-const DIFF_ROWS_SHOWN: usize = 5;
-const CODE_LINES_SHOWN: usize = 12;
+pub(super) const DIFF_ROWS_SHOWN: usize = 5;
+pub(super) const CODE_LINES_SHOWN: usize = 12;
 
 struct SearchLine {
     icon: &'static str,
@@ -36,15 +42,15 @@ struct SearchLine {
     urls: Vec<String>,
 }
 
-fn s<'a>(item: &'a Value, key: &str) -> &'a str {
+pub(super) fn s<'a>(item: &'a Value, key: &str) -> &'a str {
     item.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn b(item: &Value, key: &str) -> bool {
+pub(super) fn b(item: &Value, key: &str) -> bool {
     item.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-fn arr<'a>(item: &'a Value, key: &str) -> &'a [Value] {
+pub(super) fn arr<'a>(item: &'a Value, key: &str) -> &'a [Value] {
     item.get(key)
         .and_then(Value::as_array)
         .map(Vec::as_slice)
@@ -55,23 +61,23 @@ fn num(item: &Value, key: &str) -> f64 {
     item.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-fn ask_id(item: &Value) -> u64 {
+pub(super) fn ask_id(item: &Value) -> u64 {
     item.get("ask").and_then(Value::as_u64).unwrap_or(0)
 }
 
-fn args1(arg1: impl Into<String>) -> FluentArgs<'static> {
+pub(super) fn args1(arg1: impl Into<String>) -> FluentArgs<'static> {
     let mut args = FluentArgs::new();
     args.set("arg1", arg1.into());
     args
 }
 
-fn args2(arg1: impl Into<String>, arg2: impl Into<String>) -> FluentArgs<'static> {
+pub(super) fn args2(arg1: impl Into<String>, arg2: impl Into<String>) -> FluentArgs<'static> {
     let mut args = args1(arg1);
     args.set("arg2", arg2.into());
     args
 }
 
-fn count(n: usize) -> FluentArgs<'static> {
+pub(super) fn count(n: usize) -> FluentArgs<'static> {
     let mut args = FluentArgs::new();
     args.set("count", n as i64);
     args
@@ -91,7 +97,7 @@ pub(super) fn service_name(id: &str) -> String {
 /// What a text keeps beside its buttons before they move to the next row.
 const TEXT_BESIDE_BUTTONS: f32 = 120.0;
 
-fn card_title(icon: &str, text: SharedString, window: &Window, cx: &App) -> Div {
+pub(super) fn card_title(icon: &str, text: SharedString, window: &Window, cx: &App) -> Div {
     flow_row(cx)
         .flex_1()
         .min_w(px(TEXT_BESIDE_BUTTONS))
@@ -180,15 +186,259 @@ pub fn about_name(what: &str) -> Option<&'static str> {
     })
 }
 
-fn wrap_label(text: impl Into<SharedString>, ink: Colour) -> Div {
+pub(super) fn wrap_label(text: impl Into<SharedString>, ink: Colour) -> Div {
     div()
         .w_full()
         .text_color(colour_to_rgba(ink))
         .child(text.into())
 }
 
-fn buttons_row(cx: &App) -> Div {
+pub(super) fn buttons_row(cx: &App) -> Div {
     flow_row(cx).w_full().flex_wrap().gap(px(6.0))
+}
+
+pub(super) fn diff_rows_view(
+    controller: AgentController,
+    index: usize,
+    rows: &[Value],
+    document: Option<u64>,
+    all: bool,
+    cx: &App,
+) -> Div {
+    let roles = active_theme(cx).roles;
+    let muted = colour_to_rgba(roles.muted());
+    let mut list = div().w_full().flex().flex_col().gap(px(2.0));
+    let shown = if all {
+        rows.len()
+    } else {
+        rows.len().min(DIFF_ROWS_SHOWN)
+    };
+    for (row, change) in rows.iter().take(shown).enumerate() {
+        let line = change.get("line").and_then(Value::as_u64);
+        let target = document.zip(line);
+        let note = match s(change, "change") {
+            "deleted" => tr_cx(cx, "agent-deleted"),
+            "moved" => tr_cx(cx, "agent-moved"),
+            "inserted" => tr_cx(cx, "agent-inserted"),
+            "other" => SharedString::from(s(change, "what").to_owned()),
+            _ if !s(change, "fields").is_empty() => {
+                tr_fmt_cx(cx, "agent-changes", &args1(s(change, "fields")))
+            }
+            _ => SharedString::default(),
+        };
+        let number = change
+            .get("row")
+            .and_then(Value::as_i64)
+            .map(|r| format!("#{r}"))
+            .unwrap_or_default();
+        let focus = colour_to_rgba(roles.focus());
+        let controller = controller.clone();
+        list = list.child(
+            flow_row(cx)
+                .id(ElementId::NamedInteger(
+                    format!("agentDiffRow_{index}").into(),
+                    row as u64,
+                ))
+                .w_full()
+                .p(px(4.0))
+                .items_start()
+                .gap(px(6.0))
+                .bg(colour_to_rgba(roles.field()))
+                .border_1()
+                .border_color(colour_to_rgba(roles.line()))
+                .when(target.is_some(), |d| {
+                    d.cursor_pointer().hover(move |s| s.border_color(focus))
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(34.0))
+                        .text_color(muted)
+                        .child(SharedString::from(number)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .when(!s(change, "before").is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .line_through()
+                                    .text_color(colour_to_rgba(roles.danger()))
+                                    .child(SharedString::from(s(change, "before").to_owned())),
+                            )
+                        })
+                        .when(!s(change, "after").is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .text_color(colour_to_rgba(roles.success()))
+                                    .child(SharedString::from(s(change, "after").to_owned())),
+                            )
+                        })
+                        .when(!note.is_empty(), |d| {
+                            d.child(div().text_color(muted).child(note))
+                        }),
+                )
+                .when_some(target, |d, (document, line)| {
+                    d.on_click(move |_: &ClickEvent, _, _| {
+                        controller.select_line(document, line);
+                    })
+                }),
+        );
+    }
+    list
+}
+
+pub(super) fn code_box_view(lines: &[&str], all: bool, cx: &App) -> Div {
+    let roles = active_theme(cx).roles;
+    let family = UiFont::mono_family(cx);
+    let shown = if all {
+        lines.len()
+    } else {
+        lines.len().min(CODE_LINES_SHOWN)
+    };
+    let mut column = div().w_full().flex().flex_col();
+    for (n, line) in lines.iter().take(shown).enumerate() {
+        column = column.child(
+            flow_row(cx)
+                .w_full()
+                .gap(px(8.0))
+                .child(
+                    flow_row(cx)
+                        .flex_none()
+                        .w(px(24.0))
+                        .justify_end()
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(SharedString::from((n + 1).to_string())),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_left()
+                        .child(SharedString::from((*line).to_owned())),
+                ),
+        );
+    }
+    div()
+        .w_full()
+        .p(px(4.0))
+        .rounded(px(ThemeMetrics::RADIUS))
+        .bg(colour_to_rgba(roles.field()))
+        .border_1()
+        .border_color(colour_to_rgba(roles.line()))
+        .font_family(family)
+        .type_role(TypeRole::SMALL, cx)
+        .child(column)
+}
+
+pub(super) fn about_rows_view(index: usize, item: &Value, cx: &App) -> Vec<Div> {
+    let roles = active_theme(cx).roles;
+    arr(item, "about")
+        .iter()
+        .enumerate()
+        .filter_map(|(row, about)| {
+            let name = about_name(s(about, "what"))?;
+            let text = s(about, "text").to_owned();
+            let box_id = ElementId::Name(format!("agentAbout-{index}-{row}").into());
+            let shown = ScrollBox {
+                id: box_id,
+                max_height: ABOUT_HEIGHT,
+                content: wrap_label(text, roles.text()).into_any_element(),
+            };
+            Some(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        wrap_label(tr_cx(cx, name), roles.muted()).type_role(TypeRole::SMALL, cx),
+                    )
+                    .child(shown),
+            )
+        })
+        .collect()
+}
+
+pub(super) fn setting_label_of(setting: &str, cx: &App) -> String {
+    hikari_settings::catalogue_label(setting, &|id| Cow::Owned(tr_cx(cx, id).to_string()))
+}
+
+pub(super) fn setting_title_of(item: &Value, cx: &App) -> String {
+    let name = setting_label_of(s(item, "setting"), cx);
+    if name.is_empty() {
+        return tr_cx(cx, "agent-change-a-setting").to_string();
+    }
+    match s(item, "value") {
+        "true" => tr_fmt_cx(cx, "agent-turn-on", &args1(name)).to_string(),
+        "false" => tr_fmt_cx(cx, "agent-turn-off", &args1(name)).to_string(),
+        value => tr_fmt_cx(cx, "agent-set-to", &args2(name, value)).to_string(),
+    }
+}
+
+pub(super) fn ask_title_of(item: &Value, cx: &App) -> String {
+    if item.get("fromChild").is_some() {
+        return tr_fmt_cx(cx, "agent-asks-you", &args1(s(item, "fromChild"))).to_string();
+    }
+    match s(item, "area") {
+        "setting" => setting_title_of(item, cx),
+        "subtitles" => tr_cx(cx, "agent-change-the-subtitles").to_string(),
+        "plugin" => tr_cx(cx, "agent-use-a-plugin").to_string(),
+        "mcp" => tr_fmt_cx(cx, "agent-use", &args1(s(item, "tool"))).to_string(),
+        _ => match git_question(s(item, "operation")) {
+            Some(question) => tr_cx(cx, question).to_string(),
+            None => tr_cx(cx, "agent-allow-this-action").to_string(),
+        },
+    }
+}
+
+pub(super) fn ask_summary_of(item: &Value, cx: &App) -> String {
+    let rows = arr(item, "rows");
+    if rows.len() == 1 && s(&rows[0], "change") == "edited" && rows[0].get("after").is_some() {
+        let after = s(&rows[0], "after");
+        return match rows[0].get("row").and_then(Value::as_i64) {
+            Some(row) => tr_fmt_cx(cx, "agent-change-line-to", &args2(row.to_string(), after)),
+            None => tr_fmt_cx(cx, "agent-change-a-line-to", &args1(after)),
+        }
+        .to_string();
+    }
+    if !rows.is_empty() {
+        let mut text = tr_fmt_cx(cx, "agent-change-line-s", &count(rows.len())).to_string();
+        if !s(item, "title").is_empty() {
+            text.push_str(" · ");
+            text.push_str(s(item, "title"));
+        }
+        return text;
+    }
+    if s(item, "area") == "setting" || !arr(item, "about").is_empty() {
+        return String::new();
+    }
+    s(item, "summary").to_owned()
+}
+
+pub(super) fn install_trust_of(item: &Value, cx: &App) -> String {
+    let key_id = s(item, "keyId");
+    let pinned = s(item, "pinnedKeyId");
+    if b(item, "needsRetrust") && !key_id.is_empty() {
+        return tr_fmt_cx(
+            cx,
+            "agent-the-signing-key-changed-the",
+            &args2(pinned, key_id),
+        )
+        .to_string();
+    }
+    if b(item, "needsRetrust") {
+        return tr_fmt_cx(cx, "agent-this-package-isn-t-signed", &args1(pinned)).to_string();
+    }
+    if !key_id.is_empty() {
+        return tr_fmt_cx(cx, "agent-unverified-source-signed-by-key", &args1(key_id)).to_string();
+    }
+    tr_cx(cx, "agent-unverified-the-package-isn-t").to_string()
 }
 
 fn mono_box(text: String, cx: &App) -> Div {
@@ -583,6 +833,221 @@ impl TimelineView {
         column.into_any_element()
     }
 
+    pub(super) fn render_thought_item(
+        &self,
+        index: usize,
+        item: &Value,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let roles = active_theme(cx).roles;
+        let rtl = program_direction(cx) == LayoutDirection::Rtl;
+        let open = self.expanded_has(index, TAG_THOUGHT);
+        let text = s(item, "text");
+        let duration_ms = item
+            .get("durationMs")
+            .or_else(|| item.get("duration_ms"))
+            .and_then(Value::as_i64)
+            .filter(|&ms| ms > 0);
+        let label = match duration_ms {
+            Some(ms) if ms >= 1000 => {
+                let secs = format!("{:.1}", ms as f64 / 1000.0);
+                let dur = tr_fmt_cx(cx, "agent-thought-seconds", &args1(secs));
+                tr_fmt_cx(cx, "agent-thought-for", &args1(dur.to_string()))
+            }
+            Some(ms) => {
+                let dur = tr_fmt_cx(cx, "agent-thought-ms", &args1(ms.to_string()));
+                tr_fmt_cx(cx, "agent-thought-for", &args1(dur.to_string()))
+            }
+            None => tr_cx(cx, "agent-thought"),
+        };
+        let chevron = if open {
+            "chevron-down"
+        } else if rtl {
+            "chevron-left"
+        } else {
+            "chevron-right"
+        };
+        let raised = colour_to_rgba(roles.raised());
+        let line = colour_to_rgba(roles.line());
+        div()
+            .id(("agentThought", index))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                flow_row(cx)
+                    .id(("agentThoughtToggle", index))
+                    .role(accesskit::Role::Button)
+                    .aria_label(tr_cx(cx, "agent-toggle-thinking"))
+                    .tab_index(0)
+                    .w_full()
+                    .p(px(3.0))
+                    .items_center()
+                    .gap(px(6.0))
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(raised))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.toggle_expanded(index, TAG_THOUGHT, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_expanded(index, TAG_THOUGHT, cx);
+                    }))
+                    .child(theme_icon(chevron, 12.0, true, window, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .type_role(TypeRole::SMALL, cx)
+                            .text_color(colour_to_rgba(roles.muted()))
+                            .child(label),
+                    ),
+            )
+            .when(open && !text.is_empty(), |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .when(!rtl, |d| d.border_l_2())
+                        .when(rtl, |d| d.border_r_2())
+                        .border_color(line)
+                        .bg(raised)
+                        .rounded(px(ThemeMetrics::RADIUS))
+                        .type_role(TypeRole::SMALL, cx)
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .text_align_for(program_direction(cx))
+                        .child(SharedString::from(text.to_owned())),
+                )
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn render_tool_group_item(
+        &self,
+        first_index: usize,
+        indices: &[usize],
+        items: &[Value],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let roles = active_theme(cx).roles;
+        let rtl = program_direction(cx) == LayoutDirection::Rtl;
+        let open = self.expanded_has(first_index, TAG_TOOL_GROUP);
+        let any_running = indices
+            .iter()
+            .filter_map(|&idx| items.get(idx))
+            .any(|item| s(item, "status") == "running");
+        let label = tr_fmt_cx(
+            cx,
+            if any_running {
+                "agent-inspecting-items"
+            } else {
+                "agent-inspected-items"
+            },
+            &count(indices.len()),
+        );
+        let mut names: Vec<&str> = Vec::new();
+        for &idx in indices {
+            if let Some(item) = items.get(idx) {
+                let name = s(item, "tool");
+                if !name.is_empty() && !names.contains(&name) {
+                    names.push(name);
+                    if names.len() == 3 {
+                        break;
+                    }
+                }
+            }
+        }
+        let summary = if names.is_empty() {
+            label.to_string()
+        } else {
+            format!("{label} · {}", names.join(", "))
+        };
+        let chevron = if open {
+            "chevron-down"
+        } else if rtl {
+            "chevron-left"
+        } else {
+            "chevron-right"
+        };
+        let raised = colour_to_rgba(roles.raised());
+        let line = colour_to_rgba(roles.line());
+
+        let mut container = div()
+            .id(("agentToolGroup", first_index))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                flow_row(cx)
+                    .id(("agentToolGroupToggle", first_index))
+                    .role(accesskit::Role::Button)
+                    .aria_label(tr_cx(cx, "agent-toggle-tool-group"))
+                    .tab_index(0)
+                    .w_full()
+                    .p(px(3.0))
+                    .items_center()
+                    .gap(px(6.0))
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(raised))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.toggle_expanded(first_index, TAG_TOOL_GROUP, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_expanded(first_index, TAG_TOOL_GROUP, cx);
+                    }))
+                    .child(theme_icon(
+                        if any_running { "run-busy" } else { "search" },
+                        14.0,
+                        true,
+                        window,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .type_role(TypeRole::SMALL, cx)
+                            .text_color(colour_to_rgba(roles.muted()))
+                            .child(SharedString::from(summary)),
+                    )
+                    .child(theme_icon(chevron, 12.0, true, window, cx)),
+            );
+
+        if open {
+            let mut details = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .when(!rtl, |d| d.pl(px(12.0)).border_l_1())
+                .when(rtl, |d| d.pr(px(12.0)).border_r_1())
+                .border_color(line);
+            for &idx in indices {
+                if let Some(item) = items.get(idx) {
+                    details = details.child(self.render_tool_item(idx, item, window, cx));
+                }
+            }
+            container = container.child(details);
+        }
+        container.into_any_element()
+    }
+
     pub(super) fn render_tool_item(
         &self,
         index: usize,
@@ -868,9 +1333,6 @@ impl TimelineView {
                     "apply",
                     cx,
                 )
-                .when(self.newest_open_proposal() == Some(index), |apply| {
-                    apply.track_focus(&self.proposal_focus)
-                })
             } else {
                 Button::new(("agentProposalApply", index), tr_cx(cx, "agent-apply")).disabled(true)
             });

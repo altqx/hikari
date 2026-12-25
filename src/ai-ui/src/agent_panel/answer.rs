@@ -95,6 +95,10 @@ fn number_of(citation: &Value) -> u64 {
     citation.get("index").and_then(Value::as_u64).unwrap_or(0)
 }
 
+pub(super) fn has_inline_citations(item: &Value) -> bool {
+    citations(item).iter().any(|c| c.get("end").is_some())
+}
+
 fn spans(item: &Value) -> Option<Vec<CitationSpan>> {
     let list = citations(item);
     if !list.iter().any(|c| c.get("end").is_some()) {

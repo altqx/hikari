@@ -785,6 +785,7 @@ impl AgentThreads {
         if !matches!(kind, "text" | "thought")
             || last.get("citations").is_some()
             || last.get("searchSuggestions").is_some()
+            || (kind == "thought" && last.get("durationMs").is_some())
         {
             return None;
         }
@@ -3181,35 +3182,55 @@ impl AgentThreads {
 
         let search_service = self.requests().and_then(|r| r.search_service());
         let cfg = self.config();
+        let now = self.now_ms();
         let emit = {
             let mut inner = self.state.inner.lock().expect("threads");
             if !inner.threads.contains_key(&session_id) {
                 return;
             }
+            let stamp_thought_duration = |items: &mut [Value]| {
+                if let Some(last) = items.last_mut()
+                    && matches!(
+                        string_at(last, "kind"),
+                        "thought" | "thinking" | "reasoning"
+                    )
+                    && last.get("durationMs").is_none()
+                    && let Some(started) = last.get("startedAt").and_then(Value::as_i64)
+                    && let Some(obj) = last.as_object_mut()
+                {
+                    obj.insert("durationMs".to_owned(), json!((now - started).max(0)));
+                }
+            };
             match kind {
-                "agent_message_chunk" | "agent_thought_chunk" => {
+                "agent_message_chunk" | "agent_thought_chunk" | "thinking_chunk" => {
                     let text = update
                         .get("content")
                         .map(|c| string_at(c, "text"))
-                        .unwrap_or("");
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| string_at(update, "text"));
                     if text.is_empty() {
                         UpdateEmit::None
                     } else {
-                        let item_kind = if kind == "agent_thought_chunk" {
-                            "thought"
-                        } else {
+                        let item_kind = if kind == "agent_message_chunk" {
                             "text"
+                        } else {
+                            "thought"
                         };
                         let t = inner.threads.get_mut(&session_id).expect("thread");
                         let prev_was_tail = t.items.last().is_some_and(|last| {
-                            matches!(string_at(last, "kind"), "text" | "thought")
+                            let last_kind = string_at(last, "kind");
+                            matches!(last_kind, "text" | "thought")
                                 && last.get("citations").is_none()
                                 && last.get("searchSuggestions").is_none()
+                                && (last_kind != "thought" || last.get("durationMs").is_none())
                         });
-                        let append_to_last = t
-                            .items
-                            .last()
-                            .is_some_and(|last| string_at(last, "kind") == item_kind);
+                        if item_kind == "text" {
+                            stamp_thought_duration(&mut t.items);
+                        }
+                        let append_to_last = t.items.last().is_some_and(|last| {
+                            string_at(last, "kind") == item_kind
+                                && (item_kind != "thought" || last.get("durationMs").is_none())
+                        });
                         let (idx, start_offset) = if append_to_last {
                             let idx = t.items.len() - 1;
                             let prev_len = utf16_len(string_at(&t.items[idx], "text"));
@@ -3223,6 +3244,13 @@ impl AgentThreads {
                                 obj.insert("text".to_owned(), json!(combined));
                             }
                             (idx, prev_len)
+                        } else if item_kind == "thought" {
+                            t.items.push(json!({
+                                "kind": item_kind,
+                                "text": text,
+                                "startedAt": now,
+                            }));
+                            (t.items.len() - 1, 0)
                         } else {
                             t.items.push(json!({ "kind": item_kind, "text": text }));
                             (t.items.len() - 1, 0)
@@ -3243,7 +3271,30 @@ impl AgentThreads {
                         }
                     }
                 }
+                "thinking_done" => {
+                    let t = inner.threads.get_mut(&session_id).expect("thread");
+                    let explicit = update.get("durationMs").and_then(Value::as_i64);
+                    if let Some(last) = t.items.last_mut()
+                        && matches!(
+                            string_at(last, "kind"),
+                            "thought" | "thinking" | "reasoning"
+                        )
+                        && let Some(obj) = last.as_object_mut()
+                    {
+                        let ms = explicit.unwrap_or_else(|| {
+                            obj.get("startedAt")
+                                .and_then(Value::as_i64)
+                                .map_or(0, |started| (now - started).max(0))
+                        });
+                        obj.insert("durationMs".to_owned(), json!(ms.max(0)));
+                        UpdateEmit::Full
+                    } else {
+                        UpdateEmit::None
+                    }
+                }
                 "tool_call" => {
+                    let t_ref = inner.threads.get_mut(&session_id).expect("thread");
+                    stamp_thought_duration(&mut t_ref.items);
                     let call_id = string_at(update, "toolCallId").to_owned();
                     let tool = string_at(update, "title").to_owned();
                     if let Some(run) = inner.runs.get_mut(&session_id) {

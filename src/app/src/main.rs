@@ -115,7 +115,7 @@ use hikari_ai::review_controller::ReviewController;
 use hikari_ai::settings_controller::AiSettingsController;
 use hikari_ai_ui::{
     AgentPanelRegistration, AiSettingsBridge, AiSettingsBridgeHandle, AiSettingsPageRegistration,
-    AiSettingsTargets, new_ai_settings_store, register_ai_commands,
+    AiSettingsTargets, TimelineAction, new_ai_settings_store, register_ai_commands,
 };
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_automation::{AutomationReset, LuaNodeHelper, LuaNodeHelperOptions};
@@ -593,7 +593,10 @@ fn install_ai_runtime(
         );
     });
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
-        panels.register(AgentPanelRegistration::new(agent_controller.clone()));
+        panels.register(
+            AgentPanelRegistration::new(agent_controller.clone())
+                .with_timeline_action(Arc::new(handle_agent_timeline_action)),
+        );
     });
     project_key_providers::install(&features, cx);
     let features_on = features;
@@ -605,6 +608,31 @@ fn install_ai_runtime(
             agent_controller,
         );
     });
+}
+
+fn handle_agent_timeline_action(action: TimelineAction, cx: &mut App) {
+    match action {
+        TimelineAction::SeekVideoMs(ms) => {
+            let window = window_media::media_window(cx);
+            window_media::for_window(window, cx, |cx| {
+                if let Some(video) = window_media::window_video_panel(cx) {
+                    video.update(cx, |video, cx| video.seek_to_ms(ms, cx));
+                }
+            });
+        }
+        TimelineAction::SelectGridLine { line_number } => {
+            let active_doc = cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|h| h.0.read(cx).active_document());
+            if let Some(document) = active_doc {
+                lifecycle::session::select_row(
+                    document,
+                    i64::from(line_number.saturating_sub(1)),
+                    cx,
+                );
+            }
+        }
+    }
 }
 
 fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
