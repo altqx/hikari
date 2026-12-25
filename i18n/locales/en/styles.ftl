@@ -490,3 +490,49 @@ styles-in-included-file = In { $file }
 styles-included-file-has-unsaved-changes = { $file } has unsaved changes in another tab. Save or close it first.
 
 styles-included-file-not-editable = { $file } can’t be changed right now.
+
+styles-cloud = Cloud
+
+styles-cloud-quota = { $count } / { $limit }
+
+styles-cloud-offline = Offline
+
+styles-cloud-offline-note = Offline — showing cached cloud styles (read-only).
+
+styles-cloud-save-to-cloud = Save to cloud
+
+styles-cloud-save-selected-to-cloud = Save the selected styles to cloud
+
+styles-cloud-save-catalogue-to-cloud = Save selected catalogue styles to cloud
+
+styles-cloud-copy-to-catalogue = Copy to catalogue
+
+styles-cloud-copy-to-catalogue-tip = Copy the selected cloud styles into the active local catalogue
+
+styles-cloud-limit-reached = Cloud style limit reached ({ $count } of { $limit })
+
+styles-cloud-limit-reached-note = Cloud style limit reached ({ $count } of { $limit }). Delete a cloud style to save more.
+
+styles-cloud-not-enough-room = Only { $remaining } of { $limit } cloud style slots remain.
+
+styles-cloud-refresh = Refresh cloud styles
+
+styles-cloud-empty = No cloud styles yet. Copy styles from this file or a catalogue, or make one with +.
+
+styles-cloud-referenced-fonts = Fonts: { $fonts }
+
+styles-cloud-fonts-hint = Font names are stored with cloud styles; font files are never uploaded.
+
+styles-cloud-sign-in-hint = Sign in with your HikariSub account to use cloud styles.
+
+styles-cloud-save-failed = Could not save cloud style
+
+styles-cloud-delete-failed = Could not delete cloud style
+
+styles-cloud-conflict = This cloud style changed on another computer. Refreshed from cloud.
+
+styles-cloud-pending = Waiting for cloud save to finish. Try again in a moment.
+
+styles-cloud-missing-extra-font = Referenced font “{ $font }” is not installed
+
+styles-cloud-tier-tooltip = Show cloud styles ({ $count } / { $limit })

@@ -123,6 +123,19 @@ pub struct PluginCatalog {
     pub file: PathBuf,
 }
 
+/// Maximum number of Cloud styles per HikariSub account.
+pub const CLOUD_STYLE_LIMIT: usize = 100;
+
+/// Metadata and style values for one entry in the signed-in account's Cloud tier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudStyleSlot {
+    pub id: String,
+    pub etag: String,
+    pub updated_at: u64,
+    pub style: StyleValues,
+    pub fonts: Vec<String>,
+}
+
 fn first_named(styles: &[StyleValues], name: &[u8]) -> Option<usize> {
     styles.iter().position(|s| s.name == name)
 }
@@ -343,6 +356,36 @@ pub fn free_style_name_in(names: &HashSet<Vec<u8>>, name: &[u8]) -> Vec<u8> {
 /// First unused `<name> (2)`, `<name> (3)`, ... absent from `styles`.
 pub fn free_style_name(styles: &[StyleValues], name: &[u8]) -> Vec<u8> {
     free_style_name_in(&names_of(styles), name)
+}
+
+/// Counts how many brand-new styles [`transfer_styles_with_choices`] will append (excluding replacements and skips).
+pub fn count_new_styles_for_transfer(
+    into: &[StyleValues],
+    styles: &[StyleValues],
+    choices: &ClashChoices,
+) -> usize {
+    let mut present: HashSet<&[u8]> = into.iter().map(|s| s.name.as_slice()).collect();
+    let mut seen: HashMap<&[u8], usize> = HashMap::new();
+    let mut added = 0usize;
+    for style in styles {
+        let entry = seen.entry(style.name.as_slice()).or_insert(0);
+        let occurrence = *entry;
+        *entry += 1;
+        if !present.contains(style.name.as_slice()) {
+            present.insert(style.name.as_slice());
+            added += 1;
+            continue;
+        }
+        if matches!(
+            choices
+                .get(&(style.name.clone(), occurrence))
+                .map(|c| c.action),
+            Some(ClashAction::Rename)
+        ) {
+            added += 1;
+        }
+    }
+    added
 }
 
 /// Transfers `styles` into `into` following explicit per-occurrence `choices`; returns rows added or replaced.
@@ -914,7 +957,7 @@ fn is_safe_catalog_name(name: &[u8]) -> bool {
     matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
 }
 
-/// Manages Mine, Project, and read-only Plugin `.sty` style catalogues on disk.
+/// Manages Mine, Project, Cloud, and read-only Plugin style catalogues.
 pub struct StyleCatalogs {
     dir: PathBuf,
     project_root: PathBuf,
@@ -927,6 +970,11 @@ pub struct StyleCatalogs {
     changed: bool,
     plugin_catalogs: Vec<PluginCatalog>,
     from_plugin: bool,
+    cloud_enabled: bool,
+    cloud_offline: bool,
+    cloud_limit: usize,
+    cloud_styles: Vec<CloudStyleSlot>,
+    in_cloud: bool,
 }
 
 impl StyleCatalogs {
@@ -950,6 +998,11 @@ impl StyleCatalogs {
             changed: false,
             plugin_catalogs: Vec::new(),
             from_plugin: false,
+            cloud_enabled: false,
+            cloud_offline: false,
+            cloud_limit: CLOUD_STYLE_LIMIT,
+            cloud_styles: Vec::new(),
+            in_cloud: false,
         };
         catalogs.load_default();
         catalogs
@@ -966,7 +1019,7 @@ impl StyleCatalogs {
         } else {
             Vec::new()
         };
-        if !saved && self.current_tier == Tier::Mine && !self.read_only() {
+        if self.in_cloud || (!saved && self.current_tier == Tier::Mine && !self.read_only()) {
             return;
         }
         let name = self.current.clone();
@@ -1031,7 +1084,85 @@ impl StyleCatalogs {
         self.from_plugin
     }
 
+    pub const fn in_cloud(&self) -> bool {
+        self.in_cloud
+    }
+
+    pub const fn cloud_enabled(&self) -> bool {
+        self.cloud_enabled
+    }
+
+    pub const fn cloud_offline(&self) -> bool {
+        self.cloud_offline
+    }
+
+    pub const fn cloud_limit(&self) -> usize {
+        self.cloud_limit
+    }
+
+    pub fn cloud_count(&self) -> usize {
+        self.cloud_styles.len()
+    }
+
+    pub fn cloud_at_limit(&self) -> bool {
+        self.cloud_styles.len() >= self.cloud_limit
+    }
+
+    pub fn cloud_remaining(&self) -> usize {
+        self.cloud_limit.saturating_sub(self.cloud_styles.len())
+    }
+
+    pub fn cloud_slots(&self) -> &[CloudStyleSlot] {
+        &self.cloud_styles
+    }
+
+    pub fn cloud_slot(&self, row: usize) -> Option<&CloudStyleSlot> {
+        self.cloud_styles.get(row)
+    }
+
+    /// Replaces the Cloud tier availability, offline flag, quota limit, and cached style entries.
+    pub fn set_cloud_state(
+        &mut self,
+        enabled: bool,
+        offline: bool,
+        limit: usize,
+        slots: Vec<CloudStyleSlot>,
+    ) {
+        self.cloud_enabled = enabled;
+        self.cloud_offline = offline;
+        self.cloud_limit = if limit == 0 { CLOUD_STYLE_LIMIT } else { limit };
+        self.cloud_styles = slots;
+        if self.in_cloud {
+            if !enabled {
+                self.in_cloud = false;
+                self.load_default();
+            } else {
+                self.styles = self.cloud_styles.iter().map(|s| s.style.clone()).collect();
+                self.changed = false;
+            }
+        }
+    }
+
+    /// Selects the Cloud tier when signed in, saving any pending local catalogue changes first.
+    pub fn choose_cloud(&mut self) -> bool {
+        if !self.cloud_enabled || !self.save() {
+            return false;
+        }
+        if self.from_plugin {
+            self.from_plugin = false;
+            self.current = b"Default".to_vec();
+            self.current_tier = Tier::Mine;
+        }
+        self.in_cloud = true;
+        self.styles = self.cloud_styles.iter().map(|s| s.style.clone()).collect();
+        self.changed = false;
+        true
+    }
+
     pub fn read_only(&self) -> bool {
+        if self.in_cloud {
+            return self.cloud_offline;
+        }
         self.from_plugin
             || (self.current_tier == Tier::Mine && listed(&self.project_names, &self.current))
     }
@@ -1081,6 +1212,7 @@ impl StyleCatalogs {
         }
         self.current = chosen.name;
         self.from_plugin = true;
+        self.in_cloud = false;
         self.styles = read_catalog_file(&chosen.file);
         self.changed = false;
         true
@@ -1148,6 +1280,7 @@ impl StyleCatalogs {
         self.current = name;
         self.current_tier = tier;
         self.from_plugin = false;
+        self.in_cloud = false;
         self.styles.clear();
         self.changed = false;
         true
@@ -1169,8 +1302,10 @@ impl StyleCatalogs {
         else {
             return false;
         };
-        let shown =
-            !self.from_plugin && self.current.as_slice() == name && self.current_tier == tier;
+        let shown = !self.from_plugin
+            && !self.in_cloud
+            && self.current.as_slice() == name
+            && self.current_tier == tier;
         if !shown && !self.save() || !self.delete_file(name, tier) {
             return false;
         }
@@ -1178,6 +1313,7 @@ impl StyleCatalogs {
         if !shown {
             if tier == Tier::Project
                 && !self.from_plugin
+                && !self.in_cloud
                 && self.current_tier == Tier::Mine
                 && self.current.as_slice() == name
             {
@@ -1206,6 +1342,7 @@ impl StyleCatalogs {
             return None;
         }
         if !self.from_plugin
+            && !self.in_cloud
             && self.current.as_slice() == name
             && self.current_tier == from
             && !self.save()
@@ -1225,7 +1362,8 @@ impl StyleCatalogs {
             let pos = into.partition_point(|n| n <= &landed);
             into.insert(pos, landed.clone());
         }
-        if !self.from_plugin && self.current == landed && self.current_tier == to {
+        if !self.from_plugin && !self.in_cloud && self.current == landed && self.current_tier == to
+        {
             self.load(&landed, to);
         }
         Some(landed)
@@ -1237,8 +1375,10 @@ impl StyleCatalogs {
         from: Tier,
         clash: &ClashChoice,
     ) -> Option<Vec<u8>> {
-        let was_shown =
-            !self.from_plugin && self.current.as_slice() == name && self.current_tier == from;
+        let was_shown = !self.from_plugin
+            && !self.in_cloud
+            && self.current.as_slice() == name
+            && self.current_tier == from;
         let landed = self.copy(name, from, clash)?;
         if from == Tier::Mine && name == b"Default" {
             return Some(landed);
@@ -1257,7 +1397,11 @@ impl StyleCatalogs {
     }
 
     pub fn list_in(&self, catalog: &[u8], tier: Tier) -> Option<StyleList> {
-        if !self.from_plugin && self.current.as_slice() == catalog && self.current_tier == tier {
+        if !self.from_plugin
+            && !self.in_cloud
+            && self.current.as_slice() == catalog
+            && self.current_tier == tier
+        {
             return Some(self.styles.clone());
         }
         if !listed(self.names_in_tier(tier), catalog) {
@@ -1273,7 +1417,7 @@ impl StyleCatalogs {
     }
 
     pub fn save(&mut self) -> bool {
-        if !self.changed || self.read_only() {
+        if self.in_cloud || !self.changed || self.read_only() {
             return true;
         }
         if !is_safe_catalog_name(&self.current) {
@@ -1341,6 +1485,7 @@ impl StyleCatalogs {
         self.current = name.to_vec();
         self.current_tier = tier;
         self.from_plugin = false;
+        self.in_cloud = false;
         self.styles = read_catalog_file(&self.file(name, tier));
         self.changed = false;
     }

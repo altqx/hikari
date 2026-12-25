@@ -10,12 +10,13 @@ use hikari_tools::srv3_options::{
     SRV3_BEVEL, SRV3_GLOW, Srv3StyleOptions, set_srv3_style_options, srv3_style_options,
 };
 use hikari_tools::style_manager::{
-    ClashAction, ClashChoice, ClashChoices, PluginCatalog, Replace, StyleCatalogs, StyleEdit,
-    StyleList, StyleMove, Tier, clean_document_styles, commit_style, compare_styles,
-    copy_style_changes, default_style, document_styles, free_style_name, free_style_name_in,
-    move_document_styles, move_styles, names_of, new_style_name, set_document_styles,
-    sort_document_styles, sort_styles, style_clashes, style_field, styles_in_file, transfer_styles,
-    transfer_styles_with_choices, write_catalog,
+    CLOUD_STYLE_LIMIT, ClashAction, ClashChoice, ClashChoices, CloudStyleSlot, PluginCatalog,
+    Replace, StyleCatalogs, StyleEdit, StyleList, StyleMove, Tier, clean_document_styles,
+    commit_style, compare_styles, copy_style_changes, count_new_styles_for_transfer, default_style,
+    document_styles, free_style_name, free_style_name_in, move_document_styles, move_styles,
+    names_of, new_style_name, set_document_styles, sort_document_styles, sort_styles,
+    style_clashes, style_field, styles_in_file, transfer_styles, transfer_styles_with_choices,
+    write_catalog,
 };
 
 const SCRIPT: &str = "\
@@ -835,4 +836,93 @@ fn clashes_name_what_differs_and_offer_free_names() {
         read.iter().map(|s| s.name.as_slice()).collect::<Vec<_>>(),
         [b"Main"]
     );
+}
+
+#[test]
+fn cloud_tier_slot_quota_offline_readonly_and_sign_out_fallback() {
+    let dirs = TierDirs::new("cloud-tier");
+    dirs.write(&dirs.mine, "Default", &[named_arial("Local Default")]);
+    let mut catalogs = StyleCatalogs::new(dirs.mine.clone());
+
+    assert!(!catalogs.cloud_enabled());
+    assert!(!catalogs.choose_cloud());
+    assert_eq!(catalogs.cloud_limit(), CLOUD_STYLE_LIMIT);
+
+    let slot = |i: usize| CloudStyleSlot {
+        id: format!("id-{i}"),
+        etag: format!("etag-{i}"),
+        updated_at: 100 + i as u64,
+        style: named(&format!("Cloud {i}"), "Noto Sans JP"),
+        fonts: vec!["Noto Sans JP".to_owned()],
+    };
+    catalogs.set_cloud_state(true, false, 2, vec![slot(0)]);
+    assert!(catalogs.choose_cloud());
+    assert!(catalogs.in_cloud());
+    assert!(!catalogs.read_only());
+    assert_eq!(catalogs.cloud_count(), 1);
+    assert_eq!(catalogs.cloud_remaining(), 1);
+    assert!(!catalogs.cloud_at_limit());
+    assert_eq!(names(catalogs.styles()), vecs(&["Cloud 0"]));
+
+    let into = [named_arial("Cloud 0")];
+    let choices = BTreeMap::from([
+        (
+            (b"Cloud 0".to_vec(), 0),
+            ClashChoice {
+                action: ClashAction::Replace,
+                new_name: Vec::new(),
+            },
+        ),
+        (
+            (b"Cloud 1".to_vec(), 1),
+            ClashChoice {
+                action: ClashAction::Rename,
+                new_name: b"Cloud 1 (2)".to_vec(),
+            },
+        ),
+    ]);
+    assert_eq!(
+        count_new_styles_for_transfer(
+            &into,
+            &[
+                named_arial("Cloud 0"),
+                named_arial("Cloud 1"),
+                named_arial("Cloud 1")
+            ],
+            &choices,
+        ),
+        2
+    );
+
+    catalogs.set_cloud_state(true, true, 2, vec![slot(0), slot(1)]);
+    assert!(catalogs.in_cloud());
+    assert!(catalogs.read_only());
+    assert!(catalogs.cloud_at_limit());
+    assert_eq!(catalogs.cloud_remaining(), 0);
+    assert_eq!(names(catalogs.styles()), vecs(&["Cloud 0", "Cloud 1"]));
+
+    catalogs.set_cloud_state(false, false, CLOUD_STYLE_LIMIT, Vec::new());
+    assert!(!catalogs.in_cloud());
+    assert!(!catalogs.cloud_enabled());
+    assert_eq!(catalogs.current(), b"Default");
+    assert_eq!(names(catalogs.styles()), vecs(&["Local Default"]));
+
+    let plugin_file = dirs.mine.join("plugin.sty");
+    std::fs::write(&plugin_file, write_catalog(&[named_arial("Plugin Style")])).unwrap();
+    catalogs.set_plugin_catalogs(vec![PluginCatalog {
+        name: b"Plugin Pack".to_vec(),
+        file: plugin_file,
+    }]);
+    assert!(catalogs.choose_plugin(b"Plugin Pack"));
+    assert!(catalogs.from_plugin());
+    catalogs.set_cloud_state(true, false, 2, vec![slot(0)]);
+    assert!(catalogs.choose_cloud());
+    assert!(catalogs.in_cloud());
+    assert!(!catalogs.from_plugin());
+    assert_eq!(catalogs.current(), b"Default");
+    assert_eq!(catalogs.current_tier(), Tier::Mine);
+    assert!(catalogs.choose_in(
+        catalogs.current().to_vec().as_slice(),
+        catalogs.current_tier()
+    ));
 }

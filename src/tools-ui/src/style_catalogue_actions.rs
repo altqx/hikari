@@ -13,13 +13,13 @@ use hikari_i18n::FluentValue;
 use hikari_settings::Tier as SharedTier;
 use hikari_shell::controls::{
     Button, ComboBox, ComboTier, Popover, TextField, TierChip, TierSaveButton, TierTransfer,
-    ToolButton, tier_transfer_menu,
+    ToolButton, tier_transfer_menu, with_tooltip,
 };
 use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction as Answer, ClashReviewSpec, ClashRow,
     ClashRowResult, DialogButton, DialogButtonRole, DialogSpec, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, LocaleDirectionExt as _, LogSeverity, NoticeSeverity,
-    OpenFileRequest, active_theme, colour_to_rgba, log_notice, open_clash_review,
+    OpenFileRequest, TypeRole, active_theme, colour_to_rgba, log_notice, open_clash_review,
     program_direction, show_context_menu, show_dialog,
 };
 use hikari_tools::style_manager::{
@@ -28,7 +28,7 @@ use hikari_tools::style_manager::{
 };
 
 use crate::attachments_window::start_folder;
-use crate::qt_controls::text_width;
+use crate::qt_controls::{RADIUS, icon, role_px, text_width};
 use crate::shift_parts::{remember_tier, remembered_tier};
 use crate::style_manager_panel::StyleManagerView;
 use crate::style_manager_window::{StyleStep, measured, text};
@@ -69,6 +69,8 @@ const FIELD_GROUPS: [(u32, &str); 12] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CopyTarget {
     Catalogue,
+    Cloud,
+    LocalCatalogue,
     File,
     EveryFile,
 }
@@ -101,13 +103,20 @@ enum Choosing {
     },
 }
 
+struct ReviewTarget<'a> {
+    styles: &'a [hikari_subtitle::StyleValues],
+    label_key: &'static str,
+}
+
 /// The file and catalogue shown and the names of their styles.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ListsKey {
     document: Option<DocumentId>,
     catalogue: Vec<u8>,
+    in_cloud: bool,
     in_file: Vec<Vec<u8>>,
     in_catalogue: Vec<Vec<u8>>,
+    in_cloud_styles: Vec<Vec<u8>>,
 }
 
 fn style_file_filter() -> FileFilter {
@@ -151,8 +160,15 @@ impl StyleManagerView {
         ListsKey {
             document: self.workspace.read(cx).active_document(),
             catalogue: self.catalogs.current().to_vec(),
+            in_cloud: self.catalogs.in_cloud(),
             in_file: names(&self.file_styles(cx)),
             in_catalogue: names(self.catalogs.styles()),
+            in_cloud_styles: self
+                .catalogs
+                .cloud_slots()
+                .iter()
+                .map(|slot| slot.style.name.clone())
+                .collect(),
         }
     }
 
@@ -201,6 +217,23 @@ impl StyleManagerView {
             self.catalogue_shown(window, cx);
         } else if self.catalogs.unsaved() {
             self.tell_unsaved(&self.catalog_name(), cx);
+        }
+    }
+
+    pub(crate) fn show_cloud_tier(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_cloud_from_handle(cx);
+        if self.catalogs.choose_cloud() {
+            self.refresh_cloud_styles(cx);
+            let first = self.shown_of(true, &[0], cx);
+            if first.is_empty() {
+                self.set_selected_rows(true, Vec::new());
+                if self.editor.active && self.editor.in_store {
+                    self.end_edit(cx);
+                }
+            } else {
+                self.choose_rows(true, first, window, cx);
+            }
+            cx.notify();
         }
     }
 
@@ -387,6 +420,51 @@ impl StyleManagerView {
         self.catalogue_shown(window, cx);
     }
 
+    pub(crate) fn copy_rows_to_cloud(
+        &mut self,
+        from_store: bool,
+        rows: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.catalogs.cloud_enabled() || self.catalogs.cloud_offline() {
+            return;
+        }
+        let in_file = self.file_styles(cx);
+        let from = if from_store {
+            self.catalogs.styles()
+        } else {
+            &in_file
+        };
+        let styles: StyleList = rows.iter().filter_map(|&r| from.get(r).cloned()).collect();
+        if styles.is_empty() {
+            return;
+        }
+        let since = self.lists_key(cx);
+        let cloud_existing: StyleList = self
+            .catalogs
+            .cloud_slots()
+            .iter()
+            .map(|slot| slot.style.clone())
+            .collect();
+        self.review_styles_against(
+            ReviewTarget {
+                styles: &cloud_existing,
+                label_key: "styles-cloud",
+            },
+            styles,
+            since,
+            window,
+            cx,
+            move |this, styles, choices, window, cx| {
+                let added = this.save_styles_to_cloud(styles, choices, cx);
+                if !added.is_empty() && this.catalogs.in_cloud() {
+                    this.choose_rows(true, added, window, cx);
+                }
+            },
+        );
+    }
+
     pub(crate) fn copy_rows(
         &mut self,
         to: CopyTarget,
@@ -394,6 +472,46 @@ impl StyleManagerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if to == CopyTarget::Cloud {
+            self.copy_rows_to_cloud(false, rows, window, cx);
+            return;
+        }
+        if to == CopyTarget::LocalCatalogue {
+            if !self.catalogs.in_cloud() || self.local_catalogue_read_only() {
+                return;
+            }
+            let styles: StyleList = rows
+                .iter()
+                .filter_map(|&r| self.catalogs.styles().get(r).cloned())
+                .collect();
+            if styles.is_empty() {
+                return;
+            }
+            let since = self.lists_key(cx);
+            let local_existing = self
+                .catalogs
+                .list_in(self.catalogs.current(), self.catalogs.current_tier())
+                .unwrap_or_default();
+            self.review_styles_against(
+                ReviewTarget {
+                    styles: &local_existing,
+                    label_key: "styles-the-catalogue",
+                },
+                styles,
+                since,
+                window,
+                cx,
+                move |this, styles, choices, window, cx| {
+                    let current = this.catalogs.current().to_vec();
+                    let tier = this.catalogs.current_tier();
+                    if this.catalogs.choose_in(&current, tier) {
+                        let added = this.add_styles_to_store(styles, choices, cx);
+                        this.choose_rows(true, added, window, cx);
+                    }
+                },
+            );
+            return;
+        }
         let into_catalogue = to == CopyTarget::Catalogue;
         let in_file = self.file_styles(cx);
         let from = if into_catalogue {
@@ -417,8 +535,11 @@ impl StyleManagerView {
                         this.add_styles_to_every_file(styles, choices, cx);
                         return;
                     }
+                    CopyTarget::Cloud | CopyTarget::LocalCatalogue => return,
                 };
-                this.choose_rows(into_catalogue, added, window, cx);
+                if !added.is_empty() {
+                    this.choose_rows(into_catalogue, added, window, cx);
+                }
             },
         );
     }
@@ -451,18 +572,47 @@ impl StyleManagerView {
         done: impl FnOnce(&mut Self, &StyleList, &ClashChoices, &mut Window, &mut Context<Self>)
         + 'static,
     ) {
-        let clashes = if into_catalogue {
-            style_clashes(self.catalogs.styles(), &styles)
+        let (destination, dest_key) = if into_catalogue {
+            let key = if self.catalogs.in_cloud() {
+                "styles-cloud"
+            } else {
+                "styles-the-catalogue"
+            };
+            (self.catalogs.styles().clone(), key)
         } else {
-            style_clashes(&self.file_styles(cx), &styles)
+            (self.file_styles(cx), "styles-this-file-4b17f007")
         };
+        self.review_styles_against(
+            ReviewTarget {
+                styles: &destination,
+                label_key: dest_key,
+            },
+            styles,
+            since,
+            window,
+            cx,
+            done,
+        );
+    }
+
+    fn review_styles_against(
+        &mut self,
+        target: ReviewTarget<'_>,
+        styles: StyleList,
+        since: ListsKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, &StyleList, &ClashChoices, &mut Window, &mut Context<Self>)
+        + 'static,
+    ) {
+        let clashes = style_clashes(target.styles, &styles);
         let (same, differing): (Vec<StyleClash>, Vec<StyleClash>) =
             clashes.into_iter().partition(|clash| clash.fields == 0);
         if differing.is_empty() {
             done(self, &styles, &ClashChoices::new(), window, cx);
             return;
         }
-        let spec = self.style_clash_spec(into_catalogue, styles.len(), &same, &differing, cx);
+        let spec = self.style_clash_spec(target.label_key, styles.len(), &same, &differing, cx);
         self.review(spec, window, cx, move |this, results, window, cx| {
             if this.lists_key(cx) != since {
                 this.tell_lists_changed(window, cx);
@@ -480,21 +630,14 @@ impl StyleManagerView {
 
     fn style_clash_spec(
         &self,
-        into_catalogue: bool,
+        dest_key: &'static str,
         total: usize,
         same: &[StyleClash],
         differing: &[StyleClash],
         cx: &App,
     ) -> ClashReviewSpec {
         let number = |count: usize| FluentValue::from(count as i64);
-        let into = self.t(
-            if into_catalogue {
-                "styles-the-catalogue"
-            } else {
-                "styles-this-file-4b17f007"
-            },
-            cx,
-        );
+        let into = self.t(dest_key, cx);
         let message = self.tf(
             "styles-of-styles-already-exist-in",
             &[
@@ -848,7 +991,7 @@ impl StyleManagerView {
     }
 
     fn in_tiers(&self) -> bool {
-        self.catalogs.has_project() && !self.catalogs.from_plugin()
+        self.catalogs.has_project() && !self.catalogs.from_plugin() && !self.catalogs.in_cloud()
     }
 
     /// The least the catalogue row takes with everything in it.
@@ -857,20 +1000,59 @@ impl StyleManagerView {
         const BUTTON: f32 = 24.0;
         let heading = self.t("styles-catalogue", cx);
         let heading = text_width(&heading, FontWeight::SEMIBOLD, window, cx).ceil();
-        let parts = if self.in_tiers() {
+        let cloud_chip = if self.catalogs.cloud_enabled() {
+            let label = self.cloud_pill_label(cx);
+            let width = text_width(&label, FontWeight::MEDIUM, window, cx).ceil();
+            f32::from(width) + 32.0 + ROW_GAP
+        } else {
+            0.0
+        };
+        let parts = if self.catalogs.in_cloud() {
+            cloud_chip + BUTTON + 2.0 * ROW_GAP
+        } else if self.in_tiers() {
             let chip =
                 TierChip::width(&self.i18n, shared(self.catalogs.current_tier()), window, cx);
-            chip + 3.0 * BUTTON + 5.0 * ROW_GAP
+            cloud_chip + chip + 3.0 * BUTTON + 5.0 * ROW_GAP
         } else {
-            2.0 * BUTTON + 3.0 * ROW_GAP
+            cloud_chip + 2.0 * BUTTON + 3.0 * ROW_GAP
         };
         heading + px(HEADING_END + ComboBox::MIN_WIDTH + parts)
+    }
+
+    pub(crate) fn cloud_quota_text(&self, cx: &App) -> SharedString {
+        self.tf(
+            "styles-cloud-quota",
+            &[
+                (
+                    "count",
+                    FluentValue::from(self.catalogs.cloud_count() as i64),
+                ),
+                (
+                    "limit",
+                    FluentValue::from(self.catalogs.cloud_limit() as i64),
+                ),
+            ],
+            cx,
+        )
+    }
+
+    fn cloud_pill_label(&self, cx: &App) -> SharedString {
+        format!(
+            "{} · {}",
+            self.t("styles-cloud", cx),
+            self.cloud_quota_text(cx)
+        )
+        .into()
     }
 
     fn catalogue_box(&self, window: &mut Window, cx: &mut Context<Self>) -> ComboBox {
         let rows = self.catalog_rows();
         let (name, tier) = (self.catalog_name(), self.catalog_tier());
-        let current = rows.iter().position(|r| r.name == name && r.tier == tier);
+        let current = if self.catalogs.in_cloud() {
+            None
+        } else {
+            rows.iter().position(|r| r.name == name && r.tier == tier)
+        };
         let tiers = (rows.iter())
             .map(|row| ComboTier {
                 tier: match row.tier.as_str() {
@@ -893,7 +1075,7 @@ impl StyleManagerView {
             0.0
         };
         let view = cx.entity().downgrade();
-        ComboBox::new("styleCatalog", items, current)
+        let mut combo = ComboBox::new("styleCatalog", items, current)
             .aria_label(self.t("styles-style-catalogue", cx))
             .presets(&self.i18n, tiers, self.catalogs.has_project())
             .accent_rows()
@@ -905,7 +1087,11 @@ impl StyleManagerView {
                         this.leave_for(StyleStep::ChooseCatalog { name, tier }, window, cx);
                     }
                 });
-            })
+            });
+        if self.catalogs.in_cloud() {
+            combo = combo.display_text(self.t("styles-cloud", cx));
+        }
+        combo
     }
 
     pub(crate) fn catalogue_row(
@@ -915,20 +1101,108 @@ impl StyleManagerView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let dir = program_direction(cx);
+        let roles = active_theme(cx).roles;
+        let in_cloud = self.catalogs.in_cloud();
         let in_tiers = self.in_tiers();
         let tier = self.catalogs.current_tier();
-        let deletable = !self.catalogs.from_plugin()
+        let deletable = !in_cloud
+            && !self.catalogs.from_plugin()
             && (tier == Tier::Project || self.catalogs.current() != b"Default");
         let ui = &self.ui.catalogue;
-        let new = ToolButton::new("newCatalog", "add", self.t("styles-new-catalogue", cx))
-            .on_click(cx.listener(|this, _, window, cx| this.open_new_catalogue(window, cx)));
-        let delete = ToolButton::new(
-            "deleteCatalog",
-            "delete",
-            self.t("styles-delete-catalogue", cx),
-        )
-        .disabled(!deletable)
-        .on_click(cx.listener(|this, _, window, cx| this.ask_delete_catalogue(window, cx)));
+        let cloud_chip = self.catalogs.cloud_enabled().then(|| {
+            let at_limit = self.catalogs.cloud_at_limit();
+            let label = self.cloud_pill_label(cx);
+            let tip = self.tf(
+                "styles-cloud-tier-tooltip",
+                &[
+                    (
+                        "count",
+                        FluentValue::from(self.catalogs.cloud_count() as i64),
+                    ),
+                    (
+                        "limit",
+                        FluentValue::from(self.catalogs.cloud_limit() as i64),
+                    ),
+                ],
+                cx,
+            );
+            let border = if at_limit {
+                roles.warning()
+            } else if in_cloud {
+                roles.accent()
+            } else {
+                roles.line()
+            };
+            let text_col = if at_limit {
+                roles.warning()
+            } else if in_cloud {
+                roles.accent()
+            } else {
+                roles.text()
+            };
+            let hover = colour_to_rgba(roles.hover());
+            let pill = div()
+                .id("cloudTierChip")
+                .flex_none()
+                .h(px(22.0))
+                .px(px(7.0))
+                .rounded(px(11.0))
+                .border_1()
+                .border_color(colour_to_rgba(border))
+                .when(in_cloud, |d| d.bg(colour_to_rgba(roles.select())))
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(4.0))
+                .text_size(role_px(TypeRole::SMALL, cx))
+                .text_color(colour_to_rgba(text_col))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(icon("sync", 12.0, text_col))
+                .child(label)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.leave_for(StyleStep::ChooseCloud, window, cx);
+                }));
+            with_tooltip(pill, Some(tip))
+        });
+        let offline_pill = (in_cloud && self.catalogs.cloud_offline()).then(|| {
+            div()
+                .id("cloudOfflinePill")
+                .flex_none()
+                .h(px(20.0))
+                .px(px(6.0))
+                .rounded(px(RADIUS))
+                .border_1()
+                .border_color(colour_to_rgba(roles.line()))
+                .text_size(role_px(TypeRole::SMALL, cx))
+                .text_color(colour_to_rgba(roles.muted()))
+                .flex()
+                .items_center()
+                .child(self.t("styles-cloud-offline", cx))
+        });
+        let refresh_cloud = in_cloud.then(|| {
+            ToolButton::new(
+                "refreshCloudStyles",
+                "sync",
+                self.t("styles-cloud-refresh", cx),
+            )
+            .tip(self.t("styles-cloud-refresh", cx))
+            .on_click(cx.listener(|this, _, _, cx| this.refresh_cloud_styles(cx)))
+        });
+        let new = (!in_cloud).then(|| {
+            let new = ToolButton::new("newCatalog", "add", self.t("styles-new-catalogue", cx))
+                .on_click(cx.listener(|this, _, window, cx| this.open_new_catalogue(window, cx)));
+            measured(&ui.new_button, new.into_any_element())
+        });
+        let delete = (!in_cloud).then(|| {
+            ToolButton::new(
+                "deleteCatalog",
+                "delete",
+                self.t("styles-delete-catalogue", cx),
+            )
+            .disabled(!deletable)
+            .on_click(cx.listener(|this, _, window, cx| this.ask_delete_catalogue(window, cx)))
+        });
         let chip = in_tiers.then(|| {
             TierChip::new("styleCatalogTier", &self.i18n, shared(tier))
                 .disabled(self.catalogs.read_only())
@@ -939,7 +1213,7 @@ impl StyleManagerView {
                 .on_click(cx.listener(|this, _, window, cx| this.open_tier_menu(window, cx)));
             measured(&ui.tier_button, button.into_any_element())
         });
-        let (new_button, combo) = (ui.new_button.clone(), self.catalogue_box(window, cx));
+        let combo = self.catalogue_box(window, cx);
         div()
             .mt(px(8.0))
             .flex()
@@ -948,19 +1222,63 @@ impl StyleManagerView {
             .gap(px(ROW_GAP))
             .child(heading)
             .child(div().flex_1().min_w(px(0.0)).child(combo))
+            .children(cloud_chip)
+            .children(offline_pill)
+            .children(refresh_cloud)
             .children(chip)
-            .child(measured(&new_button, new.into_any_element()))
-            .child(delete)
+            .children(new)
+            .children(delete)
             .children(more)
             .into_any_element()
     }
 
-    /// Why the shown catalogue can't be changed.
+    /// Why the shown catalogue can't be changed or has a Cloud tier notice.
     pub(crate) fn catalogue_note(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let roles = active_theme(cx).roles;
+        let muted = colour_to_rgba(roles.muted());
+        if self.catalogs.in_cloud() {
+            if self.catalogs.cloud_offline() {
+                return Some(
+                    div()
+                        .text_size(role_px(TypeRole::SMALL, cx))
+                        .text_color(muted)
+                        .child(self.t("styles-cloud-offline-note", cx))
+                        .into_any_element(),
+                );
+            }
+            if self.catalogs.cloud_at_limit() {
+                let text = self.tf(
+                    "styles-cloud-limit-reached-note",
+                    &[
+                        (
+                            "count",
+                            FluentValue::from(self.catalogs.cloud_count() as i64),
+                        ),
+                        (
+                            "limit",
+                            FluentValue::from(self.catalogs.cloud_limit() as i64),
+                        ),
+                    ],
+                    cx,
+                );
+                return Some(
+                    div()
+                        .flex()
+                        .flex_row_for(program_direction(cx))
+                        .items_center()
+                        .gap(px(4.0))
+                        .text_size(role_px(TypeRole::SMALL, cx))
+                        .text_color(colour_to_rgba(roles.warning()))
+                        .child(icon("notice-warning", 14.0, roles.warning()))
+                        .child(text)
+                        .into_any_element(),
+                );
+            }
+            return None;
+        }
         if !self.catalogs.read_only() {
             return None;
         }
-        let muted = colour_to_rgba(active_theme(cx).roles.muted());
         let note = |key: &str| div().text_color(muted).child(self.t(key, cx));
         if !self.catalogs.from_plugin() {
             return Some(note("styles-hidden-by-the-project-s-3e498633").into_any_element());

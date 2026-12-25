@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod client;
+pub mod cloud_styles;
 pub mod error;
 pub mod state;
 pub mod store;

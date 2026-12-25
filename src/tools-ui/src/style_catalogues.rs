@@ -33,6 +33,9 @@ pub(crate) fn new_file_styles(window: WindowId, cx: &App) -> Option<NewFileStyle
 impl StyleManagerView {
     /// The catalogue the shown file names, when another one is chosen here.
     pub(crate) fn followed_catalogue(&self, cx: &App) -> Option<Vec<u8>> {
+        if self.catalogs.in_cloud() {
+            return None;
+        }
         let session = self.workspace.read(cx).active_session_entity()?;
         let named = session
             .read(cx)

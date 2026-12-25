@@ -21,6 +21,9 @@ const MOVE_TO_TOP: &str = "MoveToTop";
 const MOVE_TO_BOTTOM: &str = "MoveToBottom";
 const SORT_BY_NAME: &str = "SortByName";
 const CLEAN: &str = "Clean";
+const SAVE_TO_CLOUD: &str = "SaveToCloud";
+const COPY_CLOUD_TO_CATALOGUE: &str = "CopyCloudToCatalogue";
+const REFRESH_CLOUD: &str = "RefreshCloud";
 
 fn by_name(a: &[u8], b: &[u8]) -> Ordering {
     hikari_text_services::collate(&String::from_utf8_lossy(a), &String::from_utf8_lossy(b))
@@ -190,6 +193,10 @@ impl StyleManagerView {
         cx: &mut Context<Self>,
     ) {
         let chosen = !self.selected_rows(store).is_empty();
+        let in_cloud = store && self.catalogs.in_cloud();
+        let cloud_enabled = self.catalogs.cloud_enabled();
+        let can_save_to_cloud =
+            cloud_enabled && !self.catalogs.cloud_offline() && !self.catalogs.cloud_at_limit();
         let prefix = if store { "store" } else { "ass" };
         let item = |action: &str, icon: &'static str, label: &str, enabled: bool| {
             let label = SharedString::from(self.i18n.read(cx).get(label).into_owned());
@@ -199,20 +206,43 @@ impl StyleManagerView {
                     .enabled(enabled),
             )
         };
-        let mut items = vec![
-            item(MOVE_TO_TOP, "move-to-top", "styles-move-to-top", chosen),
-            item(
-                MOVE_TO_BOTTOM,
-                "move-to-bottom",
-                "styles-move-to-bottom",
-                chosen,
-            ),
-            item(SORT_BY_NAME, "sort", "styles-sort-by-name", true),
-        ];
-        if !store {
-            items.push(MenuItem::Separator);
-            items.push(item(CLEAN, "delete", "styles-delete-unused-styles", true));
-        }
+        let items = if in_cloud {
+            vec![
+                item(
+                    COPY_CLOUD_TO_CATALOGUE,
+                    "styles",
+                    "styles-cloud-copy-to-catalogue",
+                    chosen && !self.local_catalogue_read_only(),
+                ),
+                MenuItem::Separator,
+                item(REFRESH_CLOUD, "sync", "styles-cloud-refresh", true),
+            ]
+        } else {
+            let mut base = vec![
+                item(MOVE_TO_TOP, "move-to-top", "styles-move-to-top", chosen),
+                item(
+                    MOVE_TO_BOTTOM,
+                    "move-to-bottom",
+                    "styles-move-to-bottom",
+                    chosen,
+                ),
+                item(SORT_BY_NAME, "sort", "styles-sort-by-name", true),
+            ];
+            if cloud_enabled {
+                base.push(MenuItem::Separator);
+                base.push(item(
+                    SAVE_TO_CLOUD,
+                    "sync",
+                    "styles-cloud-save-to-cloud",
+                    chosen && can_save_to_cloud,
+                ));
+            }
+            if !store {
+                base.push(MenuItem::Separator);
+                base.push(item(CLEAN, "delete", "styles-delete-unused-styles", true));
+            }
+            base
+        };
         let view = cx.entity().downgrade();
         let bounds = self.more_button_bounds(store).get();
         let menu = ContextMenuSpec::new(bounds.bottom_left(), items)
@@ -225,6 +255,23 @@ impl StyleManagerView {
                         MOVE_TO_BOTTOM => this.move_selected(store, StyleMove::ToEnd, window, cx),
                         SORT_BY_NAME => this.sort_by_name(store, window, cx),
                         CLEAN => this.clean_file_styles(window, cx),
+                        SAVE_TO_CLOUD => this.leave_for(
+                            StyleStep::SaveToCloud {
+                                from_store: store,
+                                row: None,
+                            },
+                            window,
+                            cx,
+                        ),
+                        COPY_CLOUD_TO_CATALOGUE => this.leave_for(
+                            StyleStep::CopyAcross {
+                                to: crate::style_catalogue_actions::CopyTarget::LocalCatalogue,
+                                row: None,
+                            },
+                            window,
+                            cx,
+                        ),
+                        REFRESH_CLOUD => this.refresh_cloud_styles(cx),
                         _ => return false,
                     }
                     true

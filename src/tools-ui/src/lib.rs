@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod attachments_window;
+pub mod cloud_styles;
 pub mod dialog_window;
 pub mod export_dialog;
 pub mod external_problems;
@@ -866,7 +867,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             }
 
             type DialogOpener = fn(Option<&mut gpui::Window>, &mut App) -> Result<(), CommandError>;
-            let dialogs: [(&str, &str, &'static [Need], DialogOpener); 4] = [
+            let dialogs: [(&str, &str, &'static [Need], DialogOpener); 3] = [
                 (
                     SELECT_LINES_COMMAND_ID,
                     "select_lines",
@@ -885,12 +886,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                     &[Need::Document],
                     open_resample_window,
                 ),
-                (
-                    STYLE_MANAGER_COMMAND_ID,
-                    "style_manager",
-                    &[Need::Document],
-                    style_manager_window::open_style_manager_window,
-                ),
             ];
             for (cmd, dialog, needs, open) in dialogs {
                 if reg.descriptor(cmd).is_none() {
@@ -902,6 +897,23 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 });
                 reg.set_needs(cmd, needs);
             }
+
+            if reg.descriptor(STYLE_MANAGER_COMMAND_ID).is_none() {
+                reg.register(CommandDescriptor::custom(
+                    STYLE_MANAGER_COMMAND_ID,
+                    HotkeyWindow::Global,
+                ));
+            }
+            reg.register_handler(STYLE_MANAGER_COMMAND_ID, |args, window, cx| {
+                let request = if args.get("tier").and_then(Value::as_str) == Some("cloud") {
+                    style_manager_window::StyleManagerRequest::ShowCloudTier
+                } else {
+                    style_manager_window::StyleManagerRequest::ShowActiveLineStyle
+                };
+                style_manager_window::request_style_manager(request, window, cx)?;
+                Ok(json!({ "dialog": "style_manager" }))
+            });
+            reg.set_needs(STYLE_MANAGER_COMMAND_ID, &[Need::Document]);
 
             style_edit_request::register(reg);
             reg.register_handler(CLEAN_STYLES_COMMAND_ID, |_args, _window, cx| {
