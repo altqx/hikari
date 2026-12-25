@@ -12,7 +12,7 @@ use hikari_vcs::{
 use serde_json::{Value, json};
 
 use super::places::{Found, is_too_wide, real_path, repository_around};
-use super::service::SourceControlHandle;
+use super::service::{CloneRequest, SourceControlHandle};
 use super::thread_work::{StillWanted, require_wanted};
 
 const LOOKS_WHETHER_WANTED: Duration = Duration::from_millis(250);
@@ -140,7 +140,17 @@ async fn clone(
     let cloned = cx.update(|cx| -> Result<_, VcsFailure> {
         let source_control = cx.try_global::<SourceControlHandle>().ok_or_else(no_git)?;
         let it = source_control.0.read(cx);
-        Ok(it.clone_repository(address, folder, nobody, cancel, |_| {}, cx))
+        Ok(it.clone_repository(
+            CloneRequest {
+                address,
+                dest: folder,
+                allow_github_clone_app: false,
+            },
+            nobody,
+            cancel,
+            |_| {},
+            cx,
+        ))
     });
     let folder = cloned?.await?;
     Ok(json!({ "repository": folder.to_string_lossy() }))

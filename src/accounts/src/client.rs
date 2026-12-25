@@ -210,6 +210,22 @@ impl AccountClient {
         self.session_epoch.load(Ordering::Acquire)
     }
 
+    pub(crate) fn with_session_write_guard<T>(
+        &self,
+        expected_epoch: u64,
+        write: impl FnOnce() -> Result<T, AccountError>,
+    ) -> Result<T, AccountError> {
+        let _guard = self
+            .refresh_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.session_epoch.load(Ordering::Acquire) != expected_epoch
+            || self.store.load_session()?.is_none()
+        {
+            return Err(AccountError::Unauthorized);
+        }
+        write()
+    }
     /// Exchanges a loopback OAuth authorization code and PKCE verifier for a session, saving it locally.
     pub fn exchange_code(&self, callback: &AuthCallback) -> Result<SessionTokens, AccountError> {
         let body = serde_json::to_vec(&ExchangeRequest {

@@ -44,6 +44,7 @@ pub use app::{
     AiQuestion, FolderChosen, KeptFromAi, SourceControlApp, Trash, UNREADABLE_SETTINGS,
     UnsavedDocument,
 };
+pub use clone::GitHubCloneSettingsSection;
 pub use commands::install_source_control_commands;
 pub use line_history::{install_line_history, last_change_of_line};
 pub use panel::{PANEL_SOURCE_CONTROL, SourceControlPanelRegistration, SourceControlPanelView};

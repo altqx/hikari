@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
+use hikari_accounts::github_clone::{
+    GitHubCloneAskpass, GitHubCloneClient, is_github_https_clone_url,
+};
 use hikari_document::DocumentId;
 use hikari_settings::WindowId;
 use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice};
@@ -29,6 +32,12 @@ use super::text::tr;
 const SHOW_JOB_AFTER: Duration = Duration::from_millis(400);
 const BETWEEN_FETCHES: Duration = Duration::from_secs(5 * 60);
 const LEAST_BETWEEN_FETCHES: Duration = Duration::from_secs(60);
+
+pub(super) struct CloneRequest {
+    pub address: String,
+    pub dest: PathBuf,
+    pub allow_github_clone_app: bool,
+}
 
 #[derive(Clone)]
 pub struct SourceControlHandle(pub Entity<SourceControl>);
@@ -168,6 +177,8 @@ pub struct SourceControl {
     waiting: BTreeMap<PathBuf, Task<()>>,
     _check: Task<()>,
     hosts: Option<Hosts>,
+    github_clone: Option<Arc<GitHubCloneClient>>,
+    github_account_login: Option<String>,
     /// The sites where the user answers Git instead of signing in, until HikariSub closes.
     password_sites: HashSet<String>,
     /// `None` while the user fetches by hand.
@@ -202,6 +213,8 @@ impl SourceControl {
             waiting: BTreeMap::new(),
             _check: Task::ready(()),
             hosts: None,
+            github_clone: None,
+            github_account_login: None,
             password_sites: HashSet::new(),
             fetching: None,
             last_fetch: None,
@@ -213,6 +226,27 @@ impl SourceControl {
     /// Git gets the user's accounts at these sites when it asks for a sign-in.
     pub fn set_hosts(&mut self, hosts: Hosts) {
         self.hosts = Some(hosts);
+    }
+
+    /// Sets the read-only HikariSub GitHub Clone App client used for interactive GitHub clones.
+    pub fn set_github_clone(&mut self, client: Arc<GitHubCloneClient>) {
+        self.github_clone = Some(client);
+    }
+
+    /// Updates the signed-in HikariSub account's GitHub login (or `None` when signed out).
+    pub fn set_github_account(&mut self, login: Option<String>, cx: &mut Context<Self>) {
+        if self.github_account_login != login {
+            self.github_account_login = login;
+            cx.notify();
+        }
+    }
+
+    pub fn github_clone(&self) -> Option<Arc<GitHubCloneClient>> {
+        self.github_clone.clone()
+    }
+
+    pub fn github_account_login(&self) -> Option<&str> {
+        self.github_account_login.as_deref()
     }
 
     pub(super) fn hosts(&self) -> Option<Hosts> {
@@ -471,6 +505,7 @@ impl SourceControl {
                 let answers = Answers {
                     helper: self.app.askpass_helper(),
                     accounts: self.hosts.clone().map(|hosts| (hosts, repo.addresses())),
+                    github_clone: None,
                     user: None,
                 };
                 repo.session.run(move |git, root| {
@@ -867,6 +902,7 @@ impl SourceControl {
             let answers = Answers {
                 helper,
                 accounts: hosts.map(|hosts| (hosts, repo.addresses())),
+                github_clone: None,
                 user: Some(prompts),
             };
             let id = repo.session.run(move |git, root| {
@@ -920,18 +956,31 @@ impl SourceControl {
 
     pub(super) fn clone_repository(
         &self,
-        address: String,
-        dest: PathBuf,
+        request: CloneRequest,
         prompts: PromptSender,
         cancel: Arc<AtomicBool>,
         on_progress: impl Fn(GitProgress) + Send + Sync + 'static,
         cx: &App,
     ) -> Task<Result<PathBuf, VcsFailure>> {
+        let CloneRequest {
+            address,
+            dest,
+            allow_github_clone_app,
+        } = request;
         let mut engine = self.engine.for_job(cancel, on_progress);
         engine.set_trust(TrustMode::Trusted);
+        let github_clone = if allow_github_clone_app
+            && self.github_account_login.is_some()
+            && is_github_https_clone_url(&address)
+        {
+            self.github_clone.clone().map(GitHubCloneAskpass::new)
+        } else {
+            None
+        };
         let answers = Answers {
             helper: self.app.askpass_helper(),
             accounts: self.hosts.clone().map(|it| (it, vec![address.clone()])),
+            github_clone,
             user: Some(prompts),
         };
         cx.background_spawn(async move {
