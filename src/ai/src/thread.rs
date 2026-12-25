@@ -1,7 +1,11 @@
 use crate::policy::{AgentMode, agent_mode_from_id, agent_mode_id, string_at};
 use crate::providers::ModelRef;
 use crate::tasks::{AgentTask, task_from_json, task_to_json};
-use hikari_thread_store::{ThreadIndexRow, ThreadStore};
+pub use hikari_thread_store::{
+    EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode, ThreadFilter,
+    ThreadGroup, ThreadIndexRow, ThreadKind, ThreadSearchHit, ThreadStore, WorkflowMode,
+    derive_preview, is_group_tucked, plan_episode_auto_grouping,
+};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -26,6 +30,17 @@ pub struct AgentThread {
     pub allowed: BTreeSet<String>,
     pub project: String,
     pub task: Option<AgentTask>,
+    pub pinned: bool,
+    pub archived: bool,
+    pub unread: bool,
+    pub group_id: Option<String>,
+    pub kind: ThreadKind,
+    pub workflow_mode: WorkflowMode,
+    pub parent_id: Option<String>,
+    pub forked_from_turn: Option<usize>,
+    pub preview: String,
+    pub swarm_workers: u16,
+    pub queued_messages: Vec<QueuedMessage>,
 }
 
 impl Default for AgentThread {
@@ -48,15 +63,98 @@ impl Default for AgentThread {
             allowed: BTreeSet::new(),
             project: String::new(),
             task: None,
+            pinned: false,
+            archived: false,
+            unread: false,
+            group_id: None,
+            kind: ThreadKind::Chat,
+            workflow_mode: WorkflowMode::Edit,
+            parent_id: None,
+            forked_from_turn: None,
+            preview: String::new(),
+            swarm_workers: 0,
+            queued_messages: Vec::new(),
         }
     }
 }
 
 impl AgentThread {
+    pub fn turn_count(&self) -> u32 {
+        let item_turns = self
+            .items
+            .iter()
+            .filter(|item| string_at(item, "kind") == "user" && item.get("steered").is_none())
+            .count();
+        if item_turns > 0 {
+            return u32::try_from(item_turns).unwrap_or(u32::MAX);
+        }
+        let history_turns = self
+            .history
+            .iter()
+            .filter(|msg| string_at(msg, "author") == "user")
+            .count();
+        u32::try_from(history_turns).unwrap_or(u32::MAX)
+    }
+
+    pub fn effective_preview(&self) -> String {
+        if !self.preview.is_empty() {
+            return self.preview.clone();
+        }
+        derive_preview(&json!({
+            "items": self.items,
+            "history": self.history,
+        }))
+    }
+
+    pub fn to_index_row(&self) -> ThreadIndexRow {
+        let (model_provider, model_id) = self
+            .model
+            .as_ref()
+            .map(|m| (m.provider_id.clone(), m.model_id.clone()))
+            .unwrap_or_default();
+        let task_json = self
+            .task
+            .as_ref()
+            .and_then(|t| serde_json::to_string(&task_to_json(t)).ok())
+            .unwrap_or_default();
+        let parent_id = self
+            .parent_id
+            .clone()
+            .or_else(|| self.task.as_ref().map(|t| t.parent.clone()));
+        ThreadIndexRow {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            renamed: self.renamed,
+            created: self.created,
+            updated: self.updated,
+            mode: agent_mode_id(self.mode).to_owned(),
+            model_provider,
+            model_id,
+            files: self.files.clone(),
+            cost: self.cost,
+            cost_unknown: self.cost_unknown,
+            context_tokens: self.context_tokens,
+            cap: self.cap,
+            project: self.project.clone(),
+            task_json,
+            pinned: self.pinned,
+            archived: self.archived,
+            unread: self.unread,
+            group_id: self.group_id.clone(),
+            kind: self.kind,
+            workflow_mode: self.workflow_mode,
+            parent_id,
+            forked_from_turn: self.forked_from_turn,
+            turn_count: self.turn_count(),
+            preview: self.effective_preview(),
+            swarm_workers: self.swarm_workers,
+        }
+    }
+
     pub fn to_json(&self) -> Value {
         let allowed: Vec<&str> = self.allowed.iter().map(String::as_str).collect();
         let mut out = json!({
-            "version": 1,
+            "version": 2,
             "id": self.id,
             "title": self.title,
             "renamed": self.renamed,
@@ -71,8 +169,23 @@ impl AgentThread {
             "contextTokens": self.context_tokens,
             "cap": self.cap,
             "allowed": allowed,
+            "pinned": self.pinned,
+            "archived": self.archived,
+            "unread": self.unread,
+            "kind": self.kind.as_str(),
+            "workflowMode": self.workflow_mode.as_str(),
+            "turnCount": self.turn_count(),
+            "swarmWorkers": self.swarm_workers,
         });
+        let preview = if self.preview.is_empty() {
+            derive_preview(&out)
+        } else {
+            self.preview.clone()
+        };
         let obj = out.as_object_mut().expect("object");
+        if !preview.is_empty() {
+            obj.insert("preview".to_owned(), Value::String(preview));
+        }
         if let Some(model) = &self.model {
             obj.insert(
                 "model".to_owned(),
@@ -84,6 +197,20 @@ impl AgentThread {
         }
         if let Some(task) = &self.task {
             obj.insert("task".to_owned(), task_to_json(task));
+        }
+        if let Some(group_id) = self.group_id.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("groupId".to_owned(), Value::String(group_id.to_owned()));
+        }
+        if let Some(parent_id) = self.parent_id.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("parentId".to_owned(), Value::String(parent_id.to_owned()));
+        }
+        if let Some(turn) = self.forked_from_turn {
+            obj.insert("forkedFromTurn".to_owned(), json!(turn));
+        }
+        if !self.queued_messages.is_empty()
+            && let Ok(queued) = serde_json::to_value(&self.queued_messages)
+        {
+            obj.insert("queuedMessages".to_owned(), queued);
         }
         out
     }
@@ -149,6 +276,38 @@ impl AgentThread {
             .unwrap_or_default();
 
         let task = json.get("task").and_then(task_from_json);
+        let group_id = {
+            let raw = string_at(json, "groupId");
+            (!raw.is_empty()).then(|| raw.to_owned())
+        };
+        let parent_id = {
+            let raw = string_at(json, "parentId");
+            (!raw.is_empty()).then(|| raw.to_owned())
+        };
+        let kind = ThreadKind::from_str_opt(string_at(json, "kind")).unwrap_or_default();
+        let workflow_mode =
+            WorkflowMode::from_str_opt(string_at(json, "workflowMode")).unwrap_or_default();
+        let forked_from_turn = json
+            .get("forkedFromTurn")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok());
+        let preview = {
+            let raw = string_at(json, "preview");
+            if raw.is_empty() {
+                derive_preview(json)
+            } else {
+                raw.to_owned()
+            }
+        };
+        let swarm_workers = json
+            .get("swarmWorkers")
+            .and_then(Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok())
+            .unwrap_or(0);
+        let queued_messages = json
+            .get("queuedMessages")
+            .and_then(|v| serde_json::from_value::<Vec<QueuedMessage>>(v.clone()).ok())
+            .unwrap_or_default();
 
         Some(Self {
             id: id.to_owned(),
@@ -168,6 +327,17 @@ impl AgentThread {
             allowed,
             project: string_at(json, "project").to_owned(),
             task,
+            pinned: flag("pinned"),
+            archived: flag("archived"),
+            unread: flag("unread"),
+            group_id,
+            kind,
+            workflow_mode,
+            parent_id,
+            forked_from_turn,
+            preview,
+            swarm_workers,
+            queued_messages,
         })
     }
 }
@@ -279,6 +449,69 @@ impl ThreadRepository {
 
     pub fn remove(&self, id: &str) {
         self.store.remove_thread(id);
+        self.store.flush();
+    }
+
+    pub fn load_groups(&self) -> Vec<ThreadGroup> {
+        self.store.load_groups()
+    }
+
+    pub fn save_groups(&self, groups: &[ThreadGroup]) -> bool {
+        self.store.save_groups(groups, true)
+    }
+
+    pub fn create_group(&self, group: ThreadGroup) -> Option<ThreadGroup> {
+        self.store.create_group(group)
+    }
+
+    pub fn rename_group(&self, group_id: &str, name: &str, now_ms: i64) -> Option<ThreadGroup> {
+        self.store.rename_group(group_id, name, now_ms)
+    }
+
+    pub fn set_group_collapsed(
+        &self,
+        group_id: &str,
+        collapsed: bool,
+        now_ms: i64,
+    ) -> Option<ThreadGroup> {
+        self.store.set_group_collapsed(group_id, collapsed, now_ms)
+    }
+
+    pub fn toggle_group_collapsed(&self, group_id: &str, now_ms: i64) -> Option<bool> {
+        self.store.toggle_group_collapsed(group_id, now_ms)
+    }
+
+    pub fn set_group_auto_tuck(
+        &self,
+        group_id: &str,
+        auto_tuck: bool,
+        now_ms: i64,
+    ) -> Option<ThreadGroup> {
+        self.store.set_group_auto_tuck(group_id, auto_tuck, now_ms)
+    }
+
+    pub fn delete_group(&self, group_id: &str, now_ms: i64) -> bool {
+        self.store.delete_group(group_id, now_ms)
+    }
+
+    pub fn apply_episode_auto_grouping(&self, now_ms: i64) -> EpisodeGroupingPlan {
+        self.store.apply_episode_auto_grouping(now_ms)
+    }
+
+    pub fn search(&self, query: &str, filter: &ThreadFilter) -> Vec<ThreadSearchHit> {
+        self.store.search(query, filter)
+    }
+
+    pub fn search_async(
+        &self,
+        query: impl Into<String>,
+        filter: ThreadFilter,
+        cb: impl FnOnce(Vec<ThreadSearchHit>) + Send + 'static,
+    ) -> bool {
+        self.store.search_async(query, filter, cb)
+    }
+
+    pub fn flush(&self) {
         self.store.flush();
     }
 
