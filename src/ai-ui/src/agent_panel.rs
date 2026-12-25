@@ -33,6 +33,7 @@ use crate::direction::flow_row;
 use crate::model_picker::{ModelPickerEvent, ModelPickerView, model_picker_texts};
 use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
+mod action_dock;
 mod answer;
 mod component;
 mod composer;
@@ -40,6 +41,7 @@ mod controller_events;
 mod header;
 mod inspector;
 mod items;
+mod markdown;
 mod menus;
 mod popups;
 mod streaming_tail;
@@ -47,13 +49,21 @@ mod sub_agent;
 mod threads;
 mod timeline;
 
+pub use action_dock::{
+    ActionDockView, PendingActionEntry, collect_pending_actions, is_pending_action_item,
+    pending_action_index_set,
+};
 pub use composer::ComposerView;
 pub use header::PanelHeaderView;
 pub use inspector::StudioInspectorView;
 pub use items::{about_name, git_question};
+pub use markdown::{
+    InlineSpan, MarkdownBlock, parse_inlines, parse_line_pill_at, parse_markdown,
+    parse_timestamp_at,
+};
 pub use streaming_tail::StreamingTailView;
 pub use threads::{ThreadRailView, ThreadScope, ThreadStatusFilter};
-pub use timeline::TimelineView;
+pub use timeline::{TimelineRow, TimelineView, build_timeline_rows, is_groupable_read_tool};
 
 use popups::PopupAnchors;
 
@@ -197,13 +207,30 @@ pub fn format_approval_summary(item: &Value) -> String {
     tr_bundled("agent-allow-this-action")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimelineAction {
+    SeekVideoMs(i64),
+    SelectGridLine { line_number: u32 },
+}
+
+pub type TimelineActionCb = Arc<dyn Fn(TimelineAction, &mut App) + Send + Sync>;
+
 pub struct AgentPanelRegistration {
     controller: AgentController,
+    timeline_action: Option<TimelineActionCb>,
 }
 
 impl AgentPanelRegistration {
     pub fn new(controller: AgentController) -> Self {
-        Self { controller }
+        Self {
+            controller,
+            timeline_action: None,
+        }
+    }
+
+    pub fn with_timeline_action(mut self, cb: TimelineActionCb) -> Self {
+        self.timeline_action = Some(cb);
+        self
     }
 }
 
@@ -228,7 +255,14 @@ impl PanelRegistration for AgentPanelRegistration {
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let controller = self.controller.clone();
-        let entity = cx.new(|cx| AgentPanelView::new(controller, window, cx));
+        let timeline_action = self.timeline_action.clone();
+        let entity = cx.new(|cx| {
+            let mut panel = AgentPanelView::new(controller, window, cx);
+            if let Some(cb) = timeline_action {
+                panel.set_timeline_action(cb, cx);
+            }
+            panel
+        });
         DockPanelEntry::new(meta, entity).with_self_cached(true)
     }
 }
@@ -244,6 +278,7 @@ pub struct AgentPanelView {
     thread_rail: Entity<ThreadRailView>,
     timeline: Entity<TimelineView>,
     streaming_tail: Entity<StreamingTailView>,
+    action_dock: Entity<ActionDockView>,
     composer_view: Entity<ComposerView>,
     inspector: Entity<StudioInspectorView>,
     layout_tier: PanelLayoutTier,
@@ -348,11 +383,14 @@ impl AgentPanelView {
                 focus_handle.clone(),
                 controller.clone(),
                 Rc::clone(&anchors),
+                None,
                 window,
                 cx,
             )
         });
         let streaming_tail = cx.new(|_| StreamingTailView::new());
+        let action_dock =
+            cx.new(|cx| ActionDockView::new(weak_self.clone(), controller.clone(), window, cx));
         let composer_view = cx.new(|_| {
             ComposerView::new(
                 weak_self.clone(),
@@ -413,6 +451,7 @@ impl AgentPanelView {
             thread_rail,
             timeline,
             streaming_tail,
+            action_dock,
             composer_view,
             inspector,
             layout_tier: PanelLayoutTier::Compact,
@@ -446,6 +485,8 @@ impl AgentPanelView {
             .update(cx, |rail, cx| rail.sync_from_controller(cx));
         self.timeline.update(cx, |_, cx| cx.notify());
         self.streaming_tail.update(cx, |_, cx| cx.notify());
+        self.action_dock
+            .update(cx, |dock, cx| dock.notify_changed(cx));
         self.composer_view
             .update(cx, |composer, cx| composer.notify_changed(cx));
         self.inspector.update(cx, |_, cx| cx.notify());
@@ -474,6 +515,8 @@ impl AgentPanelView {
         }
         self.composer_view
             .update(cx, |composer, cx| composer.notify_changed(cx));
+        self.action_dock
+            .update(cx, |dock, cx| dock.notify_changed(cx));
         self.sync_header(cx);
         cx.notify();
     }
@@ -492,6 +535,8 @@ impl AgentPanelView {
         if width_changed {
             self.composer_view
                 .update(cx, |composer, cx| composer.notify_changed(cx));
+            self.action_dock
+                .update(cx, |dock, cx| dock.notify_changed(cx));
         }
         if width_changed || height_changed {
             cx.notify();
@@ -543,6 +588,10 @@ impl AgentPanelView {
         &self.streaming_tail
     }
 
+    pub fn action_dock_view(&self) -> &Entity<ActionDockView> {
+        &self.action_dock
+    }
+
     pub fn composer_sub_view(&self) -> &Entity<ComposerView> {
         &self.composer_view
     }
@@ -563,6 +612,11 @@ impl AgentPanelView {
     ) {
         self.timeline
             .update(cx, |tv, _| tv.set_restore_checkpoint(cb));
+    }
+
+    /// Wires clickable timeline domain pills (`04:12.40` seek, `L142` select line) to the host app.
+    pub fn set_timeline_action(&mut self, cb: TimelineActionCb, cx: &mut Context<Self>) {
+        self.timeline.update(cx, |tv, _| tv.set_timeline_action(cb));
     }
 
     pub fn controller(&self) -> &AgentController {
@@ -663,6 +717,9 @@ impl AgentPanelView {
             || self.renaming_thread.take().is_some()
             || self.creating_group_for.take().is_some()
             || self.confirm_delete_thread.take().is_some()
+            || self
+                .action_dock
+                .update(cx, |dock, cx| dock.cancel_reply(cx))
             || self.timeline.update(cx, |tv, cx| tv.cancel_reply(cx))
         {
             self.focus_panel(window, cx);
@@ -1055,12 +1112,15 @@ impl AgentPanelView {
     }
 
     pub fn toggle_details(&mut self, ask_id: u64, cx: &mut Context<Self>) {
+        self.action_dock
+            .update(cx, |dock, cx| dock.toggle_details(ask_id, cx));
         self.timeline
             .update(cx, |tv, cx| tv.toggle_details(ask_id, cx));
     }
 
     pub fn details_expanded(&self, ask_id: u64, cx: &App) -> bool {
-        self.timeline.read(cx).details_expanded(ask_id)
+        self.action_dock.read(cx).details_expanded(ask_id)
+            || self.timeline.read(cx).details_expanded(ask_id)
     }
 
     pub(super) fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1099,6 +1159,9 @@ impl AgentPanelView {
             field.update(cx, |field, cx| field.set_placeholder(text, window, cx));
         }
         let reply_hint = tr_cx(cx, "agent-what-should-it-do-instead");
+        self.action_dock.update(cx, |dock, cx| {
+            dock.set_reply_placeholder(reply_hint.clone(), window, cx)
+        });
         self.timeline.update(cx, |tv, cx| {
             tv.set_reply_placeholder(reply_hint, window, cx)
         });
@@ -1207,6 +1270,20 @@ impl Render for AgentPanelView {
             )
         });
 
+        let dock_active = ready && self.action_dock.read(cx).is_active();
+        let action_dock_el = dock_active.then(|| {
+            if let Some(h) = self.action_dock.read(cx).measured_height() {
+                self.action_dock.read(cx).set_measuring(false);
+                self.action_dock
+                    .clone()
+                    .cached(StyleRefinement::default().flex_none().w_full().h(h))
+                    .into_any_element()
+            } else {
+                self.action_dock.read(cx).set_measuring(true);
+                self.action_dock.clone().into_any_element()
+            }
+        });
+
         let show_composer = !ready || !in_sub_agent;
         let composer_el = show_composer.then(|| {
             if let Some(h) = self.composer_view.read(cx).measured_height() {
@@ -1234,6 +1311,7 @@ impl Render for AgentPanelView {
             .flex_col()
             .child(timeline_stage)
             .children(streaming_tail)
+            .children(action_dock_el)
             .children(composer_el);
 
         let conversation_stage = div()
@@ -1670,6 +1748,7 @@ mod tests {
                 (
                     p.streaming_tail_view().read(cx).render_count(),
                     p.timeline_view().read(cx).render_count(),
+                    p.action_dock_view().read(cx).render_count(),
                     p.thread_rail_view().read(cx).render_count(),
                     p.header_view().read(cx).render_count(),
                     p.composer_sub_view().read(cx).render_count(),
@@ -1682,6 +1761,7 @@ mod tests {
         let (
             tail_before,
             timeline_before,
+            dock_before,
             rail_before,
             header_before,
             composer_before,
@@ -1720,6 +1800,7 @@ mod tests {
         let (
             tail_after,
             timeline_after,
+            dock_after,
             rail_after,
             header_after,
             composer_after,
@@ -1745,6 +1826,10 @@ mod tests {
         assert_eq!(
             timeline_after, timeline_before,
             "streaming token chunks must not rebuild cached TimelineView"
+        );
+        assert_eq!(
+            dock_after, dock_before,
+            "streaming token chunks must not rebuild cached ActionDockView"
         );
         assert_eq!(
             rail_after, rail_before,
@@ -1774,6 +1859,7 @@ mod tests {
         let (
             tail_after_sibling,
             timeline_after_sibling,
+            dock_after_sibling,
             rail_after_sibling,
             header_after_sibling,
             composer_after_sibling,
@@ -1784,6 +1870,10 @@ mod tests {
         assert_eq!(
             timeline_after_sibling, timeline_after,
             "sibling panel redraws must not rebuild cached TimelineView"
+        );
+        assert_eq!(
+            dock_after_sibling, dock_after,
+            "sibling panel redraws must not rebuild cached ActionDockView"
         );
         assert_eq!(
             rail_after_sibling, rail_after,
@@ -2057,6 +2147,233 @@ mod tests {
         assert_eq!(
             vcx.read(|cx| rail.read(cx).visible_thread_ids()),
             vec![ep4_honya]
+        );
+    }
+
+    #[gpui::test]
+    fn virtualized_timeline_groups_reads_renders_thinking_and_paginates_pinned_action_dock(
+        cx: &mut TestAppContext,
+    ) {
+        use hikari_ai::tasks::{AgentTask, TaskStatus};
+        use hikari_ai::thread::{AgentThread, ThreadRepository};
+
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("rich-timeline-dock");
+        let threads_dir = temp.0.join("ai").join("threads");
+        {
+            let repo = ThreadRepository::open(&threads_dir);
+            let child = AgentThread {
+                id: "child-ts".to_owned(),
+                title: "ts-signs".to_owned(),
+                updated: 20,
+                task: Some(AgentTask {
+                    id: "t-1".to_owned(),
+                    parent: "parent-rich".to_owned(),
+                    target: "signs".to_owned(),
+                    status: TaskStatus::Running,
+                    document_title: "ep04.ass".to_owned(),
+                    lines: vec![142],
+                    ..AgentTask::default()
+                }),
+                items: vec![json!({
+                    "kind": "proposal",
+                    "ask": 202,
+                    "status": "open",
+                    "name": "Match neon sign",
+                    "rows": []
+                })],
+                ..AgentThread::default()
+            };
+            let parent = AgentThread {
+                id: "parent-rich".to_owned(),
+                title: "Ep 04 Rich Timeline".to_owned(),
+                updated: 30,
+                items: vec![
+                    json!({ "kind": "user", "text": "Fix the sign at 04:12.40" }),
+                    json!({
+                        "kind": "ask",
+                        "ask": 201,
+                        "status": "open",
+                        "summary": "Allow font lookup?"
+                    }),
+                    json!({ "kind": "task", "task": "t-1", "child": "child-ts" }),
+                ],
+                ..AgentThread::default()
+            };
+            assert!(repo.save(&child));
+            assert!(repo.save(&parent));
+            repo.flush();
+        }
+
+        let host = Arc::new(TestHost::new(Some("/shows/ep04")));
+        let controller = build_ready_controller(host, temp.0.clone(), cx);
+        let thread_id = "parent-rich".to_owned();
+        controller.open(&thread_id);
+        let engine = controller.engine().expect("engine");
+
+        engine.handle_session_update(&json!({
+            "sessionId": thread_id,
+            "update": {
+                "sessionUpdate": "thinking_chunk",
+                "text": "Inspecting billboard sign perspective"
+            }
+        }));
+        engine.handle_session_update(&json!({
+            "sessionId": thread_id,
+            "update": {
+                "sessionUpdate": "thinking_done",
+                "durationMs": 3200
+            }
+        }));
+        for (call_id, tool_name) in [
+            ("c1", "read_lines"),
+            ("c2", "get_frame"),
+            ("c3", "find_lines"),
+        ] {
+            engine.handle_session_update(&json!({
+                "sessionId": thread_id,
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": call_id,
+                    "title": tool_name,
+                    "kind": "read",
+                    "status": "in_progress",
+                    "rawInput": { "range": "140-150" }
+                }
+            }));
+            engine.handle_session_update(&json!({
+                "sessionId": thread_id,
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": call_id,
+                    "status": "completed",
+                    "content": [{ "type": "content", "content": { "type": "text", "text": "ok" } }]
+                }
+            }));
+        }
+        engine.handle_session_update(&json!({
+            "sessionId": thread_id,
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "c4",
+                "title": "apply_script",
+                "kind": "other",
+                "status": "in_progress",
+                "rawInput": {}
+            }
+        }));
+        engine.handle_session_update(&json!({
+            "sessionId": thread_id,
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "c4",
+                "status": "failed",
+                "content": [{ "type": "content", "content": { "type": "text", "text": "err" } }]
+            }
+        }));
+        engine.handle_session_update(&json!({
+            "sessionId": thread_id,
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {
+                    "type": "text",
+                    "text": "## Sign Fix\n\nAdjusted L142 at 04:12.40.\n\n```lua\n-- 04:12.40 L142\n```"
+                }
+            }
+        }));
+
+        let dispatched: Arc<Mutex<Vec<TimelineAction>>> = Arc::new(Mutex::new(Vec::new()));
+        let dispatched_cb = Arc::clone(&dispatched);
+        let controller_for_view = controller.clone();
+        let (panel, vcx) = cx.add_window_view(move |window, cx| {
+            let mut view = AgentPanelView::new(controller_for_view, window, cx);
+            view.set_timeline_action(
+                Arc::new(move |action, _| {
+                    dispatched_cb.lock().expect("actions").push(action);
+                }),
+                cx,
+            );
+            view
+        });
+
+        vcx.simulate_resize(size(px(640.0), px(620.0)));
+        for _ in 0..4 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+
+        let (rows, list_count, dock_count, page0, page0_child) = vcx.read(|cx| {
+            let p = panel.read(cx);
+            let tv = p.timeline_view().read(cx);
+            let dock = p.action_dock_view().read(cx);
+            (
+                tv.visible_rows().to_vec(),
+                tv.list_item_count(),
+                dock.pending_count(),
+                dock.active_page(),
+                dock.active_entry().and_then(|e| e.from_child.clone()),
+            )
+        });
+        assert_eq!(list_count, rows.len());
+        assert!(
+            rows.iter().any(|r| matches!(
+                r,
+                TimelineRow::ToolGroup { indices, .. } if indices.len() == 3
+            )),
+            "3 consecutive read tools must collapse into one ToolGroup row: {rows:?}"
+        );
+        assert_eq!(
+            dock_count, 2,
+            "both parent ask and child proposal must dock"
+        );
+        assert_eq!(page0, 0);
+        assert_eq!(page0_child, None);
+
+        vcx.update(|_, cx| {
+            let dock = panel.read(cx).action_dock_view().clone();
+            assert!(dock.update(cx, |d, cx| d.next_page(cx)));
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let (page1, page1_child) = vcx.read(|cx| {
+            let dock = panel.read(cx).action_dock_view().read(cx);
+            (
+                dock.active_page(),
+                dock.active_entry().and_then(|e| e.from_child.clone()),
+            )
+        });
+        assert_eq!(page1, 1);
+        assert_eq!(page1_child.as_deref(), Some("ts-signs"));
+
+        vcx.update(|_, cx| {
+            let dock = panel.read(cx).action_dock_view().clone();
+            assert!(!dock.update(cx, |d, cx| d.next_page(cx)));
+            assert!(dock.update(cx, |d, cx| d.prev_page(cx)));
+        });
+        assert_eq!(
+            vcx.read(|cx| panel.read(cx).action_dock_view().read(cx).active_page()),
+            0
+        );
+
+        vcx.update(|_, cx| {
+            let tv = panel.read(cx).timeline_view().clone();
+            tv.update(cx, |tv, cx| {
+                tv.dispatch_timeline_action(TimelineAction::SeekVideoMs(252_400), cx);
+                tv.dispatch_timeline_action(
+                    TimelineAction::SelectGridLine { line_number: 142 },
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            *dispatched.lock().expect("actions"),
+            vec![
+                TimelineAction::SeekVideoMs(252_400),
+                TimelineAction::SelectGridLine { line_number: 142 },
+            ]
         );
     }
 }

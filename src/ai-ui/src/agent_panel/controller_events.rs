@@ -177,6 +177,8 @@ impl AgentPanelView {
         if dirty.asked {
             let wants = !self.composer_focused(window, cx)
                 && self.focus_handle.contains_focused(window, cx);
+            self.action_dock
+                .update(cx, |dock, _| dock.mark_proposal_wants_focus(wants));
             self.timeline
                 .update(cx, |tv, _| tv.mark_proposal_wants_focus(wants));
         }
@@ -227,13 +229,26 @@ impl AgentPanelView {
         {
             self.inspector.update(cx, |_, cx| cx.notify());
         }
+        let dock_changed = if dirty.asked
+            || dirty.run_state_changed
+            || dirty.current_changed
+            || dirty.settings_changed
+        {
+            self.action_dock
+                .update(cx, |dock, cx| dock.sync_from_controller(cx))
+        } else {
+            false
+        };
         if dirty.asked || dirty.run_state_changed {
             let composer_focused = self.composer_focused(window, cx);
+            self.action_dock.update(cx, |dock, cx| {
+                dock.focus_new_proposal(composer_focused, window, cx)
+            });
             self.timeline.update(cx, |tv, cx| {
                 tv.focus_new_proposal(composer_focused, window, cx)
             });
         }
-        if timeline_dirty {
+        if timeline_dirty || dock_changed {
             cx.notify();
         }
     }
