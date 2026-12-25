@@ -219,7 +219,13 @@ class Connection {
                     name: namespacedTool(this.config.id, t.name),
                     description: [t.title ?? t.annotations?.title, t.description].filter(Boolean).join(": "),
                     inputSchema: t.inputSchema as JsonSchema,
-                    annotations: { readOnlyHint: t.annotations?.readOnlyHint === true },
+                    annotations: {
+                        ...(t.annotations?.title ? { title: t.annotations.title } : {}),
+                        readOnlyHint: t.annotations?.readOnlyHint === true,
+                        destructiveHint: t.annotations?.destructiveHint ?? t.annotations?.readOnlyHint !== true,
+                        idempotentHint: t.annotations?.idempotentHint ?? t.annotations?.readOnlyHint === true,
+                        openWorldHint: t.annotations?.openWorldHint ?? true,
+                    },
                     _meta: { "hikari/group": this.group },
                 } });
             cursor = page.nextCursor;

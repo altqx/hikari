@@ -49,19 +49,19 @@ export function retryingStaleInScope(calls: HikariCalls, scope: Scope): HikariCa
                 if (isObject(line) && typeof line.id === "number")
                     read.set(line.id, line as Line);
     };
-    const unchanged = async (ids: number[], document: unknown): Promise<number | undefined> => {
+    const unchanged = async (ids: number[], document: unknown, signal?: AbortSignal): Promise<number | undefined> => {
         const fields = [...new Set(ids.flatMap((id) => Object.keys(read.get(id)!)))].filter((k) => k !== "id" && k !== "row");
         const params: Record<string, unknown> = { ids, fields };
         if (document !== undefined)
             params.document = document;
-        const now = await calls.call("lines.get", params as never) as { revision: number; lines: Line[] };
+        const now = await calls.call("lines.get", params as never, signal) as { revision: number; lines: Line[] };
         const byId = new Map(now.lines.map((line) => [line.id, line]));
         return ids.every((id) => byId.has(id) && same(read.get(id)!, byId.get(id)!)) ? now.revision : undefined;
     };
     return {
-        async call<O extends OperationName>(operation: O, params?: Operations[O]["params"]) {
+        async call<O extends OperationName>(operation: O, params?: Operations[O]["params"], signal?: AbortSignal) {
             try {
-                const result = await calls.call(operation, params);
+                const result = await calls.call(operation, params, signal);
                 if (kReads.has(operation) && ours(params))
                     remember(result);
                 return result;
@@ -72,10 +72,10 @@ export function retryingStaleInScope(calls: HikariCalls, scope: Scope): HikariCa
                 const ids = editedLines(p.edits);
                 if (!ids || ids.length === 0 || !ids.every((id) => scoped.has(id) && read.has(id)))
                     throw error;
-                const revision = await unchanged(ids, p.document).catch(() => undefined);
+                const revision = await unchanged(ids, p.document, signal).catch(() => undefined);
                 if (revision === undefined)
                     throw error;
-                return calls.call(operation, { ...p, revision } as never);
+                return calls.call(operation, { ...p, revision } as never, signal);
             }
         },
     };

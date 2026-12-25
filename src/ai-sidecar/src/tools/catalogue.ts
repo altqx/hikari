@@ -20,6 +20,14 @@ export const kGroups = {
 } as const;
 export type Group = keyof typeof kGroups;
 
+export interface ToolAnnotations {
+    title?: string;
+    readOnlyHint: boolean;
+    destructiveHint: boolean;
+    idempotentHint: boolean;
+    openWorldHint: boolean;
+}
+
 interface Placement {
     group: Group;
     /** The tool's name when it isn't the operation's with "." as "_". */
@@ -28,6 +36,9 @@ interface Placement {
     description?: string;
     /** When the tool takes other parameters than HA1's. */
     params?: (schema: JsonSchema) => JsonSchema;
+    /** When the tool's structured result differs from HA1's raw result. */
+    outputSchema?: JsonSchema;
+    annotations?: Partial<Omit<ToolAnnotations, "readOnlyHint">>;
 }
 
 /** video.frame's parameters, less maxPixels, which the image budget sets, and with `full`. */
@@ -62,41 +73,55 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "lines.get": { group: "core" },
     "lines.find": { group: "core" },
     "blocks.list": { group: "core" },
-    "generated.bake": { group: "effects" },
-    "generated.remove": { group: "effects" },
-    "generated.reroll": { group: "effects" },
-    "generated.update_rules": { group: "effects" },
+    "generated.bake": { group: "effects", annotations: { destructiveHint: false, idempotentHint: false } },
+    "generated.remove": { group: "effects", annotations: { destructiveHint: true, idempotentHint: true } },
+    "generated.reroll": { group: "effects", annotations: { destructiveHint: false, idempotentHint: false } },
+    "generated.update_rules": { group: "effects", annotations: { destructiveHint: false, idempotentHint: true } },
     "styles.list": { group: "core" },
     "info.list": { group: "core" },
     "selection.get": { group: "core" },
-    "selection.set": { group: "core" },
-    "document.apply": { group: "core" },
+    "selection.set": { group: "core", annotations: { destructiveHint: false, idempotentHint: true } },
+    "document.apply": { group: "core", annotations: { destructiveHint: false, idempotentHint: false } },
     "video.info": { group: "core" },
     "video.frame_at_time": { group: "core" },
     "video.time_of_frame": { group: "core" },
     "audio.info": { group: "core" },
     "files.list": { group: "core" },
     "files.read": { group: "core" },
-    "files.write": { group: "core" },
-    "commands.run": { group: "core", name: "run_command" },
+    "files.write": { group: "core", annotations: { destructiveHint: true, idempotentHint: true } },
+    "commands.run": {
+        group: "core",
+        name: "run_command",
+        annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
     "video.frame": {
         group: "typeset",
         description: "One video frame as a PNG image, with every Line, one Line or none drawn on it, cropped around " +
             "the ink unless full or crop is given. Image point (x, y) is video point " +
             "(crop.x + x * crop.width / width, crop.y + y * crop.height / height).",
         params: frameParams,
+        outputSchema: {
+            type: "object",
+            properties: {
+                frame: { type: "integer" },
+                crop: { type: "object" },
+                width: { type: "integer" },
+                height: { type: "integer" },
+            },
+            required: ["frame", "crop", "width", "height"],
+        },
     },
     "video.ink_bounds": { group: "typeset" },
     "video.colours": { group: "typeset" },
     "video.keyframes": { group: "typeset" },
-    "video.set_keyframes": { group: "typeset" },
+    "video.set_keyframes": { group: "typeset", annotations: { destructiveHint: false, idempotentHint: true } },
     "typeset.perspective": { group: "typeset" },
     "typeset.clip": { group: "typeset" },
     "typeset.drawing": { group: "typeset" },
     "typeset.shift": { group: "typeset" },
     "typeset.hydra": { group: "typeset" },
     "typeset.check": { group: "typeset" },
-    "typeset.apply": { group: "typeset" },
+    "typeset.apply": { group: "typeset", annotations: { destructiveHint: false, idempotentHint: false } },
     "audio.peaks": { group: "karaoke" },
     "karaoke.syllables": { group: "karaoke" },
     "karaoke.split": { group: "karaoke" },
@@ -107,14 +132,15 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "karaoke.furigana": { group: "karaoke" },
     "karaoke.check": { group: "karaoke" },
     "karaoke.template_preview": { group: "karaoke" },
-    "karaoke.apply_template": { group: "karaoke" },
-    "karaoke.align": { group: "karaoke" },
+    "karaoke.apply_template": { group: "karaoke", annotations: { destructiveHint: false, idempotentHint: false } },
+    "karaoke.align": { group: "karaoke", annotations: { destructiveHint: false, idempotentHint: false } },
     "automation.run": {
         group: "automation",
         description: "Runs a Lua Automation script you write, as one macro on the active tab's selection, after the " +
             "user reads and approves it; every run asks again. Write a complete script: script_name, then " +
             "aegisub.register_macro(name, description, fn(subs, sel, active)), changing Lines through subs. " +
             "DependencyControl modules may be required. Prefer document_apply when no Lua is needed.",
+        annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     "automation.macros": { group: "automation" },
     "translation.project": { group: "translate" },
@@ -129,8 +155,8 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
             "effects_preview, then write it with effects_save and effects_apply.",
     },
     "effects.preview": { group: "effects" },
-    "effects.save": { group: "effects" },
-    "effects.apply": { group: "effects" },
+    "effects.save": { group: "effects", annotations: { destructiveHint: false, idempotentHint: true } },
+    "effects.apply": { group: "effects", annotations: { destructiveHint: false, idempotentHint: false } },
     "plugins.list": { group: "plugins" },
     "formats.list": { group: "plugins" },
     "plugins.manifest": { group: "plugins" },
@@ -140,36 +166,37 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
         params: grantedPackageParams,
         description: "Asks the user to install a .hikariplugin they granted; " +
             "every install asks, in every mode. A declined install answers what the user said.",
+        annotations: { destructiveHint: false, idempotentHint: true },
     },
-    "plugins.run": { group: "plugins" },
+    "plugins.run": { group: "plugins", annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true } },
     "vcs.status": { group: "git" },
     "vcs.diff": { group: "git" },
     "vcs.log": { group: "git" },
     "vcs.line_history": { group: "git" },
-    "vcs.stage": { group: "git" },
-    "vcs.unstage": { group: "git" },
-    "vcs.discard": { group: "git" },
-    "vcs.commit": { group: "git" },
-    "vcs.branch_create": { group: "git" },
-    "vcs.switch": { group: "git" },
-    "vcs.stash_push": { group: "git" },
-    "vcs.stash_apply": { group: "git" },
-    "vcs.fetch": { group: "git" },
-    "vcs.pull": { group: "git" },
-    "vcs.push": { group: "git" },
-    "hosts.pull_requests": { group: "git" },
-    "hosts.pull_request": { group: "git" },
-    "hosts.pull_request_create": { group: "git" },
+    "vcs.stage": { group: "git", annotations: { destructiveHint: false, idempotentHint: true } },
+    "vcs.unstage": { group: "git", annotations: { destructiveHint: false, idempotentHint: true } },
+    "vcs.discard": { group: "git", annotations: { destructiveHint: true, idempotentHint: true } },
+    "vcs.commit": { group: "git", annotations: { destructiveHint: false, idempotentHint: false } },
+    "vcs.branch_create": { group: "git", annotations: { destructiveHint: false, idempotentHint: false } },
+    "vcs.switch": { group: "git", annotations: { destructiveHint: false, idempotentHint: true } },
+    "vcs.stash_push": { group: "git", annotations: { destructiveHint: false, idempotentHint: false } },
+    "vcs.stash_apply": { group: "git", annotations: { destructiveHint: false, idempotentHint: false } },
+    "vcs.fetch": { group: "git", annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true } },
+    "vcs.pull": { group: "git", annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true } },
+    "vcs.push": { group: "git", annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true } },
+    "hosts.pull_requests": { group: "git", annotations: { openWorldHint: true } },
+    "hosts.pull_request": { group: "git", annotations: { openWorldHint: true } },
+    "hosts.pull_request_create": { group: "git", annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true } },
     "problems.list": { group: "app" },
-    "problems.fix": { group: "app" },
+    "problems.fix": { group: "app", annotations: { destructiveHint: false, idempotentHint: false } },
     "panels.list": { group: "app" },
-    "panels.open": { group: "app" },
-    "panels.close": { group: "app" },
-    "panels.focus": { group: "app" },
+    "panels.open": { group: "app", annotations: { destructiveHint: false, idempotentHint: true } },
+    "panels.close": { group: "app", annotations: { destructiveHint: false, idempotentHint: true } },
+    "panels.focus": { group: "app", annotations: { destructiveHint: false, idempotentHint: true } },
     "settings.list": { group: "app" },
     "settings.get": { group: "app" },
-    "settings.set": { group: "app" },
-    "settings.open": { group: "app" },
+    "settings.set": { group: "app", annotations: { destructiveHint: false, idempotentHint: true } },
+    "settings.open": { group: "app", annotations: { destructiveHint: false, idempotentHint: true } },
 };
 
 /**
@@ -191,7 +218,8 @@ export interface Tool {
     name: string;
     description: string;
     inputSchema: JsonSchema;
-    annotations: { readOnlyHint: boolean };
+    outputSchema?: JsonSchema;
+    annotations: ToolAnnotations;
     /** A catalogue group, or a ToolSource's. */
     _meta: { "hikari/group": string };
 }
@@ -209,6 +237,7 @@ interface Operation {
     summary: string;
     deprecatedIn?: number;
     params: JsonSchema;
+    result?: JsonSchema;
 }
 
 /** HA1's reference, as `api.json` holds it or the app sends it in `initialize`. */
@@ -220,14 +249,55 @@ export interface Reference {
 
 export const kOwnReference = reference as unknown as Reference;
 
+export function defaultAnnotations(access: "read" | "write",
+    overrides?: Partial<Omit<ToolAnnotations, "readOnlyHint">>): ToolAnnotations {
+    const readOnlyHint = access === "read";
+    return {
+        ...(overrides?.title ? { title: overrides.title } : {}),
+        readOnlyHint,
+        destructiveHint: overrides?.destructiveHint ?? !readOnlyHint,
+        idempotentHint: overrides?.idempotentHint ?? readOnlyHint,
+        openWorldHint: overrides?.openWorldHint ?? false,
+    };
+}
+
+export function compactOutputSchema(schema: JsonSchema): JsonSchema {
+    const properties = (schema.properties ?? {}) as Record<string, JsonSchema>;
+    const compactProperties: Record<string, JsonSchema> = {};
+    for (const [key, prop] of Object.entries(properties)) {
+        if (Array.isArray(prop.enum))
+            compactProperties[key] = { enum: prop.enum };
+        else if (prop.type !== undefined)
+            compactProperties[key] = { type: prop.type };
+        else
+            compactProperties[key] = {};
+    }
+    const out: JsonSchema = { type: "object", properties: compactProperties };
+    if (Array.isArray(schema.required) && schema.required.length > 0)
+        out.required = schema.required;
+    return out;
+}
+
+export interface ToolOptions {
+    outputSchema?: JsonSchema;
+    annotations?: Partial<Omit<ToolAnnotations, "readOnlyHint">>;
+}
+
 export function tool(name: string, description: string, inputSchema: JsonSchema, access: "read" | "write",
-    group: string): Tool {
-    return { name, description, inputSchema, annotations: { readOnlyHint: access === "read" }, _meta: { "hikari/group": group } };
+    group: string, options?: ToolOptions): Tool {
+    return {
+        name,
+        description,
+        inputSchema,
+        ...(options?.outputSchema ? { outputSchema: options.outputSchema } : {}),
+        annotations: defaultAnnotations(access, options?.annotations),
+        _meta: { "hikari/group": group },
+    };
 }
 
 function entry(name: string, description: string, inputSchema: JsonSchema, access: "read" | "write", group: Group,
-    operation?: OperationName): Entry {
-    return { tool: tool(name, description, inputSchema, access, group), group, operation };
+    operation?: OperationName, options?: ToolOptions): Entry {
+    return { tool: tool(name, description, inputSchema, access, group, options), group, operation };
 }
 
 export interface ExtraGroup {
@@ -269,6 +339,14 @@ export class Catalogue {
         return inlined.properties ? inlined : { ...inlined, properties: {} };
     }
 
+    private outputSchema(op: Operation, placement: Placement): JsonSchema | undefined {
+        if (placement.outputSchema)
+            return placement.outputSchema;
+        if (!op.result)
+            return undefined;
+        return compactOutputSchema(this.schema(op.result));
+    }
+
     private searchable(): Group[] {
         return (Object.keys(kGroups) as Group[]).filter((group) => group !== "core" &&
             [...this.operations.keys()].some((name) => kPlacements[name as OperationName]?.group === group));
@@ -287,7 +365,16 @@ export class Catalogue {
                     group: { enum: all.map((g) => g.group), description: "Every tool of one group." },
                 },
                 additionalProperties: false,
-            }, "read", "core");
+            }, "read", "core", {
+                outputSchema: {
+                    type: "object",
+                    properties: {
+                        tools: { type: "array" },
+                        alreadyOffered: { type: "array" },
+                    },
+                    required: ["tools"],
+                },
+            });
     }
 
     private searchTools(): Entry {
@@ -308,7 +395,16 @@ export class Catalogue {
                 },
                 required: ["query"],
                 additionalProperties: false,
-            }, list.access, "core", "commands.list");
+            }, list.access, "core", "commands.list", {
+                outputSchema: {
+                    type: "object",
+                    properties: {
+                        commands: { type: "array" },
+                        total: { type: "integer" },
+                    },
+                    required: ["commands", "total"],
+                },
+            });
     }
 
     private build(): Entry[] {
@@ -320,7 +416,10 @@ export class Catalogue {
             const placement = kPlacements[op.name];
             if (placement && op.deprecatedIn === undefined)
                 entries.push(entry(this.toolNames.get(op.name)!, placement.description ?? this.forModel(op.summary),
-                    (placement.params ?? ((schema) => schema))(this.schema(op.params)), op.access, placement.group, op.name));
+                    (placement.params ?? ((schema) => schema))(this.schema(op.params)), op.access, placement.group, op.name, {
+                        outputSchema: this.outputSchema(op, placement),
+                        annotations: placement.annotations,
+                    }));
         }
         return entries;
     }

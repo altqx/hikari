@@ -60,7 +60,7 @@ export const kPlanTool: Tool = {
         required: ["steps"],
         additionalProperties: false,
     },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     _meta: { "hikari/group": "core" },
 };
 
@@ -91,7 +91,14 @@ function argumentsOf(call: ToolCall): unknown {
 }
 
 function resultText(result: CallToolResult): string {
-    return result.content.map((c) => c.type === "text" ? c.text : `[${c.mimeType} image]`).join("\n");
+    return result.content.map((c) => {
+        switch (c.type) {
+        case "text": return c.text;
+        case "image": return `[${c.mimeType} image]`;
+        case "audio": return `[${c.mimeType} audio]`;
+        case "resource_link": return `[resource ${c.name}: ${c.uri}]`;
+        }
+    }).join("\n");
 }
 
 function reasonOf(error: unknown): string {
@@ -283,8 +290,8 @@ export class AgentSession {
             const result = args === undefined
                 ? { content: [{ type: "text" as const, text: `${call.name}: the arguments aren't JSON.` }], isError: true }
                 : call.name === kPlanTool.name ? this.plan(args)
-                : call.name === kReadSkillTool.name ? await this.skills.read(args as Record<string, unknown>)
-                : await this.tools.call(call.name, args);
+                : call.name === kReadSkillTool.name ? await this.skills.read(args as Record<string, unknown>, signal)
+                : await this.tools.call(call.name, args, { signal, reportProgress: () => {} });
             if (call.name === "search_tools")
                 this.cachedTools = undefined;
             if (result.searchFailure)
@@ -489,9 +496,9 @@ export interface Session {
 /** An agent's tools channel, which refuses every call while `session` takes none. */
 export function whileTurnRuns(calls: HikariCalls, session: () => Pick<Session, "takesToolCalls"> | undefined): HikariCalls {
     return {
-        call: (operation, params) => session()?.takesToolCalls?.() === false
+        call: (operation, params, signal) => session()?.takesToolCalls?.() === false
             ? Promise.reject(new RpcError(ErrorCode.requestCancelled, "The user stopped this turn"))
-            : calls.call(operation, params),
+            : calls.call(operation, params, signal),
     };
 }
 
