@@ -7,13 +7,10 @@ use gpui::{
     Pixels, ScrollDelta, ScrollEvent, SharedString, Subscription, WeakEntity, Window, accesskit,
     div, prelude::*, px, relative,
 };
-use hikari_a11y::ControlA11yExt as _;
 use hikari_audio_core::audio_scale_from_slider;
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::controls::{Slider, with_tooltip};
-use hikari_shell::{
-    CommandError, CommandRegistry, MenuItem, SettingsHandle, context_menu_for, update_context_menu,
-};
+use hikari_shell::controls::Slider;
+use hikari_shell::{CommandError, CommandRegistry, MenuItem, SettingsHandle, update_context_menu};
 use hikari_theme::{TypeRole, UiFontStyled};
 use serde_json::{Value, json};
 
@@ -62,8 +59,23 @@ struct LevelMenuRow {
     _panel: Subscription,
 }
 
-fn tabular_figures() -> FontFeatures {
+pub(super) fn tabular_figures() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+}
+
+pub(super) fn magnification_text_for(
+    i18n: &gpui::Entity<hikari_shell::I18nEntity>,
+    samples_percent: i32,
+    cx: &App,
+) -> SharedString {
+    let percent = samples_percent.clamp(1, 100);
+    let magnification = (f64::from(DEFAULT_ZOOM) / f64::from(percent)).powi(3);
+    let number = if magnification >= 10.0 {
+        format!("{}", magnification.round())
+    } else {
+        format!("{magnification:.1}")
+    };
+    super::tr1_i18n(i18n, "audio-text-29af9293", &number, cx)
 }
 
 /// The wheel movement in Qt's unit: 120 for one notch away from the user.
@@ -375,143 +387,31 @@ pub fn output_devices_changed(cx: &mut App) {
 }
 
 impl AudioPanelView {
-    pub(super) fn menu_is_open(&self, menu: AudioMenu, window: &Window, cx: &App) -> bool {
-        self.open_menu == Some(menu)
-            && context_menu_for(window.window_handle().window_id(), cx)
-                .is_some_and(|host| host.read(cx).is_open())
-    }
-
     fn magnification_text(&self, cx: &App) -> SharedString {
-        let percent = self.view.samples_percent().clamp(1, 100);
-        let magnification = (f64::from(DEFAULT_ZOOM) / f64::from(percent)).powi(3);
-        let number = if magnification >= 10.0 {
-            format!("{}", magnification.round())
-        } else {
-            format!("{magnification:.1}")
-        };
-        self.tr1("audio-text-29af9293", &number, cx)
+        magnification_text_for(&self.i18n, self.view.samples_percent(), cx)
     }
 
-    pub(super) fn render_zoom_button(
-        &self,
-        ink: &buttons::Ink,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        const ID: &str = "audio-zoom";
-        let open = self.menu_is_open(AudioMenu::Zoom, window, cx);
-        let readout = self.magnification_text(cx);
-        let name = format!("{} {readout}", self.tr("audio-zoom", cx));
-        let group = SharedString::from(ID);
-        let button = div()
-            .id(ID)
-            .group(group.clone())
-            .relative()
-            .h(px(buttons::BUTTON_SIZE))
-            .pl(px(4.0))
-            .pr(px(6.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(4.0))
-            .rounded(px(4.0))
-            .child(buttons::state_overlay(ID, group, open, ink))
-            .children(buttons::icon("zoom", ink.text, ink.accent, window, cx))
-            .child(
-                div()
-                    .text_color(TapPalette::from_app(cx).muted)
-                    .font_features(tabular_figures())
-                    .child(readout),
-            )
-            .a11y_button(SharedString::from(name))
-            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                this.open_split_menu(AudioMenu::Zoom, event.position(), window, cx);
-            }));
-        let tip = self.tr("audio-zoom-horizontal-and-vertical-stretching", cx);
-        measured(
-            with_tooltip(button, Some(tip)),
-            Rc::clone(&self.zoom_face_bounds),
-        )
+    pub(super) fn on_output_button_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let notches = whole_notches(&mut self.speaker_wheel_rest, wheel_rotation(event));
+        if notches != 0 {
+            let volume = self.audio_settings.effective_volume() + VOLUME_STEP * notches;
+            self.set_volume(volume.clamp(1, 100), cx);
+        }
     }
 
-    pub(super) fn render_output_button(
-        &self,
-        ink: &buttons::Ink,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let volume = self.audio_settings.effective_volume();
-        let speed = self.audio_settings.speed_percent;
-        let role = if volume > 66 {
-            "volume"
-        } else if volume > 20 {
-            "volume-low"
-        } else {
-            "volume-quiet"
-        };
-        let device = self.output_device_name(cx);
-        let mut tip = if device.is_empty() {
-            self.tr1("audio-volume-34f01cdf", &volume.to_string(), cx)
-        } else {
-            self.tr2(
-                "audio-volume-output-device",
-                &volume.to_string(),
-                &device,
-                cx,
-            )
-        }
-        .to_string();
-        if speed != 100 {
-            tip.push('\n');
-            tip.push_str(&self.tr1("audio-speed-21c1cb17", &speed.to_string(), cx));
-        }
-        let mut button = buttons::button(
-            "audio-output",
-            role,
-            self.tr("audio-volume-and-output-device", cx),
-            SharedString::from(tip),
-            false,
-            ink,
-            window,
-            cx,
-        )
-        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-            this.open_split_menu(AudioMenu::Output, event.position(), window, cx);
-        }))
-        .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-            cx.stop_propagation();
-            let notches = whole_notches(&mut this.speaker_wheel_rest, wheel_rotation(event));
-            if notches != 0 {
-                let volume = this.audio_settings.effective_volume() + VOLUME_STEP * notches;
-                this.set_volume(volume.clamp(1, 100), cx);
-            }
-        }));
-        if self.menu_is_open(AudioMenu::Output, window, cx) {
-            button = button.bg(ink.pressed);
-        }
-        if speed != 100 {
-            button = button.child(
-                div()
-                    .absolute()
-                    .right(px(1.0))
-                    .bottom(px(1.0))
-                    .child(buttons::commit_mark(speed.to_string(), ink)),
-            );
-        }
-        measured(button, Rc::clone(&self.output_face_bounds))
-    }
-
-    fn output_device_name(&self, cx: &App) -> SharedString {
+    pub(super) fn read_output_device_label(cx: &App) -> super::button_row::OutputDeviceLabel {
         let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.read(cx)) else {
-            return SharedString::default();
+            return super::button_row::OutputDeviceLabel::None;
         };
         if settings
             .text(ids::AUDIO_OUTPUT_DEVICE, WindowId(0))
             .is_empty()
         {
-            self.tr("options-system-default", cx)
+            super::button_row::OutputDeviceLabel::SystemDefault
         } else {
-            SharedString::from(settings.text(ids::AUDIO_OUTPUT_DEVICE_NAME, WindowId(0)))
+            super::button_row::OutputDeviceLabel::Named(SharedString::from(
+                settings.text(ids::AUDIO_OUTPUT_DEVICE_NAME, WindowId(0)),
+            ))
         }
     }
 
@@ -650,6 +550,8 @@ impl AudioPanelView {
                     let value = args.get(key).and_then(Value::as_str).unwrap_or_default();
                     self.store_setting(id, SettingValue::Text(value.to_owned()), cx);
                 }
+                self.output_device_label = Self::read_output_device_label(cx);
+                cx.notify();
             }
             _ => return false,
         }

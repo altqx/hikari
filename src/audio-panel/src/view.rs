@@ -1,26 +1,25 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EntityId,
-    EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, ScrollEvent,
-    SharedString, Stateful, Subscription, WeakEntity, Window, accesskit, canvas, div, prelude::*,
-    px,
+    AnyWindowHandle, App, Bounds, Context, CursorStyle, Div, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, Global, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent,
+    MouseUpEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Subscription, WeakEntity,
+    Window, accesskit, canvas, div, prelude::*, px,
 };
 use hikari_audio_core::{
     AudioAdjacent, AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks,
     AudioLineSpan, AudioLiveSettings, AudioMarks, AudioTiming, AudioTimingOptions,
     AudioTimingSelection, AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine,
     KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, SPECTRUM_DOUBLE_LENGTH,
-    STOP_AFTER_END_SAMPLES, SpectrumCurve, TimingKeysEverywhere, WaveformColumns, audio_cursor,
+    STOP_AFTER_END_SAMPLES, SpectrumCurve, TimingKeysEverywhere, audio_cursor,
     audio_scale_from_slider, audio_scene, commit_audio_times, follow_cursor, karaoke_overlay,
     karaoke_syllables_played, legacy_add_lead, legacy_inactive_lines, legacy_karaoke_zoom,
-    legacy_key_from_position, legacy_play_range, legacy_play_request, legacy_waveform,
-    line_selection_with_duration, touches_audio_setting,
+    legacy_key_from_position, legacy_play_range, legacy_play_request, line_selection_with_duration,
+    touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{
@@ -35,17 +34,17 @@ use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
     I18nEntity, I18nHandle, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem, PanelCommands,
     PlayingWindow, SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle,
-    ShownLines, WorkspaceHandle, active_shell_window, active_theme, colour_to_rgba,
-    context_menu_for, is_playback_taken, offer_panel_commands, open_button_shortcut_gesture,
-    panel_in, shared_session, show_context_menu, shown_keys, shown_lines, shown_session,
-    take_playback, window_of_panel, window_or_app_value, window_value,
+    ShownLines, WorkspaceHandle, active_shell_window, active_theme, context_menu_for,
+    is_playback_taken, offer_panel_commands, panel_in, shared_session, show_context_menu,
+    shown_keys, shown_lines, shown_session, take_playback, window_of_panel, window_or_app_value,
+    window_value,
 };
 use hikari_theme::ThemeRole;
 
 use crate::buttons;
 use crate::paint::{
-    TextWidth, apply_theme_audio_colours, audio_text_width, paint_audio_shapes,
-    paint_spectrum_tiles,
+    AudioTextCache, TextWidth, apply_theme_audio_colours, audio_text_width_cached,
+    paint_audio_shapes_cached, paint_spectrum_tiles,
 };
 use crate::spectrum_tiles::{
     MAX_CACHED_TILES, SPECTRUM_TILE_WIDTH, SpectrumTileCache, SpectrumTileKey,
@@ -57,15 +56,23 @@ mod level_menus;
 mod mouse;
 mod onsets;
 mod panel_menus;
+mod scroll_track;
 mod slider_column;
 mod syllable_edit;
 mod tap;
 mod tap_calibration;
 mod tap_menu;
+mod waveform_cache;
 
 pub use level_menus::output_devices_changed;
 
-use button_row::{PLAY_AROUNDS, RowFold};
+use button_row::{
+    AudioButtonRowView, ButtonRowSnapshot, OutputDeviceLabel, PLAY_AROUNDS, RowFold, SLIDERS,
+    SplitFaceBounds,
+};
+use scroll_track::{AudioScrollTrackView, ScrollTrackSnapshot};
+use slider_column::{AudioSliderColumnView, SliderColumnSnapshot};
+use waveform_cache::WaveformCache;
 
 const TIMELINE_HEIGHT: i32 = 22;
 const SCROLLBAR_THICKNESS: i32 = 12;
@@ -295,6 +302,8 @@ pub struct AudioPanelView {
     spectrum_mode: bool,
     spectrum_tiles: SpectrumTileCache,
     spectrum_tiles_generation: u64,
+    waveform_cache: WaveformCache,
+    text_cache: Rc<RefCell<AudioTextCache>>,
     audio_generation: u64,
     onsets: onsets::VocalOnsets,
     selection_start_ms: i32,
@@ -303,18 +312,18 @@ pub struct AudioPanelView {
     last_play_range: Option<PlayRange>,
     output_play: Option<u64>,
     output_end_ms: Option<i64>,
-    reported_min_body_width: Rc<Cell<f32>>,
     open_menu: Option<AudioMenu>,
     context_menu_host: Option<EntityId>,
-    play_around_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    commit_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    karaoke_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    tap_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    zoom_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    output_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    more_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    customise_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    row_fold: RowFold,
+    face_bounds: SplitFaceBounds,
+    row_fold: Rc<RefCell<RowFold>>,
+    button_row_view: Entity<AudioButtonRowView>,
+    slider_column_view: Entity<AudioSliderColumnView>,
+    scroll_track_view: Entity<AudioScrollTrackView>,
+    button_row_render_gen: u64,
+    scroll_render_gen: u64,
+    locale_gen: u64,
+    keymap_gen: u64,
+    output_device_label: OutputDeviceLabel,
     menu_window: Option<gpui::AnyWindowHandle>,
     speaker_wheel_rest: f32,
     zoom_wheel_rest: f32,
@@ -337,6 +346,7 @@ pub struct AudioPanelView {
     _i18n_sub: Subscription,
     _release_sub: Subscription,
     _playing_sub: Subscription,
+    _chrome_sync_sub: Subscription,
     _settings_sub: Option<Subscription>,
     _session_sub: Option<Subscription>,
     _keymap_sub: Option<Subscription>,
@@ -510,7 +520,8 @@ impl AudioPanelView {
                 this.give_up_playback(cx);
             }
         });
-        let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
+        let _i18n_sub = cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
+            this.locale_gen = this.locale_gen.wrapping_add(1);
             cx.notify();
         });
         let default_settings = AudioLiveSettings::default();
@@ -519,12 +530,34 @@ impl AudioPanelView {
         karaoke_tap.set_mode(default_settings.tap_mode());
         let entity = cx.entity();
         let entity_id = entity.entity_id();
+        let weak_panel = entity.downgrade();
         if active_audio_panel(cx).is_none() {
             set_active_audio_panel(&entity, cx);
         }
         let _release_sub = cx.on_release(move |_this, cx| {
             clear_active_audio_panel(entity_id, cx);
         });
+        let _chrome_sync_sub = cx.observe_self(|this, cx| {
+            this.sync_chrome(None, cx);
+        });
+        let face_bounds = SplitFaceBounds::default();
+        let row_fold = Rc::new(RefCell::new(RowFold::default()));
+        let scroll_track_bounds = Rc::default();
+        let button_row_view = cx.new(|_| {
+            AudioButtonRowView::new(
+                shell,
+                weak_panel.clone(),
+                i18n.clone(),
+                Rc::clone(&row_fold),
+                Rc::default(),
+                face_bounds.clone(),
+            )
+        });
+        let slider_column_view =
+            cx.new(|_| AudioSliderColumnView::new(weak_panel.clone(), i18n.clone()));
+        let scroll_track_view =
+            cx.new(|_| AudioScrollTrackView::new(weak_panel, Rc::clone(&scroll_track_bounds)));
+        let output_device_label = Self::read_output_device_label(cx);
         let mut panel = Self {
             shell,
             shared,
@@ -547,6 +580,8 @@ impl AudioPanelView {
             spectrum_mode: false,
             spectrum_tiles: SpectrumTileCache::new(MAX_CACHED_TILES),
             spectrum_tiles_generation: 0,
+            waveform_cache: WaveformCache::default(),
+            text_cache: Rc::new(RefCell::new(AudioTextCache::default())),
             audio_generation: 1,
             onsets: onsets::VocalOnsets::default(),
             selection_start_ms: 0,
@@ -555,18 +590,18 @@ impl AudioPanelView {
             last_play_range: None,
             output_play: None,
             output_end_ms: None,
-            reported_min_body_width: Rc::default(),
             open_menu: None,
             context_menu_host: None,
-            play_around_face_bounds: Rc::default(),
-            commit_face_bounds: Rc::default(),
-            karaoke_face_bounds: Rc::default(),
-            tap_face_bounds: Rc::default(),
-            zoom_face_bounds: Rc::default(),
-            output_face_bounds: Rc::default(),
-            more_face_bounds: Rc::default(),
-            customise_face_bounds: Rc::default(),
-            row_fold: RowFold::default(),
+            face_bounds,
+            row_fold,
+            button_row_view,
+            slider_column_view,
+            scroll_track_view,
+            button_row_render_gen: 0,
+            scroll_render_gen: 0,
+            locale_gen: 0,
+            keymap_gen: 0,
+            output_device_label,
             menu_window: None,
             speaker_wheel_rest: 0.0,
             zoom_wheel_rest: 0.0,
@@ -584,11 +619,12 @@ impl AudioPanelView {
             canvas_bounds: None,
             line_waits_for_canvas: false,
             kept_sample: None,
-            scroll_track_bounds: Rc::default(),
+            scroll_track_bounds,
             scroll_drag: None,
             _i18n_sub,
             _release_sub,
             _playing_sub,
+            _chrome_sync_sub,
             _settings_sub: None,
             _session_sub: None,
             _keymap_sub: None,
@@ -622,7 +658,8 @@ impl AudioPanelView {
             .try_global::<KeymapHandle>()
             .map(|h| h.0.clone())
             .map(|keymap| {
-                cx.subscribe(&keymap, |_, _, _: &KeymapChanged, cx| {
+                cx.subscribe(&keymap, |this, _, _: &KeymapChanged, cx| {
+                    this.keymap_gen = this.keymap_gen.wrapping_add(1);
                     cx.notify();
                 })
             });
@@ -632,6 +669,7 @@ impl AudioPanelView {
         }));
         panel.register_commit_option_commands(cx);
         panel.sync_audio_from_shared();
+        panel.sync_chrome(None, cx);
         panel
     }
 
@@ -723,6 +761,7 @@ impl AudioPanelView {
         if initial || prev.tap_hold != self.audio_settings.tap_hold {
             self.karaoke_tap.set_mode(self.audio_settings.tap_mode());
         }
+        self.output_device_label = Self::read_output_device_label(cx);
         self.find_onsets(cx);
         cx.notify();
     }
@@ -795,6 +834,7 @@ impl AudioPanelView {
 
     /// All of the open audio is read now.
     pub fn audio_loaded(&mut self, cx: &mut Context<Self>) {
+        self.output_device_label = Self::read_output_device_label(cx);
         self.find_onsets(cx);
         cx.notify();
     }
@@ -804,6 +844,7 @@ impl AudioPanelView {
             *slot = audio.clone();
         }
         self.audio_generation = self.audio_generation.wrapping_add(1).max(1);
+        self.waveform_cache.clear();
         self.find_onsets_in_new_audio(cx);
         match audio {
             Some(ref a) => {
@@ -2098,22 +2139,14 @@ impl Render for AudioPanelView {
             Vec::new()
         };
 
-        let columns = if !self.spectrum_mode {
-            if let Some(ref a) = audio {
-                legacy_waveform(
-                    a,
-                    self.view.position_sample(),
-                    self.view.width(),
-                    self.view.height(),
-                    self.view.samples(),
-                    self.view.scale(),
-                )
-            } else {
-                WaveformColumns::default()
-            }
+        if !self.spectrum_mode
+            && let Some(ref a) = audio
+        {
+            self.waveform_cache
+                .update(self.audio_generation, a, &self.view);
         } else {
-            WaveformColumns::default()
-        };
+            self.waveform_cache.clear();
+        }
 
         let keyframes_ms: Vec<i32> = self
             .shared
@@ -2188,11 +2221,11 @@ impl Render for AudioPanelView {
             },
         );
 
-        let text_width = audio_text_width(window);
+        let text_width = audio_text_width_cached(window, Rc::clone(&self.text_cache));
         self.text_width = Some(Rc::clone(&text_width));
         let mut shapes = audio_scene(
             &self.view,
-            &columns,
+            self.waveform_cache.columns(),
             &marks,
             &options,
             text_width.as_ref(),
@@ -2223,6 +2256,7 @@ impl Render for AudioPanelView {
         let band_height = self.view.height().max(0) as f32;
         let spectrum_active = self.spectrum_mode && !visible_tiles.is_empty();
         let entity = cx.entity().clone();
+        let text_cache = Rc::clone(&self.text_cache);
 
         let panel_bg = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
         let has_audio = audio.is_some();
@@ -2272,16 +2306,29 @@ impl Render for AudioPanelView {
                         });
                     },
                     move |bounds, (), window, cx| {
+                        let mut cache = text_cache.borrow_mut();
                         if spectrum_active {
                             if let Some(bg) = shapes.first() {
-                                paint_audio_shapes(window, cx, bounds, std::slice::from_ref(bg));
+                                paint_audio_shapes_cached(
+                                    window,
+                                    cx,
+                                    bounds,
+                                    std::slice::from_ref(bg),
+                                    &mut cache,
+                                );
                             }
                             paint_spectrum_tiles(window, bounds, 0.0, band_height, &visible_tiles);
                             if shapes.len() > 1 {
-                                paint_audio_shapes(window, cx, bounds, &shapes[1..]);
+                                paint_audio_shapes_cached(
+                                    window,
+                                    cx,
+                                    bounds,
+                                    &shapes[1..],
+                                    &mut cache,
+                                );
                             }
                         } else {
-                            paint_audio_shapes(window, cx, bounds, &shapes);
+                            paint_audio_shapes_cached(window, cx, bounds, &shapes, &mut cache);
                         }
                     },
                 )
@@ -2318,14 +2365,41 @@ impl Render for AudioPanelView {
         if !has_audio {
             return root.child(body);
         }
-        let ink = buttons::Ink::from_app(cx);
+        self.sync_chrome_in_render(window, cx);
+        let scroll_track = div()
+            .id(("audio-scroll-host", self.scroll_render_gen))
+            .flex_shrink_0()
+            .w_full()
+            .h(px(SCROLL_TRACK_HEIGHT))
+            .mb(px(4.0))
+            .child(
+                self.scroll_track_view
+                    .clone()
+                    .cached(AudioScrollTrackView::cached_style()),
+            );
+        let slider_column = self.shows_panel_control(SLIDERS).then(|| {
+            self.slider_column_view
+                .clone()
+                .cached(AudioSliderColumnView::cached_style())
+        });
+        let button_row = div()
+            .id(("audio-buttons-host", self.button_row_render_gen))
+            .flex_shrink_0()
+            .w_full()
+            .h(px(buttons::ROW_HEIGHT))
+            .mb(px(2.0))
+            .child(
+                self.button_row_view
+                    .clone()
+                    .cached(AudioButtonRowView::cached_style()),
+            );
         let display = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
             .child(body)
-            .child(self.render_scroll_track(&ink, cx));
+            .child(scroll_track);
         root.child(
             div()
                 .flex_1()
@@ -2333,73 +2407,216 @@ impl Render for AudioPanelView {
                 .flex()
                 .flex_row()
                 .child(display)
-                .children(self.render_slider_column(&ink, window, cx)),
+                .children(slider_column),
         )
-        .child(self.render_button_row(cx))
+        .child(button_row)
         .child(self.scroll_drag_tracker(cx))
     }
 }
 
+pub(super) fn tr_i18n(i18n: &Entity<I18nEntity>, id: &str, cx: &App) -> SharedString {
+    SharedString::from(i18n.read(cx).get(id).into_owned())
+}
+
+pub(super) fn tr1_i18n(i18n: &Entity<I18nEntity>, id: &str, arg1: &str, cx: &App) -> SharedString {
+    let mut args = FluentArgs::new();
+    args.set("arg1", arg1);
+    let mut out = String::new();
+    if i18n.read(cx).format_into(id, &args, &mut out) {
+        SharedString::from(out)
+    } else {
+        tr_i18n(i18n, id, cx)
+    }
+}
+
+pub(super) fn tr2_i18n(
+    i18n: &Entity<I18nEntity>,
+    id: &str,
+    arg1: &str,
+    arg2: &str,
+    cx: &App,
+) -> SharedString {
+    let mut args = FluentArgs::new();
+    args.set("arg1", arg1);
+    args.set("arg2", arg2);
+    let mut out = String::new();
+    if i18n.read(cx).format_into(id, &args, &mut out) {
+        SharedString::from(out)
+    } else {
+        tr_i18n(i18n, id, cx)
+    }
+}
+
+pub(super) fn bound_audio_key_from(symbol: &str, cx: &App) -> Option<String> {
+    cx.try_global::<KeymapHandle>().and_then(|h| {
+        h.0.read(cx)
+            .accel_of(symbol, HotkeyWindow::Audio)
+            .filter(|s| !s.is_empty())
+            .map(shown_keys)
+    })
+}
+
+pub(super) fn audio_key_text_from(
+    i18n: &Entity<I18nEntity>,
+    symbol: &str,
+    alt: Option<&str>,
+    cx: &App,
+) -> Option<SharedString> {
+    let primary = bound_audio_key_from(symbol, cx);
+    let secondary = alt.and_then(|alt_sym| bound_audio_key_from(alt_sym, cx));
+    match (primary, secondary) {
+        (Some(a), Some(b)) => Some(tr2_i18n(i18n, "audio-or", &a, &b, cx)),
+        (Some(a), None) => Some(SharedString::from(a)),
+        (None, Some(b)) => Some(SharedString::from(b)),
+        (None, None) => None,
+    }
+}
+
+pub(super) fn audio_tip_from(
+    i18n: &Entity<I18nEntity>,
+    text: &str,
+    symbol: &str,
+    alt: Option<&str>,
+    cx: &App,
+) -> SharedString {
+    let mut tip = match audio_key_text_from(i18n, symbol, alt, cx) {
+        Some(key) if !key.is_empty() => format!("{text} ({key})"),
+        _ => text.to_owned(),
+    };
+    tip.push('\n');
+    tip.push_str(&tr_i18n(i18n, "audio-shift-click-to-set-a", cx));
+    if alt.is_some() {
+        tip.push('\n');
+        tip.push_str(&tr_i18n(i18n, "audio-ctrl-click-to-set-a", cx));
+    }
+    SharedString::from(tip)
+}
+
 impl AudioPanelView {
-    fn render_scroll_track(
-        &mut self,
-        ink: &buttons::Ink,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let bar = self.view.scrollbar();
-        let (start, size) = if bar.range > 0 {
-            let size = (bar.page as f32 / bar.range as f32).clamp(0.0, 1.0);
-            let start = (bar.position as f32 / bar.range as f32).clamp(0.0, 1.0 - size);
-            (start, size)
-        } else {
-            (0.0, 1.0)
+    fn open_menu_for_chrome(&self, window: Option<&Window>, cx: &App) -> Option<AudioMenu> {
+        let menu = self.open_menu?;
+        let window_id = window
+            .map(|w| w.window_handle().window_id())
+            .or_else(|| self.shown_in.map(|h| h.window_id()))?;
+        context_menu_for(window_id, cx)
+            .is_some_and(|host| host.read(cx).is_open())
+            .then_some(menu)
+    }
+
+    fn slider_column_snapshot(&self) -> SliderColumnSnapshot {
+        SliderColumnSnapshot {
+            horizontal_zoom: self.audio_settings.horizontal_zoom,
+            vertical_zoom: self.audio_settings.vertical_zoom,
+            effective_volume: self.audio_settings.effective_volume(),
+            linked: self.audio_settings.link,
+            locale_gen: self.locale_gen,
+        }
+    }
+
+    fn button_row_matches(
+        &self,
+        current: &ButtonRowSnapshot,
+        open_menu: Option<AudioMenu>,
+    ) -> bool {
+        current.matches(
+            &self.audio_settings.panel_controls,
+            &self.audio_settings.play_around,
+            self.audio_settings.auto_commit,
+            self.audio_settings.next_line_on_commit,
+            self.karaoke_mode,
+            self.audio_settings.karaoke_split_mode,
+            self.tap_on(),
+            self.spectrum_mode,
+            self.display_options.auto_scroll,
+            self.audio_settings.sync_video,
+            self.audio_settings.spectrum_curve == SpectrumCurve::Speech,
+            self.view.samples_percent().clamp(1, 100),
+            self.audio_settings.effective_volume(),
+            self.audio_settings.speed_percent,
+            &self.output_device_label,
+            open_menu,
+            self.locale_gen,
+            self.keymap_gen,
+        )
+    }
+
+    fn build_button_row_snapshot(&self, open_menu: Option<AudioMenu>) -> ButtonRowSnapshot {
+        ButtonRowSnapshot {
+            panel_controls: self.audio_settings.panel_controls.clone(),
+            play_around: self.audio_settings.play_around.clone(),
+            auto_commit: self.audio_settings.auto_commit,
+            next_line_on_commit: self.audio_settings.next_line_on_commit,
+            karaoke_mode: self.karaoke_mode,
+            karaoke_split_mode: self.audio_settings.karaoke_split_mode,
+            tap_on: self.tap_on(),
+            spectrum_mode: self.spectrum_mode,
+            auto_scroll: self.display_options.auto_scroll,
+            sync_video: self.audio_settings.sync_video,
+            speech_spectrum: self.audio_settings.spectrum_curve == SpectrumCurve::Speech,
+            samples_percent: self.view.samples_percent().clamp(1, 100),
+            effective_volume: self.audio_settings.effective_volume(),
+            speed_percent: self.audio_settings.speed_percent,
+            output_device: self.output_device_label.clone(),
+            open_menu,
+            locale_gen: self.locale_gen,
+            keymap_gen: self.keymap_gen,
+        }
+    }
+
+    fn sync_chrome(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
+        let scroll_snap = ScrollTrackSnapshot {
+            bar: self.view.scrollbar(),
         };
-        let cell = Rc::clone(&self.scroll_track_bounds);
-        let thumb = active_theme(cx).roles.control();
-        div()
-            .id("audio-scroll")
-            .relative()
-            .flex_shrink_0()
-            .w_full()
-            .h(px(SCROLL_TRACK_HEIGHT))
-            .mb(px(4.0))
-            .rounded(px(3.0))
-            .bg(ink.field)
-            .border_1()
-            .border_color(ink.line)
-            .child(
-                canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(gpui::relative(start))
-                    .w(gpui::relative(size))
-                    .rounded(px(3.0))
-                    .bg(colour_to_rgba(thumb)),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
-                    cx.stop_propagation();
-                    let Some(bounds) = this.scroll_track_bounds.get() else {
-                        return;
-                    };
-                    let width = f32::from(bounds.size.width).max(1.0);
-                    let at = (f32::from(ev.position.x - bounds.origin.x) / width).clamp(0.0, 1.0);
-                    let grab = if at >= start && at <= start + size {
-                        at - start
-                    } else {
-                        size / 2.0
-                    };
-                    this.scroll_drag = Some(grab);
-                    this.scroll_to_track_x(ev.position.x, cx);
-                }),
-            )
+        if self.scroll_track_view.read(cx).snapshot() != scroll_snap {
+            self.scroll_track_view
+                .update(cx, |view, cx| view.sync(scroll_snap, cx));
+        }
+
+        let slider_snap = self.slider_column_snapshot();
+        if self.slider_column_view.read(cx).snapshot() != slider_snap {
+            self.slider_column_view
+                .update(cx, |view, cx| view.sync(slider_snap, cx));
+        }
+
+        let open_menu = self.open_menu_for_chrome(window, cx);
+        if !self.button_row_matches(self.button_row_view.read(cx).snapshot(), open_menu) {
+            let next = self.build_button_row_snapshot(open_menu);
+            self.button_row_view
+                .update(cx, |view, cx| view.sync(next, cx));
+        }
+    }
+
+    fn sync_chrome_in_render(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let scroll_snap = ScrollTrackSnapshot {
+            bar: self.view.scrollbar(),
+        };
+        if self.scroll_track_view.read(cx).snapshot() != scroll_snap
+            && self
+                .scroll_track_view
+                .update(cx, |view, _| view.replace_snapshot(scroll_snap))
+        {
+            self.scroll_render_gen = self.scroll_render_gen.wrapping_add(1);
+        }
+
+        let slider_snap = self.slider_column_snapshot();
+        if self.slider_column_view.read(cx).snapshot() != slider_snap
+            && self
+                .slider_column_view
+                .update(cx, |view, cx| view.sync(slider_snap, cx))
+        {
+            window.request_animation_frame();
+        }
+
+        let open_menu = self.open_menu_for_chrome(window.into(), cx);
+        if !self.button_row_matches(self.button_row_view.read(cx).snapshot(), open_menu) {
+            let next = self.build_button_row_snapshot(open_menu);
+            if self
+                .button_row_view
+                .update(cx, |view, _| view.replace_snapshot(next))
+            {
+                self.button_row_render_gen = self.button_row_render_gen.wrapping_add(1);
+            }
+        }
     }
 
     fn scroll_to_track_x(&mut self, x: Pixels, cx: &mut Context<Self>) {
@@ -2451,19 +2668,11 @@ impl AudioPanelView {
     }
 
     fn tr(&self, id: &str, cx: &App) -> SharedString {
-        SharedString::from(self.i18n.read(cx).get(id).into_owned())
+        tr_i18n(&self.i18n, id, cx)
     }
 
     fn tr2(&self, id: &str, arg1: &str, arg2: &str, cx: &App) -> SharedString {
-        let mut args = FluentArgs::new();
-        args.set("arg1", arg1);
-        args.set("arg2", arg2);
-        let mut out = String::new();
-        if self.i18n.read(cx).format_into(id, &args, &mut out) {
-            SharedString::from(out)
-        } else {
-            self.tr(id, cx)
-        }
+        tr2_i18n(&self.i18n, id, arg1, arg2, cx)
     }
 
     fn shows_panel_control(&self, id: &str) -> bool {
@@ -2471,37 +2680,15 @@ impl AudioPanelView {
     }
 
     fn bound_audio_key(&self, symbol: &str, cx: &App) -> Option<String> {
-        cx.try_global::<KeymapHandle>().and_then(|h| {
-            h.0.read(cx)
-                .accel_of(symbol, HotkeyWindow::Audio)
-                .filter(|s| !s.is_empty())
-                .map(shown_keys)
-        })
+        bound_audio_key_from(symbol, cx)
     }
 
     fn audio_key_text(&self, symbol: &str, alt: Option<&str>, cx: &App) -> Option<SharedString> {
-        let primary = self.bound_audio_key(symbol, cx);
-        let secondary = alt.and_then(|alt_sym| self.bound_audio_key(alt_sym, cx));
-        match (primary, secondary) {
-            (Some(a), Some(b)) => Some(self.tr2("audio-or", &a, &b, cx)),
-            (Some(a), None) => Some(SharedString::from(a)),
-            (None, Some(b)) => Some(SharedString::from(b)),
-            (None, None) => None,
-        }
+        audio_key_text_from(&self.i18n, symbol, alt, cx)
     }
 
     fn audio_tip(&self, text: &str, symbol: &str, alt: Option<&str>, cx: &App) -> SharedString {
-        let mut tip = match self.audio_key_text(symbol, alt, cx) {
-            Some(key) if !key.is_empty() => format!("{text} ({key})"),
-            _ => text.to_owned(),
-        };
-        tip.push('\n');
-        tip.push_str(&self.tr("audio-shift-click-to-set-a", cx));
-        if alt.is_some() {
-            tip.push('\n');
-            tip.push_str(&self.tr("audio-ctrl-click-to-set-a", cx));
-        }
-        SharedString::from(tip)
+        audio_tip_from(&self.i18n, text, symbol, alt, cx)
     }
 
     fn register_commit_option_commands(&self, cx: &mut Context<Self>) {
@@ -2586,16 +2773,7 @@ impl AudioPanelView {
     }
 
     fn split_face_bounds(&self, menu: AudioMenu) -> Rc<Cell<Option<Bounds<Pixels>>>> {
-        match menu {
-            AudioMenu::PlayAround => Rc::clone(&self.play_around_face_bounds),
-            AudioMenu::Commit => Rc::clone(&self.commit_face_bounds),
-            AudioMenu::Karaoke => Rc::clone(&self.karaoke_face_bounds),
-            AudioMenu::Tap => Rc::clone(&self.tap_face_bounds),
-            AudioMenu::Zoom => Rc::clone(&self.zoom_face_bounds),
-            AudioMenu::Output => Rc::clone(&self.output_face_bounds),
-            AudioMenu::More => Rc::clone(&self.more_face_bounds),
-            AudioMenu::Customise => Rc::clone(&self.customise_face_bounds),
-        }
+        self.face_bounds.get(menu)
     }
 
     fn build_menu_items(&self, menu: AudioMenu, cx: &mut Context<Self>) -> Vec<MenuItem> {
@@ -2747,70 +2925,6 @@ impl AudioPanelView {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn split_button(
-        &self,
-        face: Stateful<Div>,
-        menu: AudioMenu,
-        chevron_id: &'static str,
-        tip: SharedString,
-        ink: &buttons::Ink,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let open = self.menu_is_open(menu, window, cx);
-        let chevron = buttons::chevron(chevron_id, tip, open, true, ink).on_click(cx.listener(
-            move |this, ev: &ClickEvent, window, cx| {
-                this.open_split_menu(menu, ev.position(), window, cx);
-            },
-        ));
-        let face_bounds = self.split_face_bounds(menu);
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .on_children_prepainted(move |children, _, _| {
-                if let Some(&bounds) = children.first() {
-                    face_bounds.set(Some(bounds));
-                }
-            })
-            .child(face)
-            .child(chevron)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn action_button(
-        &self,
-        id: &'static str,
-        role: &str,
-        tip_ftl: &str,
-        symbol: &'static str,
-        alt_symbol: Option<&'static str>,
-        ink: &buttons::Ink,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let plain = self.tr(tip_ftl, cx);
-        let tip = self.audio_tip(&plain, symbol, alt_symbol, cx);
-        let has_alt = alt_symbol.is_some();
-        buttons::button(id, role, plain, tip, false, ink, window, cx).on_click(cx.listener(
-            move |this, ev: &ClickEvent, window, cx| {
-                if ev.modifiers().shift
-                    && open_button_shortcut_gesture(symbol, HotkeyWindow::Audio, false, window, cx)
-                {
-                    return;
-                }
-                if ev.modifiers().control
-                    && has_alt
-                    && open_button_shortcut_gesture(symbol, HotkeyWindow::Audio, true, window, cx)
-                {
-                    return;
-                }
-                this.dispatch_audio_action(symbol, cx);
-            },
-        ))
-    }
-
     fn set_bool_setting(&self, id: &'static str, value: bool, cx: &mut Context<Self>) {
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             settings.update(cx, |settings, cx| {
@@ -2949,5 +3063,217 @@ mod tests {
             Ok(())
         })
         .expect("headless Audio panel");
+    }
+
+    #[gpui::test]
+    fn audio_panel_caches_waveform_text_and_static_chrome_across_scrub_and_invalidates_cleanly(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use hikari_audio_core::{legacy_waveform, ram_audio_store};
+
+        fn tone(freq: f64) -> Arc<DisplayAudio> {
+            let rate = 48_000;
+            let count = i64::from(rate) * 30;
+            let audio = Arc::new(DisplayAudio::new(rate, count, Some(ram_audio_store(1))));
+            let mut chunk = vec![0i16; 4096];
+            let mut written = 0i64;
+            while written < count {
+                let n = (count - written).min(chunk.len() as i64) as usize;
+                for (i, sample) in chunk.iter_mut().take(n).enumerate() {
+                    let t = (written + i as i64) as f64 / f64::from(rate);
+                    *sample = ((2.0 * std::f64::consts::PI * freq * t).sin() * 20_000.0) as i16;
+                }
+                audio.append_frames(&chunk[..n], n as i64, 1);
+                written += n as i64;
+            }
+            audio.finish();
+            audio
+        }
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        struct Counters {
+            wave_comp: u64,
+            wave_hits: u64,
+            text_line_hits: u64,
+            text_line_misses: u64,
+            text_width_hits: u64,
+            button_renders: u64,
+            slider_renders: u64,
+            scroll_renders: u64,
+        }
+
+        cx.update(install_shell_globals);
+        let audio1 = tone(440.0);
+        let audio2 = tone(880.0);
+        let shared = AudioPanelShared {
+            audio: Arc::new(Mutex::new(Some(Arc::clone(&audio1)))),
+            ..AudioPanelShared::default()
+        };
+        let clock = Arc::clone(&shared.clock);
+        let (panel, cx) = cx.add_window_view(|_, cx| {
+            let mut panel = AudioPanelView::new(shared, cx);
+            panel.audio_settings.panel_controls =
+                vec![button_row::PLAY_AROUND.to_owned(), SLIDERS.to_owned()];
+            panel.set_horizontal_zoom(50, 0.5, cx);
+            panel.set_selection_ms(500, 2500, cx);
+            panel
+        });
+        cx.simulate_resize(gpui::size(px(640.0), px(200.0)));
+        for _ in 0..2 {
+            panel.update(cx, |_, cx| cx.notify());
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+
+        let read_counters = |cx: &mut gpui::VisualTestContext| {
+            panel.read_with(cx, |p, cx| {
+                let text = p.text_cache.borrow();
+                Counters {
+                    wave_comp: p.waveform_cache.computations(),
+                    wave_hits: p.waveform_cache.hits(),
+                    text_line_hits: text.line_hits(),
+                    text_line_misses: text.line_misses(),
+                    text_width_hits: text.width_hits(),
+                    button_renders: p.button_row_view.read(cx).render_count(),
+                    slider_renders: p.slider_column_view.read(cx).render_count(),
+                    scroll_renders: p.scroll_track_view.read(cx).render_count(),
+                }
+            })
+        };
+
+        let base = read_counters(cx);
+        assert!(base.wave_comp >= 1);
+        assert!(base.button_renders >= 1);
+        assert!(base.slider_renders >= 1);
+        assert!(base.scroll_renders >= 1);
+
+        for (hx, sel_start, sel_end, play_ms) in [
+            (120.0, 600, 2400, 700),
+            (180.0, 650, 2350, 950),
+            (240.0, 700, 2300, 1200),
+        ] {
+            clock.lock().unwrap().seek_ms(play_ms, Instant::now());
+            panel.update(cx, |p, cx| {
+                p.hover_x = Some(hx);
+                p.set_selection_ms(sel_start, sel_end, cx);
+            });
+            cx.run_until_parked();
+        }
+
+        let after_scrub = read_counters(cx);
+        assert_eq!(after_scrub.wave_comp, base.wave_comp);
+        assert!(after_scrub.wave_hits >= base.wave_hits + 3);
+        assert!(after_scrub.text_line_hits > base.text_line_hits);
+        assert!(after_scrub.text_width_hits >= base.text_width_hits + 3);
+        assert_eq!(after_scrub.button_renders, base.button_renders);
+        assert_eq!(after_scrub.slider_renders, base.slider_renders);
+        assert_eq!(after_scrub.scroll_renders, base.scroll_renders);
+
+        panel.update(cx, |p, cx| p.scroll_to_sample(96_000, cx));
+        cx.run_until_parked();
+        assert!(panel.read_with(cx, |p, _| p.view.scrollbar().position) > 0);
+        let after_scroll = read_counters(cx);
+        assert_eq!(after_scroll.wave_comp, after_scrub.wave_comp + 1);
+        assert_eq!(after_scroll.scroll_renders, after_scrub.scroll_renders + 1);
+        assert_eq!(after_scroll.button_renders, after_scrub.button_renders);
+        assert_eq!(after_scroll.slider_renders, after_scrub.slider_renders);
+
+        panel.update(cx, |p, cx| p.set_horizontal_zoom(35, 0.5, cx));
+        cx.run_until_parked();
+        let after_hzoom = read_counters(cx);
+        assert_eq!(after_hzoom.wave_comp, after_scroll.wave_comp + 1);
+        assert_eq!(after_hzoom.button_renders, after_scroll.button_renders + 1);
+        assert_eq!(after_hzoom.slider_renders, after_scroll.slider_renders + 1);
+        assert_eq!(after_hzoom.scroll_renders, after_scroll.scroll_renders + 1);
+
+        panel.update(cx, |p, cx| p.set_vertical_zoom(80, cx));
+        cx.run_until_parked();
+        let after_vzoom = read_counters(cx);
+        assert_eq!(after_vzoom.wave_comp, after_hzoom.wave_comp + 1);
+        assert_eq!(after_vzoom.slider_renders, after_hzoom.slider_renders + 1);
+        assert_eq!(after_vzoom.scroll_renders, after_hzoom.scroll_renders);
+
+        panel.update(cx, |p, cx| p.set_spectrum_mode(true, cx));
+        cx.run_until_parked();
+        let in_spectrum = read_counters(cx);
+        assert_eq!(in_spectrum.button_renders, after_vzoom.button_renders + 1);
+        assert_eq!(in_spectrum.wave_comp, after_vzoom.wave_comp);
+
+        panel.update(cx, |p, cx| p.set_spectrum_mode(false, cx));
+        cx.run_until_parked();
+        let back_wave = read_counters(cx);
+        assert_eq!(back_wave.button_renders, in_spectrum.button_renders + 1);
+        assert_eq!(back_wave.wave_comp, in_spectrum.wave_comp + 1);
+
+        cx.simulate_resize(gpui::size(px(800.0), px(240.0)));
+        for _ in 0..2 {
+            panel.update(cx, |_, cx| cx.notify());
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+        let after_resize = read_counters(cx);
+        assert!(after_resize.wave_comp > back_wave.wave_comp);
+        assert!(after_resize.button_renders > back_wave.button_renders);
+
+        cx.simulate_scale_factor_change(1.0);
+        panel.update(cx, |_, cx| cx.notify());
+        cx.executor().advance_clock(Duration::from_millis(20));
+        cx.run_until_parked();
+        let after_dpi = read_counters(cx);
+        assert!(after_dpi.text_line_misses > after_resize.text_line_misses);
+
+        panel.update(cx, |p, cx| p.set_audio(Some(Arc::clone(&audio2)), cx));
+        cx.run_until_parked();
+        let after_reload = read_counters(cx);
+        assert_eq!(after_reload.wave_comp, after_dpi.wave_comp + 1);
+        panel.read_with(cx, |p, _| {
+            let expected = legacy_waveform(
+                &audio2,
+                p.view.position_sample(),
+                p.view.width(),
+                p.view.height(),
+                p.view.samples(),
+                p.view.scale(),
+            );
+            assert_eq!(p.waveform_cache.columns(), &expected);
+        });
+
+        let before_render_sync = read_counters(cx);
+        let before_scroll_gen = panel.read_with(cx, |p, _| p.scroll_render_gen);
+        panel.update(cx, |p, cx| {
+            p.shown_video = Some(ShownVideo {
+                paused_frame: None,
+                playing_ms: Some(15_000),
+            });
+            p.audio_settings.sync_video = true;
+            p.hover_x = Some(150.0);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let after_render_sync = read_counters(cx);
+        assert_eq!(
+            panel.read_with(cx, |p, _| p.scroll_render_gen),
+            before_scroll_gen + 1
+        );
+        assert_eq!(
+            after_render_sync.scroll_renders,
+            before_render_sync.scroll_renders + 1
+        );
+
+        panel.update(cx, |p, cx| {
+            p.shown_video = None;
+            p.hover_x = Some(190.0);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let after_followup_scrub = read_counters(cx);
+        assert_eq!(
+            after_followup_scrub.scroll_renders,
+            after_render_sync.scroll_renders
+        );
+        assert_eq!(
+            after_followup_scrub.button_renders,
+            after_render_sync.button_renders
+        );
     }
 }

@@ -30,6 +30,7 @@ serde_json = { workspace = true }
 smallvec = { workspace = true }
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 hikari-ass = { workspace = true }
 hikari-test-support = { workspace = true }
 

@@ -1,14 +1,22 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, AvailableSpace, ClickEvent, Context, Div, IntoElement, Window, canvas, div,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Context, Div, Entity, IntoElement, Pixels,
+    Render, ScrollEvent, SharedString, Stateful, StyleRefinement, WeakEntity, Window, canvas, div,
     prelude::*, px,
 };
-use hikari_audio_core::SpectrumCurve;
-use hikari_settings::ids;
-use hikari_shell::window_or_app_value;
+use hikari_a11y::ControlA11yExt as _;
+use hikari_settings::{WindowId, ids};
+use hikari_shell::controls::with_tooltip;
+use hikari_shell::{HotkeyWindow, I18nEntity, open_button_shortcut_gesture, window_or_app_value};
 
+use super::level_menus::{magnification_text_for, measured, tabular_figures};
+use super::tap::TapPalette;
+use super::tap_menu::CMD_TAP;
 use super::{
     AudioMenu, AudioMinBodySink, AudioPanelView, MIN_WAVEFORM_HEIGHT, SCROLLBAR_GAP,
-    SCROLLBAR_HEIGHT,
+    SCROLLBAR_HEIGHT, audio_tip_from, tr_i18n, tr1_i18n, tr2_i18n,
 };
 use crate::buttons;
 
@@ -210,44 +218,207 @@ impl RowFold {
     }
 }
 
-impl AudioPanelView {
-    pub(super) fn play_around_choice(&self) -> &'static PlayAround {
+#[derive(Clone, Default)]
+pub(super) struct SplitFaceBounds {
+    pub(super) play_around: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) commit: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) karaoke: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) tap: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) zoom: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) output: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) more: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) customise: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl SplitFaceBounds {
+    pub(super) fn get(&self, menu: AudioMenu) -> Rc<Cell<Option<Bounds<Pixels>>>> {
+        match menu {
+            AudioMenu::PlayAround => Rc::clone(&self.play_around),
+            AudioMenu::Commit => Rc::clone(&self.commit),
+            AudioMenu::Karaoke => Rc::clone(&self.karaoke),
+            AudioMenu::Tap => Rc::clone(&self.tap),
+            AudioMenu::Zoom => Rc::clone(&self.zoom),
+            AudioMenu::Output => Rc::clone(&self.output),
+            AudioMenu::More => Rc::clone(&self.more),
+            AudioMenu::Customise => Rc::clone(&self.customise),
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) enum OutputDeviceLabel {
+    #[default]
+    None,
+    SystemDefault,
+    Named(SharedString),
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct ButtonRowSnapshot {
+    pub(super) panel_controls: Vec<String>,
+    pub(super) play_around: String,
+    pub(super) auto_commit: bool,
+    pub(super) next_line_on_commit: bool,
+    pub(super) karaoke_mode: bool,
+    pub(super) karaoke_split_mode: bool,
+    pub(super) tap_on: bool,
+    pub(super) spectrum_mode: bool,
+    pub(super) auto_scroll: bool,
+    pub(super) sync_video: bool,
+    pub(super) speech_spectrum: bool,
+    pub(super) samples_percent: i32,
+    pub(super) effective_volume: i32,
+    pub(super) speed_percent: i32,
+    pub(super) output_device: OutputDeviceLabel,
+    pub(super) open_menu: Option<AudioMenu>,
+    pub(super) locale_gen: u64,
+    pub(super) keymap_gen: u64,
+}
+
+impl ButtonRowSnapshot {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn matches(
+        &self,
+        panel_controls: &[String],
+        play_around: &str,
+        auto_commit: bool,
+        next_line_on_commit: bool,
+        karaoke_mode: bool,
+        karaoke_split_mode: bool,
+        tap_on: bool,
+        spectrum_mode: bool,
+        auto_scroll: bool,
+        sync_video: bool,
+        speech_spectrum: bool,
+        samples_percent: i32,
+        effective_volume: i32,
+        speed_percent: i32,
+        output_device: &OutputDeviceLabel,
+        open_menu: Option<AudioMenu>,
+        locale_gen: u64,
+        keymap_gen: u64,
+    ) -> bool {
+        self.auto_commit == auto_commit
+            && self.next_line_on_commit == next_line_on_commit
+            && self.karaoke_mode == karaoke_mode
+            && self.karaoke_split_mode == karaoke_split_mode
+            && self.tap_on == tap_on
+            && self.spectrum_mode == spectrum_mode
+            && self.auto_scroll == auto_scroll
+            && self.sync_video == sync_video
+            && self.speech_spectrum == speech_spectrum
+            && self.samples_percent == samples_percent
+            && self.effective_volume == effective_volume
+            && self.speed_percent == speed_percent
+            && self.open_menu == open_menu
+            && self.locale_gen == locale_gen
+            && self.keymap_gen == keymap_gen
+            && self.play_around == play_around
+            && self.output_device == *output_device
+            && self.panel_controls == panel_controls
+    }
+
+    fn shows_panel_control(&self, id: &str) -> bool {
+        self.panel_controls.iter().any(|c| c == id)
+    }
+
+    fn play_around_choice(&self) -> &'static PlayAround {
         PLAY_AROUNDS
             .iter()
-            .find(|play| play.symbol == self.audio_settings.play_around)
+            .find(|play| play.symbol == self.play_around)
             .unwrap_or(&PLAY_AROUNDS[0])
     }
 
-    pub(super) fn shown_extras(&self) -> Vec<&'static str> {
+    fn shown_extras(&self) -> Vec<&'static str> {
         EXTRAS
             .into_iter()
             .filter(|id| self.shows_panel_control(id))
             .collect()
     }
+}
 
-    pub(super) fn render_button_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let panel = cx.entity();
-        div()
-            .id("audio-buttons")
-            .flex_shrink_0()
-            .w_full()
-            .h(px(buttons::ROW_HEIGHT))
-            .mb(px(2.0))
-            .overflow_hidden()
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let mut row = panel.update(cx, |panel, cx| {
-                            panel.fitted_button_row(f32::from(bounds.size.width), window, cx)
-                        });
-                        let space = bounds.size.map(AvailableSpace::Definite);
-                        row.prepaint_as_root(bounds.origin, space, window, cx);
-                        row
-                    },
-                    |_, mut row, window, cx| row.paint(window, cx),
-                )
-                .size_full(),
-            )
+pub(super) struct AudioButtonRowView {
+    shell: WindowId,
+    panel: WeakEntity<AudioPanelView>,
+    i18n: Entity<I18nEntity>,
+    snapshot: ButtonRowSnapshot,
+    row_fold: Rc<RefCell<RowFold>>,
+    reported_min_body_width: Rc<Cell<f32>>,
+    face_bounds: SplitFaceBounds,
+    render_count: u64,
+}
+
+impl AudioButtonRowView {
+    pub(super) fn new(
+        shell: WindowId,
+        panel: WeakEntity<AudioPanelView>,
+        i18n: Entity<I18nEntity>,
+        row_fold: Rc<RefCell<RowFold>>,
+        reported_min_body_width: Rc<Cell<f32>>,
+        face_bounds: SplitFaceBounds,
+    ) -> Self {
+        Self {
+            shell,
+            panel,
+            i18n,
+            snapshot: ButtonRowSnapshot::default(),
+            row_fold,
+            reported_min_body_width,
+            face_bounds,
+            render_count: 0,
+        }
+    }
+
+    pub(super) fn cached_style() -> StyleRefinement {
+        let mut style = StyleRefinement::default();
+        style.size.width = Some(gpui::relative(1.0).into());
+        style.size.height = Some(gpui::relative(1.0).into());
+        style
+    }
+
+    pub(super) fn snapshot(&self) -> &ButtonRowSnapshot {
+        &self.snapshot
+    }
+
+    pub(super) fn replace_snapshot(&mut self, next: ButtonRowSnapshot) -> bool {
+        if self.snapshot == next {
+            return false;
+        }
+        self.snapshot = next;
+        true
+    }
+
+    pub(super) fn sync(&mut self, next: ButtonRowSnapshot, cx: &mut Context<Self>) -> bool {
+        if !self.replace_snapshot(next) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    #[cfg(test)]
+    pub(super) fn render_count(&self) -> u64 {
+        self.render_count
+    }
+
+    fn tr(&self, id: &str, cx: &App) -> SharedString {
+        tr_i18n(&self.i18n, id, cx)
+    }
+
+    fn tr1(&self, id: &str, arg1: &str, cx: &App) -> SharedString {
+        tr1_i18n(&self.i18n, id, arg1, cx)
+    }
+
+    fn tr2(&self, id: &str, arg1: &str, arg2: &str, cx: &App) -> SharedString {
+        tr2_i18n(&self.i18n, id, arg1, arg2, cx)
+    }
+
+    fn audio_tip(&self, text: &str, symbol: &str, alt: Option<&str>, cx: &App) -> SharedString {
+        audio_tip_from(&self.i18n, text, symbol, alt, cx)
+    }
+
+    fn menu_is_open(&self, menu: AudioMenu) -> bool {
+        self.snapshot.open_menu == Some(menu)
     }
 
     fn fitted_button_row(
@@ -266,15 +437,16 @@ impl AudioPanelView {
                 cx,
             )
             .width;
-        let extras = self.shown_extras();
+        let extras = self.snapshot.shown_extras();
         let content = RowContent {
-            play_around: self.shows_panel_control(PLAY_AROUND),
+            play_around: self.snapshot.shows_panel_control(PLAY_AROUND),
             extras: &extras,
-            karaoke: self.karaoke_mode,
+            karaoke: self.snapshot.karaoke_mode,
             zoom_width: f32::from(zoom_width),
         };
         self.report_min_body(content.folded_width(&[]), window, cx);
-        self.row_fold = content.fit(width);
+        let fold = content.fit(width);
+        *self.row_fold.borrow_mut() = fold.clone();
 
         div()
             .w(px(width))
@@ -283,10 +455,10 @@ impl AudioPanelView {
             .flex_row()
             .items_center()
             .gap(px(SPACING))
-            .child(self.render_transport(&ink, window, cx))
+            .child(self.render_transport(&fold, &ink, window, cx))
             .child(div().flex_1())
-            .when(!self.row_fold.folded, |row| {
-                row.child(self.render_switches(&ink, window, cx))
+            .when(!fold.folded, |row| {
+                row.child(self.render_switches(&fold, &ink, window, cx))
             })
             .child(self.render_tail(&ink, window, cx))
             .into_any_element()
@@ -305,15 +477,83 @@ impl AudioPanelView {
         window.defer(cx, move |window, cx| (sink.0)(body, window, cx));
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn split_button(
+        &self,
+        face: Stateful<Div>,
+        menu: AudioMenu,
+        chevron_id: &'static str,
+        tip: SharedString,
+        ink: &buttons::Ink,
+    ) -> Div {
+        let open = self.menu_is_open(menu);
+        let panel = self.panel.clone();
+        let chevron = buttons::chevron(chevron_id, tip, open, true, ink).on_click(
+            move |ev: &ClickEvent, window, cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    this.open_split_menu(menu, ev.position(), window, cx);
+                });
+            },
+        );
+        let face_bounds = self.face_bounds.get(menu);
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .on_children_prepainted(move |children, _, _| {
+                if let Some(&bounds) = children.first() {
+                    face_bounds.set(Some(bounds));
+                }
+            })
+            .child(face)
+            .child(chevron)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn action_button(
+        &self,
+        id: &'static str,
+        role: &str,
+        tip_ftl: &str,
+        symbol: &'static str,
+        alt_symbol: Option<&'static str>,
+        ink: &buttons::Ink,
+        window: &Window,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let plain = self.tr(tip_ftl, cx);
+        let tip = self.audio_tip(&plain, symbol, alt_symbol, cx);
+        let has_alt = alt_symbol.is_some();
+        let panel = self.panel.clone();
+        buttons::button(id, role, plain, tip, false, ink, window, cx).on_click(
+            move |ev: &ClickEvent, window, cx| {
+                if ev.modifiers().shift
+                    && open_button_shortcut_gesture(symbol, HotkeyWindow::Audio, false, window, cx)
+                {
+                    return;
+                }
+                if ev.modifiers().control
+                    && has_alt
+                    && open_button_shortcut_gesture(symbol, HotkeyWindow::Audio, true, window, cx)
+                {
+                    return;
+                }
+                let _ = panel.update(cx, |this, cx| {
+                    this.dispatch_audio_action(symbol, cx);
+                });
+            },
+        )
+    }
+
     fn render_extra_plays(
         &self,
+        fold: &RowFold,
         marks: bool,
         ink: &buttons::Ink,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> Vec<AnyElement> {
-        self.row_fold
-            .kept
+        fold.kept
             .iter()
             .filter(|id| MARK_PLAYS.contains(id) == marks)
             .filter_map(|id| play_of(id))
@@ -343,26 +583,32 @@ impl AudioPanelView {
         on: bool,
         ink: &buttons::Ink,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> impl IntoElement + use<> {
         let label = self.tr(label, cx);
-        buttons::button(id, role, label.clone(), label, on, ink, window, cx).on_click(cx.listener(
-            move |this, _: &ClickEvent, window, cx| {
-                this.set_commit_option(setting, !on, Some(window), cx);
+        let panel = self.panel.clone();
+        buttons::button(id, role, label.clone(), label, on, ink, window, cx).on_click(
+            move |_: &ClickEvent, window, cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    this.set_commit_option(setting, !on, Some(window), cx);
+                });
             },
-        ))
+        )
     }
 
-    fn render_transport(&self, ink: &buttons::Ink, window: &Window, cx: &mut Context<Self>) -> Div {
-        let shows_play_around = self.shows_panel_control(PLAY_AROUND);
-        let auto_commit = self.audio_settings.auto_commit;
-        let next_commit = self.audio_settings.next_line_on_commit;
-        let (keeps_auto, keeps_next) = (
-            self.row_fold.keeps(AUTO_COMMIT),
-            self.row_fold.keeps(NEXT_COMMIT),
-        );
-        let marks = self.render_extra_plays(true, ink, window, cx);
-        let times = self.render_extra_plays(false, ink, window, cx);
+    fn render_transport(
+        &self,
+        fold: &RowFold,
+        ink: &buttons::Ink,
+        window: &Window,
+        cx: &App,
+    ) -> Div {
+        let shows_play_around = self.snapshot.shows_panel_control(PLAY_AROUND);
+        let auto_commit = self.snapshot.auto_commit;
+        let next_commit = self.snapshot.next_line_on_commit;
+        let (keeps_auto, keeps_next) = (fold.keeps(AUTO_COMMIT), fold.keeps(NEXT_COMMIT));
+        let marks = self.render_extra_plays(fold, true, ink, window, cx);
+        let times = self.render_extra_plays(fold, false, ink, window, cx);
         let (has_marks, has_times) = (!marks.is_empty(), !times.is_empty());
 
         let mut row = div()
@@ -423,7 +669,7 @@ impl AudioPanelView {
             ))
             .child(buttons::gap());
         if shows_play_around {
-            let choice = self.play_around_choice();
+            let choice = self.snapshot.play_around_choice();
             row = row.child(self.split_button(
                 self.action_button(
                     "audio-play-around",
@@ -439,8 +685,6 @@ impl AudioPanelView {
                 "audio-play-around-arrow",
                 self.tr("audio-play-around", cx),
                 ink,
-                window,
-                cx,
             ));
         }
         row = row
@@ -506,8 +750,6 @@ impl AudioPanelView {
                     "audio-commit-arrow",
                     self.tr("audio-options-for-applying-changes", cx),
                     ink,
-                    window,
-                    cx,
                 ),
             );
         if keeps_auto {
@@ -534,7 +776,7 @@ impl AudioPanelView {
                 cx,
             ));
         }
-        if self.row_fold.keeps(GOTO) {
+        if fold.keeps(GOTO) {
             row = row.child(self.action_button(
                 "audio-extra-goto",
                 "go-to-selection",
@@ -549,12 +791,52 @@ impl AudioPanelView {
         row
     }
 
-    fn render_switches(&self, ink: &buttons::Ink, window: &Window, cx: &mut Context<Self>) -> Div {
-        let karaoke = self.karaoke_mode;
-        let spectrum = self.spectrum_mode;
-        let auto_scroll = self.display_options.auto_scroll;
-        let sync_video = self.audio_settings.sync_video;
-        let speech = self.audio_settings.spectrum_curve == SpectrumCurve::Speech;
+    fn render_tap_button(&self, ink: &buttons::Ink, window: &Window, cx: &App) -> Div {
+        let plain = self.tr("audio-tap-to-time", cx);
+        let tip = self.audio_tip(&plain, CMD_TAP, None, cx);
+        let panel = self.panel.clone();
+        let face = buttons::button(
+            "audio-tap",
+            "karaoke-tap",
+            plain,
+            tip,
+            self.snapshot.tap_on,
+            ink,
+            window,
+            cx,
+        )
+        .on_click(move |ev: &ClickEvent, window, cx| {
+            if ev.modifiers().shift
+                && open_button_shortcut_gesture(CMD_TAP, HotkeyWindow::Audio, false, window, cx)
+            {
+                return;
+            }
+            let _ = panel.update(cx, |this, cx| {
+                this.dispatch_audio_action(CMD_TAP, cx);
+            });
+        });
+        self.split_button(
+            face,
+            AudioMenu::Tap,
+            "audio-tap-arrow",
+            self.tr("audio-tap-options", cx),
+            ink,
+        )
+    }
+
+    fn render_switches(
+        &self,
+        fold: &RowFold,
+        ink: &buttons::Ink,
+        window: &Window,
+        cx: &App,
+    ) -> Div {
+        let karaoke = self.snapshot.karaoke_mode;
+        let spectrum = self.snapshot.spectrum_mode;
+        let auto_scroll = self.snapshot.auto_scroll;
+        let sync_video = self.snapshot.sync_video;
+        let speech = self.snapshot.speech_spectrum;
+        let panel_line = self.panel.clone();
         let line_seg = buttons::segment(
             "audio-line-mode",
             "audio-line-mode",
@@ -565,9 +847,10 @@ impl AudioPanelView {
             window,
             cx,
         )
-        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-            this.set_karaoke_mode(false, cx);
-        }));
+        .on_click(move |_: &ClickEvent, _w, cx| {
+            let _ = panel_line.update(cx, |this, cx| this.set_karaoke_mode(false, cx));
+        });
+        let panel_kar = self.panel.clone();
         let karaoke_seg = buttons::segment(
             "audio-karaoke",
             "karaoke",
@@ -578,9 +861,10 @@ impl AudioPanelView {
             window,
             cx,
         )
-        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-            this.set_karaoke_mode(true, cx);
-        }));
+        .on_click(move |_: &ClickEvent, _w, cx| {
+            let _ = panel_kar.update(cx, |this, cx| this.set_karaoke_mode(true, cx));
+        });
+        let panel_wave = self.panel.clone();
         let wave_seg = buttons::segment(
             "audio-waveform-mode",
             "audio-waveform",
@@ -591,10 +875,13 @@ impl AudioPanelView {
             window,
             cx,
         )
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.show_spectrum(false, cx);
-            window.focus(&this.focus_handle, cx);
-        }));
+        .on_click(move |_: &ClickEvent, window, cx| {
+            let _ = panel_wave.update(cx, |this, cx| {
+                this.show_spectrum(false, cx);
+                window.focus(&this.focus_handle, cx);
+            });
+        });
+        let panel_spec = self.panel.clone();
         let spectrum_seg = buttons::segment(
             "audio-spectrum-mode",
             "spectrum",
@@ -605,10 +892,12 @@ impl AudioPanelView {
             window,
             cx,
         )
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.show_spectrum(true, cx);
-            window.focus(&this.focus_handle, cx);
-        }));
+        .on_click(move |_: &ClickEvent, window, cx| {
+            let _ = panel_spec.update(cx, |this, cx| {
+                this.show_spectrum(true, cx);
+                window.focus(&this.focus_handle, cx);
+            });
+        });
 
         let mut switches = div()
             .flex()
@@ -622,8 +911,9 @@ impl AudioPanelView {
                     .child(karaoke_seg),
             );
         if karaoke {
-            let split_mode = self.audio_settings.karaoke_split_mode;
+            let split_mode = self.snapshot.karaoke_split_mode;
             let auto_split_tip = self.tr("audio-auto-split", cx);
+            let panel_split = self.panel.clone();
             let face = buttons::button(
                 "audio-karaoke-split",
                 "karaoke-split",
@@ -634,10 +924,12 @@ impl AudioPanelView {
                 window,
                 cx,
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                this.set_bool_setting(ids::AUDIO_KARAOKE_SPLIT_MODE, !split_mode, cx);
-            }));
-            switches = if self.row_fold.split_arrow_folded {
+            .on_click(move |_: &ClickEvent, _w, cx| {
+                let _ = panel_split.update(cx, |this, cx| {
+                    this.set_bool_setting(ids::AUDIO_KARAOKE_SPLIT_MODE, !split_mode, cx);
+                });
+            });
+            switches = if fold.split_arrow_folded {
                 switches.child(face)
             } else {
                 switches.child(self.split_button(
@@ -646,8 +938,6 @@ impl AudioPanelView {
                     "audio-karaoke-split-arrow",
                     self.tr("audio-syllable-commands", cx),
                     ink,
-                    window,
-                    cx,
                 ))
             };
             switches = switches.child(self.render_tap_button(ink, window, cx));
@@ -657,12 +947,15 @@ impl AudioPanelView {
                 .child(wave_seg)
                 .child(spectrum_seg),
         );
-        if self.row_fold.toggles_folded {
+        if fold.toggles_folded {
             return switches;
         }
         let auto_scroll_tip = self.tr("audio-auto-scroll", cx);
         let sync_video_tip = self.tr("audio-sync-with-video", cx);
         let speech_tip = self.tr("audio-speech-spectrum", cx);
+        let panel_scroll = self.panel.clone();
+        let panel_sync = self.panel.clone();
+        let panel_curve = self.panel.clone();
         switches
             .child(buttons::gap())
             .child(
@@ -676,10 +969,12 @@ impl AudioPanelView {
                     window,
                     cx,
                 )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.set_bool_setting(ids::AUDIO_AUTO_SCROLL, !auto_scroll, cx);
-                    window.focus(&this.focus_handle, cx);
-                })),
+                .on_click(move |_: &ClickEvent, window, cx| {
+                    let _ = panel_scroll.update(cx, |this, cx| {
+                        this.set_bool_setting(ids::AUDIO_AUTO_SCROLL, !auto_scroll, cx);
+                        window.focus(&this.focus_handle, cx);
+                    });
+                }),
             )
             .child(
                 buttons::button(
@@ -692,9 +987,11 @@ impl AudioPanelView {
                     window,
                     cx,
                 )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                    this.set_bool_setting(ids::AUDIO_SYNC_VIDEO, !sync_video, cx);
-                })),
+                .on_click(move |_: &ClickEvent, _w, cx| {
+                    let _ = panel_sync.update(cx, |this, cx| {
+                        this.set_bool_setting(ids::AUDIO_SYNC_VIDEO, !sync_video, cx);
+                    });
+                }),
             )
             .child(
                 buttons::button(
@@ -707,14 +1004,124 @@ impl AudioPanelView {
                     window,
                     cx,
                 )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.set_spectrum_curve(i64::from(!speech), cx);
-                    window.focus(&this.focus_handle, cx);
-                })),
+                .on_click(move |_: &ClickEvent, window, cx| {
+                    let _ = panel_curve.update(cx, |this, cx| {
+                        this.set_spectrum_curve(i64::from(!speech), cx);
+                        window.focus(&this.focus_handle, cx);
+                    });
+                }),
             )
     }
 
-    fn render_tail(&self, ink: &buttons::Ink, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn render_zoom_button(&self, ink: &buttons::Ink, window: &Window, cx: &App) -> Div {
+        const ID: &str = "audio-zoom";
+        let open = self.menu_is_open(AudioMenu::Zoom);
+        let readout = magnification_text_for(&self.i18n, self.snapshot.samples_percent, cx);
+        let name = format!("{} {readout}", self.tr("audio-zoom", cx));
+        let group = SharedString::from(ID);
+        let panel = self.panel.clone();
+        let button = div()
+            .id(ID)
+            .group(group.clone())
+            .relative()
+            .h(px(buttons::BUTTON_SIZE))
+            .pl(px(4.0))
+            .pr(px(6.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .rounded(px(4.0))
+            .child(buttons::state_overlay(ID, group, open, ink))
+            .children(buttons::icon("zoom", ink.text, ink.accent, window, cx))
+            .child(
+                div()
+                    .text_color(TapPalette::from_app(cx).muted)
+                    .font_features(tabular_figures())
+                    .child(readout),
+            )
+            .a11y_button(SharedString::from(name))
+            .on_click(move |event: &ClickEvent, window, cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    this.open_split_menu(AudioMenu::Zoom, event.position(), window, cx);
+                });
+            });
+        let tip = self.tr("audio-zoom-horizontal-and-vertical-stretching", cx);
+        measured(
+            with_tooltip(button, Some(tip)),
+            self.face_bounds.get(AudioMenu::Zoom),
+        )
+    }
+
+    fn render_output_button(&self, ink: &buttons::Ink, window: &Window, cx: &App) -> Div {
+        let volume = self.snapshot.effective_volume;
+        let speed = self.snapshot.speed_percent;
+        let role = if volume > 66 {
+            "volume"
+        } else if volume > 20 {
+            "volume-low"
+        } else {
+            "volume-quiet"
+        };
+        let device = match &self.snapshot.output_device {
+            OutputDeviceLabel::None => SharedString::default(),
+            OutputDeviceLabel::SystemDefault => self.tr("options-system-default", cx),
+            OutputDeviceLabel::Named(name) => name.clone(),
+        };
+        let mut tip = if device.is_empty() {
+            self.tr1("audio-volume-34f01cdf", &volume.to_string(), cx)
+        } else {
+            self.tr2(
+                "audio-volume-output-device",
+                &volume.to_string(),
+                &device,
+                cx,
+            )
+        }
+        .to_string();
+        if speed != 100 {
+            tip.push('\n');
+            tip.push_str(&self.tr1("audio-speed-21c1cb17", &speed.to_string(), cx));
+        }
+        let panel_click = self.panel.clone();
+        let panel_scroll = self.panel.clone();
+        let mut button = buttons::button(
+            "audio-output",
+            role,
+            self.tr("audio-volume-and-output-device", cx),
+            SharedString::from(tip),
+            false,
+            ink,
+            window,
+            cx,
+        )
+        .on_click(move |event: &ClickEvent, window, cx| {
+            let _ = panel_click.update(cx, |this, cx| {
+                this.open_split_menu(AudioMenu::Output, event.position(), window, cx);
+            });
+        })
+        .on_scroll(move |event: &ScrollEvent, _, cx| {
+            cx.stop_propagation();
+            let _ = panel_scroll.update(cx, |this, cx| {
+                this.on_output_button_scroll(event, cx);
+            });
+        });
+        if self.menu_is_open(AudioMenu::Output) {
+            button = button.bg(ink.pressed);
+        }
+        if speed != 100 {
+            button = button.child(
+                div()
+                    .absolute()
+                    .right(px(1.0))
+                    .bottom(px(1.0))
+                    .child(buttons::commit_mark(speed.to_string(), ink)),
+            );
+        }
+        measured(button, self.face_bounds.get(AudioMenu::Output))
+    }
+
+    fn render_tail(&self, ink: &buttons::Ink, window: &Window, cx: &App) -> Div {
         div()
             .flex_shrink_0()
             .flex()
@@ -753,16 +1160,53 @@ impl AudioPanelView {
         menu: AudioMenu,
         ink: &buttons::Ink,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> Div {
         let label = self.tr(label, cx);
-        let open = self.menu_is_open(menu, window, cx);
+        let open = self.menu_is_open(menu);
+        let panel = self.panel.clone();
         let button = buttons::button(id, role, label.clone(), label, false, ink, window, cx)
             .when(open, |button| button.bg(ink.pressed))
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                this.open_split_menu(menu, event.position(), window, cx);
-            }));
-        super::level_menus::measured(button, self.split_face_bounds(menu))
+            .on_click(move |event: &ClickEvent, window, cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    this.open_split_menu(menu, event.position(), window, cx);
+                });
+            });
+        measured(button, self.face_bounds.get(menu))
+    }
+}
+
+impl Render for AudioButtonRowView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_count += 1;
+        let row_entity = cx.entity();
+        div()
+            .id("audio-buttons")
+            .size_full()
+            .overflow_hidden()
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let mut row = row_entity.update(cx, |row, cx| {
+                            row.fitted_button_row(f32::from(bounds.size.width), window, cx)
+                        });
+                        let space = bounds.size.map(AvailableSpace::Definite);
+                        row.prepaint_as_root(bounds.origin, space, window, cx);
+                        row
+                    },
+                    |_, mut row, window, cx| row.paint(window, cx),
+                )
+                .size_full(),
+            )
+    }
+}
+
+impl AudioPanelView {
+    pub(super) fn play_around_choice(&self) -> &'static PlayAround {
+        PLAY_AROUNDS
+            .iter()
+            .find(|play| play.symbol == self.audio_settings.play_around)
+            .unwrap_or(&PLAY_AROUNDS[0])
     }
 }
 
@@ -876,12 +1320,12 @@ mod tests {
                 session.update_window(window, |view, _, cx| {
                     let panel = view.downcast::<AudioPanelView>().expect("audio panel");
                     let panel = panel.read(cx);
-                    let gear = panel.customise_face_bounds.get().expect("gear drawn");
+                    let gear = panel.face_bounds.customise.get().expect("gear drawn");
                     let right = f32::from(gear.right());
                     assert!(
                         (right - width as f32).abs() < 1.0,
                         "gear ends at {right} of {width}, karaoke {karaoke}: {:?}",
-                        panel.row_fold
+                        panel.row_fold.borrow()
                     );
                 })?;
             }

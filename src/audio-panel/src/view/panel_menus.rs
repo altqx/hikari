@@ -88,7 +88,7 @@ impl AudioPanelView {
     }
 
     pub(super) fn more_menu_rows(&self, cx: &App) -> Vec<MenuItem> {
-        let fold = &self.row_fold;
+        let fold = self.row_fold.borrow();
         let karaoke = self.karaoke_mode;
         let moved: Vec<&str> = EXTRAS
             .into_iter()
