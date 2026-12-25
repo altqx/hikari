@@ -262,9 +262,17 @@ _Avoid_: Provider (an AI provider), remote (Git's name for the URL), forge.
 One Host's site: github.com, gitlab.com, codeberg.org, or a self-hosted URL. Each has at most one Account, and is chosen by a remote URL's host name.
 _Avoid_: Server or Host when one site is meant.
 
-**Account**:
-A user's sign-in on one Host instance. Its token stays in the system keychain, and plugins act through it without seeing the token.
+**Account** (**Host account**):
+A user's sign-in on one Source Control Host instance (`github.com`, `gitlab.com`, `codeberg.org`, or self-hosted). Its token stays in the system keychain, and plugins act through it without seeing the token. Distinct from a **HikariSub account** ([ADR 0041](docs/adr/0041-accounts-and-sync.md)).
 _Avoid_: Login, profile; Account for an AI provider sign-in.
+
+**HikariSub account**:
+An optional GitHub-backed sign-in to HikariSub's own service (`accounts.hikarisub.org`) for opt-in settings and plugin sync, Cloud styles, and cloning GitHub repositories ([ADR 0041](docs/adr/0041-accounts-and-sync.md)). Its token stays in the local non-roaming OS keychain, it has zero AI features, and it is never linked to crash reports or analytics.
+_Avoid_: Host account (a Source Control Host sign-in); cloud profile.
+
+**Cloud style**:
+An ASS Style plus the names of its fonts stored in the user's HikariSub account (up to 100 per account) and shown in the Style manager's **Cloud** tier ([ADR 0041](docs/adr/0041-accounts-and-sync.md)). Font files are never uploaded.
+_Avoid_: Style catalogue (a local or synced collection of styles); synced font.
 
 **Pull request**:
 A request on a Host to merge one branch into another, with its review, Checks and merge. It also means GitLab's merge request; on a GitLab Repository the UI says "merge request".
