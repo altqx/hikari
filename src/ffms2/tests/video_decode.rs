@@ -522,6 +522,505 @@ mod playing {
         assert!(lent * 4 > checked, "{lent} of {checked} in lent memory");
     }
 
+    struct PlaneDiffStats {
+        max_abs_diff: u16,
+        sum_abs_diff: u64,
+        sum_sq_diff: u64,
+        samples: u64,
+        min_frame_psnr: f64,
+    }
+
+    impl PlaneDiffStats {
+        fn new() -> Self {
+            Self {
+                max_abs_diff: 0,
+                sum_abs_diff: 0,
+                sum_sq_diff: 0,
+                samples: 0,
+                min_frame_psnr: f64::INFINITY,
+            }
+        }
+
+        fn record_rows<'a>(
+            &mut self,
+            actual: impl Iterator<Item = &'a [u8]>,
+            expected: impl Iterator<Item = &'a [u8]>,
+            step: usize,
+            offset: usize,
+        ) {
+            let mut frame_sq = 0u64;
+            let mut count = 0u64;
+            for (a_row, e_row) in actual.zip(expected) {
+                if step == 1 {
+                    assert_eq!(a_row.len(), e_row.len());
+                    for (&a, &b) in a_row.iter().zip(e_row) {
+                        let d = a.abs_diff(b);
+                        self.max_abs_diff = self.max_abs_diff.max(u16::from(d));
+                        self.sum_abs_diff += u64::from(d);
+                        let sq = u64::from(d) * u64::from(d);
+                        self.sum_sq_diff += sq;
+                        frame_sq += sq;
+                    }
+                    count += a_row.len() as u64;
+                } else {
+                    assert_eq!(a_row.len(), e_row.len() * step);
+                    for (&a, &b) in a_row.iter().skip(offset).step_by(step).zip(e_row) {
+                        let d = a.abs_diff(b);
+                        self.max_abs_diff = self.max_abs_diff.max(u16::from(d));
+                        self.sum_abs_diff += u64::from(d);
+                        let sq = u64::from(d) * u64::from(d);
+                        self.sum_sq_diff += sq;
+                        frame_sq += sq;
+                    }
+                    count += e_row.len() as u64;
+                }
+            }
+            self.samples += count;
+            let psnr = if frame_sq == 0 {
+                f64::INFINITY
+            } else {
+                let mse = frame_sq as f64 / count as f64;
+                10.0 * ((255.0_f64 * 255.0_f64) / mse).log10()
+            };
+            self.min_frame_psnr = self.min_frame_psnr.min(psnr);
+        }
+
+        fn mean_abs_diff(&self) -> f64 {
+            self.sum_abs_diff as f64 / self.samples.max(1) as f64
+        }
+
+        fn overall_psnr(&self) -> f64 {
+            if self.sum_sq_diff == 0 {
+                f64::INFINITY
+            } else {
+                let mse = self.sum_sq_diff as f64 / self.samples.max(1) as f64;
+                10.0 * ((255.0_f64 * 255.0_f64) / mse).log10()
+            }
+        }
+    }
+
+    struct TempClipDir(PathBuf);
+
+    impl TempClipDir {
+        fn new(tag: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("hikari-ffms2-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("create temp clip dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempClipDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn plane_slice(frame: &VideoFrame, plane: usize) -> (&[u8], usize) {
+        match &frame.storage {
+            FrameStorage::Lent(lent) => {
+                let picture: &HeapPicture = lent.as_any().downcast_ref().expect("our memory");
+                let (bytes, stride) = &picture.0[plane];
+                (&bytes[..], *stride)
+            }
+            _ => {
+                let cpu = frame.as_cpu_planes().expect("cpu planes");
+                let plane = cpu.planes[plane].as_ref().expect("plane");
+                (&plane.bytes[..], plane.stride)
+            }
+        }
+    }
+
+    fn record_8bit_yuv_diff(
+        actual: &VideoFrame,
+        expected: &VideoFrame,
+        stats: &mut [PlaneDiffStats; 3],
+    ) {
+        assert_eq!(actual.format, PixelFormat::Nv12);
+        assert_eq!(expected.format, PixelFormat::Yuv420p8);
+        let (width, height) = (actual.width as usize, actual.height as usize);
+        let (half_w, half_h) = (width.div_ceil(2), height.div_ceil(2));
+        let (ay, ay_stride) = plane_slice(actual, 0);
+        let (ey, ey_stride) = plane_slice(expected, 0);
+        stats[0].record_rows(
+            (0..height).map(|y| &ay[y * ay_stride..y * ay_stride + width]),
+            (0..height).map(|y| &ey[y * ey_stride..y * ey_stride + width]),
+            1,
+            0,
+        );
+        let (auv, auv_stride) = plane_slice(actual, 1);
+        let (eu, eu_stride) = plane_slice(expected, 1);
+        let (ev, ev_stride) = plane_slice(expected, 2);
+        stats[1].record_rows(
+            (0..half_h).map(|y| &auv[y * auv_stride..y * auv_stride + half_w * 2]),
+            (0..half_h).map(|y| &eu[y * eu_stride..y * eu_stride + half_w]),
+            2,
+            0,
+        );
+        stats[2].record_rows(
+            (0..half_h).map(|y| &auv[y * auv_stride..y * auv_stride + half_w * 2]),
+            (0..half_h).map(|y| &ev[y * ev_stride..y * ev_stride + half_w]),
+            2,
+            1,
+        );
+    }
+
+    fn verify_mpeg4_nvdec_clip(label: &str, path: &Path, full_sequential: bool) {
+        let mut exact = Ffms2VideoDecoder::open(path, 1).expect("exact mpeg4 decoder");
+        let count = exact.metadata().frame_count;
+        assert!(count >= 30, "{label}: {count} frames");
+
+        let lender = Arc::new(HeapLender::default());
+        let playing = PlayingDecoder::new(
+            Ffms2VideoDecoder::open(path, 1).expect("playing exact decoder"),
+            path,
+            vec![Device::Nvdec],
+            PATIENT,
+        );
+        let mut ahead = open_ahead(path, &exact, Device::Nvdec, &lender);
+        let mut pool = FramePool::default();
+
+        let mut order: Vec<i64> = [0, 21, count - 5, 5]
+            .into_iter()
+            .flat_map(|start| start..count.min(start + 24))
+            .collect();
+        if full_sequential {
+            order.extend(0..count);
+        }
+
+        let mut stats = [
+            PlaneDiffStats::new(),
+            PlaneDiffStats::new(),
+            PlaneDiffStats::new(),
+        ];
+        let (mut checked, mut lent) = (0usize, 0usize);
+
+        for frame in order {
+            let decoded = match ahead.take_waiting(frame, |bytes| pool.take(bytes)) {
+                Answer::Picture(decoded) => decoded,
+                other => panic!("{label} on Nvdec, frame {frame}: {other:?}"),
+            };
+            let shown = playing.video_frame(frame, decoded).expect("known layout");
+            let expected = exact.decode_frame(frame, &mut pool).expect("exact frame");
+            assert_eq!(shown.index, frame, "{label} frame index");
+            assert_eq!(shown.pts_us, expected.pts_us, "{label} frame {frame} pts");
+            record_8bit_yuv_diff(&shown, &expected, &mut stats);
+            checked += 1;
+            lent += usize::from(matches!(shown.storage, FrameStorage::Lent(_)));
+            pool.recycle_frame(expected);
+        }
+
+        assert!(checked > 0, "{label}: no frames checked");
+        assert!(
+            lent * 4 > checked,
+            "{label}: {lent} of {checked} in lent memory"
+        );
+
+        let names = ["Y", "U", "V"];
+        for (i, plane) in names.iter().enumerate() {
+            let s = &stats[i];
+            eprintln!(
+                "MPEG4_NVDEC_STATS clip={label} frames={checked} lent={lent} plane={plane} max_abs_diff={} mean_abs_diff={:.6} overall_psnr={:.2} min_frame_psnr={:.2}",
+                s.max_abs_diff,
+                s.mean_abs_diff(),
+                s.overall_psnr(),
+                s.min_frame_psnr,
+            );
+        }
+        for (i, plane) in names.iter().enumerate() {
+            let s = &stats[i];
+            let max_allowed = if i == 0 || !full_sequential { 8 } else { 20 };
+            let mean_allowed = if i == 0 { 0.05 } else { 0.25 };
+            let min_psnr_allowed = if i == 0 { 55.0 } else { 50.0 };
+            assert!(
+                s.max_abs_diff <= max_allowed,
+                "{label} plane {plane}: max_abs_diff {} > {max_allowed}",
+                s.max_abs_diff
+            );
+            assert!(
+                s.mean_abs_diff() <= mean_allowed,
+                "{label} plane {plane}: mean_abs_diff {:.6} > {mean_allowed}",
+                s.mean_abs_diff()
+            );
+            assert!(
+                s.min_frame_psnr >= min_psnr_allowed,
+                "{label} plane {plane}: min_frame_psnr {:.2} < {min_psnr_allowed} dB",
+                s.min_frame_psnr
+            );
+        }
+    }
+
+    #[test]
+    fn mpeg4_nvdec_matches_ffms2_frame_by_frame() {
+        let simple_path = fixture("mpeg4-simple.mkv");
+        let simple_bytes = simple_path.as_os_str().as_encoded_bytes();
+        let exact = Ffms2VideoDecoder::open(&simple_path, 1).expect("open mpeg4-simple.mkv");
+        let sw_err = Stream::open(simple_bytes, exact.track(), &Device::Software)
+            .err()
+            .expect("software playback must reject mpeg4");
+        assert!(
+            String::from_utf8_lossy(&sw_err.0).contains("exact picture"),
+            "unexpected software rejection: {sw_err:?}"
+        );
+
+        let mut playing_paused = PlayingDecoder::new(
+            Ffms2VideoDecoder::open(&simple_path, 1).expect("open exact"),
+            &simple_path,
+            devices(),
+            PATIENT,
+        );
+        let mut exact_ref = Ffms2VideoDecoder::open(&simple_path, 1).expect("open ref");
+        let mut pool = FramePool::default();
+        let paused = playing_paused
+            .decode_frame(10, &mut pool)
+            .expect("paused decode");
+        let ref_frame = exact_ref.decode_frame(10, &mut pool).expect("ref decode");
+        assert!(
+            samples(&paused) == samples(&ref_frame),
+            "paused MPEG-4 decode must stay bit-exact FFMS2"
+        );
+
+        if !devices().contains(&Device::Nvdec) {
+            return;
+        }
+
+        for clip in ["mpeg4-simple.mkv", "mpeg4-bframes.mkv", "mpeg4-qpel.mkv"] {
+            verify_mpeg4_nvdec_clip(clip, &fixture(clip), false);
+        }
+
+        let tmp = TempClipDir::new("mpeg4-1080p");
+        let clip_1080p = tmp.0.join("mpeg4-1080p-gop250.mkv");
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=1920x1080:rate=24:duration=10.5",
+                "-frames:v",
+                "250",
+                "-an",
+                "-c:v",
+                "mpeg4",
+                "-bf",
+                "2",
+                "-g",
+                "250",
+                "-q:v",
+                "8",
+                "-pix_fmt",
+                "yuv420p",
+                "-fflags",
+                "+bitexact",
+                "-flags:v",
+                "+bitexact",
+            ])
+            .arg(&clip_1080p)
+            .status()
+            .expect("spawn ffmpeg for 1080p MPEG-4 clip");
+        assert!(status.success(), "ffmpeg failed generating 1080p MPEG-4");
+        verify_mpeg4_nvdec_clip("mpeg4-1080p-gop250.mkv", &clip_1080p, true);
+    }
+
+    #[derive(Clone, Copy)]
+    struct Mpeg4HeaderSpec {
+        vos_profile_level: u8,
+        width: u16,
+        height: u16,
+        chroma_format: u8,
+        sprite_enable: u8,
+        bits_per_pixel: u8,
+    }
+
+    fn synthetic_mpeg4_stream(spec: Mpeg4HeaderSpec) -> Vec<u8> {
+        let mut out = vec![
+            0x00,
+            0x00,
+            0x01,
+            0xB0,
+            spec.vos_profile_level,
+            0x00,
+            0x00,
+            0x01,
+            0xB5,
+            0x09,
+            0x00,
+            0x00,
+            0x01,
+            0x00,
+            0x00,
+            0x00,
+            0x01,
+            0x20,
+        ];
+        let mut bits = Vec::new();
+        let mut push = |value: u32, count: usize| {
+            for shift in (0..count).rev() {
+                bits.push(((value >> shift) & 1) as u8);
+            }
+        };
+        push(0, 1);
+        push(17, 8);
+        push(1, 1);
+        push(2, 4);
+        push(1, 3);
+        push(1, 4);
+        push(1, 1);
+        push(u32::from(spec.chroma_format), 2);
+        push(1, 1);
+        push(0, 1);
+        push(0, 2);
+        push(1, 1);
+        push(24, 16);
+        push(1, 1);
+        push(0, 1);
+        push(1, 1);
+        push(u32::from(spec.width), 13);
+        push(1, 1);
+        push(u32::from(spec.height), 13);
+        push(1, 1);
+        push(0, 1);
+        push(1, 1);
+        push(u32::from(spec.sprite_enable), 2);
+        if spec.bits_per_pixel == 8 {
+            push(0, 1);
+        } else {
+            push(1, 1);
+            push(5, 4);
+            push(u32::from(spec.bits_per_pixel), 4);
+        }
+        push(0, 1);
+        push(0, 1);
+        push(1, 1);
+        push(0, 1);
+        push(0, 1);
+        while !bits.len().is_multiple_of(8) {
+            bits.push(0);
+        }
+        for byte in bits.chunks(8) {
+            out.push(byte.iter().fold(0u8, |acc, &b| (acc << 1) | b));
+        }
+        out.extend_from_slice(&[0x00, 0x00, 0x01, 0xB6, 0x00, 0x00, 0x00, 0x00]);
+        out
+    }
+
+    #[test]
+    fn mpeg4_unsupported_features_fall_back_to_ffms2() {
+        for (clip, expected_err) in [
+            ("mpeg4-data-partitioned.mkv", "data partitioning"),
+            ("mpeg4-gmc.mkv", "GMC"),
+        ] {
+            let path = fixture(clip);
+            let mut exact = Ffms2VideoDecoder::open(&path, 1).expect("exact decoder");
+            let bytes = path.as_os_str().as_encoded_bytes();
+            let err = Stream::open(bytes, exact.track(), &Device::Nvdec)
+                .err()
+                .unwrap_or_else(|| panic!("{clip} must be rejected for NVDEC"));
+            let reason = String::from_utf8_lossy(&err.0);
+            assert!(
+                reason.contains(expected_err),
+                "{clip}: expected '{expected_err}' in '{reason}'"
+            );
+
+            let lender = Arc::new(HeapLender::default());
+            let mut ahead = open_ahead(&path, &exact, Device::Nvdec, &lender);
+            let mut pool = FramePool::default();
+            let answer = ahead.take_waiting(0, |bytes| pool.take(bytes));
+            assert!(
+                matches!(&answer, Answer::Stopped(Stop::Failed(msg)) if msg.contains(expected_err)),
+                "{clip}: unexpected decode-ahead stop state {answer:?}"
+            );
+
+            let mut playing = PlayingDecoder::new(
+                Ffms2VideoDecoder::open(&path, 1).expect("playing exact decoder"),
+                &path,
+                vec![Device::Nvdec],
+                PATIENT,
+            );
+            let count = exact.metadata().frame_count;
+            for frame in [0i64, 1, 10, 23, 35, count - 1] {
+                let shown = playing
+                    .decode_playing_frame(frame, &mut pool, &mut |_| false)
+                    .expect("fallback frame");
+                let expected = exact.decode_frame(frame, &mut pool).expect("exact frame");
+                assert_eq!(shown.pts_us, expected.pts_us, "{clip} frame {frame}");
+                assert!(
+                    samples(&shown) == samples(&expected),
+                    "{clip} frame {frame}: fallback picture diverged from FFMS2"
+                );
+            }
+        }
+
+        let tmp = TempClipDir::new("mpeg4-guards");
+        let base = Mpeg4HeaderSpec {
+            vos_profile_level: 0xF1,
+            width: 320,
+            height: 180,
+            chroma_format: 1,
+            sprite_enable: 0,
+            bits_per_pixel: 8,
+        };
+        let header_cases: [(&str, Mpeg4HeaderSpec, &str); 5] = [
+            (
+                "studio.m4v",
+                Mpeg4HeaderSpec {
+                    vos_profile_level: 0xE1,
+                    ..base
+                },
+                "Studio profile",
+            ),
+            (
+                "chroma422.m4v",
+                Mpeg4HeaderSpec {
+                    chroma_format: 2,
+                    ..base
+                },
+                "4:2:0",
+            ),
+            (
+                "ten-bit.m4v",
+                Mpeg4HeaderSpec {
+                    bits_per_pixel: 10,
+                    ..base
+                },
+                "8-bit",
+            ),
+            (
+                "static-sprite.m4v",
+                Mpeg4HeaderSpec {
+                    sprite_enable: 1,
+                    ..base
+                },
+                "sprite",
+            ),
+            (
+                "oversized-mb.m4v",
+                Mpeg4HeaderSpec {
+                    width: 2048,
+                    height: 1088,
+                    ..base
+                },
+                "limit",
+            ),
+        ];
+        for (name, spec, expected_err) in header_cases {
+            let file = tmp.0.join(name);
+            fs::write(&file, synthetic_mpeg4_stream(spec)).expect("write synthetic m4v");
+            let err = Stream::open(file.as_os_str().as_encoded_bytes(), 0, &Device::Nvdec)
+                .err()
+                .unwrap_or_else(|| panic!("{name} must be rejected for NVDEC"));
+            let reason = String::from_utf8_lossy(&err.0);
+            assert!(
+                reason.contains(expected_err),
+                "{name}: expected '{expected_err}' in '{reason}'"
+            );
+        }
+    }
+
     /// FFmpeg hides the damage, and what it draws there depends on its thread count.
     #[test]
     fn damage_changes_no_picture_outside_its_group() {
