@@ -78,16 +78,244 @@ env:
   FLOOR_IMAGE: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
 
 jobs:
-  linux:
-    name: Linux x64
+  linux-checks:
+    name: Linux x64 static checks & cargo-deny
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 20
     steps:
-      - name: Reclaim runner disk space
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Restore Cargo registry cache (keyed by Cargo.lock)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
+          restore-keys: |
+            cargo-v2-${{ runner.os }}-
+
+      - name: Rust toolchain and tools
         run: |
           set -euo pipefail
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          tools=$(python3 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools")
+          echo "CARGO_DENY=$(sed -n 2p <<< "$tools")" >> "$GITHUB_ENV"
+          "$rust_bin/cargo" fetch --locked
+
+      - name: rustfmt
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check
+          cargo fmt --manifest-path plugin-sdk/Cargo.toml --all --check
+
+      - name: Unsafe only in FFI crates
+        run: python3 tools/rust/check-unsafe.py
+
+      - name: UI strings stay in Fluent catalogs
+        run: |
+          python3 -m unittest discover -s tools/rust -p "test_*.py"
+          python3 tools/rust/check-ui-strings.py
+          python3 tools/rust/check-fluent-ids.py
+
+      - name: Crate layer boundaries
+        run: |
+          set -euo pipefail
+          python3 tools/rust/check-layers.py --self-test
+          python3 tools/rust/check-layers.py
+
+      - name: Headless feature isolation
+        run: |
+          set -euo pipefail
+          python3 tools/rust/check-headless-feature.py --self-test
+          python3 tools/rust/check-headless-feature.py
+
+      - name: Web view AlmaLinux 9 isolation
+        run: |
+          set -euo pipefail
+          python3 tools/rust/check-webview-feature.py --self-test
+          python3 tools/rust/check-webview-feature.py
+
+      - name: Licences, bans and sources
+        run: |
+          set -euo pipefail
+          "$CARGO_DENY" --frozen check licenses bans sources
+          "$CARGO_DENY" --manifest-path benches/Cargo.toml --locked check licenses bans sources
+          for cfg in deny.toml benches/deny.toml; do
+            if out=$("$CARGO_DENY" --color never --config "$cfg" \
+              --manifest-path tests/rust/fixtures/dev-dep-violation/workspace/Cargo.toml \
+              --frozen check licenses bans sources 2>&1); then
+              echo "::error::$cfg failed to reject dev-dep-violation fixture"
+              exit 1
+            fi
+            if ! grep -q "bans FAILED, licenses FAILED" <<< "$out"; then
+              echo "::error::unexpected output for $cfg against dev-dep-violation:"
+              echo "$out"
+              exit 1
+            fi
+          done
+
+      - name: Advisories (fetches the RustSec database)
+        run: '"$CARGO_DENY" --locked check advisories'
+
+  linux-clippy-plugins:
+    name: Linux x64 clippy, webview & plugins
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      SCCACHE_DIR: ${{ runner.temp }}/sccache
+      SCCACHE_CACHE_SIZE: '1.5G'
+    steps:
+      - name: Start background disk space reclaim
+        run: |
+          (sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; echo $? > "$RUNNER_TEMP/reclaim.status") </dev/null >/dev/null 2>&1 &
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: GPUI and vcpkg Linux prerequisites
+        run: |
+          set -euo pipefail
+          tools/ci/apt-install.sh \
+            pkg-config ninja-build nasm autoconf autoconf-archive automake libtool zip unzip \
+            libxcb1-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev libfreetype-dev libegl-dev libgl-dev \
+            libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+            xvfb xauth dbus libvulkan1 mesa-vulkan-drivers
+
+      - name: Restore vcpkg tool cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: Restore vcpkg binary cache (Ubuntu 26.04)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-ubuntu-26.04-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake') }}
+          restore-keys: |
+            vcpkg-archives-ubuntu-26.04-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          set -euo pipefail
+          python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
+
+      - name: Restore Cargo registry cache (keyed by Cargo.lock)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
+          restore-keys: |
+            cargo-v2-${{ runner.os }}-
+
+      - name: Restore sccache
+        id: sccache-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-clippy-plugins-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-v1-clippy-plugins-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            sccache-v1-clippy-plugins-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Rust toolchain and tools
+        run: |
+          set -euo pipefail
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          tools=$(python3 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools")
+          echo "NEXTEST=$(sed -n 1p <<< "$tools")" >> "$GITHUB_ENV"
+          sccache=$(sed -n 3p <<< "$tools")
+          echo "SCCACHE=$sccache" >> "$GITHUB_ENV"
+          echo "RUSTC_WRAPPER=$sccache" >> "$GITHUB_ENV"
+          "$rust_bin/rustup" target add wasm32-wasip2
+          "$rust_bin/cargo" fetch --locked
+          "$rust_bin/cargo" fetch --manifest-path plugin-sdk/Cargo.toml --locked
+
+      - name: Wait for background disk space reclaim
+        run: |
+          set -euo pipefail
+          while [ ! -f "$RUNNER_TEMP/reclaim.status" ]; do
+            sleep 1
+          done
+          test "$(cat "$RUNNER_TEMP/reclaim.status")" -eq 0
           df -h /
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --features hikari-app/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen -- -D warnings
+
+      - name: Web view add-on cdylib ABI check
+        run: |
+          set -euo pipefail
+          CARGO_NET_OFFLINE=true cargo build --frozen -p hikari-webview-addon-cdylib-sys --features wry
+          HIKARI_TEST_REAL_WEBVIEW_SO="$GITHUB_WORKSPACE/target/debug/libhikari_webview.so" \
+            "$NEXTEST" nextest run -p hikari-webview-addon-sys --test cdylib_loader --frozen --no-fail-fast
+
+      - name: Plugin SDK (wasm32-wasip2), the 6 official plugins and the guide's plugin
+        run: |
+          set -euo pipefail
+          CARGO_NET_OFFLINE=true cargo clippy --manifest-path plugin-sdk/Cargo.toml --workspace --target wasm32-wasip2 --frozen -- -D warnings
+          CARGO_NET_OFFLINE=true cargo build --manifest-path plugin-sdk/Cargo.toml --workspace --target wasm32-wasip2 --release --frozen
+          CARGO_NET_OFFLINE=true cargo build --frozen --bin hikari-plugin-host
+          for pair in \
+            "ass-tags:hikari_plugin_ass_tags.wasm" \
+            "glossary:hikari_plugin_glossary.wasm" \
+            "ebu-stl:hikari_plugin_ebu_stl.wasm" \
+            "git-line-marks:hikari_plugin_git_line_marks.wasm" \
+            "keyframe-generator:hikari_plugin_keyframe_generator.wasm" \
+            "macro-chains:hikari_plugin_macro_chains.wasm" \
+            "first-plugin:hikari_plugin_first_plugin.wasm"
+          do
+            dir="${pair%%:*}"
+            wasm="plugin-sdk/target/wasm32-wasip2/release/${pair##*:}"
+            target/debug/hikari-plugin-host --test-plugin "plugin-sdk/examples/$dir" \
+              --script "plugin-sdk/examples/$dir/tests/harness.jsonl" \
+              --document "plugin-sdk/examples/$dir/tests/sample.ass" \
+              --wasm "$wasm"
+          done
+
+      - name: sccache stats and stop server
+        if: always()
+        run: |
+          if [ -n "${SCCACHE:-}" ] && [ -x "$SCCACHE" ]; then
+            "$SCCACHE" --show-stats || true
+            "$SCCACHE" --stop-server || true
+          fi
+
+      - name: Save sccache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+
+  linux-test:
+    name: Linux x64 tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      SCCACHE_DIR: ${{ runner.temp }}/sccache
+      SCCACHE_CACHE_SIZE: '1.5G'
+    steps:
+      - name: Start background disk space reclaim
+        run: |
+          (sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; echo $? > "$RUNNER_TEMP/reclaim.status") </dev/null >/dev/null 2>&1 &
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -153,11 +381,22 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-
+            cargo-v2-${{ runner.os }}-
+
+      - name: Restore sccache
+        id: sccache-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-v1-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            sccache-v1-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Rust toolchain and tools
         run: |
@@ -166,8 +405,9 @@ jobs:
           echo "$rust_bin" >> "$GITHUB_PATH"
           tools=$(python3 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools")
           echo "NEXTEST=$(sed -n 1p <<< "$tools")" >> "$GITHUB_ENV"
-          echo "CARGO_DENY=$(sed -n 2p <<< "$tools")" >> "$GITHUB_ENV"
-          "$rust_bin/rustup" target add wasm32-wasip2
+          sccache=$(sed -n 3p <<< "$tools")
+          echo "SCCACHE=$sccache" >> "$GITHUB_ENV"
+          echo "RUSTC_WRAPPER=$sccache" >> "$GITHUB_ENV"
           "$rust_bin/cargo" fetch --locked
           "$rust_bin/cargo" fetch --manifest-path plugin-sdk/Cargo.toml --locked
 
@@ -176,42 +416,19 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
-      - name: rustfmt
-        run: cargo fmt --all --check
-
-      - name: Unsafe only in FFI crates
-        run: python3 tools/rust/check-unsafe.py
-
-      - name: UI strings stay in Fluent catalogs
-        run: |
-          python3 -m unittest discover -s tools/rust -p "test_*.py"
-          python3 tools/rust/check-ui-strings.py
-          python3 tools/rust/check-fluent-ids.py
-
-      - name: Crate layer boundaries
+      - name: Wait for background disk space reclaim
         run: |
           set -euo pipefail
-          python3 tools/rust/check-layers.py --self-test
-          python3 tools/rust/check-layers.py
-
-      - name: Headless feature isolation
-        run: |
-          set -euo pipefail
-          python3 tools/rust/check-headless-feature.py --self-test
-          python3 tools/rust/check-headless-feature.py
-
-      - name: Web view AlmaLinux 9 isolation
-        run: |
-          set -euo pipefail
-          python3 tools/rust/check-webview-feature.py --self-test
-          python3 tools/rust/check-webview-feature.py
-
-      - name: clippy
-        run: cargo clippy --workspace --all-targets --features hikari-app/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen -- -D warnings
+          while [ ! -f "$RUNNER_TEMP/reclaim.status" ]; do
+            sleep 1
+          done
+          test "$(cat "$RUNNER_TEMP/reclaim.status")" -eq 0
+          df -h /
 
       - name: Build hikari-media-helper (vcpkg FFMS2)
         run: CARGO_NET_OFFLINE=true cargo build --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
@@ -248,41 +465,115 @@ jobs:
           HIKARI_VSFILTERMOD="$GITHUB_WORKSPACE/out/vsfiltermod/vsfiltermod.so" \
             "$NEXTEST" nextest run -p hikari-vsfiltermod --features fork-library --test integration --frozen --no-fail-fast
 
-      - name: Web view add-on cdylib ABI check
+      - name: sccache stats and stop server
+        if: always()
         run: |
-          set -euo pipefail
-          CARGO_NET_OFFLINE=true cargo build --frozen -p hikari-webview-addon-cdylib-sys --features wry
-          HIKARI_TEST_REAL_WEBVIEW_SO="$GITHUB_WORKSPACE/target/debug/libhikari_webview.so" \
-            "$NEXTEST" nextest run -p hikari-webview-addon-sys --test cdylib_loader --frozen --no-fail-fast
+          if [ -n "${SCCACHE:-}" ] && [ -x "$SCCACHE" ]; then
+            "$SCCACHE" --show-stats || true
+            "$SCCACHE" --stop-server || true
+          fi
 
-      - name: Plugin SDK (wasm32-wasip2), the 6 official plugins and the guide's plugin
+      - name: Save sccache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+
+  linux-release-smoke:
+    name: Linux x64 release smoke
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      SCCACHE_DIR: ${{ runner.temp }}/sccache
+      SCCACHE_CACHE_SIZE: '1.5G'
+    steps:
+      - name: Start background disk space reclaim
+        run: |
+          (sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; echo $? > "$RUNNER_TEMP/reclaim.status") </dev/null >/dev/null 2>&1 &
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: GPUI and vcpkg Linux prerequisites
         run: |
           set -euo pipefail
-          cargo fmt --manifest-path plugin-sdk/Cargo.toml --all --check
-          CARGO_NET_OFFLINE=true cargo clippy --manifest-path plugin-sdk/Cargo.toml --workspace --target wasm32-wasip2 --frozen -- -D warnings
-          CARGO_NET_OFFLINE=true cargo build --manifest-path plugin-sdk/Cargo.toml --workspace --target wasm32-wasip2 --release --frozen
-          CARGO_NET_OFFLINE=true cargo build --frozen --bin hikari-plugin-host
-          for pair in \
-            "ass-tags:hikari_plugin_ass_tags.wasm" \
-            "glossary:hikari_plugin_glossary.wasm" \
-            "ebu-stl:hikari_plugin_ebu_stl.wasm" \
-            "git-line-marks:hikari_plugin_git_line_marks.wasm" \
-            "keyframe-generator:hikari_plugin_keyframe_generator.wasm" \
-            "macro-chains:hikari_plugin_macro_chains.wasm" \
-            "first-plugin:hikari_plugin_first_plugin.wasm"
-          do
-            dir="${pair%%:*}"
-            wasm="plugin-sdk/target/wasm32-wasip2/release/${pair##*:}"
-            target/debug/hikari-plugin-host --test-plugin "plugin-sdk/examples/$dir" \
-              --script "plugin-sdk/examples/$dir/tests/harness.jsonl" \
-              --document "plugin-sdk/examples/$dir/tests/sample.ass" \
-              --wasm "$wasm"
+          tools/ci/apt-install.sh \
+            pkg-config ninja-build nasm autoconf autoconf-archive automake libtool zip unzip \
+            libxcb1-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev libfreetype-dev libegl-dev libgl-dev \
+            libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+            xvfb xauth dbus libvulkan1 mesa-vulkan-drivers
+
+      - name: Restore vcpkg tool cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: Restore vcpkg binary cache (Ubuntu 26.04)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-ubuntu-26.04-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake') }}
+          restore-keys: |
+            vcpkg-archives-ubuntu-26.04-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          set -euo pipefail
+          python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
+
+      - name: Restore Cargo registry cache (keyed by Cargo.lock)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
+          restore-keys: |
+            cargo-v2-${{ runner.os }}-
+
+      - name: Restore sccache
+        id: sccache-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-release-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-v1-release-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            sccache-v1-release-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Rust toolchain and tools
+        run: |
+          set -euo pipefail
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          tools=$(python3 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools")
+          sccache=$(sed -n 3p <<< "$tools")
+          echo "SCCACHE=$sccache" >> "$GITHUB_ENV"
+          echo "RUSTC_WRAPPER=$sccache" >> "$GITHUB_ENV"
+          "$rust_bin/cargo" fetch --locked
+
+      - name: Wait for background disk space reclaim
+        run: |
+          set -euo pipefail
+          while [ ! -f "$RUNNER_TEMP/reclaim.status" ]; do
+            sleep 1
           done
+          test "$(cat "$RUNNER_TEMP/reclaim.status")" -eq 0
+          df -h /
 
       - name: Build and smoke-run hikarisub
         run: |
           set -euo pipefail
-          rm -rf target/debug plugin-sdk/target
+          python3 packaging/language_data.py linux-x86_64 out/language-data
           CARGO_NET_OFFLINE=true cargo build --release --frozen -p hikari-app --features vcpkg
           mkdir -p target/release/Dictionary
           cp out/language-data/Dictionary/en_US.* target/release/Dictionary/
@@ -295,27 +586,20 @@ jobs:
           grep -q '^process_start ' "$trace"
           grep -q '^first_frame ' "$trace"
 
-      - name: Licences, bans and sources
+      - name: sccache stats and stop server
+        if: always()
         run: |
-          set -euo pipefail
-          "$CARGO_DENY" --frozen check licenses bans sources
-          "$CARGO_DENY" --manifest-path benches/Cargo.toml --locked check licenses bans sources
-          for cfg in deny.toml benches/deny.toml; do
-            if out=$("$CARGO_DENY" --color never --config "$cfg" \
-              --manifest-path tests/rust/fixtures/dev-dep-violation/workspace/Cargo.toml \
-              --frozen check licenses bans sources 2>&1); then
-              echo "::error::$cfg failed to reject dev-dep-violation fixture"
-              exit 1
-            fi
-            if ! grep -q "bans FAILED, licenses FAILED" <<< "$out"; then
-              echo "::error::unexpected output for $cfg against dev-dep-violation:"
-              echo "$out"
-              exit 1
-            fi
-          done
+          if [ -n "${SCCACHE:-}" ] && [ -x "$SCCACHE" ]; then
+            "$SCCACHE" --show-stats || true
+            "$SCCACHE" --stop-server || true
+          fi
 
-      - name: Advisories (fetches the RustSec database)
-        run: '"$CARGO_DENY" --locked check advisories'
+      - name: Save sccache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
 
   linux-floor:
     name: Linux x64 floor (AlmaLinux 9, glibc 2.34)
@@ -324,6 +608,10 @@ jobs:
     container:
       image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
     timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: '0'
+      SCCACHE_DIR: ${{ github.workspace }}/out/sccache
+      SCCACHE_CACHE_SIZE: '1.5G'
     steps:
       - name: Git for the checkout
         run: dnf -y -q install git-core > /dev/null
@@ -381,11 +669,12 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock', 'plugin-sdk/Cargo.lock') }}
           restore-keys: |
-            cargo-Linux-
+            cargo-v2-${{ runner.os }}-
 
       - name: Normalize ownership of restored Cargo cache
         run: |
@@ -393,14 +682,38 @@ jobs:
             chown -R "$(id -u):$(id -g)" ~/.cargo
           fi
 
+      - name: Restore sccache
+        id: sccache-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sccache
+          key: sccache-v1-floor-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-v1-floor-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            sccache-v1-floor-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Normalize ownership of restored sccache
+        run: |
+          if [ -d out/sccache ]; then
+            chown -R "$(id -u):$(id -g)" out/sccache
+          fi
+
+      - name: Rust toolchain and tools
+        run: |
+          set -euo pipefail
+          rust_bin=$(tools/rust/install-rustup.sh)
+          echo "$rust_bin" >> "$GITHUB_PATH"
+          tools=$(python3 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools")
+          sccache=$(sed -n 3p <<< "$tools")
+          echo "SCCACHE=$sccache" >> "$GITHUB_ENV"
+          echo "RUSTC_WRAPPER=$sccache" >> "$GITHUB_ENV"
+          "$rust_bin/cargo" fetch --locked
+
       - name: Build hikarisub and hikari-media-helper offline and check glibc/libstdc++ floor
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
-          rust_bin=$(tools/rust/install-rustup.sh)
-          export PATH="$rust_bin:$PATH"
-          cargo fetch --locked
 
           CARGO_NET_OFFLINE=true cargo build --release --frozen -p hikari-app --no-default-features --features vcpkg
           ldd target/release/hikarisub
@@ -460,16 +773,35 @@ jobs:
             fi
           done < <(find target/release/automation-native -name '*.so' -print0)
 
-  windows:
-    name: Windows x64 (latest MSVC)
+      - name: sccache stats and stop server
+        if: always()
+        run: |
+          if [ -n "${SCCACHE:-}" ] && [ -x "$SCCACHE" ]; then
+            "$SCCACHE" --show-stats || true
+            "$SCCACHE" --stop-server || true
+          fi
+
+      - name: Save sccache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sccache
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+
+  windows-test:
+    name: Windows x64 clippy & tests
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'b8/train')
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
+    env:
+      CARGO_INCREMENTAL: '0'
+      SCCACHE_DIR: ${{ runner.temp }}/sccache
+      SCCACHE_CACHE_SIZE: '1.5G'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           submodules: false
@@ -543,11 +875,22 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-
+            cargo-v2-${{ runner.os }}-
+
+      - name: Restore sccache
+        id: sccache-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-v1-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            sccache-v1-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Rust toolchain and tools
         run: |
@@ -557,6 +900,8 @@ jobs:
           $tools = python tools/rust/fetch-tools.py "$env:RUNNER_TEMP/rust-tools"
           if ($LASTEXITCODE -ne 0) { throw "fetching the Rust tools failed ($LASTEXITCODE)" }
           "NEXTEST=$($tools[0])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "SCCACHE=$($tools[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "RUSTC_WRAPPER=$($tools[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           & "$bin\cargo" fetch --locked
           if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
 
@@ -565,8 +910,9 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Headless feature isolation
@@ -604,10 +950,115 @@ jobs:
           & $env:NEXTEST nextest run -p hikari-vsfiltermod --features fork-library --test integration --frozen --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: sccache stats and stop server
+        if: always()
+        run: |
+          if ($env:SCCACHE -and (Test-Path $env:SCCACHE)) {
+            & $env:SCCACHE --show-stats
+            & $env:SCCACHE --stop-server
+            $global:LASTEXITCODE = 0
+          }
+
+      - name: Save sccache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+
+  windows-release-smoke:
+    name: Windows x64 release smoke
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'b8/train')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_INCREMENTAL: '0'
+      SCCACHE_DIR: ${{ runner.temp }}/sccache
+      SCCACHE_CACHE_SIZE: '1.5G'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Latest MSVC developer environment
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+          }
+
+      - name: Windows vcpkg prerequisites
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja --no-progress -y | Out-Null
+          }
+
+      - name: Restore vcpkg tool cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: vcpkg-tool-v2-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          restore-keys: |
+            vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+
+      - name: Restore vcpkg binary cache (Windows 2025)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-windows-release.cmake') }}
+          restore-keys: |
+            vcpkg-archives-windows-2025-
+
+      - name: Provision vcpkg C libraries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$env:GITHUB_ENV"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Restore Cargo registry cache (keyed by Cargo.lock)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-v2-${{ runner.os }}-
+
+      - name: Restore sccache
+        id: sccache-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-v1-release-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-v1-release-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            sccache-v1-release-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Rust toolchain and tools
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = & ./tools/rust/install-rustup.ps1 | Select-Object -Last 1
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          $tools = python tools/rust/fetch-tools.py "$env:RUNNER_TEMP/rust-tools"
+          if ($LASTEXITCODE -ne 0) { throw "fetching the Rust tools failed ($LASTEXITCODE)" }
+          "SCCACHE=$($tools[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "RUSTC_WRAPPER=$($tools[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          & "$bin\cargo" fetch --locked
+          if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed ($LASTEXITCODE)" }
+
       - name: Build and smoke-run hikarisub
         run: |
           $ErrorActionPreference = 'Stop'
-          if (Test-Path target\debug) { Remove-Item -Recurse -Force target\debug }
           $env:CARGO_NET_OFFLINE = 'true'
           cargo build --release --frozen -p hikari-app --features vcpkg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -633,6 +1084,22 @@ jobs:
           if ($content -notmatch '(?m)^process_start ') { throw 'missing process_start in trace' }
           if ($content -notmatch '(?m)^first_frame ') { throw 'missing first_frame in trace' }
 
+      - name: sccache stats and stop server
+        if: always()
+        run: |
+          if ($env:SCCACHE -and (Test-Path $env:SCCACHE)) {
+            & $env:SCCACHE --show-stats
+            & $env:SCCACHE --stop-server
+            $global:LASTEXITCODE = 0
+          }
+
+      - name: Save sccache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+
   fuzz:
     name: Fuzz (Linux x64, nightly)
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'b8/train')
@@ -649,11 +1116,12 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'fuzz/Cargo.lock') }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-v2-fuzz-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'fuzz/Cargo.lock') }}
           restore-keys: |
-            cargo-fuzz-${{ runner.os }}-
+            cargo-v2-fuzz-${{ runner.os }}-
 
       - name: Restore cargo-fuzz cache
         id: cargo-fuzz
@@ -690,6 +1158,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
           key: ${{ steps.cargo-fuzz-registry.outputs.cache-primary-key }}
