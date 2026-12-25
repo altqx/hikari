@@ -6,6 +6,7 @@ use std::sync::mpsc as blocking;
 use futures::channel::mpsc;
 use futures::{FutureExt as _, StreamExt as _, select_biased};
 use gpui::{App, AsyncWindowContext, Window};
+use hikari_accounts::github_clone::GitHubCloneAskpass;
 use hikari_shell::{LogSeverity, dialog_host_for};
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::{AskpassBridge, GitEngine, SignInPrompt, VcsFailure, VcsProblem};
@@ -27,6 +28,8 @@ pub(super) struct Answers {
     pub helper: Option<PathBuf>,
     /// The user's accounts, and the addresses that the job goes to.
     pub accounts: Option<(Hosts, Vec<String>)>,
+    /// Optional read-only GitHub Clone App responder, scoped strictly to interactive `https://github.com` clones.
+    pub github_clone: Option<GitHubCloneAskpass>,
     /// Where the rest goes. `None` refuses it.
     pub user: Option<PromptSender>,
 }
@@ -41,17 +44,29 @@ pub(super) fn with_prompts<T>(
         return job(git);
     };
     let mut git = git.clone();
+    let github_clone = answers
+        .github_clone
+        .filter(GitHubCloneAskpass::is_connected);
+    if let Some(gh) = &github_clone {
+        git.leave_out_credential_helpers(gh.allowed_origin());
+    }
     let accounts = answers.accounts;
     let accounts = accounts.map(|(hosts, to)| hosts.answer_for(&mut git, folder, &to));
     let user = answers.user;
     let bridge = AskpassBridge::start(move |prompt| {
-        let known = accounts.as_ref().and_then(|it| it.answer(&prompt));
-        known.or_else(|| {
-            let (answer, answered) = blocking::channel();
-            let asked = Asked { prompt, answer };
-            user.as_ref()?.unbounded_send(asked).ok()?;
-            answered.recv().ok()
-        })
+        let from_github_clone = github_clone.as_ref().and_then(|gh| match &prompt {
+            SignInPrompt::UserName { address } => gh.answer_https_prompt(address, None),
+            SignInPrompt::Password { address, user } => gh.answer_https_prompt(address, Some(user)),
+            _ => None,
+        });
+        from_github_clone
+            .or_else(|| accounts.as_ref().and_then(|it| it.answer(&prompt)))
+            .or_else(|| {
+                let (answer, answered) = blocking::channel();
+                let asked = Asked { prompt, answer };
+                user.as_ref()?.unbounded_send(asked).ok()?;
+                answered.recv().ok()
+            })
     });
     if let Ok(bridge) = &bridge {
         git.set_askpass(&helper, bridge);

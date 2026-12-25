@@ -4,6 +4,7 @@ pub mod auth;
 pub mod client;
 pub mod cloud_styles;
 pub mod error;
+pub mod github_clone;
 pub mod state;
 pub mod store;
 pub mod sync;

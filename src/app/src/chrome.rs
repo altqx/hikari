@@ -14,7 +14,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea,
     accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
 };
-use hikari_accounts_ui::AccountTitleBarButton;
+use hikari_accounts_ui::{AccountHandle, AccountTitleBarButton};
 use hikari_ai_ui::{AiReviewHub, ReviewHubChanged};
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
@@ -462,6 +462,15 @@ impl WindowChrome {
             sync_home_plugins(&home, cx);
             let home = home.clone();
             subscriptions.push(cx.observe(&market, move |_, _, cx| sync_home_plugins(&home, cx)));
+        }
+        if let Some(account) = cx.try_global::<AccountHandle>().map(|a| a.0.clone()) {
+            let signed_in = account.read(cx).state().is_signed_in();
+            home.update(cx, |h, cx| h.set_account_signed_in(signed_in, cx));
+            let home = home.clone();
+            subscriptions.push(cx.observe(&account, move |_, account, cx| {
+                let signed_in = account.read(cx).state().is_signed_in();
+                home.update(cx, |h, cx| h.set_account_signed_in(signed_in, cx));
+            }));
         }
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe_in(

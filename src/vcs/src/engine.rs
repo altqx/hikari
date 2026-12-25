@@ -243,7 +243,8 @@ impl GitEngine {
         found.is_ok_and(|found| found.exit_code == 0)
     }
 
-    pub(crate) fn leave_out_credential_helpers(&mut self, address: &str) {
+    /// Disables user credential helpers for `address` during this engine's Git invocations.
+    pub fn leave_out_credential_helpers(&mut self, address: &str) {
         self.settings.push(format!("credential.{address}.helper="));
     }
 

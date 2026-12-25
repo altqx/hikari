@@ -143,7 +143,9 @@ impl LocalAccountStore {
     }
 
     pub fn clear_session(&self) -> Result<bool, AccountError> {
-        self.remove_secret(SESSION_CREDENTIAL_ACCOUNT)
+        let removed_session = self.remove_secret(SESSION_CREDENTIAL_ACCOUNT)?;
+        let _ = self.remove_secret(GITHUB_APP_CREDENTIAL_ACCOUNT);
+        Ok(removed_session)
     }
 
     /// Reads an arbitrary secret under the HikariSub account keychain service.

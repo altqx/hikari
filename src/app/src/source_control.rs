@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use futures::channel::oneshot;
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Task, Window};
+use hikari_accounts::github_clone::GitHubCloneClient;
+use hikari_accounts_ui::AccountHandle;
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId, Selection};
 use hikari_i18n::FluentArgs;
 use hikari_package_info::{PackageKind, detect_current_package_kind};
@@ -31,9 +33,9 @@ use hikari_vcs_panel::accounts::{
 };
 use hikari_vcs_panel::source_control::{AiQuestion, FolderChosen, KeptFromAi, Trash};
 use hikari_vcs_panel::{
-    GitState, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL, PullRequests, PullRequestsChanged,
-    PullRequestsHandle, PullRequestsPanelRegistration, RepositoryChanged, SourceControl,
-    SourceControlApp, SourceControlHandle, SourceControlPanelRegistration, Tab,
+    GitHubCloneSettingsSection, GitState, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL, PullRequests,
+    PullRequestsChanged, PullRequestsHandle, PullRequestsPanelRegistration, RepositoryChanged,
+    SourceControl, SourceControlApp, SourceControlHandle, SourceControlPanelRegistration, Tab,
     install_line_history, install_row_marks, install_source_control_commands, install_thread_marks,
     last_change_of_line, status_actions,
 };
@@ -454,6 +456,38 @@ pub(crate) fn install(
     let sign_ins = HostSignIns::new(credentials, locks.join("sign-ins"));
     let hosts = Hosts::new(Arc::new(HttpsTransport::new()), Arc::new(sign_ins));
     source_control.update(cx, |it, _| it.set_hosts(hosts.clone()));
+    if let Some(account) = cx.try_global::<AccountHandle>().map(|a| a.0.clone()) {
+        let gh_clone = Arc::new(GitHubCloneClient::new(account.read(cx).client()));
+        let initial_login = account
+            .read(cx)
+            .profile()
+            .map(|profile| profile.github_login.clone());
+        source_control.update(cx, |it, cx| {
+            it.set_github_clone(Arc::clone(&gh_clone));
+            it.set_github_account(initial_login, cx);
+        });
+        let sc_for_account = source_control.clone();
+        cx.observe(&account, move |account, cx| {
+            let login = account
+                .read(cx)
+                .profile()
+                .map(|profile| profile.github_login.clone());
+            sc_for_account.update(cx, |it, cx| it.set_github_account(login, cx));
+        })
+        .detach();
+        let sc_for_settings = source_control.clone();
+        account.update(cx, |ctrl, cx| {
+            ctrl.set_github_clone_section_builder(
+                Rc::new(move |_, cx| {
+                    let sc = sc_for_settings.clone();
+                    let client = Arc::clone(&gh_clone);
+                    cx.new(|cx| GitHubCloneSettingsSection::new(sc, client, cx))
+                        .into()
+                }),
+                cx,
+            );
+        });
+    }
     let accounts = install_accounts(hosts, cx);
     cx.set_global(SourceControlHandle(source_control.clone()));
     let pull_requests = install_pull_requests(&source_control, &accounts, cx);

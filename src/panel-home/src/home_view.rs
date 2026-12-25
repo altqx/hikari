@@ -92,6 +92,7 @@ pub struct HomePageView {
     news_scroll: [ScrollHandle; 3],
     continue_card: Option<HomeContinue>,
     restore_always: bool,
+    account_signed_in: bool,
     recent: RecentState,
     is_remote_drive: fn(char) -> bool,
     _subscriptions: Vec<Subscription>,
@@ -339,6 +340,7 @@ impl HomePageView {
             news_scroll: Default::default(),
             continue_card: None,
             restore_always: false,
+            account_signed_in: false,
             recent: RecentState::new(window, cx),
             is_remote_drive,
             _subscriptions: subscriptions,
@@ -366,6 +368,13 @@ impl HomePageView {
     pub fn set_plugins(&mut self, plugins: HomePluginsSummary, cx: &mut Context<Self>) {
         if self.plugins != plugins {
             self.plugins = plugins;
+            cx.notify();
+        }
+    }
+
+    pub fn set_account_signed_in(&mut self, signed_in: bool, cx: &mut Context<Self>) {
+        if self.account_signed_in != signed_in {
+            self.account_signed_in = signed_in;
             cx.notify();
         }
     }
@@ -636,6 +645,19 @@ impl HomePageView {
                 )
                 .on_click(|_, window, cx| dispatch("GLOBAL_OPEN_FOLDER", window, cx)),
             )
+            .when(self.account_signed_in, |d| {
+                d.child(
+                    self.render_tile(
+                        "home-clone-repository",
+                        "clone-repository",
+                        "source-control-clone-repository",
+                        Some("source_control.clone"),
+                        window,
+                        cx,
+                    )
+                    .on_click(|_, window, cx| dispatch("source_control.clone", window, cx)),
+                )
+            })
             .child(
                 self.render_tile(
                     "home-open-video",
