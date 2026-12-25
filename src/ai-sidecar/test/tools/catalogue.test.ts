@@ -178,6 +178,29 @@ describe("the tool catalogue", () => {
         }
     });
 
+    test("offers timing and forced alignment tools in timing with 2026-07-28 annotations and outputSchema", () => {
+        const timing = kOwn.entries.filter((e) => e.group === "timing");
+        expect(timing.map((e) => e.tool.name).sort()).toEqual([
+            "align_run", "audio_silence_segments", "timing_apply_lead", "timing_fix_overlaps", "timing_snap_to_keyframes",
+        ]);
+        const byName = new Map(timing.map((e) => [e.tool.name, e.tool]));
+        expect(byName.get("audio_silence_segments")!.annotations).toEqual({
+            readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+        });
+        for (const name of ["timing_snap_to_keyframes", "timing_fix_overlaps"]) {
+            expect(byName.get(name)!.annotations).toEqual({
+                readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+            });
+        }
+        for (const name of ["timing_apply_lead", "align_run"]) {
+            expect(byName.get(name)!.annotations).toEqual({
+                readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false,
+            });
+        }
+        for (const entry of timing)
+            expect(entry.tool.outputSchema?.type).toBe("object");
+    });
+
     test("offers the macro list but no plugin-only operation and no raw frame batches", () => {
         const names = kOwn.entries.map((e) => e.tool.name);
         expect(kOwn.entries.find((e) => e.tool.name === "automation_macros")!.group).toBe("automation");

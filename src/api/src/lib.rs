@@ -34,6 +34,7 @@ pub mod registry;
 pub mod schema;
 pub mod skill_check;
 mod skill_ops;
+mod timing_ops;
 mod translation_ops;
 mod typeset_ops;
 pub mod undo_groups;
@@ -64,8 +65,8 @@ pub use hikari_vcs::{
     AskedGit, VcsCommit, VcsFailure, VcsFile, VcsPort, VcsProblem, VcsRef, VcsRefs,
 };
 pub use host::{
-    APP_SETTINGS, AiReviewHost, AlignRequest, AlignResult, AlignedWord, ApiHost, AudioInfo,
-    AudioPeaks, AudioPeaksError, AutomationHost, BurnClipRequest, BurnModeChoice,
+    APP_SETTINGS, AiReviewHost, AlignHost, AlignRequest, AlignResult, AlignedWord, ApiHost,
+    AudioInfo, AudioPeaks, AudioPeaksError, AutomationHost, BurnClipRequest, BurnModeChoice,
     BurnRendererChoice, CollectedMuxFont, CollectedMuxFonts, CommandHost, CommandState,
     DialogAnswer, DialogControlInfo, DocumentHost, EffectsHost, ExtractAudioRequest, FileHost,
     FontHost, FormatInfo, GitHost, KaraokeHost, KaraokeTemplaterHost, KeyframesHost, LuaRun,

@@ -58,7 +58,7 @@ use automation::{AutomationPort, watch_macros};
 use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
 use grid::ShownInGrid;
-use karaoke::KaraokePort;
+use karaoke::{AlignPort, KaraokePort};
 use media::{
     GeneratedInPicture, KeyframesPort, MediaMuxPort, MediaPort, OpenVideo, RenderPort, Shown,
 };
@@ -316,15 +316,17 @@ fn with_plugin_reach<R>(
         generated,
         slow,
     };
+    let audio_display = audio.as_ref().and_then(|audio| audio.audio());
     let mut karaoke_port = KaraokePort::new(
         services
             .as_ref()
             .map(|services| Arc::clone(services.morph_analyzer()))
             .filter(|analyzer| analyzer.is_available()),
-        audio.as_ref().and_then(|audio| audio.audio()),
+        audio_display.clone(),
         lua_trust(cx),
         slow,
     );
+    let mut align_port = AlignPort::new(audio_display, slow);
     let fonts = cx
         .try_global::<MediaSessionHandle>()
         .map(|media| media.0.read(cx).font_environment().clone())
@@ -405,6 +407,7 @@ fn with_plugin_reach<R>(
             media_mux: Some(&mut media_mux_port),
             render: Some(&mut render_port),
             keyframes: Some(&mut keyframes_port),
+            align: Some(&mut align_port),
             karaoke: Some(&mut karaoke_port),
             effects: Some(&effects_port),
             typeset: Some(&effects_port),

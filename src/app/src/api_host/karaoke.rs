@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use hikari_api::{AlignRequest, AlignResult, KaraokeHost};
+use hikari_api::{AlignHost, AlignRequest, AlignResult, KaraokeHost};
 use hikari_audio_core::{
     DisplayAudio, Hyphenation, KaraokeCharClass, ReadingAnalyzer, ReadingWord,
 };
@@ -77,6 +77,40 @@ impl KaraokeHost for KaraokePort<'_> {
 
     fn lua_trust(&self) -> SharedLuaTrust {
         self.lua_trust.clone()
+    }
+
+    fn align(&mut self, request: &AlignRequest) -> AlignResult {
+        let wanted = Wanted::Align {
+            request: request.clone(),
+            audio: self.audio.clone(),
+        };
+        match self.slow.borrow_mut().ask(wanted) {
+            Some(Done::Align(result)) => result,
+            _ => AlignResult::default(),
+        }
+    }
+}
+
+pub(super) struct AlignPort<'a> {
+    audio: Option<Arc<DisplayAudio>>,
+    slow: &'a RefCell<SlowWork>,
+}
+
+impl<'a> AlignPort<'a> {
+    pub(super) fn new(audio: Option<Arc<DisplayAudio>>, slow: &'a RefCell<SlowWork>) -> Self {
+        Self { audio, slow }
+    }
+}
+
+impl AlignHost for AlignPort<'_> {
+    fn available_programs(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        for name in ["whisperx", "mfa"] {
+            if hikari_agent_catalog::program_on_path(name).is_some() {
+                found.push(name.to_owned());
+            }
+        }
+        found
     }
 
     fn align(&mut self, request: &AlignRequest) -> AlignResult {

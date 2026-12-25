@@ -36,8 +36,8 @@ use crate::media_mux_ops::{
     op_mux_cut, op_mux_plan, op_mux_run,
 };
 use crate::media_ops::{
-    op_audio_info, op_audio_peaks, op_media_active, op_video_colours, op_video_frame,
-    op_video_frame_at_time, op_video_frames, op_video_info, op_video_ink_bounds,
+    op_audio_info, op_audio_peaks, op_audio_silence_segments, op_media_active, op_video_colours,
+    op_video_frame, op_video_frame_at_time, op_video_frames, op_video_info, op_video_ink_bounds,
     op_video_keyframes, op_video_set_keyframes, op_video_time_of_frame,
 };
 use crate::nodes::{op_nodes_catalogue, op_nodes_validate};
@@ -50,6 +50,9 @@ use crate::problem_ops::{op_problems_clear, op_problems_fix, op_problems_list, o
 use crate::program_ops::{op_programs_run, op_programs_send, op_programs_start, op_programs_stop};
 use crate::registry::{API_VERSION, Api, ApiError, ApiResult, Caller, OpKind, err, errors, fail};
 use crate::skill_ops::{op_skills_list, op_skills_read};
+use crate::timing_ops::{
+    op_align_run, op_timing_apply_lead, op_timing_fix_overlaps, op_timing_snap_to_keyframes,
+};
 use crate::translation_ops::{op_translation_project, op_translation_project_write};
 use crate::typeset_ops::{
     op_typeset_apply, op_typeset_check, op_typeset_clip, op_typeset_drawing, op_typeset_hydra,
@@ -148,6 +151,7 @@ pub(crate) fn dispatch_operation(
         OpKind::VideoSetKeyframes => op_video_set_keyframes(api, host, caller, params),
         OpKind::AudioInfo => op_audio_info(host),
         OpKind::AudioPeaks => op_audio_peaks(host, params),
+        OpKind::AudioSilenceSegments => op_audio_silence_segments(host, params),
         OpKind::MediaActive => op_media_active(host),
         OpKind::MediaInspect => op_media_inspect(api, host, caller, params),
         OpKind::MediaExtractAudio => op_media_extract_audio(api, host, caller, params),
@@ -189,6 +193,10 @@ pub(crate) fn dispatch_operation(
         OpKind::FontsSearch => op_fonts_search(host, caller, params),
         OpKind::FontsCollect => op_fonts_collect(api, host, caller, params),
         OpKind::FontsAttach => op_fonts_attach(api, host, caller, params),
+        OpKind::TimingSnapToKeyframes => op_timing_snap_to_keyframes(api, host, caller, params),
+        OpKind::TimingFixOverlaps => op_timing_fix_overlaps(api, host, caller, params),
+        OpKind::TimingApplyLead => op_timing_apply_lead(api, host, caller, params),
+        OpKind::AlignRun => op_align_run(api, host, caller, params),
         OpKind::Delegate => {
             if let Some(delegate) = host.delegate.as_deref_mut()
                 && let Some(result) = delegate.handle(op, caller, params)

@@ -522,6 +522,9 @@ pub trait MediaHost {
     fn keyframes(&self) -> Option<Vec<i64>> {
         None
     }
+    fn keyframe_type(&self, _frame: i64) -> &'static str {
+        "keyframe"
+    }
     fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<VideoFrameData>;
     /// Frames shrunk where they are decoded, or the first frame that couldn't be; `None` when not offered.
     fn small_frames(
@@ -544,6 +547,9 @@ pub trait MediaHost {
         _buckets: usize,
     ) -> Result<AudioPeaks, AudioPeaksError> {
         Err(AudioPeaksError::Unavailable)
+    }
+    fn audio_rms_db(&self, _start_ms: i64, _end_ms: i64, _buckets: usize) -> Option<Vec<f64>> {
+        None
     }
 }
 
@@ -609,6 +615,20 @@ pub struct TemplatePreviewOutcome {
 pub trait KaraokeTemplaterHost {
     fn available(&self) -> bool;
     fn preview(&mut self, snapshot: &hikari_lua_protocol::MacroSnapshot) -> TemplatePreviewOutcome;
+}
+
+/// Host-provided external forced-alignment service for `align.run`.
+pub trait AlignHost {
+    fn available_programs(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn align(&mut self, _request: &AlignRequest) -> AlignResult {
+        AlignResult {
+            outcome: "missing".to_owned(),
+            message: "No external aligner is configured.".to_owned(),
+            words: Vec::new(),
+        }
+    }
 }
 
 pub trait KaraokeHost {
@@ -808,6 +828,7 @@ pub struct ApiHost<'a> {
     pub effects: Option<&'a dyn EffectsHost>,
     pub typeset: Option<&'a dyn TypesetHost>,
     pub fonts: Option<&'a dyn FontHost>,
+    pub align: Option<&'a mut dyn AlignHost>,
     pub karaoke: Option<&'a mut dyn KaraokeHost>,
     pub problems: Option<&'a mut Problems>,
     pub marks: Option<&'a mut RowMarks>,

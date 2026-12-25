@@ -415,6 +415,57 @@ impl MediaHost for MediaPort<'_> {
                 }
             })
     }
+
+    fn audio_rms_db(&self, start_ms: i64, end_ms: i64, buckets: usize) -> Option<Vec<f64>> {
+        const MAX_RMS_SAMPLES: i64 = 10_000_000;
+        if buckets == 0 || end_ms <= start_ms {
+            return None;
+        }
+        let audio = self.audio.as_ref()?.audio()?;
+        if !audio.finished() {
+            return None;
+        }
+        let rate = i128::from(audio.sample_rate().max(0));
+        if rate <= 0 {
+            return None;
+        }
+        let first = (i128::from(start_ms) * rate / 1000).max(0) as i64;
+        let span = i128::from(end_ms) - i128::from(start_ms);
+        let count_wide = (span * rate / 1000).max(1);
+        if count_wide > i128::from(MAX_RMS_SAMPLES) {
+            return None;
+        }
+        let count = count_wide as usize;
+        let mut raw = vec![0i16; count];
+        audio.read(first, &mut raw);
+        let mut out = Vec::with_capacity(buckets);
+        let buckets_wide = i128::from(buckets as i64);
+        for i in 0..buckets {
+            let from = (count_wide * i128::from(i as i64) / buckets_wide) as usize;
+            let to = ((count_wide * i128::from((i + 1) as i64) / buckets_wide) as usize)
+                .max(from + 1)
+                .min(count);
+            let slice = &raw[from..to];
+            if slice.is_empty() {
+                out.push(-96.0);
+                continue;
+            }
+            let sum_sq: f64 = slice
+                .iter()
+                .map(|&s| {
+                    let v = f64::from(s) / 32768.0;
+                    v * v
+                })
+                .sum();
+            let rms = (sum_sq / slice.len() as f64).sqrt();
+            if rms <= 0.0 {
+                out.push(-96.0);
+            } else {
+                out.push((20.0 * rms.log10()).clamp(-96.0, 0.0));
+            }
+        }
+        Some(out)
+    }
 }
 
 pub(super) struct RenderPort<'a> {

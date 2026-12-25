@@ -635,6 +635,76 @@ describe("McpServer io.modelcontextprotocol/tasks", () => {
         expect(sent.some((m) => m.method === Method.cancelRequest && (m.params as any)?.requestId === apiCall.id)).toBe(true);
     });
 
+    test("timing group discovery activates align_run and executes it over MCP tasks with progress and cancellation", async () => {
+        let alignAborted = false;
+        let resolveFirst!: (v: unknown) => void;
+        let calls = 0;
+        const { send, notified } = server({
+            "align.run": (_params: unknown, signal?: AbortSignal) => {
+                calls++;
+                if (calls === 1) {
+                    return new Promise((resolve) => {
+                        resolveFirst = resolve;
+                    });
+                }
+                return new Promise((_resolve, reject) => {
+                    signal?.addEventListener("abort", () => {
+                        alignAborted = true;
+                        reject(new RpcError(ErrorCode.requestCancelled, "cancelled"));
+                    }, { once: true });
+                });
+            },
+        });
+
+        const searched = await send(request(1, "tools/call", { name: "search_tools", arguments: { group: "timing" } }));
+        expect(searched.reply.result.structuredContent.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+            "align_run", "audio_silence_segments", "timing_apply_lead", "timing_fix_overlaps", "timing_snap_to_keyframes",
+        ]);
+        expect(searched.notifications).toEqual([{ jsonrpc: "2.0", method: "notifications/tools/list_changed" }]);
+
+        const created = await send(request(2, "tools/call", {
+            name: "align_run",
+            arguments: { program: "auto", dryRun: true },
+            task: { ttl: 60_000 },
+        }, { progressToken: "align-1" }));
+        const taskId = created.reply.result.task.taskId as string;
+        await Promise.resolve();
+        expect(notified.some((n) => n.message.method === "notifications/progress"
+            && (n.message.params as any).progressToken === "align-1"
+            && (n.message.params as any).progress === 0)).toBe(true);
+
+        const resultPromise = send(request(3, "tasks/result", { taskId }));
+        const payload = {
+            document: 1,
+            revision: 2,
+            program: "whisperx",
+            dryRun: true,
+            changed: true,
+            scannedCount: 1,
+            affectedCount: 1,
+            truncated: false,
+            words: [{ text: "hello", startMs: 1000, endMs: 1400 }],
+            changes: [{ line: 1, beforeStartMs: 900, beforeEndMs: 1500, afterStartMs: 1000, afterEndMs: 1400, matchedWords: 1 }],
+        };
+        resolveFirst(payload);
+        const completed = await resultPromise;
+        expect(completed.reply.result.structuredContent).toEqual(payload);
+        expect(notified.some((n) => n.message.method === "notifications/progress"
+            && (n.message.params as any).progressToken === "align-1"
+            && (n.message.params as any).progress === 1)).toBe(true);
+
+        const cancelTask = await send(request(4, "tools/call", {
+            name: "align_run",
+            arguments: { program: "auto" },
+            task: {},
+        }));
+        const cancelId = cancelTask.reply.result.task.taskId as string;
+        await Promise.resolve();
+        const cancelled = await send(request(5, "tasks/cancel", { taskId: cancelId }));
+        expect(cancelled.reply.result.status).toBe("cancelled");
+        expect(alignAborted).toBe(true);
+    });
+
     test("overlapping requests keep notifications isolated and inProcessServer receives async task notifications", async () => {
         const { source, active } = makeAsyncSource();
         const { mcp, send } = server({}, [source]);

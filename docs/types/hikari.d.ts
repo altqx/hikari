@@ -829,6 +829,14 @@ export interface VideoKeyframesParams {
     from?: number;
     /** Milliseconds. Default: the end. */
     to?: number;
+    /** Window start in milliseconds (alias for from). */
+    startMs?: number;
+    /** Window end in milliseconds (alias for to). */
+    endMs?: number;
+    /** Maximum keyframes to return (default 500). */
+    limit?: number;
+    /** Include ptsMs and type fields on each keyframe entry. */
+    includeDetails?: boolean;
 }
 
 /** The result of `video.keyframes`. */
@@ -836,6 +844,10 @@ export interface VideoKeyframesResult {
     keyframes: {
         frame: number;
         time: number;
+        /** Exact PTS timestamp in milliseconds. */
+        ptsMs?: number;
+        /** Keyframe classification. */
+        type?: "keyframe" | "scene_cut";
     }[];
     /** Every keyframe in the range; the first 500 are listed. */
     total: number;
@@ -894,10 +906,16 @@ export interface AudioInfoResult {
 
 /** The params of `audio.peaks`: The lowest and highest 16-bit sample in each of `buckets` equal slices of a time range. */
 export interface AudioPeaksParams {
-    start: number;
-    end: number;
+    start?: number;
+    end?: number;
     /** Default 256. */
     buckets?: number;
+    /** Window start in milliseconds (alias for start). */
+    startMs?: number;
+    /** Window end in milliseconds (alias for end). */
+    endMs?: number;
+    /** Include peakDb and rmsDb dBFS arrays in the result. */
+    includeDb?: boolean;
 }
 
 /** The result of `audio.peaks`. */
@@ -906,6 +924,10 @@ export interface AudioPeaksResult {
     end: number;
     min: number[];
     max: number[];
+    /** Per-bucket peak amplitude in dBFS (floor -96). */
+    peakDb?: number[];
+    /** Per-bucket RMS level in dBFS (floor -96). */
+    rmsDb?: number[];
 }
 
 /** The params of `files.list`: The files and folders the user granted this caller; with folder, also what that folder holds. */
@@ -3252,6 +3274,635 @@ export interface HssPatchResult {
     compiledLines?: number;
 }
 
+/** The params of `media.inspect`: Inspects the active video or a granted media file: container metadata, tracks, codecs, resolution, fps, duration, chapters, attachments, embedded subtitles and optional keyframes. */
+export interface MediaInspectParams {
+    /** A granted file handle. */
+    file?: string;
+    /** A granted folder handle. */
+    folder?: string;
+    /** A relative file path inside folder. */
+    path?: string;
+    /** Include active video keyframes when available. */
+    includeKeyframes?: boolean;
+    /** Include container chapters (default true). */
+    includeChapters?: boolean;
+}
+
+/** The result of `media.inspect`. */
+export interface MediaInspectResult {
+    source: string;
+    container: string;
+    title?: string | null;
+    durationMs?: number | null;
+    width?: number | null;
+    height?: number | null;
+    fps?: number | null;
+    tracks: {
+        id: number;
+        type: string;
+        codec: string;
+        name?: string;
+        language?: string;
+        default?: boolean;
+        forced?: boolean;
+        width?: number;
+        height?: number;
+        fps?: number;
+        sampleRate?: number;
+        channels?: number;
+        bytes?: number;
+    }[];
+    chapters: {
+        startMs: number;
+        endMs?: number | null;
+        title?: string;
+    }[];
+    attachments: {
+        id: number;
+        fileName: string;
+        contentType: string;
+        size: number;
+        description?: string;
+    }[];
+    embeddedSubtitles: {
+        id: number;
+        type: string;
+        codec: string;
+        name?: string;
+        language?: string;
+        default?: boolean;
+        forced?: boolean;
+    }[];
+    keyframes?: number[];
+}
+
+/** The params of `media.extract_audio`: Extracts a bounded time range (up to 20 minutes) of audio into the confined ai/clips/ scratch store as WAV, MP3 or Opus. */
+export interface MediaExtractAudioParams {
+    /** Clip start timestamp in milliseconds. */
+    startMs: number;
+    /** Clip end timestamp in milliseconds. */
+    endMs: number;
+    /** Output audio format (default wav). */
+    format?: "wav" | "mp3" | "opus";
+    /** Zero-based audio stream index. */
+    track?: number;
+    /** Optional output sample rate in Hz. */
+    sampleRate?: number;
+    /** Optional channel count (1 or 2). */
+    channels?: number;
+    /** Include base64 audio bytes when clip size is at most 8 MiB. */
+    inlineAudio?: boolean;
+    /** Optional granted media file handle. */
+    file?: string;
+    /** Optional granted folder handle. */
+    folder?: string;
+    /** Relative media path inside folder. */
+    path?: string;
+}
+
+/** The result of `media.extract_audio`. */
+export interface MediaExtractAudioResult {
+    clipId: string;
+    uri: string;
+    mimeType: string;
+    durationMs: number;
+    bytes: number;
+    format: "wav" | "mp3" | "opus";
+    data?: string;
+}
+
+/** The params of `mux.plan`: Dry-runs a Matroska/WebM mux or cut plan with font collection, track selection and exact mkvmerge argv without writing files. */
+export interface MuxPlanParams {
+    /** Optional granted output folder handle. */
+    folder?: string;
+    /** Optional relative output .mkv/.webm path inside folder. */
+    path?: string;
+    /** Subtitle Document to include (defaults to active). */
+    document?: DocumentId;
+    /** Optional granted source video file handle. */
+    videoFile?: string;
+    /** Optional granted folder handle for the source video. */
+    videoFolder?: string;
+    /** Relative source video path inside videoFolder. */
+    videoPath?: string;
+    /** BCP 47 / ISO 639 subtitle track language. */
+    subtitleLanguage?: string;
+    /** Subtitle track name. */
+    subtitleName?: string;
+    /** Output Matroska segment title. */
+    title?: string;
+    /** Collect and attach fonts used by the subtitles (default true). */
+    includeFonts?: boolean;
+    /** Chapter source selection. */
+    chapters?: "video" | "none";
+    /** Optional cut start timestamp in milliseconds. */
+    startMs?: number;
+    /** Optional cut end timestamp in milliseconds. */
+    endMs?: number;
+    /** Optional mkvmerge --split expression. */
+    split?: string;
+    /** Keep existing subtitle tracks from source video. */
+    keepSourceSubtitles?: boolean;
+    /** Explicit source track IDs to keep. */
+    trackIds?: number[];
+}
+
+/** The result of `mux.plan`. */
+export interface MuxPlanResult {
+    outputPath: string;
+    container: string;
+    sourceContainer?: string;
+    isCut: boolean;
+    split?: string | null;
+    tracks: {
+        sourceTrackId: number;
+        type: string;
+        codec: string;
+        keep: boolean;
+        fromSource: boolean;
+        language?: string;
+        name?: string;
+    }[];
+    attachments: {
+        name: string;
+        mimeType: string;
+        isFont: boolean;
+        keep: boolean;
+    }[];
+    missingFonts: string[];
+    warnings: string[];
+    argv: string[];
+}
+
+/** The params of `mux.cut`: Cuts and muxes a lossless Matroska/WebM segment (mkvmerge --split parts:<start>-<end>) with active subtitles and collected fonts into a granted writable folder. */
+export interface MuxCutParams {
+    /** Granted writable output folder handle. */
+    folder: string;
+    /** Relative output .mkv/.webm path inside folder. */
+    path: string;
+    /** Segment start timestamp in milliseconds. */
+    startMs: number;
+    /** Segment end timestamp in milliseconds. */
+    endMs: number;
+    /** Subtitle Document to include (defaults to active). */
+    document?: DocumentId;
+    /** Optional granted source video file handle. */
+    videoFile?: string;
+    /** Optional granted folder handle for the source video. */
+    videoFolder?: string;
+    /** Relative source video path inside videoFolder. */
+    videoPath?: string;
+    /** BCP 47 / ISO 639 subtitle track language. */
+    subtitleLanguage?: string;
+    /** Subtitle track name. */
+    subtitleName?: string;
+    /** Output Matroska segment title. */
+    title?: string;
+    /** Collect and attach fonts used by the subtitles (default true). */
+    includeFonts?: boolean;
+    /** Chapter source selection. */
+    chapters?: "video" | "none";
+    /** Keep existing subtitle tracks from source video. */
+    keepSourceSubtitles?: boolean;
+    /** Explicit source track IDs to keep. */
+    trackIds?: number[];
+    /** Allow replacing an existing output file (default false). */
+    overwrite?: boolean;
+}
+
+/** The result of `mux.cut`. */
+export interface MuxCutResult {
+    outputPath: string;
+    outputs: string[];
+    bytes: number;
+    durationMs?: number;
+    split?: string;
+    warnings: string[];
+    crc32?: string | null;
+    trackCount: number;
+    attachmentCount: number;
+}
+
+/** The params of `mux.run`: Runs a verified atomic Matroska/WebM mux with active subtitles and collected fonts into a granted writable folder. */
+export interface MuxRunParams {
+    /** Granted writable output folder handle. */
+    folder: string;
+    /** Relative output .mkv/.webm path inside folder. */
+    path: string;
+    /** Subtitle Document to include (defaults to active). */
+    document?: DocumentId;
+    /** Optional granted source video file handle. */
+    videoFile?: string;
+    /** Optional granted folder handle for the source video. */
+    videoFolder?: string;
+    /** Relative source video path inside videoFolder. */
+    videoPath?: string;
+    /** BCP 47 / ISO 639 subtitle track language. */
+    subtitleLanguage?: string;
+    /** Subtitle track name. */
+    subtitleName?: string;
+    /** Output Matroska segment title. */
+    title?: string;
+    /** Collect and attach fonts used by the subtitles (default true). */
+    includeFonts?: boolean;
+    /** Chapter source selection. */
+    chapters?: "video" | "none";
+    /** Optional cut start timestamp in milliseconds. */
+    startMs?: number;
+    /** Optional cut end timestamp in milliseconds. */
+    endMs?: number;
+    /** Optional mkvmerge --split expression. */
+    split?: string;
+    /** Keep existing subtitle tracks from source video. */
+    keepSourceSubtitles?: boolean;
+    /** Explicit source track IDs to keep. */
+    trackIds?: number[];
+    /** Allow replacing an existing output file (default false). */
+    overwrite?: boolean;
+}
+
+/** The result of `mux.run`. */
+export interface MuxRunResult {
+    outputPath: string;
+    outputs: string[];
+    bytes: number;
+    durationMs?: number;
+    split?: string;
+    warnings: string[];
+    crc32?: string | null;
+    trackCount: number;
+    attachmentCount: number;
+}
+
+/** The params of `media.burn_clip`: Hardsubs a bounded preview clip (up to 60 s default, 180 s max) into ai/clips/ using HikariSub's exact libass/VSFilterMod viewport renderer or the clean ASCII-staged ffmpeg libass fast path. */
+export interface MediaBurnClipParams {
+    /** Clip start timestamp in milliseconds. */
+    startMs: number;
+    /** Clip end timestamp in milliseconds. */
+    endMs: number;
+    /** Optional duration cap override up to 180000 ms (default 60000). */
+    maxDurationMs?: number;
+    /** Subtitle Document to burn (defaults to active). */
+    document?: DocumentId;
+    /** Burn only this Line when given. */
+    line?: LineId;
+    /** Subtitle renderer to use (default active). */
+    renderer?: "active" | "libass" | "vsfiltermod" | "ffmpeg-libass";
+    /** exact pipes HikariSub's renderer into ffmpeg for 100% viewport parity; fast uses ASCII-staged ffmpeg ass filter (libass only). */
+    mode?: "exact" | "fast";
+    /** Output container format (default mp4). */
+    format?: "mp4" | "webm";
+    /** Maximum output height in pixels (default 720). */
+    maxHeight?: number;
+    /** Include sliced source audio in the clip (default true). */
+    includeAudio?: boolean;
+    /** Optional granted video file handle. */
+    file?: string;
+    /** Optional granted folder handle. */
+    folder?: string;
+    /** Relative video path inside folder. */
+    path?: string;
+}
+
+/** The result of `media.burn_clip`. */
+export interface MediaBurnClipResult {
+    clipId: string;
+    uri: string;
+    mimeType: string;
+    durationMs: number;
+    bytes: number;
+    width?: number;
+    height?: number;
+    fps?: number;
+    renderer: string;
+    mode: "exact" | "fast";
+    format: "mp4" | "webm";
+}
+
+/** The params of `clips.list`: Lists clips currently stored in the confined ai/clips/ scratch store. */
+export type ClipsListParams = Record<string, never>;
+
+/** The result of `clips.list`. */
+export interface ClipsListResult {
+    clips: {
+        clipId: string;
+        uri: string;
+        mimeType: string;
+        durationMs: number;
+        bytes: number;
+        renderer?: string;
+        width?: number;
+        height?: number;
+    }[];
+}
+
+/** The params of `clips.read`: Reads a clip from the confined ai/clips/ scratch store by clipId as base64. */
+export interface ClipsReadParams {
+    /** Clip identifier from ai/clips/. */
+    clipId: string;
+}
+
+/** The result of `clips.read`. */
+export interface ClipsReadResult {
+    clipId: string;
+    uri: string;
+    mimeType: string;
+    durationMs: number;
+    bytes: number;
+    renderer?: string;
+    width?: number;
+    height?: number;
+    data: string;
+}
+
+/** The params of `audio.silence_segments`: Detects speech and silence intervals over a time window from the open audio peak pyramid. */
+export interface AudioSilenceSegmentsParams {
+    /** Window start in milliseconds; defaults to 0. */
+    startMs?: number;
+    /** Window end in milliseconds; defaults to audio duration. */
+    endMs?: number;
+    /** Silence threshold in dBFS; defaults to -40. */
+    thresholdDb?: number;
+    /** Minimum silence interval duration in milliseconds; defaults to 300. */
+    minSilenceMs?: number;
+    /** Minimum speech interval duration in milliseconds; defaults to 100. */
+    minSpeechMs?: number;
+    /** Analysis bucket duration in milliseconds; defaults to 20. */
+    windowMs?: number;
+    /** Filter returned segments; defaults to all. */
+    kind?: "all" | "silence" | "speech";
+    /** Maximum segments to return; defaults to 500. */
+    limit?: number;
+}
+
+/** The result of `audio.silence_segments`. */
+export interface AudioSilenceSegmentsResult {
+    startMs: number;
+    endMs: number;
+    thresholdDb: number;
+    minSilenceMs: number;
+    minSpeechMs: number;
+    windowMs: number;
+    segments: {
+        kind: "silence" | "speech";
+        startMs: number;
+        endMs: number;
+        durationMs: number;
+        peakDb: number;
+        rmsDb: number;
+    }[];
+    total: number;
+    truncated: boolean;
+}
+
+/** The params of `timing.snap_to_keyframes`: Snaps selected or filtered Lines to nearby video keyframes within configurable lead-in, lead-out, and max-snap thresholds in one atomic undo step. */
+export interface TimingSnapToKeyframesParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional concurrency check against the current revision. */
+    revision?: Revision;
+    /** History and AI review label for the undo step. */
+    name?: string;
+    /** Preview changes without modifying the Document; defaults to false. */
+    dryRun?: boolean;
+    /** Explicit Line ids to target. */
+    lines?: LineId[];
+    /** Target selected Lines or all Lines when lines is omitted. */
+    scope?: "selected" | "all";
+    /** Optional style names filter. */
+    styles?: string[];
+    /** Optional actor names filter. */
+    actors?: string[];
+    /** Include commented Lines; defaults to false. */
+    includeComments?: boolean;
+    /** Only include Lines overlapping at or after this millisecond timestamp. */
+    startMs?: number;
+    /** Only include Lines overlapping at or before this millisecond timestamp. */
+    endMs?: number;
+    /** Symmetric default keyframe snap distance in ms; defaults to 250. */
+    maxSnapMs?: number;
+    /** Max ms before start to snap; defaults to maxSnapMs. */
+    beforeStartMs?: number;
+    /** Max ms after start to snap; defaults to maxSnapMs. */
+    afterStartMs?: number;
+    /** Max ms before end to snap; defaults to maxSnapMs. */
+    beforeEndMs?: number;
+    /** Max ms after end to snap; defaults to maxSnapMs. */
+    afterEndMs?: number;
+    /** Extra lead-in search window before start in ms; defaults to 0. */
+    leadInMs?: number;
+    /** Extra lead-out search window after end in ms; defaults to 0. */
+    leadOutMs?: number;
+    /** Which edges to snap; defaults to both. */
+    edges?: "both" | "start" | "end";
+    /** Minimum preserved Line duration in ms; defaults to 100. */
+    minDurationMs?: number;
+}
+
+/** The result of `timing.snap_to_keyframes`. */
+export interface TimingSnapToKeyframesResult {
+    document: DocumentId;
+    revision: Revision;
+    dryRun: boolean;
+    changed: boolean;
+    scannedCount: number;
+    affectedCount: number;
+    snappedStarts: number;
+    snappedEnds: number;
+    truncated: boolean;
+    changes: {
+        line: LineId;
+        beforeStartMs: number;
+        beforeEndMs: number;
+        afterStartMs: number;
+        afterEndMs: number;
+        startKeyframe?: number;
+        endKeyframe?: number;
+    }[];
+}
+
+/** The params of `timing.fix_overlaps`: Resolves unintentional dialogue overlaps across selected or filtered Lines in one atomic undo step. */
+export interface TimingFixOverlapsParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional concurrency check against the current revision. */
+    revision?: Revision;
+    /** History and AI review label for the undo step. */
+    name?: string;
+    /** Preview changes without modifying the Document; defaults to false. */
+    dryRun?: boolean;
+    /** Explicit Line ids to target. */
+    lines?: LineId[];
+    /** Target selected Lines or all Lines when lines is omitted. */
+    scope?: "selected" | "all";
+    /** Optional style names filter. */
+    styles?: string[];
+    /** Optional actor names filter. */
+    actors?: string[];
+    /** Include commented Lines; defaults to false. */
+    includeComments?: boolean;
+    /** Only include Lines overlapping at or after this millisecond timestamp. */
+    startMs?: number;
+    /** Only include Lines overlapping at or before this millisecond timestamp. */
+    endMs?: number;
+    /** Overlap resolution strategy; defaults to trim_previous. */
+    strategy?: "trim_previous" | "trim_next" | "midpoint" | "shift_next";
+    /** Minimum gap to enforce between consecutive Lines in ms; defaults to 0. */
+    minGapMs?: number;
+    /** Only fix overlaps up to this duration in ms, leaving larger simultaneous overlaps untouched. */
+    maxOverlapMs?: number;
+    /** Minimum preserved Line duration in ms; defaults to 100. */
+    minDurationMs?: number;
+    /** Only resolve overlaps between Lines sharing the same style; defaults to false. */
+    sameStyleOnly?: boolean;
+    /** Only resolve overlaps on the same layer; defaults to true. */
+    sameLayerOnly?: boolean;
+}
+
+/** The result of `timing.fix_overlaps`. */
+export interface TimingFixOverlapsResult {
+    document: DocumentId;
+    revision: Revision;
+    dryRun: boolean;
+    changed: boolean;
+    scannedCount: number;
+    overlapsFound: number;
+    overlapsFixed: number;
+    overlapsSkipped: number;
+    affectedCount: number;
+    truncated: boolean;
+    changes: {
+        line: LineId;
+        beforeStartMs: number;
+        beforeEndMs: number;
+        afterStartMs: number;
+        afterEndMs: number;
+    }[];
+}
+
+/** The params of `timing.apply_lead`: Applies lead-in, lead-out, minimum gap enforcement, gap closing, or uniform time shift across selected or filtered Lines in one atomic undo step. */
+export interface TimingApplyLeadParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional concurrency check against the current revision. */
+    revision?: Revision;
+    /** History and AI review label for the undo step. */
+    name?: string;
+    /** Preview changes without modifying the Document; defaults to false. */
+    dryRun?: boolean;
+    /** Explicit Line ids to target. */
+    lines?: LineId[];
+    /** Target selected Lines or all Lines when lines is omitted. */
+    scope?: "selected" | "all";
+    /** Optional style names filter. */
+    styles?: string[];
+    /** Optional actor names filter. */
+    actors?: string[];
+    /** Include commented Lines; defaults to false. */
+    includeComments?: boolean;
+    /** Only include Lines overlapping at or after this millisecond timestamp. */
+    startMs?: number;
+    /** Only include Lines overlapping at or before this millisecond timestamp. */
+    endMs?: number;
+    /** Milliseconds to extend start earlier (negative trims later); defaults to 0. */
+    leadInMs?: number;
+    /** Milliseconds to extend end later (negative trims earlier); defaults to 0. */
+    leadOutMs?: number;
+    /** Uniform shift applied to both start and end in ms; defaults to 0. */
+    shiftMs?: number;
+    /** Minimum gap to enforce between consecutive Lines in ms. */
+    minGapMs?: number;
+    /** Close gaps between consecutive Lines up to this duration in ms. */
+    maxGapCloseMs?: number;
+    /** Clamp lead-in and lead-out against non-overlapping neighbours; defaults to true. */
+    preventOverlaps?: boolean;
+    /** Minimum preserved Line duration in ms; defaults to 100. */
+    minDurationMs?: number;
+    /** Adjust \move, \t, and \fad tag timings when lead-in shifts line start; defaults to false. */
+    shiftTagTimes?: boolean;
+}
+
+/** The result of `timing.apply_lead`. */
+export interface TimingApplyLeadResult {
+    document: DocumentId;
+    revision: Revision;
+    dryRun: boolean;
+    changed: boolean;
+    scannedCount: number;
+    affectedCount: number;
+    truncated: boolean;
+    changes: {
+        line: LineId;
+        beforeStartMs: number;
+        beforeEndMs: number;
+        afterStartMs: number;
+        afterEndMs: number;
+    }[];
+}
+
+/** The params of `align.run`: Runs a configured external forced aligner (WhisperX or MFA) off the UI thread with cancellation, dry-run preview, and single-step atomic undo commit. */
+export interface AlignRunParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Optional concurrency check against the current revision. */
+    revision?: Revision;
+    /** History and AI review label for the undo step. */
+    name?: string;
+    /** Preview changes without modifying the Document; defaults to false. */
+    dryRun?: boolean;
+    /** Explicit Line ids to target. */
+    lines?: LineId[];
+    /** Target selected Lines or all Lines when lines is omitted. */
+    scope?: "selected" | "all";
+    /** Optional style names filter. */
+    styles?: string[];
+    /** Optional actor names filter. */
+    actors?: string[];
+    /** Include commented Lines; defaults to false. */
+    includeComments?: boolean;
+    /** Only include Lines overlapping at or after this millisecond timestamp. */
+    startMs?: number;
+    /** Only include Lines overlapping at or before this millisecond timestamp. */
+    endMs?: number;
+    /** External aligner binary to invoke; defaults to auto. */
+    program?: "auto" | "whisperx" | "mfa";
+    /** WhisperX language code such as ja or en. */
+    language?: string;
+    /** MFA pronunciation dictionary name. */
+    dictionary?: string;
+    /** MFA acoustic model name. */
+    acousticModel?: string;
+    /** Optional padding added before start and after end in ms; defaults to 0. */
+    paddingMs?: number;
+    /** Minimum preserved Line duration in ms; defaults to 100. */
+    minDurationMs?: number;
+}
+
+/** The result of `align.run`. */
+export interface AlignRunResult {
+    document: DocumentId;
+    revision: Revision;
+    program: "whisperx" | "mfa";
+    dryRun: boolean;
+    changed: boolean;
+    scannedCount: number;
+    affectedCount: number;
+    truncated: boolean;
+    words: {
+        text: string;
+        startMs: number;
+        endMs: number;
+    }[];
+    changes: {
+        line: LineId;
+        beforeStartMs: number;
+        beforeEndMs: number;
+        afterStartMs: number;
+        afterEndMs: number;
+        matchedWords?: number;
+    }[];
+}
+
 /** Every Hikari API operation: a method of its own name, with its params and result. */
 export interface Operations {
     "documents.list": { params: DocumentsListParams; result: DocumentsListResult };
@@ -3395,6 +4046,19 @@ export interface Operations {
     "media.active": { params: MediaActiveParams; result: MediaActiveResult };
     "hss.check": { params: HssCheckParams; result: HssCheckResult };
     "hss.patch": { params: HssPatchParams; result: HssPatchResult };
+    "media.inspect": { params: MediaInspectParams; result: MediaInspectResult };
+    "media.extract_audio": { params: MediaExtractAudioParams; result: MediaExtractAudioResult };
+    "mux.plan": { params: MuxPlanParams; result: MuxPlanResult };
+    "mux.cut": { params: MuxCutParams; result: MuxCutResult };
+    "mux.run": { params: MuxRunParams; result: MuxRunResult };
+    "media.burn_clip": { params: MediaBurnClipParams; result: MediaBurnClipResult };
+    "clips.list": { params: ClipsListParams; result: ClipsListResult };
+    "clips.read": { params: ClipsReadParams; result: ClipsReadResult };
+    "audio.silence_segments": { params: AudioSilenceSegmentsParams; result: AudioSilenceSegmentsResult };
+    "timing.snap_to_keyframes": { params: TimingSnapToKeyframesParams; result: TimingSnapToKeyframesResult };
+    "timing.fix_overlaps": { params: TimingFixOverlapsParams; result: TimingFixOverlapsResult };
+    "timing.apply_lead": { params: TimingApplyLeadParams; result: TimingApplyLeadResult };
+    "align.run": { params: AlignRunParams; result: AlignRunResult };
 }
 
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
