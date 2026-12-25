@@ -250,13 +250,15 @@ mod tests {
             .verified_commits(&github_repo, &[a.clone(), b.clone(), c.clone(), d.clone()])
             .unwrap();
         assert_eq!(found, HashSet::from([a.clone()]));
-        let reqs = github_reqs.lock().unwrap();
-        assert_eq!(reqs.len(), 1);
-        assert_eq!(reqs[0].url, "https://api.github.com/graphql");
-        let sent: Value = serde_json::from_slice(reqs[0].body.as_deref().unwrap()).unwrap();
-        let query = sent["query"].as_str().unwrap();
-        assert!(query.contains(&format!("c0: object(oid: \"{a}\")")));
-        assert!(query.contains("signature { isValid }"));
+        {
+            let reqs = github_reqs.lock().unwrap();
+            assert_eq!(reqs.len(), 1);
+            assert_eq!(reqs[0].url, "https://api.github.com/graphql");
+            let sent: Value = serde_json::from_slice(reqs[0].body.as_deref().unwrap()).unwrap();
+            let query = sent["query"].as_str().unwrap();
+            assert!(query.contains(&format!("c0: object(oid: \"{a}\")")));
+            assert!(query.contains("signature { isValid }"));
+        }
 
         let gitlab_repo = parse_remote_url("https://gitlab.com/team/sub/show.git").unwrap();
         let batch_commits: Vec<String> = (0..12).map(|i| format!("{i:040x}")).collect();
