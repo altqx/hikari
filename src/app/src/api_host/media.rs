@@ -188,6 +188,44 @@ impl MediaHost for MediaPort<'_> {
         (width / divisor, height / divisor)
     }
 
+    fn video_path(&self) -> Option<String> {
+        self.video
+            .as_ref()
+            .map(|video| video.path.to_string_lossy().into_owned())
+    }
+
+    fn video_fps(&self) -> Option<f64> {
+        self.video
+            .as_ref()
+            .map(|video| video.meta.fps)
+            .filter(|fps| fps.is_finite() && *fps > 0.0)
+    }
+
+    fn video_frame_count(&self) -> Option<u64> {
+        self.video
+            .as_ref()
+            .and_then(|video| u64::try_from(video.meta.frame_count).ok())
+    }
+
+    fn video_duration_ms(&self) -> Option<i64> {
+        let video = self.video.as_ref()?;
+        let count = u64::try_from(video.meta.frame_count).ok()?;
+        let last = count.checked_sub(1)?;
+        let last_ms = video.start_ms(last)?;
+        let frame_ms = if video.meta.fps.is_finite() && video.meta.fps > 0.0 {
+            (1000.0 / video.meta.fps).round() as i64
+        } else {
+            0
+        };
+        Some(last_ms.saturating_add(frame_ms))
+    }
+
+    fn subtitle_renderer(&self) -> Option<String> {
+        self.video
+            .as_ref()
+            .map(|video| video.live.active_subtitle_provider_name())
+    }
+
     fn frame_shown(&self) -> u64 {
         self.slow.borrow_mut().frame_shown(|| {
             self.video

@@ -143,6 +143,8 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `fonts.search` | read | 1 | 0.1.0 | Searches available system, project, and attached fonts by family substring, script or text coverage, weight, italic, and classification traits, returning bounded ranked results. |
 | `fonts.collect` | write | 1 | 0.1.0 | Collects required fonts for the active Document or named families into a confined workspace project font directory, staging writes through AI review when reviewed. |
 | `fonts.attach` | write | 1 | 0.1.0 | Attaches discovered or workspace-confined font files to the active Document and/or prunes unused or named font attachments in a single atomic undo step recorded in AI review. |
+| `hss.inspect` | read | 1 | 0.1.0 | The live serialized .hss source, parsed blocks, and compile diagnostics of an open Document. |
+| `media.active` | read | 1 | 0.1.0 | Active video and audio state: path, resolution, fps, duration, streams, keyframes, and subtitle renderer. |
 
 ### `documents.list`
 
@@ -3407,6 +3409,73 @@ Attaches discovered or workspace-confined font files to the active Document and/
 | `skipped[].reason` | string | yes |  |
 | `missingFamilies` | array of string | yes |  |
 | `warnings` | array of string | yes |  |
+
+### `hss.inspect`
+
+Read. Since version 1.
+
+The live serialized .hss source, parsed blocks, and compile diagnostics of an open Document.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `isHss` | boolean | yes |  |
+| `source` | string or null | yes |  |
+| `blocks` | array of [Block](#block) | yes |  |
+| `diagnostics` | array of objects | yes |  |
+| `diagnostics[].severity` | one of `error`, `warning` or `info` | yes |  |
+| `diagnostics[].kind` | string | yes |  |
+| `diagnostics[].message` | string | yes |  |
+| `diagnostics[].file` | string |  |  |
+| `diagnostics[].line` | integer |  | At least 1. |
+| `diagnostics[].column` | integer |  | At least 1. |
+
+### `media.active`
+
+Read. Since version 1.
+
+Active video and audio state: path, resolution, fps, duration, streams, keyframes, and subtitle renderer.
+
+**Parameters**: none.
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `video` | object | yes |  |
+| `video.open` | boolean | yes |  |
+| `video.path` | string |  |  |
+| `video.width` | integer |  | At least 1. |
+| `video.height` | integer |  | At least 1. |
+| `video.aspect` | array of integer |  | 2 to 2 items. |
+| `video.fps` | number |  |  |
+| `video.frameCount` | integer |  | At least 0. |
+| `video.duration` | integer |  | At least 0. |
+| `video.frameShown` | integer |  | At least 0. |
+| `video.keyframes` | array of integer |  |  |
+| `video.renderer` | string |  |  |
+| `video.streams` | array of objects | yes |  |
+| `video.streams[].index` | integer | yes | At least 0. |
+| `video.streams[].kind` | string | yes |  |
+| `video.streams[].codec` | string |  |  |
+| `video.streams[].language` | string |  |  |
+| `video.streams[].title` | string |  |  |
+| `audio` | object | yes |  |
+| `audio.open` | boolean | yes |  |
+| `audio.ready` | boolean |  |  |
+| `audio.path` | string |  |  |
+| `audio.duration` | integer |  | At least 0. |
+| `audio.sampleRate` | integer |  | At least 1. |
+| `audio.channels` | integer |  | At least 1. |
 
 ## Events
 

@@ -2948,6 +2948,62 @@ export type FontsAttachResult = {
     warnings: string[];
 };
 
+/** The live serialized .hss source, parsed blocks, and compile diagnostics of an open Document. */
+export type HssInspectParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+};
+
+export type HssInspectResult = {
+    document: DocumentId;
+    revision: Revision;
+    isHss: boolean;
+    source: string | null;
+    blocks: Block[];
+    diagnostics: ({
+        severity: "error" | "warning" | "info";
+        kind: string;
+        message: string;
+        file?: string;
+        line?: number;
+        column?: number;
+    })[];
+};
+
+/** Active video and audio state: path, resolution, fps, duration, streams, keyframes, and subtitle renderer. */
+export type MediaActiveParams = Record<string, never>;
+
+export type MediaActiveResult = {
+    video: {
+        open: boolean;
+        path?: string;
+        width?: number;
+        height?: number;
+        aspect?: number[];
+        fps?: number;
+        frameCount?: number;
+        duration?: number;
+        frameShown?: number;
+        keyframes?: number[];
+        renderer?: string;
+        streams: ({
+            index: number;
+            kind: string;
+            codec?: string;
+            language?: string;
+            title?: string;
+        })[];
+    };
+    audio: {
+        open: boolean;
+        ready?: boolean;
+        path?: string;
+        duration?: number;
+        sampleRate?: number;
+        channels?: number;
+    };
+};
+
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
 export type ProjectChangedEvent = {
     project: Project;
@@ -3185,6 +3241,8 @@ export interface Operations {
     "fonts.search": { access: "read"; params: FontsSearchParams; result: FontsSearchResult };
     "fonts.collect": { access: "write"; params: FontsCollectParams; result: FontsCollectResult };
     "fonts.attach": { access: "write"; params: FontsAttachParams; result: FontsAttachResult };
+    "hss.inspect": { access: "read"; params: HssInspectParams; result: HssInspectResult };
+    "media.active": { access: "read"; params: MediaActiveParams; result: MediaActiveResult };
 }
 
 export type OperationName = keyof Operations;

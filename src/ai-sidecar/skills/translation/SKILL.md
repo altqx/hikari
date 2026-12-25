@@ -1,28 +1,28 @@
 ---
 name: translation
-description: Translating subtitles from one language to another, or checking a translation. Use it to translate Lines, to keep names, terms and the way each character speaks consistent, to keep override tags and line breaks in place, and to keep each Line short enough to read in its time.
+description: Translating subtitles from one language to another, or checking a translation with Honya project glossaries and character bibles. Use it to translate Lines, keep names, terms and character voice consistent, preserve ASS override tags and line breaks, and keep lines readable within CPS limits.
 ---
 
 # Translation
 
-A subtitle translation carries the meaning, tone and register of each Line in words a viewer can read before the Line ends.
+A subtitle translation carries meaning, tone, and character voice in words a viewer can comfortably read in the Line's duration. See [Honya workflow & tag transfer](references/honya-workflow.md) for glossary locks, character sheets, and tag placement rules.
 
 ## Steps
 
-1. **Read before you translate.** Read the Lines around the ones you translate, with `lines_list`, so you know who speaks to whom and what came before. The Actor field often names the speaker.
-2. **Gather the terms.** Note the names, places, titles and repeated phrases, and how earlier Lines translated them. Ask the user when a choice matters and the earlier Lines don't settle it, such as whether to keep honorifics.
-3. **Translate in passes** of a scene or about 50 Lines, each as one `document_apply` named for the user, such as "Translated Lines 1–48".
-   - In Translation mode each Line has `text`, the original, and `translation`; write only `translation`.
-   - Otherwise replace `text`, unless the user asks to keep the original as a Comment Line.
-4. **Check the pass.** Read the Lines again for terms used two ways, Lines that are too long, and tags out of place.
+1. **Load project references and scene context.**
+   - Activate `translate` via `search_tools` and call `translation_project` to read `PROJECT.md`, `GLOSSARY.md`, `CHARACTERS.md`, and `STYLE.md` when a Honya folder is linked.
+   - Read surrounding Lines with `lines_list` (noting `actor` / `speaker` and earlier translated episodes/scenes) before translating.
+2. **Lock terms and voice.** Enforce every `hard_locked`, `forbidden`, and `do_not_translate` glossary rule. Match each character's established pronouns, register, honorifics, and verbal habits; ask the user when an unsettled choice matters.
+3. **Translate in scene passes** (30–60 Lines per atomic `document_apply` named for the user, e.g. `"Translated Lines 1–48"`):
+   - In Translation mode (`translation` field active), write ONLY `translation` and leave `text` (the source) untouched; mark genuinely uncertain lines `unconfirmed: true`.
+   - Otherwise replace `text`, unless the user asks to preserve the original as a Comment Line.
+4. **Audit the pass.** Re-read translated Lines to verify glossary consistency, character voice, CPS/line-length bounds, and intact ASS tags and `\N` breaks.
 
 ## Rules
 
-- Keep every `{…}` override block, and put it before the words it belongs to in the translation. Keep `\N` breaks, moving them to a natural place in the new text.
-- Keep the text short: about 17 characters a second, and two rows of about 42 characters at most. Shorten wording before you split a Line or change its times.
-- Never change times, Styles, Actors or Effects, unless the user asks.
-- Leave Comment Lines, karaoke template Lines and Lines in another language than the source as they are.
-- Translate signs and songs only when the user asks; they often need typesetting or timing too.
-- Keep each character's voice: formal or casual, short or long-winded, a dialect or a verbal habit.
-- Translate what is meant, not word for word: idioms, jokes and wordplay get an equivalent that works in the target language.
-- Don't add notes or explanations to the Lines. Tell the user about a hard choice in your answer instead.
+- Keep every `{...}` override block verbatim and place it immediately before the corresponding words in the target language. Keep `\N` breaks at natural phrase boundaries.
+- Target ≤ 17–20 CPS and at most 2 rows of ~42 characters; tighten wording before ever changing timings.
+- Never alter `start`, `end`, `style`, `actor`, or `effect` unless asked.
+- Leave Comment Lines, karaoke template/code Lines, generated Lines, and non-source-language Lines untouched.
+- Translate onscreen signs and songs only when asked (they usually need typesetting or timing too).
+- Translate idioms, jokes, and wordplay into natural target-language equivalents; report tricky choices in your reply instead of embedding notes inside subtitle text.

@@ -1669,6 +1669,14 @@ impl LiveVideoFrameSource {
         )
     }
 
+    pub fn active_subtitle_provider_name(&self) -> String {
+        self.subtitle_providers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active
+            .clone()
+    }
+
     /// Makes `factory` selectable as the subtitle renderer `name`.
     pub fn add_subtitle_provider(&self, name: &str, factory: Arc<dyn SubtitleRendererFactory>) {
         let mut providers = self

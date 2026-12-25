@@ -61,12 +61,12 @@ pub use host::{
     AudioPeaks, AudioPeaksError, AutomationHost, CommandHost, CommandState, DialogAnswer,
     DialogControlInfo, DocumentHost, EffectsHost, FileHost, FontHost, FormatInfo, GitHost,
     KaraokeHost, KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo,
-    MacroRequest, MacroStart, MediaHost, OperationDelegate, OverlayFrame, PanelHost, PanelState,
-    PixelRect, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState,
-    PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost,
-    SettingInfo, SettingRefusal, SettingsHost, SmallFrames, StagedFile, StatusItemChange,
-    StatusItemSet, TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData,
-    VideoFrameRequest, WorkspaceDocument,
+    MacroRequest, MacroStart, MediaHost, MediaStreamInfo, OperationDelegate, OverlayFrame,
+    PanelHost, PanelState, PixelRect, PluginCommandInfo, PluginFile, PluginHost, PluginReview,
+    PluginRun, PluginState, PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost,
+    ProjectState, RenderHost, SettingInfo, SettingRefusal, SettingsHost, SmallFrames, StagedFile,
+    StatusItemChange, StatusItemSet, TemplatePreviewOutcome, TranslationHost, TypesetHost,
+    VideoFrameData, VideoFrameRequest, WorkspaceDocument,
 };
 pub use kept_files::{Kept, KeptFiles, ProjectList};
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};

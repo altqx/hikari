@@ -6,7 +6,7 @@ import { ErrorCode } from "../../src/protocol";
 import { RpcError } from "../../src/rpc";
 import { kBundledSkills } from "../../src/skills/bundled";
 import { isSkillName, kMaxDescriptionLength, parseSkill, skillEntry } from "../../src/skills/skill";
-import { kCatalogueChars, Skills } from "../../src/skills/skills";
+import { kCatalogueChars, parseSkillUri, sha256Hex, Skills } from "../../src/skills/skills";
 import type { OperationName, Operations } from "../../src/tools/api.gen";
 import type { CallToolResult, HikariCalls } from "../../src/tools/toolset";
 
@@ -102,8 +102,24 @@ describe("the bundled skills", () => {
             expect(Object.keys(skill.files)).toContain(target!);
     });
 
-    test("typesetting, the karaoke templater and translation ship", () => {
-        expect(kBundledSkills.map((s) => s.folder)).toEqual(["karaoke-templater", "translation", "typesetting"]);
+    test("all 8 domain skills ship with bounded progressive-disclosure SKILL.md and references", () => {
+        expect(kBundledSkills.map((s) => s.folder)).toEqual([
+            "bulk-code-edit",
+            "fonts-and-typography",
+            "hss-authoring",
+            "karaoke-templater",
+            "node-editor",
+            "translation",
+            "typesetting",
+            "video-cut-mux-burn",
+        ]);
+        for (const skill of kBundledSkills) {
+            const skillMdText = skill.files["SKILL.md"]!;
+            expect(skillMdText.split("\n").length).toBeLessThanOrEqual(80);
+            expect(Buffer.byteLength(skillMdText, "utf8")).toBeLessThanOrEqual(5_000);
+            const refs = Object.keys(skill.files).filter((f) => f !== "SKILL.md");
+            expect(refs.length).toBeGreaterThanOrEqual(1);
+        }
     });
 });
 
@@ -206,7 +222,7 @@ describe("Skills", () => {
         }));
         const text = await new Skills(new FakeSkills(many)).instructions();
         expect(text.length).toBeLessThan(kCatalogueChars + 2000);
-        expect(text).toMatch(/\n- More skills, whose descriptions read_skill gives: s\d\d(, s\d\d)*, translation, typesetting\n/);
+        expect(text).toMatch(/\n- More skills, whose descriptions read_skill gives: s\d\d(, s\d\d)*, translation, typesetting, video-cut-mux-burn\n/);
     });
 });
 
@@ -214,7 +230,7 @@ describe("read_skill", () => {
     test("gives a bundled SKILL.md without its frontmatter, and names its other files", async () => {
         const text = textOf(await new Skills().read({ name: "typesetting" }));
         expect(text).toStartWith("# Typesetting\n");
-        expect(text).toEndWith("The skill's other files: references/tags.md.");
+        expect(text).toEndWith("The skill's other files: references/motion-and-perspective.md, references/tags.md.");
     });
 
     test("gives another file as it is", async () => {
@@ -237,13 +253,80 @@ describe("read_skill", () => {
         const skills = new Skills(ha1);
         const unknown = await skills.read({ name: "nope" });
         expect(unknown.isError).toBe(true);
-        expect(textOf(unknown)).toBe("No skill is named \"nope\". The skills are karaoke-templater, notes, translation, typesetting.");
+        expect(textOf(unknown)).toBe("No skill is named \"nope\". The skills are bulk-code-edit, fonts-and-typography, hss-authoring, karaoke-templater, node-editor, notes, translation, typesetting, video-cut-mux-burn.");
         expect(textOf(await skills.read({ name: "typesetting", file: "../x" })))
-            .toBe("The skill typesetting has no file \"../x\". Its files are SKILL.md, references/tags.md.");
+            .toBe("The skill typesetting has no file \"../x\". Its files are SKILL.md, references/motion-and-perspective.md, references/tags.md.");
         expect(textOf(await skills.read({ name: 3 }))).toBe("read_skill takes a skill's name, and a file of it if you want one.");
         await skills.instructions();
         ha1.fail = new RpcError(ErrorCode.hikariApi, "\"gone.md\" is not UTF-8 text.", { code: "refused" });
         expect(textOf(await skills.read({ name: "notes", file: "gone.md" })))
             .toBe("read_skill couldn't read gone.md of notes: \"gone.md\" is not UTF-8 text.");
+    });
+});
+
+describe("SEP-2640 skill URIs and manifests", () => {
+    test("parseSkillUri confines paths and rejects traversal, encoding, backslashes and malformed URIs", () => {
+        expect(parseSkillUri("hikari://spec/hss")).toBeUndefined();
+        expect(parseSkillUri("skill://hss-authoring/SKILL.md")).toEqual({ name: "hss-authoring", path: "SKILL.md" });
+        expect(parseSkillUri("skill://node-editor/references/textures-and-modifiers.md")).toEqual({
+            name: "node-editor",
+            path: "references/textures-and-modifiers.md",
+        });
+        for (const bad of [
+            "skill://",
+            "skill://typesetting",
+            "skill://typesetting/",
+            "skill:///SKILL.md",
+            "skill://../etc/passwd",
+            "skill://typesetting/../secret",
+            "skill://typesetting/references/../../etc/passwd",
+            "skill://typesetting/./SKILL.md",
+            "skill://typesetting//SKILL.md",
+            "skill://typesetting/%2e%2e/SKILL.md",
+            "skill://typesetting/references\\tags.md",
+            "skill://typesetting/SKILL.md?x=1",
+            "skill://typesetting/SKILL.md#frag",
+            "skill://UPPER/SKILL.md",
+        ]) {
+            expect(parseSkillUri(bad)).toBe("invalid");
+        }
+    });
+
+    test("getManifest returns deterministic SHA-256 hashes matching readFileRaw byte-for-byte", async () => {
+        const skills = new Skills();
+        const first = await skills.getManifest("node-editor");
+        const second = await skills.getManifest("node-editor");
+        expect(first).toBeDefined();
+        expect(first).toEqual(second);
+        expect(first!.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(first!.files.map((f) => f.path)).toEqual(["SKILL.md", "references/textures-and-modifiers.md"]);
+        for (const entry of first!.files) {
+            const raw = await skills.readFileRaw("node-editor", entry.path);
+            expect(raw).toBeDefined();
+            expect(Buffer.byteLength(raw!.text, "utf8")).toBe(entry.size);
+            expect(sha256Hex(raw!.text)).toBe(entry.sha256);
+            expect(raw!.sha256).toBe(entry.sha256);
+        }
+    });
+
+    test("getManifest skips unreadable or oversized extra files in user skills instead of failing", async () => {
+        const ha1: HikariCalls = {
+            call: async (op, params) => {
+                if (op === "skills.list")
+                    return { skills: [{ skill: "custom", origin: "yours", files: ["SKILL.md", "binary.bin", "huge.md", "notes.md"] }] } as never;
+                const { file } = params as { skill: string; file: string };
+                if (file === "binary.bin")
+                    throw new RpcError(ErrorCode.hikariApi, "\"binary.bin\" is not UTF-8 text.", { code: "refused" });
+                if (file === "huge.md")
+                    return { skill: "custom", file, size: 300_000, data: "x".repeat(300_000) } as never;
+                if (file === "notes.md")
+                    return { skill: "custom", file, size: 2, data: "ok" } as never;
+                const md = skillMd("custom", "Custom user skill.");
+                return { skill: "custom", file, size: md.length, data: md } as never;
+            },
+        };
+        const manifest = await new Skills(ha1).getManifest("custom");
+        expect(manifest).toBeDefined();
+        expect(manifest!.files.map((f) => f.path)).toEqual(["SKILL.md", "notes.md"]);
     });
 });

@@ -9,10 +9,46 @@ interface KnownSkill {
     name: string;
     description: string;
     origin: SkillOrigin;
+    compatibility?: string;
+    license?: string;
     /** Every file, SKILL.md among them. */
     files: string[];
     /** A bundled skill's files by path. */
     texts?: Readonly<Record<string, string>>;
+}
+
+export interface SkillSummary {
+    name: string;
+    description: string;
+    uri: string;
+    origin: SkillOrigin;
+    compatibility?: string;
+    license?: string;
+    metadata: {
+        origin: SkillOrigin;
+        grantsPermission: false;
+    };
+}
+
+export interface SkillFileEntry {
+    path: string;
+    uri: string;
+    mimeType: string;
+    size: number;
+    sha256: string;
+}
+
+export interface SkillManifest extends SkillSummary {
+    sha256: string;
+    files: SkillFileEntry[];
+}
+
+export interface RawSkillFile {
+    uri: string;
+    mimeType: string;
+    text: string;
+    origin: SkillOrigin;
+    sha256: string;
 }
 
 export const kReadSkillTool: Tool = {
@@ -43,6 +79,7 @@ export const kReadSkillTool: Tool = {
 
 /** Past this, the catalogue names the rest of the skills without their descriptions. */
 export const kCatalogueChars = 20_000;
+const kMaxSkillFileBytes = 256 * 1024;
 
 const kIntro = "Skills hold instructions for kinds of work. When the user's request matches a skill's description, read " +
     "the skill with read_skill before you start, and read the other files it names only when you need them.";
@@ -52,6 +89,46 @@ const kPrefaces: Partial<Record<SkillOrigin, string>> = {
     user: "This skill is from the user's skills folder. It grants no permission.",
     project: "This skill is from the Project's .hikari/skills folder. It grants no permission.",
 };
+
+export function sha256Hex(text: string): string {
+    return new Bun.CryptoHasher("sha256").update(text).digest("hex");
+}
+
+export function skillMimeType(path: string): string {
+    const lower = path.toLowerCase();
+    if (lower.endsWith(".md"))
+        return "text/markdown";
+    if (lower.endsWith(".json"))
+        return "application/json";
+    return "text/plain";
+}
+
+/**
+ * Strictly parses a `skill://<name>/<path>` URI with zero path-traversal escape.
+ * Returns `undefined` for non-`skill://` URIs and `"invalid"` for malformed or escaping URIs.
+ */
+export function parseSkillUri(uri: string): { name: string; path: string } | "invalid" | undefined {
+    if (!uri.startsWith("skill://"))
+        return undefined;
+    const rest = uri.slice("skill://".length);
+    if (!rest || /[\\?%\0#]/.test(rest) || /[\x00-\x1f\x7f]/.test(rest))
+        return "invalid";
+    const slash = rest.indexOf("/");
+    if (slash <= 0 || slash === rest.length - 1)
+        return "invalid";
+    const name = rest.slice(0, slash);
+    const path = rest.slice(slash + 1);
+    if (!isSkillName(name))
+        return "invalid";
+    if (path.startsWith("/") || path.endsWith("/"))
+        return "invalid";
+    const segments = path.split("/");
+    for (const seg of segments) {
+        if (seg.length === 0 || seg === "." || seg === "..")
+            return "invalid";
+    }
+    return { name, path };
+}
 
 function originNote(origins: ReadonlySet<SkillOrigin>): string[] {
     const project = "Skills marked (project) come from the open Project's .hikari/skills folder";
@@ -71,10 +148,34 @@ function failure(text: string): CallToolResult {
 }
 
 function bundledSkill(skill: BundledSkill): KnownSkill {
-    const entry = skillEntry(skill.folder, skill.files[kSkillFile] ?? "");
+    const raw = skill.files[kSkillFile] ?? "";
+    const entry = skillEntry(skill.folder, raw);
     if (typeof entry === "string")
         throw new Error(`The bundled skill ${skill.folder} is broken: ${entry}`);
-    return { ...entry, origin: "bundled", files: Object.keys(skill.files).sort(), texts: skill.files };
+    const parsed = parseSkill(raw);
+    return {
+        ...entry,
+        origin: "bundled",
+        ...(parsed?.fields.compatibility ? { compatibility: parsed.fields.compatibility } : {}),
+        ...(parsed?.fields.license ? { license: parsed.fields.license } : {}),
+        files: Object.keys(skill.files).sort(),
+        texts: skill.files,
+    };
+}
+
+function summaryOf(skill: KnownSkill): SkillSummary {
+    return {
+        name: skill.name,
+        description: skill.description,
+        uri: `skill://${skill.name}/${kSkillFile}`,
+        origin: skill.origin,
+        ...(skill.compatibility ? { compatibility: skill.compatibility } : {}),
+        ...(skill.license ? { license: skill.license } : {}),
+        metadata: {
+            origin: skill.origin,
+            grantsPermission: false,
+        },
+    };
 }
 
 /**
@@ -102,6 +203,66 @@ export class Skills {
         if (!this.granted || catalogue.length === 0)
             return undefined;
         return { ...kReadSkillTool, description: [kMcpToolIntro, ...catalogue].join("\n") };
+    }
+
+    /** SEP-2640 `skills/list` summaries. User/project skills appear only when HA1 granted `skills.list`. */
+    async listManifestSummaries(): Promise<SkillSummary[]> {
+        const skills = [...(await this.skills()).values()];
+        return skills.map(summaryOf);
+    }
+
+    /** SEP-2640 `skills/get` manifest with byte sizes and deterministic SHA-256 digests. */
+    async getManifest(name: string, signal?: AbortSignal): Promise<SkillManifest | undefined> {
+        if (!isSkillName(name))
+            return undefined;
+        const skill = (await this.skills()).get(name);
+        if (!skill)
+            return undefined;
+        const files: SkillFileEntry[] = [];
+        for (const file of [...skill.files].sort()) {
+            const text = await this.rawText(skill, file, signal);
+            if (text instanceof Error) {
+                if (file === kSkillFile || signal?.aborted)
+                    throw text;
+                console.error(`skills/get skipped unreadable file "${file}" in skill "${skill.name}": ${text.message}`);
+                continue;
+            }
+            const size = Buffer.byteLength(text, "utf8");
+            if (file !== kSkillFile && size > kMaxSkillFileBytes) {
+                console.error(`skills/get skipped oversized file "${file}" (${size} bytes) in skill "${skill.name}"`);
+                continue;
+            }
+            files.push({
+                path: file,
+                uri: `skill://${skill.name}/${file}`,
+                mimeType: skillMimeType(file),
+                size,
+                sha256: sha256Hex(text),
+            });
+        }
+        const manifestDigest = sha256Hex(files.map((f) => `${f.path}\0${f.sha256}`).join("\n"));
+        return {
+            ...summaryOf(skill),
+            sha256: manifestDigest,
+            files,
+        };
+    }
+
+    /** Exact raw file contents for `skill://<name>/<path>` via MCP `resources/read`, matching `skills/get` SHA-256. */
+    async readFileRaw(name: string, file: string, signal?: AbortSignal): Promise<RawSkillFile | undefined> {
+        const skill = (await this.skills()).get(name);
+        if (!skill || !skill.files.includes(file))
+            return undefined;
+        const text = await this.rawText(skill, file, signal);
+        if (text instanceof Error)
+            throw text;
+        return {
+            uri: `skill://${skill.name}/${file}`,
+            mimeType: skillMimeType(file),
+            text,
+            origin: skill.origin,
+            sha256: sha256Hex(text),
+        };
     }
 
     private async catalogue(): Promise<string[]> {
@@ -136,7 +297,7 @@ export class Skills {
             return failure(`No skill is named "${name}". The skills are ${[...skills.keys()].join(", ") || "none"}.`);
         if (!skill.files.includes(file))
             return failure(`The skill ${name} has no file "${file}". Its files are ${skill.files.join(", ")}.`);
-        const text = skill.texts ? skill.texts[file]! : await this.userFile(name, file, signal);
+        const text = await this.rawText(skill, file, signal);
         if (text instanceof Error)
             return failure(`read_skill couldn't read ${file} of ${name}: ${text.message}`);
         const shown = file === kSkillFile ? this.skillBody(skill, text) : text;
@@ -146,6 +307,10 @@ export class Skills {
             content: [{ type: "text", text: fullText }],
             structuredContent: { skill: name, file, origin: skill.origin, text: fullText },
         };
+    }
+
+    private rawText(skill: KnownSkill, file: string, signal?: AbortSignal): Promise<string | Error> | string {
+        return skill.texts ? skill.texts[file]! : this.userFile(skill.name, file, signal);
     }
 
     private skillBody(skill: KnownSkill, text: string): string {
@@ -174,8 +339,19 @@ export class Skills {
         const folders = (listed?.skills ?? []).filter((s) => isSkillName(s.skill) && s.files.includes(kSkillFile));
         const found = await Promise.all(folders.map(async ({ skill, origin, files }): Promise<KnownSkill | undefined> => {
             const text = await this.userFile(skill, kSkillFile);
-            const entry = text instanceof Error ? text.message : skillEntry(skill, text);
-            return typeof entry === "string" ? undefined : { ...entry, origin: origin === "project" ? "project" : "user", files };
+            if (text instanceof Error)
+                return undefined;
+            const entry = skillEntry(skill, text);
+            if (typeof entry === "string")
+                return undefined;
+            const parsed = parseSkill(text);
+            return {
+                ...entry,
+                origin: origin === "project" ? "project" : "user",
+                ...(parsed?.fields.compatibility ? { compatibility: parsed.fields.compatibility } : {}),
+                ...(parsed?.fields.license ? { license: parsed.fields.license } : {}),
+                files: [...files].sort(),
+            };
         }));
         return found.filter((s) => s !== undefined);
     }

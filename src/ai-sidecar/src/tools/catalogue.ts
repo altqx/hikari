@@ -214,6 +214,7 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
  * video.frame gives images. plugins.scaffold answers unavailable. The plugin-only operations refuse every other caller.
  */
 const kUnoffered: readonly OperationName[] = ["commands.list", "skills.list", "skills.read", "api.version", "project.info",
+    "hss.inspect", "media.active",
     "translation.project_write", "video.frames", "automation.run_macro", "vcs.refs", "vcs.show", "marks.set",
     "marks.clear", "marks.list", "presence.set_text", "document.group_begin", "document.group_end", "programs.run",
     "programs.start", "programs.send", "programs.stop", "problems.set", "problems.clear",
