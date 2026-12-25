@@ -315,9 +315,19 @@ export class AgentSession {
     }
 
     private async callVideoReads(calls: VideoReadCall[], signal: AbortSignal): Promise<Part[]> {
+        const kMaxCallsPerTurn = 8;
         const contexts = collectVideoContexts(this.history);
         const results: Part[] = [];
-        for (const call of calls) {
+        for (const [index, call] of calls.entries()) {
+            if (index >= kMaxCallsPerTurn) {
+                results.push({
+                    type: "videoReadOutput",
+                    callId: call.callId,
+                    execution: call.execution,
+                    error: `Exceeded per-turn video_read limit (${kMaxCallsPerTurn}).`,
+                });
+                continue;
+            }
             if (signal.aborted) {
                 results.push({
                     type: "videoReadOutput",

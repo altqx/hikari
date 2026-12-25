@@ -137,7 +137,7 @@ export async function buildVideoFilmstripFallback(
     }
 
     let peaksSummary = part.audioPeaksSummary;
-    if (!peaksSummary && endMs > startMs) {
+    if (!peaksSummary && endMs > startMs && !options.signal?.aborted) {
         try {
             const peaks = await api.call("audio.peaks", {
                 start: startMs,

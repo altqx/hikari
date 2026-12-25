@@ -20,27 +20,32 @@ export interface VideoReadFulfillOptions {
     maxAudioMs?: number;
 }
 
-function sampleTimestamps(startSeconds: number, endSeconds: number, fps: number, maxFrames: number): number[] {
-    const start = Math.max(0, startSeconds);
-    const end = Math.max(start, endSeconds);
+export function sampleTimestamps(startSeconds: number, endSeconds: number, fps: number, maxFrames: number): number[] {
+    const start = Number.isFinite(startSeconds) ? Math.max(0, startSeconds) : 0;
+    const end = Number.isFinite(endSeconds) ? Math.max(start, endSeconds) : start;
     const rate = Number.isFinite(fps) && fps > 0 ? fps : 1;
+    const limit = Math.max(1, Math.floor(maxFrames));
     if (end <= start)
-        return [start];
+        return [Number(start.toFixed(3))];
     const step = 1 / rate;
     const raw: number[] = [];
-    for (let t = start; t <= end + 1e-6 && raw.length < maxFrames * 4; t += step)
-        raw.push(Number(Math.min(t, end).toFixed(3)));
+    for (let t = start; t < end - 1e-6 && raw.length < limit * 4; t += step) {
+        const rounded = Number(t.toFixed(3));
+        if (rounded < end)
+            raw.push(rounded);
+    }
     if (raw.length === 0)
-        raw.push(start);
-    if (raw.length <= maxFrames)
+        raw.push(Number(start.toFixed(3)));
+    if (raw.length <= limit)
         return dedupeIncreasing(raw);
     const sampled: number[] = [];
     const span = end - start;
-    for (let i = 0; i < maxFrames; ++i) {
-        const frac = maxFrames === 1 ? 0 : i / (maxFrames - 1);
-        sampled.push(Number((start + span * frac).toFixed(3)));
+    for (let i = 0; i < limit; ++i) {
+        const rounded = Number((start + (span * i) / limit).toFixed(3));
+        if (rounded < end)
+            sampled.push(rounded);
     }
-    return dedupeIncreasing(sampled);
+    return sampled.length > 0 ? dedupeIncreasing(sampled) : [Number(start.toFixed(3))];
 }
 
 function dedupeIncreasing(times: number[]): number[] {
@@ -82,8 +87,8 @@ export async function fulfillVideoReadCall(
     const ctx = call.videoId ? options.contexts?.get(call.videoId) : undefined;
     const maxFrames = options.maxFrames ?? kMaxClientFramesPerCall;
     const maxAudioMs = options.maxAudioMs ?? kMaxClientAudioMs;
-    const startSec = Math.max(0, call.startSeconds);
-    const endSec = Math.max(startSec, call.endSeconds);
+    const startSec = Number.isFinite(call.startSeconds) ? Math.max(0, call.startSeconds) : 0;
+    const endSec = Number.isFinite(call.endSeconds) ? Math.max(startSec, call.endSeconds) : startSec;
     const wantsFrames = call.modalities.includes("frames");
     const wantsAudio = call.modalities.includes("audio");
 
@@ -94,10 +99,11 @@ export async function fulfillVideoReadCall(
     if (wantsFrames) {
         const fps = call.frames?.fps ?? 1;
         const timestamps = sampleTimestamps(startSec, endSec, fps, maxFrames);
-        const requestedEdge = call.frames?.size
+        const rawEdge = call.frames?.size
             ? Math.max(call.frames.size.width, call.frames.size.height)
             : 1024;
-        const maxEdge = Math.min(requestedEdge, options.imageBudget.maxEdge);
+        const requestedEdge = Number.isFinite(rawEdge) && rawEdge > 0 ? Math.round(rawEdge) : 1024;
+        const maxEdge = Math.max(1, Math.min(requestedEdge, options.imageBudget.maxEdge));
         for (const t of timestamps) {
             if (options.signal?.aborted)
                 break;

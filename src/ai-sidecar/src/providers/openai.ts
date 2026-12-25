@@ -496,10 +496,12 @@ function responsesClient(options: ClientOptions): Client {
                     case "response.output_item.done": {
                         const item = (event.item ?? {}) as Json;
                         if (item.type === "video_read_call") {
-                            const call = parseVideoReadCall(item, built.videoReadExecution ?? "client");
-                            if (call && call.execution === "client") {
-                                hasCalls = true;
-                                out.addVideoReadCall(call);
+                            if (built.videoReadExecution === "client") {
+                                const call = parseVideoReadCall(item, "client");
+                                if (call && call.execution === "client") {
+                                    hasCalls = true;
+                                    out.addVideoReadCall(call);
+                                }
                             }
                             break;
                         }

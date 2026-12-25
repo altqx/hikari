@@ -53,6 +53,24 @@ function watched(fetchFn: typeof fetch, touch: () => void): typeof fetch {
     return wrapped as typeof fetch;
 }
 
+/** Wraps a Relay so every upload/poll request and streamed chunk refreshes the idle timer. */
+function watchedRelay(relay: Relay, touch: () => void): Relay {
+    return {
+        async send(request, signal) {
+            touch();
+            const response = await relay.send(request, signal);
+            touch();
+            const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+                transform(chunk, controller) {
+                    touch();
+                    controller.enqueue(chunk);
+                },
+            }));
+            return { ...response, body };
+        },
+    };
+}
+
 export interface ServiceOptions {
     relay: Relay;
     idleTimeoutMs?: number;
@@ -228,11 +246,12 @@ export class ProviderService {
         touch();
         try {
             const target = { kind: "provider" as const, id: providerId };
-            const fetchFn = watched(relayFetch(this.relay, target), touch);
+            const relay = watchedRelay(this.relay, touch);
+            const fetchFn = watched(relayFetch(relay, target), touch);
             const client = clientFor({
                 config,
                 fetch: fetchFn,
-                relay: this.relay,
+                relay,
                 target,
                 now: this.now,
                 sleep: this.sleep,

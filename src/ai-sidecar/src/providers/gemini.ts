@@ -16,6 +16,8 @@ type Json = Record<string, unknown>;
 export const kGeminiInlineMaxBytes = 20 * 1024 * 1024;
 const kGeminiPollIntervalMs = 1_000;
 const kGeminiPollTimeoutMs = 120_000;
+const kGeminiDeleteTimeoutMs = 10_000;
+const kGeminiFileNamePattern = /^files\/[A-Za-z0-9._-]+$/;
 
 const kMediaResolutionLevels: Record<MediaResolution, string> = {
     low: "MEDIA_RESOLUTION_LOW",
@@ -29,10 +31,57 @@ const kRefused = new Set([
 ]);
 const kMalformed = new Set(["MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "MALFORMED_RESPONSE"]);
 
-function base64DecodedLength(base64: string): number {
-    const trimmed = base64.replace(/\s+/g, "");
-    const padding = trimmed.endsWith("==") ? 2 : trimmed.endsWith("=") ? 1 : 0;
-    return Math.max(0, Math.floor((trimmed.length * 3) / 4) - padding);
+function hasRawDotSegmentsOrBackslash(rawUrl: string): boolean {
+    const schemeEnd = rawUrl.indexOf("://");
+    if (schemeEnd < 0)
+        return true;
+    const afterScheme = rawUrl.slice(schemeEnd + 3);
+    const slashIdx = afterScheme.search(/[\\/]/);
+    const pathAndMore = slashIdx >= 0 ? afterScheme.slice(slashIdx) : "/";
+    const endIdx = pathAndMore.search(/[?#]/);
+    const rawPath = endIdx >= 0 ? pathAndMore.slice(0, endIdx) : pathAndMore;
+    let decoded = rawPath;
+    try {
+        decoded = decodeURIComponent(rawPath);
+    } catch {
+        return true;
+    }
+    return rawPath.includes("\\")
+        || decoded.includes("\\")
+        || decoded.includes("/../")
+        || decoded.endsWith("/..")
+        || decoded.includes("/./")
+        || decoded.endsWith("/.");
+}
+
+function validateGeminiUploadUrl(uploadUrl: string, baseUrl: string, startUrl: string): string {
+    if (hasRawDotSegmentsOrBackslash(uploadUrl))
+        throw new ProviderError("rejected", "Gemini File API returned an unsafe upload URL");
+    let parsed: URL;
+    let base: URL;
+    let start: URL;
+    try {
+        parsed = new URL(uploadUrl);
+        base = new URL(baseUrl);
+        start = new URL(startUrl);
+    } catch {
+        throw new ProviderError("rejected", "Gemini File API returned a malformed upload URL");
+    }
+    if (parsed.protocol !== base.protocol || parsed.origin !== base.origin)
+        throw new ProviderError("rejected", "Gemini File API upload URL origin mismatch");
+    if (parsed.username || parsed.password)
+        throw new ProviderError("rejected", "Gemini File API upload URL must not carry credentials");
+    const prefix = start.pathname.replace(/\/+$/, "");
+    const path = parsed.pathname;
+    if (path !== prefix && !path.startsWith(`${prefix}/`))
+        throw new ProviderError("rejected", "Gemini File API upload URL escapes files endpoint");
+    return parsed.toString();
+}
+
+function validateGeminiFileName(name: string): string {
+    if (!kGeminiFileNamePattern.test(name) || name.includes(".."))
+        throw new ProviderError("malformed", "Gemini File API returned an invalid file name");
+    return name;
 }
 
 function durationString(value: string | number | undefined): string | undefined {
@@ -93,6 +142,7 @@ async function uploadGeminiMedia(
     options: ClientOptions,
     part: AudioPart | VideoPart,
     signal: AbortSignal,
+    uploadedFiles: string[],
 ): Promise<UploadedGeminiFile> {
     const startUrl = uploadEndpoint(options.config.baseUrl);
     const displayName = part.fileHandle ?? `hikari-${part.type}`;
@@ -105,7 +155,7 @@ async function uploadGeminiMedia(
     ];
     const startBody = new TextEncoder().encode(JSON.stringify({ file: { display_name: displayName } }));
 
-    let uploadUrl: string | null = null;
+    let rawUploadUrl: string | null = null;
     if (options.relay && options.target) {
         const started = await sendRelayRequest(options.relay, {
             target: options.target,
@@ -114,7 +164,7 @@ async function uploadGeminiMedia(
             headers: startHeaders,
             body: startBody,
         }, signal);
-        uploadUrl = started.headers.get("x-goog-upload-url");
+        rawUploadUrl = started.headers.get("x-goog-upload-url");
     } else {
         const started = await options.fetch(startUrl, {
             method: "POST",
@@ -122,10 +172,11 @@ async function uploadGeminiMedia(
             body: startBody,
             signal,
         });
-        uploadUrl = started.headers.get("x-goog-upload-url");
+        rawUploadUrl = started.headers.get("x-goog-upload-url");
     }
-    if (!uploadUrl)
+    if (!rawUploadUrl)
         throw new ProviderError("malformed", "Gemini File API did not return x-goog-upload-url");
+    const uploadUrl = validateGeminiUploadUrl(rawUploadUrl, options.config.baseUrl, startUrl);
 
     const uploadHeaders: [string, string][] = [
         ["x-goog-api-key", kKeyPlaceholder],
@@ -171,11 +222,13 @@ async function uploadGeminiMedia(
 
     const parsed = JSON.parse(uploadText || "{}") as { file?: Json; name?: unknown; uri?: unknown; state?: unknown };
     let file = (parsed.file ?? parsed) as Json;
-    const name = typeof file.name === "string" ? file.name : "";
+    const rawName = typeof file.name === "string" ? file.name : "";
     let uri = typeof file.uri === "string" ? file.uri : "";
     let state = typeof file.state === "string" ? file.state : "ACTIVE";
-    if (!name || !uri)
+    if (!rawName || !uri)
         throw new ProviderError("malformed", "Gemini File API upload returned no file name or uri");
+    const name = validateGeminiFileName(rawName);
+    uploadedFiles.push(name);
 
     const now = options.now ?? Date.now;
     const sleep = options.sleep ?? defaultSleep;
@@ -187,7 +240,7 @@ async function uploadGeminiMedia(
         if (now() >= deadline)
             throw new ProviderError("timeout", "Gemini File API media processing timed out");
         await sleep(kGeminiPollIntervalMs, signal);
-        const pollUrl = `${apiBase}/${name.replace(/^\/+/, "")}`;
+        const pollUrl = `${apiBase}/${name}`;
         const polled = options.relay && options.target
             ? (await sendRelayRequest(options.relay, {
                 target: options.target,
@@ -216,9 +269,10 @@ async function uploadGeminiMedia(
 }
 
 async function deleteGeminiFile(options: ClientOptions, fileName: string): Promise<void> {
+    const safeName = validateGeminiFileName(fileName);
     const apiBase = options.config.baseUrl.replace(/\/+$/, "");
-    const url = `${apiBase}/${fileName.replace(/^\/+/, "")}`;
-    const signal = new AbortController().signal;
+    const url = `${apiBase}/${safeName}`;
+    const signal = AbortSignal.timeout(kGeminiDeleteTimeoutMs);
     if (options.relay && options.target) {
         await sendRelayRequest(options.relay, {
             target: options.target,
@@ -243,6 +297,7 @@ async function buildContents(
     uploadedFiles: string[],
 ): Promise<Json[]> {
     const inlineLimit = options.inlineMediaLimitBytes ?? kGeminiInlineMaxBytes;
+    let inlineBytes = 0;
     const callNames = new Map<string, string>();
     const out: Json[] = [];
     for (const message of request.messages) {
@@ -270,16 +325,17 @@ async function buildContents(
             if (p.type === "text" && p.text) {
                 parts.push({ text: p.text });
             } else if (p.type === "image") {
+                inlineBytes += p.base64.length;
                 parts.push({ inlineData: { mimeType: p.mediaType, data: p.base64 } });
             } else if (p.type === "audio" || p.type === "video") {
                 let mediaPart: Json;
                 if (p.fileUri) {
                     mediaPart = { fileData: { mimeType: p.mimeType, fileUri: p.fileUri } };
-                } else if (!p.fileHandle && p.data && base64DecodedLength(p.data) < inlineLimit) {
+                } else if (!p.fileHandle && p.data && inlineBytes + p.data.length < inlineLimit) {
+                    inlineBytes += p.data.length;
                     mediaPart = { inlineData: { mimeType: p.mimeType, data: p.data } };
                 } else {
-                    const uploaded = await uploadGeminiMedia(options, p, signal);
-                    uploadedFiles.push(uploaded.name);
+                    const uploaded = await uploadGeminiMedia(options, p, signal, uploadedFiles);
                     mediaPart = { fileData: { mimeType: p.mimeType, fileUri: uploaded.uri } };
                 }
                 if (p.type === "video") {

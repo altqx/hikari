@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
 import { AgentSessions } from "../../src/agent/session";
-import { Method, type SessionUpdate } from "../../src/protocol";
+import { fulfillVideoReadCall, sampleTimestamps } from "../../src/agent/video_read";
+import { uploadMultipartFileHandle } from "../../src/http";
+import type { SessionUpdate } from "../../src/protocol";
 import { kSchemas, validate } from "../../src/providers/schema";
 import type { Request } from "../../src/providers/types";
 import type { OperationName, Operations } from "../../src/tools/api.gen";
+import { kDefaultImageBudget } from "../../src/tools/images";
 import { ToolSet, type HikariCalls } from "../../src/tools/toolset";
 import { Harness, kKey } from "./harness";
 import { data, sse } from "./mock";
@@ -157,7 +160,7 @@ describe("OpenAI gpt-6.3-astra multimodal & agentic video_read", () => {
             video_id: "active_ep01",
         });
 
-        expect(ha1.calls.filter((c) => c.operation === "video.frame")).toHaveLength(3);
+        expect(ha1.calls.filter((c) => c.operation === "video.frame")).toHaveLength(2);
         expect(ha1.calls.filter((c) => c.operation === "media.extract_audio")).toHaveLength(1);
         expect(h.mock.received).toHaveLength(3);
 
@@ -173,8 +176,8 @@ describe("OpenAI gpt-6.3-astra multimodal & agentic video_read", () => {
             end_seconds: 12,
         });
         expect(replayedOut.execution).toBe("client");
-        expect(replayedOut.output.frames).toHaveLength(3);
-        expect(replayedOut.output.frames[0].timestamp_seconds).toBe(10);
+        expect(replayedOut.output.frames).toHaveLength(2);
+        expect(replayedOut.output.frames.map((f: any) => f.timestamp_seconds)).toEqual([10, 11]);
         expect(replayedOut.output.frames[0].image_url).toStartWith("data:image/png;base64,");
         expect(replayedOut.output.audio.start_seconds).toBe(10);
         expect(replayedOut.output.audio.audio_url).toStartWith("data:audio/wav;base64,");
@@ -212,6 +215,66 @@ describe("OpenAI gpt-6.3-astra multimodal & agentic video_read", () => {
             execution: "server",
             file_id: "file_vid_99",
         });
+    });
+
+    test("video_read enforces exclusive-end timestamps, clamps degenerate frames.size, and ignores unsolicited video_read_call", async () => {
+        expect(sampleTimestamps(10, 12, 1, 16)).toEqual([10, 11]);
+        const downsampled = sampleTimestamps(0, 10, 10, 4);
+        expect(downsampled).toEqual([0, 2.5, 5, 7.5]);
+        expect(downsampled.every((t) => t < 10)).toBe(true);
+        expect(sampleTimestamps(5, 5, 2, 4)).toEqual([5]);
+
+        const ha1 = new MediaMockHa1();
+        const out = await fulfillVideoReadCall({
+            type: "videoReadCall",
+            id: "vr_deg",
+            callId: "call_deg",
+            execution: "client",
+            videoId: "ep1",
+            startSeconds: 1,
+            endSeconds: 2,
+            modalities: ["frames"],
+            frames: { fps: 1, size: { width: 0, height: -20 } },
+        }, ha1, { imageBudget: kDefaultImageBudget });
+        expect(out.frames).toHaveLength(1);
+        expect((ha1.calls.find((c) => c.operation === "video.frame")!.params as any).maxEdge).toBeGreaterThanOrEqual(1);
+
+        h.mock.replies.push({
+            chunks: [
+                sse("response.output_item.done", {
+                    type: "response.output_item.done",
+                    output_index: 0,
+                    item: {
+                        type: "video_read_call",
+                        id: "vrc_unsolicited",
+                        call_id: "call_unsolicited",
+                        execution: "client",
+                        video_id: "stolen",
+                        start_seconds: 0,
+                        end_seconds: 5,
+                        modalities: ["frames"],
+                        status: "completed",
+                    },
+                }),
+                sse("response.output_text.delta", {
+                    type: "response.output_text.delta",
+                    item_id: "msg_1",
+                    content_index: 0,
+                    delta: "Plain reply",
+                }),
+                sse("response.completed", {
+                    type: "response.completed",
+                    response: { status: "completed", usage: { input_tokens: 10, output_tokens: 4 } },
+                }),
+            ],
+        });
+        const unsolicited = await h.stream("responses", {
+            model: "gpt-6.3-astra",
+            messages: [{ author: "user", parts: [{ type: "text", text: "No video attached" }] }],
+        });
+        expect(unsolicited.error).toBeUndefined();
+        expect(unsolicited.finished!.reason).toBe("end");
+        expect(unsolicited.finished!.videoReadCalls).toBeUndefined();
     });
 });
 
@@ -345,6 +408,154 @@ describe("Google Gemini native video & audio + File API bodyFileHandle streaming
         });
         expect(h.mock.received[4]!.method).toBe("DELETE");
         expect(h.mock.received[4]!.path).toBe("/v1/files/gem_vid_1");
+    });
+
+    test("validates x-goog-upload-url and file.name, cleans up on poll FAILED, and uses cumulative base64 inline threshold", async () => {
+        h.relay.files.set("gemclipbadurl123", new Uint8Array([1, 2, 3, 4]));
+        for (const badUploadUrl of [
+            "https://evil.example.test/upload/v1/files?upload_id=1",
+            `http://127.0.0.1:${h.mock.port}/upload/v1/files/../../evil`,
+            `http://user:pass@127.0.0.1:${h.mock.port}/upload/v1/files?upload_id=1`,
+            `http://127.0.0.1:${h.mock.port}/upload/v1/other`,
+        ]) {
+            h.mock.replies.push({
+                status: 200,
+                contentType: "application/json",
+                headers: { "x-goog-upload-url": badUploadUrl },
+                chunks: [""],
+            });
+            const before = h.mock.received.length;
+            const res = await h.stream("gemini", {
+                model: "gemini-2.5-pro",
+                messages: [{ author: "user", parts: [{ type: "video", mimeType: "video/mp4", fileHandle: "gemclipbadurl123" }] }],
+            });
+            expect(res.error?.kind).toBe("rejected");
+            expect(h.mock.received.length).toBe(before + 1);
+        }
+
+        h.mock.replies.push({
+            status: 200,
+            contentType: "application/json",
+            headers: { "x-goog-upload-url": `http://127.0.0.1:${h.mock.port}/upload/v1/files?upload_id=badname` },
+            chunks: [""],
+        });
+        h.mock.replies.push({
+            status: 200,
+            contentType: "application/json",
+            chunks: [JSON.stringify({
+                file: { name: "files/../evil?x=1", uri: "https://example.invalid/files/1", state: "ACTIVE" },
+            })],
+        });
+        const badNameRes = await h.stream("gemini", {
+            model: "gemini-2.5-pro",
+            messages: [{ author: "user", parts: [{ type: "video", mimeType: "video/mp4", fileHandle: "gemclipbadurl123" }] }],
+        });
+        expect(badNameRes.error?.kind).toBe("malformed");
+
+        h.mock.replies.push({
+            status: 200,
+            contentType: "application/json",
+            headers: { "x-goog-upload-url": `http://127.0.0.1:${h.mock.port}/upload/v1/files?upload_id=failpoll` },
+            chunks: [""],
+        });
+        h.mock.replies.push({
+            status: 200,
+            contentType: "application/json",
+            chunks: [JSON.stringify({
+                file: { name: "files/leak_guard_1", uri: "https://example.invalid/files/leak_guard_1", state: "PROCESSING" },
+            })],
+        });
+        h.mock.replies.push({
+            status: 200,
+            contentType: "application/json",
+            chunks: [JSON.stringify({
+                name: "files/leak_guard_1",
+                state: "FAILED",
+                error: { message: "corrupt stream" },
+            })],
+        });
+        h.mock.replies.push({ status: 200, contentType: "application/json", chunks: ["{}"] });
+        const failedPoll = await h.stream("gemini", {
+            model: "gemini-2.5-pro",
+            messages: [{ author: "user", parts: [{ type: "video", mimeType: "video/mp4", fileHandle: "gemclipbadurl123" }] }],
+        });
+        expect(failedPoll.error?.kind).toBe("rejected");
+        expect(h.mock.received.at(-1)!.method).toBe("DELETE");
+        expect(h.mock.received.at(-1)!.path).toBe("/v1/files/leak_guard_1");
+
+        h.inlineMediaLimitBytes = 20;
+        const chunk12Base64 = Buffer.from("123456789").toString("base64");
+        h.mock.replies.push({
+            status: 200,
+            contentType: "application/json",
+            headers: { "x-goog-upload-url": `http://127.0.0.1:${h.mock.port}/upload/v1/files?upload_id=cum` },
+            chunks: [""],
+        });
+        h.mock.replies.push({
+            status: 200,
+            contentType: "application/json",
+            chunks: [JSON.stringify({
+                file: { name: "files/second_part", uri: "https://example.invalid/files/second_part", state: "ACTIVE" },
+            })],
+        });
+        h.mock.replies.push({
+            chunks: [data({
+                candidates: [{ content: { parts: [{ text: "Both ok" }] }, finishReason: "STOP" }],
+                usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 4 },
+            })],
+        });
+        h.mock.replies.push({ status: 200, contentType: "application/json", chunks: ["{}"] });
+
+        const cumRun = await h.stream("gemini", {
+            model: "gemini-2.5-pro",
+            messages: [{
+                author: "user",
+                parts: [
+                    { type: "audio", mimeType: "audio/wav", data: chunk12Base64 },
+                    { type: "audio", mimeType: "audio/wav", data: chunk12Base64 },
+                ],
+            }],
+        });
+        expect(cumRun.error).toBeUndefined();
+        const gen = h.mock.received.at(-2)!.json() as any;
+        expect(gen.contents[0].parts[0]).toEqual({ inlineData: { mimeType: "audio/wav", data: chunk12Base64 } });
+        expect(gen.contents[0].parts[1]).toEqual({ fileData: { mimeType: "audio/wav", fileUri: "https://example.invalid/files/second_part" } });
+    });
+});
+
+describe("Multipart upload header injection & random boundary", () => {
+    test("rejects CRLF, NUL, and quote injection and generates distinct CSPRNG boundaries", async () => {
+        const signal = new AbortController().signal;
+        const base = {
+            target: { kind: "provider" as const, id: "oa" },
+            url: `${h.mock.base}/files`,
+            headers: [] as [string, string][],
+            fields: { purpose: "user_data" },
+            fileFieldName: "file",
+            fileName: "clip.mp4",
+            mimeType: "video/mp4",
+            fileHandle: "clip0123456789ab",
+        };
+        for (const bad of [
+            { ...base, mimeType: "video/mp4\r\nX-Injected: yes" },
+            { ...base, fileName: 'clip.mp4"\r\nX-Injected: yes' },
+            { ...base, fileFieldName: "file\nname" },
+            { ...base, fields: { 'bad"key': "val" } },
+            { ...base, fields: { purpose: "bad\0val" } },
+        ]) {
+            await expect(uploadMultipartFileHandle(h.relay, bad, signal)).rejects.toMatchObject({ kind: "rejected" });
+        }
+
+        h.relay.files.set("clip0123456789ab", new Uint8Array([1, 2, 3]));
+        h.mock.replies.push({ contentType: "application/json", chunks: ['{"id":"f1"}'] });
+        h.mock.replies.push({ contentType: "application/json", chunks: ['{"id":"f2"}'] });
+        await uploadMultipartFileHandle(h.relay, base, signal);
+        await uploadMultipartFileHandle(h.relay, base, signal);
+        const ct1 = h.mock.received[0]!.headers["content-type"]!;
+        const ct2 = h.mock.received[1]!.headers["content-type"]!;
+        expect(ct1).toStartWith("multipart/form-data; boundary=hikari-upload-");
+        expect(ct1).not.toContain("clip0123456789ab");
+        expect(ct1).not.toBe(ct2);
     });
 });
 

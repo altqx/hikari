@@ -86,7 +86,7 @@ export class TokenCount {
 }
 
 function isPrompt(message: Message): boolean {
-    return message.author === "user" && !message.parts.some((p) => p.type === "toolResult");
+    return message.author === "user" && !message.parts.some((p) => p.type === "toolResult" || p.type === "videoReadOutput");
 }
 
 /** The heading of the user message in which Qt hands finished sub-agents' results back. */

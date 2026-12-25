@@ -44,13 +44,34 @@ export interface MultipartFileUpload {
     length?: number;
 }
 
+const kControlChars = /[\x00-\x1f\x7f]/;
+const kQuotedParamForbidden = /[\x00-\x1f\x7f"\\]/;
+
+function assertValidHeaderToken(value: string, label: string): void {
+    if (!value || kControlChars.test(value))
+        throw new ProviderError("rejected", `Invalid ${label} in multipart upload`);
+}
+
+function assertValidQuotedParam(value: string, label: string): void {
+    if (!value || kQuotedParamForbidden.test(value))
+        throw new ProviderError("rejected", `Invalid ${label} in multipart upload`);
+}
+
 /** Streams a multipart/form-data file upload via Rust's `bodyFileHandle` without base64-encoding the file over IPC. */
 export async function uploadMultipartFileHandle(
     relay: Relay,
     upload: MultipartFileUpload,
     signal: AbortSignal,
 ): Promise<RelayedHttpResult> {
-    const boundary = `hikari-upload-${upload.fileHandle}`;
+    assertValidQuotedParam(upload.fileFieldName, "fileFieldName");
+    assertValidQuotedParam(upload.fileName, "fileName");
+    assertValidHeaderToken(upload.mimeType, "mimeType");
+    for (const [key, value] of Object.entries(upload.fields)) {
+        assertValidQuotedParam(key, "field name");
+        if (value.includes("\0"))
+            throw new ProviderError("rejected", "Invalid NUL byte in multipart field value");
+    }
+    const boundary = `hikari-upload-${crypto.randomUUID()}`;
     const preambleParts: string[] = [];
     for (const [key, value] of Object.entries(upload.fields)) {
         preambleParts.push(
