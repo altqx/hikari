@@ -88,7 +88,8 @@ pub struct ManageAccountView {
     delete_error: Option<SharedString>,
     sync_section_view: Option<AnyView>,
     github_clone_section_view: Option<AnyView>,
-    _io_task: Option<Task<()>>,
+    _export_task: Option<Task<()>>,
+    _delete_task: Option<Task<()>>,
     _input_sub: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
@@ -103,8 +104,11 @@ impl ManageAccountView {
         if let Some(ctrl) = &controller {
             subscriptions.push(cx.observe(ctrl, |this, entity, cx| {
                 if !entity.read(cx).state().is_signed_in() {
+                    this.exporting = false;
                     this.delete_state = DeleteState::Idle;
                     this.delete_error = None;
+                    this._export_task = None;
+                    this._delete_task = None;
                     this._input_sub = None;
                 }
                 cx.notify();
@@ -127,7 +131,8 @@ impl ManageAccountView {
             delete_error: None,
             sync_section_view,
             github_clone_section_view,
-            _io_task: None,
+            _export_task: None,
+            _delete_task: None,
             _input_sub: None,
             _subscriptions: subscriptions,
         }
@@ -146,7 +151,7 @@ impl ManageAccountView {
         cx.notify();
 
         let fetch = controller.update(cx, |c, cx| c.download_export(cx));
-        self._io_task = Some(cx.spawn(async move |this, cx| {
+        self._export_task = Some(cx.spawn(async move |this, cx| {
             let result = fetch.await;
             let _ = this.update(cx, |this, cx| {
                 this.exporting = false;
@@ -232,7 +237,7 @@ impl ManageAccountView {
 
         let task = controller.update(cx, |c, cx| c.request_delete_token(cx));
         let window_handle = window.window_handle();
-        self._io_task = Some(cx.spawn(async move |this, cx| {
+        self._delete_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = window_handle.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| match result {
@@ -299,7 +304,7 @@ impl ManageAccountView {
         let task = controller.update(cx, |c, cx| {
             c.confirm_delete_account(delete_token, confirm_handle, cx)
         });
-        self._io_task = Some(cx.spawn(async move |this, cx| {
+        self._delete_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.delete_state = DeleteState::Idle;

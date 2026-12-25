@@ -264,10 +264,18 @@ mod tests {
 
     #[test]
     fn loopback_rejects_mismatched_state_and_enforces_timeout() {
+        assert!(matches!(
+            LoopbackAuthSession::bind_sign_in("https://accounts.hikarisub.org\r\nX-Injected: 1"),
+            Err(AccountError::InvalidConfig(_))
+        ));
+
         let session = LoopbackAuthSession::bind_sign_in("https://accounts.hikarisub.org").unwrap();
         let port = session.port();
         let attacker = thread::spawn(move || {
-            send_loopback_http(port, "/callback?code=evil-code&state=wrong-state-value")
+            send_loopback_http(
+                port,
+                "/callback?error=access_denied&code=evil-code&state=wrong-state-value",
+            )
         });
         let err = session
             .wait_for_callback(Duration::from_secs(5))
@@ -451,12 +459,94 @@ mod tests {
 
         let del = client.request_delete_token().unwrap();
         assert_eq!(del.confirm_handle, "octocat");
+        let del_dbg = format!("{del:?}");
+        assert!(!del_dbg.contains("del-tok-123"));
+        assert!(del_dbg.contains("[redacted]"));
         client
             .delete_account(&del.delete_token, &del.confirm_handle)
             .unwrap();
         assert_eq!(store.load_session().unwrap(), None);
 
         server.finish();
+    }
+
+    #[test]
+    fn sign_out_during_in_flight_refresh_never_resurrects_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (refresh_entered_tx, refresh_entered_rx) = std::sync::mpsc::channel::<()>();
+        let (release_refresh_tx, release_refresh_rx) = std::sync::mpsc::channel::<()>();
+
+        let server = thread::spawn(move || {
+            let (mut refresh_stream, _) = listener.accept().unwrap();
+            let req = read_request(&mut refresh_stream);
+            assert_eq!(req.path, "/v1/auth/refresh");
+            refresh_entered_tx.send(()).unwrap();
+
+            let (mut signout_stream, _) = listener.accept().unwrap();
+            let signout_req = read_request(&mut signout_stream);
+            assert_eq!(signout_req.path, "/v1/auth/sign-out");
+            let signout_resp =
+                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            signout_stream.write_all(signout_resp.as_bytes()).unwrap();
+            signout_stream.flush().unwrap();
+
+            release_refresh_rx.recv().unwrap();
+            let body = serde_json::to_vec(&json!({
+                "access_token": "hka_resurrected",
+                "refresh_token": "hkr_resurrected",
+                "expires_in": 3600
+            }))
+            .unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            refresh_stream.write_all(head.as_bytes()).unwrap();
+            refresh_stream.write_all(&body).unwrap();
+            refresh_stream.flush().unwrap();
+        });
+
+        let store = Arc::new(LocalAccountStore::new(Arc::new(LocalKeyring::default())));
+        let profile = AccountProfile {
+            id: "acc-race".to_owned(),
+            github_login: "octocat".to_owned(),
+            display_name: None,
+            avatar_url: None,
+            created_at: 1,
+        };
+        store
+            .save_session(&SessionTokens::new(
+                "hka_live".to_owned(),
+                "hkr_live".to_owned(),
+                3600,
+                profile,
+            ))
+            .unwrap();
+
+        let client = Arc::new(
+            AccountClient::new(
+                AccountClientConfig::with_base_url(format!("http://{addr}"), "0.1.0"),
+                Arc::clone(&store),
+            )
+            .unwrap(),
+        );
+
+        let refresh_client = Arc::clone(&client);
+        let refresh_handle = thread::spawn(move || refresh_client.refresh_session());
+        refresh_entered_rx.recv().unwrap();
+
+        let signout_client = Arc::clone(&client);
+        let signout_handle = thread::spawn(move || signout_client.sign_out());
+        release_refresh_tx.send(()).unwrap();
+
+        assert_eq!(
+            refresh_handle.join().unwrap(),
+            Err(AccountError::Unauthorized)
+        );
+        signout_handle.join().unwrap().unwrap();
+        assert_eq!(store.load_session().unwrap(), None);
+        server.join().unwrap();
     }
 
     #[test]

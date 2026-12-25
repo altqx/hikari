@@ -829,12 +829,15 @@ mod os_backend {
     const ERR_SEC_ITEM_NOT_FOUND: OSStatus = -25300;
     const ERR_SEC_INTERACTION_NOT_ALLOWED: OSStatus = -25308;
 
+    #[repr(C)]
+    struct CfOpaque([u8; 0]);
+
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         static kCFAllocatorDefault: CFAllocatorRef;
         static kCFBooleanTrue: CFTypeRef;
-        static kCFTypeDictionaryKeyCallBacks: c_void;
-        static kCFTypeDictionaryValueCallBacks: c_void;
+        static kCFTypeDictionaryKeyCallBacks: CfOpaque;
+        static kCFTypeDictionaryValueCallBacks: CfOpaque;
 
         fn CFRelease(cf: CFTypeRef);
         fn CFStringCreateWithBytes(
@@ -923,8 +926,8 @@ mod os_backend {
             CFDictionaryCreateMutable(
                 kCFAllocatorDefault,
                 0,
-                &kCFTypeDictionaryKeyCallBacks,
-                &kCFTypeDictionaryValueCallBacks,
+                (&raw const kCFTypeDictionaryKeyCallBacks).cast::<c_void>(),
+                (&raw const kCFTypeDictionaryValueCallBacks).cast::<c_void>(),
             )
         };
         if raw.is_null() {
@@ -973,6 +976,9 @@ mod os_backend {
         let status = unsafe { SecItemCopyMatching(query.0, &mut result) };
         if status != ERR_SEC_SUCCESS {
             return Err(map_status(status));
+        }
+        if result.is_null() {
+            return Err(CredentialError::NotFound);
         }
         let data = CfOwned(result);
         // SAFETY: `SecItemCopyMatching` with `kSecReturnData = true` returns a valid CFDataRef.
@@ -1119,7 +1125,7 @@ mod local_only_tests {
         };
         assert_eq!(persist, CRED_PERSIST_LOCAL_MACHINE);
 
-        assert_eq!(store.remove(service, &account).unwrap(), true);
+        assert!(store.remove(service, &account).unwrap());
         assert_eq!(store.read(service, &account).unwrap(), None);
     }
 }

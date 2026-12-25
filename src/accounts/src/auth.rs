@@ -151,7 +151,14 @@ impl LoopbackAuthSession {
 
     /// Binds an ephemeral `127.0.0.1:0` socket targeting `start_path` on `base_url`.
     pub fn bind_for_path(base_url: &str, start_path: &str) -> Result<Self, AccountError> {
-        let base_trimmed = base_url.trim_end_matches('/');
+        if base_url.contains(['\r', '\n']) {
+            return Err(AccountError::InvalidConfig(
+                "accounts URL must not contain CR or LF".to_owned(),
+            ));
+        }
+        let parsed_base = Url::parse(base_url.trim())
+            .map_err(|e| AccountError::InvalidConfig(format!("invalid accounts URL: {e}")))?;
+        let base_trimmed = parsed_base.as_str().trim_end_matches('/').to_owned();
         let mut url = Url::parse(&format!("{base_trimmed}{start_path}"))
             .map_err(|e| AccountError::InvalidConfig(format!("invalid accounts URL: {e}")))?;
 
@@ -175,7 +182,7 @@ impl LoopbackAuthSession {
         Ok(Self {
             listener,
             port,
-            base_url: base_trimmed.to_owned(),
+            base_url: base_trimmed,
             authorize_url: url.into(),
             pkce,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -293,20 +300,20 @@ fn handle_connection(
         }
     }
 
-    if let Some(err_code) = error {
-        write_plain_response(stream, "400 Bad Request", "Sign-in was denied or failed.");
-        return ConnectionOutcome::Rejected(AccountError::BadRequest {
-            code: err_code.clone(),
-            message: format!("sign-in failed: {err_code}"),
-        });
-    }
-
     let state_ok = state
         .as_deref()
         .is_some_and(|received| constant_time_eq(received.as_bytes(), expected_state.as_bytes()));
     if !state_ok {
         write_plain_response(stream, "400 Bad Request", "Invalid OAuth state.");
         return ConnectionOutcome::Rejected(AccountError::StateMismatch);
+    }
+
+    if let Some(err_code) = error {
+        write_plain_response(stream, "400 Bad Request", "Sign-in was denied or failed.");
+        return ConnectionOutcome::Rejected(AccountError::BadRequest {
+            code: err_code.clone(),
+            message: format!("sign-in failed: {err_code}"),
+        });
     }
 
     let Some(code) = code.filter(|c| !c.is_empty()) else {

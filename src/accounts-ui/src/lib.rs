@@ -72,6 +72,7 @@ pub struct AccountController {
     state: AccountState,
     avatar_image: Option<Arc<Image>>,
     extensions: AccountExtensions,
+    session_generation: u64,
     active_sign_in_cancel: Option<Arc<AtomicBool>>,
     sign_in_task: Option<Task<()>>,
     refresh_task: Option<Task<()>>,
@@ -86,6 +87,7 @@ impl AccountController {
             state: AccountState::new(cache_dir),
             avatar_image: None,
             extensions: AccountExtensions::default(),
+            session_generation: 0,
             active_sign_in_cancel: None,
             sign_in_task: None,
             refresh_task: None,
@@ -164,12 +166,17 @@ impl AccountController {
 
     /// Reads any persisted session from the non-roaming keychain off the UI thread and refreshes `/v1/me`.
     pub fn restore_session(&mut self, cx: &mut Context<Self>) {
+        let generation = self.session_generation;
         let client = Arc::clone(&self.client);
         let load = cx.background_spawn(async move { client.store().load_session() });
         self.refresh_task = Some(cx.spawn(async move |this, cx| {
             let loaded = load.await;
             let _ = this.update(cx, |this, cx| {
+                if this.session_generation != generation {
+                    return;
+                }
                 if let Ok(Some(session)) = loaded {
+                    this.session_generation = this.session_generation.wrapping_add(1);
                     this.state.complete_sign_in(session.account.clone());
                     this.rebuild_avatar_from_state();
                     cx.notify();
@@ -181,29 +188,35 @@ impl AccountController {
 
     /// Refreshes account profile, quota summary, and avatar from the accounts service.
     pub fn refresh_profile(&mut self, cx: &mut Context<Self>) {
+        let generation = self.session_generation;
         let client = Arc::clone(&self.client);
         let fetch = cx.background_spawn(async move { client.fetch_me() });
         self.refresh_task = Some(cx.spawn(async move |this, cx| {
             let result = fetch.await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(summary) => {
-                    let avatar_url = summary.account.avatar_url.clone();
-                    this.state.apply_summary(summary);
-                    if let Some(url) = avatar_url {
-                        this.fetch_avatar_async(url, cx);
+            let _ = this.update(cx, |this, cx| {
+                if this.session_generation != generation || !this.state.is_signed_in() {
+                    return;
+                }
+                match result {
+                    Ok(summary) => {
+                        let avatar_url = summary.account.avatar_url.clone();
+                        this.state.apply_summary(summary);
+                        if let Some(url) = avatar_url {
+                            this.fetch_avatar_async(url, cx);
+                        }
+                        cx.notify();
                     }
-                    cx.notify();
+                    Err(AccountError::Unauthorized) => {
+                        this.state.set_sync_status(SyncBadgeStatus::SessionExpired);
+                        cx.emit(AccountEvent::SessionExpired);
+                        cx.notify();
+                    }
+                    Err(AccountError::Network(_)) | Err(AccountError::Timeout) => {
+                        this.state.set_sync_status(SyncBadgeStatus::Offline);
+                        cx.notify();
+                    }
+                    Err(_) => {}
                 }
-                Err(AccountError::Unauthorized) => {
-                    this.state.set_sync_status(SyncBadgeStatus::SessionExpired);
-                    cx.emit(AccountEvent::SessionExpired);
-                    cx.notify();
-                }
-                Err(AccountError::Network(_)) | Err(AccountError::Timeout) => {
-                    this.state.set_sync_status(SyncBadgeStatus::Offline);
-                    cx.notify();
-                }
-                Err(_) => {}
             });
         }));
     }
@@ -242,6 +255,7 @@ impl AccountController {
                 this.sign_in_task = None;
                 match outcome {
                     Ok(tokens) => {
+                        this.session_generation = this.session_generation.wrapping_add(1);
                         let profile = tokens.account.clone();
                         let avatar_url = profile.avatar_url.clone();
                         this.state.complete_sign_in(profile.clone());
@@ -293,19 +307,21 @@ impl AccountController {
     /// Revokes the session on the server, deletes local keychain tokens, and clears cached avatar.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         self.cancel_sign_in(cx);
+        self.refresh_task = None;
+        self.session_generation = self.session_generation.wrapping_add(1);
+        self.avatar_image = None;
+        self.state.sign_out_cleanup();
+        cx.emit(AccountEvent::SignedOut);
+        cx.notify();
+
         let client = Arc::clone(&self.client);
         let task = cx.background_spawn(async move { client.sign_out() });
-        cx.spawn(async move |this, cx| {
-            let outcome = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.avatar_image = None;
-                this.state.sign_out_cleanup();
-                cx.emit(AccountEvent::SignedOut);
-                if let Err(err) = outcome {
+        cx.spawn(async move |_, cx| {
+            if let Err(err) = task.await {
+                cx.update(|cx| {
                     push_error_toast("accounts-sign-out-failed", &err.to_string(), cx);
-                }
-                cx.notify();
-            });
+                });
+            }
         })
         .detach();
     }
@@ -339,6 +355,8 @@ impl AccountController {
             let result = deleting.await;
             if result.is_ok() {
                 let _ = this.update(cx, |this, cx| {
+                    this.refresh_task = None;
+                    this.session_generation = this.session_generation.wrapping_add(1);
                     this.avatar_image = None;
                     this.state.sign_out_cleanup();
                     cx.emit(AccountEvent::AccountDeleted);
@@ -373,12 +391,13 @@ impl AccountController {
     }
 
     fn fetch_avatar_async(&mut self, url: String, cx: &mut Context<Self>) {
+        let generation = self.session_generation;
         let client = Arc::clone(&self.client);
         let download = cx.background_spawn(async move { client.fetch_avatar(&url) });
         cx.spawn(async move |this, cx| {
             if let Ok(bytes) = download.await {
                 let _ = this.update(cx, |this, cx| {
-                    if !this.state.is_signed_in() {
+                    if this.session_generation != generation || !this.state.is_signed_in() {
                         return;
                     }
                     this.state.set_avatar_bytes(bytes);

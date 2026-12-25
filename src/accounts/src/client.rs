@@ -1,4 +1,6 @@
+use std::fmt;
 use std::io::Read as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -10,7 +12,7 @@ use url::Url;
 use crate::auth::AuthCallback;
 use crate::error::{AccountError, normalize_etag, parse_error_response, quote_etag};
 use crate::state::{AccountProfile, AccountSummary};
-use crate::store::{LocalAccountStore, SessionTokens};
+use crate::store::{LocalAccountStore, SessionTokens, zeroize_string};
 
 /// Production HikariSub accounts service base URL.
 pub const DEFAULT_ACCOUNTS_BASE_URL: &str = "https://accounts.hikarisub.org";
@@ -70,11 +72,27 @@ pub enum Precondition<'a> {
 }
 
 /// Two-step account deletion confirmation token returned by `POST /v1/account/delete-token`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 pub struct DeleteTokenResponse {
     pub delete_token: String,
     pub confirm_handle: String,
     pub expires_in: u64,
+}
+
+impl fmt::Debug for DeleteTokenResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeleteTokenResponse")
+            .field("delete_token", &"[redacted]")
+            .field("confirm_handle", &self.confirm_handle)
+            .field("expires_in", &self.expires_in)
+            .finish()
+    }
+}
+
+impl Drop for DeleteTokenResponse {
+    fn drop(&mut self) {
+        zeroize_string(&mut self.delete_token);
+    }
 }
 
 #[derive(Serialize)]
@@ -118,6 +136,7 @@ pub struct AccountClient {
     agent: ureq::Agent,
     store: Arc<LocalAccountStore>,
     refresh_lock: Mutex<()>,
+    session_epoch: AtomicU64,
 }
 
 impl std::fmt::Debug for AccountClient {
@@ -164,6 +183,7 @@ impl AccountClient {
             agent: ureq::Agent::new_with_config(ureq_cfg),
             store,
             refresh_lock: Mutex::new(()),
+            session_epoch: AtomicU64::new(0),
         })
     }
 
@@ -218,6 +238,11 @@ impl AccountClient {
             resp.expires_in,
             resp.account,
         );
+        self.session_epoch.fetch_add(1, Ordering::AcqRel);
+        let _guard = self
+            .refresh_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.store.save_session(&session)?;
         Ok(session)
     }
@@ -230,19 +255,39 @@ impl AccountClient {
 
     /// Revokes the active session on the server (`POST /v1/auth/sign-out`) and clears local tokens.
     pub fn sign_out(&self) -> Result<(), AccountError> {
+        self.session_epoch.fetch_add(1, Ordering::AcqRel);
         let remote_result = match self.store.load_session()? {
-            Some(_) => self
-                .execute_authed(
+            Some(session) => self
+                .send_with_bearer(
                     "POST",
                     "/v1/auth/sign-out",
+                    session.access_token(),
                     &[],
                     None,
                     MAX_JSON_RESPONSE_BYTES,
                 )
-                .map(|_| ()),
+                .and_then(|raw| {
+                    if (200..300).contains(&raw.status) {
+                        Ok(())
+                    } else {
+                        Err(parse_error_response(
+                            raw.status,
+                            raw.etag.as_deref(),
+                            raw.retry_after,
+                            &raw.body,
+                        ))
+                    }
+                }),
             None => Ok(()),
         };
-        let local_result = self.store.clear_session().map(|_| ());
+        let local_result = {
+            let _guard = self
+                .refresh_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.session_epoch.fetch_add(1, Ordering::AcqRel);
+            self.store.clear_session().map(|_| ())
+        };
         local_result?;
         match remote_result {
             Ok(()) | Err(AccountError::Unauthorized) | Err(AccountError::SignedOut) => Ok(()),
@@ -295,6 +340,12 @@ impl AccountClient {
                 confirm_handle,
             },
         )?;
+        self.session_epoch.fetch_add(1, Ordering::AcqRel);
+        let _guard = self
+            .refresh_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.session_epoch.fetch_add(1, Ordering::AcqRel);
         let _ = self.store.clear_session();
         Ok(())
     }
@@ -499,6 +550,7 @@ impl AccountClient {
             .refresh_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let epoch_before = self.session_epoch.load(Ordering::Acquire);
         let latest = self
             .store
             .load_session()?
@@ -517,6 +569,9 @@ impl AccountClient {
             Some(body),
             MAX_JSON_RESPONSE_BYTES,
         )?;
+        if self.session_epoch.load(Ordering::Acquire) != epoch_before {
+            return Err(AccountError::Unauthorized);
+        }
         if raw.status == 401 {
             let _ = self.store.clear_session();
             return Err(AccountError::Unauthorized);

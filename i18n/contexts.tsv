@@ -58,3 +58,4 @@ HikariSub.Position	Position and alignment commands: change alignment, align and 
 HikariSub.Workspace	Panel docking: title bars and tabs, panel options and placement, saved layouts
 HikariSub.Skills	AI skills: Settings › AI › Skills, the skill folders and why a skill isn’t offered (AI14b)
 HikariSub.SourceControl	Source control: Git side bar, Pull requests side bar, Changes tab, Merge tab, and status bar segments (#1562)
+HikariSub.Accounts	HikariSub accounts: title-bar sign-in button, account menu, and Settings › Account (#1668)
