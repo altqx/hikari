@@ -2,19 +2,22 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use hikari_ai::agent_controller::AgentController;
-use hikari_shell::controls::ToolButton;
+use hikari_ai::follow::FollowMode;
+use hikari_i18n::FluentArgs;
+use hikari_shell::controls::{ToolButton, theme_icon, with_tooltip};
 use hikari_shell::{active_theme, colour_to_rgba, panel_padding_px};
-use hikari_theme::{TypeRole, UiFontStyled as _};
+use hikari_theme::{Roles, TypeRole, UiFontStyled as _};
 
 use super::popups::{PopupAnchors, track_bounds};
 use super::threads::chip;
 use super::{AGENT_HEADER_HEIGHT_PX, AgentPanelView, PanelLayoutTier};
 use crate::direction::flow_row;
-use crate::tr_cx;
+use crate::{tr_cx, tr_fmt_cx};
 
 pub struct PanelHeaderView {
     panel: WeakEntity<AgentPanelView>,
@@ -67,10 +70,141 @@ impl PanelHeaderView {
     pub fn render_count(&self) -> usize {
         self.render_count.get()
     }
+
+    fn render_follow_control(
+        &self,
+        roles: &Roles,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let ctrl_toggle = self.controller.clone();
+        match self.controller.follow_mode() {
+            FollowMode::Off => ToolButton::new(
+                "agentFollowAiButton",
+                "tracking",
+                tr_cx(cx, "agent-follow-ai"),
+            )
+            .checked(false)
+            .on_click(move |_: &ClickEvent, _, _| {
+                ctrl_toggle.toggle_follow();
+            })
+            .into_any_element(),
+            FollowMode::Following { worker_filter } => {
+                let label = match worker_filter {
+                    Some(worker) => {
+                        let mut args = FluentArgs::new();
+                        args.set("arg1", worker);
+                        tr_fmt_cx(cx, "agent-following-worker", &args)
+                    }
+                    None => tr_cx(cx, "agent-following-ai"),
+                };
+                let tip = tr_cx(cx, "agent-stop-following-ai");
+                with_tooltip(
+                    flow_row(cx)
+                        .id("agentFollowAiButton")
+                        .flex_shrink(1.0)
+                        .min_w_0()
+                        .max_w(px(160.0))
+                        .h(px(22.0))
+                        .px(px(6.0))
+                        .gap(px(4.0))
+                        .items_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(colour_to_rgba(roles.accent()))
+                        .bg(colour_to_rgba(roles.select()))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colour_to_rgba(roles.text()))
+                        .cursor_pointer()
+                        .role(gpui::accesskit::Role::Button)
+                        .aria_label(tip.clone())
+                        .on_click(move |_: &ClickEvent, _, _| {
+                            ctrl_toggle.toggle_follow();
+                        })
+                        .child(theme_icon("tracking", 12.0, true, window, cx))
+                        .child(
+                            div()
+                                .flex_shrink(1.0)
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(label),
+                        ),
+                    Some(tip),
+                )
+                .into_any_element()
+            }
+            FollowMode::PausedByUser { worker_filter, .. } => {
+                let label = match worker_filter {
+                    Some(worker) => {
+                        let mut args = FluentArgs::new();
+                        args.set("arg1", worker);
+                        tr_fmt_cx(cx, "agent-follow-paused-resume-worker", &args)
+                    }
+                    None => tr_cx(cx, "agent-follow-paused-resume"),
+                };
+                let ctrl_resume = self.controller.clone();
+                let ctrl_off = self.controller.clone();
+                let stop_tip = tr_cx(cx, "agent-stop-following-ai");
+                flow_row(cx)
+                    .id("agentFollowPausedGroup")
+                    .flex_shrink(1.0)
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(with_tooltip(
+                        flow_row(cx)
+                            .id("agentFollowPausedPill")
+                            .flex_shrink(1.0)
+                            .min_w_0()
+                            .max_w(px(220.0))
+                            .h(px(22.0))
+                            .px(px(6.0))
+                            .gap(px(4.0))
+                            .items_center()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(colour_to_rgba(roles.warning()))
+                            .bg(colour_to_rgba(roles.raised()))
+                            .hover(|s| s.bg(colour_to_rgba(roles.hover())))
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colour_to_rgba(roles.text()))
+                            .cursor_pointer()
+                            .role(gpui::accesskit::Role::Button)
+                            .aria_label(label.clone())
+                            .on_click(move |_: &ClickEvent, _, _| {
+                                ctrl_resume.resume_follow();
+                            })
+                            .child(theme_icon("media-play", 12.0, true, window, cx))
+                            .child(
+                                div()
+                                    .flex_shrink(1.0)
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(label.clone()),
+                            ),
+                        Some(label),
+                    ))
+                    .child(
+                        ToolButton::new("agentFollowOffButton", "clear", stop_tip).on_click(
+                            move |_: &ClickEvent, _, _| {
+                                ctrl_off.disable_follow();
+                            },
+                        ),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
 }
 
 impl Render for PanelHeaderView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_count.set(self.render_count.get() + 1);
         let roles = active_theme(cx).roles;
         let ready = self.controller.ready();
@@ -167,6 +301,9 @@ impl Render for PanelHeaderView {
             )
             .when(mode == "full" && open_thread.is_some(), |d| {
                 d.child(chip(tr_cx(cx, "agent-full-access"), roles.danger()))
+            })
+            .when(ready, |d| {
+                d.child(self.render_follow_control(&roles, window, cx))
             })
             .when(ready && self.layout_tier == PanelLayoutTier::Studio, |d| {
                 d.child(

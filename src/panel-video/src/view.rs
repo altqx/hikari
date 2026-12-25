@@ -26,16 +26,16 @@ use hikari_shell::controls::{
 use hikari_shell::{
     CommandRegistry, EmptyStateView, FULLSCREEN_BAR_COMMAND, GeneratedLinesStore, HotkeyWindow,
     I18nEntity, Keymap, KeymapChanged, KeymapHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, MediaSessionChanged, PanelDescriptor, PanelRegistration,
-    PanelRegistrationStore, PlayingWindow, SELECT_GENERATED_AT, SHOW_GENERATED_LINES,
-    SettingsChanged, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
-    VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
-    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoRequest, VideoToolChrome,
-    VideoToolChromeFactory, VideoWheelEvent, WorkspaceHandle, active_theme, colour_to_rgba,
-    command_window, generated_lines, is_playback_taken, key_dispatch_context, media_session_in,
-    note_window_panel, open_shortcut_gesture, picture_shows_generated_lines, program_direction,
-    run_timing_key, shared_session, shown_session, shows_generated_lines, take_playback,
-    window_or_app_value,
+    LocaleDirectionExt as _, ManualInputSurface, MediaSessionChanged, PanelDescriptor,
+    PanelRegistration, PanelRegistrationStore, PlayingWindow, SELECT_GENERATED_AT,
+    SHOW_GENERATED_LINES, SettingsChanged, SettingsHandle, ShellPreferences,
+    ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
+    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoRequest,
+    VideoToolChrome, VideoToolChromeFactory, VideoWheelEvent, WorkspaceHandle, active_theme,
+    colour_to_rgba, command_window, generated_lines, is_playback_taken, key_dispatch_context,
+    media_session_in, note_manual_user_input, note_window_panel, open_shortcut_gesture,
+    picture_shows_generated_lines, program_direction, run_timing_key, shared_session,
+    shown_session, shows_generated_lines, take_playback, window_or_app_value,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -1152,6 +1152,7 @@ impl VideoPanelView {
         if ev.keystroke.modifiers.modified() {
             return;
         }
+        note_manual_user_input(ManualInputSurface::Video, cx);
         let last_frame = self
             .active_meta(cx)
             .map_or(0, |m| m.frame_count.saturating_sub(1).max(0));
@@ -1629,6 +1630,31 @@ impl VideoPanelView {
     pub fn seek_to_ms(&mut self, ms: i64, cx: &mut Context<Self>) {
         let frame = self.first_frame_at_ms(ms, cx);
         self.seek_to_frame(frame, cx);
+    }
+
+    /// Seeks to `frame` only when video is loaded and `frame` differs from the current one.
+    pub fn follow_seek_to_frame(&mut self, frame: i64, cx: &mut Context<Self>) -> bool {
+        if !self.has_video(cx) {
+            return false;
+        }
+        let max_frame = self
+            .active_meta(cx)
+            .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
+        let clamped = frame.clamp(0, max_frame);
+        if clamped == self.current_frame && !self.playing {
+            return false;
+        }
+        self.seek_to_frame(clamped, cx);
+        true
+    }
+
+    /// Seeks to the first frame at or after `ms` only when that frame differs from the current one.
+    pub fn follow_seek_to_ms(&mut self, ms: i64, cx: &mut Context<Self>) -> bool {
+        if !self.has_video(cx) {
+            return false;
+        }
+        let frame = self.first_frame_at_ms(ms, cx);
+        self.follow_seek_to_frame(frame, cx)
     }
 
     /// Shows the last frame before `ms`, where a line that ends then is still shown.
@@ -2466,6 +2492,7 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        note_manual_user_input(ManualInputSurface::Video, cx);
         let focus = if self.is_fullscreen_window(window) {
             &self.fullscreen_focus_handle
         } else {
@@ -2703,6 +2730,7 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        note_manual_user_input(ManualInputSurface::Video, cx);
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         let (nx, ny) = wheel_notches(ev);
         if self.is_zoom_mode(cx) {
@@ -2751,6 +2779,9 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !ev.keystroke.is_modifier_key() {
+            note_manual_user_input(ManualInputSurface::Video, cx);
+        }
         if self.fullscreen && !ev.keystroke.is_modifier_key() {
             self.fullscreen_key_pressed(&ev.keystroke.key, cx);
         }
@@ -3157,6 +3188,7 @@ impl VideoPanelView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                        note_manual_user_input(ManualInputSurface::Video, cx);
                         window.focus(&this.focus_handle, cx);
                         window.prevent_default();
                         this.begin_slider_drag(SliderDrag::Seek, ev.position.x, cx);
@@ -4571,5 +4603,66 @@ mod tests {
             });
             assert_eq!(notices.get(), expected);
         }
+    }
+
+    #[gpui::test]
+    fn follow_seek_to_ms_deduplicates_same_frame_and_manual_input_notifies(
+        cx: &mut TestAppContext,
+    ) {
+        use hikari_shell::{ManualInputSurface, register_manual_user_input_observer};
+
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        let surfaces: Arc<Mutex<Vec<ManualInputSurface>>> = Arc::new(Mutex::new(Vec::new()));
+        let surfaces_cb = Arc::clone(&surfaces);
+        vcx.update(|_, cx| {
+            register_manual_user_input_observer(
+                Arc::new(move |surface| surfaces_cb.lock().expect("surfaces").push(surface)),
+                cx,
+            );
+        });
+
+        let no_video = view.update(vcx, |v, cx| v.follow_seek_to_ms(1_000, cx));
+        assert!(
+            !no_video,
+            "follow seek without loaded video must be a no-op"
+        );
+
+        let source = Arc::new(RecordingSource::new());
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::clone(&source) as Arc<dyn VideoFrameSource>), cx);
+        });
+
+        let seeks_before = source.seeks.lock().unwrap().len();
+        assert!(view.update(vcx, |v, cx| v.follow_seek_to_ms(2_000, cx)));
+        let seeks_after_first = source.seeks.lock().unwrap().len();
+        assert_eq!(seeks_after_first, seeks_before + 1);
+
+        assert!(
+            !view.update(vcx, |v, cx| v.follow_seek_to_ms(2_000, cx)),
+            "same-frame follow seek must not emit redundant seek/invalidation"
+        );
+        assert_eq!(source.seeks.lock().unwrap().len(), seeks_after_first);
+
+        assert!(view.update(vcx, |v, cx| v.follow_seek_to_ms(4_000, cx)));
+        assert_eq!(source.seeks.lock().unwrap().len(), seeks_after_first + 1);
+
+        let seeks_before_frame = source.seeks.lock().unwrap().len();
+        assert!(view.update(vcx, |v, cx| v.follow_seek_to_frame(50, cx)));
+        assert_eq!(source.seeks.lock().unwrap().len(), seeks_before_frame + 1);
+        assert!(!view.update(vcx, |v, cx| v.follow_seek_to_frame(50, cx)));
+        assert_eq!(source.seeks.lock().unwrap().len(), seeks_before_frame + 1);
+
+        vcx.simulate_mouse_down(
+            gpui::point(px(80.0), px(80.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        assert!(
+            surfaces
+                .lock()
+                .unwrap()
+                .contains(&ManualInputSurface::Video),
+            "manual click on Video panel must report ManualInputSurface::Video"
+        );
     }
 }

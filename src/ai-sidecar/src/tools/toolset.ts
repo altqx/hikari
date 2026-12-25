@@ -1,9 +1,10 @@
-import { ErrorCode } from "../protocol";
+import { ErrorCode, type UiFocusHint } from "../protocol";
 import type { SearchService } from "../providers/types";
 import { RpcError } from "../rpc";
 import type { CommandsListResult, OperationName, Operations, VideoFrameResult } from "./api.gen";
 import { kCatalogue, type Catalogue, type Entry, type Tool } from "./catalogue";
 import { runDocumentScript } from "./code_mode";
+import { focusHintFromToolCall } from "./focus";
 import { kDefaultImageBudget, type ImageBudget } from "./images";
 import { pngFromBgra } from "./png";
 
@@ -144,6 +145,11 @@ function around(ink: Rect): Rect {
     return { x, y, width: ink.x + ink.width + margin - x, height: ink.y + ink.height + margin - y };
 }
 
+export interface ToolSetFocusOptions {
+    onFocusHint?: (hint: UiFocusHint) => void;
+    worker?: string;
+}
+
 /**
  * Hikari's tools for one conversation: the core tools, plus those search_tools found. Every call goes into HA1
  * through `_hikari/api.call`, which validates it and scopes it; errors come back as text for the model.
@@ -156,7 +162,8 @@ export class ToolSet {
     imageBudget: ImageBudget = kDefaultImageBudget;
 
     constructor(private readonly api: HikariCalls, private readonly catalogue: Catalogue = kCatalogue,
-        private readonly sources: readonly ToolSource[] | (() => readonly ToolSource[]) = []) {
+        private readonly sources: readonly ToolSource[] | (() => readonly ToolSource[]) = [],
+        private readonly focus?: ToolSetFocusOptions) {
         this.entries = catalogue.entries;
         this.offered = new Set(this.entries.filter((e) => e.group === "core").map((e) => e.tool.name));
         this.byName = new Map(this.entries.map((e) => [e.tool.name, e]));
@@ -203,8 +210,11 @@ export class ToolSet {
                 return await this.searchCommands(params, context?.signal);
             if (name === "document_script")
                 return await runDocumentScript(this.api, params, context?.signal);
-            if (entry!.operation === "video.frame")
-                return await this.videoFrame(name, params, context?.signal);
+            if (entry!.operation === "video.frame") {
+                const rendered = await this.videoFrame(name, params, context?.signal);
+                this.emitFocus(entry!.operation, params, rendered.structuredContent);
+                return rendered;
+            }
             if (entry!.operation === "media.extract_audio")
                 return await this.extractAudio(params, context);
             if (entry!.operation === "media.burn_clip")
@@ -215,12 +225,23 @@ export class ToolSet {
                 context?.reportProgress(0, 1, "Running forced aligner...");
                 const aligned = await this.api.call("align.run", params as never, context?.signal);
                 context?.reportProgress(1, 1, "Forced alignment complete.");
+                this.emitFocus(entry!.operation, params, aligned);
                 return text(aligned);
             }
-            return text(await this.api.call(entry!.operation!, params as never, context?.signal));
+            const raw = await this.api.call(entry!.operation!, params as never, context?.signal);
+            this.emitFocus(entry!.operation!, params, raw);
+            return text(raw);
         } catch (error) {
             return failure(worded(name, error, this.catalogue));
         }
+    }
+
+    private emitFocus(operation: OperationName, params: Record<string, unknown>, result: unknown): void {
+        if (!this.focus?.onFocusHint)
+            return;
+        const hint = focusHintFromToolCall(operation, params, result, this.focus.worker);
+        if (hint)
+            this.focus.onFocusHint(hint);
     }
 
     private async videoFrame(name: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult> {

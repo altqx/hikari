@@ -13,6 +13,7 @@ pub mod compaction;
 pub mod config_store;
 pub mod features;
 pub mod file_diff;
+pub mod follow;
 pub mod http_relay;
 pub mod inline;
 pub mod inline_controller;

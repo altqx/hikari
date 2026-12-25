@@ -878,3 +878,19 @@ agent-slash-workflow = Switch workflow mode
 agent-slash-clear-queue = Clear queued messages
 
 agent-slash-fork = Fork thread from latest turn
+
+agent-follow-ai = Follow AI
+
+agent-following-ai = Following AI
+
+agent-following-worker = Following { $arg1 }
+
+agent-follow-paused-resume = Paused — resume following AI
+
+agent-follow-paused-resume-worker = Paused — resume following { $arg1 }
+
+agent-stop-following-ai = Stop following AI
+
+agent-ai-active = AI active
+
+agent-ai-active-worker = AI active · { $arg1 }

@@ -2882,4 +2882,251 @@ mod tests {
             "starting a new thread must close the mention popover"
         );
     }
+
+    #[gpui::test]
+    fn follow_ai_toggles_header_only_dispatches_and_pauses_on_manual_input(
+        cx: &mut TestAppContext,
+    ) {
+        use hikari_ai::follow::{FollowDispatch, FollowMode, UiFocusHint};
+        use hikari_ai::tasks::{AgentTask, TaskStatus};
+        use hikari_ai::thread::{AgentThread, ThreadRepository};
+        use hikari_shell::{
+            ManualInputSurface, note_manual_user_input, register_manual_user_input_observer,
+        };
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("follow-ai-spotlight");
+        {
+            let repo = ThreadRepository::open(temp.0.join("ai").join("threads"));
+            let main_thread = AgentThread {
+                id: "thread-main".to_owned(),
+                title: "Main Thread".to_owned(),
+                updated: 30,
+                ..AgentThread::default()
+            };
+            let bg_thread = AgentThread {
+                id: "thread-bg".to_owned(),
+                title: "Background Thread".to_owned(),
+                updated: 10,
+                ..AgentThread::default()
+            };
+            let child_worker = AgentThread {
+                id: "child-ts-1".to_owned(),
+                title: "typesetter-1".to_owned(),
+                updated: 20,
+                task: Some(AgentTask {
+                    id: "t-42".to_owned(),
+                    parent: "thread-main".to_owned(),
+                    target: "signs".to_owned(),
+                    status: TaskStatus::Running,
+                    ..AgentTask::default()
+                }),
+                ..AgentThread::default()
+            };
+            assert!(repo.save(&main_thread));
+            assert!(repo.save(&bg_thread));
+            assert!(repo.save(&child_worker));
+            repo.flush();
+        }
+        let host = Arc::new(TestHost::new(Some("/shows/ep04")));
+        let controller = build_ready_controller(host, temp.0.clone(), cx);
+        controller.open("thread-main");
+        let engine = controller.engine().expect("engine");
+        let now_ms = Arc::new(AtomicU64::new(0));
+        let tick = Arc::clone(&now_ms);
+        controller.set_follow_clock(Arc::new(move || {
+            Duration::from_millis(tick.load(Ordering::SeqCst))
+        }));
+
+        let dispatched: Arc<Mutex<Vec<FollowDispatch>>> = Arc::new(Mutex::new(Vec::new()));
+        let dispatched_cb = Arc::clone(&dispatched);
+        controller.on_follow_dispatch(Arc::new(move |dispatch| {
+            dispatched_cb.lock().expect("dispatched").push(dispatch);
+        }));
+
+        let pause_ctrl = controller.clone();
+        cx.update(|cx| {
+            register_manual_user_input_observer(
+                Arc::new(move |_| {
+                    pause_ctrl.pause_follow_by_user();
+                }),
+                cx,
+            );
+        });
+
+        let ctrl_for_view = controller.clone();
+        let (panel, vcx) =
+            cx.add_window_view(move |window, cx| AgentPanelView::new(ctrl_for_view, window, cx));
+        vcx.simulate_resize(size(px(640.0), px(520.0)));
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        }
+
+        let renders = |vcx: &mut gpui::VisualTestContext| {
+            vcx.read(|cx| {
+                let p = panel.read(cx);
+                (
+                    p.header_view().read(cx).render_count(),
+                    p.timeline_view().read(cx).render_count(),
+                    p.composer_sub_view().read(cx).render_count(),
+                )
+            })
+        };
+
+        let (h0, t0, c0) = renders(vcx);
+
+        controller.submit_ui_focus_hint(UiFocusHint::SeekVideo {
+            time_ms: 5_000,
+            frame: None,
+            label: "video.frame_at_time".to_owned(),
+            worker: None,
+        });
+        vcx.update(|_, cx| note_manual_user_input(ManualInputSurface::Grid, cx));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.run_until_parked();
+        assert_eq!(
+            renders(vcx),
+            (h0, t0, c0),
+            "idle Follow AI must cause zero invalidations"
+        );
+        assert!(dispatched.lock().expect("dispatched").is_empty());
+
+        controller.toggle_follow();
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.run_until_parked();
+        let (h1, t1, c1) = renders(vcx);
+        assert!(h1 > h0, "toggling Follow AI must re-render PanelHeaderView");
+        assert_eq!(
+            t1, t0,
+            "toggling Follow AI must not invalidate TimelineView"
+        );
+        assert_eq!(
+            c1, c0,
+            "toggling Follow AI must not invalidate ComposerView"
+        );
+
+        engine.handle_ui_focus(&json!({
+            "sessionId": "thread-bg",
+            "hint": { "kind": "seekVideo", "timeMs": 99_000, "label": "video.frame_at_time" }
+        }));
+        assert!(
+            dispatched.lock().expect("dispatched").is_empty(),
+            "unrelated background thread must never hijack Follow AI"
+        );
+
+        let seek_hint = UiFocusHint::SeekVideo {
+            time_ms: 12_500,
+            frame: None,
+            label: "video.frame_at_time".to_owned(),
+            worker: None,
+        };
+        engine.handle_ui_focus(&json!({
+            "sessionId": "thread-main",
+            "hint": { "kind": "seekVideo", "timeMs": 12500, "label": "video.frame_at_time" }
+        }));
+        now_ms.store(100, Ordering::SeqCst);
+        controller.submit_ui_focus_hint(UiFocusHint::HighlightLines {
+            line_ids: vec![1, 2],
+            scroll_to: Some(1),
+            label: "lines.get".to_owned(),
+            worker: None,
+        });
+        now_ms.store(300, Ordering::SeqCst);
+        let grid_hint = UiFocusHint::HighlightLines {
+            line_ids: vec![3, 4],
+            scroll_to: Some(3),
+            label: "lines.get".to_owned(),
+            worker: None,
+        };
+        controller.submit_ui_focus_hint(grid_hint.clone());
+
+        vcx.update(|_, cx| note_manual_user_input(ManualInputSurface::Video, cx));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.run_until_parked();
+        assert!(
+            matches!(controller.follow_mode(), FollowMode::PausedByUser { .. }),
+            "manual input must auto-yield Follow AI to PausedByUser"
+        );
+        let (h2, t2, c2) = renders(vcx);
+        assert!(h2 > h1, "auto-yield pause must update header pill");
+        assert_eq!(t2, t0, "auto-yield pause must not invalidate TimelineView");
+        assert_eq!(c2, c0, "auto-yield pause must not invalidate ComposerView");
+
+        now_ms.store(600, Ordering::SeqCst);
+        let held_hint = UiFocusHint::SeekVideo {
+            time_ms: 42_000,
+            frame: None,
+            label: "video.frame_at_time".to_owned(),
+            worker: None,
+        };
+        controller.submit_ui_focus_hint(held_hint.clone());
+        controller.resume_follow();
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.run_until_parked();
+        assert!(controller.follow_mode().is_following());
+        let (h3, t3, c3) = renders(vcx);
+        assert!(h3 > h2, "resuming Follow AI must update header pill");
+        assert_eq!(
+            t3, t0,
+            "resuming Follow AI must not invalidate TimelineView"
+        );
+        assert_eq!(
+            c3, c0,
+            "resuming Follow AI must not invalidate ComposerView"
+        );
+
+        controller.set_follow_worker(Some("typesetter-1".to_owned()));
+        now_ms.store(900, Ordering::SeqCst);
+        engine.handle_ui_focus(&json!({
+            "sessionId": "child-ts-1",
+            "hint": { "kind": "highlightLines", "lineIds": [9], "scrollTo": 9, "label": "lines.get" }
+        }));
+        let worker_hint = UiFocusHint::HighlightLines {
+            line_ids: vec![9],
+            scroll_to: Some(9),
+            label: "lines.get".to_owned(),
+            worker: Some("typesetter-1".to_owned()),
+        };
+
+        assert!(engine.begin_session_stream("thread-bg"));
+        assert!(engine.begin_session_stream("child-ts-1"));
+        engine.end_session_stream("child-ts-1");
+
+        now_ms.store(1200, Ordering::SeqCst);
+        engine.handle_ui_focus(&json!({
+            "sessionId": "child-ts-1",
+            "hint": { "kind": "highlightLines", "lineIds": [10], "scrollTo": 10, "label": "lines.get" }
+        }));
+        let worker_hint_2 = UiFocusHint::HighlightLines {
+            line_ids: vec![10],
+            scroll_to: Some(10),
+            label: "lines.get".to_owned(),
+            worker: Some("typesetter-1".to_owned()),
+        };
+
+        controller.open("thread-bg");
+
+        assert_eq!(
+            *dispatched.lock().expect("dispatched"),
+            vec![
+                FollowDispatch::Focus(seek_hint),
+                FollowDispatch::Focus(grid_hint),
+                FollowDispatch::Clear,
+                FollowDispatch::Focus(held_hint),
+                FollowDispatch::Clear,
+                FollowDispatch::Focus(worker_hint),
+                FollowDispatch::Clear,
+                FollowDispatch::Focus(worker_hint_2),
+                FollowDispatch::Clear,
+            ]
+        );
+    }
 }

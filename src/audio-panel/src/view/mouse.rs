@@ -225,6 +225,7 @@ impl AudioPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::Audio, cx);
         window.focus(&self.focus_handle, cx);
         self.refresh_hidden_lines(cx);
         if self.press_in_block_rows(event, window, cx) {

@@ -274,7 +274,10 @@ struct Inner {
     on_asked: Option<AskedCb>,
     on_summarised: Option<SummarisedCb>,
     on_swarm_event: Option<SwarmEventCb>,
+    on_ui_focus: Option<UiFocusCb>,
 }
+
+pub type UiFocusCb = Arc<dyn Fn(&str, crate::follow::UiFocusHint) + Send + Sync>;
 
 type GitGate = Box<dyn FnOnce() + Send>;
 
@@ -758,6 +761,7 @@ impl AgentThreads {
                     on_asked: None,
                     on_summarised: None,
                     on_swarm_event: None,
+                    on_ui_focus: None,
                 }),
             }),
         }
@@ -809,6 +813,32 @@ impl AgentThreads {
         Ok(())
     }
 
+    pub fn on_ui_focus(&self, cb: UiFocusCb) {
+        self.state.inner.lock().expect("threads").on_ui_focus = Some(cb);
+    }
+
+    pub fn handle_ui_focus(&self, params: &Value) {
+        let Some((session_id, hint)) = crate::follow::UiFocusHint::parse_notification(params)
+        else {
+            return;
+        };
+        let session = session_id.unwrap_or_default();
+        let (cb, canonical_worker) = {
+            let inner = self.state.inner.lock().expect("threads");
+            let worker = inner.threads.get(&session).and_then(|t| {
+                let task = t.task.as_ref()?;
+                if !t.title.is_empty() {
+                    Some(t.title.clone())
+                } else {
+                    Some(task.id.clone())
+                }
+            });
+            (inner.on_ui_focus.clone(), worker)
+        };
+        if let Some(cb) = cb {
+            cb(&session, hint.with_default_worker(canonical_worker));
+        }
+    }
     pub fn handle_session_update(&self, params: &Value) {
         self.session_update(params);
     }
@@ -945,6 +975,30 @@ impl AgentThreads {
             .expect("threads")
             .runs
             .contains_key(id)
+    }
+
+    /// Whether `root_id` or any of its descendant child/worker threads is currently running.
+    pub fn family_running(&self, root_id: &str) -> bool {
+        let inner = self.state.inner.lock().expect("threads");
+        if inner.runs.contains_key(root_id) {
+            return true;
+        }
+        inner.runs.keys().any(|id| {
+            let mut cursor = id.as_str();
+            for _ in 0..8 {
+                let Some(thread) = inner.threads.get(cursor) else {
+                    return false;
+                };
+                let Some(task) = thread.task.as_ref() else {
+                    return false;
+                };
+                if task.parent == root_id {
+                    return true;
+                }
+                cursor = task.parent.as_str();
+            }
+            false
+        })
     }
 
     pub fn compacting(&self, id: &str) -> bool {
@@ -2667,6 +2721,12 @@ impl AgentThreads {
             candidate.on_swarm_event(Some(Arc::new(move |_method, params| {
                 if let Some(state) = weak_swarm.upgrade() {
                     AgentThreads { state }.handle_swarm_event(params);
+                }
+            })));
+            let weak_focus = Arc::downgrade(&self.state);
+            candidate.on_ui_focus(Some(Arc::new(move |_method, params| {
+                if let Some(state) = weak_focus.upgrade() {
+                    AgentThreads { state }.handle_ui_focus(params);
                 }
             })));
             let weak_lost = Arc::downgrade(&self.state);
@@ -6048,6 +6108,7 @@ impl Drop for AgentThreadsState {
             h.set_session_gate(None);
             h.on_session_update(None);
             h.on_swarm_event(None);
+            h.on_ui_focus(None);
             h.on_lost(None);
         }
     }

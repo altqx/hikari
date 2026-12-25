@@ -3039,6 +3039,35 @@ fn publish_editing(editing: bool, cx: &mut App) {
 }
 
 impl StyleManagerView {
+    /// Passively highlights and scrolls to an existing file style without stealing focus,
+    /// opening confirmation/create dialogs, or discarding unsaved edits.
+    pub(crate) fn highlight_style_named(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.ui.unsaved_step.is_some()
+            || self.ui.pending_included.is_some()
+            || self.dirty()
+            || name.is_empty()
+        {
+            return false;
+        }
+        let styles = self.file_styles(cx);
+        let Some(row) = styles.iter().position(|style| text(&style.name) == name) else {
+            return false;
+        };
+        if self.doc_selected.as_slice() == [row]
+            && self.store_selected.is_empty()
+            && self.ui.cursors[0].row == Some(row)
+        {
+            return false;
+        }
+        self.choose_rows(false, vec![row], window, cx);
+        true
+    }
+
     fn handle_request(
         &mut self,
         request: StyleManagerRequest,
@@ -3113,6 +3142,19 @@ impl StyleManagerView {
         }
         cx.notify();
     }
+}
+
+/// Passively highlights `style_name` in the Style manager when its window is already open,
+/// without stealing focus, opening modal prompts, or disturbing unsaved edits.
+pub fn focus_open_style_manager(style_name: &str, cx: &mut App) -> bool {
+    if let Some(handle) = open_dialog_of::<StyleManagerView>(STYLE_MANAGER_DIALOG_ID, cx) {
+        return handle
+            .update(cx, |view, window, cx| {
+                view.highlight_style_named(style_name, window, cx)
+            })
+            .unwrap_or(false);
+    }
+    false
 }
 
 /// Opens the Style manager window, or brings the open one forward, and shows `request` in it.

@@ -625,6 +625,7 @@ impl AudioPanelView {
     }
 
     pub(super) fn on_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::Audio, cx);
         let Some(bounds) = self
             .canvas_bounds
             .filter(|bounds| bounds.contains(&event.position))

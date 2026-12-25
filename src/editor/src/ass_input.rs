@@ -1122,6 +1122,7 @@ impl AssTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::Editor, cx);
         if event.click_count < 2
             && event.modifiers.shift
             && let Some(word) = self.double_clicked.clone()
@@ -1659,6 +1660,7 @@ impl EntityInputHandler for AssTextInput {
         if self.read_only {
             return;
         }
+        hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::Editor, cx);
         note_used_text_field(window, cx);
         let filtered;
         let unbroken = without_line_breaks(new_text, self.line_break);
@@ -1734,6 +1736,7 @@ impl EntityInputHandler for AssTextInput {
         if self.read_only || matches!(self.kind, AssInputKind::Masked) {
             return;
         }
+        hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::Editor, cx);
         note_used_text_field(window, cx);
         let unbroken = without_line_breaks(new_text, self.line_break);
         let new_text = unbroken.as_ref();
