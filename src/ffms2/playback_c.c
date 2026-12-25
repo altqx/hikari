@@ -50,10 +50,255 @@ static enum AVHWDeviceType device_type(int32_t device)
     }
 }
 
-/* Only codecs whose standard defines every output bit: any decoder then shows the same picture as FFMS2. */
+/* Bit-exact codecs match FFMS2 everywhere; MPEG-4 Part 2 is verified on NVDEC only. */
 static int output_is_defined(enum AVCodecID id)
 {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_AV1;
+}
+
+static int codec_allowed(enum AVCodecID id, int32_t device)
+{
+    return output_is_defined(id) || (id == AV_CODEC_ID_MPEG4 && device == HK_PLAYBACK_NVDEC);
+}
+
+typedef struct mpeg4_bits {
+    const uint8_t *data;
+    size_t len;
+    size_t bit_pos;
+} mpeg4_bits;
+
+static int mpeg4_read_bits(mpeg4_bits *br, unsigned count, uint32_t *out)
+{
+    if (count > 32 || count > br->len * 8 - br->bit_pos)
+        return 0;
+    uint32_t value = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const size_t pos = br->bit_pos++;
+        value = (value << 1) | ((br->data[pos >> 3] >> (7 - (pos & 7))) & 1u);
+    }
+    *out = value;
+    return 1;
+}
+
+static int mpeg4_skip_bits(mpeg4_bits *br, size_t count)
+{
+    if (count > br->len * 8 - br->bit_pos)
+        return 0;
+    br->bit_pos += count;
+    return 1;
+}
+
+static int mpeg4_dimensions_supported(int width, int height)
+{
+    if (width <= 0 || height <= 0)
+        return 1;
+    if (width < 48 || height < 16 || width > 2048 || height > 2048)
+        return 0;
+    const int64_t mb_w = ((int64_t)width + 15) / 16;
+    const int64_t mb_h = ((int64_t)height + 15) / 16;
+    return mb_w * mb_h <= 8192;
+}
+
+static int mpeg4_check_vol(const uint8_t *vol, size_t vol_len, char *error, size_t error_len)
+{
+    mpeg4_bits br = { .data = vol, .len = vol_len > 1024 ? 1024 : vol_len, .bit_pos = 0 };
+    uint32_t bit = 0, verid = 1, value = 0;
+    if (!mpeg4_skip_bits(&br, 9) || !mpeg4_read_bits(&br, 1, &bit))
+        return 0;
+    if (bit) {
+        if (!mpeg4_read_bits(&br, 4, &verid) || !mpeg4_skip_bits(&br, 3))
+            return 0;
+    }
+    if (!mpeg4_read_bits(&br, 4, &value))
+        return 0;
+    if (value == 0xFu && !mpeg4_skip_bits(&br, 16))
+        return 0;
+    if (!mpeg4_read_bits(&br, 1, &bit))
+        return 0;
+    if (bit) {
+        uint32_t chroma = 0, vbv = 0;
+        if (!mpeg4_read_bits(&br, 2, &chroma) || !mpeg4_skip_bits(&br, 1) || !mpeg4_read_bits(&br, 1, &vbv))
+            return 0;
+        if (chroma != 1u) {
+            explain(error, error_len, "MPEG-4 non-4:2:0 chroma is not supported on the graphics card", 0);
+            return -1;
+        }
+        if (vbv && !mpeg4_skip_bits(&br, 79))
+            return 0;
+    }
+    uint32_t shape = 0;
+    if (!mpeg4_read_bits(&br, 2, &shape))
+        return 0;
+    if (shape != 0u) {
+        explain(error, error_len, "MPEG-4 non-rectangular shape is not supported on the graphics card", 0);
+        return -1;
+    }
+    uint32_t marker1 = 0, time_inc_res = 0, marker2 = 0, fixed_rate = 0;
+    if (!mpeg4_read_bits(&br, 1, &marker1) || !mpeg4_read_bits(&br, 16, &time_inc_res) ||
+        !mpeg4_read_bits(&br, 1, &marker2) || !mpeg4_read_bits(&br, 1, &fixed_rate))
+        return 0;
+    if (!marker1 || !marker2 || time_inc_res == 0u)
+        return 0;
+    if (fixed_rate) {
+        uint32_t v = time_inc_res - 1u;
+        unsigned bits = 0;
+        while (v) {
+            v >>= 1;
+            ++bits;
+        }
+        if (!mpeg4_skip_bits(&br, bits ? bits : 1u))
+            return 0;
+    }
+    uint32_t m_w1 = 0, width = 0, m_w2 = 0, height = 0, m_h = 0;
+    if (!mpeg4_read_bits(&br, 1, &m_w1) || !mpeg4_read_bits(&br, 13, &width) || !mpeg4_read_bits(&br, 1, &m_w2) ||
+        !mpeg4_read_bits(&br, 13, &height) || !mpeg4_read_bits(&br, 1, &m_h))
+        return 0;
+    if (!m_w1 || !m_w2 || !m_h || width == 0u || height == 0u)
+        return 0;
+    if (!mpeg4_dimensions_supported((int)width, (int)height)) {
+        explain(error, error_len, "MPEG-4 dimensions exceed the graphics card's limit", 0);
+        return -1;
+    }
+    uint32_t sprite_enable = 0;
+    if (!mpeg4_skip_bits(&br, 2) || !mpeg4_read_bits(&br, verid == 1u ? 1u : 2u, &sprite_enable))
+        return 0;
+    if (sprite_enable == 1u || sprite_enable == 3u) {
+        explain(error, error_len, "MPEG-4 sprite coding is not supported on the graphics card", 0);
+        return -1;
+    }
+    if (sprite_enable == 2u) {
+        uint32_t warp_points = 0, brightness = 0;
+        if (!mpeg4_read_bits(&br, 6, &warp_points) || !mpeg4_skip_bits(&br, 2) ||
+            !mpeg4_read_bits(&br, 1, &brightness))
+            return 0;
+        if (warp_points > 1u || brightness != 0u) {
+            explain(error, error_len, "MPEG-4 GMC is not supported on the graphics card", 0);
+            return -1;
+        }
+    }
+    uint32_t not_8_bit = 0;
+    if (!mpeg4_read_bits(&br, 1, &not_8_bit))
+        return 0;
+    if (not_8_bit) {
+        uint32_t bpp = 0;
+        if (!mpeg4_skip_bits(&br, 4) || !mpeg4_read_bits(&br, 4, &bpp))
+            return 0;
+        if (bpp != 8u) {
+            explain(error, error_len, "MPEG-4 bit depths above 8-bit are not supported on the graphics card", 0);
+            return -1;
+        }
+    }
+    uint32_t quant_type = 0;
+    if (!mpeg4_read_bits(&br, 1, &quant_type))
+        return 0;
+    if (quant_type) {
+        for (int matrix = 0; matrix < 2; ++matrix) {
+            uint32_t load = 0;
+            if (!mpeg4_read_bits(&br, 1, &load))
+                return 0;
+            if (load) {
+                for (int i = 0; i < 64; ++i) {
+                    if (!mpeg4_read_bits(&br, 8, &value))
+                        return 0;
+                    if (value == 0u)
+                        break;
+                }
+            }
+        }
+    }
+    if (verid != 1u && !mpeg4_skip_bits(&br, 1))
+        return 0;
+    uint32_t complexity_disable = 0;
+    if (!mpeg4_read_bits(&br, 1, &complexity_disable))
+        return 0;
+    if (!complexity_disable) {
+        uint32_t method = 0, m1 = 0, m2 = 0;
+        if (!mpeg4_read_bits(&br, 2, &method))
+            return 0;
+        if (method > 1u) {
+            explain(error, error_len, "MPEG-4 complexity estimation is not supported on the graphics card", 0);
+            return -1;
+        }
+        if (!mpeg4_read_bits(&br, 1, &bit) || (!bit && !mpeg4_skip_bits(&br, 6)))
+            return 0;
+        if (!mpeg4_read_bits(&br, 1, &bit) || (!bit && !mpeg4_skip_bits(&br, 4)))
+            return 0;
+        if (!mpeg4_read_bits(&br, 1, &m1) || !m1)
+            return 0;
+        if (!mpeg4_read_bits(&br, 1, &bit) || (!bit && !mpeg4_skip_bits(&br, 4)))
+            return 0;
+        if (!mpeg4_read_bits(&br, 1, &bit) || (!bit && !mpeg4_skip_bits(&br, 6)))
+            return 0;
+        if (!mpeg4_read_bits(&br, 1, &m2) || !m2)
+            return 0;
+        if (method == 1u && (!mpeg4_read_bits(&br, 1, &bit) || (!bit && !mpeg4_skip_bits(&br, 2))))
+            return 0;
+    }
+    uint32_t data_partitioned = 0;
+    if (!mpeg4_skip_bits(&br, 1) || !mpeg4_read_bits(&br, 1, &data_partitioned))
+        return 0;
+    if (data_partitioned) {
+        explain(error, error_len, "MPEG-4 data partitioning is not supported on the graphics card", 0);
+        return -1;
+    }
+    return 0;
+}
+
+static int mpeg4_check_bitstream(const uint8_t *data, size_t len, int check_vop, char *error, size_t error_len)
+{
+    if (!data || len < 5)
+        return 0;
+    size_t pos = 2;
+    while (pos + 2 < len) {
+        const uint8_t *hit = memchr(data + pos, 0x01, len - 2 - pos);
+        if (!hit)
+            break;
+        pos = (size_t)(hit - data) + 1;
+        if (hit[-1] != 0x00 || hit[-2] != 0x00)
+            continue;
+        const uint8_t code = hit[1];
+        const uint8_t *payload = hit + 2;
+        const size_t payload_len = len - (size_t)(payload - data);
+        if (code == 0xB0) {
+            if ((payload[0] & 0xF0u) == 0xE0u) {
+                explain(error, error_len, "MPEG-4 Studio profile is not supported on the graphics card", 0);
+                return -1;
+            }
+        } else if (code >= 0x20 && code <= 0x2F) {
+            if (mpeg4_check_vol(payload, payload_len, error, error_len) < 0)
+                return -1;
+        } else if (check_vop && code == 0xB6) {
+            if ((payload[0] >> 6) == 3u) {
+                explain(error, error_len, "MPEG-4 S-VOP is not supported on the graphics card", 0);
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int mpeg4_check_parameters(const AVCodecParameters *parameters, char *error, size_t error_len)
+{
+    if (parameters->profile == AV_PROFILE_MPEG4_SIMPLE_STUDIO) {
+        explain(error, error_len, "MPEG-4 Studio profile is not supported on the graphics card", 0);
+        return -1;
+    }
+    if (parameters->bits_per_raw_sample > 8) {
+        explain(error, error_len, "MPEG-4 bit depths above 8-bit are not supported on the graphics card", 0);
+        return -1;
+    }
+    if (parameters->format != AV_PIX_FMT_NONE && parameters->format != AV_PIX_FMT_YUV420P &&
+        parameters->format != AV_PIX_FMT_YUVJ420P) {
+        explain(error, error_len, "MPEG-4 non-4:2:0 chroma is not supported on the graphics card", 0);
+        return -1;
+    }
+    if (!mpeg4_dimensions_supported(parameters->width, parameters->height)) {
+        explain(error, error_len, "MPEG-4 dimensions exceed the graphics card's limit", 0);
+        return -1;
+    }
+    if (parameters->extradata && parameters->extradata_size > 0)
+        return mpeg4_check_bitstream(parameters->extradata, (size_t)parameters->extradata_size, 0, error, error_len);
+    return 0;
 }
 
 static const AVCodec *find_hardware_decoder(enum AVCodecID id, enum AVHWDeviceType type, enum AVPixelFormat *pixels)
@@ -105,10 +350,13 @@ static int open_codec(hk_playback *playback, int32_t device, const char *node, c
 {
     const AVCodecParameters *parameters = playback->format->streams[playback->stream]->codecpar;
     const enum AVHWDeviceType type = device_type(device);
-    if (!output_is_defined(parameters->codec_id)) {
+    if (!codec_allowed(parameters->codec_id, device)) {
         explain(error, error_len, "its codec does not define the exact picture", 0);
         return -1;
     }
+    if (parameters->codec_id == AV_CODEC_ID_MPEG4 && device == HK_PLAYBACK_NVDEC &&
+        mpeg4_check_parameters(parameters, error, error_len) < 0)
+        return -1;
     const AVCodec *decoder = type == AV_HWDEVICE_TYPE_NONE
         ? avcodec_find_decoder(parameters->codec_id)
         : find_hardware_decoder(parameters->codec_id, type, &playback->hardware);
@@ -185,7 +433,7 @@ int32_t hk_playback_seek(hk_playback *playback, int64_t pts, char *error, size_t
     return 0;
 }
 
-static int feed(hk_playback *playback)
+static int feed(hk_playback *playback, char *error, size_t error_len)
 {
     int code;
     do {
@@ -194,13 +442,30 @@ static int feed(hk_playback *playback)
     } while (code >= 0 && playback->packet->stream_index != playback->stream);
     if (code == AVERROR_EOF) {
         playback->draining = 1;
-        return avcodec_send_packet(playback->codec, NULL);
-    }
-    if (code < 0)
+        code = avcodec_send_packet(playback->codec, NULL);
+        if (code < 0)
+            explain(error, error_len, "a picture could not be decoded", code);
         return code;
-    code = playback->packet->flags & AV_PKT_FLAG_CORRUPT ? AVERROR_INVALIDDATA
-                                                         : avcodec_send_packet(playback->codec, playback->packet);
+    }
+    if (code < 0) {
+        explain(error, error_len, "a picture could not be decoded", code);
+        return code;
+    }
+    if (playback->packet->flags & AV_PKT_FLAG_CORRUPT) {
+        av_packet_unref(playback->packet);
+        explain(error, error_len, "a picture could not be decoded", AVERROR_INVALIDDATA);
+        return AVERROR_INVALIDDATA;
+    }
+    if (playback->codec->codec_id == AV_CODEC_ID_MPEG4 && playback->hardware != AV_PIX_FMT_NONE &&
+        playback->packet->size > 0 &&
+        mpeg4_check_bitstream(playback->packet->data, (size_t)playback->packet->size, 1, error, error_len) < 0) {
+        av_packet_unref(playback->packet);
+        return -1;
+    }
+    code = avcodec_send_packet(playback->codec, playback->packet);
     av_packet_unref(playback->packet);
+    if (code < 0)
+        explain(error, error_len, "a picture could not be decoded", code);
     return code;
 }
 
@@ -227,11 +492,8 @@ int32_t hk_playback_next(hk_playback *playback, hk_playback_frame *out, char *er
     AVFrame *frame = playback->frame;
     int code;
     while ((code = avcodec_receive_frame(playback->codec, frame)) == AVERROR(EAGAIN) && !playback->draining) {
-        code = feed(playback);
-        if (code < 0) {
-            explain(error, error_len, "a picture could not be decoded", code);
+        if (feed(playback, error, error_len) < 0)
             return -1;
-        }
     }
     if (code == AVERROR_EOF)
         return 0;
@@ -241,6 +503,11 @@ int32_t hk_playback_next(hk_playback *playback, hk_playback_frame *out, char *er
     }
     if (playback->hardware != AV_PIX_FMT_NONE && frame->format != playback->hardware) {
         explain(error, error_len, "the graphics card can't decode this file", 0);
+        return -1;
+    }
+    if (playback->codec->codec_id == AV_CODEC_ID_MPEG4 && playback->hardware != AV_PIX_FMT_NONE &&
+        frame->pict_type == AV_PICTURE_TYPE_S) {
+        explain(error, error_len, "MPEG-4 S-VOP is not supported on the graphics card", 0);
         return -1;
     }
     if (frame->decode_error_flags || (frame->flags & AV_FRAME_FLAG_CORRUPT)) {
