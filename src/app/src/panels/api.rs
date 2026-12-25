@@ -184,17 +184,16 @@ fn panels_of(workspace: &Entity<DockWorkspace>, cx: &mut App) -> Vec<PanelStatus
             if is_plugin_panel(name) && !open && plugin.is_none_or(|panel| !panel.is_shown) {
                 return None;
             }
-            let title = match ws.catalog().get(name) {
-                Some(entry) => entry.title(),
-                None => match ws.panel_meta(name) {
-                    Some(meta) => meta.title,
-                    None => {
-                        let panel = registered.iter().find(|panel| panel.name == *name)?;
-                        let i18n = i18n(cx)?;
-                        let title = i18n.read(cx).get(&panel.title_ftl);
-                        title.into_owned().into()
-                    }
-                },
+            let title = if let Some(entry) = ws.catalog().get(name) {
+                entry.title()
+            } else if let Some(meta) = ws.panel_meta(name) {
+                meta.title
+            } else if let Some(panel) = plugin {
+                panel.title.clone().into()
+            } else {
+                let panel = registered.iter().find(|panel| panel.name == *name)?;
+                let i18n = i18n(cx)?;
+                i18n.read(cx).get(&panel.title_ftl).into_owned().into()
             };
             Some(PanelStatus {
                 panel: qt_panel_name(name).to_owned(),
