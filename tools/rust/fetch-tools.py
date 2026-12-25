@@ -14,6 +14,7 @@ from pathlib import Path
 
 NEXTEST_VERSION = "0.9.152"
 CARGO_DENY_VERSION = "0.22.2"
+SCCACHE_VERSION = "0.23.0"
 
 SPECS = {
     "windows": {
@@ -33,6 +34,14 @@ SPECS = {
             f"cargo-deny-{CARGO_DENY_VERSION}-x86_64-pc-windows-msvc/cargo-deny.exe",
             "5a13d3ac867264578357be5faf8f2ec83993bd31394456083500705ca8a49f16",
         ),
+        "sccache": (
+            f"https://github.com/mozilla/sccache/releases/download/v{SCCACHE_VERSION}/"
+            f"sccache-v{SCCACHE_VERSION}-x86_64-pc-windows-msvc.zip",
+            f"sccache-v{SCCACHE_VERSION}-x86_64-pc-windows-msvc.zip",
+            "7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e",
+            f"sccache-v{SCCACHE_VERSION}-x86_64-pc-windows-msvc/sccache.exe",
+            "efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199",
+        ),
     },
     "linux": {
         "nextest": (
@@ -50,6 +59,14 @@ SPECS = {
             "9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf",
             f"cargo-deny-{CARGO_DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny",
             "da62dad53fba572b3757248afee158e1d9e235f87d4e4956bf6d197ee9d6abc2",
+        ),
+        "sccache": (
+            f"https://github.com/mozilla/sccache/releases/download/v{SCCACHE_VERSION}/"
+            f"sccache-v{SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz",
+            f"sccache-v{SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz",
+            "14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb",
+            f"sccache-v{SCCACHE_VERSION}-x86_64-unknown-linux-musl/sccache",
+            "6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28",
         ),
     },
 }
@@ -115,13 +132,15 @@ def main() -> None:
     is_win = os.name == "nt"
     arch = platform.machine().lower()
     if arch not in ("x86_64", "amd64"):
-        sys.exit(f"pinned cargo-nextest and cargo-deny are x86_64 only, not {arch}")
+        sys.exit(f"pinned cargo-nextest, cargo-deny and sccache are x86_64 only, not {arch}")
     os_key = "windows" if is_win else "linux"
     downloads = Path(sys.argv[1])
     nextest = fetch_one(downloads, SPECS[os_key]["nextest"], is_win)
     deny = fetch_one(downloads, SPECS[os_key]["cargo-deny"], is_win)
+    sccache = fetch_one(downloads, SPECS[os_key]["sccache"], is_win)
     print(nextest)
     print(deny)
+    print(sccache)
 
 
 if __name__ == "__main__":
