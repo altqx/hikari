@@ -21,13 +21,72 @@ function object(properties: Record<string, Schema>, required: readonly string[] 
 const providerState = object({ type: { const: "providerState" }, wire: { type: "string", enum: kWires }, json: string });
 const toolCall = object({ type: { const: "toolCall" }, id: string, name: string, argumentsJson: string, signature: string },
     ["type", "id", "name", "argumentsJson"]);
+const fallbackFrame = object({ timestampMs: number, mediaType: string, base64: string });
+const audioPart = object({
+    type: { const: "audio" },
+    data: string,
+    fileHandle: string,
+    mimeType: string,
+    durationMs: number,
+    fileId: string,
+    fileUri: string,
+    audioPeaksSummary: string,
+}, ["type", "mimeType"]);
+const videoPart = object({
+    type: { const: "video" },
+    data: string,
+    fileHandle: string,
+    mimeType: string,
+    startOffset: { oneOf: [string, number] },
+    endOffset: { oneOf: [string, number] },
+    fps: number,
+    mediaResolution: { type: "string", enum: ["low", "medium", "high"] },
+    durationMs: number,
+    videoId: string,
+    execution: { type: "string", enum: ["client", "server"] },
+    fileId: string,
+    fileUri: string,
+    burned: boolean,
+    document: integer,
+    line: integer,
+    fallbackFrames: { type: "array", items: fallbackFrame },
+    audioPeaksSummary: string,
+}, ["type", "mimeType"]);
+const videoReadCall = object({
+    type: { const: "videoReadCall" },
+    id: string,
+    callId: string,
+    execution: { type: "string", enum: ["client", "server"] },
+    videoId: string,
+    fileId: string,
+    startSeconds: number,
+    endSeconds: number,
+    modalities: { type: "array", items: { type: "string", enum: ["frames", "audio"] } },
+    frames: object({
+        fps: number,
+        crop: object({ x: number, y: number, width: number, height: number }),
+        size: object({ width: number, height: number }),
+    }, ["fps"]),
+}, ["type", "id", "callId", "execution", "startSeconds", "endSeconds", "modalities"]);
+const videoReadOutput = object({
+    type: { const: "videoReadOutput" },
+    callId: string,
+    execution: { type: "string", enum: ["client", "server"] },
+    frames: { type: "array", items: object({ timestampSeconds: number, imageUrl: string }) },
+    audio: object({ startSeconds: number, audioUrl: string }),
+    error: string,
+}, ["type", "callId", "execution"]);
 const part: Schema = {
     oneOf: [
         object({ type: { const: "text" }, text: string }),
         object({ type: { const: "image" }, mediaType: string, base64: string }),
+        audioPart,
+        videoPart,
         toolCall,
         object({ type: { const: "toolResult" }, callId: string, content: string, isError: boolean },
             ["type", "callId", "content"]),
+        videoReadCall,
+        videoReadOutput,
         providerState,
     ],
 };
@@ -70,6 +129,7 @@ export const kSchemas = {
         reason: { type: "string", enum: ["end", "toolUse", "maxTokens", "refused"] },
         text: string,
         toolCalls: { type: "array", items: toolCall },
+        videoReadCalls: { type: "array", items: videoReadCall },
         usage,
         citations: { type: "array", items: citation },
         searchSuggestions: string,
@@ -94,7 +154,14 @@ export const kSchemas = {
             items: object({
                 id: string,
                 name: string,
-                capabilities: object({ tools: boolean, vision: boolean, video: boolean }),
+                capabilities: object({
+                    tools: boolean,
+                    vision: boolean,
+                    video: boolean,
+                    audio: boolean,
+                    reasoning: boolean,
+                    fast: boolean,
+                }, ["tools", "vision", "video"]),
                 price: object({ input: number, output: number, cachedInput: number, cacheWrite: number, cacheWriteHour: number },
                     ["input", "output"]),
                 contextTokens: integer,

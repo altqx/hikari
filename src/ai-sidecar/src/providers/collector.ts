@@ -1,4 +1,4 @@
-import type { Citation, Finished, ProviderState, StopReason, ToolCall, Update, Usage, WebAction, Wire } from "./types";
+import type { Citation, Finished, ProviderState, StopReason, ToolCall, Update, Usage, VideoReadCall, WebAction, Wire } from "./types";
 
 /**
  * Where a provider says a citation's text is, in its own units, from `base` (UTF-16, into the collected text). The
@@ -42,6 +42,7 @@ export class Collector {
     usage: Usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, cacheWriteHourTokens: 0 };
     private text = "";
     private readonly calls = new Map<number, ToolCall>();
+    private readonly videoReadCalls: VideoReadCall[] = [];
     private readonly citations = new Map<string, Citation>();
     private readonly placements = new Map<string, Placement>();
     private searchSuggestions: string | undefined;
@@ -89,6 +90,11 @@ export class Collector {
         const call = this.calls.get(index);
         if (call && signature)
             call.signature = signature;
+    }
+
+    addVideoReadCall(call: VideoReadCall): void {
+        if (!this.videoReadCalls.some((existing) => existing.callId === call.callId))
+            this.videoReadCalls.push(call);
     }
 
     /** A source the answer cites; the same URL cited again keeps its first number, quote and placement. */
@@ -146,6 +152,7 @@ export class Collector {
         const toolCalls = [...this.calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
         return {
             reason, text: this.text, toolCalls, usage: this.usage,
+            ...(this.videoReadCalls.length ? { videoReadCalls: [...this.videoReadCalls] } : {}),
             ...(this.citations.size ? { citations: [...this.citations.values()].map((c) => this.placed(c)) } : {}),
             ...(this.searchSuggestions ? { searchSuggestions: this.searchSuggestions } : {}),
             ...(this.searches.length ? { searches: this.searches } : {}),

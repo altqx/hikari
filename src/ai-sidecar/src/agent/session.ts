@@ -22,12 +22,14 @@ import {
     type ToolCallKind,
 } from "../protocol";
 import { ProviderError } from "../providers/errors";
-import type { CompleteParams, Finished, Message, Part, StopReason, ToolCall, ToolDefinition, Update } from "../providers/types";
+import { adaptMessagesForCapabilities } from "../providers/fallback";
+import type { Capabilities, CompleteParams, Finished, Message, Part, StopReason, ToolCall, ToolDefinition, Update, VideoReadCall } from "../providers/types";
 import { RpcError } from "../rpc";
 import { kReadSkillTool, Skills, withSkills } from "../skills/skills";
 import type { Tool } from "../tools/catalogue";
 import { type ImageBudget, kDefaultImageBudget } from "../tools/images";
 import type { CallToolResult, HikariCalls, ToolSet } from "../tools/toolset";
+import { collectVideoContexts, fulfillVideoReadCall } from "./video_read";
 
 /** One model request with its stream updates; ProviderService.complete in the sidecar. */
 export type Complete = (params: CompleteParams, signal: AbortSignal, emit: (stream: number, update: Update) => void)
@@ -153,6 +155,8 @@ export class AgentSession {
         private readonly nextStream: () => number,
         private readonly imageBudget: (providerId: string) => ImageBudget,
         private readonly skills: Skills = new Skills(),
+        private readonly capabilities?: (providerId: string, model: string) => Capabilities,
+        private readonly api?: HikariCalls,
     ) {
         this.history = [...(params.history ?? [])];
         this.historyChars = messageChars(this.history);
@@ -249,7 +253,8 @@ export class AgentSession {
             let finished: Finished;
             const chars = this.chars();
             try {
-                finished = await this.complete(this.request(caching), signal, (_stream, update) => this.streamed(update));
+                const req = await this.buildRequest(caching, signal);
+                finished = await this.complete(req, signal, (_stream, update) => this.streamed(update));
             } catch (error) {
                 if (signal.aborted && (!(error instanceof ProviderError) || error.kind === "cancelled"))
                     return "cancelled";
@@ -260,13 +265,18 @@ export class AgentSession {
             this.send({ sessionUpdate: "usage", usage: finished.usage });
             if (finished.usage.inputTokens > 0)
                 this.count.measure(finished.usage.inputTokens, chars);
+            const videoReadCalls = finished.videoReadCalls ?? [];
             const parts: Part[] = finished.text ? [{ type: "text", text: finished.text }] : [];
-            parts.push(...finished.toolCalls);
+            parts.push(...finished.toolCalls, ...videoReadCalls);
             if (parts.length > 0)
                 this.keep({ author: "assistant", parts });
-            if (finished.toolCalls.length === 0)
+            if (finished.toolCalls.length === 0 && videoReadCalls.length === 0)
                 return kStopReasons[finished.reason];
-            const results = await this.callTools(finished.toolCalls, signal);
+            const results: Part[] = [];
+            if (finished.toolCalls.length > 0)
+                results.push(...await this.callTools(finished.toolCalls, signal));
+            if (videoReadCalls.length > 0)
+                results.push(...await this.callVideoReads(videoReadCalls, signal));
             const steers = signal.aborted ? [] : turn.steers.splice(0);
             this.keep({ author: "user", parts: [...results, ...steers.flatMap((s) => s.parts)] });
             for (const steer of steers)
@@ -300,6 +310,59 @@ export class AgentSession {
             this.send({ sessionUpdate: "tool_call_update", toolCallId: call.id, status: result.isError ? "failed" : "completed",
                 content: [{ type: "content", content: { type: "text", text } }] });
             results.push({ type: "toolResult", callId: call.id, content: text, ...(result.isError ? { isError: true } : {}) });
+        }
+        return results;
+    }
+
+    private async callVideoReads(calls: VideoReadCall[], signal: AbortSignal): Promise<Part[]> {
+        const contexts = collectVideoContexts(this.history);
+        const results: Part[] = [];
+        for (const call of calls) {
+            if (signal.aborted) {
+                results.push({
+                    type: "videoReadOutput",
+                    callId: call.callId,
+                    execution: call.execution,
+                    error: "The user stopped the turn.",
+                });
+                continue;
+            }
+            this.send({
+                sessionUpdate: "tool_call",
+                toolCallId: call.callId,
+                title: "video_read",
+                kind: "read",
+                status: "in_progress",
+                rawInput: {
+                    videoId: call.videoId,
+                    startSeconds: call.startSeconds,
+                    endSeconds: call.endSeconds,
+                    modalities: call.modalities,
+                    frames: call.frames,
+                },
+            });
+            const output = this.api
+                ? await fulfillVideoReadCall(call, this.api, {
+                    imageBudget: this.tools.imageBudget,
+                    contexts,
+                    signal,
+                })
+                : {
+                    type: "videoReadOutput" as const,
+                    callId: call.callId,
+                    execution: call.execution,
+                    error: "Local video_read requires an active HikariSub media connection.",
+                };
+            const summary = output.error
+                ? output.error
+                : `Returned ${output.frames?.length ?? 0} frames${output.audio ? " and audio" : ""} for ${call.startSeconds}s..${call.endSeconds}s.`;
+            this.send({
+                sessionUpdate: "tool_call_update",
+                toolCallId: call.callId,
+                status: output.error ? "failed" : "completed",
+                content: [{ type: "content", content: { type: "text", text: summary } }],
+            });
+            results.push(output);
         }
         return results;
     }
@@ -436,6 +499,21 @@ export class AgentSession {
         this.send(update);
     }
 
+    private async buildRequest(caching: boolean | undefined, signal: AbortSignal): Promise<CompleteParams> {
+        const base = this.request(caching);
+        if (!this.capabilities || !this.api)
+            return base;
+        const hasMedia = this.history.some((m) => m.author === "user" && m.parts.some((p) => p.type === "video" || p.type === "audio"));
+        if (!hasMedia)
+            return base;
+        const caps = this.capabilities(this.model.providerId, this.model.model);
+        const messages = await adaptMessagesForCapabilities(this.history, caps, this.api, {
+            imageBudget: this.tools.imageBudget,
+            signal,
+        });
+        return { ...base, request: { ...base.request, messages } };
+    }
+
     private request(caching: boolean | undefined): CompleteParams {
         const tools = this.definitions();
         return {
@@ -517,6 +595,8 @@ export class AgentSessions {
         private readonly imageBudget: (providerId: string) => ImageBudget = () => kDefaultImageBudget,
         private readonly agents: Partial<Record<"claude" | "codex" | "acp", ExternalAgent>> = {},
         private readonly skills: (sessionId: string) => Skills = () => new Skills(),
+        private readonly capabilities?: (providerId: string, model: string) => Capabilities,
+        private readonly api?: (sessionId: string, params: SessionNewParams) => HikariCalls,
     ) {}
 
     open(params: SessionNewParams): { sessionId: string } {
@@ -534,7 +614,7 @@ export class AgentSessions {
         }
         this.sessions.set(id, new AgentSession(id, params, (webSearch) => this.tools(id, webSearch, params), this.complete, send,
             () => this.stream++,
-            this.imageBudget, this.skills(id)));
+            this.imageBudget, this.skills(id), this.capabilities, this.api?.(id, params)));
         return { sessionId: id };
     }
 

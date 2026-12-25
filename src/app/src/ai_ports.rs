@@ -62,6 +62,7 @@ pub(crate) fn sidecar_ports(
     }));
     if let Some(folder) = user_folder {
         let ai_dir = folder.join("ai");
+        ports.clips_dir = Some(ai_dir.join("clips"));
         let providers = ai_dir.join("providers.json");
         let legacy = ai_dir.join("config.json");
         if !providers.exists() && legacy.exists() {

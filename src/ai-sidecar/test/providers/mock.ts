@@ -3,6 +3,7 @@ import type { Socket, TCPSocketListener } from "bun";
 export interface Reply {
     status?: number;
     contentType?: string;
+    headers?: Record<string, string>;
     chunks: string[];
     end?: "close" | "reset" | "hang";
 }
@@ -12,6 +13,7 @@ export interface Received {
     path: string;
     headers: Record<string, string>;
     body: string;
+    rawBody: Uint8Array;
     json(): Record<string, unknown>;
 }
 
@@ -80,12 +82,16 @@ export class MockProvider {
         const bodyBytes = Buffer.from(data.slice(headerEnd + 4), "latin1");
         if (bodyBytes.length < length)
             return;
+        const rawBody = new Uint8Array(bodyBytes.subarray(0, length));
         const body = bodyBytes.subarray(0, length).toString("utf8");
         socket.data.buffer = "";
-        this.received.push({ method, path, headers, body, json: () => JSON.parse(body) as Record<string, unknown> });
+        this.received.push({ method, path, headers, body, rawBody, json: () => JSON.parse(body) as Record<string, unknown> });
         const reply = this.replies.shift() ?? { status: 500, chunks: [] };
+        const extraHeaders = Object.entries(reply.headers ?? {})
+            .map(([k, v]) => `${k}: ${v}\r\n`)
+            .join("");
         socket.write(`HTTP/1.1 ${reply.status ?? 200} X\r\nContent-Type: ${reply.contentType ?? "text/event-stream"}\r\n` +
-            "Connection: close\r\n\r\n");
+            extraHeaders + "Connection: close\r\n\r\n");
         const queue = [...reply.chunks];
         const step = () => {
             if (!this.open.has(socket))

@@ -210,7 +210,9 @@ export class Sidecar {
                 version: build.version,
                 skills: new Skills(new HikariApi(peer, undefined, id)),
             }) },
-            (id) => new Skills(new HikariApi(peer, undefined, id)));
+            (id) => new Skills(new HikariApi(peer, undefined, id)),
+            (providerId, model) => this.providers.capabilitiesFor(providerId, model),
+            (id, params) => sessionCalls(new HikariApi(peer, undefined, id), params));
         peer.onRequest(Method.initialize, (params) => this.initialize(params));
         this.handle(Method.sessionNew, (params) => {
             const opened = this.sessions.open(checkedNew(params));

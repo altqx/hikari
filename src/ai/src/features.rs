@@ -483,6 +483,8 @@ pub struct AiFeaturePorts {
     pub codex_auth_path: Option<PathBuf>,
     /// Where the user's own MCP servers start. Without one, in the home folder.
     pub working_dir: Option<PathBuf>,
+    /// Confined `ai/clips/` scratch store root for `bodyFileHandle` streaming.
+    pub clips_dir: Option<PathBuf>,
     pub use_catalog: bool,
     pub timing: AiTiming,
 }
@@ -956,7 +958,20 @@ impl AiFeatures {
                 Arc::clone(&search_keys),
                 Arc::new(move |svc| req_search.search_access(svc)),
             );
-            let relay = Arc::new(HttpRelay::with_system_network(relay_targets));
+            let mut relay = HttpRelay::with_system_network(relay_targets);
+            if let Some(clips_dir) = self.state.ports.clips_dir.clone() {
+                let settings_for_excludes = Arc::clone(&self.state.settings);
+                relay = relay.with_clip_store(
+                    hikari_api::clip_store::ClipStore::new(clips_dir),
+                    Some(Arc::new(move || {
+                        settings_for_excludes
+                            .lock()
+                            .expect("settings")
+                            .list(setting_ids::AI_EXCLUDE)
+                    })),
+                );
+            }
+            let relay = Arc::new(relay);
             let sign_in = self
                 .state
                 .ports

@@ -552,9 +552,15 @@ pub fn infer_capabilities_for_model(model_id: &str, base: Capabilities) -> Capab
         .filter(|t| !t.is_empty())
         .collect();
     let has_token = |needle: &str| tokens.contains(&needle);
-    let is_gemini_mm =
-        lower.contains("gemini-2") || lower.contains("gemini-3") || lower.contains("gemini-1.5");
+    let is_gemini_mm = lower.contains("gemini-4")
+        || lower.contains("gemini-3")
+        || lower.contains("gemini-2")
+        || lower.contains("gemini-1.5");
+    let is_openai_astra = lower.contains("gpt-6.3-astra")
+        || lower.contains("gpt-6-astra")
+        || (lower.contains("gpt-6") && has_token("astra"));
     let is_vision_family = is_gemini_mm
+        || is_openai_astra
         || lower.contains("claude-3")
         || lower.contains("claude-4")
         || lower.contains("claude-sonnet")
@@ -563,8 +569,14 @@ pub fn infer_capabilities_for_model(model_id: &str, base: Capabilities) -> Capab
         || lower.contains("gpt-4o")
         || lower.contains("gpt-4.1")
         || lower.contains("gpt-5")
+        || lower.contains("gpt-6")
         || has_token("vision")
         || has_token("vl");
+    let is_audio_family = is_gemini_mm
+        || is_openai_astra
+        || has_token("audio")
+        || lower.contains("gpt-4o-audio")
+        || lower.contains("gpt-audio");
     let is_fast_family = has_token("flash")
         || has_token("haiku")
         || has_token("mini")
@@ -579,17 +591,20 @@ pub fn infer_capabilities_for_model(model_id: &str, base: Capabilities) -> Capab
         || has_token("reasoning")
         || has_token("thinking")
         || lower.contains("gpt-5")
+        || lower.contains("gpt-6")
+        || is_openai_astra
         || has_token("opus")
         || lower.contains("sonnet-4")
         || lower.contains("sonnet-3-7")
         || lower.contains("3.7-sonnet")
         || lower.contains("gemini-2.5")
-        || lower.contains("gemini-3");
+        || lower.contains("gemini-3")
+        || lower.contains("gemini-4");
     Capabilities {
         tools: base.tools,
         vision: base.vision || is_vision_family,
-        video: base.video || is_gemini_mm,
-        audio: base.audio || base.video || is_gemini_mm || has_token("audio"),
+        video: base.video || is_gemini_mm || is_openai_astra,
+        audio: base.audio || base.video || is_audio_family,
         reasoning: base.reasoning || is_reasoning_family,
         fast: base.fast || is_fast_family,
     }
@@ -1213,5 +1228,25 @@ mod tests {
             providers.configs().stored.roles.get(&Role::Chat),
             Some(&ModelRef::new("or", "a/model"))
         );
+    }
+
+    #[test]
+    fn multimodal_capabilities_infer_astra_gemini_and_claude_boundaries() {
+        let openai = preset_provider(Preset::OpenAI, "oa", "OpenAI");
+        let astra = effective_capabilities_of(&openai, "gpt-6.3-astra");
+        assert!(astra.tools && astra.vision && astra.video && astra.audio && astra.reasoning);
+
+        let gpt41 = effective_capabilities_of(&openai, "gpt-4.1");
+        assert!(gpt41.tools && gpt41.vision && !gpt41.video && !gpt41.audio);
+
+        let gemini = preset_provider(Preset::Gemini, "gem", "Gemini");
+        for model in ["gemini-2.5-pro", "gemini-3.8-flash", "gemini-4-neon"] {
+            let caps = effective_capabilities_of(&gemini, model);
+            assert!(caps.tools && caps.vision && caps.video && caps.audio);
+        }
+
+        let anthropic = preset_provider(Preset::Anthropic, "ant", "Anthropic");
+        let claude = effective_capabilities_of(&anthropic, "claude-sonnet-4-5");
+        assert!(claude.tools && claude.vision && !claude.video && !claude.audio);
     }
 }

@@ -1,4 +1,4 @@
-use crate::http_relay::{RelayTarget, RelayTargets, SearchAccess, provider_targets};
+use crate::http_relay::{RelayTargets, SearchAccess, provider_targets, relay_target_for_provider};
 use crate::providers::{
     AiError, Capabilities, Citation, CitedSpan, Config, ConfigStore, ErrorKind, Finished, KeyStore,
     Model, Price, Provider, Providers, Role, SearchService, StopReason, StreamEvent, StreamId,
@@ -9,7 +9,6 @@ use crate::sidecar_host::{SidecarError, SidecarFailure, WeakSidecarHost, rpc};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
-use url::Url;
 
 pub type EventSink = Arc<dyn Fn(StreamEvent) + Send + Sync + 'static>;
 pub type HostFor = Arc<dyn Fn() -> Option<WeakSidecarHost> + Send + Sync + 'static>;
@@ -808,10 +807,7 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
                     )
                 };
                 if let Some(d) = draft {
-                    let base = Url::parse(&d.provider.base_url).map_err(|_| {
-                        AiError::with_detail(ErrorKind::Rejected, "invalid endpoint")
-                    })?;
-                    return Ok(RelayTarget::new(base, d.key));
+                    return relay_target_for_provider(&d.provider, d.key);
                 }
                 if let Some(a) = alias {
                     let provider = core
@@ -825,10 +821,7 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
                         return Err(AiError::new(ErrorKind::NoProvider));
                     };
                     if let Some(key) = project_keys.and_then(|pk| pk(&a.project, &provider.id)) {
-                        let base = Url::parse(&provider.base_url).map_err(|_| {
-                            AiError::with_detail(ErrorKind::Rejected, "invalid endpoint")
-                        })?;
-                        return Ok(RelayTarget::new(base, key));
+                        return relay_target_for_provider(&provider, key);
                     }
                     let mut own = target.clone();
                     if let Some(obj) = own.as_object_mut() {

@@ -30,8 +30,21 @@ function partChars(part: Part): number {
     switch (part.type) {
     case "text": return part.text.length;
     case "image": return kImageTokens * kCharsPerToken;
+    case "audio": {
+        const seconds = Math.max(1, Math.ceil((part.durationMs ?? 10_000) / 1000));
+        return seconds * 32 * kCharsPerToken;
+    }
+    case "video": {
+        const seconds = Math.max(1, Math.ceil((part.durationMs ?? 10_000) / 1000));
+        return seconds * 128 * kCharsPerToken;
+    }
     case "toolCall": return part.name.length + part.argumentsJson.length;
     case "toolResult": return part.content.length;
+    case "videoReadCall": return 64;
+    case "videoReadOutput":
+        return (part.frames?.length ?? 0) * kImageTokens * kCharsPerToken
+            + (part.audio ? 640 * kCharsPerToken : 0)
+            + (part.error?.length ?? 0);
     case "providerState": return part.json.length;
     }
 }
@@ -201,6 +214,16 @@ function transcriptOf(messages: readonly Message[]): string {
                 said.push(part.text);
             else if (part.type === "image")
                 said.push("[an image]");
+            else if (part.type === "audio")
+                said.push(`[audio: ${part.mimeType}]`);
+            else if (part.type === "video")
+                said.push(`[video: ${part.mimeType}]`);
+            else if (part.type === "videoReadCall")
+                said.push(`[video_read ${part.startSeconds}s..${part.endSeconds}s (${part.modalities.join(",")})]`);
+            else if (part.type === "videoReadOutput")
+                said.push(part.error
+                    ? `[video_read failed: ${clip(part.error)}]`
+                    : `[video_read returned ${part.frames?.length ?? 0} frames${part.audio ? " + audio" : ""}]`);
             else if (part.type === "toolCall") {
                 names.set(part.id, part.name);
                 said.push(`[called ${part.name} with ${clip(part.argumentsJson)}]`);

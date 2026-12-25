@@ -1,4 +1,6 @@
+import type { RelayTarget } from "../protocol";
 import type { Collector } from "./collector";
+import type { Relay } from "./relay";
 import type { Model, ProviderConfig, Request, StopReason } from "./types";
 
 /** One provider, reached through its official SDK and the relay fetch. */
@@ -17,6 +19,12 @@ export interface Client {
 export interface ClientOptions {
     config: ProviderConfig;
     fetch: typeof fetch;
+    relay?: Relay;
+    target?: RelayTarget;
+    now?: () => number;
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+    inlineMediaLimitBytes?: number;
+    uploadedFiles?: Map<string, string>;
 }
 
 /** The provider's message when the SDK wrapped it as `got status: N. {json}` or `N {json}`. */
