@@ -169,7 +169,7 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: '0'
-      SCCACHE_CACHE_SIZE: '1.5G'
+      SCCACHE_CACHE_SIZE: '1536M'
     steps:
       - name: Start background disk space reclaim
         run: |
@@ -310,7 +310,7 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: '0'
-      SCCACHE_CACHE_SIZE: '1.5G'
+      SCCACHE_CACHE_SIZE: '1536M'
     steps:
       - name: Start background disk space reclaim
         run: |
@@ -486,7 +486,7 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: '0'
-      SCCACHE_CACHE_SIZE: '1.5G'
+      SCCACHE_CACHE_SIZE: '1536M'
     steps:
       - name: Start background disk space reclaim
         run: |
@@ -611,7 +611,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
       SCCACHE_DIR: ${{ github.workspace }}/out/sccache
-      SCCACHE_CACHE_SIZE: '1.5G'
+      SCCACHE_CACHE_SIZE: '1536M'
     steps:
       - name: Git for the checkout
         run: dnf -y -q install git-core > /dev/null
@@ -798,7 +798,7 @@ jobs:
         shell: pwsh
     env:
       CARGO_INCREMENTAL: '0'
-      SCCACHE_CACHE_SIZE: '1.5G'
+      SCCACHE_CACHE_SIZE: '1536M'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -976,7 +976,7 @@ jobs:
         shell: pwsh
     env:
       CARGO_INCREMENTAL: '0'
-      SCCACHE_CACHE_SIZE: '1.5G'
+      SCCACHE_CACHE_SIZE: '1536M'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
