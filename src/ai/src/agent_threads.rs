@@ -182,6 +182,7 @@ pub type ThreadChangedCb = Arc<dyn Fn(&str) + Send + Sync>;
 pub type ThreadsChangedCb = Arc<dyn Fn() + Send + Sync>;
 pub type AskedCb = Arc<dyn Fn(u64) + Send + Sync>;
 pub type SummarisedCb = Arc<dyn Fn(&str, &str) + Send + Sync>;
+pub type SwarmEventCb = Arc<dyn Fn(&Value) + Send + Sync>;
 type ModelsDoneBox = Box<dyn FnOnce(AgentModelsResult) + Send + 'static>;
 type WithdrawBox = Box<dyn FnOnce() + Send + 'static>;
 
@@ -272,6 +273,7 @@ struct Inner {
     on_threads_changed: Option<ThreadsChangedCb>,
     on_asked: Option<AskedCb>,
     on_summarised: Option<SummarisedCb>,
+    on_swarm_event: Option<SwarmEventCb>,
 }
 
 type GitGate = Box<dyn FnOnce() + Send>;
@@ -755,6 +757,7 @@ impl AgentThreads {
                     on_threads_changed: None,
                     on_asked: None,
                     on_summarised: None,
+                    on_swarm_event: None,
                 }),
             }),
         }
@@ -766,6 +769,44 @@ impl AgentThreads {
 
     pub fn on_stream_chunk(&self, cb: ThreadChangedCb) {
         self.state.inner.lock().expect("threads").on_stream_chunk = Some(cb);
+    }
+
+    pub fn on_swarm_event(&self, cb: SwarmEventCb) {
+        self.state.inner.lock().expect("threads").on_swarm_event = Some(cb);
+    }
+
+    pub fn handle_swarm_event(&self, params: &Value) {
+        let cb = self
+            .state
+            .inner
+            .lock()
+            .expect("threads")
+            .on_swarm_event
+            .clone();
+        if let Some(cb) = cb {
+            cb(params);
+        }
+    }
+
+    pub fn send_swarm_command(
+        &self,
+        swarm_id: &str,
+        command: &crate::swarm::SwarmCommand,
+    ) -> Result<(), String> {
+        let Some(host) = self.ensure_host(false) else {
+            return Err("The AI sidecar is not running.".to_owned());
+        };
+        let payload = json!({
+            "swarmId": swarm_id,
+            "command": command,
+        });
+        host.request(
+            crate::sidecar_host::SWARM_COMMAND_METHOD,
+            payload,
+            Box::new(|_| {}),
+        )
+        .ok_or_else(|| "The AI sidecar is not connected.".to_owned())?;
+        Ok(())
     }
 
     pub fn handle_session_update(&self, params: &Value) {
@@ -2620,6 +2661,12 @@ impl AgentThreads {
             candidate.on_session_update(Some(Arc::new(move |_method, params| {
                 if let Some(state) = weak_upd.upgrade() {
                     AgentThreads { state }.session_update(params);
+                }
+            })));
+            let weak_swarm = Arc::downgrade(&self.state);
+            candidate.on_swarm_event(Some(Arc::new(move |_method, params| {
+                if let Some(state) = weak_swarm.upgrade() {
+                    AgentThreads { state }.handle_swarm_event(params);
                 }
             })));
             let weak_lost = Arc::downgrade(&self.state);
@@ -5998,6 +6045,7 @@ impl Drop for AgentThreadsState {
         if let Some(h) = host {
             h.set_session_gate(None);
             h.on_session_update(None);
+            h.on_swarm_event(None);
             h.on_lost(None);
         }
     }

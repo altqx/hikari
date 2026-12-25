@@ -20,6 +20,7 @@ import type { SearchService, UpdateParams } from "./providers/types";
 import { Peer, RpcError } from "./rpc";
 import type { OperationName, Operations } from "./tools/api.gen";
 import { kReadSkillTool, Skills } from "./skills/skills";
+import { SwarmManager, SwarmTools, type SwarmCommand, type SwarmRuntime } from "./swarm";
 import { Catalogue, kCatalogue, type Reference } from "./tools/catalogue";
 import { ToolSet, type HikariCalls, type ToolSource } from "./tools/toolset";
 import { checkedPluginTools, PluginTools } from "./tools/plugins";
@@ -155,6 +156,7 @@ export class Sidecar {
     readonly sessions: AgentSessions;
     readonly mcpClients: McpClients;
     readonly pluginTools: PluginTools;
+    readonly swarms: SwarmManager;
     /** Each agent session's private tools channel, by connection. */
     private readonly channels = new Map<string, McpServer>();
     private initialized = false;
@@ -174,6 +176,10 @@ export class Sidecar {
         this.mcpClients = new McpClients(connector(peer,
             (server) => agentRelay.start(mcpAgent(server), { args: [], env: {} }), options.relay, info));
         this.pluginTools = new PluginTools((method, p, signal) => peer.request(method, p, signal));
+        this.swarms = new SwarmManager({
+            onEvent: (event) => peer.notify(Method.swarmEvent, event),
+            cancelMcpTasks: () => this.cancelAllMcpTasks(),
+        });
         this.mcp = new McpServer((connection, client) => new HikariApi(peer, () => ({ connection, client: client() })),
             info, () => this.catalogue, () => [this.pluginTools.readOnlySource()], undefined,
             { onNotify: (connection, text) => peer.notify(Method.mcpNotify, { connection, text }) });
@@ -305,6 +311,55 @@ export class Sidecar {
             (this.channels.get(connection) ?? this.mcp).closed(connection);
             this.channels.delete(connection);
         });
+        this.handle(Method.swarmCommand, (params) => {
+            const p = params as { swarmId?: unknown; sessionId?: unknown; command?: unknown } | null;
+            if (!isObject(p) || !isObject(p.command) || typeof p.command.command !== "string")
+                throw new RpcError(ErrorCode.invalidParams, `${Method.swarmCommand} needs a command object`);
+            const cmd = p.command as SwarmCommand;
+            const runtime = typeof p.swarmId === "string" ? this.swarms.get(p.swarmId)
+                : typeof p.sessionId === "string" ? this.swarms.forSession(p.sessionId)
+                : undefined;
+            if (!runtime) {
+                if (cmd.command === "stop_all") {
+                    this.swarms.stopAll(cmd.reason);
+                    return { ok: true, state: "stopped" };
+                }
+                throw new RpcError(ErrorCode.invalidParams, "No matching active swarm found");
+            }
+            try {
+                return runtime.handleCommand(cmd);
+            } catch (error) {
+                throw new RpcError(ErrorCode.invalidParams, error instanceof Error ? error.message : String(error));
+            }
+        });
+        this.handle(Method.swarmSnapshot, (params) => {
+            const p = (params ?? {}) as { swarmId?: unknown; sessionId?: unknown };
+            if (typeof p.swarmId === "string")
+                return { snapshot: this.swarms.get(p.swarmId)?.snapshot() ?? null };
+            if (typeof p.sessionId === "string")
+                return { snapshot: this.swarms.forSession(p.sessionId)?.snapshot() ?? null };
+            return { snapshots: this.swarms.listSnapshots() };
+        });
+    }
+
+    cancelAllMcpTasks(): number {
+        let cancelled = this.mcp.cancelAllTasks();
+        for (const channel of this.channels.values())
+            cancelled += channel.cancelAllTasks();
+        return cancelled;
+    }
+
+    private swarmForSession(sessionId: string, params: SessionNewParams | undefined): SwarmRuntime {
+        const model = params?.model ?? { providerId: "", model: "" };
+        return this.swarms.getOrCreate({
+            sessionId,
+            coordinatorModel: model,
+            coordinatorMode: "auto",
+            coordinatorHistory: () => {
+                const session = this.sessions.get(sessionId);
+                return session && "history" in session && Array.isArray(session.history) ? session.history : [];
+            },
+        });
     }
 
     /** A `channel:<session>` connection is that session's agent, and its calls are the session's. */
@@ -327,7 +382,12 @@ export class Sidecar {
     }
 
     private taskTools(sessionId: string, params: SessionNewParams | undefined): ToolSource[] {
-        return params?.delegate ? [new TaskTools(sessionId, (method, p) => this.peer.request(method, p))] : [];
+        if (!params?.delegate)
+            return [];
+        return [
+            new TaskTools(sessionId, (method, p) => this.peer.request(method, p)),
+            new SwarmTools(() => this.swarmForSession(sessionId, params), "coordinator", false),
+        ];
     }
 
     private kindOf(tool: string): ToolCallKind {

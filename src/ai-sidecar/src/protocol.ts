@@ -76,6 +76,9 @@ export const Method = {
     taskStatus: "_hikari/task.status",
     taskWait: "_hikari/task.wait",
     taskCancel: "_hikari/task.cancel",
+    swarmEvent: "_hikari/swarm.event",
+    swarmCommand: "_hikari/swarm.command",
+    swarmSnapshot: "_hikari/swarm.snapshot",
 } as const;
 
 export interface InitializeParams {

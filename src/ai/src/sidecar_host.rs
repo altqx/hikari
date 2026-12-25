@@ -71,6 +71,9 @@ const INHERITED_ENV: &[&str] = &[
 
 const API_CALL_METHOD: &str = "_hikari/api.call";
 const CANCEL_REQUEST_METHOD: &str = "$/cancel_request";
+pub const SWARM_EVENT_METHOD: &str = "_hikari/swarm.event";
+pub const SWARM_COMMAND_METHOD: &str = "_hikari/swarm.command";
+pub const SWARM_SNAPSHOT_METHOD: &str = "_hikari/swarm.snapshot";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidecarState {
@@ -412,6 +415,7 @@ struct HostState {
     last_shutdown_killed: bool,
     on_notification: Option<NotificationHandler>,
     on_session_update: Option<NotificationHandler>,
+    on_swarm_event: Option<NotificationHandler>,
     on_lost: Option<LostHandler>,
     lost_watchers: Vec<LostHandler>,
     on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -509,6 +513,12 @@ impl WeakSidecarHost {
     pub fn on_session_update(&self, handler: Option<NotificationHandler>) {
         if let Some(core) = self.core.upgrade() {
             core.state.lock().expect("host mutex").on_session_update = handler;
+        }
+    }
+
+    pub fn on_swarm_event(&self, handler: Option<NotificationHandler>) {
+        if let Some(core) = self.core.upgrade() {
+            core.state.lock().expect("host mutex").on_swarm_event = handler;
         }
     }
 
@@ -628,6 +638,7 @@ impl AiSidecarHost {
                 last_shutdown_killed: false,
                 on_notification: None,
                 on_session_update: None,
+                on_swarm_event: None,
                 on_lost: None,
                 lost_watchers: Vec::new(),
                 on_ready: None,
@@ -749,6 +760,10 @@ impl AiSidecarHost {
             .lock()
             .expect("host mutex")
             .on_session_update = Some(handler);
+    }
+
+    pub fn on_swarm_event(&self, handler: NotificationHandler) {
+        self.core.state.lock().expect("host mutex").on_swarm_event = Some(handler);
     }
 
     pub fn on_lost(&self, handler: Arc<dyn Fn(&str) + Send + Sync + 'static>) {
@@ -1232,8 +1247,11 @@ impl HostCore {
                     return;
                 }
                 let is_session = method == "session/update" && params.get("sessionId").is_some();
+                let is_swarm = method == SWARM_EVENT_METHOD;
                 let h = if is_session && st.on_session_update.is_some() {
                     st.on_session_update.clone()
+                } else if is_swarm && st.on_swarm_event.is_some() {
+                    st.on_swarm_event.clone()
                 } else {
                     st.on_notification.clone()
                 };

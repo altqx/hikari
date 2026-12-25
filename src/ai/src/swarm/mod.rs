@@ -1,0 +1,258 @@
+pub mod contract;
+pub mod scope;
+
+pub use contract::{
+    BoardMessage, HonyaBibleEntry, HonyaTermPolicy, QaArtifactKind, QaStatus, QaTimelineEntry,
+    SwarmBudgetSnapshot, SwarmCommand, SwarmEvent, SwarmGoal, SwarmGroup, SwarmModelRef, SwarmPlan,
+    SwarmProjection, SwarmRunState, SwarmSnapshot, SwarmTaskItem, SwarmTaskStatus, WorkerSnapshot,
+    WorkerState, WorkerTokenUsage,
+};
+pub use scope::{
+    HonyaFilesScope, LineField, LineFieldMask, LineFieldScope, MuxOutputScope, ScopeViolation,
+    SignBlockScope, SwarmScope, check_operation_in_scope, check_worker_mode, swarm_scopes_overlap,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::AgentMode;
+    use hikari_document::DocumentId;
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn swarm_scope_overlap_mode_ceiling_and_operation_checks() {
+        let translator = SwarmScope::LineField(LineFieldScope {
+            document: 1,
+            lines: BTreeSet::new(),
+            line_range: Some((1, 50)),
+            fields: LineFieldMask::TEXT.union(LineFieldMask::TRANSLATION),
+        });
+        let typesetter_same_lines = SwarmScope::LineField(LineFieldScope {
+            document: 1,
+            lines: BTreeSet::new(),
+            line_range: Some((1, 50)),
+            fields: LineFieldMask::STYLE.union(LineFieldMask::TAGS),
+        });
+        let translator_overlap = SwarmScope::LineField(LineFieldScope {
+            document: 1,
+            lines: BTreeSet::from([25]),
+            line_range: None,
+            fields: LineFieldMask::TEXT,
+        });
+        assert!(!swarm_scopes_overlap(&translator, &typesetter_same_lines));
+        assert!(swarm_scopes_overlap(&translator, &translator_overlap));
+        assert!(!swarm_scopes_overlap(&translator, &SwarmScope::ReadOnly));
+
+        let sign_a = SwarmScope::SignBlock(SignBlockScope {
+            document: 1,
+            blocks: BTreeSet::from(["sign-1".to_owned()]),
+            allowed_styles: BTreeSet::from(["Sign".to_owned()]),
+            time_range: None,
+            may_insert: true,
+            may_edit_own_lines: true,
+        });
+        let sign_b = SwarmScope::SignBlock(SignBlockScope {
+            document: 1,
+            blocks: BTreeSet::from(["sign-2".to_owned()]),
+            allowed_styles: BTreeSet::from(["Sign".to_owned()]),
+            time_range: None,
+            may_insert: true,
+            may_edit_own_lines: true,
+        });
+        assert!(!swarm_scopes_overlap(&sign_a, &sign_b));
+
+        let mux_a = SwarmScope::MuxOutput(MuxOutputScope {
+            output_paths: BTreeSet::from(["out/ep04.mkv".to_owned()]),
+        });
+        let mux_b = SwarmScope::MuxOutput(MuxOutputScope {
+            output_paths: BTreeSet::from(["out/ep04_preview.mkv".to_owned()]),
+        });
+        assert!(!swarm_scopes_overlap(&mux_a, &mux_b));
+        assert!(swarm_scopes_overlap(&mux_a, &mux_a));
+
+        assert_eq!(
+            check_worker_mode(AgentMode::Auto, Some(AgentMode::Manual)),
+            Ok(AgentMode::Manual)
+        );
+        assert!(check_worker_mode(AgentMode::Auto, Some(AgentMode::FullAccess)).is_err());
+
+        assert!(
+            check_operation_in_scope(
+                &translator,
+                "document.apply",
+                &json!({
+                    "document": 1,
+                    "edits": [{ "op": "set_line", "line": 10, "fields": { "text": "Hi" } }]
+                }),
+                Some(DocumentId(1)),
+                &[],
+            )
+            .is_ok()
+        );
+        assert!(
+            check_operation_in_scope(
+                &translator,
+                "document.apply",
+                &json!({
+                    "document": 1,
+                    "edits": [{ "op": "set_line", "line": 10, "fields": { "style": "Sign" } }]
+                }),
+                Some(DocumentId(1)),
+                &[],
+            )
+            .is_err()
+        );
+        assert!(
+            check_operation_in_scope(
+                &SwarmScope::ReadOnly,
+                "document.apply",
+                &json!({"document": 1, "edits": []}),
+                Some(DocumentId(1)),
+                &[],
+            )
+            .is_err()
+        );
+        assert!(
+            check_operation_in_scope(
+                &SwarmScope::ReadOnly,
+                "lines.list",
+                &json!({}),
+                Some(DocumentId(1)),
+                &[],
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn swarm_snapshot_event_and_command_round_trip_matches_sidecar_wire_format() {
+        let mut projection = SwarmProjection::new();
+        let events = vec![
+            json!({
+                "event": "title_updated",
+                "swarmId": "swarm-ep04",
+                "title": "Episode 04 Production",
+                "goal": { "title": "Ship Ep 04", "line": "Translate, typeset, QC" }
+            }),
+            json!({
+                "event": "plan_updated",
+                "swarmId": "swarm-ep04",
+                "plan": {
+                    "goal": { "title": "Ship Ep 04", "line": "Translate, typeset, QC" },
+                    "groups": [{ "id": "tl", "title": "Translation", "status": "in_progress", "taskIds": ["act1"] }],
+                    "tasks": [{ "id": "act1", "title": "Act 1", "status": "in_progress", "owner": "tl-1", "groupId": "tl" }]
+                }
+            }),
+            json!({
+                "event": "worker_updated",
+                "swarmId": "swarm-ep04",
+                "worker": {
+                    "name": "tl-1",
+                    "role": "translator",
+                    "model": { "providerId": "anthropic", "model": "claude-sonnet-4-6" },
+                    "mode": "auto",
+                    "state": "waiting",
+                    "scope": { "kind": "lineField", "document": 1, "lineRange": [1, 50], "fields": ["text"] },
+                    "scopeLabel": "doc 1 L1..50 (text)",
+                    "channels": ["#general", "#bible"],
+                    "tokens": { "inputTokens": 120, "outputTokens": 80, "totalTokens": 200, "costUsd": 0.01 },
+                    "readSeq": 1,
+                    "lastPostSeq": 0,
+                    "currentTask": "Act 1",
+                    "historyLength": 2
+                }
+            }),
+            json!({
+                "event": "board_posted",
+                "swarmId": "swarm-ep04",
+                "message": {
+                    "seq": 1,
+                    "timestampMs": 1700000000,
+                    "from": "coordinator",
+                    "channel": "#general",
+                    "mentions": ["tl-1"],
+                    "body": "@tl-1 start Act 1"
+                }
+            }),
+            json!({
+                "event": "qa_updated",
+                "swarmId": "swarm-ep04",
+                "entry": {
+                    "seq": 2,
+                    "worker": "ts-1",
+                    "kind": "clip",
+                    "uri": "hikari://clips/c1",
+                    "timestampMs": 252400,
+                    "lineId": 42,
+                    "caption": "Neon sign",
+                    "status": "pending"
+                }
+            }),
+            json!({
+                "event": "honya_updated",
+                "swarmId": "swarm-ep04",
+                "entries": [{
+                    "term": "魔王",
+                    "translation": "Demon King",
+                    "policy": "locked",
+                    "proposedBy": "tl-1",
+                    "conflict": false
+                }]
+            }),
+        ];
+
+        for raw in events {
+            let parsed = SwarmEvent::from_json(&raw).expect("parse event");
+            let encoded = serde_json::to_value(&parsed).expect("serialize event");
+            let reparsed = SwarmEvent::from_json(&encoded).expect("reparse event");
+            assert_eq!(parsed, reparsed);
+            projection.apply_event(reparsed);
+        }
+
+        let snap = projection.snapshot("swarm-ep04").expect("snapshot");
+        assert_eq!(snap.title, "Episode 04 Production");
+        assert_eq!(snap.workers.len(), 1);
+        assert_eq!(snap.workers[0].state, WorkerState::Waiting);
+        assert_eq!(snap.board_head_seq, 1);
+        assert_eq!(snap.qa_timeline.len(), 1);
+        assert_eq!(snap.honya_bible.len(), 1);
+
+        let snap_roundtrip: SwarmSnapshot =
+            serde_json::from_value(serde_json::to_value(snap).expect("to json"))
+                .expect("from json");
+        assert_eq!(*snap, snap_roundtrip);
+
+        let commands = vec![
+            SwarmCommand::PauseAll,
+            SwarmCommand::ResumeAll,
+            SwarmCommand::StopAll {
+                reason: Some("emergency".to_owned()),
+            },
+            SwarmCommand::SwitchWorkerModel {
+                target: "tl-1".to_owned(),
+                model: SwarmModelRef {
+                    provider_id: "openai".to_owned(),
+                    model: "gpt-6.3-astra".to_owned(),
+                },
+                reason: Some("fallback".to_owned()),
+                resume: Some(true),
+            },
+            SwarmCommand::PostMessage {
+                from: Some("user".to_owned()),
+                channel: Some("#qa".to_owned()),
+                to: Some(vec!["ts-1".to_owned()]),
+                body: "@ts-1 adjust blur".to_owned(),
+            },
+            SwarmCommand::KillWorker {
+                worker: "tl-1".to_owned(),
+                reason: None,
+            },
+        ];
+        for cmd in commands {
+            let encoded = serde_json::to_value(&cmd).expect("serialize cmd");
+            let decoded: SwarmCommand = serde_json::from_value(encoded).expect("deserialize cmd");
+            assert_eq!(cmd, decoded);
+        }
+    }
+}
