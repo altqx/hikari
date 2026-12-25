@@ -6,6 +6,7 @@ import { type MonitorNudge, SwarmMonitor, type SwarmMonitorOptions } from "./mon
 import {
     type BoardMessage,
     type HonyaBibleEntry,
+    type HonyaLiveSnapshot,
     type QaStatus,
     type QaTimelineEntry,
     type SwarmBudgetConfig,
@@ -128,6 +129,7 @@ export class SwarmRuntime {
     private readonly wakeQueue: string[] = [];
     private readonly qaTimeline: QaTimelineEntry[] = [];
     private readonly honyaBible = new Map<string, HonyaBibleEntry>();
+    private honyaLive?: HonyaLiveSnapshot;
     private readonly activePromises = new Set<Promise<void>>();
 
     private totalInputTokens = 0;
@@ -463,8 +465,56 @@ export class SwarmRuntime {
             throw new Error("Honya bible entry requires a non-empty term.");
         this.honyaBible.set(key, { ...entry, term: key });
         const entries = [...this.honyaBible.values()].map((e) => ({ ...e }));
-        this.emit({ event: "honya_updated", swarmId: this.swarmId, entries });
+        const snapshot = this.recomputeHonyaSnapshot(entries);
+        this.emit({ event: "honya_updated", swarmId: this.swarmId, entries, snapshot });
         return entries;
+    }
+
+    syncHonyaSnapshot(update: Partial<HonyaLiveSnapshot>, entries?: readonly HonyaBibleEntry[]): HonyaLiveSnapshot {
+        if (entries) {
+            this.honyaBible.clear();
+            for (const entry of entries) {
+                const key = entry.term.trim();
+                if (key)
+                    this.honyaBible.set(key, { ...entry, term: key });
+            }
+        }
+        const currentEntries = [...this.honyaBible.values()].map((e) => ({ ...e }));
+        const snapshot = this.recomputeHonyaSnapshot(currentEntries, update);
+        this.emit({ event: "honya_updated", swarmId: this.swarmId, entries: currentEntries, snapshot });
+        return { ...snapshot };
+    }
+
+    private recomputeHonyaSnapshot(
+        entries: readonly HonyaBibleEntry[],
+        override?: Partial<HonyaLiveSnapshot>,
+    ): HonyaLiveSnapshot {
+        const prev = this.honyaLive;
+        const sanitize = (v: number | undefined, fallback: number) =>
+            typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : fallback;
+        const glossaryTerms = sanitize(override?.glossaryTerms, entries.length);
+        const lockedTerms = sanitize(
+            override?.lockedTerms,
+            entries.filter((e) => e.policy === "locked" || e.policy === "do_not_translate").length,
+        );
+        const conflictCount = sanitize(
+            override?.conflictCount,
+            entries.filter((e) => e.conflict === true).length,
+        );
+        const characters = sanitize(override?.characters, prev?.characters ?? 0);
+        const unconfirmedLines = sanitize(override?.unconfirmedLines, prev?.unconfirmedLines ?? 0);
+        const auditFindings = sanitize(override?.auditFindings, prev?.auditFindings ?? 0);
+        const auditClean = override?.auditClean ?? (auditFindings === 0 && conflictCount === 0);
+        this.honyaLive = {
+            glossaryTerms,
+            lockedTerms,
+            characters,
+            conflictCount,
+            unconfirmedLines,
+            auditFindings,
+            auditClean,
+        };
+        return { ...this.honyaLive };
     }
 
     recordUsage(member: string, usage?: Partial<Usage>, costUsd = 0): SwarmBudgetSnapshot {
@@ -556,6 +606,7 @@ export class SwarmRuntime {
             board: this.board.allMessages(),
             qaTimeline: this.qaTimeline.map((e) => structuredClone(e)),
             honyaBible: [...this.honyaBible.values()].map((e) => ({ ...e })),
+            ...(this.honyaLive ? { honya: { ...this.honyaLive } } : {}),
             budget: this.budgetSnapshot(),
             ...(this.reason ? { reason: this.reason } : {}),
         };

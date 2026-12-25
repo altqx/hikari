@@ -32,11 +32,16 @@ struct BuiltInSkill {
     files: usize,
 }
 
-const BUILT_IN: [BuiltInSkill; 8] = [
+const BUILT_IN: [BuiltInSkill; 9] = [
     BuiltInSkill {
         name: "bulk-code-edit",
         text: include_str!("../../../ai-sidecar/skills/bulk-code-edit/SKILL.md"),
         files: 2,
+    },
+    BuiltInSkill {
+        name: "episode-swarm",
+        text: include_str!("../../../ai-sidecar/skills/episode-swarm/SKILL.md"),
+        files: 4,
     },
     BuiltInSkill {
         name: "fonts-and-typography",
@@ -556,6 +561,7 @@ mod tests {
             hidden(&groups, Group::BuiltIn),
             [
                 ("bulk-code-edit", None),
+                ("episode-swarm", None),
                 ("fonts-and-typography", None),
                 ("hss-authoring", None),
                 ("karaoke-templater", None),

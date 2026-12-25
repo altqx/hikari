@@ -387,7 +387,7 @@ describe("McpServer prompts, audio and resource_link", () => {
         const { send } = server();
         const listed = await send(request(1, "prompts/list"));
         const names = listed.reply.result.prompts.map((p: { name: string }) => p.name);
-        expect(names).toEqual(["inspect-document", "typeset-sign", "qc-scene", "translate-lines"]);
+        expect(names).toEqual(["inspect-document", "typeset-sign", "qc-scene", "translate-lines", "episode-swarm"]);
 
         const got = await send(
             request(2, "prompts/get", { name: "translate-lines", arguments: { language: "English", document: "2" } }),
@@ -1212,12 +1212,13 @@ describe("McpServer media/mux tools over MCP 2026-07-28 Tasks", () => {
 });
 
 describe("McpServer SEP-2640 io.modelcontextprotocol/skills", () => {
-    test("lists all 8 bundled skills, verifies SHA-256 manifests and reads skill:// files", async () => {
+    test("lists all 9 bundled skills, verifies SHA-256 manifests and reads skill:// files", async () => {
         const { send } = server(mySkillAnswers);
         const listed = await send(request(1, "skills/list"));
         const names = listed.reply.result.skills.map((s: { name: string }) => s.name);
         expect(names).toEqual([
             "bulk-code-edit",
+            "episode-swarm",
             "fonts-and-typography",
             "hss-authoring",
             "karaoke-templater",
@@ -1228,7 +1229,7 @@ describe("McpServer SEP-2640 io.modelcontextprotocol/skills", () => {
             "video-cut-mux-burn",
         ]);
 
-        for (const name of ["hss-authoring", "node-editor", "typesetting", kMySkill.name]) {
+        for (const name of ["episode-swarm", "hss-authoring", "node-editor", "typesetting", kMySkill.name]) {
             const got = await send(request(2, "skills/get", { name }), "http:sk1", http("skills/get", name));
             expect(got.status).toBe(200);
             expect(got.reply.result.name).toBe(name);

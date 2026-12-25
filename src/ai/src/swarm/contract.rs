@@ -197,6 +197,53 @@ pub struct HonyaBibleEntry {
     pub conflict: bool,
 }
 
+/// Live Honya glossary, character bible, and deterministic audit projection for [`SwarmSnapshot`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HonyaLiveSnapshot {
+    #[serde(default)]
+    pub glossary_terms: usize,
+    #[serde(default)]
+    pub locked_terms: usize,
+    #[serde(default)]
+    pub characters: usize,
+    #[serde(default)]
+    pub conflict_count: usize,
+    #[serde(default)]
+    pub unconfirmed_lines: usize,
+    #[serde(default)]
+    pub audit_findings: usize,
+    #[serde(default)]
+    pub audit_clean: bool,
+}
+
+impl HonyaLiveSnapshot {
+    pub fn merge_entries(prev: Option<&Self>, entries: &[HonyaBibleEntry]) -> Self {
+        let locked_terms = entries
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.policy,
+                    HonyaTermPolicy::Locked | HonyaTermPolicy::DoNotTranslate
+                )
+            })
+            .count();
+        let conflict_count = entries.iter().filter(|e| e.conflict).count();
+        let characters = prev.map_or(0, |p| p.characters);
+        let unconfirmed_lines = prev.map_or(0, |p| p.unconfirmed_lines);
+        let audit_findings = prev.map_or(0, |p| p.audit_findings);
+        Self {
+            glossary_terms: entries.len(),
+            locked_terms,
+            characters,
+            conflict_count,
+            unconfirmed_lines,
+            audit_findings,
+            audit_clean: audit_findings == 0 && conflict_count == 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmBudgetSnapshot {
@@ -249,6 +296,8 @@ pub struct SwarmSnapshot {
     pub qa_timeline: Vec<QaTimelineEntry>,
     #[serde(default)]
     pub honya_bible: Vec<HonyaBibleEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub honya: Option<HonyaLiveSnapshot>,
     #[serde(default)]
     pub budget: SwarmBudgetSnapshot,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,6 +341,8 @@ pub enum SwarmEvent {
     HonyaUpdated {
         swarm_id: String,
         entries: Vec<HonyaBibleEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot: Option<HonyaLiveSnapshot>,
     },
     #[serde(rename_all = "camelCase")]
     BudgetUpdated {
@@ -476,8 +527,17 @@ impl SwarmProjection {
                     snap.qa_timeline.push(qa);
                 }
             }
-            SwarmEvent::HonyaUpdated { swarm_id, entries } => {
-                self.entry_mut(&swarm_id).honya_bible = entries;
+            SwarmEvent::HonyaUpdated {
+                swarm_id,
+                entries,
+                snapshot,
+            } => {
+                let entry = self.entry_mut(&swarm_id);
+                let live = snapshot.unwrap_or_else(|| {
+                    HonyaLiveSnapshot::merge_entries(entry.honya.as_ref(), &entries)
+                });
+                entry.honya_bible = entries;
+                entry.honya = Some(live);
             }
             SwarmEvent::BudgetUpdated { swarm_id, budget } => {
                 self.entry_mut(&swarm_id).budget = budget;

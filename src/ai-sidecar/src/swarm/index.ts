@@ -1,4 +1,19 @@
 export { SharedBoard, extractMentions, parseQaArtifacts, type BoardPostInput, type BoardPostResult, type BoardReadFilter, type PlanUpdatePatch } from "./board";
+export {
+    buildEpisodeSwarmBlueprint,
+    honyaLiveSnapshotFromReference,
+    initializeEpisodeSwarm,
+    kHonyaProjectFiles,
+    kRecommendedEpisodeModels,
+    type EpisodeActShard,
+    type EpisodeKaraokeShard,
+    type EpisodeModelProfile,
+    type EpisodeRoleId,
+    type EpisodeSignShard,
+    type EpisodeSwarmBlueprint,
+    type EpisodeSwarmConfig,
+    type EpisodeWorkGroupId,
+} from "./episode";
 export { SwarmMonitor, type MonitorNudge, type SwarmMonitorOptions } from "./monitor";
 export {
     SwarmManager,
@@ -18,6 +33,7 @@ export {
     scopesOverlap,
     type BoardMessage,
     type HonyaBibleEntry,
+    type HonyaLiveSnapshot,
     type HonyaTermPolicy,
     type LineFieldName,
     type QaArtifactKind,
