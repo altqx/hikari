@@ -201,6 +201,19 @@ describe("the tool catalogue", () => {
             expect(entry.tool.outputSchema?.type).toBe("object");
     });
 
+    test("offers read-only QC, linguistic and script compare tools in the lazy qc group with full annotations and outputSchema", () => {
+        const qc = kOwn.entries.filter((e) => e.group === "qc");
+        expect(qc.map((e) => e.tool.name).sort()).toEqual([
+            "document_compare", "grammar_check", "japanese_tokenize", "qc_audit", "spelling_check",
+        ]);
+        for (const entry of qc) {
+            expect(entry.tool.annotations).toEqual({
+                readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+            });
+            expect(entry.tool.outputSchema?.type).toBe("object");
+        }
+    });
+
     test("offers the macro list but no plugin-only operation and no raw frame batches", () => {
         const names = kOwn.entries.map((e) => e.tool.name);
         expect(kOwn.entries.find((e) => e.tool.name === "automation_macros")!.group).toBe("automation");

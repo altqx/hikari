@@ -3903,6 +3903,277 @@ export interface AlignRunResult {
     }[];
 }
 
+/** The params of `qc.audit`: Runs deterministic quality checks over a Document (CPS, CPL, max lines, duration, overlaps, malformed tags, missing styles, out-of-frame positioning, duplicate consecutive lines, and open problems). */
+export interface QcAuditParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Restrict reported findings to these Line ids. */
+    lineIds?: LineId[];
+    /** Zero-based starting Line index when lineIds is omitted. */
+    offset?: number;
+    /** Maximum number of Lines to inspect when lineIds is omitted. */
+    limit?: number;
+    /** Maximum number of findings returned (default 200). */
+    maxFindings?: number;
+    /** Limit checks to these categories. */
+    categories?: ("cps" | "cpl" | "max_lines" | "flash_duration" | "short_duration" | "long_duration" | "overlap" | "malformed_tags" | "missing_style" | "out_of_frame" | "duplicate_consecutive" | "problem")[];
+    /** Return findings at or above this severity. */
+    minSeverity?: "error" | "warning" | "info" | "hint";
+    /** Include commented Lines in per-line checks (default false). */
+    includeComments?: boolean;
+    thresholds?: {
+        cpsWarning?: number;
+        cpsError?: number;
+        maxCpl?: number;
+        maxLines?: number;
+        flashDurationMs?: number;
+        minDurationMs?: number;
+        maxDurationMs?: number;
+        allCharsForCps?: boolean;
+        allCharsForWraps?: boolean;
+    };
+}
+
+/** The result of `qc.audit`. */
+export interface QcAuditResult {
+    document: DocumentId;
+    revision: Revision;
+    inspectedLines: number;
+    totalFindings: number;
+    truncated: boolean;
+    thresholds: {
+        cpsWarning: number;
+        cpsError: number;
+        maxCpl: number;
+        maxLines: number;
+        flashDurationMs: number;
+        minDurationMs: number;
+        maxDurationMs: number;
+        playResX: number;
+        playResY: number;
+    };
+    summary: {
+        bySeverity: {
+            error: number;
+            warning: number;
+            info: number;
+            hint: number;
+        };
+        byCategory: { [key: string]: number };
+    };
+    findings: {
+        lineId: LineId;
+        lineIndex: number;
+        severity: "error" | "warning" | "info" | "hint";
+        category: "cps" | "cpl" | "max_lines" | "flash_duration" | "short_duration" | "long_duration" | "overlap" | "malformed_tags" | "missing_style" | "out_of_frame" | "duplicate_consecutive" | "problem";
+        metric: number;
+        threshold: number;
+        detail: string;
+    }[];
+}
+
+/** The params of `spelling.check`: Runs Hunspell spell checking over subtitle Lines with ASS override tags stripped, returning visible-text offsets and ranked suggestions. */
+export interface SpellingCheckParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    lineIds?: LineId[];
+    offset?: number;
+    /** Maximum Lines to check (default 200). */
+    limit?: number;
+    /** Optional installed dictionary code such as en_US. */
+    language?: string;
+    /** Line text field to check (default text). */
+    field?: "text" | "translation";
+    includeComments?: boolean;
+    ignoreUppercase?: boolean;
+    /** Maximum suggestions per word (default 5). */
+    maxSuggestions?: number;
+    /** Maximum findings returned (default 200). */
+    maxFindings?: number;
+}
+
+/** The result of `spelling.check`. */
+export interface SpellingCheckResult {
+    document: DocumentId;
+    revision: Revision;
+    language: string;
+    availableLanguages: string[];
+    inspectedLines: number;
+    totalFindings: number;
+    truncated: boolean;
+    findings: {
+        lineId: LineId;
+        lineIndex: number;
+        word: string;
+        start: number;
+        end: number;
+        byteStart: number;
+        byteEnd: number;
+        rawByteStart: number;
+        rawByteEnd: number;
+        ruleId: string;
+        suggestions: string[];
+    }[];
+}
+
+/** The params of `grammar.check`: Runs deterministic grammar checks over subtitle Lines with ASS override tags stripped, returning visible-text spans, rule IDs, messages, and ranked suggestions. */
+export interface GrammarCheckParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    lineIds?: LineId[];
+    offset?: number;
+    /** Maximum Lines to check (default 50). */
+    limit?: number;
+    /** Optional grammar dialect code. */
+    dialect?: string;
+    field?: "text" | "translation";
+    includeComments?: boolean;
+    /** Filter findings to these rule IDs. */
+    rules?: string[];
+    /** Maximum findings returned (default 200). */
+    maxFindings?: number;
+}
+
+/** The result of `grammar.check`. */
+export interface GrammarCheckResult {
+    document: DocumentId;
+    revision: Revision;
+    dialect: string;
+    inspectedLines: number;
+    totalFindings: number;
+    truncated: boolean;
+    findings: {
+        lineId: LineId;
+        lineIndex: number;
+        ruleId: string;
+        message: string;
+        text: string;
+        start: number;
+        end: number;
+        byteStart: number;
+        byteEnd: number;
+        rawByteStart: number;
+        rawByteEnd: number;
+        suggestions: string[];
+    }[];
+}
+
+/** The params of `japanese.tokenize`: Runs MeCab Japanese morphological analysis over text or Document Lines, returning tokens (surface, katakana reading, hiragana, lemma, POS) plus furigana and karaoke syllable splits. */
+export interface JapaneseTokenizeParams {
+    /** Japanese text to tokenize directly (mutually exclusive with lineIds). */
+    text?: string;
+    /** Defaults to the active Document when lineIds is given. */
+    document?: DocumentId;
+    /** Lines to tokenize (mutually exclusive with text). */
+    lineIds?: LineId[];
+    field?: "text" | "translation";
+}
+
+/** The result of `japanese.tokenize`. */
+export interface JapaneseTokenizeResult {
+    document?: DocumentId;
+    revision?: Revision;
+    items: {
+        lineId?: LineId;
+        lineIndex?: number;
+        text: string;
+        tokens: {
+            surface: string;
+            reading: string;
+            hiragana: string;
+            lemma: string;
+            pos: string;
+            start: number;
+            end: number;
+            byteStart: number;
+            byteEnd: number;
+        }[];
+        furigana: {
+            base: string;
+            reading: string;
+            start: number;
+            end: number;
+            karaoke: string[];
+        }[];
+        syllables: {
+            base: string;
+            reading: string;
+            karaoke: string;
+        }[];
+    }[];
+}
+
+/** The params of `document.compare`: Semantically compares a Document against another open Document or confined workspace subtitle file, returning aligned line-level changes and field deltas. */
+export interface DocumentCompareParams {
+    /** Base Document (defaults to the active Document). */
+    document?: DocumentId;
+    /** Another open Document to compare against (mutually exclusive with otherPath). */
+    otherDocumentId?: DocumentId;
+    /** Confined workspace subtitle file path to compare against (mutually exclusive with otherDocumentId). */
+    otherPath?: string;
+    /** Granted folder handle for relative otherPath (defaults to the active project or granted folders). */
+    otherFolder?: string;
+    /** Optional subtitle alignment constraints; omit for semantic Myers diff. */
+    compareBy?: ("times" | "styles" | "visible")[];
+    translationMode?: boolean;
+    ignoreComments?: boolean;
+    /** Compare visible text without ASS override tags. */
+    ignoreTagOnly?: boolean;
+    offset?: number;
+    /** Maximum change entries returned (default 100). */
+    limit?: number;
+}
+
+/** The result of `document.compare`. */
+export interface DocumentCompareResult {
+    base: {
+        documentId: DocumentId;
+        title: string;
+        format: string;
+        lineCount: number;
+    };
+    other: {
+        documentId?: DocumentId;
+        path?: string;
+        title: string;
+        format: string;
+        lineCount: number;
+    };
+    summary: {
+        unchanged: number;
+        added: number;
+        removed: number;
+        modified: number;
+        totalChanges: number;
+    };
+    truncated: boolean;
+    changes: {
+        kind: "added" | "removed" | "modified";
+        baseLineId?: LineId;
+        baseIndex?: number;
+        otherLineId?: LineId;
+        otherIndex?: number;
+        fields?: {
+            field: string;
+            before: string | number | boolean;
+            after: string | number | boolean;
+        }[];
+        textDiff?: {
+            baseSpans: number[][];
+            otherSpans: number[][];
+        };
+        line?: {
+            comment: boolean;
+            layer: number;
+            start: number;
+            end: number;
+            style: string;
+            actor: string;
+            text: string;
+        };
+    }[];
+}
+
 /** Every Hikari API operation: a method of its own name, with its params and result. */
 export interface Operations {
     "documents.list": { params: DocumentsListParams; result: DocumentsListResult };
@@ -4059,6 +4330,11 @@ export interface Operations {
     "timing.fix_overlaps": { params: TimingFixOverlapsParams; result: TimingFixOverlapsResult };
     "timing.apply_lead": { params: TimingApplyLeadParams; result: TimingApplyLeadResult };
     "align.run": { params: AlignRunParams; result: AlignRunResult };
+    "qc.audit": { params: QcAuditParams; result: QcAuditResult };
+    "spelling.check": { params: SpellingCheckParams; result: SpellingCheckResult };
+    "grammar.check": { params: GrammarCheckParams; result: GrammarCheckResult };
+    "japanese.tokenize": { params: JapaneseTokenizeParams; result: JapaneseTokenizeResult };
+    "document.compare": { params: DocumentCompareParams; result: DocumentCompareResult };
 }
 
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */

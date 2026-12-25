@@ -11,6 +11,7 @@ export const kGroups = {
     core: "Documents, Lines, Styles, the selection, video and audio facts, granted files and commands.",
     typeset: "Typesetting: frames, ink bounds, colours, keyframes, tag solvers and render check.",
     fonts: "Fonts: list, search, coverage, audit, collect and attach.",
+    qc: "QC & linguistics: deterministic audit, spelling, grammar, Japanese tokenization and script compare.",
     translate: "Translation passes, the glossary, characters and tag rules.",
     karaoke: "Karaoke: audio peaks and vocal onsets; splitting, timing and snapping syllables; the kanji timer and " +
         "furigana; the karaoke check; the templater's preview and apply; the user's own forced aligner.",
@@ -227,6 +228,11 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "timing.fix_overlaps": { group: "timing", annotations: { destructiveHint: false, idempotentHint: true } },
     "timing.apply_lead": { group: "timing", annotations: { destructiveHint: false, idempotentHint: false } },
     "align.run": { group: "timing", annotations: { destructiveHint: false, idempotentHint: false } },
+    "qc.audit": { group: "qc" },
+    "spelling.check": { group: "qc" },
+    "grammar.check": { group: "qc" },
+    "japanese.tokenize": { group: "qc" },
+    "document.compare": { group: "qc" },
 };
 
 /**

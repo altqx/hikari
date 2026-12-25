@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_fonts::{FontAttachment, FontServicePort};
+use hikari_grammar::GrammarFinding;
 use hikari_hss_session::GeneratedView;
 use hikari_matroska::ffmpeg::{AudioClipFormat, FfmpegTools, VideoClipFormat, find_ffmpeg};
 use hikari_matroska::mux::{ChapterSourceChoice, MkvToolNixTools, find_mkvtoolnix};
-use hikari_seams::RegexEngine;
+use hikari_seams::{MorphAnalyzer, RegexEngine, SpellChecker};
 use hikari_tools::problems::Problems;
 use hikari_vcs::{AskedGit, VcsFailure, VcsPort};
 use serde_json::Value;
@@ -581,6 +583,51 @@ pub trait FontHost {
     }
 }
 
+/// Failure loading or selecting a spell-checking dictionary for `spelling.check`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SpellingHostError {
+    Unavailable(String),
+    UnknownLanguage {
+        requested: String,
+        available: Vec<String>,
+    },
+}
+
+/// Host-provided Hunspell / spelling checker access for `spelling.check`.
+pub trait SpellingHost {
+    fn active_language(&self) -> Option<String>;
+
+    fn available_languages(&self) -> Vec<String>;
+
+    fn checker_for(
+        &self,
+        language: Option<&str>,
+    ) -> Result<Arc<dyn SpellChecker>, SpellingHostError>;
+}
+
+/// Failure running grammar analysis for `grammar.check`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GrammarHostError {
+    Unavailable(String),
+    Disabled(String),
+    Failed(String),
+}
+
+/// Host-provided Harper grammar checking access for `grammar.check`.
+pub trait GrammarHost {
+    fn dialect(&self) -> Option<String> {
+        None
+    }
+
+    /// Checks a batch of tag-stripped plain texts for grammar diagnostics.
+    /// Returns `Ok(None)` when async slow work has been scheduled and the host will retry.
+    fn check_texts(
+        &mut self,
+        texts: &[String],
+        dialect: Option<&str>,
+    ) -> Result<Option<Vec<Vec<GrammarFinding>>>, GrammarHostError>;
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AlignRequest {
     pub program: String,
@@ -829,6 +876,9 @@ pub struct ApiHost<'a> {
     pub typeset: Option<&'a dyn TypesetHost>,
     pub fonts: Option<&'a dyn FontHost>,
     pub align: Option<&'a mut dyn AlignHost>,
+    pub spelling: Option<&'a dyn SpellingHost>,
+    pub grammar: Option<&'a mut dyn GrammarHost>,
+    pub morph: Option<&'a dyn MorphAnalyzer>,
     pub karaoke: Option<&'a mut dyn KaraokeHost>,
     pub problems: Option<&'a mut Problems>,
     pub marks: Option<&'a mut RowMarks>,

@@ -18,6 +18,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "allocator-api2"
+version = "0.2.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
+
+[[package]]
 name = "alsa"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -520,6 +526,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
 name = "font-types"
 version = "0.12.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -654,6 +666,11 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "allocator-api2",
+ "equivalent",
+ "foldhash",
+]
 
 [[package]]
 name = "hikari-api"
@@ -666,16 +683,20 @@ dependencies = [
  "hikari-base64",
  "hikari-document",
  "hikari-fonts",
+ "hikari-grammar",
  "hikari-hotkeys",
  "hikari-hss",
  "hikari-hss-compile",
  "hikari-hss-session",
+ "hikari-line-measures",
  "hikari-lua-protocol",
  "hikari-matroska",
  "hikari-media-helper",
  "hikari-node-effects",
+ "hikari-override-tags",
  "hikari-plugin-protocol",
  "hikari-seams",
+ "hikari-spelling",
  "hikari-subtitle",
  "hikari-tools",
  "hikari-vcs",
@@ -846,6 +867,16 @@ dependencies = [
  "hikari-subtitle",
  "sha2",
  "skrifa",
+]
+
+[[package]]
+name = "hikari-grammar"
+version = "0.1.0"
+dependencies = [
+ "hikari-document",
+ "hikari-subtitle",
+ "hikari-tool-process",
+ "serde_json",
 ]
 
 [[package]]
@@ -1135,6 +1166,18 @@ version = "0.1.0"
 dependencies = [
  "clipper2-rust",
  "hikari-cmath-sys",
+]
+
+[[package]]
+name = "hikari-spelling"
+version = "0.1.0"
+dependencies = [
+ "hashbrown",
+ "hikari-document",
+ "hikari-settings",
+ "hikari-subtitle",
+ "hikari-task-pool",
+ "unicode-segmentation",
 ]
 
 [[package]]

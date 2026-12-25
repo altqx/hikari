@@ -18,16 +18,20 @@ hikari-automation = { path = "../automation" }
 hikari-base64.workspace = true
 hikari-document.workspace = true
 hikari-fonts = { path = "../fonts" }
+hikari-grammar = { path = "../grammar" }
 hikari-hotkeys.workspace = true
 hikari-hss.workspace = true
 hikari-hss-compile = { path = "../hss-compile" }
 hikari-hss-session = { path = "../hss-session" }
+hikari-line-measures = { path = "../line-measures" }
 hikari-lua-protocol = { path = "../lua-protocol" }
 hikari-matroska = { path = "../matroska" }
 hikari-media-helper.workspace = true
 hikari-node-effects = { path = "../node-effects" }
+hikari-override-tags = { path = "../override-tags" }
 hikari-plugin-protocol = { path = "../plugin-protocol" }
 hikari-seams.workspace = true
+hikari-spelling = { path = "../spelling" }
 hikari-subtitle.workspace = true
 hikari-tools = { path = "../tools" }
 hikari-vcs = { path = "../vcs" }

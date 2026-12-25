@@ -296,6 +296,11 @@ pub(crate) enum OpKind {
     TimingFixOverlaps,
     TimingApplyLead,
     AlignRun,
+    QcAudit,
+    SpellingCheck,
+    GrammarCheck,
+    JapaneseTokenize,
+    DocumentCompare,
     Delegate,
 }
 
@@ -456,6 +461,11 @@ impl OpKind {
             "timing.fix_overlaps" => Self::TimingFixOverlaps,
             "timing.apply_lead" => Self::TimingApplyLead,
             "align.run" => Self::AlignRun,
+            "qc.audit" => Self::QcAudit,
+            "spelling.check" => Self::SpellingCheck,
+            "grammar.check" => Self::GrammarCheck,
+            "japanese.tokenize" => Self::JapaneseTokenize,
+            "document.compare" => Self::DocumentCompare,
             _ => Self::Delegate,
         }
     }
@@ -647,6 +657,11 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "timing.fix_overlaps" => Some(151),
         "timing.apply_lead" => Some(152),
         "align.run" => Some(153),
+        "qc.audit" => Some(154),
+        "spelling.check" => Some(155),
+        "grammar.check" => Some(156),
+        "japanese.tokenize" => Some(157),
+        "document.compare" => Some(158),
         _ => None,
     }
 }
@@ -1527,7 +1542,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 154);
+        assert_eq!(reg.operations().len(), 159);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);

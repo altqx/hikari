@@ -1265,4 +1265,44 @@ describe("McpServer SEP-2640 io.modelcontextprotocol/skills", () => {
         expect(missing.status).toBe(404);
         expect(missing.reply.error.code).toBe(McpError.invalidParams);
     });
+
+    test("discovers qc group lazily and serves qc_audit and document_compare with outputSchema structuredContent", async () => {
+        const qcAnswer = {
+            document: 1,
+            revision: 3,
+            inspectedLines: 2,
+            totalFindings: 1,
+            truncated: false,
+            thresholds: {
+                cpsWarning: 15, cpsError: 30, maxCpl: 43, maxLines: 2,
+                flashDurationMs: 200, minDurationMs: 700, maxDurationMs: 7000,
+                playResX: 1920, playResY: 1080,
+            },
+            summary: { bySeverity: { error: 1, warning: 0, info: 0, hint: 0 }, byCategory: { flash_duration: 1 } },
+            findings: [{ lineId: 10, lineIndex: 0, severity: "error", category: "flash_duration", metric: 100, threshold: 200, detail: "Flash" }],
+        };
+        const { ha1, send } = server({ "qc.audit": qcAnswer });
+
+        const initial = await send(request(1, "tools/list"));
+        const initialNames = initial.reply.result.tools.map((t: { name: string }) => t.name);
+        expect(initialNames).not.toContain("qc_audit");
+        expect(initialNames).not.toContain("japanese_tokenize");
+
+        const found = await send(request(2, "tools/call", { name: "search_tools", arguments: { group: "qc" } }));
+        expect(found.reply.result.structuredContent.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+            "document_compare", "grammar_check", "japanese_tokenize", "qc_audit", "spelling_check",
+        ]);
+
+        const listed = await send(request(3, "tools/list"));
+        const qcAuditTool = listed.reply.result.tools.find((t: { name: string }) => t.name === "qc_audit");
+        expect(qcAuditTool.annotations).toEqual({
+            readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+        });
+
+        const called = await send(request(4, "tools/call", { name: "qc_audit", arguments: { categories: ["flash_duration"] } }));
+        expect(called.status).toBe(200);
+        expect(called.reply.result.isError).toBeUndefined();
+        expect(matchesOutputSchema(called.reply.result.structuredContent, qcAuditTool.outputSchema)).toBe(true);
+        expect(ha1.calls.at(-1)?.operation).toBe("qc.audit");
+    });
 });

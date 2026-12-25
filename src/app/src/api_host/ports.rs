@@ -4,22 +4,29 @@ use std::env;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::App;
 use hikari_ai::review_controller::ReviewController;
 use hikari_api::{
-    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, FontHost, NODE_GRAPH_FOLDER,
-    PresenceHost, ProjectHost, ProjectList, ProjectState, SettingInfo, SettingRefusal,
-    SettingsHost, StagedFile, TranslationHost, WorkspaceDocument,
+    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, FontHost, GrammarFinding,
+    GrammarHost, GrammarHostError, NODE_GRAPH_FOLDER, PresenceHost, ProjectHost, ProjectList,
+    ProjectState, SettingInfo, SettingRefusal, SettingsHost, SpellingHost, SpellingHostError,
+    StagedFile, TranslationHost, WorkspaceDocument,
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
 };
 use hikari_fonts::FontServicePort;
 use hikari_hss_session::GeneratedView;
+use hikari_hunspell::hunspell_spelling_loader;
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::registry::{Source, load_registry};
+use hikari_seams::{
+    ServiceError, SpellCheckStatus as SeamsSpellCheckStatus, SpellChecker as SeamsSpellChecker,
+    SpellMark as SeamsSpellMark, SpellMarkKind as SeamsSpellMarkKind,
+    SpellWordTier as SeamsSpellWordTier,
+};
 use hikari_settings::{
     SETTING_DEFINITIONS, SettingDefinition, SettingDisposition, SettingType, SettingValue,
     SettingsStorage as _, UNREAD_SETTINGS, UserFolder, UserFolderEnv, WindowId, catalogue_label,
@@ -29,13 +36,20 @@ use hikari_shell::{
     OpenProject, ProjectsHandle, SettingsHandle, active_project, document_project,
     document_settings_window,
 };
+use hikari_spelling::{
+    SpellChecker as CoreSpellChecker, SpellMarkKind as CoreSpellMarkKind, SpellMarks, SpellScratch,
+    SpellStatus, legacy_spelling_text,
+};
+use hikari_spelling_ui::{GrammarServiceHandle, SpellingServiceHandle};
+use hikari_subtitle::SubtitleFormat;
 use hikari_tools::translation_project::honya_folder_for_document;
 use hikari_vcs_panel::source_control::UNREADABLE_SETTINGS;
 use serde_json::{Value, json};
 
 use super::commands::dispatch_in_main_window;
+use super::slow::{Done, SlowWork, Wanted};
 use super::{AfterCallQueue, AppApi, with_i18n};
-use crate::AUTOMATION_INCLUDE_ENV;
+use crate::{AUTOMATION_INCLUDE_ENV, dictionary_folders};
 
 pub(super) struct DocumentsPort {
     pub(super) documents: Vec<WorkspaceDocument>,
@@ -218,6 +232,259 @@ impl FontHost for FontsPort<'_, '_> {
                 .map(|p| hikari_workspace::project_file::ProjectFile::open(&p.root).font_folders())
                 .unwrap_or_default()
         })
+    }
+}
+
+struct ScopedSpellChecker {
+    checker: Mutex<CoreSpellChecker>,
+}
+
+impl SeamsSpellChecker for ScopedSpellChecker {
+    fn ready(&self) -> bool {
+        self.checker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ready()
+    }
+
+    fn generation(&self) -> u64 {
+        0
+    }
+
+    fn check_word(&self, word: &str) -> bool {
+        self.checker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .check_word(word, true)
+    }
+
+    fn check_text_into(
+        &self,
+        text: &str,
+        format: SubtitleFormat,
+        check_spelling: bool,
+        wait: bool,
+        out: &mut Vec<SeamsSpellMark>,
+    ) -> SeamsSpellCheckStatus {
+        let mut scratch = SpellScratch::new();
+        let mut local = SpellMarks::default();
+        let spelling_text = legacy_spelling_text(true);
+        let status = self
+            .checker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .editor_marks_into(text, format, &spelling_text, wait, &mut scratch, &mut local);
+        for mark in local.marks {
+            if !check_spelling && matches!(mark.kind, CoreSpellMarkKind::Misspell(_)) {
+                continue;
+            }
+            out.push(SeamsSpellMark {
+                range: mark.range,
+                kind: match mark.kind {
+                    CoreSpellMarkKind::Misspell(_) => SeamsSpellMarkKind::Misspelled,
+                    CoreSpellMarkKind::Bracket => SeamsSpellMarkKind::BracketError,
+                },
+            });
+        }
+        match status {
+            hikari_spelling::SpellCheckStatus::Ready => SeamsSpellCheckStatus::Ready,
+            hikari_spelling::SpellCheckStatus::Pending => SeamsSpellCheckStatus::Pending,
+        }
+    }
+
+    fn suggestions(&self, word: &str, neighbours: &[&str], max: usize) -> Vec<String> {
+        let mut list = self
+            .checker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .suggestions(word, neighbours);
+        if max > 0 && list.len() > max {
+            list.truncate(max);
+        }
+        list
+    }
+
+    fn add_word(&self, _word: &str, _tier: SeamsSpellWordTier) -> bool {
+        false
+    }
+
+    fn remove_word(&self, _word: &str, _tier: SeamsSpellWordTier) -> bool {
+        false
+    }
+
+    fn available_languages(&self) -> Vec<String> {
+        self.checker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .available_languages()
+    }
+
+    fn active_language(&self) -> Option<String> {
+        self.checker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .active_language()
+            .map(ToOwned::to_owned)
+    }
+
+    fn set_language(&self, _lang: &str) -> Result<(), ServiceError> {
+        Err(ServiceError::new("scoped spell checker is read-only"))
+    }
+}
+
+pub(super) struct SpellingPort<'a, 'b> {
+    pub(super) cx: AppCell<'a, 'b>,
+}
+
+impl SpellingHost for SpellingPort<'_, '_> {
+    fn active_language(&self) -> Option<String> {
+        self.cx.read(|cx| {
+            let handle = cx.try_global::<SpellingServiceHandle>()?;
+            handle.0.read(cx).service_adapter().active_language()
+        })
+    }
+
+    fn available_languages(&self) -> Vec<String> {
+        self.cx.read(|cx| {
+            let Some(handle) = cx.try_global::<SpellingServiceHandle>() else {
+                return Vec::new();
+            };
+            handle.0.read(cx).available_languages()
+        })
+    }
+
+    fn checker_for(
+        &self,
+        language: Option<&str>,
+    ) -> Result<Arc<dyn SeamsSpellChecker>, SpellingHostError> {
+        let (has_backend, ready, active, available, adapter, user_folder) = self.cx.read(|cx| {
+            let user_folder = cx
+                .try_global::<AppApi>()
+                .and_then(|a| a.user_folder.clone());
+            let Some(handle) = cx.try_global::<SpellingServiceHandle>() else {
+                return (false, false, None, Vec::new(), None, user_folder);
+            };
+            let entity = handle.0.read(cx);
+            let adapter = entity.service_adapter();
+            (
+                entity.has_backend(),
+                entity.ready(),
+                adapter.active_language(),
+                entity.available_languages(),
+                Some(adapter),
+                user_folder,
+            )
+        });
+        if !has_backend {
+            return Err(SpellingHostError::Unavailable(
+                "Hunspell spelling backend is not built in.".to_owned(),
+            ));
+        }
+        let Some(adapter) = adapter else {
+            return Err(SpellingHostError::Unavailable(
+                "Spelling service is not available.".to_owned(),
+            ));
+        };
+        if let Some(requested) = language
+            && active.as_deref() != Some(requested)
+        {
+            if !available.iter().any(|l| l == requested) {
+                return Err(SpellingHostError::UnknownLanguage {
+                    requested: requested.to_owned(),
+                    available,
+                });
+            }
+            let folders = dictionary_folders(user_folder.as_deref());
+            let mut checker = CoreSpellChecker::new(folders, Some(hunspell_spelling_loader()));
+            if checker.initialize(requested) != SpellStatus::Ready {
+                return Err(SpellingHostError::UnknownLanguage {
+                    requested: requested.to_owned(),
+                    available,
+                });
+            }
+            return Ok(Arc::new(ScopedSpellChecker {
+                checker: Mutex::new(checker),
+            }));
+        }
+        if !ready {
+            return Err(SpellingHostError::Unavailable(
+                "No spelling dictionary is currently loaded.".to_owned(),
+            ));
+        }
+        Ok(adapter)
+    }
+}
+
+pub(super) struct GrammarPort<'a, 'b> {
+    pub(super) cx: AppCell<'a, 'b>,
+    pub(super) slow: &'a RefCell<SlowWork>,
+}
+
+impl GrammarHost for GrammarPort<'_, '_> {
+    fn dialect(&self) -> Option<String> {
+        self.cx.read(|cx| {
+            let handle = cx.try_global::<GrammarServiceHandle>()?;
+            let entity = handle.0.read(cx);
+            entity
+                .grammar_on()
+                .then(|| {
+                    entity
+                        .dialect()
+                        .harper_name()
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+                .filter(|d| !d.is_empty())
+        })
+    }
+
+    fn check_texts(
+        &mut self,
+        texts: &[String],
+        dialect: Option<&str>,
+    ) -> Result<Option<Vec<Vec<GrammarFinding>>>, GrammarHostError> {
+        let info = self.cx.read(|cx| {
+            let handle = cx.try_global::<GrammarServiceHandle>()?;
+            let entity = handle.0.read(cx);
+            Some((
+                entity.grammar_on(),
+                entity
+                    .dialect()
+                    .harper_name()
+                    .unwrap_or_default()
+                    .to_owned(),
+                entity.backend(),
+            ))
+        });
+        let Some((grammar_on, current_dialect, backend)) = info else {
+            return Err(GrammarHostError::Unavailable(
+                "Grammar service is not available.".to_owned(),
+            ));
+        };
+        if !grammar_on {
+            return Err(GrammarHostError::Disabled(
+                "Grammar checking is turned off in Settings.".to_owned(),
+            ));
+        }
+        if let Some(requested) = dialect
+            && !requested.eq_ignore_ascii_case(&current_dialect)
+        {
+            return Err(GrammarHostError::Unavailable(format!(
+                "Grammar checker is configured for dialect \"{current_dialect}\", not \"{requested}\"."
+            )));
+        }
+        if texts.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let wanted = Wanted::Grammar {
+            texts: texts.to_vec(),
+            backend,
+        };
+        match self.slow.borrow_mut().ask(wanted) {
+            Some(Done::Grammar(Ok(findings))) => Ok(Some(findings)),
+            Some(Done::Grammar(Err(msg))) => Err(GrammarHostError::Failed(msg)),
+            _ => Ok(None),
+        }
     }
 }
 
