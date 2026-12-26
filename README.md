@@ -224,7 +224,7 @@ This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.9`, the nati
 ### Video and performance
 
 - Frame-accurate decoding with FFMS2 in a separate helper process, WebM, VP8, VP9 and AV1 included, with hardware decoding (NVDEC including MPEG-4, VA-API on Linux, D3D11VA on Windows) and automatic CPU fallback.
-- Rendering with libass from the [altqx/libass](https://github.com/altqx/libass) fork, using a parallel blend pool and zero-copy RGBA8 dirty rectangles. Cross-platform FreeType VSFilterMod from the [altqx/VSFilterMod](https://github.com/altqx/VSFilterMod) fork is shipped on both Windows and Linux.
+- Rendering with libass from the [altqx/libass](https://github.com/altqx/libass) fork, using a parallel blend pool and zero-copy RGBA8 dirty rectangles. Cross-platform FreeType VSFilterMod (including a zero-MFC Windows DirectShow filter) from the [altqx/VSFilterMod](https://github.com/altqx/VSFilterMod) fork is shipped on both Windows and Linux.
 - Retained panel caching for audio, dock and AI views, a compact 296-byte `Line` representation, returning freed memory to the system when files close, and a memory pressure watcher that evicts caches and trims heap memory under OS memory pressure.
 - Zoom and pan as in Aegisub 3.5, scroll-wheel video panel resizing, full screen, chapters, keyframes, timecodes and a dummy video.
 - Saves a frame as PNG or copies it, with or without subtitles.

@@ -1,0 +1,13 @@
+{
+  "en": {
+    "title": "Try the new HikariSub 0.1 beta",
+    "highlights": [
+      "Rewritten in Rust: faster heavy playback, quicker quit, and lower memory use on big scripts.",
+      "Optional HikariSub accounts sync settings, hotkeys, styles, plugins and workflow templates across machines.",
+      "Built-in Git, MKV muxing, and plain-text .hss files keep lines, karaoke templates and effects Git-friendly.",
+      "Hikari AI brings studio tools, visual QA, checkpoint rewind, Ctrl+K quick actions and multi-agent swarms.",
+      "Every AI edit waits for you to keep or undo it, and AI can be turned off completely."
+    ],
+    "note": "This is a beta. It installs over 0.0.x and only reads its settings, so you can go back by reinstalling 0.0.x at any time."
+  }
+}
