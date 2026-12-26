@@ -10,7 +10,7 @@ use hikari_vcs::hosts::{CheckItem, CheckStatus, GitHostClient as _};
 
 use super::super::checks_glyph;
 use super::view::PullRequestView;
-use crate::source_control::{age, buttons, column, direction, one_line, tr, tr_args};
+use crate::source_control::{age, buttons, column, direction, one_line, tnum, tr, tr_args};
 
 const GAP: f32 = 8.0;
 const ROW_HEIGHT: f32 = 28.0;
@@ -80,14 +80,12 @@ impl PullRequestView {
             .overflow_y_scroll()
             .track_scroll(&self.checks_scroll)
             .children(rows);
-        let scrolled: Div = div().relative().flex_1().min_h_0().child(rows).child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .right_0()
-                .child(ScrollBar::vertical("check-scroll", &self.checks_scroll)),
-        );
+        let scrolled: Div = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(rows)
+            .child(ScrollBar::vertical("check-scroll", &self.checks_scroll).at_edge());
         column()
             .flex_1()
             .min_h_0()
@@ -119,7 +117,13 @@ fn check_row(index: usize, check: &CheckItem, window: &Window, cx: &App) -> AnyE
         .px(panel_padding_px())
         .children(icon_element(icon, ICON, colour, false, window, cx))
         .child(one_line(check.name.clone()).flex_1())
-        .children(time.map(|time| div().flex_shrink_0().text_color(rgba(c.muted)).child(time)))
+        .children(time.map(|time| {
+            div()
+                .flex_shrink_0()
+                .font_features(tnum())
+                .text_color(rgba(c.muted))
+                .child(time)
+        }))
         .children(log.map(|log| div().flex_shrink_0().child(log)))
         .into_any_element()
 }

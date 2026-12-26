@@ -1,16 +1,22 @@
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, ScrollHandle, SharedString, Stateful,
+    AnyElement, App, Div, ElementId, FocusHandle, FontFeatures, InteractiveElement as _,
+    IntoElement, ParentElement as _, RenderOnce, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
 use hikari_shell::controls::{
     ControlColours, ScrollBar, control_focus, rgba, row_focus_frame, scroll_area, tab_focused,
 };
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction};
 use hikari_theme::{Colour, IconBridge, ThemeMetrics};
 
 pub(crate) const ICON_PX: f32 = 16.0;
+
+pub(crate) fn tnum() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+}
 
 /// Shows at most `max_height` of its content and scrolls to the rest.
 #[derive(IntoElement)]
@@ -85,7 +91,7 @@ pub(crate) fn item_row(
         .relative()
         .w_full()
         .flex()
-        .flex_row()
+        .flex_row_for(program_direction(cx))
         .items_center()
         .cursor_pointer()
         .hover(move |s| s.bg(rgba(colours.hover)))
@@ -109,7 +115,13 @@ pub(crate) fn question(text: SharedString, actions: Vec<AnyElement>, cx: &App) -
         .flex_col()
         .gap(px(6.0))
         .child(div().w_full().child(text))
-        .child(div().flex().flex_row().gap(px(6.0)).children(actions))
+        .child(
+            div()
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .gap(px(6.0))
+                .children(actions),
+        )
 }
 
 pub(crate) fn hairline(cx: &App) -> Div {

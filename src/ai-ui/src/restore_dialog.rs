@@ -11,7 +11,9 @@ use hikari_shell::{
     dialog_body, dialog_window_handle, show_dialog_window,
 };
 
+use crate::direction::flow_row;
 use crate::review::{AiReviewHub, ReviewCheckpoint};
+use crate::widgets::tnum;
 use crate::{tr_cx, tr_fmt_cx};
 
 const DIALOG_ID: &str = "restoreCheckpoint";
@@ -61,13 +63,13 @@ fn counted(cx: &App, id: &str, count: usize) -> SharedString {
 }
 
 fn row(name: SharedString, count: SharedString, cx: &App) -> gpui::Div {
-    div()
-        .flex()
-        .flex_row()
+    flow_row(cx)
         .gap(px(5.0))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .child(
             div()
+                .flex_none()
+                .font_features(tnum())
                 .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
                 .child(count),
         )

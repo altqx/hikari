@@ -331,10 +331,9 @@ impl ProviderFormView {
                 })
                 .collect::<Vec<_>>()
         };
-        let line = div()
-            .flex()
-            .flex_row()
+        let line = row(cx)
             .flex_wrap()
+            .gap(px(0.0))
             .children(words(before))
             .child(
                 div().my(px(-2.0)).child(

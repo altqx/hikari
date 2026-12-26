@@ -29,9 +29,10 @@ use hikari_shell::{
 };
 use hikari_theme::ThemeMetrics;
 
+use crate::direction::{flow_row, padded};
 use crate::review_strip::word_diff_runs;
 use crate::translation_run::TranslationFailures;
-use crate::widgets::{ICON_PX, icon, themed_icon};
+use crate::widgets::{ICON_PX, icon, themed_icon, tnum};
 use crate::{tr_cx, tr_fmt_cx};
 
 pub const INLINE_AI_OVERLAY_ID: &str = "inline-ai-box";
@@ -358,7 +359,7 @@ impl InlineAiBarView {
             text = format!("{text} · {}", format_inline_money(progress.cost));
         }
         let done = progress.done as f32 / progress.total.max(1) as f32;
-        control_scope(div().id("inlineAiProgress"))
+        padded(control_scope(div().id("inlineAiProgress")), 8.0, 4.0, cx)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     this.controller.stop();
@@ -371,16 +372,12 @@ impl InlineAiBarView {
             .gap(px(3.0))
             .pt(px(4.0))
             .pb(px(4.0))
-            .pl(px(8.0))
-            .pr(px(4.0))
             .bg(colour_to_rgba(roles.select()))
             .border_1()
             .border_color(colour_to_rgba(roles.accent()))
             .rounded(px(2.0))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                flow_row(cx)
                     .items_center()
                     .gap(px(8.0))
                     .child(themed_icon("ai-assistant", ICON_PX, window, cx))
@@ -425,7 +422,7 @@ impl InlineAiBarView {
         } else {
             themed_icon("notice-info", ICON_PX, window, cx)
         };
-        let mut actions = div().flex().flex_row().items_center().gap(px(8.0));
+        let mut actions = flow_row(cx).items_center().gap(px(8.0));
         if !notice.failed.is_empty() {
             actions = actions.child(
                 Button::new("inlineAiRetry", tr_cx(cx, "inline-ai-retry")).on_click(cx.listener(
@@ -444,38 +441,39 @@ impl InlineAiBarView {
                 .on_click(|_, window, cx| open_ai_settings(Some(window), cx)),
             );
         }
-        control_scope(div().id("inlineAiNotice"))
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .pt(px(6.0))
-            .pb(px(6.0))
-            .pl(px(10.0))
-            .pr(px(6.0))
-            .bg(colour_to_rgba(roles.raised()))
-            .border_t_1()
-            .border_b_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .child(icon_el)
-            .child(
-                div()
-                    .id("inlineBarText")
-                    .flex_1()
-                    .min_w_0()
-                    .child(SharedString::from(format_inline_notice(notice, cx))),
+        padded(
+            control_scope(flow_row(cx).id("inlineAiNotice")),
+            10.0,
+            6.0,
+            cx,
+        )
+        .w_full()
+        .items_center()
+        .gap(px(8.0))
+        .pt(px(6.0))
+        .pb(px(6.0))
+        .bg(colour_to_rgba(roles.raised()))
+        .border_t_1()
+        .border_b_1()
+        .border_color(colour_to_rgba(roles.line()))
+        .child(icon_el)
+        .child(
+            div()
+                .id("inlineBarText")
+                .flex_1()
+                .min_w_0()
+                .child(SharedString::from(format_inline_notice(notice, cx))),
+        )
+        .child(actions)
+        .child(
+            ToolButton::new(
+                "inlineBarClose",
+                "tab-close",
+                tr_cx(cx, "main-window-close"),
             )
-            .child(actions)
-            .child(
-                ToolButton::new(
-                    "inlineBarClose",
-                    "tab-close",
-                    tr_cx(cx, "main-window-close"),
-                )
-                .on_click(cx.listener(|this, _, _, _| this.controller.dismiss())),
-            )
-            .into_any_element()
+            .on_click(cx.listener(|this, _, _, _| this.controller.dismiss())),
+        )
+        .into_any_element()
     }
 
     fn render_result(
@@ -525,11 +523,9 @@ impl InlineAiBarView {
                 }
                 cx.notify();
             }));
-        div()
+        flow_row(cx)
             .id(("inlineAiResultRow", index))
             .w_full()
-            .flex()
-            .flex_row()
             .items_center()
             .gap(px(8.0))
             .p(px(5.0))
@@ -544,6 +540,7 @@ impl InlineAiBarView {
                     .flex_shrink_0()
                     .flex()
                     .justify_end()
+                    .font_features(tnum())
                     .text_color(muted)
                     .child(SharedString::from(row.row.to_string())),
             )
@@ -581,15 +578,25 @@ impl InlineAiBarView {
                 b.origin.y + px(8.0),
             )
         });
-        let header = div()
+        let header = flow_row(cx)
             .m(px(10.0))
-            .flex()
-            .flex_row()
             .items_center()
             .gap(px(8.0))
             .child(themed_icon("ai-assistant", ICON_PX, window, cx))
-            .child(div().font_weight(FontWeight::BOLD).child(title.clone()))
-            .child(div().text_color(muted).child(tr_cx(cx, "inline-ai-manual")))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_features(tnum())
+                    .font_weight(FontWeight::BOLD)
+                    .child(title.clone()),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(muted)
+                    .child(tr_cx(cx, "inline-ai-manual")),
+            )
             .child(div().flex_1())
             .child(
                 ToolButton::new(
@@ -609,10 +616,8 @@ impl InlineAiBarView {
                     .max_h(px(RESULTS_HEIGHT)),
             )
             .child(ScrollBar::vertical("inlineAiResultsScrollBar", list_state).at_edge());
-        let footer = div()
+        let footer = flow_row(cx)
             .m(px(10.0))
-            .flex()
-            .flex_row()
             .items_center()
             .gap(px(8.0))
             .child(
@@ -620,6 +625,7 @@ impl InlineAiBarView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .font_features(tnum())
                     .text_color(muted)
                     .child(tr_fmt_cx(
                         cx,
@@ -1137,12 +1143,10 @@ impl InlineAiBoxView {
             .rounded(px(ThemeMetrics::RADIUS))
             .text_color(colour_to_rgba(roles.text()))
             .child(
-                div()
+                flow_row(cx)
                     .mt(px(10.0))
                     .mx(px(10.0))
                     .mb(px(4.0))
-                    .flex()
-                    .flex_row()
                     .items_center()
                     .gap(px(8.0))
                     .child(themed_icon(title_icon, ICON_PX, window, cx))
@@ -1200,6 +1204,7 @@ impl InlineAiBoxView {
                     .child(
                         div()
                             .id("inlineAiConfirmCost")
+                            .font_features(tnum())
                             .child(SharedString::from(cost)),
                     )
                     .child(
@@ -1217,12 +1222,7 @@ impl InlineAiBoxView {
             }
             let recent = self.controller.recent_instructions();
             if self.rewriting() && !recent.is_empty() {
-                let mut flow = div()
-                    .id("inlineAiRecent")
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(6.0));
+                let mut flow = flow_row(cx).id("inlineAiRecent").flex_wrap().gap(px(6.0));
                 for (i, item) in recent.into_iter().enumerate() {
                     flow = flow.child(self.recent_chip(i, item, window, cx));
                 }
@@ -1260,9 +1260,7 @@ impl InlineAiBoxView {
                 tr_fmt_cx(cx, "inline-ai-request-s", &est)
             };
             fields = fields.child(
-                div()
-                    .flex()
-                    .flex_row()
+                flow_row(cx)
                     .items_center()
                     .gap(px(6.0))
                     .child(themed_icon("ai-assistant", 14.0, window, cx))
@@ -1279,6 +1277,7 @@ impl InlineAiBoxView {
                         div()
                             .id("inlineAiEstimate")
                             .flex_shrink_0()
+                            .font_features(tnum())
                             .text_color(colour_to_rgba(roles.muted()))
                             .child(estimate),
                     ),
@@ -1307,10 +1306,8 @@ impl InlineAiBoxView {
         };
         let can_run = self.can_run(cx);
         body = body.child(
-            div()
+            flow_row(cx)
                 .m(px(10.0))
-                .flex()
-                .flex_row()
                 .items_center()
                 .gap(px(8.0))
                 .child(

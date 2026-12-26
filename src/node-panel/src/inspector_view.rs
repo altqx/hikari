@@ -14,8 +14,8 @@ use hikari_dock::{BasePanel, Panel, PanelEvent};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     CheckBox, CheckState, ChoiceDetail, ChoiceSearch, ComboBox, ControlColours, EditableComboBox,
-    FieldLook, Segment, SegmentedButtons, TextArea, TextField, ToolButton, ValueHandler,
-    accessible_slider, control_scope, field_frame, rgba, tab_focused, with_tooltip,
+    FieldLook, ScrollBar, Segment, SegmentedButtons, TextArea, TextField, ToolButton, ValueHandler,
+    accessible_slider, control_scope, field_frame, rgba, scroll_area, tab_focused, with_tooltip,
     with_tooltip_content,
 };
 use hikari_shell::{
@@ -1530,7 +1530,16 @@ impl NodeInspectorView {
             .w_full()
             .h(px(self.control_height()))
             .min_w(self.scaled(60.0))
-            .when(self.card.is_some() && refused, |d| d.border_2())
+            .when(self.card.is_some() && refused, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset(px(-1.0))
+                        .rounded(px(RADIUS))
+                        .border_2()
+                        .border_color(pal.danger),
+                )
+            })
             .child(stepper(-1.0, target.clone(), cx))
             .child(middle)
             .when(!unit.is_empty(), |d| {
@@ -3832,14 +3841,17 @@ impl Render for NodeInspectorView {
         }
 
         self.drop_undrawn(window, cx);
-        root = root.child(
-            div()
-                .id("node-inspector-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(body.relative()),
-        );
+        let scrolled = div()
+            .id("node-inspector-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(body.relative());
+        root = root.child(scroll_area(
+            div().size_full(),
+            scrolled,
+            ScrollBar::vertical("node-inspector-scroll-bar", &self.scroll),
+        ));
         root = root.children(self.colours.clone());
         root.child(Self::pointer_tracker(cx)).into_any_element()
     }

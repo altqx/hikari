@@ -371,30 +371,28 @@ impl PullRequestView {
             .track_focus(&focus)
             .on_key_down(cx.listener(Self::on_file_key))
             .size_full()
-            .when(is_focused, |rows| {
-                rows.border_1().border_color(rgba(c.focus))
-            })
             .overflow_y_scroll()
             .track_scroll(&self.files.scroll)
             .children(rows);
+        let is_rtl = direction(cx).is_rtl();
         let files = div()
             .relative()
             .w(px(LIST_WIDTH))
             .flex_shrink_0()
-            .border_r_1()
+            .when(!is_rtl, |d| d.border_r_1())
+            .when(is_rtl, |d| d.border_l_1())
             .border_color(rgba(c.line))
             .child(rows)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .child(ScrollBar::vertical(
-                        "requested-file-scroll",
-                        &self.files.scroll,
-                    )),
-            );
+            .child(ScrollBar::vertical("requested-file-scroll", &self.files.scroll).at_edge())
+            .when(is_focused, |files| {
+                files.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_1()
+                        .border_color(rgba(c.focus)),
+                )
+            });
         div()
             .flex()
             .flex_row_for(direction(cx))

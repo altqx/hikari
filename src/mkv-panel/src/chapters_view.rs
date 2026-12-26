@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, Subscription, Window, accesskit, canvas, div, prelude::*, px,
+    FocusHandle, Focusable, FontFeatures, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
+    Render, ScrollHandle, SharedString, Subscription, Window, accesskit, canvas, div, prelude::*,
+    px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
@@ -40,6 +41,10 @@ pub const EDIT_CHAPTERS_COMMAND: &str = "chapters.edit";
 const ROW_HEIGHT: f32 = 26.0;
 const NESTED_INDENT: f32 = 16.0;
 const TIME_WIDTH: f32 = 88.0;
+
+fn tnum() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+}
 
 pub type SeekVideo = Arc<dyn Fn(WindowId, i64, &mut App) + Send + Sync>;
 
@@ -461,6 +466,7 @@ impl ChaptersPanelView {
                 div()
                     .w(px(TIME_WIDTH))
                     .flex_none()
+                    .font_features(tnum())
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(time),
             )
@@ -570,6 +576,7 @@ impl Render for ChaptersPanelView {
         let body = match empty {
             Some(text) => div()
                 .flex_1()
+                .min_h_0()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -608,6 +615,7 @@ impl Render for ChaptersPanelView {
             .on_key_down(cx.listener(Self::on_key_down))
             .size_full()
             .p(panel_padding_px())
+            .text_align_for(dir)
             .type_role(TypeRole::BODY, cx)
             .text_color(colour_to_rgba(roles.text()))
             .flex()

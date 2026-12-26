@@ -3349,7 +3349,7 @@ impl NodeGraphView {
                     crate::widgets::popup_frame(pal)
                         .p(px(6.0))
                         .flex()
-                        .flex_row()
+                        .flex_row_for(pal.dir)
                         .gap(px(6.0))
                         .child(icon(
                             "notice-warning",

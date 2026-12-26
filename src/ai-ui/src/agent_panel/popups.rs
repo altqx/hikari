@@ -193,6 +193,7 @@ pub(super) fn chooser_button(
         .child(
             div()
                 .min_w_0()
+                .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
                 .text_color(ink)
@@ -244,6 +245,7 @@ pub(super) fn file_chip(
             div()
                 .id("fileChipName")
                 .min_w_0()
+                .overflow_hidden()
                 .text_ellipsis_middle()
                 .whitespace_nowrap()
                 .child(SharedString::from(name)),

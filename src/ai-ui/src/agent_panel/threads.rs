@@ -91,6 +91,7 @@ pub(super) fn chip(text: SharedString, tint: Colour) -> impl IntoElement {
         .border_1()
         .border_color(colour_to_rgba(tint))
         .text_size(px(11.0))
+        .font_features(crate::widgets::tnum())
         .text_color(colour_to_rgba(tint))
         .whitespace_nowrap()
         .child(text)

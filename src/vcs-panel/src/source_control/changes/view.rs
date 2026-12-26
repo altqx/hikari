@@ -687,18 +687,17 @@ impl ChangesView {
                     .min_h_0()
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::on_key_down))
-                    .when(is_focused, |rows| {
-                        rows.border_1().border_color(rgba(c.focus))
-                    })
                     .child(rows.size_full())
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right_0()
-                            .child(ScrollBar::vertical("changes-scroll", &self.list)),
-                    ),
+                    .child(ScrollBar::vertical("changes-scroll", &self.list).at_edge())
+                    .when(is_focused, |rows| {
+                        rows.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .border_1()
+                                .border_color(rgba(c.focus)),
+                        )
+                    }),
             )
             .into_any_element()
     }

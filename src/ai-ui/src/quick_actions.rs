@@ -11,7 +11,7 @@ use hikari_ai::agent_controller::AgentController;
 use hikari_ai::mentions::format_timecode_ms;
 use hikari_ai::workflows::{QuickActionDispatch, QuickActionPresetId};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, TextField, theme_icon};
+use hikari_shell::controls::{Button, TextField, push_button_focused, theme_icon};
 use hikari_shell::{
     InlineAnchorTarget, InlineOverlayHandle, InlineOverlayPlacement, InlineOverlaySpec,
     QUICK_ACTIONS_OVERLAY_ID, QuickActionContext, QuickActionsHandle, QuickActionsHost,
@@ -21,6 +21,7 @@ use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use crate::agent_panel::PANEL_AGENT;
 use crate::direction::flow_row;
+use crate::widgets::tnum;
 use crate::{tr_cx, tr_fmt_cx};
 
 const POPOVER_WIDTH_PX: f32 = 380.0;
@@ -295,7 +296,7 @@ impl QuickActionPopoverView {
                 self.toggle_side_thread(cx);
                 cx.stop_propagation();
             }
-            "enter" if !m.control && !m.alt && !m.platform => {
+            "enter" if !m.control && !m.alt && !m.platform && !push_button_focused(window, cx) => {
                 if !input_focused {
                     let _ = self.dispatch_selected(m.shift, window, cx);
                 }
@@ -375,6 +376,7 @@ impl Render for QuickActionPopoverView {
             .border_b_1()
             .border_color(line_color)
             .type_role(TypeRole::SMALL, cx)
+            .font_features(tnum())
             .text_color(muted)
             .child(sel_badge)
             .children(playhead_badge.map(|badge| {
@@ -384,6 +386,7 @@ impl Render for QuickActionPopoverView {
                     .rounded(px(ThemeMetrics::RADIUS))
                     .border_1()
                     .border_color(line_color)
+                    .font_features(tnum())
                     .text_color(text_color)
                     .child(badge)
             }));
@@ -439,6 +442,7 @@ impl Render for QuickActionPopoverView {
                                     div()
                                         .type_role(TypeRole::SMALL, cx)
                                         .text_color(muted)
+                                        .overflow_hidden()
                                         .text_ellipsis()
                                         .whitespace_nowrap()
                                         .child(tr_cx(cx, preset_detail_id(preset))),

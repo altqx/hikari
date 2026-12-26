@@ -598,12 +598,7 @@ impl MergeView {
                 }
             })
         });
-        let scroll = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .child(ScrollBar::vertical("merge-scroll", shown));
+        let scroll = ScrollBar::vertical("merge-scroll", shown).at_edge();
         div()
             .flex_1()
             .min_h_0()
@@ -620,11 +615,17 @@ impl MergeView {
                     .min_h_0()
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::on_key_down))
-                    .when(is_focused, |rows| {
-                        rows.border_1().border_color(rgba(c.focus))
-                    })
                     .child(rows.size_full())
-                    .child(scroll),
+                    .child(scroll)
+                    .when(is_focused, |rows| {
+                        rows.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .border_1()
+                                .border_color(rgba(c.focus)),
+                        )
+                    }),
             )
             .into_any_element()
     }

@@ -24,7 +24,7 @@ use hikari_ai::thread::{QueuedMessageMode, WorkflowMode};
 use hikari_api::ClipStore;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, ButtonKind};
+use hikari_shell::controls::{Button, ButtonKind, push_button_focused};
 use hikari_shell::{
     CommandRegistry, EmptyStateView, FileDialogOutcome, FileDialogRole, FileDialogService,
     FileFilter, I18nEntity, I18nHandle, LastDirMemory, LayoutDirection, LocaleChanged,
@@ -407,6 +407,11 @@ impl AgentPanelView {
                     cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
                         if !event.is_only_about("audio.") {
                             this.notify_all_sub_views(cx);
+                            this.model_picker.update(cx, |picker, cx| {
+                                if picker.is_open() {
+                                    picker.refresh(cx);
+                                }
+                            });
                             cx.notify();
                         }
                     })
@@ -575,12 +580,6 @@ impl AgentPanelView {
         self.inspector.update(cx, |_, cx| cx.notify());
         self.swarm_overview.update(cx, |_, cx| cx.notify());
         self.swarm_board.update(cx, |_, cx| cx.notify());
-        self.model_picker.update(cx, |picker, cx| {
-            if picker.is_open() {
-                picker.refresh(cx);
-            }
-            cx.notify();
-        });
     }
 
     pub(super) fn sync_header(&self, cx: &mut Context<Self>) {
@@ -1658,10 +1657,16 @@ impl AgentPanelView {
                 window.focus(&search_focus, cx);
             }
             true
-        } else if key == "enter" && self.full_access_prompt.is_some() {
+        } else if key == "enter"
+            && self.full_access_prompt.is_some()
+            && !push_button_focused(window, cx)
+        {
             self.confirm_full_access(false, window, cx);
             true
-        } else if key == "enter" && self.confirm_delete_thread.take().is_some() {
+        } else if key == "enter"
+            && !push_button_focused(window, cx)
+            && self.confirm_delete_thread.take().is_some()
+        {
             self.focus_panel(window, cx);
             true
         } else if (mods.control && mods.shift && !mods.alt && key.eq_ignore_ascii_case("h"))

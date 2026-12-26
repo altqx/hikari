@@ -10,7 +10,7 @@ use hikari_ai::agent_controller::AgentController;
 use hikari_ai::follow::FollowMode;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Segment, SegmentedButtons, ToolButton, theme_icon, with_tooltip};
-use hikari_shell::{active_theme, colour_to_rgba, panel_padding_px};
+use hikari_shell::{active_theme, colour_to_rgba, panel_padding_px, program_direction};
 use hikari_theme::{Roles, TypeRole, UiFontStyled as _};
 
 use super::popups::{PopupAnchors, track_bounds};
@@ -316,10 +316,15 @@ impl Render for PanelHeaderView {
             .gap(px(4.0))
             .px(panel_padding_px())
             .when(ready && in_sub_agent, |d| {
+                let back_icon = if program_direction(cx).is_rtl() {
+                    "chevron-right"
+                } else {
+                    "chevron-left"
+                };
                 d.child(
                     ToolButton::new(
                         "agentBackToParent",
-                        "chevron-left",
+                        back_icon,
                         tr_cx(cx, "agent-back-to-the-parent-thread"),
                     )
                     .on_click(move |_: &ClickEvent, window, cx| {
@@ -357,6 +362,7 @@ impl Render for PanelHeaderView {
                     .id("agentTitle")
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .type_role(TypeRole::SMALL, cx)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_ellipsis()

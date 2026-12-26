@@ -360,6 +360,7 @@ pub(super) fn render_word_diff_rows(
                     div()
                         .flex_none()
                         .w(px(34.0))
+                        .font_features(crate::widgets::tnum())
                         .text_color(muted)
                         .child(SharedString::from(number)),
                 )

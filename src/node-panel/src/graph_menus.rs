@@ -4,8 +4,8 @@ use gpui::{
     AnyElement, App, Context, Entity, MouseButton, ScrollHandle, SharedString, Window, anchored,
     deferred, div, point, prelude::*, px,
 };
-use hikari_shell::HotkeyWindow;
-use hikari_shell::LocaleDirectionExt as _;
+use hikari_shell::controls::{ScrollBar, scroll_area};
+use hikari_shell::{HotkeyWindow, LocaleDirectionExt as _};
 
 use crate::controller::{CanvasWireItem, NodeEffectsController};
 use crate::field_inputs::FieldKey;
@@ -583,6 +583,9 @@ pub fn render_connect(
                 )
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
                         .text_color(muted)
                         .text_ellipsis()
                         .child(SharedString::from(ch.title.clone())),
@@ -598,7 +601,11 @@ pub fn render_connect(
         );
     }
     col = col
-        .child(list)
+        .child(scroll_area(
+            div().w_full().max_h(px(240.0)),
+            list,
+            ScrollBar::vertical("node-connect-scroll-bar", &popup.scroll),
+        ))
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
             this.connect = None;
             cx.notify();
