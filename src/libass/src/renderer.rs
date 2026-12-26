@@ -759,7 +759,75 @@ pub struct PackedAtlasView<'a> {
     pub dirty_bands: &'a [AtlasDirtyBand],
 }
 
-fn read_dirty_bands(renderer: *mut ASS_Renderer, out: &mut Vec<AtlasDirtyBand>) {
+struct ValidatedAtlas<'a> {
+    width: u32,
+    height: u32,
+    pages: u32,
+    total_height: u32,
+    pixels: &'a [u8],
+    instances: &'a [sys::ASS_AtlasInstance],
+    pixels_changed: bool,
+    instances_changed: bool,
+}
+
+fn validate_packed_atlas(
+    packed: &sys::ASS_Atlas,
+) -> Result<Option<ValidatedAtlas<'_>>, RenderError> {
+    if packed.n_instances < 0 || packed.n_pages < 0 || packed.width < 0 || packed.height < 0 {
+        return Err(RenderError::BackendFailure);
+    }
+    if packed.n_instances == 0 || packed.n_pages == 0 {
+        return Ok(None);
+    }
+    if packed.width == 0
+        || packed.height == 0
+        || packed.buffer.is_null()
+        || packed.instances.is_null()
+    {
+        return Err(RenderError::BackendFailure);
+    }
+    let width = packed.width as u32;
+    let height = packed.height as u32;
+    let pages = packed.n_pages as u32;
+    let total_height = height
+        .checked_mul(pages)
+        .ok_or(RenderError::BackendFailure)?;
+    let width_usize = usize::try_from(width).map_err(|_| RenderError::BackendFailure)?;
+    let height_usize = usize::try_from(height).map_err(|_| RenderError::BackendFailure)?;
+    let pages_usize = usize::try_from(pages).map_err(|_| RenderError::BackendFailure)?;
+    let total_bytes = width_usize
+        .checked_mul(height_usize)
+        .and_then(|page_bytes| page_bytes.checked_mul(pages_usize))
+        .filter(|&bytes| bytes <= isize::MAX as usize)
+        .ok_or(RenderError::BackendFailure)?;
+    let n_instances = usize::try_from(packed.n_instances)
+        .ok()
+        .filter(|&n| {
+            n.checked_mul(std::mem::size_of::<sys::ASS_AtlasInstance>())
+                .is_some_and(|bytes| bytes <= isize::MAX as usize)
+        })
+        .ok_or(RenderError::BackendFailure)?;
+    // SAFETY: `packed.buffer` is non-null and `total_bytes` is checked within `isize::MAX` for the live atlas.
+    let pixels = unsafe { std::slice::from_raw_parts(packed.buffer, total_bytes) };
+    // SAFETY: `packed.instances` is non-null and `n_instances` is checked within `isize::MAX` for the live atlas.
+    let instances = unsafe { std::slice::from_raw_parts(packed.instances, n_instances) };
+    Ok(Some(ValidatedAtlas {
+        width,
+        height,
+        pages,
+        total_height,
+        pixels,
+        instances,
+        pixels_changed: packed.pixels_changed != 0,
+        instances_changed: packed.instances_changed != 0,
+    }))
+}
+
+fn read_dirty_bands(
+    renderer: *mut ASS_Renderer,
+    bounds: Option<(u32, u32)>,
+    out: &mut Vec<AtlasDirtyBand>,
+) -> bool {
     out.clear();
     let mut stack = [sys::ASS_AtlasDirtyBand {
         page: 0,
@@ -770,26 +838,43 @@ fn read_dirty_bands(renderer: *mut ASS_Renderer, out: &mut Vec<AtlasDirtyBand>) 
     let total = unsafe {
         sys::ass_frame_atlas_dirty_bands(renderer, stack.as_mut_ptr(), stack.len() as c_int)
     };
-    if total <= 0 {
-        return;
+    if total < 0 {
+        return false;
+    }
+    if total == 0 {
+        return true;
     }
     let total_usize = total as usize;
-    let push_valid = |bands: &[sys::ASS_AtlasDirtyBand], dst: &mut Vec<AtlasDirtyBand>| {
+    let push_all_checked = |bands: &[sys::ASS_AtlasDirtyBand], dst: &mut Vec<AtlasDirtyBand>| {
         dst.reserve(bands.len());
         for band in bands {
-            if band.page >= 0 && band.y >= 0 && band.height > 0 {
-                dst.push(AtlasDirtyBand {
-                    page: band.page as u32,
-                    y: band.y as u32,
-                    height: band.height as u32,
-                });
+            if band.page < 0 || band.y < 0 || band.height <= 0 {
+                dst.clear();
+                return false;
             }
+            let page = band.page as u32;
+            let y = band.y as u32;
+            let height = band.height as u32;
+            let Some(end_y) = y.checked_add(height) else {
+                dst.clear();
+                return false;
+            };
+            if let Some((max_pages, max_height)) = bounds
+                && (page >= max_pages || end_y > max_height)
+            {
+                dst.clear();
+                return false;
+            }
+            dst.push(AtlasDirtyBand { page, y, height });
         }
+        true
     };
     if total_usize <= stack.len() {
-        push_valid(&stack[..total_usize], out);
-        return;
+        return push_all_checked(&stack[..total_usize], out);
     }
+    let Ok(cap) = c_int::try_from(total_usize) else {
+        return false;
+    };
     let mut heap = vec![
         sys::ASS_AtlasDirtyBand {
             page: 0,
@@ -799,15 +884,11 @@ fn read_dirty_bands(renderer: *mut ASS_Renderer, out: &mut Vec<AtlasDirtyBand>) 
         total_usize
     ];
     // SAFETY: `renderer` is valid under lock and `heap` has `total_usize` writable entries.
-    let written = unsafe {
-        sys::ass_frame_atlas_dirty_bands(
-            renderer,
-            heap.as_mut_ptr(),
-            c_int::try_from(total_usize).unwrap_or(c_int::MAX),
-        )
-    };
-    let count = written.max(0).min(total) as usize;
-    push_valid(&heap[..count], out);
+    let written = unsafe { sys::ass_frame_atlas_dirty_bands(renderer, heap.as_mut_ptr(), cap) };
+    if written != total {
+        return false;
+    }
+    push_all_checked(&heap[..total_usize], out)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -840,7 +921,6 @@ struct SharedState {
     clipped_images: Vec<ClippedBitmap>,
     previous_images: Vec<ClippedBitmap>,
     atlas_dirty_bands: Vec<AtlasDirtyBand>,
-    last_atlas_target: Option<(usize, u32, u32)>,
     last_render_pooled: bool,
 }
 
@@ -877,7 +957,6 @@ impl LibassRenderer {
                 clipped_images: Vec::new(),
                 previous_images: Vec::new(),
                 atlas_dirty_bands: Vec::new(),
-                last_atlas_target: None,
                 last_render_pooled: false,
             }),
             count_cost: AtomicBool::new(false),
@@ -989,7 +1068,6 @@ impl LibassRenderer {
                 let gone = fresh.show(new_track);
                 let old = guard.engine.replace(fresh);
                 guard.surface_slots.clear();
-                guard.last_atlas_target = None;
                 (gone, old)
             } else {
                 let engine = guard.engine.as_mut().expect("existing engine");
@@ -1579,92 +1657,69 @@ impl LibassRenderer {
             sys::ass_frame_pack_atlas(renderer_ptr, images, max_size, padding, max_pages)
         };
         if packed.is_null() {
-            state.last_atlas_target = None;
             state.atlas_dirty_bands.clear();
             return Err(RenderError::BackendFailure);
         }
         // SAFETY: `packed` is non-null and owned by `renderer_ptr` until next atlas/renderer call.
         let packed = unsafe { &*packed };
-        let n_instances = packed.n_instances.max(0) as usize;
-        if n_instances == 0 || packed.n_pages <= 0 {
+        let Some(valid) = validate_packed_atlas(packed)? else {
             atlas.clear();
-            state.last_atlas_target = None;
             state.atlas_dirty_bands.clear();
             return Ok(SubtitleAtlasStatus::Empty);
+        };
+        if !read_dirty_bands(
+            renderer_ptr,
+            Some((valid.pages, valid.height)),
+            &mut state.atlas_dirty_bands,
+        ) && valid.pixels_changed
+        {
+            state
+                .atlas_dirty_bands
+                .extend((0..valid.pages).map(|page| AtlasDirtyBand {
+                    page,
+                    y: 0,
+                    height: valid.height,
+                }));
         }
-        let pixels_changed = packed.pixels_changed != 0;
-        let instances_changed = packed.instances_changed != 0;
-        let page_w = packed.width as u32;
-        let page_h = packed.height as u32;
-        let n_pages = packed.n_pages as u32;
-        let total_h = page_h.saturating_mul(n_pages);
-        let total = (page_w as usize).saturating_mul(total_h as usize);
-        let target_matches = atlas.r8_coverage.len() == total
-            && state.last_atlas_target
-                == Some((atlas.r8_coverage.as_ptr() as usize, page_w, total_h));
-        atlas.width = page_w;
-        atlas.height = total_h;
-        read_dirty_bands(renderer_ptr, &mut state.atlas_dirty_bands);
-        if (pixels_changed || !target_matches) && total > 0 && !packed.buffer.is_null() {
-            // SAFETY: libass guarantees `buffer` holds `n_pages * width * height` bytes.
-            let src = unsafe { std::slice::from_raw_parts(packed.buffer, total) };
-            let can_patch = pixels_changed
-                && target_matches
-                && !state.atlas_dirty_bands.is_empty()
-                && state
-                    .atlas_dirty_bands
-                    .iter()
-                    .all(|b| b.page < n_pages && b.y.saturating_add(b.height) <= page_h);
-            if can_patch {
-                let row_bytes = page_w as usize;
-                let page_bytes = row_bytes * page_h as usize;
-                for band in &state.atlas_dirty_bands {
-                    let start = band.page as usize * page_bytes + band.y as usize * row_bytes;
-                    let len = band.height as usize * row_bytes;
-                    atlas.r8_coverage[start..start + len].copy_from_slice(&src[start..start + len]);
-                }
-            } else {
-                atlas.r8_coverage.clear();
-                atlas.r8_coverage.extend_from_slice(src);
+        atlas.width = valid.width;
+        atlas.height = valid.total_height;
+        atlas.r8_coverage.clear();
+        atlas.r8_coverage.extend_from_slice(valid.pixels);
+        atlas.quads.clear();
+        atlas.quads.extend(valid.instances.iter().map(|i| {
+            let src_y = i
+                .page
+                .checked_mul(packed.height)
+                .and_then(|base| base.checked_add(i.atlas_y))
+                .and_then(|y| u16::try_from(y).ok())
+                .unwrap_or(0);
+            let r = ((i.color >> 24) & 0xff) as u8;
+            let g = ((i.color >> 16) & 0xff) as u8;
+            let b = ((i.color >> 8) & 0xff) as u8;
+            let a = 255u8.saturating_sub((i.color & 0xff) as u8);
+            SubtitleAtlasQuad {
+                dst_x: i.dst_x,
+                dst_y: i.dst_y,
+                src_x: u16::try_from(i.atlas_x).unwrap_or(0),
+                src_y,
+                width: u16::try_from(i.w).unwrap_or(0),
+                height: u16::try_from(i.h).unwrap_or(0),
+                rgba: [r, g, b, a],
             }
-            state.last_atlas_target = Some((atlas.r8_coverage.as_ptr() as usize, page_w, total_h));
-        }
-        if instances_changed || atlas.quads.len() != n_instances {
-            // SAFETY: libass guarantees `instances` holds `n_instances` valid records.
-            let src = unsafe { std::slice::from_raw_parts(packed.instances, n_instances) };
-            atlas.quads.clear();
-            atlas.quads.extend(src.iter().map(|i| {
-                let src_y = i
-                    .atlas_y
-                    .saturating_add(i.page.saturating_mul(packed.height));
-                let r = ((i.color >> 24) & 0xff) as u8;
-                let g = ((i.color >> 16) & 0xff) as u8;
-                let b = ((i.color >> 8) & 0xff) as u8;
-                let a = 255u8.saturating_sub((i.color & 0xff) as u8);
-                SubtitleAtlasQuad {
-                    dst_x: i.dst_x,
-                    dst_y: i.dst_y,
-                    src_x: u16::try_from(i.atlas_x).unwrap_or(0),
-                    src_y: u16::try_from(src_y).unwrap_or(0),
-                    width: u16::try_from(i.w).unwrap_or(0),
-                    height: u16::try_from(i.h).unwrap_or(0),
-                    rgba: [r, g, b, a],
-                }
-            }));
-        }
+        }));
         let cost = cost_opt.map(|mut c| {
             c.render_ms = (started.elapsed().as_secs_f64() * 1000.0 - c.count_ms).max(0.0);
             c
         });
         Ok(SubtitleAtlasStatus::Packed {
-            quad_count: n_instances,
+            quad_count: valid.instances.len(),
             cost,
         })
     }
 
     pub fn reset_atlas(&mut self) {
         let mut guard = self.state.lock().expect("libass state lock");
-        guard.last_atlas_target = None;
+        guard.redraw = true;
         guard.atlas_dirty_bands.clear();
         if let Some(engine) = guard.engine.as_mut() {
             // SAFETY: `engine.renderer` is valid under lock.
@@ -1676,7 +1731,7 @@ impl LibassRenderer {
     pub fn atlas_dirty_bands(&self, out: &mut Vec<AtlasDirtyBand>) {
         let guard = self.state.lock().expect("libass state lock");
         if let Some(engine) = &guard.engine {
-            read_dirty_bands(engine.renderer.as_ptr(), out);
+            let _ = read_dirty_bands(engine.renderer.as_ptr(), None, out);
         } else {
             out.clear();
         }
@@ -1715,7 +1770,7 @@ impl LibassRenderer {
         let par = guard.config.par;
         let mut change: c_int = 0;
         guard.last_render_pooled = false;
-        guard.last_atlas_target = None;
+        guard.redraw = true;
         let state = &mut *guard;
         let engine = state.engine.as_mut().expect("engine present");
         engine.ensure_sizes(cfg_w, cfg_h, stor_w, stor_h, par);
@@ -1729,34 +1784,48 @@ impl LibassRenderer {
             state.atlas_dirty_bands.clear();
             return Err(RenderError::BackendFailure);
         }
-        read_dirty_bands(renderer_ptr, &mut state.atlas_dirty_bands);
         // SAFETY: `packed` and its slices remain valid until the next atlas/renderer call.
         let packed = unsafe { &*packed };
-        let n_instances = packed.n_instances.max(0) as usize;
-        let n_pages = packed.n_pages.max(0) as usize;
-        let w = packed.width.max(0) as usize;
-        let h = packed.height.max(0) as usize;
-        let buf = if n_pages > 0 && w > 0 && h > 0 && !packed.buffer.is_null() {
-            // SAFETY: libass guarantees `buffer` has `n_pages * w * h` readable bytes.
-            unsafe { std::slice::from_raw_parts(packed.buffer, n_pages * w * h) }
-        } else {
-            &[]
-        };
-        let quads = if n_instances > 0 && !packed.instances.is_null() {
-            // SAFETY: libass guarantees `instances` has `n_instances` valid records.
-            unsafe { std::slice::from_raw_parts(packed.instances, n_instances) }
-        } else {
-            &[]
-        };
-        let view = PackedAtlasView {
-            width: w as u32,
-            height: h as u32,
-            pages: n_pages as u32,
-            pixels: buf,
-            instances: quads,
-            pixels_changed: packed.pixels_changed != 0,
-            instances_changed: packed.instances_changed != 0,
-            dirty_bands: &state.atlas_dirty_bands,
+        let view = match validate_packed_atlas(packed)? {
+            Some(valid) => {
+                if !read_dirty_bands(
+                    renderer_ptr,
+                    Some((valid.pages, valid.height)),
+                    &mut state.atlas_dirty_bands,
+                ) && valid.pixels_changed
+                {
+                    state
+                        .atlas_dirty_bands
+                        .extend((0..valid.pages).map(|page| AtlasDirtyBand {
+                            page,
+                            y: 0,
+                            height: valid.height,
+                        }));
+                }
+                PackedAtlasView {
+                    width: valid.width,
+                    height: valid.height,
+                    pages: valid.pages,
+                    pixels: valid.pixels,
+                    instances: valid.instances,
+                    pixels_changed: valid.pixels_changed,
+                    instances_changed: valid.instances_changed,
+                    dirty_bands: &state.atlas_dirty_bands,
+                }
+            }
+            None => {
+                state.atlas_dirty_bands.clear();
+                PackedAtlasView {
+                    width: 0,
+                    height: 0,
+                    pages: 0,
+                    pixels: &[],
+                    instances: &[],
+                    pixels_changed: packed.pixels_changed != 0,
+                    instances_changed: packed.instances_changed != 0,
+                    dirty_bands: &state.atlas_dirty_bands,
+                }
+            }
         };
         Ok(f(&view))
     }

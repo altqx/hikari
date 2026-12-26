@@ -76,7 +76,7 @@ fn dependency_load_verifies_svg_ffms2_libass_fork_and_audio_hosts() {
 
     let probe = hikari_libass::probe_fork_dependency_load()
         .expect("altqx libass fork extensions must be active");
-    assert!(probe.library_version >= 0x0170_5020);
+    assert!(probe.library_version >= 0x0170_5050);
     assert_eq!(probe.atlas_pages, 1);
     assert!(probe.atlas_instances >= 1);
 

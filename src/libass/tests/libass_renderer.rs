@@ -2045,6 +2045,93 @@ fn atlas_dirty_bands_patch_incrementally_and_match_full_pack() {
     incremental.atlas_dirty_bands(&mut after_reset);
     assert!(after_reset.is_empty());
 
+    atlas.clear();
+    let repacked = incremental
+        .render_atlas_into(2500, 512, 1, 4, &mut atlas)
+        .expect("repack after reset_atlas at same pts");
+    assert!(
+        matches!(repacked, SubtitleAtlasStatus::Packed { quad_count, .. } if quad_count > 0),
+        "reset_atlas must force redraw at same pts, got {repacked:?}"
+    );
+    assert!(!atlas.r8_coverage.is_empty());
+    assert!(!atlas.quads.is_empty());
+
+    let expected_at_1500 = incremental
+        .with_packed_atlas_view(1500, 512, 1, 4, |view| {
+            (view.width, view.height * view.pages, view.pixels.to_vec())
+        })
+        .expect("with_packed_atlas_view before render_atlas_into");
+    atlas.clear();
+    let after_view = incremental
+        .render_atlas_into(1500, 512, 1, 4, &mut atlas)
+        .expect("render_atlas_into at same pts after with_packed_atlas_view");
+    assert!(
+        matches!(after_view, SubtitleAtlasStatus::Packed { quad_count, .. } if quad_count > 0),
+        "with_packed_atlas_view must force redraw on subsequent render_atlas_into, got {after_view:?}"
+    );
+    assert_eq!(atlas.width, expected_at_1500.0);
+    assert_eq!(atlas.height, expected_at_1500.1);
+    assert_eq!(atlas.r8_coverage, expected_at_1500.2);
+
+    let alt_script = concat!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, ",
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, ",
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: D,sans-serif,20,&H0000FF00,&H000000FF,&H00000000,&H00000000,",
+        "0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:00.00,0:00:05.00,D,,0,0,0,,{\\an7\\pos(8,8)\\p1}m 0 0 l 96 0 48 48 0 48{\\p0}\n",
+        "Dialogue: 0,0:00:00.00,0:00:05.00,D,,0,0,0,,{\\an7\\pos(120,8)\\p1}m 0 0 l 16 0 16 12 0 12{\\p0}\n",
+    );
+    let mut other = LibassRenderer::new();
+    other.configure(&cfg).expect("other cfg");
+    other
+        .set_script(alt_script.as_bytes())
+        .expect("other script");
+
+    let mut shared_scratch = SubtitleAtlas::default();
+    let _ = incremental
+        .render_atlas_into(500, 512, 1, 4, &mut shared_scratch)
+        .expect("r1 500");
+    let _ = other
+        .render_atlas_into(500, 512, 1, 4, &mut shared_scratch)
+        .expect("r2 500 overwrites shared scratch");
+    let _ = incremental
+        .render_atlas_into(2500, 512, 1, 4, &mut shared_scratch)
+        .expect("r1 2500 into shared scratch");
+    let mut ref_r1 = LibassRenderer::new();
+    ref_r1.configure(&cfg).expect("ref cfg");
+    ref_r1.set_script(script.as_bytes()).expect("ref script");
+    let mut ref_atlas = SubtitleAtlas::default();
+    let _ = ref_r1
+        .render_atlas_into(2500, 512, 1, 4, &mut ref_atlas)
+        .expect("ref 2500");
+    assert_eq!(
+        shared_scratch.r8_coverage.len(),
+        (shared_scratch.width * shared_scratch.height) as usize
+    );
+    let sample_quads = |a: &SubtitleAtlas| -> Vec<_> {
+        let stride = a.width as usize;
+        a.quads
+            .iter()
+            .map(|q| {
+                let mut patch = Vec::with_capacity(q.width as usize * q.height as usize);
+                for row in 0..q.height as usize {
+                    let start = (q.src_y as usize + row) * stride + q.src_x as usize;
+                    patch.extend_from_slice(&a.r8_coverage[start..start + q.width as usize]);
+                }
+                (q.dst_x, q.dst_y, q.width, q.height, q.rgba, patch)
+            })
+            .collect()
+    };
+    assert_eq!(
+        sample_quads(&shared_scratch),
+        sample_quads(&ref_atlas),
+        "shared scratch SubtitleAtlas across two renderers must never leave stale pixels or quads"
+    );
+
     let probe = hikari_libass::probe_fork_dependency_load().expect("fork probe");
     assert!(probe.library_version >= 0x0170_5050);
     assert_eq!(probe.atlas_pages, 1);
