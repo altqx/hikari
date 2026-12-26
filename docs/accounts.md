@@ -16,7 +16,7 @@ The plugin API, plugin format, and protocol versions remain **1**.
 
 ## 2. Service architecture and encryption
 
-The backend runs on **Cloudflare Workers + D1 + R2 + Secrets Store** at `https://accounts.hikarisub.org`, in the same Cloudflare account as `hikarisub.org` and `marketplace.hikarisub.org`, in its own public MIT repository (`altqx/hikari-accounts`). Free for users (Q1011).
+The backend runs on **Cloudflare Workers + D1 + R2 + Secrets Store** at `https://accounts.hikarisub.org`, in the same Cloudflare account as `hikarisub.org` and `marketplace.hikarisub.org`. Free for users (Q1011).
 
 ### 2.1 Envelope encryption (Q1012, Q1033, Q1038)
 
@@ -541,16 +541,15 @@ Extends `source_control.clone` (Global 5378, `docs/ux/source-control.md`, `src/v
 
 ## 7. Client crate architecture and Wave 2 disjoint seams
 
-To enable Wave 2 to implement the 6 streams in parallel with clean compilation boundaries and minimal merge conflicts, ownership is split into disjoint crates and modules:
+To enable Wave 2 to implement the 5 client streams in parallel with clean compilation boundaries and minimal merge conflicts, ownership is split into disjoint crates and modules:
 
-| Stream | Owner crate / repo | Disjoint files / modules | Consumes (read-only contract) |
+| Stream | Owner crate | Disjoint files / modules | Consumes (read-only contract) |
 | --- | --- | --- | --- |
-| **(a) Cloudflare service** | `altqx/hikari-accounts` (separate repo) | `wrangler.jsonc` (`MASTER_KEK`, `GITHUB_LOOKUP_KEY`, `OAUTH_COOKIE_KEY`, OAuth secrets), `migrations/`, `src/worker.ts`, `src/crypto.ts`, `src/auth.ts`, `src/sync.ts`, `src/styles.ts`, `src/github_app.ts`, Vitest tests | §2 & §3 HTTP/D1/R2/HKE1 spec |
-| **(b) Foundation, sign-in & title bar** | `src/os-hooks`, new `src/accounts`, new `src/accounts-ui`, thin hooks in `src/app/src/chrome.rs`, `src/settings-ui/src/`, `src/crash-report/src/scrub.rs` | `src/os-hooks/src/credentials.rs` (`local_only_key_store()`), `src/accounts/src/{lib,auth,client,store,state,error}.rs`, `src/accounts-ui/src/{lib,title_bar_button,account_menu,manage_view}.rs`, Settings › Account page registration in `src/settings-ui/src/`, token-prefix scrubbing in `src/crash-report/src/scrub.rs` | `ureq`, `httparse`, `sha2`, `getrandom`, `hikari-seams::CredentialStore` |
-| **(c) Settings sync, history & conflicts** | `src/settings/src/schema.rs` (`syncable()`), `src/accounts/src/sync/{mod,engine,kinds,merge,history}.rs`, `src/accounts-ui/src/sync_ui.rs`, `src/app/src/banners.rs` | Sync adapters for `settings`, `shortcuts`, `layouts`, `snippets_and_nodes`, `presets`, `style_catalogues`; opt-in dialog; Sync conflict `BannerStrip` hook in `src/app/src/banners.rs` & Compare dialog | Stream (b) `AccountClient` & `AccountState` |
-| **(d) Cloud styles tier** | `src/accounts/src/cloud_styles.rs`, `src/tools/src/style_manager.rs` (Cloud tier slot), `src/tools-ui/src/style_manager_window.rs` | `CloudStyleStore`, local cache, Style manager **Cloud** tier rows/actions/100-cap UI | Stream (b) `AccountClient`; `hikari-subtitle::style::StyleValues` |
-| **(e) Plugin sync** | `src/accounts/src/sync/plugins.rs`, `src/plugin-runtime/src/sync_bridge.rs`, `src/plugins-ui/src/sync_approval.rs` | Plugin manifest serializer/applier, non-secret setting filter, approval queue for permissioned/unrestricted/retrust plugins, read-only sideload rows | Stream (c) `SyncKind` trait; `hikari-plugin-runtime::installer` |
-| **(f) GitHub Clone Repository** | `src/accounts/src/github_clone.rs`, `src/vcs-panel/src/source_control/clone.rs`, `src/panel-home/src/` | GitHub App install/refresh client, repo search provider, `AskpassBridge` token hook for `github.com` clone | Stream (b) `AccountClient` + `LocalCredentialStore`; `hikari-vcs::askpass::AskpassBridge` |
+| **(a) Foundation, sign-in & title bar** | `src/os-hooks`, new `src/accounts`, new `src/accounts-ui`, thin hooks in `src/app/src/chrome.rs`, `src/settings-ui/src/`, `src/crash-report/src/scrub.rs` | `src/os-hooks/src/credentials.rs` (`local_only_key_store()`), `src/accounts/src/{lib,auth,client,store,state,error}.rs`, `src/accounts-ui/src/{lib,title_bar_button,account_menu,manage_view}.rs`, Settings › Account page registration in `src/settings-ui/src/`, token-prefix scrubbing in `src/crash-report/src/scrub.rs` | `ureq`, `httparse`, `sha2`, `getrandom`, `hikari-seams::CredentialStore` |
+| **(b) Settings sync, history & conflicts** | `src/settings/src/schema.rs` (`syncable()`), `src/accounts/src/sync/{mod,engine,kinds,merge,history}.rs`, `src/accounts-ui/src/sync_ui.rs`, `src/app/src/banners.rs` | Sync adapters for `settings`, `shortcuts`, `layouts`, `snippets_and_nodes`, `presets`, `style_catalogues`; opt-in dialog; Sync conflict `BannerStrip` hook in `src/app/src/banners.rs` & Compare dialog | Stream (a) `AccountClient` & `AccountState` |
+| **(c) Cloud styles tier** | `src/accounts/src/cloud_styles.rs`, `src/tools/src/style_manager.rs` (Cloud tier slot), `src/tools-ui/src/style_manager_window.rs` | `CloudStyleStore`, local cache, Style manager **Cloud** tier rows/actions/100-cap UI | Stream (a) `AccountClient`; `hikari-subtitle::style::StyleValues` |
+| **(d) Plugin sync** | `src/accounts/src/sync/plugins.rs`, `src/plugin-runtime/src/sync_bridge.rs`, `src/plugins-ui/src/sync_approval.rs` | Plugin manifest serializer/applier, non-secret setting filter, approval queue for permissioned/unrestricted/retrust plugins, read-only sideload rows | Stream (b) `SyncKind` trait; `hikari-plugin-runtime::installer` |
+| **(e) GitHub Clone Repository** | `src/accounts/src/github_clone.rs`, `src/vcs-panel/src/source_control/clone.rs`, `src/panel-home/src/` | GitHub App install/refresh client, repo search provider, `AskpassBridge` token hook for `github.com` clone | Stream (a) `AccountClient` + `LocalCredentialStore`; `hikari-vcs::askpass::AskpassBridge` |
 
 ### Crate safety & dependency rules
 
