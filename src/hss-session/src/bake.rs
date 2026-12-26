@@ -11,7 +11,8 @@ use hikari_ass::KARA_FROM_KEY;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     CURRENT_ENGINE, ChangeBlock, EFFECT_FROM_KEY, GeneratedAssLine, GraphScope, HssBlock,
-    HssDocument, HssId, IdError, KaraokeBlock, TemplateBlock, TemplateClass, TextDirection,
+    HssDocument, HssId, IdError, KaraokeBlock, KaraokeBlockSubtitleExt, TemplateBlock,
+    TemplateClass, TextDirection,
 };
 use hikari_subtitle::{Arranged, Extradata, Line, LineId, LineVisibility, SharedLine};
 use std::collections::{HashMap, HashSet};
@@ -293,7 +294,7 @@ impl<'a> KaraokeMakers<'a> {
                 || ran.values().any(|graph| graph.takes_style(style))
         };
         let lines = karaoke
-            .plain_lines()
+            .plain_subtitle_lines()
             .into_iter()
             .zip(karaoke.shown_styles());
         let shown = lines.filter(|(_, style)| !is_taken(style));

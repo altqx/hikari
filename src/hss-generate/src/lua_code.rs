@@ -1,5 +1,7 @@
 use hikari_automation::{lua_of_graph, template_holds_lua};
-use hikari_hss::{GraphBlock, HssBlock, KaraokeBlock, TemplateBlock, TemplateKind};
+use hikari_hss::{
+    GraphBlock, HssBlock, KaraokeBlock, TemplateBlock, TemplateBlockSubtitleExt, TemplateKind,
+};
 use hikari_node_effects::{holds_lua, parse_graph};
 use hikari_subtitle::Line;
 use sha2::{Digest as _, Sha256};
@@ -60,7 +62,7 @@ impl LuaPermission {
 
 /// The Lines of `template` as the templater runs them.
 pub(crate) fn lines_to_run(template: &TemplateBlock) -> Vec<Line> {
-    let mut lines = template.aegisub_lines();
+    let mut lines = template.aegisub_subtitle_lines();
     if template.kind == TemplateKind::Code {
         for line in &mut lines {
             line.text = template.body.join("\n").into_bytes();

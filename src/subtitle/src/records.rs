@@ -1,83 +1,11 @@
 use crate::chunked::Chunked;
 use crate::line::Line;
+pub use libhss::types::{
+    Extradata, ExtradataEntry, FormatRecord, OpaqueRecord, PropertyRecord, SectionKind, SourceSpan,
+    StyleRecord, TextEncoding,
+};
 use std::ops::{Deref, Index, IndexMut};
 use std::sync::Arc;
-
-/// A record's byte range in the source, without its line terminator.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SourceSpan {
-    pub offset: usize,
-    pub length: usize,
-    /// 0 for the last line, 1 for LF or CR, 2 for CRLF.
-    pub terminator_length: u8,
-}
-
-impl SourceSpan {
-    pub const fn end(&self) -> usize {
-        self.offset + self.length
-    }
-
-    pub const fn full_len(&self) -> usize {
-        self.length + self.terminator_length as usize
-    }
-
-    pub const fn full_end(&self) -> usize {
-        self.offset + self.full_len()
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum TextEncoding {
-    #[default]
-    Utf8,
-    Utf8WithBom,
-}
-
-/// One `[Aegisub Extradata]` value.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Extradata {
-    pub key: Vec<u8>,
-    pub value: Vec<u8>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ExtradataEntry {
-    pub id: u32,
-    pub data: Extradata,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct StyleRecord {
-    pub name: Vec<u8>,
-    /// The positional fields after `Style:`, untrimmed.
-    pub fields: Vec<Vec<u8>>,
-    pub span: SourceSpan,
-    pub inserted: bool,
-    pub edited: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PropertyRecord {
-    pub key: Vec<u8>,
-    pub value: Vec<u8>,
-    pub span: SourceSpan,
-    pub edited: bool,
-    pub inserted: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FormatRecord {
-    pub fields: Vec<Vec<u8>>,
-    pub span: SourceSpan,
-}
-
-/// A line kept verbatim: blank lines, comments, attachment data, unknown content.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OpaqueRecord {
-    pub span: SourceSpan,
-    /// Added in the editor: written as this line.
-    pub inserted: Option<Box<[u8]>>,
-}
 
 /// One record of a section. `L` is the Line payload: [`Line`] in Rust, a C++ handle behind the bridge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,22 +27,6 @@ impl<L> Record<L> {
             Record::Opaque(r) => Record::Opaque(r),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum SectionKind {
-    #[default]
-    Preamble,
-    ScriptInfo,
-    Styles,
-    SsaStyles,
-    Events,
-    Fonts,
-    Graphics,
-    Unknown,
-    Hikari,
-    Cues,
-    AegisubExtradata,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

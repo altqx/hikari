@@ -86,8 +86,9 @@ fn convert_gives_the_expected_hss_and_compiles_back_every_line_and_style() {
         }
         line
     }));
-    assert_eq!(events(compiled.document.lines().cloned()), kept);
-    assert_eq!(style_names(&compiled.document), style_names(&original));
+    let compiled_doc = load_ass(&compiled.ass_bytes).document;
+    assert_eq!(events(compiled_doc.lines().map(|l| (**l).clone())), kept);
+    assert_eq!(style_names(&compiled_doc), style_names(&original));
     assert!(expected.contains("source: どこへ行くの？"));
 }
 

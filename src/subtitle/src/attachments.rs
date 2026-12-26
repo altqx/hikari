@@ -1,6 +1,7 @@
 use crate::line::{Line, LineFields};
 use crate::parts::DocumentParts;
 use crate::records::{Record, Section, SectionKind, SourceSpan};
+pub use libhss::types::{AttachmentKind, names_windows_device};
 use std::sync::Arc;
 
 /// Maximum decoded size accepted for a single ASS `[Fonts]` or `[Graphics]` attachment (64 MiB).
@@ -27,29 +28,6 @@ fn try_reserve_attachment_buffer(len: usize) -> Result<Vec<u8>, AttachmentDecode
             requested_bytes: len,
         })?;
     Ok(out)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AttachmentKind {
-    Font,
-    Graphic,
-}
-
-impl AttachmentKind {
-    pub fn entry_prefix(self) -> &'static [u8] {
-        match self {
-            AttachmentKind::Font => b"fontname:",
-            AttachmentKind::Graphic => b"filename:",
-        }
-    }
-
-    pub fn of_section(kind: SectionKind) -> Option<Self> {
-        match kind {
-            SectionKind::Fonts => Some(AttachmentKind::Font),
-            SectionKind::Graphics => Some(AttachmentKind::Graphic),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -498,27 +476,6 @@ pub fn attachment_bytes<L: LineFields + Clone>(
 }
 
 /// Whether Windows reads a file name as a device, such as `CON` or `com1.ttf`.
-pub fn names_windows_device(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).trim_end();
-    let stem = stem.to_ascii_uppercase();
-    if matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) {
-        return true;
-    }
-    let port = stem
-        .strip_prefix("COM")
-        .or_else(|| stem.strip_prefix("LPT"));
-    port.is_some_and(|number| {
-        let mut digits = number.chars();
-        matches!(
-            (digits.next(), digits.next()),
-            (Some('0'..='9' | '¹' | '²' | '³'), None)
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,6 @@
 [package]
 name = "hikari-hss"
-description = "HikariSub Source File (.hss) parser, model, writer, and ASS compiler"
+description = "HikariSub adapter over libhss (.hss parser, model, writer, merger, importer, and ASS compiler)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,14 +11,11 @@ publish.workspace = true
 layer = "L0"
 
 [dependencies]
-getrandom.workspace = true
-hikari-ass.workspace = true
-hikari-override-tags.workspace = true
 hikari-subtitle.workspace = true
-memchr.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
+libhss.workspace = true
+
+[dev-dependencies]
+hikari-ass.workspace = true
 
 [[bench]]
 name = "hss_perf"

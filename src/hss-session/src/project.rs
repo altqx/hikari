@@ -3,7 +3,8 @@ use crate::line_kinds::LineKind;
 use crate::media::{PROJECT_GARBAGE, garbage_pairs};
 use crate::tool_info::tool_pairs;
 use hikari_hss::{
-    GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssId, KaraokeBlock, LineBlock, StyleBlock,
+    GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssDocumentSubtitleExt, HssId, KaraokeBlock,
+    LineBlock, LineBlockSubtitleExt, StyleBlock,
 };
 use hikari_subtitle::{
     DocumentParts, DocumentTime, Extradata, FormatRecord, GroupMarker, IntField, Line, LineId,

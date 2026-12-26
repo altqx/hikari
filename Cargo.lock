@@ -4351,14 +4351,9 @@ version = "0.1.0"
 name = "hikari-hss"
 version = "0.1.0"
 dependencies = [
- "getrandom 0.4.4",
  "hikari-ass",
- "hikari-override-tags",
  "hikari-subtitle",
- "memchr",
- "serde",
- "serde_json",
- "sha2 0.11.3",
+ "libhss",
 ]
 
 [[package]]
@@ -5179,6 +5174,7 @@ dependencies = [
 name = "hikari-subtitle"
 version = "0.1.0"
 dependencies = [
+ "libhss",
  "memchr",
  "serde_json",
 ]
@@ -6556,6 +6552,19 @@ checksum = "a9fd2f41a1cba099f79a0b6b6c35656cf7c03351a7bae8ff0f28f25270f929d2"
 dependencies = [
  "arbitrary",
  "cc",
+]
+
+[[package]]
+name = "libhss"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68522bd000a837c8f2e2feb4792559365b4dc894cae3a9353e26bab936255379"
+dependencies = [
+ "getrandom 0.4.4",
+ "memchr",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]

@@ -8,7 +8,7 @@ use hikari_hss::{
     NoopGeneratorProvider, SourceTimes, change_place, compile_to_ass, encode_block, parse_hss,
 };
 use hikari_motion_data::FrameTimes;
-use hikari_subtitle::{DocumentTime, Line};
+use hikari_subtitle::DocumentTime;
 use hikari_visual_tools::{Colour, GlowLayer, LayerOptions, UnderBorder, build_layer_stacks};
 
 const HEAD: &str = "HikariSub Source 1\nseed: q4m7d2xa\nplayres: 1280 720\n\n\
@@ -59,7 +59,7 @@ fn made_by_block(kind: EffectKind, items: Vec<ExtraItem>, starts: &[i64]) -> Vec
     let made = generators.run_effect(effect, find("aaaaaaaa"), &ctx);
     let made = made.unwrap().unwrap();
     let compiled = compile_to_ass(&doc, None, &generators, &CompileOptions::default()).unwrap();
-    let compiled = compiled.document.lines().map(generated_line);
+    let compiled = compiled.document.lines().map(GeneratedAssLine::from);
     let shown = |line: &GeneratedAssLine| (line.comment, line.layer, line.text.clone());
     let compiled: Vec<_> = compiled.map(|line| shown(&line)).collect();
     assert_eq!(compiled, made.iter().map(shown).collect::<Vec<_>>());
@@ -196,7 +196,9 @@ fn compiled(
     ) {
         Ok(compiled) => {
             let lines = compiled.document.lines();
-            let shown = |line: &Line| (line.comment, String::from_utf8_lossy(&line.text).into());
+            let shown = |line: &hikari_hss::ass::AssEvent| {
+                (line.comment, String::from_utf8_lossy(&line.text).into())
+            };
             Ok(lines.map(shown).collect())
         }
         Err(CompileError::Generator { failure, .. }) => Err(failure),

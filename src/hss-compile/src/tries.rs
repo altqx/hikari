@@ -114,14 +114,18 @@ pub fn lines_of_source(
 ) -> Result<GeneratedView, CompileFailure> {
     let save = saved_as(document, job.file)?;
     let files = SourceFiles::new(job.file, job.project, &save.added_files);
-    let refused = |error| CompileFailure::Refused {
-        problems: vec![Problem::of_compile_error(
-            job.file,
-            &save.bytes,
-            error,
-            Some(&files),
-        )],
-        reasons: Vec::new(),
+    let refused = |error| {
+        let loaded = files.loaded();
+        CompileFailure::Refused {
+            problems: vec![Problem::of_compile_error(
+                job.file,
+                &save.bytes,
+                error,
+                &loaded,
+                Some(&files),
+            )],
+            reasons: Vec::new(),
+        }
     };
     let (parsed, _) = parse_source(job, &save.bytes)?;
     let options = compile_options(job);

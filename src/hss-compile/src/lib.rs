@@ -22,12 +22,12 @@ use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, exp
 use hikari_hss::{
     CompileOptions, CompiledAss, GeneratorFailure, GeneratorProvider, HssBlock, HssDiagnostic,
     HssDocument, HssSeverity, IncludeError, IncludeResolver, LiveBlocks, NoopGeneratorProvider,
-    StyleBlock, TextDirection, compile_to_ass, parse_hss,
+    StyleBlock, TextDirection, compile_to_ass, parse_hss, source_folder,
 };
 use hikari_hss_generate::{CacheSetup, FinishedLines, read_back};
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
 use hikari_subtitle::SavePlace;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +117,7 @@ pub fn compile_source_with_resolver(
         ..CompileOptions::default()
     };
     let mut ass = compile_to_ass(&parsed.document, resolver, &NoopGeneratorProvider, &options)
-        .map_err(|error| Problem::of_compile_error(file, source, error, None))
+        .map_err(|error| Problem::of_compile_error(file, source, error, &[], None))
         .map_err(|problem| CompileFailure::Refused {
             problems: vec![problem],
             reasons: Vec::new(),
@@ -335,10 +335,11 @@ fn compile_ass(
     let files = SourceFiles::new(job.file, job.project, added);
     let made = compile_what_runs(job, source, &files)?;
     let not_run = made.ass.not_run.iter();
+    let loaded = files.loaded();
     let problems: Vec<Problem> = not_run
         .map(|block| {
             let why = GeneratorFailure::NotSupported;
-            Problem::of_block(job.file, source, block, why, &files)
+            Problem::of_block(job.file, source, block, why, &loaded, &files)
         })
         .collect();
     if problems.is_empty() {
@@ -425,7 +426,10 @@ fn compile_what_runs(
         ..options
     };
     let mut ass = compile_to_ass(&document, Some(files), job.generators, &options)
-        .map_err(|error| Problem::of_compile_error(job.file, source, error, Some(files)))
+        .map_err(|error| {
+            let loaded = files.loaded();
+            Problem::of_compile_error(job.file, source, error, &loaded, Some(files))
+        })
         .map_err(|problem| refused(vec![problem]))?;
     let mut warnings: Vec<Problem> = warnings
         .into_iter()
@@ -463,31 +467,4 @@ fn text_layouts(styles: &[StyleBlock]) -> std::collections::BTreeMap<Vec<u8>, Te
             (style.name.replace(',', ";").into_bytes(), layout)
         })
         .collect()
-}
-
-/// The path from the output's folder to the source's, absolute when they share no root.
-fn source_folder(file: &Path, output: &Path) -> String {
-    let folder = |path: &Path| {
-        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        path.parent().map(Path::to_path_buf).unwrap_or_default()
-    };
-    let (source, target) = (folder(file), folder(output));
-    let shared = source
-        .components()
-        .zip(target.components())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let shares_root = source
-        .components()
-        .take(shared)
-        .any(|part| matches!(part, Component::RootDir));
-    if !shares_root {
-        return source.to_string_lossy().replace('\\', "/");
-    }
-    let up = target.components().skip(shared).map(|_| "..".to_owned());
-    let down = source
-        .components()
-        .skip(shared)
-        .map(|part| part.as_os_str().to_string_lossy().into_owned());
-    up.chain(down).collect::<Vec<_>>().join("/")
 }

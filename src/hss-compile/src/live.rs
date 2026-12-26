@@ -90,14 +90,18 @@ impl LiveLines {
         let files = SourceFiles::new(job.file, job.project, &save.added_files);
         let (parsed, _) = parse_source(job, &save.bytes)?;
         let options = compile_options(job);
-        let refused = |error| CompileFailure::Refused {
-            problems: vec![Problem::of_compile_error(
-                job.file,
-                &save.bytes,
-                error,
-                Some(&files),
-            )],
-            reasons: Vec::new(),
+        let refused = |error| {
+            let loaded = files.loaded();
+            CompileFailure::Refused {
+                problems: vec![Problem::of_compile_error(
+                    job.file,
+                    &save.bytes,
+                    error,
+                    &loaded,
+                    Some(&files),
+                )],
+                reasons: Vec::new(),
+            }
         };
         let blocks = LiveBlocks::new(parsed, Some(&files), &options).map_err(refused)?;
         let blocks = Arc::new(blocks);

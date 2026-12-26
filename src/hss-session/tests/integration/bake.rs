@@ -9,7 +9,7 @@ use hikari_hss_session::{
     GeneratedEditError, GeneratedView, HssBinding, SourceState, bake, bake_all, edit_hss,
     edit_karaoke, remove_effects, reroll, reroll_all,
 };
-use hikari_subtitle::{Line, LineId, Record, StyleRecord};
+use hikari_subtitle::{LineId, Record, StyleRecord};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -222,10 +222,10 @@ fn compiled(doc: &SubtitleDocument) -> (Vec<String>, GeneratedView) {
     let includes = includes();
     let out = compile_to_ass(&source, Some(&includes), &Two, &options).unwrap();
     let lines = out.document.lines().filter(|line| !line.comment);
-    let row = |line: &Line| {
-        let (start, end) = (line.start.value, line.end.value);
+    let row = |line: &hikari_hss::ass::AssEvent| {
+        let (start, end) = (line.start, line.end);
         let (style, text) = (text(&line.style), text(&line.text));
-        format!("{} {start:?} {end:?} {style} {text}", line.layer.value)
+        format!("{} {start:?} {end:?} {style} {text}", line.layer)
     };
     let shown = lines.map(row).collect();
     let read =
