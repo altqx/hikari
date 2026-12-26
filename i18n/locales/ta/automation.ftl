@@ -4,6 +4,16 @@ automation-load-at-start-8685c71c = தொடக்கத்தில் { $arg1
 
 automation-changed-from-the-script-s-1d6d641a = ச்கிரிப்டின் { $arg1 } இலிருந்து மாற்றப்பட்டது.
 
+automation-move-preset = முன்னமைவை நகர்த்து
+
+automation-copy-preset = முன்னமைவை நகலெடு
+
+automation-the-project-already-has-a = திட்டப்பணியில் “{ $arg1 }” என்ற முன்னமைவு ஏற்கெனவே உள்ளது.
+
+automation-you-already-have-a-preset = உங்களிடம் “{ $arg1 }” என்ற முன்னமைவு ஏற்கெனவே உள்ளது.
+
+automation-move = நகர்த்து
+
 automation-delete-preset = முன்னமைவை நீக்கு
 
 automation-delete-the-preset = “{ $arg1 }” முன்னமைவை நீக்கவா?
@@ -12,15 +22,19 @@ automation-delete = நீக்கு
 
 automation-cancel = ரத்துசெய்
 
-automation-last-used = கடைசியாகப் பயன்படுத்தியவை
+automation-last-used = கடைசியாகப் பயன்படுத்தியது
 
 automation-presets = முன்னமைவுகள்
+
+automation-project = திட்டப்பணி
 
 automation-yours = உங்களுடையவை
 
 automation-copy-to-yours = உங்களுடையவற்றுக்கு நகலெடு
 
 automation-move-to-yours = உங்களுடையவற்றுக்கு நகர்த்து
+
+automation-hidden-by-the-project-s = திட்டப்பணியின் நகலால் மறைக்கப்பட்டது
 
 automation-save-as-preset-e82aa9c7 = முன்னமைவாகச் சேமி…
 
@@ -30,13 +44,17 @@ automation-save-as-preset-b6c259f6 = முன்னமைவாகச் சே
 
 automation-preset-name = முன்னமைவுப் பெயர்
 
-automation-a-preset-named-exists-saving = “{ $arg1 }” என்ற பெயரில் ஒரு முன்னமைவு உள்ளது. சேமித்தால் அது மாற்றப்படும்.
+automation-a-preset-named-exists-saving = “{ $arg1 }” என்ற முன்னமைவு ஏற்கெனவே உள்ளது. சேமித்தால் அது மாற்றப்படும்.
 
 automation-replace = மாற்று
 
 automation-save-59776579 = சேமி
 
-automation-changed-from-the-script-s-32244b20 = ச்கிரிப்டின் { $arg1 } இலிருந்து மாற்றப்பட்டது. அதைத் திரும்ப அமைக்கப் பட்டியைச் சொடுக்கவும்.
+automation-copy-to-project = திட்டப்பணிக்கு நகலெடு
+
+automation-move-to-project = திட்டப்பணிக்கு நகர்த்து
+
+automation-changed-from-the-script-s-32244b20 = ச்கிரிப்டின் { $arg1 } இலிருந்து மாற்றப்பட்டது. அதை மீட்டமைக்கப் பட்டியைச் சொடுக்கவும்.
 
 automation-to-in-steps-of = { $arg1 } முதல் { $arg2 } வரை, { $arg3 } படிகளில்
 
@@ -54,7 +72,7 @@ automation-no-scripts-loaded = ச்கிரிப்ட்கள் எது
 
 automation-load-script = ச்கிரிப்டை ஏற்று…
 
-automation-load-an-automation-script = ஒரு தானியங்கு ச்கிரிப்டை ஏற்றவும்
+automation-load-an-automation-script = தானியங்கு ச்கிரிப்டை ஏற்று
 
 automation-loading = ஏற்றுகிறது
 
@@ -68,16 +86,16 @@ automation-force-stop = கட்டாயமாக நிறுத்து
 
 automation-this-file-names-scripts-and =
     { $count ->
-        [one] இந்தக் கோப்பு குறிப்பிடும் ச்கிரிப்ட்கள்: { $arg1 } மற்றும் இன்னும் { $count }
-       *[other] இந்தக் கோப்பு குறிப்பிடும் ச்கிரிப்ட்கள்: { $arg1 } மற்றும் இன்னும் { $count }
+        [one] இந்தக் கோப்பு குறிப்பிடும் ச்கிரிப்ட்கள்: { $arg1 } மற்றும் மேலும் { $count }
+       *[other] இந்தக் கோப்பு குறிப்பிடும் ச்கிரிப்ட்கள்: { $arg1 } மற்றும் மேலும் { $count }
     }
 
 automation-this-file-names-scripts = இந்தக் கோப்பு குறிப்பிடும் ச்கிரிப்ட்கள்: { $arg1 }
 
 automation-and-more =
     { $count ->
-        [one] மற்றும் இன்னும் { $count }
-       *[other] மற்றும் இன்னும் { $count }
+        [one] மேலும் { $count }
+       *[other] மேலும் { $count }
     }
 
 automation-subtitle-scripts = வசனக் கோப்பின் ச்கிரிப்ட்கள்
@@ -112,7 +130,7 @@ automation-applied-the-templates-have-problems =
 
 automation-cancelling = ரத்துசெய்கிறது…
 
-automation-the-script-has-not-stopped = ச்கிரிப்ட் இன்னும் நிற்கவில்லை. கட்டாயமாக நிறுத்தினால் அதன் உதவிச் செயல்முறை முடியும்; எதுவும் மாற்றப்படாது.
+automation-the-script-has-not-stopped = ச்கிரிப்ட் இன்னும் நிற்கவில்லை. கட்டாயமாக நிறுத்தினால் ஆவணத்தை மாற்றாமல் அதன் உதவிச் செயல்முறை முடியும்.
 
 automation-log-1-line = பதிவு · 1 வரி
 
@@ -128,17 +146,17 @@ automation-show-the-log = பதிவைக் காட்டு
 
 automation-open-in-panel = பலகத்தில் திற
 
-automation-its-validation-did-not-let = அதன் சரிபார்ப்பு அதை இயங்க விடவில்லை; எதுவும் மாற்றப்படவில்லை.
+automation-its-validation-did-not-let = ச்கிரிப்டின் சரிபார்ப்பு அதை இயங்க விடவில்லை. எதுவும் மாற்றப்படவில்லை.
 
 automation-progress = முன்னேற்றம்
 
-automation-is-read-only-until-the = குறுநிரல் முடியும் வரை { $arg1 } படிக்க மட்டுமே
+automation-is-read-only-until-the = குறுநிரல் முடியும் வரை { $arg1 } படிக்க மட்டும்
 
 automation-log = பதிவு
 
-automation-loading-a-script-runs-its = ஒரு ச்கிரிப்டை ஏற்றினால் அதன் நிரல் இயங்கும்.
+automation-loading-a-script-runs-its = ச்கிரிப்டை ஏற்றினால் அதன் குறியீடு இயங்கும்.
 
-automation-not-installed-by-dependencycontrol-remov = DependencyControl மூலம் நிறுவப்படவில்லை. உங்கள் தானியங்கு ஏற்றக் கோப்புறையிலிருந்து கோப்பை நீக்கவும்.
+automation-not-installed-by-dependencycontrol-remov = DependencyControl மூலம் நிறுவப்படவில்லை. உங்கள் தானியங்கு ஏற்றக் கோப்புறையிலிருந்து கோப்பை அகற்றவும்.
 
 automation-installed-4baa4f31 = நிறுவப்பட்டது
 
@@ -156,7 +174,7 @@ automation-uninstall-script = ச்கிரிப்டின் நிறு�
 
 automation-uninstall-ef25ddde = { $arg1 } இன் நிறுவலை நீக்கவா?
 
-automation-dependencycontrol-deletes-its-files-from = DependencyControl உங்கள் பயனர் கோப்புறையிலிருந்து இதன் கோப்புகளை நீக்கும். இதனுடன் வந்த தொகுதிக்கூறுகள் பிற ச்கிரிப்ட்களுக்காக அப்படியே இருக்கும்.
+automation-dependencycontrol-deletes-its-files-from = DependencyControl உங்கள் பயனர் கோப்புறையிலிருந்து இந்த ச்கிரிப்டின் கோப்புகளை நீக்கும். பகிரப்பட்ட தொகுதிக்கூறுகள் பிற ச்கிரிப்ட்களுக்காக இருக்கும்.
 
 automation-uninstall-4641d045 = நிறுவலை நீக்கு
 
@@ -164,17 +182,19 @@ automation-its-macros-are-in-automation = இதன் குறுநிரல�
 
 automation-show = காட்டு
 
+automation-this-project = இந்தத் திட்டப்பணி
+
 automation-scripts = ச்கிரிப்ட்கள்
 
 automation-runs-e36a7951 = இயக்கங்கள் { $arg1 }
 
 automation-runs-e3c18931 = இயக்கங்கள்
 
-automation-recommended = பரிந்துரைக்கப்படுவது
+automation-recommended = பரிந்துரைக்கப்பட்டது
 
 automation-filter-scripts = ச்கிரிப்ட்களை வடிகட்டு
 
-automation-installs-from-each-author-s = ஒவ்வொரு படைப்பாளரின் ஊட்டத்திலிருந்தும் DependencyControl மூலம் நிறுவும். ச்கிரிப்ட் ஏற்றப்படும்போது அதன் குறியீட்டை இயக்கும்.
+automation-installs-from-each-author-s = ஒவ்வொரு படைப்பாளரின் ஊட்டத்திலிருந்தும் DependencyControl வழியாக நிறுவும். ச்கிரிப்ட் ஏற்றப்படும்போது அதன் குறியீடு இயங்கும்.
 
 automation-load = ஏற்று
 
@@ -258,7 +278,7 @@ automation-unfolded = விரிக்கப்பட்டது
 
 automation-stopped = நிறுத்தப்பட்டது
 
-automation-the-script-s-process-ended = ச்கிரிப்டின் செயல்முறை முடிந்தது. மீண்டும் தொடங்க மீண்டும் ஏற்றவும்; அதன் குறுநிரல் மீண்டும் இயக்கப்படாது.
+automation-the-script-s-process-ended = ச்கிரிப்டின் செயல்முறை முடிந்தது. மீண்டும் தொடங்க மீண்டும் ஏற்றவும். குறுநிரல் தானாக மீண்டும் இயங்காது.
 
 automation-show-less = குறைவாகக் காட்டு
 
@@ -276,15 +296,17 @@ automation-press-a-shortcut = ஒரு குறுக்குவிசைய�
 
 automation-clear-shortcut = குறுக்குவிசையை அழி
 
-automation-already-assigned-to = ஏற்கனவே ஒதுக்கப்பட்டது: { $arg1 }
+automation-already-assigned-to = ஏற்கெனவே ஒதுக்கப்பட்டது: { $arg1 }
 
-automation-also-uses-and-takes-it = { $arg1 } உம் { $arg2 } ஐப் பயன்படுத்துகிறது; அதுவே அதைப் பெறுகிறது.
+automation-also-uses-and-takes-it = { $arg1 } உம் { $arg2 } ஐப் பயன்படுத்துகிறது; அதற்குப் பதிலாக அது இயங்கும்.
 
-automation-remove-shortcut = குறுக்குவிசையை நீக்கு
+automation-trust-this-folder-to-use = அவற்றைப் பயன்படுத்த இந்தக் கோப்புறையை நம்பவும்
+
+automation-remove-shortcut = குறுக்குவிசையை அகற்று
 
 automation-version = { $arg1 } (பதிப்பு { $arg2 })
 
-automation-try-again = மீண்டும் முயல்க
+automation-try-again = மீண்டும் முயல்
 
 automation-install-850be234 = நிறுவு
 
@@ -300,7 +322,7 @@ automation-details = விவரங்கள்
 
 automation-show-in-scripts = ச்கிரிப்ட்களில் காட்டு
 
-automation-open-project-page = திட்டப் பக்கத்தைத் திற
+automation-open-project-page = திட்டப்பணி பக்கத்தைத் திற
 
 automation-uninstall-8704b627 = நிறுவலை நீக்கு…
 
@@ -316,7 +338,7 @@ automation-set-shortcut = குறுக்குவிசையை அமை�
 
 automation-reassign-shortcut = குறுக்குவிசையை மறுஒதுக்கு
 
-automation-is-assigned-to-assign-it = { $arg1 } ஏற்கனவே { $arg2 } க்கு ஒதுக்கப்பட்டுள்ளது. அதற்குப் பதிலாக { $arg3 } க்கு ஒதுக்கவா?
+automation-is-assigned-to-assign-it = { $arg1 } ஏற்கெனவே { $arg2 } க்கு ஒதுக்கப்பட்டுள்ளது. அதற்குப் பதிலாக { $arg3 } க்கு ஒதுக்கவா?
 
 automation-reassign = மறுஒதுக்கு
 
@@ -328,11 +350,27 @@ automation-this-subtitle-file-wants-to =
        *[other] இந்த வசனக் கோப்பு உங்கள் கணினியில் { $count } ச்கிரிப்ட்களை இயக்க விரும்புகிறது.
     }
 
-automation-scripts-can-read-change-and = ச்கிரிப்ட்கள் உங்கள் கோப்புகளைப் படிக்கவும், மாற்றவும், நீக்கவும் முடியும். இந்த வசனக் கோப்பு வந்த இடத்தை நீங்கள் நம்பினால் மட்டுமே அவற்றை ஏற்றவும்.
+automation-scripts-can-read-change-and = ச்கிரிப்ட்கள் உங்கள் கோப்புகளைப் படிக்கவும் மாற்றவும் நீக்கவும் முடியும். இந்த வசனக் கோப்பு வந்த இடத்தை நம்பினால் மட்டுமே அவற்றை ஏற்றவும்.
+
+automation-always-load-this-script = இந்த ச்கிரிப்டை எப்போதும் ஏற்று
+
+automation-always-load-these-scripts = இந்த ச்கிரிப்ட்களை எப்போதும் ஏற்று
+
+automation-this-project-wants-to-run =
+    { $count ->
+        [one] இந்தத் திட்டப்பணி உங்கள் கணினியில் { $count } புதிய அல்லது மாறிய ச்கிரிப்டை இயக்க விரும்புகிறது.
+       *[other] இந்தத் திட்டப்பணி உங்கள் கணினியில் { $count } புதிய அல்லது மாறிய ச்கிரிப்ட்களை இயக்க விரும்புகிறது.
+    }
+
+automation-load-project-scripts-only-if = ச்கிரிப்ட்கள் உங்கள் கோப்புகளைப் படிக்கவும் மாற்றவும் நீக்கவும் முடியும். இந்தத் திட்டப்பணி வந்த இடத்தை நம்பினால் மட்டுமே அவற்றை ஏற்றவும்.
 
 automation-don-t-load = ஏற்ற வேண்டாம்
 
-automation-select-a-script-editor = ச்கிரிப்ட் எடிட்டரைத் தேர்ந்தெடுக்கவும்
+automation-needs-a-file-that-is-new = “{ $arg1 }” க்குப் புதிய அல்லது மாறிய கோப்பு தேவைப்படுகிறது.
+
+automation-show-the-file = கோப்பைக் காட்டு
+
+automation-select-a-script-editor = ச்கிரிப்ட் திருத்தியைத் தேர்ந்தெடுக்கவும்
 
 automation-programs-exe = நிரல்கள் (*.exe)
 
@@ -356,7 +394,7 @@ automation-automation = தானியங்கு
 
 automation-the-protected-reference-can-t = பாதுகாக்கப்பட்ட மேற்கோளை மாற்ற முடியாது.
 
-automation-the-macro-s-changes-could = குறுநிரலின் மாற்றங்களைப் பயன்படுத்த முடியவில்லை; எதுவும் மாற்றப்படவில்லை.
+automation-the-macro-s-changes-could = குறுநிரலின் மாற்றங்களைப் பயன்படுத்த முடியவில்லை. எதுவும் மாற்றப்படவில்லை.
 
 automation-this-subtitle-file-does-not = இந்த வசனக் கோப்பில் ச்கிரிப்ட்கள் எதுவும் சேர்க்கப்படவில்லை
 
@@ -364,31 +402,36 @@ automation-has-no-macros-to-run = { $arg1 } இல் இயக்க குற�
 
 automation-did-not-load-its-error = { $arg1 } ஏற்றப்படவில்லை. அதன் பிழை விவரங்களில் உள்ளது.
 
-automation-cannot-start-editor = எடிட்டரைத் தொடங்க முடியாது.
+automation-cannot-start-editor = திருத்தியைத் தொடங்க முடியவில்லை.
 
-automation-not-loaded-its-macros-are = ஏற்றப்படவில்லை: இதன் குறுநிரல்கள் { $arg1 } உள்ளமைந்த Karaoke Templater-இன் குறுநிரல்கள்; அதுவே அவற்றை இயக்கும்.
+automation-not-loaded-its-macros-are = ஏற்றப்படவில்லை: இதன் குறுநிரல்கள் ({ $arg1 }) HikariSub-இன் உள்ளமைந்த கரோக்கி வார்ப்புருவாக்கியில் உள்ளன; அதுவே இயங்கும்.
 
 automation-built-in = உள்ளமைந்தது
 
-automation-the-macro-was-cancelled-nothing = குறுநிரல் ரத்துசெய்யப்பட்டது; எதுவும் மாற்றப்படவில்லை.
+automation-the-macro-was-cancelled-nothing = குறுநிரல் ரத்துசெய்யப்பட்டது. எதுவும் மாற்றப்படவில்லை.
 
-automation-can-t-run-on-this-44f0c9a8 = “{ $arg1 }” இந்த ஆவணத்தில் இயங்க முடியாது: இதற்கு { $arg2 } MB தேவை, ஆனால் ஒரு குறுநிரல் அதிகபட்சம் { $arg3 } MB மட்டுமே பயன்படுத்த முடியும்.
+automation-can-t-run-on-this-44f0c9a8 = “{ $arg1 }” இந்த ஆவணத்தில் இயங்க முடியாது. இதற்கு { $arg2 } MB தேவை; வரம்பு { $arg3 } MB.
 
-automation-run-the-macro-on-a = குறுநிரலைச் சிறிய கோப்பில் இயக்கவும், எடுத்துக்காட்டாக அதற்குத் தேவையான வரிகள் மட்டும் உள்ள ஒரு நகலில்.
+automation-run-the-macro-on-a = குறுநிரலுக்குத் தேவையான வரிகள் மட்டும் உள்ள சிறிய நகலில் இயக்க முயலவும்.
 
 automation-validation-lua-script-failed = சரிபார்ப்பு Lua ச்கிரிப்ட் “{ $arg1 }” தோல்வியடைந்தது
 
-automation-the-script-s-helper-ended = ச்கிரிப்டின் உதவிச் செயல்முறை முடிந்தது; மீண்டும் பயன்படுத்த ச்கிரிப்டை மீண்டும் ஏற்றவும்.
+automation-the-script-s-helper-ended = ச்கிரிப்டின் உதவிச் செயல்முறை முடிந்தது. மீண்டும் பயன்படுத்த ச்கிரிப்டை மீண்டும் ஏற்றவும்.
 
-automation-the-document-changed-while-the = குறுநிரல் இயங்கும்போது ஆவணம் மாறியது; எதுவும் மாற்றப்படவில்லை.
+automation-the-document-changed-while-the = குறுநிரல் இயங்கும்போது ஆவணம் மாறியது. எதுவும் பயன்படுத்தப்படவில்லை.
 
 automation-checking = சரிபார்க்கிறது…
 
+# Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.
+automation-can-t-run-on-this-b614b0d4 = இந்த ஆவணத்தில் இயங்க முடியாது: { $arg1 } MB தேவை (வரம்பு { $arg2 } MB)
+
 automation-can-t-run-on-this-538ef0eb = இந்தத் தேர்வில் இயங்க முடியாது
 
-automation-its-validation-function-stopped-with = அதன் சரிபார்ப்புச் செயல்பாடு ஒரு பிழையுடன் நின்றுவிட்டது
+automation-its-validation-function-stopped-with = சரிபார்ப்பு பிழையுடன் தோல்வியடைந்தது
 
-automation-the-last-run-s-macro = கடைசி இயக்கத்தின் குறுநிரல் இப்போது ஏற்றப்படவில்லை, எனவே அதை மீண்டும் செய்ய முடியாது.
+automation-the-last-run-s-macro = கடைசி குறுநிரல் இப்போது ஏற்றப்படவில்லை; எனவே அதை மீண்டும் செய்ய முடியாது.
+
+automation-new-or-changed-scripts-not-loaded = புதிய அல்லது மாறிய ச்கிரிப்ட்கள் தவிர்க்கப்பட்டன: { $arg1 }. அவற்றை ஏற்ற தானியங்கு ஏற்ற ச்கிரிப்ட்களைப் புதுப்பிக்கவும்.
 
 automation-repeated-with-the-last-answers = கடைசிப் பதில்களுடன் மீண்டும் செய்யப்பட்டது
 
@@ -398,31 +441,31 @@ automation-repeat-last-run-46d98250 = கடைசி இயக்கத்த�
 
 automation-repeat-last-run-as-with = கடைசி இயக்கத்தை மீண்டும் செய்: { $arg1 }, அதே பதில்களுடன் { $arg2 } ஆக
 
-automation-this-dialog-has-changed-since-b36a51dc = செருகுநிரல் இதைப் பதிவுசெய்த பிறகு இந்த உரையாடல் மாறியுள்ளது, எனவே அதன் பதில்கள் நிரப்பப்பட்டுக் காட்டப்படுகிறது.
+automation-this-dialog-has-changed-since-b36a51dc = செருகுநிரல் இதைப் பதிவுசெய்த பிறகு இந்த உரையாடல் மாறியுள்ளதால், சரிபார்க்க உங்கள் சேமித்த பதில்கள் நிரப்பப்பட்டுள்ளன.
 
-automation-repeat-last-run-asks-questions = கடைசி இயக்கத்தை மீண்டும் செய் உங்களுக்காகப் பதிலளிப்பதற்குப் பதிலாகக் கேள்விகளை மீண்டும் கேட்கும்.
+automation-repeat-last-run-asks-questions = கடைசி இயக்கத்தை மீண்டும் செய் தானாகப் பதிலளிப்பதற்குப் பதிலாகக் கேள்விகளை மீண்டும் காட்டும்.
 
 automation-an-earlier-dialog-of-this = இந்த இயக்கத்தின் முந்தைய உரையாடல் மாறியுள்ளதால், இது உங்கள் கடைசிப் பதில்கள் நிரப்பப்பட்டுக் காட்டப்படுகிறது.
 
 automation-this-dialog-has-changed-since-1433fe59 = கடைசி இயக்கத்திற்குப் பிறகு இந்த உரையாடல் மாறியுள்ளதால், இது உங்கள் கடைசிப் பதில்கள் நிரப்பப்பட்டுக் காட்டப்படுகிறது.
 
-automation-the-last-run-did-not = கடைசி இயக்கம் இந்த உரையாடலைக் காட்டவில்லை, எனவே இது உங்கள் கடைசிப் பதில்கள் நிரப்பப்பட்டுக் காட்டப்படுகிறது.
+automation-the-last-run-did-not = கடைசி இயக்கம் இந்த உரையாடலைக் காட்டவில்லை; எனவே இது உங்கள் கடைசிப் பதில்கள் நிரப்பப்பட்டுக் காட்டப்படுகிறது.
 
-automation-this-window-s-project-doesn = இந்தச் சாளரத்தின் திட்டப்பணி இந்த ச்கிரிப்டைக் காட்டாது.
+automation-this-window-s-project-doesn = இந்த ச்கிரிப்ட் தற்போதைய திட்டப்பணிக்குள் இல்லை.
 
-automation-open-a-document-to-run = குறுநிரலை இயக்க ஓர் ஆவணத்தைத் திறக்கவும்.
+automation-open-a-document-to-run = குறுநிரலை இயக்கும் முன் ஓர் ஆவணத்தைத் திறக்கவும்.
 
-automation-the-line-being-edited-can = திருத்தப்படும் வரியை கமிட் செய்ய முடியாததால், குறுநிரலைத் தொடங்க முடியாது.
+automation-the-line-being-edited-can = தற்போதைய வரித் திருத்தத்தைப் பயன்படுத்த முடியாததால், குறுநிரலைத் தொடங்க முடியாது.
 
-automation-the-subtitles-were-reloaded-while = குறுநிரல் இயங்கும்போது வசன வரிகள் மீண்டும் ஏற்றப்பட்டன; எதுவும் மாற்றப்படவில்லை.
+automation-the-subtitles-were-reloaded-while = குறுநிரல் இயங்கும்போது வசன வரிகள் மீண்டும் ஏற்றப்பட்டன. எதுவும் பயன்படுத்தப்படவில்லை.
 
-automation-its-document-was-closed-while = குறுநிரல் இயங்கும்போது அதன் ஆவணம் மூடப்பட்டது; எதுவும் மாற்றப்படவில்லை.
+automation-its-document-was-closed-while = குறுநிரல் இயங்கும்போது ஆவணம் மூடப்பட்டது. எதுவும் பயன்படுத்தப்படவில்லை.
 
-automation-the-macro-was-force-stopped = குறுநிரல் கட்டாயமாக நிறுத்தப்பட்டது; மீண்டும் பயன்படுத்த ச்கிரிப்டை மீண்டும் ஏற்றவும்.
+automation-the-macro-was-force-stopped = குறுநிரல் கட்டாயமாக நிறுத்தப்பட்டது. மீண்டும் பயன்படுத்த ச்கிரிப்டை மீண்டும் ஏற்றவும்.
 
 automation-script-resolution = ச்கிரிப்ட் தெளிவுத்திறன்
 
-automation-this-file-has-no-script = இந்தக் கோப்பில் ச்கிரிப்ட் தெளிவுத்திறன் இல்லை, ஆனால் “{ $arg1 }” க்கு அது தேவை.
+automation-this-file-has-no-script = இந்தக் கோப்பில் ச்கிரிப்ட் தெளிவுத்திறன் இல்லை; “{ $arg1 }” க்கு அது தேவை.
 
 automation-width = அகலம்
 
@@ -455,15 +498,15 @@ automation-s = { $arg1 } s
 # Status bar after applying karaoke templates; %n is the number of Lines generated, %1 the number of karaoke Lines templated, %2 the time the run took
 automation-karaoke-template-line-s-generated =
     { $count ->
-        [one] கரோக்கி வார்ப்புரு: { $arg2 } இல், { $arg1 } கரோக்கி வரிகளிலிருந்து { $count } வரி உருவாக்கப்பட்டது.
-       *[other] கரோக்கி வார்ப்புரு: { $arg2 } இல், { $arg1 } கரோக்கி வரிகளிலிருந்து { $count } வரிகள் உருவாக்கப்பட்டன.
+        [one] கரோக்கி வார்ப்புரு: { $arg2 } இல் { $arg1 } கரோக்கி வரி(களில்) இருந்து { $count } வரி உருவாக்கப்பட்டது.
+       *[other] கரோக்கி வார்ப்புரு: { $arg2 } இல் { $arg1 } கரோக்கி வரி(களில்) இருந்து { $count } வரிகள் உருவாக்கப்பட்டன.
     }
 
 # In the karaoke template report; %1 is the time karaskel took to measure the karaoke lines
 automation-measuring-the-karaoke-lines = கரோக்கி வரிகளை அளவிடுதல்: { $arg1 }
 
 # In the karaoke template report: a code Line's number, its effect and style, and the time it took
-automation-code-line = நிரல் வரி { $arg1 } ({ $arg2 }, { $arg3 }): { $arg4 }
+automation-code-line = குறியீட்டு வரி { $arg1 } ({ $arg2 }, { $arg3 }): { $arg4 }
 
 # In the karaoke template report: a template Line's number, its effect and style, the time it took and %n the number of Lines it generated
 automation-template-line-line-s-generated =
@@ -479,9 +522,9 @@ automation-template-problem-s-see-the =
        *[other] { $count } வார்ப்புருச் சிக்கல்கள்: பதிவைப் பார்க்கவும்.
     }
 
-automation-the-script-wrote-more-than = இந்தப் பதிவு வைத்திருக்கக்கூடியதை விட ச்கிரிப்ட் அதிகம் எழுதியது; மீதி வைக்கப்படவில்லை.
+automation-the-script-wrote-more-than = இந்தப் பதிவு தாங்கக்கூடியதை விட ச்கிரிப்ட் அதிகம் எழுதியது. மீதி துண்டிக்கப்பட்டது.
 
-automation-the-rest-of-this-message = இந்தச் செய்தியின் மீதி வைக்கப்படவில்லை.
+automation-the-rest-of-this-message = இந்தச் செய்தியின் மீதி துண்டிக்கப்பட்டது.
 
 automation-fatal = கடும் பிழை
 
@@ -495,7 +538,7 @@ automation-debug = பிழைத்திருத்தம்
 
 automation-trace = தடம்
 
-automation-the-run-is-no-longer = இந்த இயக்கம் இனி வைக்கப்படவில்லை.
+automation-the-run-is-no-longer = இந்த இயக்கம் இனி வரலாற்றில் இல்லை.
 
 automation-empty-value = வெற்று மதிப்பு
 
@@ -507,7 +550,7 @@ automation-dependencycontrol-s-updater-is-turned = DependencyControl இன் �
 
 automation-dependencycontrol-is-busy-with-another = DependencyControl வேறொரு புதுப்பிப்பில் மும்முரமாக உள்ளது. பிறகு மீண்டும் முயலவும்.
 
-automation-its-feed-has-no-release = இதன் ஊட்டத்தில் இந்த அமைப்புக்குப் பொருந்தும் வெளியீடு இல்லை.
+automation-its-feed-has-no-release = இந்த ஊட்டத்தில் உங்கள் அமைப்புக்குப் பொருந்தும் வெளியீடு இல்லை.
 
 automation-couldn-t-read-the-feed = ஊட்டத்தைப் படிக்க முடியவில்லை: பிணைய இணைப்பு இல்லை.
 
@@ -521,7 +564,7 @@ automation-dependencycontrol-blocks-its-feed = DependencyControl இதன் �
 
 automation-a-downloaded-file-didn-t = பதிவிறக்கிய கோப்பு அதன் ஊட்டத்துடன் பொருந்தவில்லை.
 
-automation-a-file-couldn-t-be-40b159f8 = ஒரு கோப்பை எழுத முடியவில்லை. அதைப் பயன்படுத்துவதை மூடிவிட்டு மீண்டும் முயலவும்.
+automation-a-file-couldn-t-be-40b159f8 = ஒரு கோப்பை எழுத முடியவில்லை. அதைப் பயன்படுத்தும் எந்த நிரலையும் மூடிவிட்டு மீண்டும் முயலவும்.
 
 automation-a-file-couldn-t-be-6246cae1 = ஒரு கோப்பைப் பதிவிறக்க முடியவில்லை.
 
@@ -533,7 +576,7 @@ automation-makes-a-power-pin-track = வரிகளின் பார்வை
 
 automation-draws-moving-focus-lines-frame = நகரும் குவியக் கோடுகளைச் சட்டகம் சட்டகமாக வரையும்.
 
-automation-splits-a-line-at-its = ஒரு வரியை அதன் குறிச்சொற்களில் பிரித்து, ஒவ்வொரு பகுதிக்கும் ஒரு வரியை உருவாக்கும்.
+automation-splits-a-line-at-its = வரியை அதன் குறிச்சொற்களில் பிரித்து, ஒவ்வொரு பகுதிக்கும் ஒரு வரியை உருவாக்கும்.
 
 automation-editing = திருத்துதல்
 
@@ -541,7 +584,7 @@ automation-keeps-earlier-rewrites-of-a = ஒரு வரியின் மு�
 
 automation-qc = QC
 
-automation-marks-the-lines-changed-since = ஒரு git commit க்குப் பிறகு மாற்றப்பட்ட வரிகளைக் குறிக்கும்.
+automation-marks-the-lines-changed-since = ஒரு Git கமிட்டுக்குப் பிறகு மாறிய வரிகளைக் குறிக்கும்.
 
 automation-needs-git = Git தேவை
 
@@ -555,7 +598,7 @@ automation-install-6948a562 = { $arg1 } ஐ நிறுவு
 
 automation-uninstall-9ed0f73a = { $arg1 } இன் நிறுவலை நீக்கு
 
-automation-the-user-folder-can-t = பயனர் கோப்புறையில் எழுத முடியாது.
+automation-the-user-folder-can-t = பயனர் கோப்புறையில் எழுத முடியவில்லை.
 
 automation-the-uninstall-was-cancelled = நிறுவல் நீக்கம் ரத்துசெய்யப்பட்டது.
 
@@ -563,10 +606,38 @@ automation-is-uninstalled = { $arg1 } இன் நிறுவல் நீக�
 
 automation-is-installed = { $arg1 } நிறுவப்பட்டது.
 
-automation-the-run-ended-before-it = இயக்கம் முடிவடைவதற்கு முன்பே நின்றுவிட்டது.
+automation-the-run-ended-before-it = இயக்கம் முடிவதற்கு முன்பே நின்றுவிட்டது.
 
 automation-dependencycontrol-has-no-record-of = DependencyControl இல் இதன் பதிவு இல்லை.
 
-automation-some-of-its-files-couldn = இதன் சில கோப்புகளை நீக்க முடியவில்லை. அவற்றைப் பயன்படுத்துவதை மூடிவிட்டு மீண்டும் முயலவும்.
+automation-some-of-its-files-couldn = சில கோப்புகளை நீக்க முடியவில்லை. அவற்றைப் பயன்படுத்தும் நிரல்களை மூடிவிட்டு மீண்டும் முயலவும்.
+
+automation-automation-folder-reset = தானியங்கு கோப்புறை மீட்டமைக்கப்பட்டது
+
+automation-automation-folder-not-reset = தானியங்கு கோப்புறை மீட்டமைக்கப்படவில்லை
+
+automation-the-karaoke-templater-and-several = கரோக்கி வார்ப்புருவாக்கியும் பல ச்கிரிப்ட்களும் இப்போது HikariSub-இல் உள்ளமைக்கப்பட்டுள்ளன. பழைய நகல்கள் அவற்றை மாற்றவோ சிதைக்கவோ கூடும் என்பதால், உங்கள் தானியங்கு கோப்புறை மீட்டமைக்கப்பட்டது.
+
+automation-your-automation-folder-wasn-t = உங்கள் தானியங்கு கோப்புறையை மீட்டமைக்க முடியவில்லை: { $arg1 }. எதுவும் நகர்த்தப்படவோ நீக்கப்படவோ இல்லை; அடுத்த முறை தொடங்கும்போது HikariSub மீண்டும் முயலும்.
+
+automation-moved = நகர்த்தப்பட்டது
+
+automation-backup = காப்புப்பிரதி
+
+automation-now-built-in = இப்போது உள்ளமைந்தது
+
+automation-use = { $arg1 }: { $arg2 } பயன்படுத்து
+
+automation-text-5b9e02a8 = { $arg1 }: { $arg2 }
+
+automation-scripts-you-copied-in-by = கைமுறையாக நகலெடுத்த ச்கிரிப்ட்கள் மீண்டும் நிறுவப்படாது. அவை இன்னும் காப்புப்பிரதி கோப்புறையில் உள்ளன.
+
+automation-reinstall-script-s =
+    { $count ->
+        [one] { $count } ச்கிரிப்டை மீண்டும் நிறுவு
+       *[other] { $count } ச்கிரிப்ட்களை மீண்டும் நிறுவு
+    }
+
+automation-open-backup-folder = காப்புப்பிரதி கோப்புறையைத் திற
 
 automation-run-the-last-macro-again = கடைசி குறுநிரலை மீண்டும் இயக்கு
