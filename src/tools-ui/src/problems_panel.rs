@@ -3657,7 +3657,7 @@ impl Render for ProblemsPanelView {
                             .absolute()
                             .top_0()
                             .bottom_0()
-                            .right_0()
+                            .end_for(dir, px(0.0))
                             .child(ScrollBar::vertical("qcNotesListBar", &self.list)),
                     ),
             );
@@ -3716,7 +3716,7 @@ impl Render for ProblemsPanelView {
                         })),
                     )
                     .child(
-                        div().ml(px(4.0)).flex_none().child(
+                        div().ms_for(dir, px(4.0)).flex_none().child(
                             CheckBox::new("qcNotesHideDone", self.tr("qc-notes-hide-done", cx))
                                 .checked(hide_done)
                                 .on_toggle(toggle_listener(cx, |this, on, _, cx| {

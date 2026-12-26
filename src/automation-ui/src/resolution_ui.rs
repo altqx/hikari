@@ -9,7 +9,8 @@ use hikari_shell::controls::{
     BODY_TEXT, Button, CONTROL_HEIGHT, CheckBox, FooterRole, SpinBox, footer_order,
 };
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, open_dialog_window,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _, Modality,
+    open_dialog_window,
 };
 
 use crate::script_dialog::{tr, tr_1};
@@ -236,15 +237,18 @@ impl Render for ResolutionDialog {
         let always = self.always;
         let view = cx.entity();
         let toggle = view.clone();
+        let dir = hikari_shell::program_direction(cx);
         div()
             .flex()
             .flex_col()
             .gap(px(12.0))
+            .text_align_for(dir)
             .text_size(px(BODY_TEXT))
             .child(div().w(px(TEXT_WIDTH)).child(question))
             .child(
                 div()
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(slot(0))

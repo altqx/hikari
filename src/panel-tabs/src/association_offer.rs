@@ -1,8 +1,10 @@
 use std::path::Path;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
+    ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
+    Window, accesskit, div, px,
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{
@@ -589,6 +591,8 @@ impl Render for AssociationOfferView {
         let bg = colour_to_rgba(roles.background());
         let fg = colour_to_rgba(roles.text());
         let border = colour_to_rgba(roles.line());
+        let hover = colour_to_rgba(roles.hover());
+        let pressed = colour_to_rgba(roles.pressed());
 
         let mut root = div()
             .id("association-offer-host")
@@ -605,7 +609,8 @@ impl Render for AssociationOfferView {
                     .id("visual-tool-rail")
                     .w(px(self.rail_width))
                     .h_full()
-                    .border_r_1()
+                    .when(dir.is_rtl(), |d| d.border_l_1())
+                    .when(!dir.is_rtl(), |d| d.border_r_1())
                     .border_color(border),
             );
         }
@@ -632,18 +637,32 @@ impl Render for AssociationOfferView {
                     .justify_between()
                     .gap_2()
             };
-            banner = banner.child(SharedString::from(self.controller.offer_text()));
+            banner = banner.child(
+                div()
+                    .when(!layout.stacked, |d| d.flex_1())
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(self.controller.offer_text())),
+            );
 
-            let mut buttons = div().flex().flex_row_for(dir).gap_2();
+            let mut buttons = div().flex_none().flex().flex_row_for(dir).gap_2();
             if self.controller.load_associated_visible() {
                 let label = SharedString::from(self.controller.offer_associated_label());
                 buttons = buttons.child(
                     div()
                         .id("load-associated")
+                        .role(accesskit::Role::Button)
+                        .aria_label(label.clone())
                         .px_2()
                         .py_1()
+                        .rounded_sm()
                         .border_1()
                         .border_color(border)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .active(move |s| s.bg(pressed))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _ev, _w, cx| {
@@ -659,10 +678,16 @@ impl Render for AssociationOfferView {
                 buttons = buttons.child(
                     div()
                         .id("load-from-directory")
+                        .role(accesskit::Role::Button)
+                        .aria_label(label.clone())
                         .px_2()
                         .py_1()
+                        .rounded_sm()
                         .border_1()
                         .border_color(border)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .active(move |s| s.bg(pressed))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _ev, _w, cx| {
@@ -677,10 +702,16 @@ impl Render for AssociationOfferView {
             buttons = buttons.child(
                 div()
                     .id("dismiss-association")
+                    .role(accesskit::Role::Button)
+                    .aria_label(dismiss_label.clone())
                     .px_2()
                     .py_1()
+                    .rounded_sm()
                     .border_1()
                     .border_color(border)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .active(move |s| s.bg(pressed))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _ev, _w, cx| {

@@ -13,6 +13,7 @@ impl EditorPanel {
         let suggestions = self.fix_suggestions.as_ref()?;
         let roles = active_theme(cx).roles;
         let title = self.tr("spelling-fix-suggestions", cx);
+        let hover = colour_to_rgba(roles.hover());
         let rows = suggestions
             .rows
             .iter()
@@ -29,12 +30,20 @@ impl EditorPanel {
                     .items_center()
                     .h(px(ROW_HEIGHT))
                     .px(px(ROW_INSET))
+                    .cursor_pointer()
                     .when(current, |row| {
                         row.aria_active_descendant()
                             .bg(colour_to_rgba(roles.accent()))
                             .text_color(colour_to_rgba(roles.on_accent()))
                     })
-                    .child(SharedString::from(word.clone()))
+                    .when(!current, |row| row.hover(move |s| s.bg(hover)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .truncate()
+                            .child(SharedString::from(word.clone())),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.take_fix_suggestion(index, window, cx);
                     }))
@@ -46,6 +55,8 @@ impl EditorPanel {
             .aria_label(title.clone())
             .track_focus(&self.fix_suggestions_focus)
             .w(px(LIST_WIDTH))
+            .max_h(px(ROW_HEIGHT * 8.0))
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .children(rows)

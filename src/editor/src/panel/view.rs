@@ -195,11 +195,14 @@ fn tool_frame(
         .items_center()
         .justify_center()
         .rounded(px(ThemeMetrics::RADIUS))
+        .border_1()
+        .border_color(if high_contrast && enabled && checked {
+            colour_to_rgba(roles.accent())
+        } else {
+            gpui::rgba(0x0000_0000)
+        })
         .when(checked && enabled, |el| {
             el.bg(colour_to_rgba(roles.select()))
-        })
-        .when(high_contrast && enabled && checked, |el| {
-            el.border_1().border_color(colour_to_rgba(roles.accent()))
         });
     if !enabled {
         return base;
@@ -211,7 +214,7 @@ fn tool_frame(
         .hover(move |s| {
             let s = s.bg(colour_to_rgba(hover));
             if high_contrast && !checked {
-                s.border_1().border_color(colour_to_rgba(line))
+                s.border_color(colour_to_rgba(line))
             } else {
                 s
             }
@@ -727,7 +730,7 @@ impl EditorPanel {
                 div()
                     .absolute()
                     .top(px(0.0))
-                    .left(px(6.0))
+                    .end_for(self.layout_dir.flipped(), px(6.0))
                     .px(px(4.0))
                     .bg(colour_to_rgba(roles.field()))
                     .text_color(colour_to_rgba(roles.muted()))
@@ -792,6 +795,7 @@ impl EditorPanel {
                         .flex_col()
                         .gap(px(2.0))
                         .flex_grow(1.0)
+                        .min_w_0()
                         .when(!problem.is_empty(), |el| {
                             el.child(
                                 div()

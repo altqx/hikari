@@ -821,6 +821,8 @@ impl Render for TimingAssistantView {
                     .child(
                         div()
                             .id("assistant-position")
+                            .flex_none()
+                            .whitespace_nowrap()
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(i18n.format("time-shift-line-of", &args)),
                     )
@@ -828,7 +830,7 @@ impl Render for TimingAssistantView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_left()
+                            .text_align_by(&line.style)
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -839,7 +841,7 @@ impl Render for TimingAssistantView {
             .child(
                 div()
                     .p(px(6.0))
-                    .text_left()
+                    .text_align_by(&line.text)
                     .bg(colour_to_rgba(roles.field()))
                     .border_1()
                     .border_color(line_c)

@@ -1,13 +1,14 @@
 use gpui::{
     AnyElement, App, Div, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, PathBuilder, Rgba, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Sizable as _, Size};
 use hikari_fonts::{PickerResolution, PickerResolutionKind};
 use hikari_shell::controls::{CONTROL_HEIGHT, ControlColours, icon_element, over, rgba};
 use hikari_shell::style_preview::{StyleSample, style_preview};
+use hikari_shell::{LocaleDirectionExt as _, program_direction};
 use hikari_subtitle::{StyleValues, decode_style};
 
 use crate::collector_view::{BODY_TEXT_PX, tr, tr_args};
@@ -161,7 +162,21 @@ pub(crate) fn body_input(state: &Entity<InputState>, cx: &App) -> Input {
 }
 
 pub(crate) fn check_glyph(colour: Rgba) -> impl IntoElement {
-    div().text_color(colour).text_size(px(12.0)).child("✓")
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let mut path = PathBuilder::stroke(px(1.6));
+            let o = bounds.origin;
+            path.move_to(point(o.x + px(2.0), o.y + px(6.5)));
+            path.line_to(point(o.x + px(5.0), o.y + px(9.5)));
+            path.line_to(point(o.x + px(10.5), o.y + px(3.0)));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, colour);
+            }
+        },
+    )
+    .size(px(12.0))
+    .flex_shrink_0()
 }
 
 pub(crate) fn resolution_note(
@@ -218,11 +233,12 @@ pub(crate) fn segmented(
     cx: &App,
 ) -> Div {
     let c = ControlColours::active(cx);
+    let dir = program_direction(cx);
     let last = labels.len().saturating_sub(1);
     let hover = over(c.hover, Some(c.raised));
     let mut row = div()
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .h(px(CONTROL_HEIGHT))
         .rounded(px(4.0))
         .border_1()
@@ -240,8 +256,11 @@ pub(crate) fn segmented(
                 .justify_center()
                 .px(px(12.0))
                 .when_some(segment_width, |el, w| el.w(px(w)))
-                .when(index < last, |el| {
+                .when(index < last && !dir.is_rtl(), |el| {
                     el.border_r_1().border_color(rgba(c.control))
+                })
+                .when(index < last && dir.is_rtl(), |el| {
+                    el.border_l_1().border_color(rgba(c.control))
                 })
                 .bg(rgba(if on { c.select } else { c.raised }))
                 .text_color(rgba(if !enabled { c.disabled } else { c.text }))
@@ -251,7 +270,7 @@ pub(crate) fn segmented(
                         .hover(move |s| s.bg(rgba(hover)))
                         .on_click(move |_, window, cx| on_pick(index, window, cx))
                 })
-                .child(div().truncate().child(label.clone())),
+                .child(div().min_w_0().truncate().child(label.clone())),
         );
     }
     row

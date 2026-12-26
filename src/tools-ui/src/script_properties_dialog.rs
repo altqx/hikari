@@ -969,11 +969,9 @@ impl Render for ScriptPropertiesDialogView {
                 ]
             })
         });
-        let mut layout = DialogLayout::new(WIDTH).fit_width();
-        if file_data.is_some() {
-            layout = layout.scrolls(&self.scroll);
-        }
-        layout
+        DialogLayout::new(WIDTH)
+            .fit_width()
+            .scrolls(&self.scroll)
             .child(credits)
             .child(more)
             .children(file_data.into_iter().flatten())

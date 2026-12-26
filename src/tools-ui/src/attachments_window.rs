@@ -20,10 +20,10 @@ use hikari_shell::controls::{Button, ControlColours, ScrollBar, rgba};
 use hikari_shell::{
     CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, DocumentSessionChanged,
     DocumentSessionEntity, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter,
-    I18nHandle, LastDirMemory, LogSeverity, MessageBoxSpec, MessageChoice, MessageChoiceRole,
-    MessageHost, Need, NoticeSeverity, OpenFileRequest, OpenFolderRequest, SaveFileRequest,
-    SettingsHandle, WindowDocumentChanged, WorkspaceHandle, command_window, is_shell_window_open,
-    log_notice, open_dialog_window,
+    I18nHandle, LastDirMemory, LocaleDirectionExt as _, LogSeverity, MessageBoxSpec, MessageChoice,
+    MessageChoiceRole, MessageHost, Need, NoticeSeverity, OpenFileRequest, OpenFolderRequest,
+    SaveFileRequest, SettingsHandle, WindowDocumentChanged, WorkspaceHandle, command_window,
+    is_shell_window_open, log_notice, open_dialog_window, program_direction,
 };
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use serde_json::json;
@@ -707,6 +707,7 @@ impl AttachmentsWindow {
     }
 
     fn render_header(&self, c: &ControlColours, cx: &App) -> AnyElement {
+        let dir = program_direction(cx);
         let label = |id: &str| {
             div()
                 .type_role(TypeRole::SMALL, cx)
@@ -717,10 +718,11 @@ impl AttachmentsWindow {
             .flex_none()
             .w_full()
             .h(px(HEADER_HEIGHT))
-            .pl(px(PAD_LEFT))
-            .pr(px(PAD_RIGHT))
+            .ps_for(dir, px(PAD_LEFT))
+            .pe_for(dir, px(PAD_RIGHT))
             .pt(px(1.0))
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(COLUMN_GAP))
             .bg(rgba(c.raised))
@@ -728,7 +730,11 @@ impl AttachmentsWindow {
             .border_color(rgba(c.line))
             .child(label("attachments-name").flex_1())
             .child(label("attachments-type").w(px(COLUMN_WIDTH)))
-            .child(label("attachments-size").w(px(COLUMN_WIDTH)))
+            .child(
+                label("attachments-size")
+                    .w(px(COLUMN_WIDTH))
+                    .text_align_for(dir.flipped()),
+            )
             .into_any_element()
     }
 
@@ -740,6 +746,7 @@ impl AttachmentsWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let chosen = self
             .model
             .as_ref()
@@ -751,6 +758,7 @@ impl AttachmentsWindow {
         } else {
             "attachments-graphic"
         };
+        let hover = rgba(c.hover);
         div()
             .id(("attachment-row", index))
             .role(Role::ListItem)
@@ -759,12 +767,15 @@ impl AttachmentsWindow {
             .flex_none()
             .w_full()
             .h(px(ROW_HEIGHT))
-            .pl(px(PAD_LEFT))
-            .pr(px(PAD_RIGHT))
+            .ps_for(dir, px(PAD_LEFT))
+            .pe_for(dir, px(PAD_RIGHT))
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(COLUMN_GAP))
+            .cursor_pointer()
             .when(chosen, |row| row.bg(rgba(c.select)))
+            .when(!chosen, |row| row.hover(move |s| s.bg(hover)))
             .child(
                 div()
                     .flex_1()
@@ -773,8 +784,14 @@ impl AttachmentsWindow {
                     .whitespace_nowrap()
                     .child(elide_middle(&row.name, name_width, window, cx)),
             )
-            .child(div().w(px(COLUMN_WIDTH)).child(tr(cx, kind)))
-            .child(div().w(px(COLUMN_WIDTH)).child(data_size(row.size)))
+            .child(div().w(px(COLUMN_WIDTH)).flex_none().child(tr(cx, kind)))
+            .child(
+                div()
+                    .w(px(COLUMN_WIDTH))
+                    .flex_none()
+                    .text_align_for(dir.flipped())
+                    .child(data_size(row.size)),
+            )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 this.choose(index, event.modifiers(), cx);

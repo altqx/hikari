@@ -1133,12 +1133,15 @@ impl FontPickerView {
                     .flex()
                     .items_center()
                     .px(px(6.0))
-                    .truncate()
                     .when(family == unlisted, |el| el.bg(rgba(c.select)))
                     .hover(move |s| s.bg(rgba(c.hover)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.pick(picked.clone(), cx)))
-                    .child(tr_arg(cx, "fonts-use-anyway", &unlisted)),
+                    .child(div().min_w_0().truncate().child(tr_arg(
+                        cx,
+                        "fonts-use-anyway",
+                        &unlisted,
+                    ))),
             );
         }
         frame.into_any_element()
@@ -1253,7 +1256,9 @@ impl Render for FontPickerView {
             window,
             cx,
         )
-        .w(px(236.0))
+        .flex_1()
+        .min_w(px(140.0))
+        .max_w(px(260.0))
         .pl(px(28.0))
         .child(div().absolute().left(px(7.0)).top(px(4.0)).when_some(
             icon_element("search", 14.0, c.muted, false, window, cx),
@@ -1319,7 +1324,7 @@ impl Render for FontPickerView {
         let toolbar = div()
             .mt(px(6.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .child(search)

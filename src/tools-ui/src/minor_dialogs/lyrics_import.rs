@@ -510,7 +510,11 @@ impl Render for LyricsImportDialog {
             .when(can_import, |d| {
                 d.children(form_cells(
                     tr(cx, "documents-format"),
-                    div().text_color(p.muted).child(self.format_text(cx)),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(p.muted)
+                        .child(self.format_text(cx)),
                     cx,
                 ))
             })
@@ -570,6 +574,7 @@ impl Render for LyricsImportDialog {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap(px(6.0))

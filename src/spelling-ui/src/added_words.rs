@@ -11,8 +11,8 @@ use hikari_shell::controls::{
     Button, CheckBox, ControlColours, ScrollBar, TextField, rgba, scroll_area,
 };
 use hikari_shell::{
-    AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, Modality, dialog_body,
-    dialog_window_handle, show_dialog_window,
+    AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
+    Modality, dialog_body, dialog_window_handle, show_dialog_window,
 };
 
 use crate::controller::SpellingServiceEntity;
@@ -164,11 +164,13 @@ impl Render for AddedWordsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let list = self.render_list(cx);
+        let dir = hikari_shell::program_direction(cx);
         let content = program_text(div(), cx)
             .id("spell-added-words-dialog")
             .flex()
             .flex_col()
             .gap(px(8.0))
+            .text_align_for(dir)
             .text_color(rgba(c.text))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {

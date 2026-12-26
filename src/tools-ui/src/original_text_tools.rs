@@ -7,7 +7,8 @@ use gpui::{
 use hikari_shell::controls::ToolButton;
 use hikari_shell::{
     CommandRegistry, ContextMenuSpec, HotkeyWindow, I18nEntity, KeymapHandle, LiteralMenuItem,
-    MenuItem, open_button_shortcut_gesture, show_context_menu, update_context_menu,
+    LocaleDirectionExt as _, MenuItem, open_button_shortcut_gesture, program_direction,
+    show_context_menu, update_context_menu,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
@@ -206,12 +207,17 @@ impl OriginalTextTools {
         if room.is_some_and(|room| room + 0.5 < BUTTONS_WIDTH) {
             return self.more_button(i18n, cx);
         }
+        let dir = program_direction(cx);
         let texts = i18n.read(cx);
-        let mut row = div().flex().flex_row().items_center().gap(px(SPACING));
+        let mut row = div()
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(SPACING));
         for tool in OriginalTool::ALL {
             let button = tool.button(texts, cx);
             row = if tool == OriginalTool::Unconfirmed {
-                row.child(div().ml(px(SPACING)).child(button))
+                row.child(div().ms_for(dir, px(SPACING)).child(button))
             } else {
                 row.child(button)
             };

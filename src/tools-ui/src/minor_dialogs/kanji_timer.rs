@@ -781,12 +781,7 @@ impl KanjiTimerDialog {
             return frame.child(
                 empty_notes(p.muted)
                     .child(text)
-                    .children(tags.map(|text| div().type_role(TypeRole::SMALL, cx).child(text)))
-                    .child(
-                        div()
-                            .type_role(TypeRole::SMALL, cx)
-                            .child(tr(cx, "karaoke-pairs-of-romaji-and-kanji")),
-                    ),
+                    .children(tags.map(|text| div().type_role(TypeRole::SMALL, cx).child(text))),
             );
         }
         let bar = self.pair_scroll.0.borrow().base_handle.clone();
@@ -815,7 +810,7 @@ impl KanjiTimerDialog {
                 div()
                     .absolute()
                     .top_0()
-                    .right_0()
+                    .end_for(program_direction(cx), px(0.0))
                     .h_full()
                     .child(ScrollBar::vertical("kanjiPairsBar", &bar)),
             )
@@ -839,6 +834,7 @@ impl KanjiTimerDialog {
             .flex_col()
             .items_center()
             .justify_center()
+            .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.act(window, cx, |timer| timer.click_syllable(index));
             }))
@@ -905,6 +901,7 @@ impl KanjiTimerDialog {
                     .flex_col()
                     .items_center()
                     .justify_center()
+                    .when(!blank, |d| d.cursor_pointer())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.act(window, cx, |timer| {
                             if let (false, Some(last)) = (blank, last_character) {
@@ -960,6 +957,7 @@ impl KanjiTimerDialog {
                     .flex()
                     .items_center()
                     .whitespace_nowrap()
+                    .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.act(window, cx, |timer| timer.click_syllable(index));
                     }))
@@ -983,6 +981,7 @@ impl KanjiTimerDialog {
                     .border_color(gpui::transparent_black())
                     .rounded(px(1.0))
                     .type_role(KANJI_TEXT, cx)
+                    .cursor_pointer()
                     .hover(|s| s.bg(p.raised).border_color(accent).text_color(p.text))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.act(window, cx, |timer| timer.click_character(index));
@@ -1386,13 +1385,11 @@ impl KanjiTimerDialog {
                 tr(cx, "karaoke-choose-the-romaji-and-kanji")
             };
             return column.child(
-                list_frame(cx).relative().w_full().flex_1().child(
-                    empty_notes(p.muted).child(text).child(
-                        div()
-                            .type_role(TypeRole::SMALL, cx)
-                            .child(tr(cx, "karaoke-a-pair-s-syllables-and")),
-                    ),
-                ),
+                list_frame(cx)
+                    .relative()
+                    .w_full()
+                    .flex_1()
+                    .child(empty_notes(p.muted).child(text)),
             );
         };
         let seconds = tr_args(

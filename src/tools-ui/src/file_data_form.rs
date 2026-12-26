@@ -481,6 +481,7 @@ impl FileDataForm {
             .px(px(6.0))
             .min_h(px(ROW_HEIGHT))
             .rounded(px(RADIUS))
+            .cursor_pointer()
             .when(chosen, |row| row.bg(rgba(c.select)))
             .when(!chosen, |row| row.hover(move |s| s.bg(rgba(hover))))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -503,6 +504,8 @@ impl FileDataForm {
             )
             .child(
                 div()
+                    .flex_none()
+                    .whitespace_nowrap()
                     .type_role(TypeRole::SMALL, cx)
                     .text_color(rgba(c.muted))
                     .child(delay_name.clone()),

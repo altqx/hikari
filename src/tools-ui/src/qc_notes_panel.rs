@@ -20,7 +20,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, LastDirMemory,
-    OpenFileRequest, QcMarks, SaveFileRequest, active_theme, ensure_default_extension,
+    LocaleDirectionExt as _, OpenFileRequest, QcMarks, SaveFileRequest, active_theme,
+    ensure_default_extension,
 };
 use hikari_theme::{Colour, IconBridge, TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::qc_notes::{
@@ -885,23 +886,27 @@ pub(crate) struct FilterChip {
 impl RenderOnce for FilterChip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let dir = hikari_shell::program_direction(cx);
         let hover = over(c.hover, Some(self.base));
         let pressed = over(c.pressed, Some(self.base));
         let on_click = self.on_click;
         div()
             .id(self.id)
+            .role(gpui::accesskit::Role::Button)
+            .aria_label(self.text.clone())
             .relative()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(5.0))
             .h(px(CONTROL_HEIGHT))
-            .pl(px(8.0))
-            .pr(px(6.0))
+            .ps_for(dir, px(8.0))
+            .pe_for(dir, px(6.0))
             .rounded(px(CONTROL_HEIGHT / 2.0))
             .bg(rgba(self.base))
             .border_1()
             .border_color(rgba(if self.on { c.accent } else { c.control }))
+            .cursor_pointer()
             .hover(move |s| s.bg(rgba(hover)))
             .active(move |s| s.bg(rgba(pressed)))
             .on_click(move |event, window, cx| on_click(event, window, cx))
@@ -909,7 +914,7 @@ impl RenderOnce for FilterChip {
                 d.child(
                     div()
                         .absolute()
-                        .left(px(3.0))
+                        .end_for(dir.flipped(), px(3.0))
                         .top(px((CONTROL_HEIGHT - 4.0) / 2.0 - 1.0))
                         .size(px(4.0))
                         .rounded_full()

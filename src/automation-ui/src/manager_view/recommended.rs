@@ -480,7 +480,7 @@ impl RecommendedView {
                     row.bg(rgba(c.select)).child(
                         div()
                             .absolute()
-                            .left_0()
+                            .end_for(dir.flipped(), px(0.0))
                             .top_0()
                             .bottom_0()
                             .w(px(3.0))

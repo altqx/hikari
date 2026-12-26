@@ -13,9 +13,9 @@ use hikari_document::{
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{FileStore, WindowId, ids};
 use hikari_shell::{
-    FileDialogRole, FileFilter, LastDirMemory, OpenFileRequest, active_theme, all_files_filter,
-    audio_filters, colour_to_rgba, keyframes_filters, subtitles_filters, timecodes_filters,
-    video_filters,
+    FileDialogRole, FileFilter, LastDirMemory, LocaleDirectionExt as _, OpenFileRequest,
+    active_theme, all_files_filter, audio_filters, colour_to_rgba, keyframes_filters,
+    program_direction, subtitles_filters, timecodes_filters, video_filters,
 };
 use hikari_subtitle::LineId;
 use hikari_task_pool::TaskPool;
@@ -1931,8 +1931,10 @@ impl Render for InlineBannerBarView {
             InlineBarSeverity::Info => colour_to_rgba(roles.accent()),
         };
         let fg = colour_to_rgba(roles.text());
+        let dir = program_direction(cx);
         let mut row = div()
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(ThemeMetrics::SPACING[2]))
             .px(px(ThemeMetrics::SPACING[2]))
@@ -1941,10 +1943,12 @@ impl Render for InlineBannerBarView {
             .border_b_1()
             .border_color(border)
             .text_color(fg)
-            .child(div().flex_1().child(self.text.clone()));
+            .child(div().flex_1().min_w_0().child(self.text.clone()));
         for action in &self.actions {
             row = row.child(
                 div()
+                    .flex_none()
+                    .whitespace_nowrap()
                     .px(px(ThemeMetrics::SPACING[1]))
                     .rounded(px(ThemeMetrics::RADIUS))
                     .child(action.clone()),

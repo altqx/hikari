@@ -9,13 +9,14 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::{
-    AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, Modality,
-    WorkspaceHandle,
+    AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
+    Modality, WorkspaceHandle,
     controls::{
         Button, CONTROL_HEIGHT, CheckBox, ComboPopupList, ControlColours, FieldLook, field_frame,
         paint_chevron, rgba,
     },
-    dialog_body, dialog_window_handle, post_notice, show_dialog_window, with_text_menu,
+    dialog_body, dialog_window_handle, post_notice, program_direction, show_dialog_window,
+    with_text_menu,
 };
 
 use crate::catalog_window::FontsFromSubtitlesState;
@@ -107,19 +108,21 @@ impl FontsFromSubtitlesView {
     }
 }
 
-fn grid_row(label: Option<String>, content: impl IntoElement) -> gpui::Div {
+fn grid_row(label: Option<String>, content: impl IntoElement, cx: &App) -> gpui::Div {
+    let dir = program_direction(cx);
     div()
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_start()
         .gap(px(10.0))
         .child(
             div()
-                .w(px(64.0))
+                .min_w(px(72.0))
                 .flex_shrink_0()
                 .min_h(px(CONTROL_HEIGHT))
                 .flex()
                 .items_center()
+                .whitespace_nowrap()
                 .when_some(label, |el, label| el.child(label)),
         )
         .child(content)
@@ -150,7 +153,12 @@ impl Render for FontsFromSubtitlesView {
             let face = with_text_menu(field_frame(look, &c), &self.catalogue, window, cx)
                 .w(px(FIELD_WIDTH))
                 .pl(px(4.0))
-                .child(div().flex_1().child(body_input(&self.catalogue, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(body_input(&self.catalogue, cx)),
+                )
                 .child(
                     div()
                         .id("fonts-from-subtitles-open")
@@ -251,14 +259,15 @@ impl Render for FontsFromSubtitlesView {
             .flex_col()
             .gap(px(8.0))
             .pt(px(8.0))
-            .child(grid_row(Some(tr(cx, "fonts-catalogue")), combo))
+            .child(grid_row(Some(tr(cx, "fonts-catalogue")), combo, cx))
             .child(grid_row(
                 None,
                 note(tr(cx, "fonts-choose-a-catalogue-or-type")),
+                cx,
             ))
-            .child(grid_row(Some(tr(cx, "fonts-from-8900f0e2")), from))
-            .child(grid_row(None, replace_box))
-            .child(grid_row(None, note(hint)));
+            .child(grid_row(Some(tr(cx, "fonts-from-8900f0e2")), from, cx))
+            .child(grid_row(None, replace_box, cx))
+            .child(grid_row(None, note(hint), cx));
         let content = div()
             .id("fonts-from-subtitles-dialog")
             .flex()

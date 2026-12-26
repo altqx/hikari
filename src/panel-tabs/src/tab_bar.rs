@@ -2560,11 +2560,18 @@ impl Render for TabBarView {
                 title
             };
             let mut tab = div()
+                .flex_none()
+                .whitespace_nowrap()
+                .cursor_pointer()
                 .px_3()
                 .py_1()
-                .border_r_1()
                 .border_color(border)
                 .child(SharedString::from(label));
+            tab = if dir.is_rtl() {
+                tab.border_l_1()
+            } else {
+                tab.border_r_1()
+            };
             if current == Some(idx) {
                 tab = tab.bg(active_bg).text_color(active_fg);
             }

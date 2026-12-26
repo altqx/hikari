@@ -581,8 +581,12 @@ impl DocumentTabBar {
                         })),
                 )
             })
-            .when(tab.current && theme.theme_type.is_high_contrast(), |d| {
-                d.border_1().border_color(colour_to_rgba(roles.line()))
+            .when(theme.theme_type.is_high_contrast(), |d| {
+                d.border_1().border_color(if tab.current {
+                    colour_to_rgba(roles.line())
+                } else {
+                    gpui::rgba(0x0000_0000)
+                })
             })
             .when(!tab.current, |d| {
                 d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed))
@@ -607,7 +611,11 @@ impl DocumentTabBar {
             .when(tab.modified, |d| {
                 d.children(icon("document-modified", 16.0, ink, ink, window, cx))
             })
-            .child(SharedString::from(tab.name.clone()))
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(tab.name.clone())),
+            )
             .children(review_badge)
             .child(close)
             .tooltip(text_tooltip(tip))

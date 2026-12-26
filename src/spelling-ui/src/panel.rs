@@ -735,9 +735,10 @@ impl SpellCheckerPanel {
                     }),
             );
         }
+        let dir = self.i18n.read(cx).direction();
         program_text(div(), cx)
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
             .h(px(30.0))
@@ -1020,6 +1021,7 @@ impl SpellCheckerPanel {
         let context = format!("{}{}{}", found.before, found.text, found.after);
         let word_size = type_role_size(20.0, cx);
         let small = type_role_size(12.0, cx);
+        let dir = self.i18n.read(cx).direction();
         let word_column = div()
             .flex()
             .flex_col()
@@ -1029,13 +1031,14 @@ impl SpellCheckerPanel {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_baseline()
                     .gap(px(8.0))
                     .child(
                         div()
                             .id("spell-found-text")
                             .a11y_static_text(word_name)
+                            .min_w_0()
                             .text_size(word_size)
                             .line_height(UiFont::current(cx).text_line_height(word_size, cx))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -1068,17 +1071,18 @@ impl SpellCheckerPanel {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(small)
                             .text_color(rgba(c.muted))
                             .child(replace_with.clone()),
                     )
                     .child(
-                        div().flex_1().child(
+                        div().flex_1().min_w_0().child(
                             TextField::new("spell-replacement", &replacement)
                                 .height(CONTROL_HEIGHT)
                                 .aria_label(replace_with),
@@ -1121,7 +1125,7 @@ impl SpellCheckerPanel {
                         el.bg(rgba(c.select)).child(
                             div()
                                 .absolute()
-                                .left_0()
+                                .end_for(dir.flipped(), px(0.0))
                                 .top_0()
                                 .bottom_0()
                                 .w(px(3.0))
@@ -1144,7 +1148,7 @@ impl SpellCheckerPanel {
                             cx.notify();
                         }),
                     )
-                    .child(text),
+                    .child(div().flex_1().min_w_0().truncate().child(text)),
             );
         }
         let suggestions = Self::holds_actions(div(), cx)
@@ -1225,7 +1229,7 @@ impl SpellCheckerPanel {
         if layout.stacked {
             let lookup = div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .gap(px(COLUMN_GAP))
                 .flex_1()
                 .min_h(px(layout.lookup_height))
@@ -1238,7 +1242,7 @@ impl SpellCheckerPanel {
                 .child(actions.w_full())
                 .into_any_element();
         }
-        body.flex_row()
+        body.flex_row_for(dir)
             .gap(px(COLUMN_GAP))
             .child(word_column)
             .child(suggestions)
@@ -1357,7 +1361,7 @@ impl Render for SpellCheckerPanel {
                     div()
                         .absolute()
                         .top_0()
-                        .left_0()
+                        .end_for(dir.flipped(), px(0.0))
                         .h(px(2.0))
                         .w(relative(progress.min(1.0)))
                         .bg(rgba(c.accent)),
