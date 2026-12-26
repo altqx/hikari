@@ -89,11 +89,11 @@ grid-by-wraps = Według łamań wierszy
 
 grid-typesetting = Typesetting
 
-grid-interpolate-across-lines = Interpoluj między wierszami…
+grid-interpolate-across-lines = Interpoluj między linijkami…
 
-grid-select-at-least-three-lines = Zaznacz co najmniej trzy wiersze: pierwszy, ostatni i wiersze między nimi.
+grid-select-at-least-three-lines = Zaznacz co najmniej trzy linijki: pierwszą, ostatnią i linijki między nimi.
 
-grid-fills-the-lines-between-the = Wypełnia wiersze między pierwszym a ostatnim zaznaczonym wierszem wartościami tagów pośrednimi między ich wartościami
+grid-fills-the-lines-between-the = Interpoluje wartości tagów na linijkach między pierwszą a ostatnią zaznaczoną linijką
 
 grid-swap-lines = Zamień linijki
 
@@ -152,18 +152,18 @@ grid-aegisub-folds-became-line-groups =
 
 grid-folds-were-skipped-they-overlap =
     { $count ->
-        [one] Pominięto { $count } zwinięcie: nakłada się na grupę linijek lub nie ma pary.
-        [few] Pominięto { $count } zwinięcia: nakładają się na grupę linijek lub nie mają pary.
-       *[other] Pominięto { $count } zwinięć: nakładają się na grupę linijek lub nie mają pary.
+        [one] Pominięto { $count } zwinięcie, ponieważ nakłada się na grupę linijek lub nie ma pary.
+        [few] Pominięto { $count } zwinięcia, ponieważ nakładają się na grupę linijek lub nie mają pary.
+       *[other] Pominięto { $count } zwinięć, ponieważ nakładają się na grupę linijek lub nie mają pary.
     }
 
-grid-this-would-leave-lines-outside = Niektóre linijki znalazłyby się poza swoją grupą linijek
+grid-this-would-leave-lines-outside = Pozostawiłoby to linijki poza ich grupą linijek
 
 grid-nothing-was-changed = Nic nie zostało zmienione.
 
-grid-this-would-break-the-line = To rozbiłoby grupę linijek “{ $arg1 }”.
+grid-this-would-break-the-line = To rozbiłoby grupę linijek „{ $arg1 }”.
 
-grid-nothing-was-changed-remove-the = Nic nie zostało zmienione. Usuń grupę (jej linijka opisu zostanie usunięta) i spróbuj ponownie lub anuluj.
+grid-nothing-was-changed-remove-the = Nic nie zostało zmienione. Usunięcie grupy usuwa jej linijkę opisu. Usuń ją i spróbuj ponownie lub anuluj.
 
 grid-cancel = Anuluj
 
@@ -207,6 +207,8 @@ grid-end-time = Czas końcowy
 
 grid-actor = Aktor
 
+grid-speaker = Mówca
+
 grid-left-margin = Margines lewy
 
 grid-right-margin = Margines prawy
@@ -214,6 +216,50 @@ grid-right-margin = Margines prawy
 grid-vertical-margin = Margines pionowy
 
 grid-effect = Efekt
+
+# A Line's place in the work, a column of .hss files with the five values below
+grid-status = Status
+
+grid-status-draft = Szkic
+
+grid-status-translated = Przetłumaczona
+
+grid-status-edited = Po korekcie
+
+grid-status-checked = Sprawdzona
+
+grid-status-final = Gotowa
+
+# The menu with a line's speaker, status, forced and sound description marks, in .hss files
+grid-line-details = Szczegóły linijki
+
+grid-speaker-ask = Mówca…
+
+grid-set-speaker = Ustaw mówcę
+
+grid-line-speaker = Kto wypowiada zaznaczone linijki. Pozostaw puste, aby użyć aktora.
+
+# A subtitle that is shown even with subtitles turned off
+grid-forced = Wymuszona
+
+# A line that describes a sound, for viewers who can't hear it
+grid-sound-description = Opis dźwięku
+
+grid-show-only = Pokaż tylko
+
+grid-show-all-lines = Pokaż wszystkie linijki
+
+# $values: the statuses that are shown, such as "Draft, Edited"
+grid-shown-statuses = Status: { $values }
+
+# $values: the speakers whose lines are shown
+grid-shown-speakers = Mówca: { $values }
+
+# $filter: one of the two texts above
+grid-stop-showing-only = Wyłącz „{ $filter }”
+
+# The kanji line of a karaoke block, before its style's name
+grid-karaoke-kanji = Kanji
 
 grid-text-de40cea7 = Tekst
 
@@ -225,7 +271,7 @@ grid-text-into-translation = Tekst do tłumaczenia
 
 grid-start-tag-block = Początkowy blok tagów
 
-grid-clip-clip-or-iclip = Przycięcie (\clip lub \iclip)
+grid-clip-clip-or-iclip = Wycinek (\clip lub \iclip)
 
 grid-only-these-tags = Tylko te tagi
 
@@ -243,6 +289,16 @@ grid-qc-note-s =
         [few] { $count } notatki QC
        *[other] { $count } notatek QC
     }
+
+grid-note-s =
+    { $count ->
+        [one] { $count } notatka
+        [few] { $count } notatki
+       *[other] { $count } notatek
+    }
+
+# Said for a line that belongs to an included file
+grid-read-only = tylko do odczytu
 
 grid-marked-by = oznaczone przez { $arg1 }
 
@@ -290,6 +346,9 @@ grid-line-wraps = Łamania wierszy
 
 grid-fold-generated-lines = Zwijaj wygenerowane linijki
 
+# A switch in the Grid's header, on while the lines that templates, graphs and effects make are shown
+grid-show-generated-lines = Pokaż wygenerowane linijki
+
 grid-generated-lines =
     { $count ->
         [one] { $count } wygenerowana linijka
@@ -297,21 +356,24 @@ grid-generated-lines =
        *[other] { $count } wygenerowanych linijek
     }
 
+# In the Text cell of a generated line that has no words
+grid-drawing = Rysunek
+
 grid-folded = zwinięte
 
 grid-unfolded = rozwinięte
 
-grid-paste-the-clipboard-into-these-a30b0dbe = Wklej schowek do tych kolumn zaznaczonej linijki:
+grid-paste-the-clipboard-into-these-a30b0dbe = Wklej do tych kolumn zaznaczonej linijki
 
-grid-paste-the-clipboard-into-these-bf955ccc = Wklej schowek do tych kolumn zaznaczonych linijek ({ $arg1 }):
+grid-paste-the-clipboard-into-these-bf955ccc = Wklej do tych kolumn { $arg1 } zaznaczonych linijek
 
 grid-columns-to-copy-from-the-e239d240 = Kolumny do skopiowania z zaznaczonej linijki
 
-grid-columns-to-copy-from-the-3dde3264 = Kolumny do skopiowania z zaznaczonych linijek ({ $arg1 })
+grid-columns-to-copy-from-the-3dde3264 = Kolumny do skopiowania z { $arg1 } zaznaczonych linijek
 
 grid-tags = Tagi
 
-grid-paste-puts-each-tag-into = Wklejanie umieszcza każdy tag w bloku początkowym, zastępując ten sam tag.
+grid-paste-puts-each-tag-into = Wklejanie umieszcza każdy tag w bloku początkowym i zastępuje istniejący tag tego samego rodzaju.
 
 grid-select-all = Zaznacz wszystko
 
@@ -337,7 +399,11 @@ grid-seconds = Sekundy
 
 grid-unit = Jednostka
 
-grid-frames-need-a-video = Klatki wymagają wideo.
+grid-frames-need-a-video = Wymaga otwartego wideo.
+
+grid-save-audio-of-selected-lines = Zapisz audio zaznaczonych linijek…
+
+grid-snap-to-the-scene = Przyklej do sceny
 
 grid-error-s =
     { $count ->
@@ -397,3 +463,44 @@ grid-as-karaoke = Jako karaoke
 grid-by-karaoke-syllables = Według sylab karaoke
 
 grid-keep-layout = Zachowaj układ
+
+grid-open-a-subtitle-file-to-start = Otwórz plik napisów, aby rozpocząć edycję.
+
+grid-clear-or-adjust-the-active-filter = Wyczyść lub dostosuj aktywny filtr, aby wyświetlić linijki.
+
+# $name is a branch, a tag or a commit
+grid-marks-since = Znaczniki: { $name }
+grid-stop-marks-since = Oznaczaj zmiany od ostatniego commitu zamiast { $name }
+
+# At the end of a line in a .hss while its template, graph or effect runs
+grid-making-lines = Generowanie…
+
+# At the end of a line in a .hss after the user stopped its template, graph or effect
+grid-stopped-making-lines = Zatrzymano
+
+# At the end of a line in a .hss: how many lines were made from it, and what made them, as in “52 · template syl”
+grid-made-lines = { $count } · { $by }
+
+# At the end of a line in a .hss when no lines could be made from it. $reason is a short sentence
+grid-couldnt-make-lines = ! { $reason }
+
+# Tooltip of a line's generated lines after their eye was closed
+grid-hidden-in-the-preview = Ukryte na podglądzie; nadal uwzględniane w eksporcie
+
+# In the menu of a generated line that was changed by hand
+grid-undo-this-change = Cofnij tę zmianę
+
+# What made lines, after their number. $class is a template keyword such as “syl”
+grid-made-by-template = szablon { $class }
+
+grid-made-by-graph = graf { $name }
+
+grid-made-by-gradient = gradient
+
+grid-made-by-layers = warstwy
+
+grid-made-by-frames = klatki
+
+grid-made-by-motion = ruch
+
+grid-ask-ai-about-selection = Zapytaj AI o zaznaczenie…
