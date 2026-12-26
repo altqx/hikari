@@ -4,7 +4,7 @@
 
 <h1 align="center">HikariSub</h1>
 
-<p align="center">A subtitle editor for timing, translating, typesetting and karaoke, with a frame-accurate video player, Projects, plugins and Hikari AI.</p>
+<p align="center">A subtitle editor for timing, translating, typesetting, karaoke and MKV muxing, with a frame-accurate video player, Projects, Git source control, WebAssembly plugins and Hikari AI.</p>
 
 <p align="center"><a href="https://hikarisub.org">Website and user guide</a></p>
 
@@ -15,7 +15,7 @@
 </picture>
 <p align="center"><sub><i>Sprite Fright</i> © Blender Foundation, <a href="https://studio.blender.org/films/sprite-fright/">studio.blender.org</a>, CC BY 4.0 · Subtitles: Wikimedia Commons TimedText contributors, CC BY-SA 4.0</sub></p>
 
-This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the native Rust + GPUI rewrite). The latest published release is [0.1.0-beta.6](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.6). The wxWidgets app it replaces, [HikariSub legacy](https://github.com/altqx/hikari/tree/legacy) (0.0.x), is still maintained.
+This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.9`, the native Rust + GPUI rewrite). The latest published release is [0.1.0-beta.8](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.8). The wxWidgets app it replaces, [HikariSub legacy](https://github.com/altqx/hikari/tree/legacy) (0.0.x), is still maintained.
 
 ## Features
 
@@ -27,7 +27,7 @@ This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the nati
         <source media="(prefers-color-scheme: light)" srcset="docs/readme/projects-light.webp">
         <img src="docs/readme/projects-dark.webp" alt="The Explorer panel showing a show folder with an episode group open beside the video">
       </picture>
-      <p>Projects: open a folder and its subtitles, fonts, catalogues, presets and scripts are shared by everyone who opens it. The Explorer panel lists its files.</p>
+      <p>Projects: open a folder and its subtitles, <code>.hss</code> source files, fonts, catalogues, presets and scripts are shared by everyone who opens it, with Explorer and built-in Git Source control side bars.</p>
     </td>
     <td width="50%">
       <picture>
@@ -45,7 +45,7 @@ This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the nati
         <source media="(prefers-color-scheme: light)" srcset="docs/readme/ai-review-light.webp">
         <img src="docs/readme/ai-review-dark.webp" alt="The Agent panel thread beside the Review panel, with one change kept, one undone and one still waiting">
       </picture>
-      <p>Hikari AI works on your subtitles in threads, on your own provider or on Claude Code, Codex or an ACP agent. Every edit waits in the Review panel until you keep or undo it.</p>
+      <p>Hikari AI works on your subtitles in threads and <code>$swarm</code> multi-agent runs, on your own provider or on Claude Code, Codex or an ACP agent. Every edit waits in the Review panel, with double-<code>Esc</code> checkpoint rewind and <code>Ctrl+K</code> quick actions.</p>
     </td>
     <td width="50%">
       <picture>
@@ -53,7 +53,7 @@ This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the nati
         <source media="(prefers-color-scheme: light)" srcset="docs/readme/plugins-light.webp">
         <img src="docs/readme/plugins-dark.webp" alt="The plugin manager’s Marketplace view with the Macro chains plugin selected">
       </picture>
-      <p>Plugins add commands, panels, dialogs and node effects. Install them from the marketplace; ordinary plugins run in a sandbox and ask before they use a folder.</p>
+      <p>Sandboxed WebAssembly plugins add commands, panels, dialogs, themes, node effects and AI tools. Install them from the marketplace; permissions stay local and require approval on each machine.</p>
     </td>
   </tr>
   <tr>
@@ -81,7 +81,7 @@ This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the nati
         <source media="(prefers-color-scheme: light)" srcset="docs/readme/node-effects-light.webp">
         <img src="docs/readme/node-effects-dark.webp" alt="Node effects mode: a graph that builds a sign from its source tags and several tags, its preview on the video, and the Node panel">
       </picture>
-      <p>Node effects build karaoke and typesetting effects as a graph of nodes. Preview them on the video, compare with the source, then apply them or export them as a karaoke template.</p>
+      <p>Node effects build karaoke and typesetting effects as a graph of nodes, including procedural textures and <code>textures.image</code> tracing. Preview them on the video, compare with the source, then apply them or export them as a karaoke template.</p>
     </td>
   </tr>
   <tr>
@@ -131,7 +131,7 @@ This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the nati
         <source media="(prefers-color-scheme: light)" srcset="docs/readme/fullscreen-light.webp">
         <img src="docs/readme/fullscreen-dark.webp" alt="Full-screen playback with the player bar">
       </picture>
-      <p>A full-screen player, with libass rendering every frame.</p>
+      <p>A full-screen player, with libass or FreeType VSFilterMod rendering every frame.</p>
     </td>
   </tr>
 </table>
@@ -140,30 +140,45 @@ This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the nati
 <details>
 <summary><b>Every feature</b></summary>
 
-### Projects and windows
+### Projects, accounts and windows
 
-- Open a folder as a Project. Its `.hikari` folder keeps what a show shares: settings, fonts, dictionary words, style and font catalogues, layouts, presets, scripts, plugin settings and AI keys. A Project that brings scripts asks you to trust it first.
+- Open a folder as a Project. Its `.hikari` folder keeps what a show shares: settings, fonts, dictionary words, style and font catalogues, layouts, presets, scripts, plugin settings, skills and AI keys. A Project that brings scripts asks you to trust it first.
 - The Explorer panel opens, renames, trashes and adds subtitle files in the Project.
 - Several windows, each with its own tabs, panels, layout, video and audio. Sessions bring every window back.
 - Side bars at the window's edges: AI on the left, tools on the right.
 - Five built-in layouts and your own saved ones, which you can lock. A tab's layout is also kept in the ASS file.
+- Optional **HikariSub Accounts** ([docs/accounts.md](docs/accounts.md)): sign in with GitHub for opt-in Settings Sync (settings, shortcuts, layouts, snippets and node library, presets, personal style catalogues and plugins with per-machine approval), up to 100 Cloud saved styles in the Style manager, and browsing/cloning your GitHub repositories. Account tokens stay in the local non-roaming OS keychain; everything works offline without an account.
 
-### Files
+### Source control
 
-- Opens ASS, SSA, SRT, MicroDVD, MPL2, TMPlayer, TTML, YouTube timed text (srv3) and plain text. Saving as ASS lists what changes first.
-- Exports a copy as SRT, WebVTT, YouTube SBV, plain text, MicroDVD, MPL2, TMPlayer, TTML (IMSC1), DFXP or srv3, with a report of what each format can't carry.
+- Built-in Git through the **Source control** and **Pull requests** side bars ([docs/ux/source-control.md](docs/ux/source-control.md)), with per-line subtitle diffs, per-line conflict resolution in the Merge tab, Line history on hover and in the menu, Grid row marks against HEAD or any ref, branches and stashes.
+- Host sign-in and in-app pull or merge request review for GitHub, GitLab and Forgejo, including Checks and inline review threads.
+- **File > Clone repository…** clones any Git URL, or lists your public and (with the read-only `hikarisub-clone` GitHub App) private GitHub repositories.
+- Git and Git LFS are bundled on Windows; Linux uses the system `git`.
+
+### Files and `.hss`
+
+- Native **HikariSub Source Files (`.hss`)** ([docs/formats/hss.md](docs/formats/hss.md)): plain-text, Git-friendly subtitle source files storing lines, styles, groups, notes, karaoke blocks, templates, node graphs, effects, motion, chapters, editions and mux recipes. Generated lines update live as you edit, with per-line `[change]` overrides, `include:` for shared styles or series files, Reroll and Bake.
+- Opens `.hss`, ASS, SSA, SRT, MicroDVD, MPL2, TMPlayer, TTML, YouTube timed text (srv3) and plain text. Saving as ASS lists what changes first.
+- Exports a copy as ASS, SRT, WebVTT, YouTube SBV, plain text, MicroDVD, MPL2, TMPlayer, TTML (IMSC1), DFXP or srv3, with a report of what each format can't carry.
 - Imports word-timed lyrics (enhanced LRC, TTML, and decoded KRC and QRC) as karaoke lines.
-- Loads subtitle tracks from MKV files, compressed ones included, and extracts their attached fonts.
+- Loads subtitle tracks from MKV files, compressed ones included, and extracts their attached fonts for live preview.
 - Autosaves, a browser for them, last-session restore and crash recovery.
 - Every command can have its own shortcut, and menus show the current one.
 - Imports the settings of HikariSub legacy, with a review of conflicts and a roll back.
 - Interface in English, Korean, Polish, Tamil and Thai.
 
+### MKV muxing and chapters
+
+- **File > Mux to MKV…** ([docs/ux/mkv-mux.md](docs/ux/mkv-mux.md)) muxes video, compiled `.hss` or `.ass` subtitles, chapters, attachments and collected fonts into one MKV, with Simple and Advanced views, optional font subsetting, deterministic output, post-mux read-back checks, in-place header edits (`mkvpropedit`), Project templates, MKVToolNix `.mtxcfg` import, a persistent **Mux queue** and `hikarisub mux` for the command line.
+- **Chapters** panel and chapter editor with Matroska editions, nested chapters, per-language names and frame-snapped times.
+- MKVToolNix is bundled on Windows; Linux uses the system installation.
+
 ### Editing
 
 - A Grid with filters, line groups inside line groups, sorting, hidden columns, joins, splits, and position, alignment, line-break and case commands.
 - A Line editor with tag highlighting, a tag button strip, and characters-per-second and line-length counters.
-- Styles panel and style manager with style catalogues and a live preview.
+- Styles panel and style manager with Project, personal and Cloud style catalogues and a live preview.
 - One Find panel for this document, the open documents or a folder; select lines, resample and script properties.
 - Subtitle comparison and a reference document.
 - Hunspell spelling in every installed dictionary at once, and Harper's offline grammar check for English.
@@ -172,10 +187,15 @@ This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the nati
 
 ### Hikari AI
 
-- The Agent panel works in threads on your provider or on Claude Code, Codex or an ACP agent on your computer. It can time karaoke, typeset signs, build node effects, write scripts and plugins, search the web, use MCP tools and split work across sub-agents.
-- Every AI edit waits in the Review panel, the Grid and the Line editor until you keep or undo it. Each thread has a mode and a cost cap.
-- AI actions in the right-click menus: Rewrite, Shorten to 15 CPS, Fix spelling and grammar, Translate, and your own.
-- Agents you run yourself can edit your open files through MCP, with their edits in the Review panel too.
+- Dock-aware adaptive **AI Panel** with a collapsible **Thread Rail**, virtualized timeline, domain `@` mentions, context budget bar and multi-queue steering ([docs/ai-agent.md](docs/ai-agent.md)). Works on your own provider (OpenAI, Anthropic, Google Gemini, OpenRouter or custom OpenAI-compatible endpoints) or on Claude Code, Codex or an ACP agent.
+- **MCP `2026-07-28` server** ([docs/ai-mcp.md](docs/ai-mcp.md)) over stdio (`hikarisub --mcp`) and Streamable HTTP: progressive disclosure over 170 HA1 operations (core tools offered up front, plus 15 searchable MCP groups: `typeset`, `visual`, `fonts`, `qc`, `translate`, `karaoke`, `timing`, `automation`, `hss`, `effects`, `plugins`, `git`, `media`, `workspace`, `app`), live `hikari://` resources and `hikari://spec/*` reference docs, plus MCP Tasks for async media operations (video/audio inspect, cut-and-mux and dual-renderer `burn_clip`).
+- **9 bundled SEP-2640 Skills** ([docs/ai-skills.md](docs/ai-skills.md)): `bulk-code-edit`, `episode-swarm`, `fonts-and-typography`, `hss-authoring`, `karaoke-templater`, `node-editor`, `translation`, `typesetting` and `video-cut-mux-burn`, alongside user and Project skills.
+- Sandboxed zero-IO **`document_script`** (Code Mode) for bulk JS/TS document edits with `dry_run` preview, plus structured `hss_patch` and `hss_check`.
+- **Multimodal video and audio models**: OpenAI `gpt-6.3-astra` local `video_read`, Gemini File API relay streaming, OpenRouter multimodal routing, and automatic timestamped PNG filmstrip plus audio peaks fallback for vision-only models.
+- **`$swarm` multi-agent episode workflow** and integrated **Swarm UI** (**Thread | Overview | Board**, Honya Bible and Visual QA timeline) for parallelizing translation, timing, typesetting and QC across an episode.
+- **Live Follow AI** spotlight mode tracks the lines and video frames the agent inspects or edits; every edit waits in the Review panel, Grid and Line editor until you keep or undo it. Each thread has a permission mode and a cost cap.
+- Double-`Esc` / `/rewind` **Checkpoint Rewind** in three scopes (**Subtitles and chat**, **Subtitles only**, or **Fork thread here**).
+- **`Ctrl+K` quick actions** on the current selection, right-click AI actions (Rewrite, Shorten to 15 CPS, Fix spelling and grammar, Translate) and saved/synced **AI workflow templates** (built-in, synced user and Project).
 - All AI features can be turned off in one place.
 
 ### Translation
@@ -186,7 +206,7 @@ This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the nati
 
 ### Timing and audio
 
-- Waveform, spectrum and speech-enhanced spectrum, with keyframe and second markers.
+- Waveform, spectrum and speech-enhanced spectrum, with keyframe and second markers and cached rendering.
 - Shift times and the Timing postprocessor as two panels with presets, timing helpers and a timing assistant.
 - Native audio output through `cpal`, with a choice of output device and mono playback.
 
@@ -199,13 +219,14 @@ This is HikariSub 0.1, on the `main` branch (developing `0.1.0-beta.7`, the nati
 - Kanji timer, which copies syllable timing from romaji lines onto kanji lines.
 - Check karaoke, which lists timing problems.
 - The karaoke templater, built in, which also runs karaOK templates and comes with ten presets and the `ln.kara` library.
-- Node effects: build karaoke and typesetting effects as a graph, previewed on the video and exported as template lines.
+- Node effects ([docs/node-effects.md](docs/node-effects.md)): build karaoke and typesetting effects as a graph with procedural textures (noise, patterns, cells, texture levels) and `textures.image` raster image tracing into ASS vector drawings, previewed live on the video and exported as template lines.
 
-### Video
+### Video and performance
 
-- Frame-accurate decoding with FFMS2 in a separate helper process, WebM, VP8, VP9 and AV1 included.
-- Rendering with libass, from the [altqx/libass](https://github.com/altqx/libass) fork. On Windows, VSFilterMod can be chosen instead.
-- Zoom and pan as in Aegisub 3.5, full screen, chapters, keyframes, timecodes and a dummy video.
+- Frame-accurate decoding with FFMS2 in a separate helper process, WebM, VP8, VP9 and AV1 included, with hardware decoding (NVDEC including MPEG-4, VA-API on Linux, D3D11VA on Windows) and automatic CPU fallback.
+- Rendering with libass from the [altqx/libass](https://github.com/altqx/libass) fork, using a parallel blend pool and zero-copy RGBA8 dirty rectangles. Cross-platform FreeType VSFilterMod from the [altqx/VSFilterMod](https://github.com/altqx/VSFilterMod) fork is shipped on both Windows and Linux (including a zero-MFC Windows DirectShow filter on the FreeType core).
+- Retained panel caching for audio, dock and AI views, a compact 296-byte `Line` representation, and a memory pressure watcher that returns freed memory to the system when files close.
+- Zoom and pan as in Aegisub 3.5, scroll-wheel video panel resizing, full screen, chapters, keyframes, timecodes and a dummy video.
 - Saves a frame as PNG or copies it, with or without subtitles.
 
 ### Visual typesetting
@@ -218,19 +239,19 @@ Position, positioning in a rectangle, move, scale, Z rotation, X/Y rotation, per
 - Each script runs in its own helper process, outside the editor.
 - DependencyControl with its native modules, and Aegisub-Motion bundled.
 - An Automation panel with macro shortcuts, script dialogs with presets and repeat last run, and a progress card with a log for each run.
-- Plugins from the marketplace or a `.hikariplugin` file, signed and sandboxed, with the official Macro chains, Keyframe generator and Git line marks plugins.
+- Sandboxed WebAssembly plugins from the marketplace or a `.hikariplugin` file, signed with minisign, supporting themes, icons, commands, panels, dialogs, node effects and plugin AI tools; synced marketplace plugins with extra permissions or full trust wait for per-machine approval.
 - The [Hikari API](https://hikarisub.org/en/docs/plugins/api-reference) for plugin authors: commands, panels, dialogs, node-effects nodes, long jobs, undo steps, Grid row marks, video frames, keyframes and git.
 
 </details>
 
 ## Download
 
-The latest published release is [0.1.0-beta.6](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.6). Each release publishes these on the [releases page](https://github.com/altqx/hikari/releases):
+The latest published release is [0.1.0-beta.8](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.8). Each release publishes these on the [releases page](https://github.com/altqx/hikari/releases):
 
 | System | Download |
 | --- | --- |
 | Windows 10 (1809) or 11, x64 | `HikariSub-<version>-windows-x64-setup.exe` installer (just for you or for all users) or `.zip` portable |
-| Linux x86_64, glibc 2.34 or later | `.AppImage`, `.deb`, `.rpm` or `.tar.gz` portable |
+| Linux x86_64, glibc 2.34 or later | `.AppImage`, `.flatpak`, `.deb`, `.rpm` or `.tar.gz` portable (AUR: `hikarisub-stable-bin`, `hikarisub-beta-bin`) |
 
 Nothing is code-signed. Each release lists SHA-256 sums in `SHA256SUMS`, signed with HikariSub's release key (minisign) in `SHA256SUMS.minisig`; [Checking a download](https://hikarisub.org/en/docs/get-started/install#checking-a-download) has the key and the commands. HikariSub legacy users are offered the update; moving is optional. [docs/distribution.md](docs/distribution.md) covers each package.
 
@@ -239,6 +260,8 @@ Nothing is code-signed. Each release lists SHA-256 sums in `SHA256SUMS`, signed 
 HikariSub sends **anonymous usage data** to PostHog Cloud EU, through our own proxy at i.hikarisub.org, which forwards it and keeps no IP addresses or logs: which features and panels are used, errors and crashes, and how fast things open. It never sends your files, their names or paths, subtitle or script text, Style or font names, or anything you typed. Events go under a random install id, with no person profile and no location lookup, and the PostHog project discards IP addresses. Only release packages send. Turn it off in **Settings > Updates and privacy > Send anonymous usage data** or in Getting started; `DO_NOT_TRACK=1` turns it off for one run. [docs/analytics.md](docs/analytics.md) lists every event and property.
 
 After a crash or a freeze, HikariSub shows the whole report it built: what crashed, your system, a settings summary and the last Log lines, with file names replaced. It is sent only when you press **Send report** (with usage data off too), or taken to a GitHub issue with **Open GitHub issue**; **Settings > Updates and privacy > Always send crash reports** sends it without asking. **Help > Report an issue…** fills in a GitHub issue form for a bug, a feature request or a question. [docs/crash-reports.md](docs/crash-reports.md) has the details.
+
+**HikariSub Accounts** are optional and off until you sign in. Sync is opt-in after sign-in and covers settings, shortcuts, layouts, personal snippets and node library, presets, personal style catalogues, plugins and up to 100 Cloud styles (font family names only; font files are never uploaded). Secrets, local paths, trusted folders, recent files, open sessions and AI data never sync. Synced data and Cloud styles are encrypted at rest on HikariSub's servers using per-account envelope encryption with server-managed keys (not end-to-end encrypted) and decrypted in memory only when serving an authenticated request. Account tokens stay in your local non-roaming OS keychain, accounts are never linked to crash reports or anonymous usage data, and you can export or permanently delete all account data in **Settings > Account**. [docs/accounts.md](docs/accounts.md) has the full specification.
 
 **Discord presence** is off by default. **Settings > Updates and privacy > Show what I am doing in Discord** puts "Editing subtitles", the mode and the elapsed time in your Discord status, through the Discord app on your computer; **Include the file name** adds the file name. It never shows the video, your subtitles or line counts. [docs/discord-presence.md](docs/discord-presence.md) lists what is sent.
 
@@ -259,7 +282,7 @@ HikariSub looks for updates only when you choose **Help > Check for updates**, o
 
 ## Build from source
 
-HikariSub `0.1.0-beta.7` is a Cargo workspace at the repository root (`Cargo.toml`, crates under `src/`), pinned to the Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml):
+HikariSub `0.1.0-beta.9` is a Cargo workspace at the repository root (`Cargo.toml`, crates under `src/`), pinned to the Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml):
 
 ```bash
 git clone https://github.com/altqx/hikari.git
