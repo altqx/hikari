@@ -407,6 +407,11 @@ impl AgentPanelView {
                     cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
                         if !event.is_only_about("audio.") {
                             this.notify_all_sub_views(cx);
+                            this.model_picker.update(cx, |picker, cx| {
+                                if picker.is_open() {
+                                    picker.refresh(cx);
+                                }
+                            });
                             cx.notify();
                         }
                     })
@@ -575,11 +580,6 @@ impl AgentPanelView {
         self.inspector.update(cx, |_, cx| cx.notify());
         self.swarm_overview.update(cx, |_, cx| cx.notify());
         self.swarm_board.update(cx, |_, cx| cx.notify());
-        self.model_picker.update(cx, |picker, cx| {
-            if picker.is_open() {
-                picker.refresh(cx);
-            }
-        });
     }
 
     pub(super) fn sync_header(&self, cx: &mut Context<Self>) {

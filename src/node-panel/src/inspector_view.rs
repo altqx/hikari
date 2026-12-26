@@ -1527,7 +1527,6 @@ impl NodeInspectorView {
                     })
                 })
             })
-            .relative()
             .w_full()
             .h(px(self.control_height()))
             .min_w(self.scaled(60.0))
@@ -1535,7 +1534,7 @@ impl NodeInspectorView {
                 d.child(
                     div()
                         .absolute()
-                        .inset_0()
+                        .inset(px(-1.0))
                         .rounded(px(RADIUS))
                         .border_2()
                         .border_color(pal.danger),

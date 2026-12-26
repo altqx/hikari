@@ -359,7 +359,7 @@ impl InlineAiBarView {
             text = format!("{text} · {}", format_inline_money(progress.cost));
         }
         let done = progress.done as f32 / progress.total.max(1) as f32;
-        control_scope(div().id("inlineAiProgress"))
+        padded(control_scope(div().id("inlineAiProgress")), 8.0, 4.0, cx)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     this.controller.stop();
@@ -377,7 +377,7 @@ impl InlineAiBarView {
             .border_color(colour_to_rgba(roles.accent()))
             .rounded(px(2.0))
             .child(
-                padded(flow_row(cx), 8.0, 4.0, cx)
+                flow_row(cx)
                     .items_center()
                     .gap(px(8.0))
                     .child(themed_icon("ai-assistant", ICON_PX, window, cx))

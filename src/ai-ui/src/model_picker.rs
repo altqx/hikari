@@ -634,6 +634,7 @@ impl ModelPickerView {
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
+                    .whitespace_nowrap()
                     .text_size(px(SMALL_TEXT))
                     .text_color(rgba(c.muted))
                     .child(tr_cx(cx, "agent-reasoning-effort")),
