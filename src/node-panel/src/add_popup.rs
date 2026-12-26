@@ -5,7 +5,6 @@ use hikari_i18n::{FluentArgs, I18n};
 
 use crate::catalogue_text::{FormattedSegment, format_inline_code, plain_without_backticks};
 use crate::controller::{CanvasWireItem, CatalogueEntry, NodeEffectsController, SnippetItem};
-use crate::with_bundled_i18n;
 
 pub const ADD_POPUP_VIEWPORT_HEIGHT: f32 = 240.0;
 pub const SHIFT_ADD_OFFSET: f64 = 24.0;
@@ -118,6 +117,7 @@ impl AddNodePopupState {
         wire: Option<DroppedWireOrigin>,
         initial_query: &str,
         ctrl: &NodeEffectsController,
+        i18n: &I18n,
     ) {
         self.open = true;
         self.at = at;
@@ -127,7 +127,7 @@ impl AddNodePopupState {
         };
         self.query = initial_query.to_owned();
         self.chip = "all".to_owned();
-        self.select_first_item(ctrl);
+        self.select_first_item(ctrl, i18n);
     }
 
     pub fn open_for_insert(
@@ -135,13 +135,14 @@ impl AddNodePopupState {
         at: (f64, f64),
         wire: CanvasWireItem,
         ctrl: &NodeEffectsController,
+        i18n: &I18n,
     ) {
         self.open = true;
         self.at = at;
         self.mode = AddPopupMode::InsertIntoWire(wire);
         self.query.clear();
         self.chip = "all".to_owned();
-        self.select_first_item(ctrl);
+        self.select_first_item(ctrl, i18n);
     }
 
     pub fn close(&mut self) {
@@ -156,29 +157,34 @@ impl AddNodePopupState {
         self.open
     }
 
-    pub fn set_query(&mut self, query: impl Into<String>, ctrl: &NodeEffectsController) {
+    pub fn set_query(
+        &mut self,
+        query: impl Into<String>,
+        ctrl: &NodeEffectsController,
+        i18n: &I18n,
+    ) {
         self.query = query.into();
-        self.select_first_item(ctrl);
+        self.select_first_item(ctrl, i18n);
     }
 
-    pub fn set_chip(&mut self, chip: &str, ctrl: &NodeEffectsController) {
+    pub fn set_chip(&mut self, chip: &str, ctrl: &NodeEffectsController, i18n: &I18n) {
         if CATEGORY_CHIPS.iter().any(|(id, _)| *id == chip) {
             self.chip = chip.to_owned();
-            self.select_first_item(ctrl);
+            self.select_first_item(ctrl, i18n);
         }
     }
 
-    pub fn next_chip(&mut self, ctrl: &NodeEffectsController) {
+    pub fn next_chip(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) {
         let idx = CATEGORY_CHIPS
             .iter()
             .position(|(id, _)| *id == self.chip)
             .unwrap_or(0);
         let next = (idx + 1) % CATEGORY_CHIPS.len();
         self.chip = CATEGORY_CHIPS[next].0.to_owned();
-        self.select_first_item(ctrl);
+        self.select_first_item(ctrl, i18n);
     }
 
-    pub fn prev_chip(&mut self, ctrl: &NodeEffectsController) {
+    pub fn prev_chip(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) {
         let idx = CATEGORY_CHIPS
             .iter()
             .position(|(id, _)| *id == self.chip)
@@ -189,14 +195,10 @@ impl AddNodePopupState {
             idx - 1
         };
         self.chip = CATEGORY_CHIPS[prev].0.to_owned();
-        self.select_first_item(ctrl);
+        self.select_first_item(ctrl, i18n);
     }
 
-    pub fn lead_text(&self, ctrl: &NodeEffectsController) -> String {
-        with_bundled_i18n(|i18n| self.lead_text_i18n(ctrl, i18n))
-    }
-
-    pub fn lead_text_i18n(&self, ctrl: &NodeEffectsController, i18n: &I18n) -> String {
+    pub fn lead_text(&self, ctrl: &NodeEffectsController, i18n: &I18n) -> String {
         match &self.mode {
             AddPopupMode::InsertIntoWire(w) => {
                 let mut args = FluentArgs::new();
@@ -218,7 +220,7 @@ impl AddNodePopupState {
                     i18n.get("node-effects-adds-at-the-pointer").into_owned()
                 } else {
                     let count = self
-                        .rows_i18n(ctrl, i18n)
+                        .rows(ctrl, i18n)
                         .iter()
                         .filter(|r| r.kind != AddPopupRowKind::Heading)
                         .count();
@@ -230,18 +232,14 @@ impl AddNodePopupState {
         }
     }
 
-    pub fn result_count(&self, ctrl: &NodeEffectsController) -> usize {
-        self.rows(ctrl)
+    pub fn result_count(&self, ctrl: &NodeEffectsController, i18n: &I18n) -> usize {
+        self.rows(ctrl, i18n)
             .iter()
             .filter(|r| r.kind != AddPopupRowKind::Heading)
             .count()
     }
 
-    pub fn rows(&self, ctrl: &NodeEffectsController) -> Vec<AddPopupRow> {
-        with_bundled_i18n(|i18n| self.rows_i18n(ctrl, i18n))
-    }
-
-    pub fn rows_i18n(&self, ctrl: &NodeEffectsController, i18n: &I18n) -> Vec<AddPopupRow> {
+    pub fn rows(&self, ctrl: &NodeEffectsController, i18n: &I18n) -> Vec<AddPopupRow> {
         let catalogue = ctrl.catalogue_entries();
         let snippets = ctrl.snippets();
         let q = self.query.trim().to_ascii_lowercase();
@@ -385,16 +383,16 @@ impl AddNodePopupState {
         out
     }
 
-    pub fn select_first_item(&mut self, ctrl: &NodeEffectsController) {
-        let rows = self.rows(ctrl);
+    pub fn select_first_item(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) {
+        let rows = self.rows(ctrl, i18n);
         self.selected_index = rows
             .iter()
             .position(|r| r.kind != AddPopupRowKind::Heading)
             .unwrap_or(0);
     }
 
-    pub fn current(&self, ctrl: &NodeEffectsController) -> Option<AddPopupRow> {
-        let rows = self.rows(ctrl);
+    pub fn current(&self, ctrl: &NodeEffectsController, i18n: &I18n) -> Option<AddPopupRow> {
+        let rows = self.rows(ctrl, i18n);
         rows.get(self.selected_index)
             .filter(|r| r.kind != AddPopupRowKind::Heading)
             .cloned()
@@ -404,8 +402,8 @@ impl AddNodePopupState {
             })
     }
 
-    pub fn move_down(&mut self, ctrl: &NodeEffectsController) {
-        let rows = self.rows(ctrl);
+    pub fn move_down(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) {
+        let rows = self.rows(ctrl, i18n);
         if rows.is_empty() {
             return;
         }
@@ -418,8 +416,8 @@ impl AddNodePopupState {
         }
     }
 
-    pub fn move_up(&mut self, ctrl: &NodeEffectsController) {
-        let rows = self.rows(ctrl);
+    pub fn move_up(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) {
+        let rows = self.rows(ctrl, i18n);
         if rows.is_empty() {
             return;
         }
@@ -432,16 +430,8 @@ impl AddNodePopupState {
         }
     }
 
-    pub fn preview(&self, ctrl: &NodeEffectsController) -> Option<AddPopupPreview> {
-        with_bundled_i18n(|i18n| self.preview_i18n(ctrl, i18n))
-    }
-
-    pub fn preview_i18n(
-        &self,
-        ctrl: &NodeEffectsController,
-        i18n: &I18n,
-    ) -> Option<AddPopupPreview> {
-        let row = self.current(ctrl)?;
+    pub fn preview(&self, ctrl: &NodeEffectsController, i18n: &I18n) -> Option<AddPopupPreview> {
+        let row = self.current(ctrl, i18n)?;
         match row.kind {
             AddPopupRowKind::Node => {
                 let node_type = row.node_type.as_deref()?;
@@ -499,8 +489,9 @@ impl AddNodePopupState {
         keep_open: bool,
         ctrl: &mut NodeEffectsController,
         session: &DocumentSession,
+        i18n: &I18n,
     ) -> Option<String> {
-        let row = self.current(ctrl)?;
+        let row = self.current(ctrl, i18n)?;
         let added = match (&self.mode, &row.kind) {
             (AddPopupMode::FromWire(origin), AddPopupRowKind::Node) => {
                 let node_type = row.node_type.as_deref()?;
@@ -541,7 +532,7 @@ impl AddNodePopupState {
         if keep_open && matches!(self.mode, AddPopupMode::Free) {
             self.at = (self.at.0 + SHIFT_ADD_OFFSET, self.at.1 + SHIFT_ADD_OFFSET);
             self.query.clear();
-            self.select_first_item(ctrl);
+            self.select_first_item(ctrl, i18n);
         } else {
             self.close();
         }
@@ -665,11 +656,7 @@ impl NodeLibraryDialogState {
         self.rename_text = name.to_owned();
     }
 
-    pub fn move_button_label(&self) -> String {
-        with_bundled_i18n(|i18n| self.move_button_label_i18n(i18n))
-    }
-
-    pub fn move_button_label_i18n(&self, i18n: &I18n) -> String {
+    pub fn move_button_label(&self, i18n: &I18n) -> String {
         let key = match self.selected_tier.as_deref() {
             Some("project") => "node-effects-move-to-yours",
             _ => "node-effects-move-to-project",
@@ -677,11 +664,7 @@ impl NodeLibraryDialogState {
         i18n.get(key).into_owned()
     }
 
-    pub fn move_selected(&mut self, ctrl: &NodeEffectsController) -> bool {
-        with_bundled_i18n(|i18n| self.move_selected_i18n(ctrl, i18n))
-    }
-
-    pub fn move_selected_i18n(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) -> bool {
+    pub fn move_selected(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) -> bool {
         let (Some(tier), Some(name)) =
             (self.selected_tier.as_deref(), self.selected_name.as_deref())
         else {
@@ -716,11 +699,7 @@ impl NodeLibraryDialogState {
         }
     }
 
-    pub fn commit_rename(&mut self, ctrl: &NodeEffectsController) -> bool {
-        with_bundled_i18n(|i18n| self.commit_rename_i18n(ctrl, i18n))
-    }
-
-    pub fn commit_rename_i18n(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) -> bool {
+    pub fn commit_rename(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) -> bool {
         let (Some(tier), Some(from)) =
             (self.selected_tier.as_deref(), self.selected_name.as_deref())
         else {
@@ -739,5 +718,32 @@ impl NodeLibraryDialogState {
         } else {
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_popup_and_library_dialog_use_supplied_locale() {
+        let ctrl = NodeEffectsController::new();
+        let mut popup = AddNodePopupState::default();
+        let en = I18n::bundled();
+        let mut pl = I18n::bundled();
+        assert!(pl.set_language("pl"));
+
+        popup.open_at((0.0, 0.0), None, "", &ctrl, &pl);
+        let pl_lead = popup.lead_text(&ctrl, &pl);
+        let en_lead = popup.lead_text(&ctrl, &en);
+        assert_ne!(pl_lead, en_lead);
+        assert_eq!(pl_lead, pl.get("node-effects-adds-at-the-pointer"));
+
+        let mut dialog = NodeLibraryDialogState::default();
+        dialog.select("user", "glow");
+        let pl_move = dialog.move_button_label(&pl);
+        let en_move = dialog.move_button_label(&en);
+        assert_ne!(pl_move, en_move);
+        assert_eq!(pl_move, pl.get("node-effects-move-to-project"));
     }
 }
