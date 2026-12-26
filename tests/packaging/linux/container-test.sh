@@ -66,8 +66,12 @@ esac
 
 case $family in
     deb) tools=(python3 xvfb xauth dbus libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers binutils desktop-file-utils appstream procps xdg-utils) ;;
-    dnf) tools=(python3 xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon dejavu-sans-mono-fonts mesa-dri-drivers vulkan-loader mesa-vulkan-drivers binutils desktop-file-utils appstream procps-ng
-                util-linux shadow-utils findutils xdg-utils) ;;
+    dnf) tools=(python3 xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon dejavu-sans-mono-fonts mesa-dri-drivers vulkan-loader binutils desktop-file-utils appstream procps-ng
+                util-linux shadow-utils findutils xdg-utils)
+        # AlmaLinux 9 does not package mesa-vulkan-drivers on aarch64.
+        if [[ $(dnf -q repoquery mesa-vulkan-drivers 2>/dev/null || true) == *mesa-vulkan-drivers-* ]]; then
+            tools+=(mesa-vulkan-drivers)
+        fi ;;
     zypper) tools=(python3 xvfb-run xorg-x11-server-Xvfb xauth dbus-1 dbus-1-daemon dejavu-fonts Mesa-dri libvulkan1 libvulkan_lvp binutils desktop-file-utils AppStream procps
                    util-linux shadow findutils gzip tar xdg-utils) ;;
     arch) tools=(python xorg-server-xvfb xorg-xauth dbus ttf-dejavu mesa vulkan-icd-loader vulkan-swrast binutils desktop-file-utils appstream procps-ng xdg-utils) ;;

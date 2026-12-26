@@ -597,10 +597,10 @@ mod platform {
         GetCurrentThreadId, GetCurrentThreadStackLimits, GetThreadTimes, OpenThread,
         THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION, THREAD_SUSPEND_RESUME,
     };
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     use windows_sys::Win32::System::Threading::{ResumeThread, SuspendThread};
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     use crate::{loaded::frames_at, stack::Copied};
 
     pub fn disable_core_dumps() {
@@ -628,7 +628,10 @@ mod platform {
 
     pub struct ThreadHandle {
         handle: HANDLE,
-        #[cfg_attr(not(target_arch = "x86_64"), expect(dead_code))]
+        #[cfg_attr(
+            not(any(target_arch = "x86_64", target_arch = "aarch64")),
+            expect(dead_code)
+        )]
         stack_base: u64,
     }
 
@@ -696,7 +699,7 @@ mod platform {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     pub fn capture_stack(target: &ThreadHandle) -> Vec<CrashFrame> {
         let mut copied = Copied::with_room();
         // SAFETY: The handle was opened with the right to suspend, and a null one only fails.
@@ -713,7 +716,7 @@ mod platform {
         frames_at(copied.unwind().addresses())
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     pub fn capture_stack(_target: &ThreadHandle) -> Vec<CrashFrame> {
         Vec::new()
     }
