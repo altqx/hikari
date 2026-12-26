@@ -604,12 +604,16 @@ impl HotkeyCapturePopup {
             .rounded(radius)
             .bg(colour_to_rgba(roles.field()))
             .border_1()
-            .border_color(colour_to_rgba(roles.line()))
+            .border_color(colour_to_rgba(if focused {
+                roles.focus()
+            } else {
+                roles.line()
+            }))
             .when(focused, |d| {
                 d.child(
                     div()
                         .absolute()
-                        .inset_0()
+                        .inset(px(-1.0))
                         .rounded(radius)
                         .border_2()
                         .border_color(colour_to_rgba(roles.focus())),

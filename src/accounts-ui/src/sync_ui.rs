@@ -944,8 +944,8 @@ impl SyncController {
         let mut spec = DialogWindowSpec::titled("syncConflictCompare", "accounts-compare-title");
         spec.modality = Modality::Window;
         spec.resizable = true;
-        spec.smallest_width = Some(px(640.0));
-        spec.smallest_height = Some(px(360.0));
+        spec.smallest_width = Some(px(688.0));
+        spec.smallest_height = Some(px(440.0));
         let clear_accept = controller.downgrade();
         spec.on_accept = Some(Rc::new(move |_, cx| {
             let _ = clear_accept.update(cx, |this, cx| {
@@ -985,8 +985,8 @@ impl SyncController {
         let mut spec = DialogWindowSpec::titled("syncHistory", "accounts-history-title");
         spec.modality = Modality::Window;
         spec.resizable = true;
-        spec.smallest_width = Some(px(640.0));
-        spec.smallest_height = Some(px(400.0));
+        spec.smallest_width = Some(px(688.0));
+        spec.smallest_height = Some(px(500.0));
         let clear_accept = controller.downgrade();
         spec.on_accept = Some(Rc::new(move |_, cx| {
             let _ = clear_accept.update(cx, |this, cx| {
@@ -1544,7 +1544,7 @@ impl Render for SyncConflictCompareDialog {
         let rows_container = div()
             .relative()
             .flex_1()
-            .min_h(px(220.0))
+            .min_h(px(180.0))
             .child(
                 div()
                     .id("sync-compare-rows-scroll")
@@ -1837,7 +1837,7 @@ impl Render for SyncHistoryDialog {
                 .relative()
                 .flex_none()
                 .w(px(240.0))
-                .min_h(px(300.0))
+                .min_h_0()
                 .h_full()
                 .rounded(px(ThemeMetrics::RADIUS))
                 .border_1()
@@ -1922,7 +1922,7 @@ impl Render for SyncHistoryDialog {
                 .relative()
                 .flex_1()
                 .min_w_0()
-                .min_h(px(300.0))
+                .min_h_0()
                 .h_full()
                 .rounded(px(ThemeMetrics::RADIUS))
                 .border_1()
@@ -1963,7 +1963,7 @@ impl Render for SyncHistoryDialog {
                     .flex()
                     .flex_row_for(dir)
                     .flex_1()
-                    .min_h(px(300.0))
+                    .min_h(px(180.0))
                     .gap(px(10.0))
                     .child(left_col)
                     .child(right_col),
