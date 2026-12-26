@@ -50,7 +50,7 @@ session-read-only = Tylko do odczytu
 
 session-delete = Usuń
 
-session-each-opens-as-a-new-4d25337b = Każdy otwiera się jako nowa, niezapisana kopia; oryginalny plik nie jest zmieniany. Wcześniejsze zapisy to plik w postaci sprzed zastąpienia go przez zapis. Autozapisy poprzedniej wersji są tylko do odczytu.
+session-each-opens-as-a-new-4d25337b = Każdy otwiera się jako niezapisana kopia bez zmiany oryginalnego pliku. Wcześniejsze zapisy to kopie zapasowe sprzed zapisu; autozapisy poprzedniej wersji są tylko do odczytu.
 
 session-delete-older-than = Usuń starsze niż…
 
@@ -83,9 +83,9 @@ session-load-session = Wczytaj sesję
 
 session-all-files = Wszystkie pliki (*)
 
-session-is-read-only = Plik “{ $arg1 }” jest tylko do odczytu.
+session-is-read-only = Plik „{ $arg1 }” jest tylko do odczytu.
 
-session-save-the-session-under-another = Zapisz sesję pod inną nazwą albo zezwól na zapis pliku i zapisz ponownie.
+session-save-the-session-under-another = Zapisz pod inną nazwą albo zezwól na zapis pliku i spróbuj ponownie.
 
 session-save-as = Zapisz jako…
 
@@ -95,15 +95,15 @@ session-sessions-hksession-kls = Sesje (*.hksession *.kls)
 
 session-sessions-hksession = Sesje (*.hksession)
 
-session-already-exists = “{ $arg1 }” już istnieje.
+session-already-exists = „{ $arg1 }” już istnieje.
 
-session-sessions-are-saved-as-hksession = Sesje są zapisywane jako pliki .hksession. Zamienić plik, który już tam jest?
+session-sessions-are-saved-as-hksession = Sesje są zapisywane jako pliki .hksession. Zastąpić istniejący plik?
 
-session-replace = Zamień
+session-replace = Zastąp
 
-session-this-session-opens-files-on = Ta sesja otwiera pliki na innym komputerze.
+session-this-session-opens-files-on = Ta sesja odwołuje się do plików na innym komputerze.
 
-session-names-files-on-opening-it = Sesja “{ $arg1 }” wskazuje pliki na { $arg2 }. Otwarcie jej spowoduje połączenie z nimi.
+session-names-files-on-opening-it = „{ $arg1 }” odwołuje się do plików na { $arg2 }. Otwarcie jej spowoduje połączenie z nimi.
 
 session-subtitles = napisy
 
@@ -115,19 +115,19 @@ session-keyframes = klatki kluczowe
 
 session-timecodes = kody czasowe
 
-session-this-tab-s-subtitles-was = Nie znaleziono pliku napisów tej zakładki: { $arg1 }.
+session-this-tab-s-subtitles-was = Nie znaleziono pliku napisów dla tej zakładki: { $arg1 }.
 
-session-this-tab-s-video-was = Nie znaleziono pliku wideo tej zakładki: { $arg1 }.
+session-this-tab-s-video-was = Nie znaleziono pliku wideo dla tej zakładki: { $arg1 }.
 
-session-this-tab-s-audio-was = Nie znaleziono pliku audio tej zakładki: { $arg1 }.
+session-this-tab-s-audio-was = Nie znaleziono pliku audio dla tej zakładki: { $arg1 }.
 
-session-this-tab-s-keyframes-was = Nie znaleziono pliku klatek kluczowych tej zakładki: { $arg1 }.
+session-this-tab-s-keyframes-was = Nie znaleziono pliku klatek kluczowych dla tej zakładki: { $arg1 }.
 
-session-this-tab-s-timecodes-file = Nie znaleziono pliku kodów czasowych tej zakładki: { $arg1 }.
+session-this-tab-s-timecodes-file = Nie znaleziono pliku kodów czasowych dla tej zakładki: { $arg1 }.
 
 session-was-not-found = Nie znaleziono: { $arg1 }.
 
-session-find = Znajdź “{ $arg1 }”
+session-find = Znajdź „{ $arg1 }”
 
 session-subtitles-ass-ssa-srt-sub = Napisy (*.ass *.ssa *.srt *.sub *.txt *.mpl)
 
@@ -139,13 +139,13 @@ session-restore = Przywróć
 
 session-autosaves-924803ce = Autozapisy…
 
-session-retry = Ponów próbę
+session-retry = Ponów
 
 session-relink = Połącz ponownie…
 
 session-remove = Usuń
 
-session-could-not-open-nothing-was = Nie można otworzyć { $arg1 }; nic nie zostało zmienione.
+session-could-not-open-nothing-was = Nie można otworzyć { $arg1 }. Nic nie zostało zmienione.
 
 session-earlier-save-c180196f = { $arg1 } (wcześniejszy zapis)
 
@@ -173,7 +173,7 @@ session-restore-session = Przywróć sesję
 
 session-could-not-find = Nie znaleziono { $arg1 }
 
-session-the-tab-of-has-other = Zakładka pliku { $arg1 } zawiera teraz coś innego; otwórz plik w nowej zakładce.
+session-the-tab-of-has-other = Zakładka dla { $arg1 } zawiera teraz inny dokument. Otwórz plik w nowej zakładce.
 
 session-the-last-session-had-1 = Ostatnia sesja zawierała 1 dokument: { $arg1 }.
 
@@ -194,6 +194,10 @@ session-unsaved-work-in-documents-was =
     }
 
 session-hikarisub-did-not-close-properly-fb8c89fd = HikariSub nie został poprawnie zamknięty
+
+session-unsaved-copies = Niezapisane kopie z wcześniejszej pracy
+
+session-unsaved-copies-bar = Istnieją niezapisane kopie z wcześniejszej pracy.
 
 session-restore-the-last-session = Przywrócić ostatnią sesję?
 
@@ -223,16 +227,22 @@ session-it-is-not-valid-json = To nie jest poprawny JSON: { $arg1 }.
 
 session-it-is-not-a-session = To nie jest plik sesji.
 
-session-tabs-is-not-a-list = “tabs” nie jest listą.
+session-tabs-is-not-a-list = „tabs” nie jest listą.
 
-session-closed-is-not-true-or = “closed” nie ma wartości true ani false.
+session-closed-is-not-true-or = „closed” nie ma wartości true ani false.
 
-session-windows-is-not-a-list = “windows” nie jest listą.
+session-windows-is-not-a-list = „windows” nie jest listą.
 
 session-window-is-not-an-object = Okno { $arg1 } nie jest obiektem.
 
-session-window-has-the-wrong-type = Okno { $arg1 }: “{ $arg2 }” ma nieprawidłowy typ.
+session-window-has-the-wrong-type = Okno { $arg1 }: „{ $arg2 }” ma nieprawidłowy typ.
 
 session-tab-is-not-an-object = Zakładka { $arg1 } nie jest obiektem.
 
-session-tab-has-the-wrong-type = Zakładka { $arg1 }: “{ $arg2 }” ma nieprawidłowy typ.
+session-tab-has-the-wrong-type = Zakładka { $arg1 }: „{ $arg2 }” ma nieprawidłowy typ.
+
+# Title of the notice about files HikariSub no longer tries to open
+session-files-not-opened = Nieotwarte pliki
+
+# { $arg1 }: the file names
+session-closed-twice-while-opening = HikariSub zamknął się dwukrotnie podczas otwierania tych plików, więc zostały pominięte: { $arg1 }

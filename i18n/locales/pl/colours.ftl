@@ -64,9 +64,9 @@ colours-ass = ASS
 
 colours-html = HTML
 
-colours-click-opens-the-picker-right = Kliknięcie otwiera próbnik, prawy przycisk – okno wyboru kolorów
+colours-click-opens-the-picker-right = Kliknięcie otwiera próbnik; prawy przycisk otwiera okno kolorów
 
-colours-off-click-opens-the-colour = Wyłączone: kliknięcie otwiera okno wyboru kolorów, prawy przycisk – próbnik.
+colours-off-click-opens-the-colour = Wyłączone: kliknięcie otwiera okno kolorów; prawy przycisk otwiera próbnik.
 
 colours-red = Czerwony
 
@@ -98,6 +98,6 @@ colours-screen-pixels-around-the-pointer = Piksele ekranu wokół wskaźnika
 
 colours-picking-a-colour-from-the = Pobieranie koloru z ekranu jest niedostępne: ta sesja Wayland nie udostępnia portalu zrzutów ekranu (xdg-desktop-portal z PickColor).
 
-colours-the-desktop-s-screenshot-portal = Portal zrzutów ekranu pulpitu nie jest tu używany.
+colours-the-desktop-s-screenshot-portal = Portal zrzutów ekranu pulpitu nie jest aktywny.
 
-colours-the-desktop-could-not-pick = Pulpit nie mógł pobrać koloru z ekranu.
+colours-the-desktop-could-not-pick = Nie udało się pobrać koloru z ekranu.

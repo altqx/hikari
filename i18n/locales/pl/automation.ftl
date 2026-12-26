@@ -2,11 +2,21 @@ automation-load-at-start-5b894005 = Wczytuj przy uruchomieniu
 
 automation-load-at-start-8685c71c = Wczytuj { $arg1 } przy uruchomieniu
 
-automation-changed-from-the-script-s-1d6d641a = Zmieniono względem wartości skryptu. { $arg1 }.
+automation-changed-from-the-script-s-1d6d641a = Zmieniono względem wartości skryptu ({ $arg1 }).
+
+automation-move-preset = Przenieś preset
+
+automation-copy-preset = Kopiuj preset
+
+automation-the-project-already-has-a = Projekt ma już preset o nazwie „{ $arg1 }”.
+
+automation-you-already-have-a-preset = Masz już preset o nazwie „{ $arg1 }”.
+
+automation-move = Przenieś
 
 automation-delete-preset = Usuń preset
 
-automation-delete-the-preset = Usunąć preset “{ $arg1 }”?
+automation-delete-the-preset = Usunąć preset „{ $arg1 }”?
 
 automation-delete = Usuń
 
@@ -16,11 +26,15 @@ automation-last-used = Ostatnio użyte
 
 automation-presets = Presety
 
+automation-project = Projekt
+
 automation-yours = Twoje
 
 automation-copy-to-yours = Kopiuj do Twoich
 
 automation-move-to-yours = Przenieś do Twoich
+
+automation-hidden-by-the-project-s = Ukryty przez kopię projektu
 
 automation-save-as-preset-e82aa9c7 = Zapisz jako preset…
 
@@ -30,13 +44,17 @@ automation-save-as-preset-b6c259f6 = Zapisz jako preset
 
 automation-preset-name = Nazwa presetu
 
-automation-a-preset-named-exists-saving = Preset o nazwie “{ $arg1 }” już istnieje. Zapisanie go zastąpi.
+automation-a-preset-named-exists-saving = Preset o nazwie „{ $arg1 }” już istnieje. Zapisanie go zastąpi.
 
-automation-replace = Zamień
+automation-replace = Zastąp
 
 automation-save-59776579 = Zapisz
 
-automation-changed-from-the-script-s-32244b20 = Zmieniono względem wartości skryptu: { $arg1 }. Kliknij pasek, aby ją przywrócić.
+automation-copy-to-project = Kopiuj do projektu
+
+automation-move-to-project = Przenieś do projektu
+
+automation-changed-from-the-script-s-32244b20 = Zmieniono względem wartości skryptu ({ $arg1 }). Kliknij pasek, aby przywrócić.
 
 automation-to-in-steps-of = Od { $arg1 } do { $arg2 }, co { $arg3 }
 
@@ -46,15 +64,15 @@ automation-at-least = Co najmniej { $arg1 }
 
 automation-at-most = Najwyżej { $arg1 }
 
-automation-becomes-when-you-leave-the = Po opuszczeniu pola { $arg1 } zmieni się w { $arg2 }.
+automation-becomes-when-you-leave-the = Po opuszczeniu pola { $arg1 } zmieni się na { $arg2 }.
 
-automation-type-to-filter = Pisz, aby filtrować
+automation-type-to-filter = Wpisz, aby filtrować
 
-automation-no-scripts-loaded = Nie wczytano żadnych skryptów
+automation-no-scripts-loaded = Nie wczytano skryptów
 
 automation-load-script = Wczytaj skrypt…
 
-automation-load-an-automation-script = Wczytuje skrypt automatyzacji
+automation-load-an-automation-script = Wczytaj skrypt automatyzacji
 
 automation-loading = Wczytywanie
 
@@ -116,7 +134,7 @@ automation-applied-the-templates-have-problems =
 
 automation-cancelling = Anulowanie…
 
-automation-the-script-has-not-stopped = Skrypt jeszcze się nie zatrzymał. Wymuszenie zatrzymania kończy jego proces pomocniczy; nic nie zostaje zmienione.
+automation-the-script-has-not-stopped = Skrypt jeszcze się nie zatrzymał. Wymuszenie zatrzymania kończy jego proces pomocniczy bez zmieniania dokumentu.
 
 automation-log-1-line = Dziennik · 1 wiersz
 
@@ -133,17 +151,17 @@ automation-show-the-log = Pokaż dziennik
 
 automation-open-in-panel = Otwórz w panelu
 
-automation-its-validation-did-not-let = Walidacja nie pozwoliła go uruchomić; nic nie zostało zmienione.
+automation-its-validation-did-not-let = Walidacja skryptu nie pozwoliła na jego uruchomienie. Nic nie zostało zmienione.
 
 automation-progress = Postęp
 
-automation-is-read-only-until-the = { $arg1 }: tylko do odczytu do zakończenia makra
+automation-is-read-only-until-the = { $arg1 } jest tylko do odczytu do zakończenia makra
 
 automation-log = Dziennik
 
 automation-loading-a-script-runs-its = Wczytanie skryptu uruchamia jego kod.
 
-automation-not-installed-by-dependencycontrol-remov = Skrypt nie został zainstalowany przez DependencyControl. Usuń plik z folderu autoload.
+automation-not-installed-by-dependencycontrol-remov = Nie zainstalowano przez DependencyControl. Usuń plik z folderu autoload.
 
 automation-installed-4baa4f31 = zainstalowany
 
@@ -161,13 +179,15 @@ automation-uninstall-script = Odinstaluj skrypt
 
 automation-uninstall-ef25ddde = Odinstalować { $arg1 }?
 
-automation-dependencycontrol-deletes-its-files-from = DependencyControl usuwa jego pliki z folderu użytkownika. Moduły zainstalowane razem z nim zostają dla innych skryptów.
+automation-dependencycontrol-deletes-its-files-from = DependencyControl usuwa pliki tego skryptu z folderu użytkownika. Współdzielone moduły pozostają dla innych skryptów.
 
 automation-uninstall-4641d045 = Odinstaluj
 
-automation-its-macros-are-in-automation = Jego makra są w menu Automatyzacja › { $arg1 }.
+automation-its-macros-are-in-automation = Jego makra są w Automatyzacja › { $arg1 }.
 
 automation-show = Pokaż
+
+automation-this-project = Ten projekt
 
 automation-scripts = Skrypty
 
@@ -216,15 +236,15 @@ automation-lines =
 
 automation-nothing-logged-082026da = brak wpisów w dzienniku
 
-automation-up-to-fatal = Do poziomu krytycznego
+automation-up-to-fatal = Do krytycznego
 
-automation-up-to-error = Do poziomu błędu
+automation-up-to-error = Do błędu
 
-automation-up-to-warning = Do poziomu ostrzeżenia
+automation-up-to-warning = Do ostrzeżenia
 
-automation-up-to-hint = Do poziomu wskazówki
+automation-up-to-hint = Do wskazówki
 
-automation-up-to-debug = Do poziomu debugowania
+automation-up-to-debug = Do debugowania
 
 automation-all-levels = Wszystkie poziomy
 
@@ -264,11 +284,11 @@ automation-unfolded = Rozwinięte
 
 automation-stopped = Zatrzymano
 
-automation-the-script-s-process-ended = Proces skryptu zakończył się. Wczytaj go ponownie, aby go uruchomić; jego makro nie zostanie uruchomione ponownie.
+automation-the-script-s-process-ended = Proces skryptu zakończył działanie. Wczytaj ponownie, aby go uruchomić. Makro nie uruchomi się ponownie automatycznie.
 
 automation-show-less = Pokaż mniej
 
-automation-show-full-error = Pokaż cały błąd
+automation-show-full-error = Pokaż pełny błąd
 
 automation-run = Uruchom
 
@@ -284,7 +304,9 @@ automation-clear-shortcut = Wyczyść skrót
 
 automation-already-assigned-to = Już przypisany do: { $arg1 }
 
-automation-also-uses-and-takes-it = { $arg1 } również używa skrótu { $arg2 } i ma pierwszeństwo.
+automation-also-uses-and-takes-it = { $arg1 } także używa skrótu { $arg2 } i uruchamia się zamiast niego.
+
+automation-trust-this-folder-to-use = Zaufaj temu folderowi, aby ich używać
 
 automation-remove-shortcut = Usuń skrót
 
@@ -300,17 +322,17 @@ automation-uninstalling-3d60cf49 = Odinstalowywanie…
 
 automation-waiting = Oczekiwanie…
 
-automation-installed-3be73273 = Zainstalowany
+automation-installed-3be73273 = Zainstalowano
 
 automation-details = Szczegóły
 
-automation-show-in-scripts = Pokaż w widoku Skrypty
+automation-show-in-scripts = Pokaż w Skryptach
 
 automation-open-project-page = Otwórz stronę projektu
 
 automation-uninstall-8704b627 = Odinstaluj…
 
-automation-installed-by-hand = Zainstalowany ręcznie
+automation-installed-by-hand = Zainstalowano ręcznie
 
 automation-shortcut-3cde763b = Skrót
 
@@ -322,7 +344,7 @@ automation-set-shortcut = Ustaw skrót…
 
 automation-reassign-shortcut = Zmień przypisanie skrótu
 
-automation-is-assigned-to-assign-it = Skrót { $arg1 } jest przypisany do: { $arg2 }. Przypisać go zamiast tego do: { $arg3 }?
+automation-is-assigned-to-assign-it = { $arg1 } jest przypisany do { $arg2 }. Przypisać go zamiast tego do { $arg3 }?
 
 automation-reassign = Przypisz ponownie
 
@@ -337,7 +359,24 @@ automation-this-subtitle-file-wants-to =
 
 automation-scripts-can-read-change-and = Skrypty mogą odczytywać, zmieniać i usuwać Twoje pliki. Wczytuj je tylko wtedy, gdy ufasz źródłu tego pliku napisów.
 
+automation-always-load-this-script = Zawsze wczytuj ten skrypt
+
+automation-always-load-these-scripts = Zawsze wczytuj te skrypty
+
+automation-this-project-wants-to-run =
+    { $count ->
+        [one] Ten projekt chce uruchomić { $count } nowy lub zmieniony skrypt na Twoim komputerze.
+        [few] Ten projekt chce uruchomić { $count } nowe lub zmienione skrypty na Twoim komputerze.
+       *[other] Ten projekt chce uruchomić { $count } nowych lub zmienionych skryptów na Twoim komputerze.
+    }
+
+automation-load-project-scripts-only-if = Skrypty mogą odczytywać, zmieniać i usuwać Twoje pliki. Wczytuj je tylko wtedy, gdy ufasz źródłu tego projektu.
+
 automation-don-t-load = Nie wczytuj
+
+automation-needs-a-file-that-is-new = „{ $arg1 }” wymaga pliku, który jest nowy lub został zmieniony.
+
+automation-show-the-file = Pokaż plik
 
 automation-select-a-script-editor = Wybierz edytor skryptów
 
@@ -363,39 +402,44 @@ automation-automation = Automatyzacja
 
 automation-the-protected-reference-can-t = Chronionego dokumentu referencyjnego nie można zmienić.
 
-automation-the-macro-s-changes-could = Nie udało się zastosować zmian makra; nic nie zostało zmienione.
+automation-the-macro-s-changes-could = Nie udało się zastosować zmian makra. Nic nie zostało zmienione.
 
-automation-this-subtitle-file-does-not = Ten plik napisów nie ma dodanych żadnych skryptów
+automation-this-subtitle-file-does-not = Ten plik napisów nie ma dodanych skryptów
 
 automation-has-no-macros-to-run = { $arg1 } nie ma makr do uruchomienia
 
-automation-did-not-load-its-error = Nie udało się wczytać { $arg1 }. Błąd jest w sekcji Szczegóły.
+automation-did-not-load-its-error = Nie udało się wczytać { $arg1 }. Treść błędu znajduje się w sekcji Szczegóły.
 
-automation-cannot-start-editor = Nie można uruchomić edytora.
+automation-cannot-start-editor = Nie udało się uruchomić edytora.
 
-automation-not-loaded-its-macros-are = Nie wczytano: makra { $arg1 } należą do wbudowanego Karaoke Templater, który uruchamia je zamiast tego skryptu.
+automation-not-loaded-its-macros-are = Nie wczytano: makra ({ $arg1 }) są wbudowane w Templater karaoke w HikariSub, który uruchamia się zamiast nich.
 
-automation-built-in = Wbudowany
+automation-built-in = Wbudowane
 
-automation-the-macro-was-cancelled-nothing = Makro zostało anulowane; nic nie zostało zmienione.
+automation-the-macro-was-cancelled-nothing = Anulowano makro. Nic nie zostało zmienione.
 
-automation-can-t-run-on-this-44f0c9a8 = Nie można uruchomić „{ $arg1 }” na tym dokumencie: potrzebuje { $arg2 } MB, a makro może użyć najwyżej { $arg3 } MB.
+automation-can-t-run-on-this-44f0c9a8 = Nie można uruchomić „{ $arg1 }” na tym dokumencie. Potrzebuje { $arg2 } MB, powyżej limitu { $arg3 } MB.
 
-automation-run-the-macro-on-a = Uruchom makro na mniejszym pliku, na przykład na kopii zawierającej tylko potrzebne linijki.
+automation-run-the-macro-on-a = Spróbuj uruchomić makro na mniejszej kopii zawierającej tylko potrzebne linijki.
 
-automation-validation-lua-script-failed = Warunki skryptu Lua “{ $arg1 }” nie zostały spełnione
+automation-validation-lua-script-failed = Walidacja skryptu Lua „{ $arg1 }” nie powiodła się
 
-automation-the-script-s-helper-ended = Proces pomocniczy skryptu zakończył się; wczytaj skrypt ponownie, aby znów go używać.
+automation-the-script-s-helper-ended = Proces pomocniczy skryptu zakończył działanie. Wczytaj skrypt ponownie, aby znów go używać.
 
-automation-the-document-changed-while-the = Dokument zmienił się podczas działania makra; nic nie zostało zmienione.
+automation-the-document-changed-while-the = Dokument zmienił się podczas działania makra. Nic nie zostało zastosowane.
 
 automation-checking = Sprawdzanie…
 
+# Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.
+automation-can-t-run-on-this-b614b0d4 = Nie można uruchomić na tym dokumencie: wymaga { $arg1 } MB (limit { $arg2 } MB)
+
 automation-can-t-run-on-this-538ef0eb = Nie można uruchomić na tym zaznaczeniu
 
-automation-its-validation-function-stopped-with = Funkcja walidacji zatrzymała się z błędem
+automation-its-validation-function-stopped-with = Walidacja zakończyła się błędem
 
-automation-the-last-run-s-macro = Makro z ostatniego uruchomienia nie jest już wczytane, więc nie można go powtórzyć.
+automation-the-last-run-s-macro = Ostatnie makro nie jest już wczytane i nie można go powtórzyć.
+
+automation-new-or-changed-scripts-not-loaded = Pominięto nowe lub zmienione skrypty: { $arg1 }. Odśwież skrypty autoload, aby je wczytać.
 
 automation-repeated-with-the-last-answers = Powtórzono z ostatnimi odpowiedziami
 
@@ -403,33 +447,33 @@ automation-repeat-last-run-329cb4df = Powtórz ostatnie uruchomienie
 
 automation-repeat-last-run-46d98250 = Powtórz ostatnie uruchomienie: { $arg1 }
 
-automation-repeat-last-run-as-with = Powtórz ostatnie uruchomienie: { $arg1 }, przyciskiem { $arg2 } z tymi samymi odpowiedziami
+automation-repeat-last-run-as-with = Powtórz ostatnie uruchomienie: { $arg1 }, jako { $arg2 } z tymi samymi odpowiedziami
 
-automation-this-dialog-has-changed-since-b36a51dc = To okno dialogowe zmieniło się od czasu, gdy wtyczka je zapisała, więc jest wyświetlane z wypełnionymi odpowiedziami.
+automation-this-dialog-has-changed-since-b36a51dc = To okno dialogowe zmieniło się od czasu zapisania przez wtyczkę, więc zapisane odpowiedzi zostały wstępnie wypełnione do sprawdzenia.
 
-automation-repeat-last-run-asks-questions = Polecenie Powtórz ostatnie uruchomienie ponownie zadaje pytania, zamiast odpowiadać na nie za Ciebie.
+automation-repeat-last-run-asks-questions = Powtórz ostatnie uruchomienie ponownie wyświetla okna dialogowe zamiast odpowiadać na nie automatycznie.
 
-automation-an-earlier-dialog-of-this = Wcześniejsze okno dialogowe tego uruchomienia zmieniło się, więc to jest pokazane z wypełnionymi ostatnimi odpowiedziami.
+automation-an-earlier-dialog-of-this = Wcześniejsze okno dialogowe w tym uruchomieniu zmieniło się, więc to zostało wyświetlone z ostatnimi odpowiedziami.
 
-automation-this-dialog-has-changed-since-1433fe59 = To okno dialogowe zmieniło się od ostatniego uruchomienia, więc jest pokazane z wypełnionymi ostatnimi odpowiedziami.
+automation-this-dialog-has-changed-since-1433fe59 = To okno dialogowe zmieniło się od ostatniego uruchomienia, więc zostało wyświetlone z ostatnimi odpowiedziami.
 
-automation-the-last-run-did-not = Ostatnie uruchomienie nie pokazało tego okna dialogowego, więc jest ono pokazane z wypełnionymi ostatnimi odpowiedziami.
+automation-the-last-run-did-not = Ostatnie uruchomienie nie wyświetliło tego okna dialogowego, więc zostało ono pokazane z ostatnimi odpowiedziami.
 
-automation-this-window-s-project-doesn = Projekt tego okna nie pokazuje tego skryptu.
+automation-this-window-s-project-doesn = Ten skrypt nie znajduje się w bieżącym projekcie.
 
-automation-open-a-document-to-run = Otwórz dokument, na którym ma zostać uruchomione makro.
+automation-open-a-document-to-run = Otwórz dokument przed uruchomieniem makra.
 
-automation-the-line-being-edited-can = Nie można zatwierdzić edytowanej linijki, więc makro nie może się uruchomić.
+automation-the-line-being-edited-can = Nie udało się zastosować edycji bieżącej linijki, więc makro nie może się uruchomić.
 
-automation-the-subtitles-were-reloaded-while = Napisy zostały ponownie wczytane podczas działania makra; nic nie zostało zmienione.
+automation-the-subtitles-were-reloaded-while = Napisy zostały wczytane ponownie podczas działania makra. Nic nie zostało zastosowane.
 
-automation-its-document-was-closed-while = Dokument makra został zamknięty podczas jego działania; nic nie zostało zmienione.
+automation-its-document-was-closed-while = Dokument został zamknięty podczas działania makra. Nic nie zostało zastosowane.
 
-automation-the-macro-was-force-stopped = Wymuszono zatrzymanie makra; wczytaj skrypt ponownie, aby znów go używać.
+automation-the-macro-was-force-stopped = Wymuszono zatrzymanie makra. Wczytaj skrypt ponownie, aby znów go używać.
 
 automation-script-resolution = Rozdzielczość skryptu
 
-automation-this-file-has-no-script = Ten plik nie ma rozdzielczości skryptu, a “{ $arg1 }” jej wymaga.
+automation-this-file-has-no-script = Ten plik nie ma rozdzielczości skryptu, a „{ $arg1 }” jej wymaga.
 
 automation-width = Szerokość
 
@@ -441,7 +485,7 @@ automation-always-set-it-from-the = Zawsze ustawiaj ją na podstawie wideo bez p
 
 automation-set = Ustaw
 
-automation-no-loaded-script-has-this = Żaden wczytany skrypt nie ma tego makra
+automation-no-loaded-script-has-this = Żaden wczytany skrypt nie zawiera tego makra
 
 automation-several-loaded-scripts-have-this-0670bcf4 = Kilka wczytanych skryptów ma tę nazwę pliku
 
@@ -451,7 +495,7 @@ automation-the-script-or-its-macro = Skrypt lub jego makro zmieniły się
 
 automation-not-a-macro-shortcut = To nie jest skrót makra
 
-automation-several-loaded-scripts-have-this-954b2f58 = Kilka wczytanych skryptów ma tę nazwę pliku, więc skrót nie może rozróżnić ich makr.
+automation-several-loaded-scripts-have-this-954b2f58 = Kilka wczytanych skryptów ma tę samą nazwę pliku, więc skrót nie może rozróżnić ich makr.
 
 # A short duration in milliseconds
 automation-ms = { $arg1 } ms
@@ -484,14 +528,14 @@ automation-template-line-line-s-generated =
 # After the karaoke template status; %n is the number of template problems the log lists
 automation-template-problem-s-see-the =
     { $count ->
-        [one] { $count } problem z szablonami: zobacz dziennik.
-        [few] { $count } problemy z szablonami: zobacz dziennik.
-       *[other] { $count } problemów z szablonami: zobacz dziennik.
+        [one] { $count } problem z szablonem: zobacz dziennik.
+        [few] { $count } problemy z szablonem: zobacz dziennik.
+       *[other] { $count } problemów z szablonem: zobacz dziennik.
     }
 
-automation-the-script-wrote-more-than = Skrypt zapisał więcej, niż mieści ten dziennik; reszta nie została zachowana.
+automation-the-script-wrote-more-than = Skrypt zapisał więcej, niż mieści ten dziennik. Reszta została ucięta.
 
-automation-the-rest-of-this-message = Reszta tej wiadomości nie została zachowana.
+automation-the-rest-of-this-message = Reszta tej wiadomości została ucięta.
 
 automation-fatal = krytyczny
 
@@ -505,7 +549,7 @@ automation-debug = debugowanie
 
 automation-trace = śledzenie
 
-automation-the-run-is-no-longer = To uruchomienie nie jest już przechowywane.
+automation-the-run-is-no-longer = To uruchomienie nie znajduje się już w historii.
 
 automation-empty-value = pusta wartość
 
@@ -515,25 +559,25 @@ automation-not-ticked = niezaznaczone
 
 automation-dependencycontrol-s-updater-is-turned = Aktualizator DependencyControl jest wyłączony.
 
-automation-dependencycontrol-is-busy-with-another = DependencyControl jest zajęty inną aktualizacją. Spróbuj ponownie później.
+automation-dependencycontrol-is-busy-with-another = DependencyControl wykonuje inną aktualizację. Spróbuj ponownie później.
 
-automation-its-feed-has-no-release = Jego kanał nie ma wydania pasującego do tego systemu.
+automation-its-feed-has-no-release = Żadne wydanie z tego kanału nie pasuje do Twojego systemu.
 
-automation-couldn-t-read-the-feed = Nie można odczytać kanału: brak połączenia z siecią.
+automation-couldn-t-read-the-feed = Nie udało się odczytać kanału: brak połączenia z siecią.
 
-automation-a-module-it-needs-couldn = Nie można zainstalować wymaganego modułu.
+automation-a-module-it-needs-couldn = Nie udało się zainstalować wymaganego modułu.
 
-automation-dependencycontrol-doesn-t-trust-its = DependencyControl nie ufa jego kanałowi.
+automation-dependencycontrol-doesn-t-trust-its = DependencyControl nie ufa temu kanałowi.
 
 automation-the-install-was-cancelled = Instalacja została anulowana.
 
-automation-dependencycontrol-blocks-its-feed = DependencyControl blokuje jego kanał.
+automation-dependencycontrol-blocks-its-feed = DependencyControl blokuje ten kanał.
 
-automation-a-downloaded-file-didn-t = Pobrany plik nie zgadza się z kanałem.
+automation-a-downloaded-file-didn-t = Pobrany plik nie zgadza się ze swoim kanałem.
 
-automation-a-file-couldn-t-be-40b159f8 = Nie można zapisać pliku. Zamknij to, co go używa, i spróbuj ponownie.
+automation-a-file-couldn-t-be-40b159f8 = Nie udało się zapisać pliku. Zamknij program, który go używa, i spróbuj ponownie.
 
-automation-a-file-couldn-t-be-6246cae1 = Nie można pobrać pliku.
+automation-a-file-couldn-t-be-6246cae1 = Nie udało się pobrać pliku.
 
 automation-dependencycontrol-couldn-t-install-it = DependencyControl nie mógł go zainstalować (stan { $arg1 }).
 
@@ -547,11 +591,11 @@ automation-splits-a-line-at-its = Dzieli linijkę w miejscach tagów, po jednej 
 
 automation-editing = Edycja
 
-automation-keeps-earlier-rewrites-of-a = Przechowuje wcześniejsze wersje linijki i przełącza między nimi.
+automation-keeps-earlier-rewrites-of-a = Zachowuje wcześniejsze wersje linijki i przełącza między nimi.
 
 automation-qc = QC
 
-automation-marks-the-lines-changed-since = Zaznacza linijki zmienione od commita git.
+automation-marks-the-lines-changed-since = Oznacza linijki zmienione od commita Git.
 
 automation-needs-git = Wymaga Gita
 
@@ -565,7 +609,7 @@ automation-install-6948a562 = Zainstaluj { $arg1 }
 
 automation-uninstall-9ed0f73a = Odinstaluj { $arg1 }
 
-automation-the-user-folder-can-t = Nie można zapisywać w folderze użytkownika.
+automation-the-user-folder-can-t = Nie udało się zapisać w folderze użytkownika.
 
 automation-the-uninstall-was-cancelled = Odinstalowanie zostało anulowane.
 
@@ -573,10 +617,39 @@ automation-is-uninstalled = Odinstalowano { $arg1 }.
 
 automation-is-installed = Zainstalowano { $arg1 }.
 
-automation-the-run-ended-before-it = Uruchomienie zakończyło się przed ukończeniem.
+automation-the-run-ended-before-it = Uruchomienie zatrzymało się przed ukończeniem.
 
-automation-dependencycontrol-has-no-record-of = DependencyControl nie ma o nim zapisu.
+automation-dependencycontrol-has-no-record-of = DependencyControl nie ma o nim wpisu.
 
-automation-some-of-its-files-couldn = Nie można usunąć niektórych jego plików. Zamknij to, co ich używa, i spróbuj ponownie.
+automation-some-of-its-files-couldn = Nie udało się usunąć niektórych plików. Zamknij program, który ich używa, i spróbuj ponownie.
 
-automation-run-the-last-macro-again = Uruchom ponownie ostatnie makro
+automation-automation-folder-reset = Zresetowano folder automatyzacji
+
+automation-automation-folder-not-reset = Nie zresetowano folderu automatyzacji
+
+automation-the-karaoke-templater-and-several = Templater karaoke i kilka skryptów są teraz wbudowane w HikariSub. Stare kopie mogłyby je zastąpić lub zepsuć, więc folder automatyzacji został zresetowany.
+
+automation-your-automation-folder-wasn-t = Nie udało się zresetować folderu automatyzacji: { $arg1 }. Nic nie zostało przeniesione ani usunięte; HikariSub spróbuje ponownie przy następnym uruchomieniu.
+
+automation-moved = Przeniesiono
+
+automation-backup = Kopia zapasowa
+
+automation-now-built-in = Teraz wbudowane
+
+automation-use = { $arg1 }: użyj { $arg2 }
+
+automation-text-5b9e02a8 = { $arg1 }: { $arg2 }
+
+automation-scripts-you-copied-in-by = Ręcznie skopiowane skrypty nie są ponownie instalowane. Nadal znajdują się w folderze kopii zapasowej.
+
+automation-reinstall-script-s =
+    { $count ->
+        [one] Zainstaluj ponownie { $count } skrypt
+        [few] Zainstaluj ponownie { $count } skrypty
+       *[other] Zainstaluj ponownie { $count } skryptów
+    }
+
+automation-open-backup-folder = Otwórz folder kopii zapasowej
+
+automation-run-the-last-macro-again = Uruchom ostatnie makro ponownie

@@ -1,33 +1,33 @@
-interpolate-select-at-least-three-lines = Zaznacz co najmniej trzy wiersze: pierwszy, ostatni i wiersze między nimi.
+interpolate-select-at-least-three-lines = Zaznacz co najmniej trzy linijki: pierwszą, ostatnią i linijki między nimi.
 
-interpolate-the-first-and-last-lines-edee4f77 = Pierwszy i ostatni wiersz mają te same tagi, więc nie ma czego interpolować.
+interpolate-the-first-and-last-lines-edee4f77 = Pierwsza i ostatnia linijka mają te same tagi, więc nie ma czego interpolować.
 
-interpolate-the-clips-have-different-shapes = Przycięcia mają różne kształty.
+interpolate-the-clips-have-different-shapes = Wycinki mają różne kształty.
 
-interpolate-one-clip-is-a-rectangle = Jedno przycięcie jest prostokątem, a drugie rysunkiem.
+interpolate-one-clip-is-a-rectangle = Jeden wycinek jest prostokątem, a drugi rysunkiem.
 
-interpolate-only-one-of-the-two = Tylko jeden z dwóch wierszy ma to przycięcie.
+interpolate-only-one-of-the-two = Tylko jedna z dwóch linijek ma ten wycinek.
 
-interpolate-the-transforms-have-different-shapes = Przekształcenia mają różną budowę.
+interpolate-the-transforms-have-different-shapes = Przekształcenia mają różną postać.
 
-interpolate-nothing-would-change-with-these = Z tymi tagami nic by się nie zmieniło.
+interpolate-nothing-would-change-with-these = Te tagi nic by nie zmieniły.
 
-interpolate-interpolate-across-lines = Interpoluj między wierszami
+interpolate-interpolate-across-lines = Interpoluj między linijkami
 
 interpolate-line-s-from-line-to =
     { $count ->
-        [one] { $count } wiersz, od wiersza { $arg1 } do wiersza { $arg2 }. Wideo pokazuje wynik, dopóki to okno jest otwarte.
-        [few] { $count } wiersze, od wiersza { $arg1 } do wiersza { $arg2 }. Wideo pokazuje wynik, dopóki to okno jest otwarte.
-       *[other] { $count } wierszy, od wiersza { $arg1 } do wiersza { $arg2 }. Wideo pokazuje wynik, dopóki to okno jest otwarte.
+        [one] { $count } linijka (linijki { $arg1 }–{ $arg2 }). Wideo pokazuje podgląd wyniku, dopóki to okno jest otwarte.
+        [few] { $count } linijki (linijki { $arg1 }–{ $arg2 }). Wideo pokazuje podgląd wyniku, dopóki to okno jest otwarte.
+       *[other] { $count } linijek (linijki { $arg1 }–{ $arg2 }). Wideo pokazuje podgląd wyniku, dopóki to okno jest otwarte.
     }
 
-interpolate-the-first-and-last-lines-1b1aa7e3 = Pierwszy i ostatni wiersz mają różny tekst, więc interpolowane są tylko tagi początkowe.
+interpolate-the-first-and-last-lines-1b1aa7e3 = Pierwsza i ostatnia linijka mają różny tekst, więc interpolowane są tylko tagi początkowe.
 
 interpolate-tag = Tag
 
-interpolate-first-line = Pierwszy wiersz
+interpolate-first-line = Pierwsza linijka
 
-interpolate-last-line = Ostatni wiersz
+interpolate-last-line = Ostatnia linijka
 
 interpolate-before = { $arg1 } przed „{ $arg2 }”
 
@@ -43,7 +43,7 @@ interpolate-rotate-the-shortest-way = Obracaj najkrótszą drogą
 
 interpolate-cascade-transforms = Przekształcenia kaskadowo
 
-interpolate-each-line-s-tags-run = Tagi { $arg1 } każdego wiersza działają jeden po drugim przez cały wiersz
+interpolate-each-line-s-tags-run = Uruchamia tagi { $arg1 } każdej linijki po kolei w obrębie linijki
 
 interpolate-result = Wynik
 

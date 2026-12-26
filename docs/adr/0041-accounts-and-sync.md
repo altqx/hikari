@@ -57,7 +57,7 @@ Q1010, Q1031, Q1034:
 
 Q1011, Q1012, Q1033, Q1038 (replacing Q1032 and Q1035):
 
-- **Hosting (Q1011).** A dedicated service at `https://accounts.hikarisub.org` built on **Cloudflare Workers, D1 and R2**, in the same Cloudflare account as `hikarisub.org` and `marketplace.hikarisub.org`, developed in a separate public MIT repository (`altqx/hikari-accounts`). Free for users.
+- **Hosting (Q1011).** A dedicated service at `https://accounts.hikarisub.org` built on **Cloudflare Workers, D1 and R2**, in the same Cloudflare account as `hikarisub.org` and `marketplace.hikarisub.org`. Free for users.
 - **Envelope encryption at rest (Q1012, Q1038).** Each account gets a unique CSPRNG 256-bit AES-GCM Data Encryption Key (DEK), wrapped by a versioned master Key Encryption Key (KEK) kept in **Cloudflare Secrets Store**. All user payloads, Cloud styles, encrypted profile fields and 20-version history snapshots are stored encrypted in R2 and D1 using AES-256-GCM with per-write random 96-bit IVs and AAD binding account, kind, object and version.
 - **No passphrase or recovery key (Q1038).** Because our service holds the wrapped account keys and decrypts data in Worker isolate memory while serving authenticated requests, **this is not end-to-end encryption**, and the privacy page states so plainly.
 - **Server visibility (Q1033).** Plaintext D1 metadata holds only counts, byte sizes, ETags, timestamps and quotas (including the 100-style cap and 20-version history limit). Plaintext user data is never logged or persisted unencrypted.
@@ -82,7 +82,7 @@ Q1013, Q1028 (amends [ADR 0030](0030-open-a-folder-as-a-project.md), [ADR 0035](
 Q1017. Plugin API, plugin and protocol versions stay 1.
 
 1. Design gate: research note, ADR 0041 and `docs/accounts.md` specification (this record).
-2. Cloudflare service (`altqx/hikari-accounts`) + Sign-in, non-roaming keychain, title-bar button and account menu.
+2. Cloudflare service + Sign-in, non-roaming keychain, title-bar button and account menu.
 3. Settings and user-data sync + 20-version history + Sync conflict UI + Reset sync.
 4. Cloud styles tier in the Style manager (100-style cap).
 5. Plugin sync (with key pinning and permission prompts enforced).

@@ -34,15 +34,15 @@ video-choose-the-colour = Wybierz kolor
 
 video-checkerboard-pattern = Szachownica
 
-video-previous-frame = Klatka w tył
+video-previous-frame = Poprzednia klatka
 
-video-next-frame = Klatka w przód
+video-next-frame = Następna klatka
 
 video-play-or-pause = Odtwórz lub wstrzymaj
 
 video-full-screen-typesetting = Typesetting na pełnym ekranie
 
-video-opens-the-video-full-screen = Otwiera wideo na pełnym ekranie z narzędziami wizualnymi, a obok aktywną linijkę i jej narzędzia
+video-opens-the-video-full-screen = Otwiera wideo na pełnym ekranie z narzędziami wizualnymi i edytorem aktywnej linijki
 
 video-video-86a80ffa = Wideo
 
@@ -54,7 +54,7 @@ video-play = Odtwarzaj
 
 video-play-line = Odtwarzaj linijkę
 
-video-play-the-current-line = Odtwórz aktywną linijkę
+video-play-the-current-line = Odtwarza bieżącą linijkę
 
 video-stop = Zatrzymaj
 
@@ -92,7 +92,7 @@ video-the-video-could-not-be = nie udało się otworzyć wideo
 
 video-chapters = Rozdziały
 
-video-copy-video-position = Kopiuj pozycję na wideo
+video-copy-video-position = Kopiuj pozycję wideo
 
 video-full-screen-on = Pełny ekran na
 
@@ -123,7 +123,7 @@ video-save-subtitles-only-as-png = Zapisz same napisy jako PNG…
 
 video-copy-subtitles-only = Kopiuj same napisy
 
-video-audio-track = Ścieżka dźwiękowa
+video-audio-track = Ścieżka audio
 
 video-progress-bar = Pasek postępu
 
@@ -132,6 +132,14 @@ video-render-cost = Koszt renderowania
 video-change-aspect-ratio-95545b04 = Zmień proporcje obrazu…
 
 video-full-screen = Pełny ekran
+
+video-show-generated-lines = Pokaż wygenerowane linijki
+
+# A button beside “Show generated lines”: while it is held, the picture shows the lines the generated ones are made from, or the other way round
+video-hold-to-compare = Przytrzymaj, aby porównać
+
+# In a corner of the picture while it shows the lines that generated ones are made from
+video-source-lines = Linijki źródłowe
 
 video-open-editor = Otwórz edytor
 
@@ -177,6 +185,9 @@ video-full-screen-video = Wideo na pełnym ekranie
 
 video-seeking = Przewijanie…
 
+# The Log, when a video can't be decoded on the graphics card while it plays: %1 the technical reason
+video-plays-without-graphics-card = Karta graficzna nie może zdekodować tego wideo, więc dekoduje je procesor: { $arg1 }
+
 # Full screen, when a frame can't be decoded: %1 the frame number, %2 the video's file name
 video-can-t-decode-frame-of = Nie można zdekodować klatki { $arg1 } z { $arg2 }. Odtwarzanie zostało zatrzymane.
 
@@ -193,6 +204,9 @@ video-no-line-at-this-time = Brak linijki w tym czasie
 video-video-time = Czas wideo, { $arg1 }
 
 video-leave-full-screen = Wyjdź z pełnego ekranu
+
+# The Escape key's name in menus and tips
+video-esc = Esc
 
 video-simple = Prosty
 
@@ -218,9 +232,9 @@ video-line-text = Tekst linijki { $arg1 }
 
 video-typeset = Typesetting
 
-video-simple-switch-to-full-screen = Prosty: przełącza na oglądanie na pełnym ekranie · klatka pozostaje na miejscu
+video-simple-switch-to-full-screen = Prosty: odtwarzanie na pełnym ekranie · zachowuje bieżącą klatkę
 
-video-typeset-switch-to-full-screen = Typesetting: przełącza na typesetting na pełnym ekranie · klatka pozostaje na miejscu
+video-typeset-switch-to-full-screen = Typesetting: typesetting na pełnym ekranie · zachowuje bieżącą klatkę
 
 video-unmute = Wyłącz wyciszenie
 
@@ -245,7 +259,7 @@ video-over-the-picture = Na obrazie
 
 video-show-bar = Pokazuj pasek
 
-video-show-it-when-the-pointer = Pokazuje pasek, gdy wskaźnik się porusza lub zostanie naciśnięty klawisz; ukrywa go 2 sekundy później podczas odtwarzania
+video-show-it-when-the-pointer = Pokazuje przy ruchu wskaźnika lub naciśnięciu klawisza i ukrywa po 2 sekundach podczas odtwarzania
 
 video-picture-only = Tylko obraz
 
@@ -253,7 +267,7 @@ video-keep-the-bar-shown = Zawsze pokazuj pasek
 
 video-full-screen-settings = Ustawienia pełnego ekranu…
 
-video-indexing-video = Indeksowanie pliku wideo
+video-indexing-video = Indeksowanie wideo
 
 video-cancel = Anuluj
 
@@ -263,11 +277,11 @@ video-cannot-change-ycbcr-matrix = Nie można zmienić macierzy YCbCr
 
 video-invalid-keyframes-format = Nieprawidłowy format klatek kluczowych
 
-video-indexing-error-occurred = Wystąpił błąd indeksowania: { $arg1 }
+video-indexing-error-occurred = Błąd indeksowania: { $arg1 }
 
-video-cannot-create-videosource = Nie można utworzyć VideoSource.
+video-cannot-create-videosource = Nie udało się utworzyć VideoSource.
 
-video-cannot-convert-video-to-rgba = Nie można przekonwertować wideo na RGBA
+video-cannot-convert-video-to-rgba = Nie udało się przekonwertować wideo na RGBA
 
 # Title of the notice shown when Play cannot play the video
 video-play-video = Odtwarzanie wideo
@@ -276,7 +290,7 @@ video-no-video-is-open = Nie otwarto wideo.
 
 video-the-keyframes-file-could-not = Nie udało się zapisać pliku klatek kluczowych.
 
-video-invalid-fps-value = Nieprawidłowa wartość fps.
+video-invalid-fps-value = Nieprawidłowa wartość FPS.
 
 video-no-video-open = Brak otwartego wideo
 
@@ -303,9 +317,9 @@ video-dummy-video = Atrapa wideo
 
 video-variable = Zmienna
 
-video-fps-64e0dd4f = { $arg1 } kl./s ({ $arg2 }/{ $arg3 })
+video-fps-64e0dd4f = { $arg1 } fps ({ $arg2 }/{ $arg3 })
 
-video-fps-3fca797e = { $arg1 } kl./s
+video-fps-3fca797e = { $arg1 } fps
 
 video-frames =
     { $count ->
@@ -314,34 +328,34 @@ video-frames =
        *[other] { $count } klatek ({ $arg1 })
     }
 
-video-unknown = Nieznana
+video-unknown = Nieznane
 
-video-rgb-bit = RGB, { $arg1 } bit
+video-rgb-bit = RGB, { $arg1 }-bit
 
-video-greyscale-bit = Skala szarości, { $arg1 } bit
+video-greyscale-bit = Skala szarości, { $arg1 }-bit
 
-video-yuv-bit-18df449a = YUV, { $arg1 } bit
+video-yuv-bit-18df449a = YUV, { $arg1 }-bit
 
-video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 } bit
+video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 }-bit
 
-video-not-tagged-guessed-from-the = { $arg1 } (brak oznaczenia; ustalona na podstawie rozmiaru)
+video-not-tagged-guessed-from-the = { $arg1 } (bez oznaczenia; oszacowano na podstawie rozmiaru)
 
 video-aspect-ratio-017109bc = Proporcje obrazu: { $arg1 }
 
 video-no-subtitles-on-this-frame = Brak napisów w tej klatce
 
 # Over the video: how long drawing the frame's subtitles took
-video-subtitles-drawn-in-ms = Napisy narysowane w { $arg1 } ms
+video-subtitles-drawn-in-ms = Napisy wyrenderowano w { $arg1 } ms
 
 # Over the video: %1 events shown, %2 bitmaps libass drew, %3 their area in megapixels
 video-event-s-bitmap-s-mpx = Zdarzenia: { $arg1 }, bitmapy: { $arg2 }, { $arg3 } Mpx
 
-# Over the video: of the shown events, %1 use lur or e and %2 a drawing clip or iclip
+# Over the video: of the shown events, %1 use  lur or  e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = { $arg1 } z rozmyciem, { $arg2 } z wycinkiem wektorowym
 
-video-open-the-next-video-in = Otworzyć następne wideo z tego folderu?
+video-open-the-next-video-in = Otworzyć następne wideo w tym folderze?
 
-video-open-the-previous-video-in = Otworzyć poprzednie wideo z tego folderu?
+video-open-the-previous-video-in = Otworzyć poprzednie wideo w tym folderze?
 
 video-open = Otwórz
 
@@ -355,7 +369,7 @@ video-a-frame-of-the-video = Nie udało się odczytać klatki wideo.
 
 video-the-subtitles-are-read-only = Napisy są tylko do odczytu.
 
-video-click-a-point-that-keeps = Kliknij punkt, który zachowuje kolor, dopóki linijka ma być widoczna. Linijka obejmie wszystkie klatki wokół tej, w których tak jest.
+video-click-a-point-that-keeps = Kliknij punkt zachowujący ten sam kolor, gdy linijka ma być widoczna. Linijka zostanie dopasowana do pasujących sąsiednich klatek.
 
 video-video-frame = Klatka wideo
 
@@ -369,7 +383,7 @@ video-colour-9778b73e = Kolor { $arg1 }
 
 video-tolerance = Tolerancja
 
-video-how-far-a-colour-may = Jak bardzo kolor może się zmienić i nadal liczyć się jako ten sam, od 0 do 255
+video-how-far-a-colour-may = Dopuszczalne odchylenie koloru (0–255)
 
 video-searching-frames-checked =
     { $count ->
@@ -386,40 +400,40 @@ video-unknown-timecodes-format = Nieznany format kodów czasowych
 
 video-malformed-timecodes-line = Nieprawidłowy wiersz kodów czasowych
 
-video-must-have-at-least-two = Potrzebne są co najmniej dwa kody czasowe
+video-must-have-at-least-two = Plik kodów czasowych wymaga co najmniej dwóch wpisów
 
-video-timecode-file-exceeds-the-10000000 = Plik kodów czasowych przekracza limit 10000000 wpisów
+video-timecode-file-exceeds-the-10000000 = Plik kodów czasowych przekracza limit 10 000 000 wpisów
 
-video-timecodes-are-out-of-order = Kody czasowe nie są uporządkowane
+video-timecodes-are-out-of-order = Kody czasowe są w złej kolejności
 
 video-timecodes-are-all-identical = Wszystkie kody czasowe są identyczne
 
-video-cannot-specify-frame-rate-for = Nie można podać liczby klatek na sekundę dla ujemnych klatek
+video-cannot-specify-frame-rate-for = Nie można ustawić liczby klatek na sekundę dla ujemnych klatek
 
-video-end-frame-must-be-greater = Klatka końcowa musi być większa od początkowej lub jej równa
+video-end-frame-must-be-greater = Klatka końcowa nie może być przed klatką początkową
 
-video-v1-timecode-range-exceeds-the = Zakres kodów czasowych v1 przekracza limit 10000000 klatek
+video-v1-timecode-range-exceeds-the = Zakres kodów czasowych V1 przekracza limit 10 000 000 klatek
 
-video-fps-must-be-greater-than = FPS musi być większe od zera
+video-fps-must-be-greater-than = FPS musi być większe od 0
 
-video-fps-must-not-be-greater = FPS nie może być większe niż 1000
+video-fps-must-not-be-greater = FPS nie może przekraczać 1000
 
 video-override-ranges-must-not-overlap = Zakresy nadpisań nie mogą się nakładać
 
-video-timecode-exceeds-the-supported-timestamp = Kod czasowy wykracza poza obsługiwany zakres czasu
+video-timecode-exceeds-the-supported-timestamp = Kod czasowy wykracza poza obsługiwany zakres znaczników czasu
 
 # The full screen strip's current line: %1 its number, %2 its text
-video-line = Wiersz { $arg1 }: { $arg2 }
+video-line = Linijka { $arg1 }: { $arg2 }
 
-video-failed-to-parse-timecodes-file = Nie udało się odczytać pliku kodów czasowych: { $arg1 }
+video-failed-to-parse-timecodes-file = Nie udało się przeanalizować pliku kodów czasowych: { $arg1 }
 
-video-could-not-open-the-timecodes = Nie można otworzyć pliku kodów czasowych { $arg1 }
+video-could-not-open-the-timecodes = Nie udało się otworzyć pliku kodów czasowych { $arg1 }
 
-video-the-timecodes-file-ends-before = Plik kodów czasowych kończy się przed końcem wideo (klatka { $arg1 } z { $arg2 }). Dalsze klatki mają jego średnią liczbę klatek na sekundę.
+video-the-timecodes-file-ends-before = Plik kodów czasowych kończy się przed końcem wideo (klatka { $arg1 } z { $arg2 }). Pozostałe klatki używają jego średniej liczby klatek na sekundę.
 
 video-there-are-no-frame-times = Brak czasów klatek do zapisania
 
-video-could-not-save-the-timecodes = Nie można zapisać pliku kodów czasowych { $arg1 }
+video-could-not-save-the-timecodes = Nie udało się zapisać pliku kodów czasowych { $arg1 }
 
 video-video-details = Szczegóły wideo
 
@@ -431,7 +445,7 @@ video-frame-rate = Liczba klatek na sekundę
 
 video-video-stream-frame-rate = Liczba klatek na sekundę strumienia wideo
 
-video-frame-times-from = Czasy klatek z pliku
+video-frame-times-from = Czasy klatek z
 
 video-length = Długość
 
@@ -449,7 +463,7 @@ video-select-the-lines-to-track = Najpierw zaznacz linijki do śledzenia.
 
 video-the-clipboard-holds-no-after = Schowek nie zawiera danych śledzenia After Effects.
 
-video-the-tracking-data-doesn-t-0a083b2b = Dane śledzenia nie mają po jednym wierszu na każdą klatkę aktywnej linijki.
+video-the-tracking-data-doesn-t-0a083b2b = Liczba klatek w danych śledzenia nie zgadza się z aktywną linijką.
 
 video-selected-lines-to-frames-frames =
     { $count ->
@@ -464,16 +478,16 @@ video-moves-the-point-with-after-7ff38584 = Przesuwa punkt według danych śledz
 
 video-after-effects-data-frames-from =
     { $count ->
-        [one] Dane After Effects ze schowka, { $count } klatka
-        [few] Dane After Effects ze schowka, { $count } klatki
-       *[other] Dane After Effects ze schowka, { $count } klatek
+        [one] Dane After Effects, { $count } klatka, ze schowka
+        [few] Dane After Effects, { $count } klatki, ze schowka
+       *[other] Dane After Effects, { $count } klatek, ze schowka
     }
 
 video-alpha = Alfa
 
 video-skip-repeated-colours = Pomijaj powtórzone kolory
 
-video-a-frame-whose-value-is = Klatka o tej samej wartości co poprzednia nie dostaje { $arg1 }
+video-a-frame-whose-value-is = Pomija zapisywanie { $arg1 }, gdy klatka odpowiada poprzedniej
 
 video-sign-colour = Kolor napisu
 
@@ -495,19 +509,19 @@ video-find-fade = Znajdź pojawianie i zanikanie
 
 video-select-a-line-first = Najpierw zaznacz linijkę.
 
-video-move-the-video-to-a = Przewiń wideo do klatki linijki, w której napis jest w pełni widoczny.
+video-move-the-video-to-a = Przejdź do klatki, w której napis jest w pełni widoczny.
 
-video-the-tracking-data-doesn-t-cb65e4d0 = Dane śledzenia nie mają po jednym wierszu na każdą klatkę linijki.
+video-the-tracking-data-doesn-t-cb65e4d0 = Liczba klatek w danych śledzenia nie zgadza się z linijką.
 
-video-no-frame-up-to-this = Żadna klatka do tej włącznie nie ma koloru punktu, więc nie da się znaleźć pojawiania.
+video-no-frame-up-to-this = Żadna klatka do tej włącznie nie pasuje do koloru punktu, więc nie można znaleźć pojawiania.
 
-video-the-point-keeps-its-colour = Punkt zachowuje kolor do końca linijki, więc nie da się znaleźć zanikania.
+video-the-point-keeps-its-colour = Punkt zachowuje kolor do końca linijki, więc nie można znaleźć zanikania.
 
 video-line-to-frames-the-point =
     { $count ->
-        [one] Linijka { $arg1 }, od { $arg2 } do { $arg3 }, { $count } klatka. Kolor punktu w tej klatce to kolor w pełni widocznego napisu.
-        [few] Linijka { $arg1 }, od { $arg2 } do { $arg3 }, { $count } klatki. Kolor punktu w tej klatce to kolor w pełni widocznego napisu.
-       *[other] Linijka { $arg1 }, od { $arg2 } do { $arg3 }, { $count } klatek. Kolor punktu w tej klatce to kolor w pełni widocznego napisu.
+        [one] Linijka { $arg1 } ({ $arg2 }–{ $arg3 }, { $count } klatka). Kolor punktu w tej klatce jest traktowany jako w pełni widoczny.
+        [few] Linijka { $arg1 } ({ $arg2 }–{ $arg3 }, { $count } klatki). Kolor punktu w tej klatce jest traktowany jako w pełni widoczny.
+       *[other] Linijka { $arg1 } ({ $arg2 }–{ $arg3 }, { $count } klatek). Kolor punktu w tej klatce jest traktowany jako w pełni widoczny.
     }
 
 video-point = Punkt
@@ -520,7 +534,7 @@ video-fade-in = Pojawianie
 
 video-fade-out = Zanikanie
 
-video-how-far-in-rgb-a = Jak daleko, w RGB, kolor klatki może odbiegać od koloru punktu, by nadal liczyć się jako widoczny
+video-how-far-in-rgb-a = Maksymalna odległość koloru RGB od punktu uznawana za widoczną
 
 video-distance-from-the-colour-on = Odległość od koloru w każdej klatce
 
@@ -529,6 +543,14 @@ video-fade-in-ends-frame = koniec pojawiania, klatka { $arg1 }
 video-fade-out-starts-frame = początek zanikania, klatka { $arg1 }
 
 video-arrow-keys-move-the-point-5956a9e4 = Strzałki przesuwają punkt; Enter stosuje
+
+video-save-keyframes-file = Zapisz plik klatek kluczowych
+
+video-keyframes-file-txt = Plik klatek kluczowych (*.txt)
+
+video-there-are-no-keyframes-to = Brak klatek kluczowych do zapisania
+
+video-could-not-save-the-keyframes = Nie udało się zapisać pliku klatek kluczowych { $arg1 }
 
 # Jump to's bad input: %1 what was typed, %2 the time shown now
 video-not-a-time-or-frame = To nie jest czas ani klatka: { $arg1 }. Spróbuj { $arg2 } lub numeru klatki.
@@ -553,3 +575,15 @@ video-100 = 100 %
 
 # A zoom level in the video zoom readout's menu
 video-200 = 200 %
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitles-drawn-by = Napisy renderuje { $name }.
+
+# Why “Next subtitle renderer” is off; libass is the renderer HikariSub always has
+video-only-libass-is-installed = libass to jedyny zainstalowany renderer napisów.
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-installed = Renderer napisów { $name } nie jest zainstalowany; używany jest libass.
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-loaded = Nie udało się wczytać renderera napisów { $name }; używany jest libass.

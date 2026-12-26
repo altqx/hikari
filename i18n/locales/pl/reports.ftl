@@ -1,8 +1,8 @@
-reports-as-a-zip-to-drag = { $arg1 } jako .zip do przeciągnięcia do zgłoszenia
+reports-as-a-zip-to-drag = { $arg1 } jako plik .zip do przeciągnięcia do zgłoszenia
 
-reports-a-crash-report-was-sent = Raport o awarii został wysłany.
+reports-a-crash-report-was-sent = Raport awarii został wysłany.
 
-reports-a-report-helps-find-the = Raport pomaga znaleźć przyczynę. Możesz przeczytać całość, zanim zostanie wysłany.
+reports-a-report-helps-find-the = Raport pomaga nam znaleźć przyczynę. Przed wysłaniem możesz wszystko przejrzeć.
 
 reports-a-short-summary = Krótkie podsumowanie
 
@@ -12,17 +12,17 @@ reports-add-the-subtitle-file = Dodaj plik napisów
 
 reports-always-included = Zawsze dołączane
 
-reports-always-send-crash-reports = Zawsze wysyłaj raporty o awariach
+reports-always-send-crash-reports = Zawsze wysyłaj raporty awarii
 
-reports-ask-away-name-the-panel = Pytaj śmiało. Podaj panel lub polecenie, którego dotyczy.
+reports-ask-away-name-the-panel = Podaj panel lub polecenie, którego dotyczy pytanie.
 
-reports-attached = Załączone
+reports-attached = Załączono
 
 reports-bug = Błąd
 
 reports-cancel = Anuluj
 
-reports-check-it-there-and-press = Sprawdź go tam i naciśnij Create. Potrzebujesz konta GitHub.
+reports-check-it-there-and-press = Sprawdź zgłoszenie na GitHubie i naciśnij Create. Wymaga konta GitHub.
 
 reports-close = Zamknij
 
@@ -34,9 +34,9 @@ reports-copy-image = Kopiuj obraz
 
 reports-copy-the-report = Kopiuj raport
 
-reports-crash-report = Raport o awarii
+reports-crash-report = Raport awarii
 
-reports-crash-report-sent-thank-you = Raport o awarii wysłany. Dziękujemy.
+reports-crash-report-sent-thank-you = Raport awarii został wysłany. Dziękujemy.
 
 reports-describe-the-feature = Opisz funkcję.
 
@@ -44,21 +44,21 @@ reports-don-t-send = Nie wysyłaj
 
 reports-done = Gotowe
 
-reports-drag-it-into-the-description = Przeciągnij go do opisu albo skopiuj i wklej tam.
+reports-drag-it-into-the-description = Przeciągnij go do opisu albo skopiuj i wklej.
 
-reports-drag-the-zip-into-the = Przeciągnij .zip do opisu. Tylko Ty decydujesz, czy go udostępnić.
+reports-drag-the-zip-into-the = Przeciągnij plik .zip do opisu, jeśli chcesz go udostępnić.
 
-reports-feature-request = Prośba o funkcję
+reports-feature-request = Propozycja funkcji
 
-reports-file-names-become-file1-file2 = Nazwy plików zmieniają się w file1, file2… Twój plik napisów, jego tekst i Twoje foldery nigdy nie trafiają do raportu.
+reports-file-names-become-file1-file2 = Nazwy plików są zastępowane przez file1, file2… Twój plik napisów, jego tekst i ścieżki folderów nigdy nie są dołączane.
 
 reports-finish-on-github = Dokończ na GitHubie
 
-reports-github-opened-an-empty-form = GitHub otworzył pusty formularz „{ $arg1 }”. Wklej do jego pierwszego pola (Ctrl+V).
+reports-github-opened-an-empty-form = GitHub otworzył pusty formularz „{ $arg1 }”. Wklej zawartość do pierwszego pola (Ctrl+V).
 
 reports-hikarisub-closed-unexpectedly = HikariSub nieoczekiwanie się zamknął
 
-reports-hikarisub-closed-unexpectedly-a-crash = HikariSub nieoczekiwanie się zamknął. Raport o awarii został wysłany.
+reports-hikarisub-closed-unexpectedly-a-crash = HikariSub nieoczekiwanie się zamknął. Wysłano raport awarii.
 
 reports-hikarisub-crashed = HikariSub uległ awarii { $arg1 }.
 
@@ -80,15 +80,15 @@ reports-hikarisub-stopped-responding-for-seconds-ba12549f =
        *[other] HikariSub przestał odpowiadać na { $count } sekund { $arg1 }.
     }
 
-reports-hikarisub-stopped-responding-a-freeze = HikariSub przestał odpowiadać. Raport o zawieszeniu został wysłany.
+reports-hikarisub-stopped-responding-a-freeze = HikariSub przestał odpowiadać. Wysłano raport zawieszenia.
 
-reports-it-froze-for-10-seconds = Zawiesił się na 10 sekund lub dłużej. Raport pokazuje, gdzie się zawiesił.
+reports-it-froze-for-10-seconds = Zawiesił się na 10 sekund lub dłużej. Raport pokazuje miejsce zablokowania.
 
-reports-the-crash-report-could-not-6a1c14a3 = Nie udało się wysłać raportu o awarii. Zostanie zachowany do następnego uruchomienia.
+reports-the-crash-report-could-not-6a1c14a3 = Nie udało się wysłać raportu awarii. HikariSub spróbuje ponownie przy następnym uruchomieniu.
 
-reports-it-works-again-a-report = Znowu działa. Raport pokazuje, gdzie się zawiesił.
+reports-it-works-again-a-report = Program znowu działa. Raport pokazuje miejsce zablokowania.
 
-reports-it-works-again-send-a = Znowu działa. Wysłać raport o tym, gdzie się zawiesił?
+reports-it-works-again-send-a = Program znowu działa. Wysłać raport z miejscem zablokowania?
 
 reports-kind = Rodzaj
 
@@ -130,17 +130,17 @@ reports-subtitle-file = Plik napisów
 
 reports-system-and-settings = System i ustawienia
 
-reports-the-form-opened-in-your = Formularz „{ $arg1 }” otworzył się w przeglądarce, wypełniony.
+reports-the-form-opened-in-your = Otwarto wstępnie wypełniony formularz „{ $arg1 }” w przeglądarce.
 
-reports-the-crash-report-could-not-042f03f0 = Nie udało się wysłać raportu o awarii.
+reports-the-crash-report-could-not-042f03f0 = Nie udało się wysłać raportu awarii.
 
-reports-the-report-is-too-long-d0943502 = Raport jest za długi na link, więc jest w schowku.
+reports-the-report-is-too-long-d0943502 = Raport jest za długi dla adresu URL, więc został skopiowany do schowka.
 
-reports-the-report-is-too-long-238713f8 = Raport jest za długi na link, więc jest w schowku. Wklej go do formularza.
+reports-the-report-is-too-long-238713f8 = Raport jest za długi dla adresu URL, więc został skopiowany do schowka. Wklej go do formularza.
 
-reports-the-browser-did-not-open = Przeglądarka się nie otworzyła. Zgłoszenie jest w schowku. Wklej je do nowego zgłoszenia na GitHubie.
+reports-the-browser-did-not-open = Nie udało się otworzyć przeglądarki. Raport został skopiowany do schowka, aby wkleić go do nowego zgłoszenia na GitHubie.
 
-reports-report-text = Tekst raportu
+reports-report-text = Treść raportu
 
 reports-title = Tytuł
 
@@ -152,13 +152,13 @@ reports-what-happened = Co się stało
 
 reports-what-it-would-help-with = W czym by to pomogło
 
-reports-what-the-report-contains = Co zawiera raport
+reports-what-the-report-contains = Zawartość raportu
 
-reports-what-were-you-doing-when-fd8d0970 = Co robiłeś, gdy się zamknął? (opcjonalnie)
+reports-what-were-you-doing-when-fd8d0970 = Co działo się przed zamknięciem? (opcjonalnie)
 
-reports-what-were-you-doing-when-0eeebbe4 = Co robiłeś, gdy się zawiesił? (opcjonalnie)
+reports-what-were-you-doing-when-0eeebbe4 = Co działo się przed zawieszeniem? (opcjonalnie)
 
-reports-what-you-expected = Czego oczekiwałeś
+reports-what-you-expected = Oczekiwane zachowanie
 
 reports-what-you-d-like = Czego potrzebujesz
 
@@ -178,6 +178,10 @@ reports-today-at = dziś o { $arg1 }
 
 reports-yesterday-at = wczoraj o { $arg1 }
 
-reports-always-send-crash-reports-is-ed07951a = „Zawsze wysyłaj raporty o awariach” jest włączone.
+reports-always-send-crash-reports-is-ed07951a = Opcja „Zawsze wysyłaj raporty awarii” jest włączona.
 
-reports-always-send-crash-reports-is-4d175a72 = „Zawsze wysyłaj raporty o awariach” jest włączone. Oto, co zostało wysłane.
+reports-always-send-crash-reports-is-4d175a72 = Opcja „Zawsze wysyłaj raporty awarii” jest włączona. Oto, co zostało wysłane.
+
+reports-just-now = przed chwilą
+
+reports-crash-monitor-did-not-start = Monitor awarii nie mógł się uruchomić: { $reason }. Jeśli HikariSub ulegnie awarii podczas tej sesji, raport awarii może nie zostać zapisany.

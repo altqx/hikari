@@ -15,7 +15,7 @@ visual-tools-end = Koniec
 
 visual-tools-origin = Środek obrotu
 
-visual-tools-freehand = Rysuj odręcznie
+visual-tools-freehand = Odręcznie
 
 visual-tools-plane = Płaszczyzna
 
@@ -74,17 +74,17 @@ visual-tools-this-line = Ta linijka
 # Apply to: the lines picked for the visual tools; %1 how many
 visual-tools-picked-lines-5480c1d5 = Wybrane linijki ({ $arg1 })
 
-visual-tools-picks-the-selected-lines-the = Używa zaznaczonych linijek: narzędzia edytują je, a nie aktywną linijkę
+visual-tools-picks-the-selected-lines-the = Wybiera zaznaczone linijki, aby narzędzia wizualne edytowały je zamiast aktywnej linijki
 
 visual-tools-more-options = Więcej opcji
 
-visual-tools-pick-selected-lines-1-line = Użyj zaznaczonych linijek (wybrano 1 linijkę: narzędzia edytują ją, a nie aktywną linijkę)
+visual-tools-pick-selected-lines-1-line = Użyj zaznaczonych linijek (wybrano 1 linijkę)
 
 visual-tools-pick-selected-lines-lines-picked =
     { $count ->
-        [one] Użyj zaznaczonych linijek (wybrano { $count } linijkę: narzędzia edytują ją, a nie aktywną linijkę)
-        [few] Użyj zaznaczonych linijek (wybrano { $count } linijki: narzędzia edytują je, a nie aktywną linijkę)
-       *[other] Użyj zaznaczonych linijek (wybrano { $count } linijek: narzędzia edytują je, a nie aktywną linijkę)
+        [one] Użyj zaznaczonych linijek (wybrano { $count } linijkę)
+        [few] Użyj zaznaczonych linijek (wybrano { $count } linijki)
+       *[other] Użyj zaznaczonych linijek (wybrano { $count } linijek)
     }
 
 visual-tools-1-line-picked = Wybrano 1 linijkę
@@ -113,7 +113,7 @@ visual-tools-edit-tag = Edytuj tag
 
 visual-tools-edit-range = Edytuj zakres
 
-visual-tools-edit-step = Edytuj przeskok
+visual-tools-edit-step = Edytuj krok
 
 visual-tools-edit-decimal-places = Edytuj miejsca po przecinku
 
@@ -135,15 +135,23 @@ visual-tools-replace-tag = Zastąp tag
 
 visual-tools-restore-default-tags-f59101a1 = Przywróć domyślne tagi
 
-visual-tools-type-the-tag-without-the = Wpisz tag bez ukośnika odwrotnego.
+visual-tools-copy-tag = Kopiuj tag
 
-visual-tools-another-tag-is-named-press = Inny tag nosi nazwę “{ $arg1 }”. Naciśnij Enter, aby go zastąpić.
+visual-tools-move-tag = Przenieś tag
 
-visual-tools-another-tag-is-named-fill = Inny tag ma nazwę “{ $arg1 }”. Najpierw wypełnij pole Tag, aby go zastąpić.
+visual-tools-the-project-already-has-a-987af792 = Projekt ma już tag o nazwie „{ $arg1 }”.
 
-visual-tools-a-tag-can-t-contain = Tag nie może zawierać “,”.
+visual-tools-you-already-have-a-tag = Masz już tag o nazwie „{ $arg1 }”.
 
-visual-tools-a-name-can-t-contain-7a7ed758 = Nazwa nie może zawierać “,”.
+visual-tools-type-the-tag-without-the = Wpisz nazwę tagu bez odwrotnego ukośnika.
+
+visual-tools-another-tag-is-named-press = Inny tag ma nazwę „{ $arg1 }”. Naciśnij Enter, aby go zastąpić.
+
+visual-tools-another-tag-is-named-fill = Inny tag ma nazwę „{ $arg1 }”. Najpierw wypełnij pole Tag, aby go zastąpić.
+
+visual-tools-a-tag-can-t-contain = Tag nie może zawierać „,”.
+
+visual-tools-a-name-can-t-contain-7a7ed758 = Nazwa nie może zawierać „,”.
 
 visual-tools-type-a-number = Wpisz liczbę.
 
@@ -155,24 +163,24 @@ visual-tools-the-maximum-must-be-greater = Maksimum musi być większe od minimu
 
 visual-tools-the-minimum-must-be-less = Minimum musi być mniejsze od maksimum ({ $arg1 }).
 
-visual-tools-the-step-must-be-greater = Przeskok musi być większy od zera.
+visual-tools-the-step-must-be-greater = Krok musi być większy od zera.
 
-visual-tools-the-step-must-be-at = Przeskok może wynosić najwyżej połowę zakresu ({ $arg1 }).
+visual-tools-the-step-must-be-at = Krok nie może przekraczać połowy zakresu ({ $arg1 }).
 
-visual-tools-replace-the-tag = Zastąpić tag “{ $arg1 }”?
+visual-tools-replace-the-tag = Zastąpić tag „{ $arg1 }”?
 
 visual-tools-restore-the-default-tags = Przywrócić domyślne tagi?
 
 visual-tools-your-tag-s-are-removed =
     { $count ->
-        [one] Twój { $count } tag zostanie usunięty, a 22 domyślne tagi wrócą wraz z zakresami i przeskokami.
-        [few] Twoje { $count } tagi zostaną usunięte, a 22 domyślne tagi wrócą wraz z zakresami i przeskokami.
-       *[other] Twoich { $count } tagów zostanie usuniętych, a 22 domyślne tagi wrócą wraz z zakresami i przeskokami.
+        [one] Usuwa Twój { $count } tag i przywraca 22 domyślne tagi wraz z ich zakresami i krokami.
+        [few] Usuwa Twoje { $count } tagi i przywraca 22 domyślne tagi wraz z ich zakresami i krokami.
+       *[other] Usuwa Twoich { $count } tagów i przywraca 22 domyślne tagi wraz z ich zakresami i krokami.
     }
 
-visual-tools-the-22-default-tags-come = 22 domyślne tagi wrócą wraz z zakresami i przeskokami.
+visual-tools-the-22-default-tags-come = Przywraca 22 domyślne tagi wraz z ich zakresami i krokami.
 
-visual-tools-the-list-keeps-at-least-b760863c = Lista musi zawierać co najmniej jeden tag.
+visual-tools-the-list-keeps-at-least-b760863c = Musi pozostać co najmniej jeden tag.
 
 visual-tools-default = Domyślne
 
@@ -205,7 +213,7 @@ visual-tools-what-the-gradient-runs-across = Po czym rozkłada się gradient
 
 visual-tools-in-the-inspector-bar = Na pasku inspektora
 
-visual-tools-set-writes-on-the-active = Co zapisze Ustaw w aktywnej linijce
+visual-tools-set-writes-on-the-active = Ustaw zapisuje w aktywnej linijce
 
 visual-tools-restore-default-tags-8c46aaa2 = Przywróć domyślne tagi…
 
@@ -229,15 +237,25 @@ visual-tools-restore-default-shapes-e33a3bc2 = Przywróć domyślne kształty
 
 visual-tools-undo-all-changes = Cofnij wszystkie zmiany
 
+visual-tools-copy-shape = Kopiuj kształt
+
+visual-tools-move-shape = Przenieś kształt
+
+visual-tools-the-project-already-has-a-411b24b9 = Projekt ma już kształt o nazwie „{ $arg1 }”.
+
+visual-tools-you-already-have-a-shape = Masz już kształt o nazwie „{ $arg1 }”.
+
+visual-tools-copy = Kopiuj
+
 visual-tools-type-a-name = Wpisz nazwę.
 
-visual-tools-a-name-can-t-contain-5cb8a0e7 = Nazwa nie może zawierać “;”.
+visual-tools-a-name-can-t-contain-5cb8a0e7 = Nazwa nie może zawierać „;”.
 
-visual-tools-another-shape-is-named-press = Inny kształt nosi nazwę “{ $arg1 }”. Naciśnij Enter, aby go zastąpić.
+visual-tools-another-shape-is-named-press = Inny kształt ma nazwę „{ $arg1 }”. Naciśnij Enter, aby go zastąpić.
 
-visual-tools-replace-the-shape = Zastąpić kształt “{ $arg1 }”?
+visual-tools-replace-the-shape = Zastąpić kształt „{ $arg1 }”?
 
-visual-tools-takes-its-name-and-its = “{ $arg1 }” przejmuje jego nazwę i miejsce na liście; drugi zostaje usunięty. Cofnij przywróci go, dopóki to okno jest otwarte.
+visual-tools-takes-its-name-and-its = Zastępuje istniejący kształt kształtem „{ $arg1 }”. Możesz to cofnąć, dopóki to okno jest otwarte.
 
 visual-tools-keep-editing = Edytuj dalej
 
@@ -245,16 +263,20 @@ visual-tools-restore-the-default-shapes = Przywrócić domyślne kształty?
 
 visual-tools-your-shape-s-are-removed =
     { $count ->
-        [one] Twój { $count } kształt zostanie usunięty i wróci pięć domyślnych kształtów.
-        [few] Twoje { $count } kształty zostaną usunięte i wróci pięć domyślnych kształtów.
-       *[other] Twoich { $count } kształtów zostanie usuniętych i wróci pięć domyślnych kształtów.
+        [one] Usuwa Twój { $count } kształt i przywraca 5 domyślnych kształtów.
+        [few] Usuwa Twoje { $count } kształty i przywraca 5 domyślnych kształtów.
+       *[other] Usuwa Twoich { $count } kształtów i przywraca 5 domyślnych kształtów.
     }
 
-visual-tools-the-five-default-shapes-come = Pięć domyślnych kształtów wróci w pierwotnej postaci.
+visual-tools-the-five-default-shapes-come = Przywraca 5 domyślnych kształtów.
 
-visual-tools-undo-brings-yours-back-while = Cofnij przywróci Twoje elementy, dopóki to okno jest otwarte.
+visual-tools-undo-brings-yours-back-while = Możesz to cofnąć, dopóki to okno jest otwarte.
 
 visual-tools-restore-defaults = Przywróć domyślne
+
+visual-tools-hidden-by-the-project-s-d69aeb14 = { $arg1 }, ukryty przez kopię projektu
+
+visual-tools-this-project = Ten projekt
 
 visual-tools-yours-b3df9224 = Twoje
 
@@ -268,7 +290,9 @@ visual-tools-duplicate = Duplikuj
 
 visual-tools-delete = Usuń
 
-visual-tools-the-list-keeps-at-least-193c045a = Lista musi zawierać co najmniej jeden kształt.
+visual-tools-the-list-keeps-at-least-193c045a = Musi pozostać co najmniej jeden kształt.
+
+visual-tools-hidden-by-the-project-s-f9cf3edb = Ukryty przez kopię projektu. Skopiuj go do projektu, aby go tam używać.
 
 visual-tools-name = Nazwa
 
@@ -283,29 +307,33 @@ visual-tools-width-only = Tylko szerokość
 # A visual tool's short name in the full-screen tool rail
 visual-tools-drawing = Rysunek
 
-visual-tools-a-drawing-can-t-contain = Rysunek nie może zawierać “;”.
+visual-tools-a-drawing-can-t-contain = Rysunek nie może zawierać „;”.
 
 visual-tools-a-shape-needs-a-drawing = Kształt wymaga rysunku.
 
 visual-tools-take-from-the-active-line = Pobierz z aktywnej linijki
 
-visual-tools-put-the-active-line-s = Umieść rysunek z aktywnej linijki w tym kształcie
+visual-tools-put-the-active-line-s = Kopiuj rysunek z aktywnej linijki
 
 visual-tools-the-active-line-has-no = Aktywna linijka nie zawiera rysunku.
 
 visual-tools-preview = Podgląd
 
-visual-tools-the-shape-keeps-its-last = Kształt zachowuje poprzedni rysunek, dopóki tego nie można użyć.
+visual-tools-the-shape-keeps-its-last = Zachowuje poprzedni rysunek, dopóki nowy nie będzie poprawny.
 
 visual-tools-text-171f7429 = { $arg1 } × { $arg2 }
 
 visual-tools-undo-cab41851 = Cofnij
 
-visual-tools-undo-b8788a30 = Cofnij “{ $arg1 }”
+visual-tools-undo-b8788a30 = Cofnij „{ $arg1 }”
 
 visual-tools-redo-f18ba330 = Ponów
 
-visual-tools-redo-35cf688a = Ponów “{ $arg1 }”
+visual-tools-redo-35cf688a = Ponów „{ $arg1 }”
+
+visual-tools-copy-to-project = Kopiuj do projektu
+
+visual-tools-move-to-project = Przenieś do projektu
 
 visual-tools-restore-default-shapes-e0f0ed90 = Przywróć domyślne kształty…
 
@@ -313,7 +341,7 @@ visual-tools-tag = Tag
 
 visual-tools-value = Wartość
 
-visual-tools-step = Przeskok
+visual-tools-step = Krok
 
 visual-tools-decimal-places = Miejsca po przecinku
 
@@ -323,13 +351,13 @@ visual-tools-shapes = Kształty
 
 visual-tools-delete-shape = Usuń kształt
 
-visual-tools-preserve-aspect-ratio = Utrzymuj proporcje
+visual-tools-preserve-aspect-ratio = Zachowaj proporcje obrazu
 
 visual-tools-shape-78dddf14 = Kształt
 
-visual-tools-replace = Zamień
+visual-tools-replace = Zastąp
 
-visual-tools-copy-video-position = Kopiuj pozycję na wideo
+visual-tools-copy-video-position = Kopiuj pozycję wideo
 
 visual-tools-at-the-cursor = W miejscu kursora
 
@@ -363,7 +391,7 @@ visual-tools-not-available-yet = { $arg1 } (jeszcze niedostępne)
 
 visual-tools-pick-selected-lines = Użyj zaznaczonych linijek
 
-visual-tools-pick-selected-lines-the-tools = Użyj zaznaczonych linijek (narzędzia edytują je, a nie aktywną linijkę)
+visual-tools-pick-selected-lines-the-tools = Użyj zaznaczonych linijek (edytuj wybrane linijki zamiast aktywnej)
 
 visual-tools-clear-picked-lines = Wyczyść wybrane linijki
 
@@ -390,7 +418,7 @@ visual-tools-last-change = Ostatnia zmiana
 
 visual-tools-close = Zamknij
 
-visual-tools-change-a-value-to-redo = Zmień wartość, aby wykonać zmianę ponownie w miejsce tego kroku
+visual-tools-change-a-value-to-redo = Zmień wartość, aby zastosować ponownie w miejsce tego kroku
 
 visual-tools-position-pointer = Wskaźnik pozycji
 
@@ -445,17 +473,17 @@ visual-tools-perspective = Perspektywa
 visual-tools-text-on-path = Tekst na ścieżce
 
 # The hint of the vector clip and drawing tools, after their own; Freehand is a mode button
-visual-tools-freehand-hold-and-draw = Rysuj odręcznie: przytrzymaj i rysuj.
+visual-tools-freehand-hold-and-draw = Odręcznie: przytrzymaj i rysuj.
 
-visual-tools-drag-a-box-to-place = Przeciągnij, aby narysować prostokąt, według którego linijka zostanie ustawiona zgodnie z wyrównaniem. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.
+visual-tools-drag-a-box-to-place = Przeciągnij prostokąt, aby ustawić linijkę według jej wyrównania. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.
 
-visual-tools-click-a-point-the-line = Kliknij punkt, za którym podąża linijka, przewiń wideo dalej i kliknij ten sam punkt ponownie. Przeciągnij dowolny z punktów, aby go poprawić.
+visual-tools-click-a-point-the-line = Kliknij punkt, za którym podąża linijka, przewiń wideo dalej i kliknij ten sam punkt ponownie. Przeciągnij dowolny punkt, aby go poprawić.
 
-visual-tools-drag-a-box-the-text-80de2e86 = Przeciągnij prostokąt, w który ma się zmieścić tekst; prawym przyciskiem – prostokąt wokół tekstu w obecnej postaci. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.
+visual-tools-drag-a-box-the-text-80de2e86 = Przeciągnij prostokąt o docelowym rozmiarze; przeciągnij prawym przyciskiem wokół bieżącego tekstu. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.
 
 visual-tools-drag-a-box-the-text-8a917056 = Przeciągnij prostokąt, w który ma się zmieścić tekst. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.
 
-visual-tools-click-two-points-along-an = Kliknij dwa punkty wzdłuż krawędzi na obrazie; tekst obróci się do niej. Przeciągnij dowolny z punktów, aby go poprawić.
+visual-tools-click-two-points-along-an = Kliknij dwa punkty wzdłuż krawędzi na obrazie; tekst dopasuje obrót. Przeciągnij dowolny punkt, aby go poprawić.
 
 visual-tools-drag-a-box-to-draw = Przeciągnij prostokąt, aby narysować kształt. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.
 
@@ -463,35 +491,35 @@ visual-tools-point-at-the-picture-to = Wskaż obraz, aby odczytać pozycję. Ctr
 
 visual-tools-drag-to-place-the-line = Przeciągnij, aby umieścić linijkę. Shift+przeciągnięcie blokuje jedną oś. Kliknięcie prawym przyciskiem umieszcza ją pod wskaźnikiem.
 
-visual-tools-drag-the-start-or-end = Przeciągnij punkt początkowy lub końcowy; przeciąganie prawym przyciskiem ustawia koniec. Linijka przesuwa się między nimi.
+visual-tools-drag-the-start-or-end = Przeciągnij punkt początkowy lub końcowy; przeciąganie prawym przyciskiem ustawia koniec. Linijka przemieszcza się między nimi.
 
 visual-tools-drag-to-stretch-across-right = Przeciągnij, aby rozciągnąć w poziomie, prawym przyciskiem – w pionie. Shift+przeciągnięcie skaluje w obu osiach.
 
 visual-tools-drag-round-the-origin-to = Przeciągaj wokół środka obrotu, aby obrócić tekst. Przeciągnij środek obrotu, aby go przesunąć.
 
-visual-tools-drag-sideways-to-turn-round = Przeciągaj na boki, aby obrócić wokół osi Y, prawym przyciskiem w górę lub w dół – wokół osi X. Przeciągnij środek obrotu, aby go przesunąć.
+visual-tools-drag-sideways-to-turn-round = Przeciągaj poziomo, aby obrócić wokół osi Y, prawym przyciskiem pionowo – wokół osi X. Przeciągnij środek obrotu, aby go przesunąć.
 
-visual-tools-drag-a-box-only-what = Przeciągnij, aby narysować prostokąt. Widać tylko to, co w środku. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.
+visual-tools-drag-a-box-only-what = Przeciągnij prostokąt, aby wyciąć linijkę. Przeciągaj krawędzie, aby zmienić rozmiar, a wnętrze, aby przesunąć.
 
-visual-tools-click-to-add-points-drag-931533f2 = Klikaj, aby dodać punkty, i przeciągaj je, aby zmienić kształt. Widać tylko to, co w środku.
+visual-tools-click-to-add-points-drag-931533f2 = Klikaj, aby dodać punkty wycinka, przeciągaj, aby zmienić kształt.
 
-visual-tools-click-to-add-points-drag-62de5f4a = Klikaj, aby dodać punkty, i przeciągaj je, aby zmienić kształt. Albo wybierz kształt i przeciągnij, aby narysować prostokąt.
+visual-tools-click-to-add-points-drag-62de5f4a = Klikaj, aby dodać punkty, przeciągaj je, aby zmienić kształt. Albo wybierz kształt i przeciągnij prostokąt.
 
-visual-tools-drag-to-move-the-positions = Przeciągnij, aby razem przesunąć pozycje, wycinki i środki obrotu wybranych linijek. Shift blokuje oś.
+visual-tools-drag-to-move-the-positions = Przeciągnij, aby wspólnie przesunąć pozycje, wycinki i środki obrotu wybranych linijek. Shift blokuje oś.
 
 visual-tools-choose-a-tag-then-drag = Wybierz tag, a potem przeciągaj na boki po obrazie, aby go zmienić. Shift daje małe kroki.
 
 visual-tools-drag-the-corners-to-lay = Przeciągnij narożniki, aby położyć tekst na powierzchni. Przeciągnij wnętrze, aby go przesunąć.
 
-visual-tools-drag-across-the-text-to = Przeciągnij przez tekst, aby ustawić kierunek gradientu. Przeciągnij końce, aby go dopasować; Enter zatwierdza.
+visual-tools-drag-across-the-text-to = Przeciągnij przez tekst, aby ustawić kierunek gradientu. Przeciągnij końce, aby go dopasować; Enter stosuje.
 
-visual-tools-click-to-add-path-points = Klikaj, aby dodać punkty ścieżki, i przeciągaj je, aby nadać ścieżce kształt. Tekst podąża za nią; Enter zatwierdza.
+visual-tools-click-to-add-path-points = Klikaj, aby dodać punkty ścieżki, przeciągaj je, aby nadać jej kształt. Tekst podąża za nią; Enter stosuje.
 
 # The visual tool guide: what the Position pointer writes
-visual-tools-ctrl-click-writes-it = Tylko po Ctrl+kliknięciu.
+visual-tools-ctrl-click-writes-it = Zapisuje po Ctrl+kliknięciu.
 
 # The visual tool guide: what the Position shifter writes
-visual-tools-moves-the-positions-move-points = Przesuwa pozycje, punkty ruchu, wycinki, rysunki i środki obrotu, które są już w linijkach.
+visual-tools-moves-the-positions-move-points = Przesuwa pozycje, punkty ruchu, wycinki, rysunki i środki obrotu obecne już w linijkach.
 
 # The visual tool guide: what the All tags tool writes
 visual-tools-any-tag-from-its-list = Dowolny tag ze swojej listy.
@@ -503,13 +531,13 @@ visual-tools-and-the-border-and-shadow = Oraz rozmiary obramowania i cienia.
 visual-tools-copies-of-the-line-in = Kopie linijki w pasach wycinków, rysunek maski albo tagi dla każdego znaku lub linijki.
 
 # The visual tool guide: what Text on path writes
-visual-tools-a-line-for-each-letter = Osobną linijkę dla każdej litery, z własną pozycją i obrotem, wzdłuż ścieżki.
+visual-tools-a-line-for-each-letter = Osobna linijka dla każdej litery, z własną pozycją i obrotem, wzdłuż ścieżki.
 
-visual-tools-a-cross-follows-the-pointer = Krzyżyk podąża za wskaźnikiem i pokazuje jego współrzędne w skrypcie.
+visual-tools-a-cross-follows-the-pointer = Krzyżyk podąża za wskaźnikiem i pokazuje jego współrzędne skryptu.
 
 visual-tools-ctrl-click-or-middle-click = Ctrl+kliknięcie lub kliknięcie środkowym przyciskiem umieszcza tam linijkę.
 
-visual-tools-drag-anywhere-on-the-picture = Przeciągnij w dowolnym miejscu obrazu, aby przesunąć linijkę; nie trzeba jej chwytać.
+visual-tools-drag-anywhere-on-the-picture = Przeciągnij w dowolnym miejscu na wideo, aby przesunąć linijkę.
 
 visual-tools-shift-locks-the-drag-to = Shift blokuje przeciąganie w jednej osi.
 
@@ -521,11 +549,11 @@ visual-tools-the-left-button-sets-the = Lewy przycisk ustawia punkt początkowy,
 
 visual-tools-start-and-end-take-their = Początek i Koniec przyjmują czasy w milisekundach od początku linijki.
 
-visual-tools-set-movement-using-2-points-05944a7a = Ustaw ruch za pomocą 2 punktów i pozycji wideo tworzy ruch z punktu wskazanego na dwóch klatkach.
+visual-tools-set-movement-using-2-points-05944a7a = Ustaw ruch z 2 punktów i pozycji wideo tworzy ruch z punktu wskazanego na dwóch klatkach.
 
 visual-tools-left-drag-scales-the-width = Przeciąganie lewym przyciskiem skaluje szerokość, a prawym – wysokość.
 
-visual-tools-shift-drag-or-middle-drag = Przeciąganie środkowym przyciskiem lub Shift+przeciągnięcie skaluje w obu osiach.
+visual-tools-shift-drag-or-middle-drag = Shift+przeciągnięcie lub przeciąganie środkowym przyciskiem skaluje w obu osiach.
 
 visual-tools-set-scale-by-rectangle-scales = Ustaw skalę według prostokąta skaluje linijkę tak, aby zmieściła się w narysowanym prostokącie.
 
@@ -533,37 +561,37 @@ visual-tools-drag-round-the-origin-cross = Przeciągaj wokół krzyżyka środka
 
 visual-tools-drag-the-cross-itself-to = Przeciągnij sam krzyżyk, aby przesunąć środek obrotu.
 
-visual-tools-set-angle-from-2-points-a4d29775 = Ustaw kąt z 2 punktów wyznacza kąt z dwóch punktów klikniętych wzdłuż czegoś na obrazie.
+visual-tools-set-angle-from-2-points-a4d29775 = Ustaw kąt z 2 punktów wyznacza kąt z dwóch punktów klikniętych wzdłuż elementu na obrazie.
 
-visual-tools-left-drag-turns-the-text = Przeciąganie lewym przyciskiem obraca tekst wokół osi pionowej.
+visual-tools-left-drag-turns-the-text = Przeciąganie lewym przyciskiem obraca wokół osi pionowej.
 
-visual-tools-right-drag-turns-it-round = Przeciąganie prawym przyciskiem obraca go wokół osi poziomej, a środkowym – wokół obu.
+visual-tools-right-drag-turns-it-round = Przeciąganie prawym przyciskiem obraca wokół osi poziomej, a środkowym – wokół obu.
 
 visual-tools-drag-the-origin-cross-to = Przeciągnij krzyżyk środka obrotu, aby przesunąć środek obrotu.
 
-visual-tools-drag-a-rectangle-on-the = Przeciągnij, aby narysować prostokąt na obrazie.
+visual-tools-drag-a-rectangle-on-the = Przeciągnij prostokąt na obrazie.
 
 visual-tools-drag-its-edges-or-corners = Przeciągaj jego krawędzie lub narożniki, aby zmienić rozmiar, albo wnętrze, aby go przesunąć.
 
-visual-tools-invert-clip-switches-between-showing = Odwróć wycinek przełącza między pokazywaniem tego, co w środku, a tego, co na zewnątrz.
+visual-tools-invert-clip-switches-between-showing = Odwróć wycinek przełącza między pokazywaniem wnętrza a obszaru na zewnątrz.
 
-visual-tools-choose-a-mode-move-points = Wybierz tryb: przesuwanie punktów, dodawanie linii, krzywej Béziera lub krzywej B-sklejanej, rysowanie odręczne, dodawanie oddzielnego punktu albo usuwanie punktu.
+visual-tools-choose-a-mode-move-points = Wybierz tryb: przesuwanie punktów, dodawanie linii, krzywej Béziera lub krzywej B-sklejanej, rysowanie odręczne, dodawanie oddzielnego punktu lub usuwanie punktu.
 
-visual-tools-click-to-add-points-and = Klikaj, aby dodać punkty, i przeciągaj je, aby zmienić kształt. Kliknij segment prawym przyciskiem, aby zamienić go na krzywą lub prostą, podzielić albo usunąć.
+visual-tools-click-to-add-points-and = Klikaj, aby dodać punkty, i przeciągaj je, aby zmienić kształt. Kliknij segment prawym przyciskiem, aby go zakrzywić, wyprostować, podzielić lub usunąć.
 
-visual-tools-ctrl-click-selects-several-points = Ctrl+kliknięcie zaznacza kilka punktów. Alt podczas przeciągania przyciąga do współrzędnej x lub y innego punktu.
+visual-tools-ctrl-click-selects-several-points = Ctrl+kliknięcie zaznacza kilka punktów. Alt podczas przeciągania przykleja do współrzędnej x lub y innego punktu.
 
-visual-tools-in-freehand-hold-the-button = W trybie Rysuj odręcznie przytrzymaj przycisk i rysuj. Wygładzanie określa, jak dokładnie krzywe podążają za pociągnięciem.
+visual-tools-in-freehand-hold-the-button = W trybie Odręcznie przytrzymaj przycisk i rysuj. Wygładzanie określa, jak dokładnie krzywe podążają za pociągnięciem.
 
 visual-tools-or-pick-a-shape-and = Albo wybierz kształt i przeciągnij prostokąt, aby go narysować. Edytuj kształty… dodaje własne kształty.
 
-visual-tools-drag-to-move-everything-the = Przeciągnij, aby przesunąć wszystko, co wybierają przełączniki Przenieś, o tę samą wartość w każdej wybranej linijce.
+visual-tools-drag-to-move-everything-the = Przeciągnij, aby przesunąć wszystkie włączone elementy we wszystkich wybranych linijkach.
 
-visual-tools-or-type-an-amount-in = Albo wpisz wartość w polach X i Y: każde naciśnięcie Enter przesuwa linijki o tyle.
+visual-tools-or-type-an-amount-in = Albo wpisz przesunięcia X i Y i naciśnij Enter, aby przesunąć.
 
-visual-tools-choose-a-tag-in-the = Wybierz tag na pasku inspektora.
+visual-tools-choose-a-tag-in-the = Wybierz tag w inspektorze.
 
-visual-tools-drag-sideways-on-the-picture = Przeciągaj na boki po obrazie lub obracaj kółko, aby zmienić jego wartość. Shift daje małe kroki.
+visual-tools-drag-sideways-on-the-picture = Przeciągaj na boki po obrazie lub obracaj kółkiem, aby zmienić jego wartość. Shift daje małe kroki.
 
 visual-tools-set-add-multiply-and-gradient = Ustaw, Dodaj, Pomnóż i Gradient określają, jak wartość rozkłada się po znakach lub linijkach.
 
@@ -571,21 +599,21 @@ visual-tools-drag-a-square-corner-to = Przeciągnij narożnik kwadratu, aby poł
 
 visual-tools-drag-inside-the-text-to = Przeciągnij wnętrze tekstu, aby go przesunąć.
 
-visual-tools-while-dragging-a-corner-shift = Podczas przeciągania narożnika Shift utrzymuje go na krawędzi, Ctrl go przyciąga, a Alt zmienia rozmiar względem środka.
+visual-tools-while-dragging-a-corner-shift = Podczas przeciągania narożnika: Shift blokuje do krawędzi, Ctrl przykleja, a Alt skaluje od środka.
 
 visual-tools-a-double-click-brings-the = Dwukrotne kliknięcie przenosi najbliższy narożnik do wskaźnika.
 
-visual-tools-choose-a-mode-then-drag = Wybierz tryb, a potem przeciągnij przez napis od miejsca, w którym gradient się zaczyna, do miejsca, w którym się kończy.
+visual-tools-choose-a-mode-then-drag = Wybierz tryb, a potem przeciągnij przez napis od początku do końca gradientu.
 
 visual-tools-drag-the-ends-and-the = Przeciągaj końce i pozostałe uchwyty, aby go dopasować; podgląd podąża za zmianami.
 
-visual-tools-enter-applies-the-gradient-as = Enter zatwierdza gradient jako jeden krok.
+visual-tools-enter-applies-the-gradient-as = Enter stosuje gradient jako jeden krok.
 
 visual-tools-give-the-line-a-vector = Dodaj linijce wycinek wektorowy albo klikaj na obrazie, aby narysować ścieżkę.
 
-visual-tools-drag-the-points-to-shape = Przeciągaj punkty, aby nadać ścieżce kształt; tekst podąża za nią.
+visual-tools-drag-the-points-to-shape = Przeciągaj punkty, aby nadać ścieżce kształt; tekst za nią podąża.
 
-visual-tools-enter-applies-each-letter-becomes = Enter zatwierdza: każda litera staje się osobną linijką, a oryginał zostaje zachowany jako komentarz.
+visual-tools-enter-applies-each-letter-becomes = Naciśnij Enter, aby zastosować: umieszcza każdą literę w osobnej linijce i komentuje oryginał.
 
 # The visual tool guide's keys: what the tool's own key does
 visual-tools-chooses-this-tool = Wybiera to narzędzie
@@ -613,9 +641,14 @@ visual-tools-steps-through-the-modes = Przełącza tryby
 
 visual-tools-changes-the-value = Zmienia wartość
 
-visual-tools-applies = Zatwierdza
+visual-tools-applies = Stosuje
 
 visual-tools-drops-the-preview = Odrzuca podgląd
+
+# Fixed keys, as Qt's NativeText names them
+visual-tools-key-enter = Enter
+
+visual-tools-key-esc = Esc
 
 # The shape a visual tool draws for a handle on the frame
 visual-tools-square-cf0c5e13 = kwadrat
@@ -675,7 +708,7 @@ visual-tools-second-point = Drugi punkt
 
 visual-tools-shape-rectangle = Prostokąt kształtu
 
-visual-tools-slider-knob = Gałka suwaka
+visual-tools-slider-knob = Suwak
 
 visual-tools-slider-track = Tor suwaka
 
@@ -727,15 +760,19 @@ visual-tools-bottom-right = Prawo-dół
 
 visual-tools-cannot-read-clip-rectangle-values = Nie można odczytać wartości wycinka prostokątnego.
 
+visual-tools-cannot-measure-text = Nie można zmierzyć tekstu: { $text }
+
+visual-tools-cannot-assign-style-to-tag = Nie można przypisać stylu do tagu: { $tag } z wartością: { $value }
+
 visual-tools-centre = Środek
 
 visual-tools-centre-above = Środek-ponad
 
 visual-tools-centre-below = Środek-poniżej
 
-visual-tools-change-move-ending-points = Zmień końcowe punkty \move
+visual-tools-change-move-ending-points = Zmień punkty końcowe \move
 
-visual-tools-change-move-starting-points = Zmień początkowe punkty \move
+visual-tools-change-move-starting-points = Zmień punkty początkowe \move
 
 visual-tools-change-all-scale-tags = Zmień wszystkie tagi skali
 
@@ -749,26 +786,22 @@ visual-tools-clip-rectangle-with-t-animation = Wycinek prostokątny z animacją 
 
 visual-tools-delete-point = Usuń punkt
 
-visual-tools-a-double-m-was-blocked = Podwójne “m” zostało zablokowane z powodu błędu w VSFilter
+visual-tools-a-double-m-was-blocked = Podwójne „m” zostało zablokowane z powodu błędu w VSFilter
 
 visual-tools-list-of-ass-drawings-with =
-    Lista rysunków ASS z możliwością edycji.
+    Lista rysunków ASS z opcją edycji.
     Po wybraniu rysunku z listy ustaw kursor tam,
     gdzie rysunek ma się zaczynać, przytrzymaj lewy przycisk myszy i przeciągnij.
 
 visual-tools-list-of-tags-the-visual = Lista tagów, które może edytować narzędzie wizualne
 
 visual-tools-tag-change-options-set-inserts =
-    Opcje zmiany tagów:
-    Ustaw - wstawia tag w miejscu kursora dla jednej linijki
-    albo na początku tekstu dla wielu linijek.
-    Dodaj - zmienia wszystkie tagi, dodając wartość suwaka.
-    Pomnóż - mnoży wartość suwaka przez numer zaznaczonej linijki;
-    pierwsza linijka nie jest zmieniana.
-    Gradient - wstawia tag przy każdym znaku albo w każdej zaznaczonej linijce,
-    zwiększając lub zmniejszając wartość.
+    Ustaw: wstawia tag w miejscu kursora dla jednej linijki albo na początku dla wielu linijek.
+    Dodaj: dodaje wartość suwaka do wszystkich pasujących tagów.
+    Pomnóż: mnoży wartość suwaka przez numer zaznaczonej linijki (pierwsza linijka bez zmian).
+    Gradient: interpoluje tag po znakach lub zaznaczonych linijkach.
 
-visual-tools-text-alignment-works-the-same = Położenie tekstu działa tak samo jak w stylach
+visual-tools-text-alignment-works-the-same = Wyrównanie tekstu działa tak samo jak w stylach
 
 visual-tools-rectangle-strips = Pasy prostokątne
 
@@ -782,11 +815,11 @@ visual-tools-wedge-strips = Pasy klinowe
 
 visual-tools-by-character = Według znaków
 
-visual-tools-by-line = Według linii
+visual-tools-by-line = Według linijek
 
 visual-tools-mask-shape = Kształt maski
 
-visual-tools-where-the-gradient-takes-its = Skąd pochodzą wartości gradientu
+visual-tools-where-the-gradient-takes-its = Skąd gradient bierze wartości
 
 visual-tools-tags-the-gradient-changes = Tagi zmieniane przez gradient
 
@@ -812,7 +845,7 @@ visual-tools-vignette = Winieta
 
 visual-tools-values = Wartości
 
-visual-tools-picked-lines-7844888a = Wybrane linie
+visual-tools-picked-lines-7844888a = Wybrane linijki
 
 visual-tools-rgb = RGB
 
@@ -850,21 +883,27 @@ visual-tools-px = px
 
 visual-tools-choose-a-tag-for-the = Wybierz tag dla gradientu
 
-visual-tools-pick-two-or-more-lines = Wybierz co najmniej dwie linie jako punkty
+visual-tools-pick-two-or-more-lines = Wybierz co najmniej dwie linijki jako punkty
 
-visual-tools-the-picked-lines-must-have = Wybrane linie muszą mieć ten sam tekst i bloki tagów
+visual-tools-the-picked-lines-must-have = Wybrane linijki muszą mieć ten sam tekst i bloki tagów
 
-visual-tools-no-tag-differs-between-the = Żaden tag nie różni się między wybranymi liniami
+visual-tools-no-tag-differs-between-the = Żaden tag nie różni się między wybranymi linijkami
 
 visual-tools-drag-from-where-the-gradient = Przeciągnij od początku do końca gradientu
 
-visual-tools-the-line-has-no-text = Linia nie ma tekstu ani wycinka do pokrycia
+visual-tools-the-line-has-no-text = Linijka nie ma tekstu ani wycinka do pokrycia
 
-visual-tools-strips-along-the-clip-need = Pasy wzdłuż wycinka wymagają wycinka w linii
+visual-tools-strips-along-the-clip-need = Pasy wzdłuż wycinka wymagają wycinka w linijce
 
-visual-tools-gradients-do-not-work-on = Gradienty nie działają z odwróconym wycinkiem
+visual-tools-gradients-do-not-work-on = Gradienty nie działają na odwróconym wycinku
 
-visual-tools-no-characters-on-the-line = Linia nie ma znaków
+visual-tools-line-has-another-tools-lines = Linijka ma już warstwy, klatki, ruch lub graf. Najpierw je utrwal lub usuń.
+
+visual-tools-line-cant-have-a-gradient = Linijki karaoke oraz linijki z dołączonego pliku nie mogą mieć gradientu
+
+visual-tools-gradient-was-not-saved = Nie udało się zapisać gradientu w tym pliku
+
+visual-tools-no-characters-on-the-line = Brak znaków w linijce
 
 visual-tools-apply = Zastosuj
 
@@ -877,7 +916,7 @@ visual-tools-reverse = Odwróć
 visual-tools-right = Do prawej
 
 # A visual tool's short name in the full-screen tool rail
-visual-tools-rotate = Obracaj
+visual-tools-rotate = Obrót
 
 visual-tools-slide = Przesuwanie
 
@@ -885,11 +924,11 @@ visual-tools-slide-needs-the-video-s = Przesuwanie wymaga klatek wideo
 
 visual-tools-spread = Rozłóż
 
-visual-tools-text-can-t-be-measured = Tutaj nie można zmierzyć tekstu
+visual-tools-text-can-t-be-measured = Nie można tu zmierzyć tekstu
 
 visual-tools-no-text-to-place = Brak tekstu do rozmieszczenia
 
-visual-tools-the-text-is-longer-than = Tekst jest dłuższy niż ścieżka. Ostatnie grafemy biegną dalej od jej końca.
+visual-tools-the-text-is-longer-than = Tekst przekracza długość ścieżki; pozostałe znaki ciągną się poza jej końcem.
 
 visual-tools-edit = Edytuj
 
@@ -901,9 +940,7 @@ visual-tools-left-above = Lewo-ponad
 
 visual-tools-left-below = Lewo-poniżej
 
-visual-tools-line-is-not-visible-on =
-    Linijka nie jest widoczna na wideo
-    albo ma zerowy czas trwania
+visual-tools-line-is-not-visible-on = Linijka nie jest widoczna na wideo lub ma zerowy czas trwania
 
 visual-tools-lock-outer-quad-off-the =
     Zablokuj zewnętrzny czworokąt
@@ -913,19 +950,15 @@ visual-tools-middle-left = Lewo-środek
 
 visual-tools-middle-right = Prawo-środek
 
-visual-tools-move-org-points = Przenieś punkty \org
+visual-tools-move-org-points = Przesuń punkty \org
 
-visual-tools-move-clips = Przenieś wycinki
+visual-tools-move-clips = Przesuń wycinki
 
-visual-tools-move-drawings-use-only-when =
-    Przenieś rysunki;
-    używaj tylko, gdy chcesz
-    przesunąć punkty rysunku.
-    Nie łącz z trzema pierwszymi opcjami
+visual-tools-move-drawings-use-only-when = Przesuwaj rysunki wektorowe. Używaj osobno od trzech pierwszych opcji.
 
 visual-tools-move-points = Przesuń punkty
 
-visual-tools-move-position-points = Przenieś punkty pozycji
+visual-tools-move-position-points = Przesuń punkty pozycji
 
 visual-tools-ms = ms
 
@@ -935,13 +968,9 @@ visual-tools-positioning-in-x-axis = Pozycjonowanie w osi X
 
 visual-tools-positioning-in-y-axis = Pozycjonowanie w osi Y
 
-visual-tools-preserve-proportions-so-that-vector-6da040d4 =
-    Zachowuje proporcje, aby rysunki wektorowe i tekst
-    zachowały pierwotne położenie po obrocie.
+visual-tools-preserve-proportions-so-that-vector-6da040d4 = Zachowaj wyrównanie rysunków wektorowych i tekstu po obrocie.
 
-visual-tools-preserve-proportions-so-that-vector-618508ad =
-    Zachowuje proporcje, aby rysunki wektorowe i tekst
-    zachowały pierwotne położenie po skalowaniu.
+visual-tools-preserve-proportions-so-that-vector-618508ad = Zachowaj wyrównanie rysunków wektorowych i tekstu po skalowaniu.
 
 visual-tools-right-above = Prawo-ponad
 
@@ -951,34 +980,15 @@ visual-tools-scale-height = Skaluj wysokość
 
 visual-tools-scale-width = Skaluj szerokość
 
-visual-tools-set-a-custom-rectangle-for =
-    Ustaw własny prostokąt dla bieżącej skali.
-    Jeśli automatyczne obliczanie rozmiaru nie działa poprawnie,
-    możesz ustawić prostokąt dla pierwotnej skali.
+visual-tools-set-a-custom-rectangle-for = Ustaw własny prostokąt odniesienia, jeśli automatyczne obliczanie rozmiaru jest niedokładne.
 
-visual-tools-set-angle-from-2-points-d03b7719 =
-    Ustaw kąt z 2 punktów.
-    Po ustawieniu 2 punktów pod tekstem na wideo
-    kąt zostanie z nich obliczony.
+visual-tools-set-angle-from-2-points-d03b7719 = Ustaw kąt z 2 punktów: kliknij dwa punkty wzdłuż krawędzi na wideo, aby obliczyć kąt.
 
-visual-tools-set-movement-using-2-points-0998a2d4 =
-    Ustaw ruch za pomocą 2 punktów i pozycji wideo.
-    Po postawieniu pierwszego punktu przed poruszającym się tekstem
-    przesuń wideo o tyle klatek,
-    by ten sam element obrazu,
-    dla którego ustawiono punkt początkowy, był nadal widoczny.
-    Ruch zostanie wygenerowany po postawieniu drugiego punktu.
+visual-tools-set-movement-using-2-points-0998a2d4 = Ustaw ruch z 2 punktów: kliknij element w jednej klatce, przewiń wideo, a następnie kliknij ten sam element ponownie.
 
-visual-tools-set-position-by-rectangle-after =
-    Ustaw pozycję według prostokąta.
-    Po narysowaniu prostokąta linijka zostanie
-    spozycjonowana w jednej lub obu osiach
-    dla wybranego położenia.
+visual-tools-set-position-by-rectangle-after = Ustaw pozycję według prostokąta: przeciągnij prostokąt, aby wyrównać linijkę w jednej lub obu osiach.
 
-visual-tools-set-scale-by-rectangle-after =
-    Ustaw skalę według prostokąta.
-    Po narysowaniu prostokąta tekst zostanie
-    przeskalowany w jednej lub dwóch osiach.
+visual-tools-set-scale-by-rectangle-after = Ustaw skalę według prostokąta: przeciągnij prostokąt, aby przeskalować tekst w jednej lub obu osiach.
 
 visual-tools-shear = Pochylenie
 
@@ -1000,15 +1010,37 @@ visual-tools-visual-editing-tools-do-not =
     Narzędzia edycji wizualnej
     nie działają na komentarzach
 
+visual-tools-pathfinder-combine-the-drawing-with = Łączenie kształtów: połącz rysunek z wycinkiem linijki albo z pozostałymi wybranymi linijkami w kolejności z Listy napisów
+
+visual-tools-unite = Połącz
+
+visual-tools-subtract = Odejmij
+
+visual-tools-intersect = Część wspólna
+
+visual-tools-exclude = Wyklucz
+
+visual-tools-offset-corners = Narożniki odsunięcia
+
+visual-tools-miter = Ostre
+
+visual-tools-round = Zaokrąglone
+
+visual-tools-square-17137400 = Ścięte
+
+visual-tools-apply-offset = Zastosuj odsunięcie
+
+visual-tools-nothing-would-be-left-of = Z rysunku nic by nie zostało
+
 visual-tools-writes = Zapisuje
 
-visual-tools-more-in-the-guide = Więcej w podręczniku
+visual-tools-more-in-the-guide = Więcej w przewodniku
 
 # The menu of a vector clip's or drawing's segment
 visual-tools-make-curve = Zamień na krzywą
 
 visual-tools-make-straight = Zamień na linię prostą
 
-visual-tools-insert-point-here = Wstaw tutaj punkt
+visual-tools-insert-point-here = Wstaw punkt tutaj
 
 visual-tools-delete-segment = Usuń segment
