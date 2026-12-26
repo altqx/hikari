@@ -134,14 +134,37 @@ fn simple_lookups_borrow_without_allocating_and_fall_back_to_english() {
         Cow::Borrowed("Rozciągnięcie w poziomie")
     ));
 
-    let fallback_pl = i18n.get("styles-copy");
-    assert!(matches!(fallback_pl, Cow::Borrowed("Copy")));
-
     assert!(i18n.set_language("ko"));
-    let fallback_ko = i18n.get("agent-this-agent-can-t-start");
+    let file_ko = i18n.get("main-window-file");
+    assert!(matches!(file_ko, Cow::Borrowed("파일[&F]")));
+
+    let dir = TempDir::new("fallback");
+    dir.write(
+        "en/main.ftl",
+        "translated = Hello\nen-only = Only in English\n",
+    );
+    dir.write("pl/main.ftl", "translated = Cześć\n");
+    dir.write("ko-KR/main.ftl", "translated = 안녕하세요\n");
+
+    let mut fallback_i18n = I18n::from_dir(&dir.0).expect("load fallback fixture");
+    assert!(fallback_i18n.set_language("pl"));
     assert!(matches!(
-        fallback_ko,
-        Cow::Borrowed("This agent can’t start here")
+        fallback_i18n.get("translated"),
+        Cow::Borrowed("Cześć")
+    ));
+    assert!(matches!(
+        fallback_i18n.get("en-only"),
+        Cow::Borrowed("Only in English")
+    ));
+
+    assert!(fallback_i18n.set_language("ko"));
+    assert!(matches!(
+        fallback_i18n.get("translated"),
+        Cow::Borrowed("안녕하세요")
+    ));
+    assert!(matches!(
+        fallback_i18n.get("en-only"),
+        Cow::Borrowed("Only in English")
     ));
 }
 
