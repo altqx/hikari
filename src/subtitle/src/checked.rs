@@ -1,44 +1,11 @@
+pub use libhss::types::{ArithmeticError, Checked, checked_add, checked_mul, checked_sub};
 use std::cmp::Ordering;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArithmeticError {
-    Overflow,
-    DivisionByZero,
-    InvalidRate,
-    OutOfRange,
-}
-
-pub type Checked<T> = Result<T, ArithmeticError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rounding {
     Floor,
     Ceil,
     NearestTiesAway,
-}
-
-#[inline]
-pub const fn checked_add(a: i64, b: i64) -> Checked<i64> {
-    match a.checked_add(b) {
-        Some(v) => Ok(v),
-        None => Err(ArithmeticError::Overflow),
-    }
-}
-
-#[inline]
-pub const fn checked_sub(a: i64, b: i64) -> Checked<i64> {
-    match a.checked_sub(b) {
-        Some(v) => Ok(v),
-        None => Err(ArithmeticError::Overflow),
-    }
-}
-
-#[inline]
-pub const fn checked_mul(a: i64, b: i64) -> Checked<i64> {
-    match a.checked_mul(b) {
-        Some(v) => Ok(v),
-        None => Err(ArithmeticError::Overflow),
-    }
 }
 
 /// Exact ordering of `a * b` against `c * d` using 128-bit arithmetic.

@@ -3,7 +3,7 @@ use hikari_document::SubtitleDocument;
 use hikari_hss::{
     AssBlock, AssExtraDataEntry, BlockMeta, CompileError, CompileOptions, GeneratedAssLine,
     GeneratorContext, HssBlock, HssDocument, HssId, LineSource, NoopGeneratorProvider, StyleBlock,
-    TextDirection, compile_to_ass,
+    TextDirection, compile_to_ass, generated_ass_line_from_line,
 };
 use hikari_subtitle::{Line, LineId};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -149,7 +149,7 @@ pub(crate) fn on_one_line(text: &str, instead: &str) -> String {
 
 /// A Line a tool made, as compile takes it. Scripts can put line breaks anywhere.
 pub fn generated_line(line: &Line) -> GeneratedAssLine {
-    let line = GeneratedAssLine::from(line);
+    let line = generated_ass_line_from_line(line);
     GeneratedAssLine {
         style: on_one_line(&line.style, " "),
         actor: on_one_line(&line.actor, " "),

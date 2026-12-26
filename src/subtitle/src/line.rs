@@ -245,22 +245,7 @@ impl From<SharedBytes> for Vec<u8> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LineId(pub u64);
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum LineVisibility {
-    #[default]
-    Visible,
-    Hidden,
-    VisibleBlock,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum GroupMarker {
-    #[default]
-    None,
-    Description,
-    Opened,
-    Closed,
-}
+pub use libhss::types::{GroupMarker, LineVisibility};
 
 /// Rarely-populated [`Line`] fields split out of the hot struct body behind `Option<Box<LineRare>>`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

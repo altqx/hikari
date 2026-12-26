@@ -274,7 +274,8 @@ mod tests {
     }
 
     fn texts(compiled: &CompiledAss) -> Vec<String> {
-        let text = |line: &hikari_subtitle::Line| String::from_utf8_lossy(&line.text).into_owned();
+        let text =
+            |line: &hikari_hss::ass::AssEvent| String::from_utf8_lossy(&line.text).into_owned();
         compiled.document.lines().map(text).collect()
     }
 

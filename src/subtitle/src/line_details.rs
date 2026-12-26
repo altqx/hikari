@@ -1,37 +1,5 @@
+pub use libhss::types::LineStatus;
 use std::ops::Deref;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LineStatus {
-    Draft,
-    Translated,
-    Edited,
-    Checked,
-    Final,
-}
-
-impl LineStatus {
-    pub const ALL: [Self; 5] = [
-        Self::Draft,
-        Self::Translated,
-        Self::Edited,
-        Self::Checked,
-        Self::Final,
-    ];
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|status| status.as_str() == s)
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Draft => "draft",
-            Self::Translated => "translated",
-            Self::Edited => "edited",
-            Self::Checked => "checked",
-            Self::Final => "final",
-        }
-    }
-}
 
 /// What a `.hss` says about a Line that an ASS Line can't.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

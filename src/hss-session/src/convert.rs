@@ -5,8 +5,8 @@ use crate::reconcile::text;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     AssBlock, BlockMeta, HssBlock, HssDocument, HssId, IdError, KaraokeSources,
-    draws_karaoke_marks, encode_hss, extract_episode_from_filename, qc_note_of, section_body,
-    unmarked_script_paths,
+    KaraokeSourcesSubtitleExt, draws_karaoke_marks, encode_hss, extract_episode_from_filename,
+    qc_note_of, section_body, unmarked_script_paths,
 };
 use hikari_subtitle::{
     AttachedFile, GroupMarker, LineFields, LineView, NativeSource, SectionKind, StyleRecord,
@@ -251,11 +251,11 @@ pub fn convert_to_hss(
         .project_garbage(SCRIPTS_KEY)
         .map(|value| unmarked_script_paths(&text(&value)))
         .unwrap_or_default();
-    let sources = KaraokeSources::of(document.lines().map(|line| line.view()));
+    let sources = KaraokeSources::of_subtitle_lines(document.lines().map(|line| line.view()));
     let loses_readings = |line: &LineView<'_>| {
         !line.comment
-            && sources.has(line)
-            && !sources.selects(line)
+            && sources.has_line(line)
+            && !sources.selects_line(line)
             && draws_karaoke_marks(&text(line.text))
     };
     let undrawn_readings = document

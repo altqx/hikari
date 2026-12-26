@@ -12,7 +12,7 @@ use hikari_automation::{
 use hikari_document::Selection;
 use hikari_hss::{
     CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, HssBlock, HssId,
-    KaraokeBlock, MadePlace, TemplateBlock, TemplaterKind,
+    KaraokeBlock, KaraokeBlockSubtitleExt, MadePlace, TemplateBlock, TemplaterKind,
 };
 use hikari_lua_protocol::{
     HostService, HostServiceReply, HostServiceRequest, MacroInfoLine, MacroResult, MacroSnapshot,
@@ -152,7 +152,7 @@ impl<'a> Run<'a> {
             let kanji = (!block.kanji.is_empty()).then_some("kanji");
             let parts = [None].into_iter().chain(kanji.map(Some));
             let parts = parts.chain([Some("translation")]);
-            for (line, part) in block.template_sources().into_iter().zip(parts) {
+            for (line, part) in block.template_subtitle_sources().into_iter().zip(parts) {
                 lines.push(line);
                 karaoke_of_line.push((at, part));
                 snapshot.random_seeds.push(block.id.to_string());

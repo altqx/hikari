@@ -6,8 +6,8 @@ use crate::project::{KANJI_SKIP_KEY, KaraokePart, Origin, OriginKind, karaoke_li
 use crate::reconcile::{StyleNames, same_locked_line, text};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    BlockMeta, HssBlock, HssDocument, HssId, KaraokeBlock, KaraokeSources, LineBlock,
-    has_karaoke_marks, has_karaoke_tags,
+    BlockMeta, HssBlock, HssDocument, HssId, KaraokeBlock, KaraokeSources,
+    KaraokeSourcesSubtitleExt, LineBlock, has_karaoke_marks, has_karaoke_tags,
 };
 use hikari_subtitle::{Arranged, GroupMarker, Line, LineFields, LineId, NativeSource, SharedLine};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -34,7 +34,7 @@ pub fn karaoke_to_blocks(document: &mut SubtitleDocument) -> usize {
     let Some(binding) = HssBinding::of(document) else {
         return 0;
     };
-    let sources = KaraokeSources::of(document.lines().map(|line| line.view()));
+    let sources = KaraokeSources::of_subtitle_lines(document.lines().map(|line| line.view()));
     let new_lines = document
         .lines()
         .filter(|line| binding.origin(line.id).is_none());
@@ -460,7 +460,7 @@ impl HssBinding {
         sources: &KaraokeSources,
     ) -> Vec<(LineId, KaraokeBlock, OriginKind)> {
         let sung: Vec<&SharedLine> = lines
-            .filter(|line| line.group != GroupMarker::Description && sources.has(&line.view()))
+            .filter(|line| line.group != GroupMarker::Description && sources.has_line(&line.view()))
             .collect();
         if sung.is_empty() {
             return Vec::new();
@@ -518,7 +518,7 @@ impl HssBinding {
                     ..shown
                 };
                 let block = KaraokeBlock {
-                    comment: sources.is_comment(&line.view()),
+                    comment: sources.is_comment_line(&line.view()),
                     effect: String::new(),
                     ..block
                 };
