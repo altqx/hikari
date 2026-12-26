@@ -18,7 +18,7 @@ nodes-a-number = A number.
 
 nodes-text = Text
 
-nodes-a-text = A text.
+nodes-a-text = A text string.
 
 nodes-colour = Colour
 
@@ -30,17 +30,17 @@ nodes-a-point-from-its-coordinates = A point from its coordinates.
 
 nodes-choose = Choose
 
-nodes-one-of-a-list-of = One of a list of values by its place (from 1); places past the end wrap around.
+nodes-one-of-a-list-of = Picks a value from a list by 1-based index (wraps past the end).
 
 nodes-calculate = Calculate
 
 nodes-compare = Compare
 
-nodes-whether-a-stands-in-that = Whether a stands in that relation to b.
+nodes-whether-a-stands-in-that = Checks whether a and b match the chosen comparison.
 
 nodes-progress = Progress
 
-nodes-how-far-index-is-through = How far index is through count, from 0 at the first to 1 at the last, eased.
+nodes-how-far-index-is-through = Normalised position of index within count (0 to 1), with optional easing.
 
 nodes-random = Random
 
@@ -48,25 +48,25 @@ nodes-a-seeded-random-number-from = A seeded random number from min to max, in m
 
 nodes-retime = Retime
 
-nodes-a-line-s-start-and = A line’s start and end as the templater’s retime(mode, start_offset, end_offset) sets them.
+nodes-a-line-s-start-and = Computes start and end times like the templater’s retime(mode, start_offset, end_offset).
 
 nodes-several-tags = Several tags
 
 nodes-move-after-before-with-its = \move after `before`, with its times when timed; or move pieces through their shadow inside a Build.
 
-nodes-how-loud-the-audio-is = How loud the audio is over the unit, or from Start to End in ms. Level is the loudest sample, from 0 to 1; Low and High are the lowest and highest, from −1 to 1. With no audio they are 0.
+nodes-how-loud-the-audio-is = Measures audio loudness over the unit (or from Start to End in ms). Level is peak amplitude (0 to 1); Low and High are min and max samples (−1 to 1). Returns 0 without audio.
 
-nodes-the-units-of-the-current = The units of the current line joined: each one’s tags as an override block, then its text (unwired, the unit’s own).
+nodes-the-units-of-the-current = Joins the current line’s units into one line: each unit’s override tags followed by its text (defaults to the unit’s own text).
 
 nodes-one-line-per-unit-the = One line per unit: the source line with these times, Layer, tags and text (or drawing), Effect “fx <graph name>”. Unwired times are the source line’s. Lines come in the templater’s order: Line units first, then by syllable, then by `order`.
 
 nodes-a-graph-inside-a-node = A graph inside a node. Its inputs are its Group input’s ports, its outputs its Group output’s.
 
-nodes-lua-code-run-in-the = Lua code run in the automation helper once per line for all its units, only once the user trusts the document’s Lua. Its inputs are globals and it sets its outputs as globals; it gets no random numbers.
+nodes-lua-code-run-in-the = Runs Lua code in the automation helper once per line (requires trusting the document’s Lua). Reads inputs as globals and writes outputs to globals; random numbers aren’t provided.
 
-nodes-the-first-step-s-start = The first step’s start; null: the unit’s start.
+nodes-the-first-step-s-start = Start of the first step (null uses the unit’s start).
 
-nodes-the-last-step-s-end = The last step’s end; null: the unit’s end.
+nodes-the-last-step-s-end = End of the last step (null uses the unit’s end).
 
 nodes-the-values-type = The values’ type.
 
@@ -76,13 +76,13 @@ nodes-the-templater-s-retime-mode = The templater’s retime mode.
 
 nodes-when-it-starts-from-the = When it starts, from the line’s start.
 
-nodes-the-unit-s-text-while-6ff94710 = The unit’s text while no text is wired: without tags, with them, or none.
+nodes-the-unit-s-text-while-6ff94710 = Fallback unit text when unwired: plain, with tags, or none.
 
 nodes-write-the-line = Write the line.
 
 nodes-its-layer = Its layer.
 
-nodes-the-unit-s-text-while-6fd78121 = The unit’s text while no text or drawing is wired: without tags, with them, or none.
+nodes-the-unit-s-text-while-6fd78121 = Fallback unit text when no text or drawing is wired: plain, with tags, or none.
 
 nodes-stagger = Stagger
 
@@ -92,11 +92,11 @@ nodes-each-unit-once-per-strip = Each unit once per strip of its box, side by si
 
 nodes-array = Array
 
-nodes-each-unit-once-per-copy = Each unit once per copy: on a grid centred on it, on a circle around it, or spread evenly along a path drawn from its position. angle is in degrees, as \frz takes it.
+nodes-each-unit-once-per-copy = Repeats each unit across a grid, a circle, or evenly along a path from its position. Angle is in degrees (same as \frz).
 
 nodes-particles = Particles
 
-nodes-each-unit-once-per-particle = Each unit once per particle, spread at random over a rectangle or an ellipse centred on it. The same graph seed, node seed and line give the same particles on every run and platform.
+nodes-each-unit-once-per-particle = Scatters copies of each unit randomly across a rectangle or ellipse centred on it. Deterministic across runs and platforms for a given seed and line.
 
 nodes-highlights = Highlights
 
@@ -112,15 +112,15 @@ nodes-source-tags = Source tags
 
 nodes-the-unit-s-values-from = The unit’s values from the source line’s override tags, falling back to its Style.
 
-nodes-works-out-a-number-from = Works out a number from its inputs. Op picks how.
+nodes-works-out-a-number-from = Computes a number from its inputs using the selected operation.
 
 nodes-step-times-the-place-index = step times the place: index - 1 from the start, count - index from the end, or the distance from the middle.
 
 nodes-tag = Tag
 
-nodes-one-override-tag-after-before = One override tag after Before. Pick a tag; its value fields follow.
+nodes-one-override-tag-after-before = Appends one override tag after `before`.
 
-nodes-several-override-tags-after-before = Several override tags after Before, in order. Each row holds a tag and its constant value, and any row can be shown as an input port named after the tag.
+nodes-several-override-tags-after-before = Appends multiple override tags after Before in order. Each row can use a fixed value or expose an input port.
 
 nodes-move = Move
 
@@ -130,7 +130,7 @@ nodes-fad-after-before = \fad after `before`.
 
 nodes-transform = Transform
 
-nodes-t-over-tags-after-before = \t over `tags` after `before`; t1 and t2 when timed, accel when it is not 1.
+nodes-t-over-tags-after-before = Appends \t over `tags` after `before` (includes t1 and t2 when timed, and accel when not 1).
 
 nodes-gradient = Gradient
 
@@ -154,17 +154,17 @@ nodes-group = Group
 
 nodes-group-input = Group input
 
-nodes-inside-a-group-its-inputs = Inside a group: its inputs, as outputs.
+nodes-inside-a-group-its-inputs = Exposes the group’s inputs inside the group.
 
 nodes-group-output = Group output
 
-nodes-inside-a-group-its-outputs = Inside a group: its outputs, as inputs.
+nodes-inside-a-group-its-outputs = Collects values inside the group as its outputs.
 
 nodes-lua = Lua
 
 nodes-what-one-unit-is = What one unit is.
 
-nodes-leave-out-units-with-no = Leave out units with no duration or only spaces.
+nodes-leave-out-units-with-no = Skip units with zero duration or only whitespace.
 
 nodes-keep-the-source-line-s = Keep the source line’s first override block and inline tags on each unit; the graph’s tags win on conflicts.
 
@@ -210,17 +210,17 @@ nodes-the-area-s-height = The area’s height.
 
 nodes-one-layout-for-the-whole = One layout for the whole run, per line, per unit (the same across repeats and frames) or per piece.
 
-nodes-the-span-s-start-null = The span’s start; null: the unit’s start.
+nodes-the-span-s-start-null = Span start (null uses the unit’s start).
 
-nodes-the-span-s-end-null = The span’s end; null: the unit’s end.
+nodes-the-span-s-end-null = Span end (null uses the unit’s end).
 
-nodes-the-window-in-ms-the = The window, in ms, the level is averaged over; 0: no smoothing.
+nodes-the-window-in-ms-the = Averaging window in ms (0 disables smoothing).
 
 nodes-whether-to-read-the-whole = Whether to read the whole span or a moment in it.
 
-nodes-leave-out-highlights-with-no = Leave out highlights with no duration.
+nodes-leave-out-highlights-with-no = Skip highlights with zero duration.
 
-nodes-the-inline-fx-name-empty = The inline-fx name; empty: units without one.
+nodes-the-inline-fx-name-empty = Inline-fx name to match (empty matches units with none).
 
 nodes-the-number = The number.
 
@@ -266,7 +266,7 @@ nodes-the-smallest-value = The smallest value.
 
 nodes-the-largest-value = The largest value.
 
-nodes-0-any-value = 0: any value.
+nodes-0-any-value = Step size (0 allows any value).
 
 nodes-one-number-for-the-whole = One number for the whole run, per line, per unit (the same across repeats and frames) or per piece.
 
@@ -278,7 +278,7 @@ nodes-where-the-first-unit-is = Where the first unit is.
 
 nodes-the-time-between-places = The time between places.
 
-nodes-the-tag-without-its-backslash = The tag, without its backslash.
+nodes-the-tag-without-its-backslash = Tag name without the leading backslash.
 
 nodes-its-number = Its number.
 
@@ -359,7 +359,7 @@ nodes-a-times-b = A times B.
 nodes-a-divided-by-b = A divided by B.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "modulo" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
-nodes-what-is-left-of-a = What is left of A after taking away whole multiples of B.
+nodes-what-is-left-of-a = Remainder of A divided by B.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "power" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
 nodes-a-to-the-power-of = A to the power of B.
@@ -386,10 +386,10 @@ nodes-a-without-its-sign = A without its sign.
 nodes-a-with-its-sign-flipped = A with its sign flipped.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "sine" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
-nodes-the-sine-of-a-degrees = The sine of A degrees, rounded to millionths.
+nodes-the-sine-of-a-degrees = Sine of A degrees, rounded to 6 decimal places.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "cosine" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
-nodes-the-cosine-of-a-degrees = The cosine of A degrees, rounded to millionths.
+nodes-the-cosine-of-a-degrees = Cosine of A degrees, rounded to 6 decimal places.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "clamp" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
 nodes-keeps-value-between-low-and = Keeps Value between Low and High.
@@ -404,25 +404,25 @@ nodes-moves-value-from-one-range = Moves Value from one range to the same place 
 nodes-rounds-value-to-the-nearest = Rounds Value to the nearest multiple of Step.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "sign" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
-nodes-1-when-a-is-above = 1 when A is above 0, -1 when it is below, 0 when it is 0.
+nodes-1-when-a-is-above = Returns 1 if A is positive, −1 if negative, or 0.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "fraction" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
 nodes-the-part-of-a-after = The part of A after the decimal point.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "square_root" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
-nodes-the-square-root-of-a = The square root of A. A below 0 gives 0 and a problem.
+nodes-the-square-root-of-a = Square root of A. Values below 0 return 0 and report a problem.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "log" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
-nodes-the-natural-log-of-a = The natural log of A, rounded to millionths. A of 0 or less gives 0 and a problem.
+nodes-the-natural-log-of-a = Natural log of A, rounded to 6 decimal places. Values of 0 or less return 0 and report a problem.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "exp" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
-nodes-raises-e-to-the-power = Raises e to the power of A, rounded to millionths.
+nodes-raises-e-to-the-power = Raises e to the power of A, rounded to 6 decimal places.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "tangent" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
-nodes-the-tangent-of-a-degrees = The tangent of A degrees, rounded to millionths.
+nodes-the-tangent-of-a-degrees = Tangent of A degrees, rounded to 6 decimal places.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "atan2" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
-nodes-the-angle-of-the-point = The angle of the point (X, Y) in degrees, counter-clockwise from the right, rounded to millionths.
+nodes-the-angle-of-the-point = Angle of (X, Y) in degrees counter-clockwise from right, rounded to 6 decimal places.
 
 # A line under the Calculate node's operation in the Node panel, on what the operation "distance" does. Input names (A, B, Value, T…) are the panel's untranslated labels; keep them as written
 nodes-how-far-it-is-from = How far it is from From to To.
@@ -515,24 +515,24 @@ nodes-the-text-unwired-the-unit = The text (unwired, the unit’s own) drawn in 
 
 nodes-combine-drawings = Combine drawings
 
-nodes-a-and-b-combined-each = a and b combined, each filled as libass fills it: unite, subtract (b taken away from a), intersect, or exclude (what only one of them covers). Each one’s \p scale is kept; the result is at \p1.
+nodes-a-and-b-combined-each = Combines drawings a and b (unite, subtract b from a, intersect, or exclude). Preserves each input’s \p scale and outputs at \p1.
 
 nodes-how-to-combine-them = How to combine them.
 
 nodes-group-arithmetic = Arithmetic
 nodes-group-rounding = Rounding
 nodes-group-comparison = Comparison
-nodes-group-waves-trig = Waves & trigonometry
-nodes-group-curves-mapping = Curves & mapping
+nodes-group-waves-trig = Waves and trigonometry
+nodes-group-curves-mapping = Curves and mapping
 nodes-group-points = Points
 nodes-group-retime-line = Line
 nodes-group-retime-syl = Syllable
 nodes-group-retime-absolute = Absolute
-nodes-group-tag-position = Position & layout
-nodes-group-tag-colour = Colour & alpha
-nodes-group-tag-border = Border & shadow
-nodes-group-tag-font = Font & scale
-nodes-group-tag-transform = Transform & clip
+nodes-group-tag-position = Position and layout
+nodes-group-tag-colour = Colour and alpha
+nodes-group-tag-border = Border and shadow
+nodes-group-tag-font = Font and scale
+nodes-group-tag-transform = Transform and clip
 nodes-group-tag-karaoke = Karaoke
 
 nodes-choice-precision-auto = Auto (per tag)
@@ -834,12 +834,12 @@ nodes-where-the-noise-is-along = Where the noise is along its third axis, in ms.
 nodes-moves-the-pattern-by-this = Moves the pattern by this many pixels before sampling.
 nodes-improved-gradient-noise-or-value = Improved gradient noise, or value noise.
 nodes-pixels-per-feature = Pixels per feature.
-nodes-octaves-summed-1-plain-noise = Octaves summed; 1: plain noise.
+nodes-octaves-summed-1-plain-noise = Number of octaves to sum (1 for plain noise).
 nodes-each-octave-s-strength-against = Each octave’s strength against the last.
 nodes-each-octave-s-frequency-against = Each octave’s frequency against the last.
-nodes-the-ms-one-unit-of = The ms one unit of time moves the noise through.
+nodes-the-ms-one-unit-of = Duration in ms for one unit of noise evolution.
 nodes-one-pattern-for-the-whole = One pattern for the whole run, per line, per unit or per piece.
-nodes-sample-at-script-pixels-so = Sample at script pixels, so the pattern stays put, or from the unit’s top left, so it travels with the unit.
+nodes-sample-at-script-pixels-so = Sample in script space (pattern stays fixed) or unit space (pattern moves with the unit).
 nodes-pattern = Pattern
 nodes-an-exact-pattern-from-0 = An exact pattern from 0 to 1: stripes, checkers or rings, or a linear or radial gradient from `from` (0) to `to` (1).
 nodes-the-pattern = The pattern.
@@ -854,19 +854,19 @@ nodes-where-to-read-the-texture = Where to read the texture, in script pixels.
 nodes-cells = Cells
 nodes-seeded-cell-noise-from-0 = Seeded cell noise from 0 to 1: one jittered point per cell, giving the distance to the nearest point, the edges between cells (the second-nearest distance minus the nearest) or one flat value per cell.
 nodes-pixels-per-cell = Pixels per cell.
-nodes-how-far-each-point-may = How far each point may stray from its cell’s centre; 0: a regular grid.
+nodes-how-far-each-point-may = Maximum offset from each cell centre (0 gives a regular grid).
 nodes-the-distance-to-the-nearest = The distance to the nearest point, the edges between cells, or one value per cell.
 nodes-mix = Mix
 nodes-two-textures-combined-point-by = Two textures combined point by point, clamped to 0 to 1: mixed by amount, added, multiplied, or the smaller or larger of the two.
 nodes-how-much-of-b-0 = How much of b: 0 gives a, 1 gives b.
 nodes-adjust = Adjust
-nodes-a-texture-s-values-with = A texture’s values with low mapped to 0 and high to 1, clamped, and inverted if asked.
+nodes-a-texture-s-values-with = Remaps texture values from low–high to 0–1, clamped, with optional inversion.
 nodes-the-value-that-becomes-0 = The value that becomes 0.
 nodes-the-value-that-becomes-1 = The value that becomes 1.
 nodes-turn-0-into-1-and = Turn 0 into 1 and 1 into 0.
 nodes-image = Image
-nodes-an-image-file-beside-the = An image file beside the script, sampled from 0 to 1 for tracing into vector drawings. Cannot export to template lines.
-nodes-relative-path-to-an-image = Relative path to an image file beside the script.
+nodes-an-image-file-beside-the = Samples an image file beside the document (0 to 1) for tracing into vector drawings. Can’t export to template lines.
+nodes-relative-path-to-an-image = Relative path to an image file beside the document.
 nodes-image-size-as-a-percentage = Image size as a percentage of its pixels.
 nodes-which-channel-of-the-image = Which channel of the image to sample.
 nodes-place-the-image-once-or = Place the image once or tile it in both directions.

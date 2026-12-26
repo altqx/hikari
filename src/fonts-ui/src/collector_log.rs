@@ -446,7 +446,7 @@ mod tests {
         };
         assert_eq!(
             outcome(&text, &review, &result, ""),
-            "Finished, copied 2 fonts.\nCannot copy 1 font.\n\
+            "Finished, copied 2 fonts.\nCouldn’t copy 1 font.\n\
              The output is labelled incomplete (“INCOMPLETE.txt”).\n"
         );
         result.path_not_available = true;

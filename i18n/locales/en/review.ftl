@@ -48,7 +48,7 @@ review-ai-change-s-to-review =
 
 review-restore-checkpoint = Restore checkpoint
 
-review-every-ai-change-from-this = Every AI change from this turn on is undone, kept ones too, in every tab it touched, as one history step per tab.
+review-every-ai-change-from-this = Undoes all AI changes from this turn onward (including kept ones) across every affected tab, as one history step per tab.
 
 review-other-change-s =
     { $count ->
@@ -64,11 +64,11 @@ review-line-s =
 
 review-also-undo-my-edits-to =
     { $count ->
-        [one] Also undo my edits to { $count } line I changed after the AI
-       *[other] Also undo my edits to { $count } lines I changed after the AI
+        [one] Also undo my edits on { $count } line changed after the AI
+       *[other] Also undo my edits on { $count } lines changed after the AI
     }
 
-review-your-other-edits-stay-undo = Your other edits stay. Undo brings the AI’s changes back.
+review-your-other-edits-stay-undo = Your other edits stay untouched. You can undo this to restore the AI’s changes.
 
 review-restore = Restore
 
@@ -86,13 +86,13 @@ review-and-more =
 
 review-discard-all = Discard all
 
-review-some-files-weren-t-kept = Some files weren’t kept.
+review-some-files-weren-t-kept = Couldn’t keep some files.
 
-review-they-changed-on-disk-after = They changed on disk after the AI wrote them, or couldn’t be written. They stay in the Review panel.
+review-they-changed-on-disk-after = They either changed on disk after the AI wrote them or couldn’t be written. They remain in the Review panel.
 
-review-the-file-couldn-t-be = The file couldn’t be written.
+review-the-file-couldn-t-be = Couldn’t write the file.
 
-review-it-stays-in-the-review = It stays in the review. Check that its folder exists and that you can write there, then keep it again.
+review-it-stays-in-the-review = It remains in the review. Check that the folder exists and is writable, then try again.
 
 review-project-files = Project files
 
@@ -104,8 +104,8 @@ review-file-s =
 
 review-also-put-back-file-s =
     { $count ->
-        [one] Also put back { $count } file changed on disk after it was kept
-       *[other] Also put back { $count } files changed on disk after they were kept
+        [one] Also restore { $count } file changed on disk after it was kept
+       *[other] Also restore { $count } files changed on disk after they were kept
     }
 
 review-keep-ai-change = Keep AI change
@@ -134,7 +134,7 @@ review-of = { $arg1 } of { $arg2 }
 
 review-the-ai-added-this-line = The AI added this line.
 
-review-you-changed-this-line-after = You changed this line after the AI did. Undo puts it back as it was before the AI, which drops your edit.
+review-you-changed-this-line-after = You edited this line after the AI did. Undoing restores the version from before the AI and discards your edit.
 
 review-undo-anyway = Undo anyway
 
@@ -154,31 +154,31 @@ review-by = By { $arg1 }
 
 review-you-changed-line-s-after =
     { $count ->
-        [one] You changed { $count } line after this change. Undo puts the whole change back as it was before the AI, which drops your edits.
-       *[other] You changed { $count } lines after this change. Undo puts the whole change back as it was before the AI, which drops your edits.
+        [one] You edited { $count } line after this AI change. Undoing restores the version from before the AI and discards your edit.
+       *[other] You edited { $count } lines after this AI change. Undoing restores the version from before the AI and discards your edits.
     }
 
 review-all-kept-or-undone = All kept or undone
 
-review-you-edited-it-since = you edited it since
+review-you-edited-it-since = edited since
 
-review-you-changed-it-after-this = You changed it after this change. Undo puts it back as it was before the AI, which drops your edit.
+review-you-changed-it-after-this = You edited this after the AI change. Undoing restores the earlier version and discards your edit.
 
-review-changed-on-disk-since = { $arg1 }, changed on disk since
+review-changed-on-disk-since = { $arg1 } · changed on disk
 
-review-the-file-changed-on-disk = The file changed on disk after the AI wrote its version. Keep replaces it with the AI’s version.
+review-the-file-changed-on-disk = This file changed on disk after the AI wrote it. Keeping will overwrite it with the AI’s version.
 
 review-keep-anyway = Keep anyway
 
 review-not-a-text-file-or = Not a text file, or too large to compare.
 
-review-you-edited-some-of-these = You edited some of these lines after the AI did. Undo all leaves them as they are unless you undo them anyway.
+review-you-edited-some-of-these = You edited some of these lines after the AI did. Choose whether to keep your edits or undo them too.
 
 review-undo-all-anyway = Undo all anyway
 
 review-leave-my-edits = Leave my edits
 
-review-changes-the-ai-makes-to = Changes the AI makes to this tab show here until you keep or undo them.
+review-changes-the-ai-makes-to = AI changes to this tab appear here until you keep or undo them.
 
 review-also-to-review = Also to review
 
@@ -204,8 +204,8 @@ review-goes-to-the-next-line = Goes to the next line with an AI change
 
 review-goes-to-the-previous-line = Goes to the previous line with an AI change
 
-review-keeps-every-waiting-ai-change = Keeps every waiting AI change
+review-keeps-every-waiting-ai-change = Keeps all pending AI changes
 
-review-undoes-every-waiting-ai-change = Undoes every waiting AI change
+review-undoes-every-waiting-ai-change = Undoes all pending AI changes
 
 review-shows-the-review-panel = Shows the Review panel

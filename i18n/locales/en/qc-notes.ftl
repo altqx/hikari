@@ -16,13 +16,13 @@ qc-notes-no-more-notes = No more notes
 
 qc-notes-quick-fix = Quick fix
 
-qc-notes-the-chosen-row-has-no = The chosen row has no quick fixes.
+qc-notes-the-chosen-row-has-no = No quick fixes for this row.
 
-qc-notes-no-problem-at-the-caret = No problem at the caret has a quick fix.
+qc-notes-no-problem-at-the-caret = No quick fix available at the cursor.
 
 qc-notes-import-notes-file-8c5135f4 = Import notes file…
 
-qc-notes-import-notes-from-the-clipboard = Import notes from the clipboard…
+qc-notes-import-notes-from-the-clipboard = Import notes from clipboard…
 
 qc-notes-export-notes = Export notes…
 
@@ -45,11 +45,11 @@ qc-notes-info-7e9ae60d = info
 
 qc-notes-hint = hint
 
-qc-notes-the-fix-could-not-be = The fix could not be applied. Its line changed since the problem was found.
+qc-notes-the-fix-could-not-be = Couldn’t apply the fix because the line changed after the problem was found.
 
-qc-notes-has-no-notes-a-note = { $arg1 } has no notes. A note is a line that starts with a time, like 3:24 or 0:03:24.
+qc-notes-has-no-notes-a-note = No notes found in { $arg1 }. Notes must start with a timestamp, like 3:24 or 0:03:24.
 
-qc-notes-the-clipboard-has-no-notes = The clipboard has no notes. A note is a line that starts with a time, like 3:24 or 0:03:24.
+qc-notes-the-clipboard-has-no-notes = No notes found in the clipboard. Notes must start with a timestamp, like 3:24 or 0:03:24.
 
 qc-notes-imported-note-s =
     { $count ->
@@ -93,8 +93,8 @@ qc-notes-this-file-already-has-note =
 
 qc-notes-adding-skips-note-s-that =
     { $count ->
-        [one] Adding skips { $count } note that is already here.
-       *[other] Adding skips { $count } notes that are already here.
+        [one] Adding skips { $count } duplicate note.
+       *[other] Adding skips { $count } duplicate notes.
     }
 
 qc-notes-add-note-s =
@@ -103,11 +103,11 @@ qc-notes-add-note-s =
        *[other] Add { $count } notes
     }
 
-qc-notes-replace-the-notes-in-this = Replace the notes in this file
+qc-notes-replace-the-notes-in-this = Replace existing notes
 
 qc-notes-cancel = Cancel
 
-qc-notes-could-not-be-read = { $arg1 } could not be read: { $arg2 }
+qc-notes-could-not-be-read = Couldn’t read { $arg1 }: { $arg2 }
 
 qc-notes-delete-all-notes-72d7184f = Delete all notes
 
@@ -117,7 +117,7 @@ qc-notes-delete-all-qc-note-s =
        *[other] Delete all { $count } QC notes from this file?
     }
 
-qc-notes-undo-brings-them-back = Undo brings them back.
+qc-notes-undo-brings-them-back = You can undo this.
 
 qc-notes-delete-all = Delete all
 
@@ -137,7 +137,7 @@ qc-notes-exported-note-s =
        *[other] Exported { $count } notes.
     }
 
-qc-notes-the-notes-could-not-be = The notes could not be written.
+qc-notes-the-notes-could-not-be = Couldn’t write the notes.
 
 qc-notes-in-this-file = In this file
 
@@ -157,9 +157,9 @@ qc-notes-add-note = Add note
 
 qc-notes-include-done-notes = Include done notes
 
-qc-notes-only-the-chosen-section-3343c57b = Only the chosen section ({ $arg1 })
+qc-notes-only-the-chosen-section-3343c57b = Selected section only ({ $arg1 })
 
-qc-notes-only-the-chosen-section-87d9c455 = Only the chosen section
+qc-notes-only-the-chosen-section-87d9c455 = Selected section only
 
 qc-notes-export-note-s =
     { $count ->
@@ -193,11 +193,11 @@ qc-notes-no-line-cd85d67e = No line
 
 qc-notes-drop-a-notes-file-here = Drop a notes file here
 
-qc-notes-open-a-subtitle-file-to = Open a subtitle file to keep QC notes in it.
+qc-notes-open-a-subtitle-file-to = Open a subtitle file to save QC notes with it.
 
-qc-notes-only-ass-and-ssa-files = Only .hss, ASS and SSA files can keep QC notes. Save this file as ASS to add notes.
+qc-notes-only-ass-and-ssa-files = Only .hss, ASS and SSA files store QC notes. Save this file as ASS to add notes.
 
-qc-notes-import-from-the-clipboard = Import from the clipboard
+qc-notes-import-from-the-clipboard = Import from clipboard
 
 qc-notes-notes-start-with-a-time =
     Notes start with a time: 3:24 - …
@@ -233,14 +233,14 @@ qc-notes-add-note-ctrl-enter = Add note (Ctrl+Enter)
 
 qc-notes-save-ctrl-enter = Save (Ctrl+Enter)
 
-qc-notes-reads-at-cps-the-limit = Reads at { $arg1 } CPS; the limit is { $arg2 }.
+qc-notes-reads-at-cps-the-limit = { $arg1 } CPS (limit: { $arg2 }).
 
-qc-notes-line-has-characters-the-limit = Line { $arg1 } has { $arg2 } characters; the limit is { $arg3 }.
+qc-notes-line-has-characters-the-limit = Line { $arg1 } has { $arg2 } characters (limit: { $arg3 }).
 
 qc-notes-line-s-the-limit-is =
     { $count ->
-        [one] { $count } line; the limit is { $arg1 }.
-       *[other] { $count } lines; the limit is { $arg1 }.
+        [one] { $count } line (limit: { $arg1 }).
+       *[other] { $count } lines (limit: { $arg1 }).
     }
 
 qc-notes-reading = Reading
@@ -259,7 +259,7 @@ qc-notes-whole-file = Whole file
 
 qc-notes-open-in-text-editor = Open in text editor
 
-qc-notes-no-text-editor = The system’s text editor couldn’t be opened.
+qc-notes-no-text-editor = Couldn’t open the system text editor.
 
 qc-notes-kind = Kind
 

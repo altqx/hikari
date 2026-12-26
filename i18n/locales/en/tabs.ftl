@@ -56,7 +56,7 @@ tabs-compare = Compare
 
 tabs-turn-off-comparison = Turn off comparison
 
-tabs-close-the-tab = Close the tab?
+tabs-close-the-tab = Close tab?
 
 tabs-close-all-tabs-6e2e37c9 =
     { $count ->
@@ -64,7 +64,7 @@ tabs-close-all-tabs-6e2e37c9 =
        *[other] Close all { $count } tabs?
     }
 
-tabs-you-are-asked-about-unsaved = You are asked about unsaved changes next.
+tabs-you-are-asked-about-unsaved = You’ll be prompted to save any unsaved changes.
 
 tabs-cancel = Cancel
 
@@ -72,7 +72,7 @@ tabs-open-video = Open video
 
 tabs-open-with-the-video = Open “{ $arg1 }” with the video?
 
-tabs-it-is-next-to-and = It is next to { $arg1 } and has the same name.
+tabs-it-is-next-to-and = Found next to { $arg1 } with a matching name.
 
 tabs-open-both = Open both
 

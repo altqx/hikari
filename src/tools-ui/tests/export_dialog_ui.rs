@@ -206,7 +206,7 @@ fn a_refused_srv3_export_leaves_the_file_there_alone(cx: &mut TestAppContext) {
         assert_eq!(d.question(), None);
         assert!(
             d.problem()
-                .starts_with("YouTube timed text couldn’t be made")
+                .starts_with("Couldn’t export YouTube timed text:")
         );
     });
     cx.update(|cx| {

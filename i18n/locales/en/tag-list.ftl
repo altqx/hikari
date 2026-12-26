@@ -48,17 +48,17 @@ tag-list-bold-text = Bold text
 
 tag-list-edge-blur = Edge blur
 
-tag-list-blur-of-border-shadow-or = Blur of border, shadow or font
+tag-list-blur-of-border-shadow-or = Border, shadow or font blur
 
-tag-list-thickness-of-border = Thickness of border
+tag-list-thickness-of-border = Border thickness
 
 tag-list-vector-clip-rectangle-clip = Vector clip / rectangle clip
 
 tag-list-font-distortion = Font distortion
 
-tag-list-fading-in-fading-out-of-14c49c1d = Fading in / fading out of text
+tag-list-fading-in-fading-out-of-14c49c1d = Text fade in and out
 
-tag-list-fading-in-fading-out-of-5136f3b9 = Fading in / fading out of text (advanced version)
+tag-list-fading-in-fading-out-of-5136f3b9 = Text fade in and out (advanced)
 
 tag-list-skew-on-x-axis = Skew on X axis
 
@@ -90,33 +90,33 @@ tag-list-vertical-font-spacing = Vertical font spacing
 
 tag-list-italic-text = Italic text
 
-tag-list-reverse-vector-clip-or-rectangle = Reverse vector clip or rectangle clip
+tag-list-reverse-vector-clip-or-rectangle = Inverse vector or rectangle clip
 
 tag-list-text-jitter = Text jitter
 
 tag-list-karaoke-timing = Karaoke timing
 
-tag-list-karaoke-timing-smooth-transition = Karaoke timing smooth transition
+tag-list-karaoke-timing-smooth-transition = Karaoke timing (smooth fill)
 
-tag-list-karaoke-timing-border = Karaoke timing border
+tag-list-karaoke-timing-border = Karaoke timing (border)
 
 tag-list-karaoke-timing-not-supported = Karaoke timing (not supported)
 
 tag-list-text-movement = Text movement
 
-tag-list-text-movement-along-a-circle = Text movement along a circle
+tag-list-text-movement-along-a-circle = Move text along a circle
 
-tag-list-text-movement-along-a-curve-e2c1e667 = Text movement along a curve (3 points)
+tag-list-text-movement-along-a-curve-e2c1e667 = Move text along a 3-point curve
 
-tag-list-text-movement-along-a-curve-ad5a09d3 = Text movement along a curve (4 points)
+tag-list-text-movement-along-a-curve-ad5a09d3 = Move text along a 4-point curve
 
 tag-list-vector-drawing-movement = Vector drawing movement
 
-tag-list-anchor-for-rotation = Anchor for rotation
+tag-list-anchor-for-rotation = Rotation origin
 
-tag-list-drawing-and-its-scale = Drawing and its scale
+tag-list-drawing-and-its-scale = Vector drawing scale
 
-tag-list-offset-of-y-vector-points = Offset of Y vector points
+tag-list-offset-of-y-vector-points = Drawing baseline Y offset
 
 tag-list-text-wrap-method = Text wrap method
 
@@ -148,7 +148,7 @@ tag-list-shadow-on-x-axis = Shadow on X axis
 
 tag-list-shadow-on-y-axis = Shadow on Y axis
 
-tag-list-z-coordinate-for-tags-frx = Z coordinate for tags \frx and \fry
+tag-list-z-coordinate-for-tags-frx = Z coordinate for \frx and \fry
 
 tag-list-tag-list = Tag list
 

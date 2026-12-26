@@ -52,6 +52,6 @@ position-video-frame = Video frame
 
 position-phantom = Phantom
 
-position-keep-the-start-aligned = Keep the start aligned
+position-keep-the-start-aligned = Keep start aligned
 
-position-keep-the-end-aligned = Keep the end aligned
+position-keep-the-end-aligned = Keep end aligned

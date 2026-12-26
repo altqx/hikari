@@ -34,14 +34,14 @@ discord-in-the-karaoke-layout = In the Karaoke layout
 
 discord-while-simple-mode-is-open = While Simple mode is open
 
-discord-while-the-node-effects-mode = While the node-effects mode or the Template editor is open
+discord-while-the-node-effects-mode = While Node effects mode or the Template editor is open
 
 discord-while-the-style-manager-is = While the Style manager is open
 
 discord-while-the-spellchecker-panel-is = While the Spellchecker panel is checking
 
-discord-while-qc-notes-has-focus = While QC notes has focus, or for 5 minutes after a QC note is added
+discord-while-qc-notes-has-focus = While QC notes is focused, or for 5 minutes after adding a QC note
 
-discord-while-an-export-collect-fonts = While an export, Collect fonts or a muxing run is going
+discord-while-an-export-collect-fonts = While exporting, collecting fonts or muxing
 
 discord-while-an-agent-turn-runs = While an agent turn runs in the current tab
