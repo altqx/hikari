@@ -22,13 +22,13 @@ export-border-shadow-or-blur-tags = Border, shadow or blur tags removed
 
 export-text-colour-removed = Text colour removed
 
-export-some-bold-italic-underline-or = Some bold, italic, underline or strikeout removed
+export-some-bold-italic-underline-or = Some bold, italic, underline or strikeout tags removed
 
 export-strikeout-removed = Strikeout removed
 
 export-position-or-alignment-removed = Position or alignment removed
 
-export-position-approximated-by-the-nearest = Position approximated by the nearest region
+export-position-approximated-by-the-nearest = Position approximated to the nearest region
 
 export-karaoke-timing-removed = Karaoke timing removed
 
@@ -62,31 +62,31 @@ export-effect = Effect
 
 export-merged = Merged
 
-export-there-is-nothing-to-export = There is nothing to export.
+export-there-is-nothing-to-export = Nothing to export.
 
-export-enter-the-file-s-full = Enter the file’s full path, or choose it with Browse…
+export-enter-the-file-s-full = Enter a full file path, or choose one with Browse…
 
 export-is-a-folder = “{ $arg1 }” is a folder.
 
-export-enter-a-language-code-such = Enter a language code such as en or pt-BR, or leave it empty.
+export-enter-a-language-code-such = Enter a language code like en or pt-BR, or leave blank.
 
 export-enter-a-frame-rate-between = Enter a frame rate between 1 and 1000.
 
 export-choose-an-encoding-from-the = Choose an encoding from the list.
 
-export-the-style-options-can-t = The style options can’t be saved in this file.
+export-the-style-options-can-t = Can’t save style options in this file.
 
-export-is-the-open-file = “{ $arg1 }” is the file you have open. To keep your changes in it, use File › Save. To export, choose another name.
+export-is-the-open-file = “{ $arg1 }” is currently open. Use File › Save to save it, or choose another name to export.
 
-export-is-named-hss = Exported files can’t end in .hss, because that is how HikariSub’s own files are named. Choose another name.
+export-is-named-hss = Exported files can’t use the .hss extension. Choose another name.
 
-export-is-a-link-to-hss = { $arg1 } is a link to a .hss file, so it can’t be replaced. Choose another name.
+export-is-a-link-to-hss = { $arg1 } links to a .hss file and can’t be overwritten. Choose another name.
 
-export-only-an-ass-file-can = Only a .hss or ASS file can be exported as ASS. Use File › Save as… to convert this one.
+export-only-an-ass-file-can = Only .hss and ASS files can be exported as ASS. Use File › Save as… to convert this document.
 
-export-youtube-timed-text-couldn-t = YouTube timed text couldn’t be made from this file: { $arg1 }
+export-youtube-timed-text-couldn-t = Couldn’t export YouTube timed text: { $arg1 }
 
-export-the-file-couldn-t-be = The file couldn’t be written in { $arg1 }.
+export-the-file-couldn-t-be = Couldn’t write to { $arg1 }.
 
 export-couldn-t-write = Couldn’t write { $arg1 }: { $arg2 }
 
@@ -142,7 +142,7 @@ export-unsaved-steps = Unsaved steps
 
 export-no-steps = No steps
 
-export-the-script-is-busy-or = The script is busy or isn’t loaded, so its settings can’t be shown.
+export-the-script-is-busy-or = Can’t show settings while the script is busy or unloaded.
 
 export-tag-kind-s =
     { $count ->
@@ -182,17 +182,17 @@ export-line-s-changed =
        *[other] { $count } lines changed
     }
 
-export-skipped-its-script-isn-t = Skipped: its script isn’t loaded
+export-skipped-its-script-isn-t = Skipped: script not loaded
 
 export-didn-t-run = Didn’t run
 
 export-stopped = Stopped
 
-export-variable-needs-a-video-or = Variable needs a video or timecodes file
+export-variable-needs-a-video-or = Variable frame rate needs a video or timecodes file
 
 export-enter-frame-rates-above-0 = Enter frame rates above 0
 
-export-a-macro-is-running-so = A macro is running, so the script couldn’t start
+export-a-macro-is-running-so = Couldn’t start while a macro is running
 
 export-couldn-t-apply-the-script = Couldn’t apply the script’s changes
 
@@ -206,7 +206,7 @@ export-line-s-made-eaeae06a =
 
 export-ran-before-export = Ran before export: { $arg1 }.
 
-export-steps-not-run = Not run, because their scripts aren’t loaded: { $arg1 }.
+export-steps-not-run = Skipped (scripts not loaded): { $arg1 }.
 
 export-before-export-step-of = Before export · { $arg1 } · step { $arg2 } of { $arg3 }
 
@@ -220,7 +220,7 @@ export-hide-steps = Hide steps
 
 export-show-steps = Show steps
 
-export-writes-the-document-as-it = Writes the document as it is.
+export-writes-the-document-as-it = Exports the document unchanged.
 
 export-hidden-by-the-project-s = Hidden by the project’s recipe of the same name
 
@@ -232,9 +232,9 @@ export-mux-into-the-video = Mux into the video
 
 export-opens-mux-to-mkv-with = Opens Mux to MKV with the exported file.
 
-export-couldn-t-open-mux-to-mkv = The subtitles were exported, but Mux to MKV couldn’t open. Open it from the File menu.
+export-couldn-t-open-mux-to-mkv = Subtitles exported, but Mux to MKV couldn’t open. Open it from the File menu.
 
-export-run-in-this-order-on = Run in this order on a copy; the document doesn’t change.
+export-run-in-this-order-on = Runs in order on a copy. Your document stays unchanged.
 
 export-run = Run { $arg1 }
 
@@ -254,8 +254,8 @@ export-reset-settings = Reset settings
 
 export-step-s-won-t-run =
     { $count ->
-        [one] { $count } step won’t run: its script isn’t loaded.
-       *[other] { $count } steps won’t run: their scripts aren’t loaded.
+        [one] { $count } step won’t run because its script isn’t loaded.
+       *[other] { $count } steps won’t run because their scripts aren’t loaded.
     }
 
 export-not-saved-failed = Not saved. “{ $arg1 }” failed.
@@ -266,7 +266,7 @@ export-details = Details
 
 export-write-the-file-didn-t = Write the file: didn’t run
 
-export-nothing-was-written-and-the = Nothing was written, and the document is unchanged.
+export-nothing-was-written-and-the = Nothing was written. Your document is unchanged.
 
 export-input-frame-rate = Input frame rate
 
@@ -284,15 +284,15 @@ export-reverse-the-transformation = Reverse the transformation
 
 export-settings-from = Settings from { $arg1 }
 
-export-asking-the-script = Asking the script…
+export-asking-the-script = Loading script settings…
 
-export-project-recipes-unread = { $arg1 } can’t be read, so the project’s recipes aren’t listed.
+export-project-recipes-unread = Couldn’t read { $arg1 }, so project recipes aren’t shown.
 
 export-save-recipe-344ada8e = Save recipe
 
 export-recipe-name = Recipe name
 
-export-a-recipe-with-this-name = A recipe with this name exists; saving replaces it.
+export-a-recipe-with-this-name = A recipe with this name already exists. Saving will replace it.
 
 export-replace-6b87991e = Replace
 
@@ -306,9 +306,9 @@ export-name-of = Name of { $arg1 }
 
 export-delete = Delete { $arg1 }
 
-export-can-t-hold-every-character = { $arg1 } can’t hold every character of this file
+export-can-t-hold-every-character = { $arg1 } can’t encode every character in this document
 
-export-these-are-written-as-a = These are written as a substitute character: { $arg1 }
+export-these-are-written-as-a = These will be replaced with a substitute character: { $arg1 }
 
 export-write-anyway = Write anyway
 
@@ -350,9 +350,9 @@ export-version =
        *[other] { $version } · { $file } · { $count } lines
     }
 
-export-embed-files = Embed the fonts and graphics
+export-embed-files = Embed fonts and graphics
 
-export-include-sources = Include the karaoke, for Aegisub
+export-include-sources = Include karaoke sources (for Aegisub)
 
 export-already-saved = Already saved: { $files }
 
@@ -370,7 +370,7 @@ export-shadow = Shadow
 
 export-karaoke = Karaoke
 
-export-has-no-shadow-its-shadow = { $arg1 } has no shadow (its Shadow is 0), so no shadow type applies.
+export-has-no-shadow-its-shadow = { $arg1 } has a shadow depth of 0, so no shadow type applies.
 
 export-karaoke-for = Karaoke for { $arg1 }
 
@@ -410,19 +410,19 @@ export-fps = fps
 
 export-use-video-frame-rate = Use video frame rate
 
-export-text-stays-white-and-centred = Text stays white and centred at the top or bottom, only italics are kept, and times are in frames.
+export-text-stays-white-and-centred = Text stays white and centred at the top or bottom. Only italics are kept, and times are written in frames.
 
 export-tmplayer-has-no-end-times = TMPlayer has no end times: overlapping lines are merged, and an empty subtitle clears the screen.
 
-export-converted-as-ytsubconverter-1-6 = Converted as YTSubConverter 1.6.5 converts it. Fonts and graphics attached to the file are not exported.
+export-converted-as-ytsubconverter-1-6 = Matches YTSubConverter 1.6.5 output. Attached fonts and graphics aren’t exported.
 
 export-changed-options-are-saved-in = Changed options are saved in the subtitle file when you export.
 
-export-formatting-colours-and-positions-are = Formatting, colours and positions are not kept.
+export-formatting-colours-and-positions-are = Formatting, colours and positions aren’t kept.
 
 export-before-export-d72ce99d = Before export
 
-export-closing-the-window-keeps-it = Closing the window keeps it going.
+export-closing-the-window-keeps-it = Closing this window won’t stop the export.
 
 export-stop = Stop
 
@@ -432,12 +432,12 @@ export-choose-another-folder = Choose another folder…
 
 export-ok = OK
 
-export-choose-a-line-to-select = Choose a line to select it in the Grid.
+export-choose-a-line-to-select = Select a line to highlight it in the Grid.
 
 export-saved-line-s-lost-something =
     { $count ->
-        [one] Saved. { $count } line lost something { $arg1 } can’t carry.
-       *[other] Saved. { $count } lines lost something { $arg1 } can’t carry.
+        [one] Saved. { $count } line lost features { $arg1 } doesn’t support.
+       *[other] Saved. { $count } lines lost features { $arg1 } doesn’t support.
     }
 
 export-copy-list = Copy list
@@ -456,14 +456,14 @@ export-comment-line-s-skipped =
 
 export-line-s-with-nothing-to =
     { $count ->
-        [one] { $count } line with nothing to show skipped.
-       *[other] { $count } lines with nothing to show skipped.
+        [one] { $count } line with no visible text skipped.
+       *[other] { $count } lines with no visible text skipped.
     }
 
 export-style-options-for-style-s =
     { $count ->
-        [one] Style options for { $count } style saved in the subtitle file.
-       *[other] Style options for { $count } styles saved in the subtitle file.
+        [one] Saved style options for { $count } style.
+       *[other] Saved style options for { $count } styles.
     }
 
 export-export-report = Export report
@@ -486,10 +486,10 @@ export-open = Open
 
 export-saved-file = Saved { $arg1 }.
 
-export-hss-has-a-problem = Not exported. Row { $row } of { $file }: { $why }
+export-hss-has-a-problem = Export failed at row { $row } of { $file }: { $why }
 
-export-hss-misses-a-file = Not exported: { $file } can’t be found, so its lines would be missing.
+export-hss-misses-a-file = Export failed: { $file } wasn’t found, so its lines would be missing.
 
-export-hss-not-saveable = Not exported: a .hss file can’t hold some of the changes. Save it to see which.
+export-hss-not-saveable = Export failed: some changes can’t be stored in a .hss file. Save the file to see details.
 
-export-hss-is-read-only = Not exported: this file has a problem, so it is open read-only.
+export-hss-is-read-only = Export failed: this file has an error and is open read-only.

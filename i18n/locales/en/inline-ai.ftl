@@ -26,7 +26,7 @@ inline-ai-line-s-72ff3084 =
 
 inline-ai-shorten-to-cps = Shorten to { $arg1 } CPS
 
-inline-ai-rewrites-each-line-over-characters = Rewrites each line over { $arg1 } characters per second so it reads at that speed or less
+inline-ai-rewrites-each-line-over-characters = Rewrites lines over { $arg1 } CPS to stay within that limit
 
 inline-ai-fix-spelling-and-grammar = Fix spelling and grammar
 
@@ -36,7 +36,7 @@ inline-ai-no-synonyms-for = No synonyms for “{ $arg1 }”
 
 inline-ai-couldn-t-suggest-synonyms = Couldn’t suggest synonyms: { $arg1 }
 
-inline-ai-today-s-cost-cap-is = Today’s cost cap is reached.
+inline-ai-today-s-cost-cap-is = Daily cost limit reached.
 
 inline-ai-finding-synonyms = Finding synonyms…
 
@@ -64,7 +64,7 @@ inline-ai-line-s-b7bd305a =
 
 inline-ai-close = Close
 
-inline-ai-how-to-rewrite-for-example = How to rewrite, for example: less formal, fewer words
+inline-ai-how-to-rewrite-for-example = How to rewrite (e.g. less formal, fewer words)
 
 inline-ai-instruction = Instruction
 
@@ -86,29 +86,29 @@ inline-ai-request-s =
 
 inline-ai-line-s-aren-t-sent =
     { $count ->
-        [one] { $count } line isn’t sent: comments, empty lines, tag-only lines, drawings and karaoke.
-       *[other] { $count } lines aren’t sent: comments, empty lines, tag-only lines, drawings and karaoke.
+        [one] { $count } line skipped (comments, blank, tag-only, drawings or karaoke).
+       *[other] { $count } lines skipped (comments, blank, tag-only, drawings or karaoke).
     }
 
-inline-ai-left-of-today-s-cap = { $arg1 } left of today’s { $arg2 } cap.
+inline-ai-left-of-today-s-cap = { $arg1 } remaining of today’s { $arg2 } limit.
 
 inline-ai-this-sends-request-s-to =
     { $count ->
-        [one] This sends { $count } request to { $arg1 } with the { $arg2 } model, { $arg3 }.
-       *[other] This sends { $count } requests to { $arg1 } with the { $arg2 } model, { $arg3 }.
+        [one] Sends { $count } request to { $arg1 } using { $arg2 } ({ $arg3 }).
+       *[other] Sends { $count } requests to { $arg1 } using { $arg2 } ({ $arg3 }).
     }
 
 inline-ai-about = About { $arg1 }.
 
-inline-ai-the-model-has-no-price = The model has no price, so the cost is unknown.
+inline-ai-the-model-has-no-price = Cost unknown (no pricing data for this model).
 
-inline-ai-the-run-stops-if-it = The run stops if it reaches the daily cap. Stop also works at any time.
+inline-ai-the-run-stops-if-it = Stops automatically at the daily limit, or whenever you press Stop.
 
-inline-ai-results-wait-for-you-to = Results wait for you to apply them: Manual
+inline-ai-results-wait-for-you-to = Manual mode: review and apply results yourself
 
-inline-ai-changes-go-into-the-review-8b015fcb = Changes go into the review: Full access
+inline-ai-changes-go-into-the-review-8b015fcb = Full access: changes appear in the review
 
-inline-ai-changes-go-into-the-review-d1a5d10c = Changes go into the review: Auto
+inline-ai-changes-go-into-the-review-d1a5d10c = Auto: changes appear in the review
 
 inline-ai-cancel = Cancel
 
@@ -148,29 +148,29 @@ inline-ai-stopped = Stopped.
 
 inline-ai-not-changed-because-the-answer-b6ad0c4c =
     { $count ->
-        [one] Not changed, because the answer dropped a tag: line { $arg1 }.
-       *[other] Not changed, because the answers dropped a tag: lines { $arg1 }.
+        [one] Unchanged (dropped a tag): line { $arg1 }.
+       *[other] Unchanged (dropped a tag): lines { $arg1 }.
     }
 
 inline-ai-not-changed-because-the-answer-b3a71be3 =
     { $count ->
-        [one] Not changed, because the answer was empty: line { $arg1 }.
-       *[other] Not changed, because the answers were empty: lines { $arg1 }.
+        [one] Unchanged (empty response): line { $arg1 }.
+       *[other] Unchanged (empty response): lines { $arg1 }.
     }
 
 inline-ai-came-back-the-same-line =
     { $count ->
-        [one] Came back the same: line { $arg1 }.
-       *[other] Came back the same: lines { $arg1 }.
+        [one] No changes suggested: line { $arg1 }.
+       *[other] No changes suggested: lines { $arg1 }.
     }
 
 inline-ai-you-edited-line-first-so =
     { $count ->
-        [one] You edited line { $arg1 } first, so it was left as it is.
-       *[other] You edited lines { $arg1 } first, so they were left as they are.
+        [one] Skipped line { $arg1 } because you edited it first.
+       *[other] Skipped lines { $arg1 } because you edited them first.
     }
 
-inline-ai-stopped-at-today-s-cost = Stopped at today’s cost cap.
+inline-ai-stopped-at-today-s-cost = Stopped at today’s cost limit.
 
 inline-ai-line-failed =
     { $count ->
@@ -180,17 +180,17 @@ inline-ai-line-failed =
 
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 =
     { $count ->
-        [one] The reviewer didn’t approve line { $arg1 }, so it’s marked Unconfirmed.
-       *[other] The reviewer didn’t approve lines { $arg1 }, so they’re marked Unconfirmed.
+        [one] Line { $arg1 } wasn’t approved by the reviewer and is marked Unconfirmed.
+       *[other] Lines { $arg1 } weren’t approved by the reviewer and are marked Unconfirmed.
     }
 
 inline-ai-the-reviewer-didn-t-approve-2bfbaa73 =
     { $count ->
-        [one] The reviewer didn’t approve line { $arg1 }. Check it before you use it.
-       *[other] The reviewer didn’t approve lines { $arg1 }. Check them before you use them.
+        [one] Line { $arg1 } wasn’t approved by the reviewer. Check it before keeping it.
+       *[other] Lines { $arg1 } weren’t approved by the reviewer. Check them before keeping them.
     }
 
-inline-ai-this-project-s-translator-and = This project’s translator and reviewer models are used once you trust its folder; your own ran instead.
+inline-ai-this-project-s-translator-and = Used your models instead. Trust this project folder to use its translator and reviewer models.
 
 inline-ai-line-s-weren-t-sent =
     { $count ->

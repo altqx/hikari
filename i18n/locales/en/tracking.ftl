@@ -2,23 +2,23 @@ tracking-line = Line { $arg1 }
 
 tracking-lines = Lines { $arg1 }–{ $arg2 }
 
-tracking-paste-the-power-pin-data = Paste the Power-Pin data exported from After Effects or Blender. Apply reads the four CC Power Pin corners.
+tracking-paste-the-power-pin-data = Paste Power-Pin data exported from After Effects or Blender. Apply reads the four CC Power Pin corners.
 
-tracking-this-isn-t-power-pin = This isn’t Power-Pin data: no CC Power Pin corners were found.
+tracking-this-isn-t-power-pin = Not valid Power-Pin data: no CC Power Pin corners found.
 
 tracking-select-the-lines-to-track = Select the lines to track.
 
 tracking-the-data-has-frame-s-0ec48f10 =
     { $count ->
-        [one] The data has { $count } frame, but the selected lines cover { $arg1 } ({ $arg2 }–{ $arg3 }). Select lines that span the tracked frames.
-       *[other] The data has { $count } frames, but the selected lines cover { $arg1 } ({ $arg2 }–{ $arg3 }). Select lines that span the tracked frames.
+        [one] The data covers { $count } frame, but the selection covers { $arg1 } ({ $arg2 }–{ $arg3 }). Select lines that span the tracked frames.
+       *[other] The data covers { $count } frames, but the selection covers { $arg1 } ({ $arg2 }–{ $arg3 }). Select lines that span the tracked frames.
     }
 
-tracking-no-selected-line-is-shown = No selected line is shown at frame { $arg1 }.
+tracking-no-selected-line-is-shown = No selected line is visible at frame { $arg1 }.
 
-tracking-lines-overlap-but-line-isn = Lines overlap, but line { $arg1 } isn’t shown at frame { $arg2 }. Pick a frame every line shows, or apply them one at a time.
+tracking-lines-overlap-but-line-isn = Selected lines overlap, but line { $arg1 } isn’t visible at frame { $arg2 }. Pick a frame where all lines are visible, or apply them one at a time.
 
-tracking-tracked-at-but-the-video = Tracked at { $arg1 } × { $arg2 }, but the video is { $arg3 } × { $arg4 }. The corners are scaled to the video.
+tracking-tracked-at-but-the-video = Tracked at { $arg1 } × { $arg2 }, while the video is { $arg3 } × { $arg4 }. Corners will be scaled to fit.
 
 tracking-frame-s-at-fps-tracked =
     { $count ->
@@ -32,7 +32,7 @@ tracking-frame-s-covers-the-selection =
        *[other] { $count } frames. Covers the selection’s frames { $arg1 }–{ $arg2 }.
     }
 
-tracking-a-line-can-t-be = A line can’t be tracked: its text can’t be measured or the plane folds it.
+tracking-a-line-can-t-be = Couldn’t track a line: its text can’t be measured or the perspective plane folds over itself.
 
 tracking-power-pin-data = Power-Pin data
 
@@ -68,11 +68,11 @@ tracking-scale = Scale
 
 tracking-rotation = Rotation
 
-tracking-select-two-or-more-lines-4fb3b220 = Select two or more lines, one a frame.
+tracking-select-two-or-more-lines-4fb3b220 = Select at least two consecutive single-frame lines.
 
-tracking-line-isn-t-the-next = Line { $arg1 } isn’t the next frame of the sign: each line must cover one frame and follow on from the one before, with the same text and layer.
+tracking-line-isn-t-the-next = Line { $arg1 } doesn’t continue the sign: each line must span one frame immediately after the previous one, with matching text and layer.
 
-tracking-line-is-animated-t-move = Line { $arg1 } is animated (\t, \move, \fad or karaoke). Extend lines that hold still on each frame.
+tracking-line-is-animated-t-move = Line { $arg1 } is animated (\t, \move, \fad or karaoke). Only static per-frame lines can be extended.
 
 tracking-line-has-no-pos = Line { $arg1 } has no \pos.
 
@@ -82,13 +82,13 @@ tracking-the-video-has-fewer-than =
        *[other] The video has fewer than { $count } frames before line { $arg1 }.
     }
 
-tracking-the-lines-can-t-be = The lines can’t be extended.
+tracking-the-lines-can-t-be = Couldn’t extend these lines.
 
-tracking-paste-the-after-effects-keyframe = Paste the After Effects keyframe data exported from Mocha or Blender. Apply reads its Position, Scale and Rotation.
+tracking-paste-the-after-effects-keyframe = Paste After Effects keyframe data exported from Mocha or Blender. Apply reads Position, Scale and Rotation.
 
-tracking-this-isn-t-motion-data-6850763b = This isn’t motion data: no After Effects keyframe data with Position, Scale and Rotation was found.
+tracking-this-isn-t-motion-data-6850763b = Not valid motion data: no After Effects Position, Scale and Rotation keyframes found.
 
-tracking-the-data-starts-at-frame = The data starts at frame { $arg1 } and runs past the selection’s last frame. Pick an earlier start.
+tracking-the-data-starts-at-frame = Data starts at frame { $arg1 }, past the end of the selection. Choose an earlier start frame.
 
 tracking-frame-s-of-data-for =
     { $count ->
@@ -102,13 +102,13 @@ tracking-fits-poorly-at-the-end = { $arg1 } fits poorly at the end; check frames
 
 tracking-the-data-has-frame-s-4298a4da =
     { $count ->
-        [one] The data has { $count } frame, but the selected lines cover { $arg1 } ({ $arg2 }–{ $arg3 }). Select lines that span the tracked frames, or extrapolate.
-       *[other] The data has { $count } frames, but the selected lines cover { $arg1 } ({ $arg2 }–{ $arg3 }). Select lines that span the tracked frames, or extrapolate.
+        [one] The data covers { $count } frame, but the selection covers { $arg1 } ({ $arg2 }–{ $arg3 }). Select lines spanning the tracked frames, or enable extrapolation.
+       *[other] The data covers { $count } frames, but the selection covers { $arg1 } ({ $arg2 }–{ $arg3 }). Select lines spanning the tracked frames, or enable extrapolation.
     }
 
-tracking-paste-the-data-the-clips = Paste the data the clips follow.
+tracking-paste-the-data-the-clips = Paste separate tracking data for clips.
 
-tracking-this-isn-t-motion-data-a6dbd2ac = This isn’t motion data.
+tracking-this-isn-t-motion-data-a6dbd2ac = Not valid motion data.
 
 tracking-the-clip-data-has-frame =
     { $count ->
@@ -122,16 +122,16 @@ tracking-frame-s-moves-the-clips =
        *[other] { $count } frames. Moves the clips from frame { $arg1 }.
     }
 
-tracking-the-data-doesn-t-cover = The data doesn’t cover the selected lines’ frames.
+tracking-the-data-doesn-t-cover = The data doesn’t cover all frames of the selected lines.
 
 
 tracking-no-selected-line-has-motion = No selected line has motion data to revert.
 
-tracking-open-a-video-first-motion = Open a video first: motion data is per frame.
+tracking-open-a-video-first-motion = Open a video first (motion data is per frame).
 
-tracking-select-two-or-more-lines-770875cd = Select two or more lines of one sign, frame by frame.
+tracking-select-two-or-more-lines-770875cd = Select at least two frame-by-frame lines of the same sign.
 
-tracking-line-doesn-t-follow-on = Line { $arg1 } doesn’t follow on from the line before with the same text and layer.
+tracking-line-doesn-t-follow-on = Line { $arg1 } doesn’t follow the previous line with the same text and layer.
 
 tracking-line-has-no-pos-or = Line { $arg1 } has no \pos or \move.
 
@@ -141,15 +141,15 @@ tracking-copied-frame-s-of-motion =
        *[other] Copied { $count } frames of motion data
     }
 
-tracking-open-a-video-first-tracking = Open a video first: tracking data is per frame.
+tracking-open-a-video-first-tracking = Open a video first (tracking data is per frame).
 
 tracking-select-the-lines-to-copy = Select the lines to copy.
 
 tracking-line-overlaps-another-selected-line = Line { $arg1 } overlaps another selected line. Copy one sign at a time.
 
-tracking-line-has-move-which-a = Line { $arg1 } has \move, which a Power-Pin track can’t hold.
+tracking-line-has-move-which-a = Line { $arg1 } uses \move, which isn’t supported in a Power-Pin track.
 
-tracking-line-s-text-can-t = Line { $arg1 }’s text can’t be measured.
+tracking-line-s-text-can-t = Couldn’t measure text on line { $arg1 }.
 
 tracking-copied-frame-s-of-power =
     { $count ->
@@ -163,7 +163,7 @@ tracking-extrapolated-move-on-line-s =
        *[other] Extrapolated \move on { $count } lines
     }
 
-tracking-no-selected-line-has-a = No selected line has a \move with start and end times.
+tracking-no-selected-line-has-a = No selected line has a timed \move tag.
 
 tracking-fits-the-frames-of-the-track =
     { $count ->
@@ -179,9 +179,9 @@ tracking-fits-position-scale-and-rotation =
 
 tracking-fits-poorly-error-check-the = { $arg1 } fits poorly (error { $arg2 }); check the new frames.
 
-tracking-the-file-is-too-large = The file is too large to be motion data.
+tracking-the-file-is-too-large = File is too large to be motion data.
 
-tracking-could-not-read-the-file = Could not read the file: { $arg1 }
+tracking-could-not-read-the-file = Couldn’t read file: { $arg1 }
 
 tracking-paste = Paste
 
@@ -213,7 +213,7 @@ tracking-shadow = Shadow
 
 tracking-blur = Blur
 
-tracking-blur-factor-percent = Blur factor, percent
+tracking-blur-factor-percent = Blur factor (%)
 
 tracking-clips = Clips
 
@@ -225,7 +225,7 @@ tracking-rect-to-vector = Rect to vector
 
 tracking-clips-only = Clips only
 
-tracking-track-clips-with-other-data = Track clips with other data
+tracking-track-clips-with-other-data = Use separate tracking data for clips
 
 tracking-bake-transforms-and-fades = Bake transforms and fades
 

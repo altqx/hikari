@@ -47,7 +47,7 @@ main-window-find-next = Find next
 
 main-window-shift-times = Shift &times…
 
-main-window-moves-line-times-by-the = Moves line times by the lead-in, lead-out, gap and keyframe rules
+main-window-moves-line-times-by-the = Adjusts line times using lead-in, lead-out, gap and keyframe rules
 
 main-window-timing-postprocessor = Timing &postprocessor…
 
@@ -141,7 +141,7 @@ main-window-find-previous = Find previous
 
 main-window-style-manager = Style &manager
 
-main-window-carries-each-selected-line-s = Carries each selected line’s timed { $arg1 } on at the same speed from its start to its end
+main-window-carries-each-selected-line-s = Extrapolates each selected line’s timed { $arg1 } across its full duration at the same speed
 
 main-window-extrapolate-to-the-line = Extrapolate { $arg1 } to the line
 
@@ -151,7 +151,7 @@ main-window-help-a6cacfd3 = &Help
 
 main-window-check-for-updates-0f18dcf5 = Check for &updates
 
-main-window-shows-the-release-notes-of = Shows the release notes of the versions since the one you used before
+main-window-shows-the-release-notes-of = Shows release notes for versions since you last updated
 
 main-window-what-s-new-fd8b2ba2 = What’s &new
 
@@ -163,12 +163,12 @@ main-window-ok = OK
 
 main-window-cancel = Cancel
 
-main-window-1-step-steps-after-the = 1 step. Steps after the current one can be redone.
+main-window-1-step-steps-after-the = 1 step. Later steps can be redone.
 
 main-window-steps-steps-after-the-current =
     { $count ->
-        [one] { $count } step. Steps after the current one can be redone.
-       *[other] { $count } steps. Steps after the current one can be redone.
+        [one] { $count } step. Later steps can be redone.
+       *[other] { $count } steps. Later steps can be redone.
     }
 
 main-window-current-d91717a9 = { $arg1 }, current
@@ -221,12 +221,12 @@ main-window-writes-a-copy-of-the = Writes a copy of the document in another form
 
 main-window-export-as = &Export as…
 main-window-convert-to-hss = Con&vert to .hss…
-main-window-shows-generated-lines = Shows the lines that templates, graphs, effects and motion make. Off, the picture and the Grid show the lines they are made from.
-main-window-turns-this-ass-into-a = Turns this .ass into a HikariSub Source file, which keeps karaoke, effects, notes and groups as they are.
+main-window-shows-generated-lines = Shows generated lines from templates, node effects, effect blocks and motion. Turn off to view only their source lines.
+main-window-turns-this-ass-into-a = Converts this .ass file to a HikariSub Source File, keeping karaoke, effects, notes and groups intact.
 main-window-mux-to-mkv = &Mux to MKV…
-main-window-puts-the-video-and-these = Puts the video and these subtitles in one MKV file.
+main-window-puts-the-video-and-these = Muxes the video and these subtitles into one MKV file
 
-main-window-opens-the-selected-autosave-from = Opens the selected autosave from the list
+main-window-opens-the-selected-autosave-from = Opens an autosave from the list
 
 main-window-loads-previously-loaded-files = Loads previously loaded files
 
@@ -248,19 +248,19 @@ main-window-moves-the-end-of-each-085d1bec = Moves the end of each selected line
 
 main-window-moves-the-end-of-each-1c08a476 = Moves the end of each selected line to the keyframe after it
 
-main-window-starts-each-selected-line-earlier = Starts each selected line earlier by the lead-in, no earlier than the line before it ends
+main-window-starts-each-selected-line-earlier = Extends selected lines earlier by the lead-in, stopping at the previous line’s end
 
 main-window-add-lead-in = Add lead-in
 
-main-window-starts-each-selected-line-later = Starts each selected line later by the lead-in, keeping at least one frame
+main-window-starts-each-selected-line-later = Shortens selected line starts by the lead-in, keeping at least one frame
 
 main-window-remove-lead-in = Remove lead-in
 
-main-window-ends-each-selected-line-later = Ends each selected line later by the lead-out, no later than the next line starts
+main-window-ends-each-selected-line-later = Extends selected lines later by the lead-out, stopping at the next line’s start
 
 main-window-add-lead-out = Add lead-out
 
-main-window-ends-each-selected-line-earlier = Ends each selected line earlier by the lead-out, keeping at least one frame
+main-window-ends-each-selected-line-earlier = Shortens selected line ends by the lead-out, keeping at least one frame
 
 main-window-remove-lead-out = Remove lead-out
 
@@ -278,7 +278,7 @@ main-window-builds-glow-border-and-shadow = Builds glow, border and shadow layer
 
 main-window-blur-and-glow-layers = &Blur and glow layers…
 
-main-window-builds-the-layers-again-with = Builds the layers again with the values Blur and glow layers last built with
+main-window-builds-the-layers-again-with = Rebuilds layers using the last Blur and glow layers settings
 
 main-window-build-layers-with-the-last = Build layers with the &last values
 
@@ -287,18 +287,18 @@ main-window-generated-lines = &Generated lines
 main-window-show-generated-lines = &Show generated lines
 main-window-copy-effect = &Copy effect
 main-window-paste-effect = &Paste effect
-main-window-copies-what-makes-the-lines = Copies the effect or motion of the active line, or a karaoke line’s style with its templates and graphs
-main-window-gives-the-selected-lines = Gives the selected lines the copied effect, in place of their own
+main-window-copies-what-makes-the-lines = Copies the active line’s effect or motion, or a karaoke line’s style, templates and node effects
+main-window-gives-the-selected-lines = Replaces the selected lines’ effects with the copied one
 main-window-bake-all = &Bake all
 main-window-reroll-all = &Reroll all
 main-window-update-rules = &Update rules…
 
 main-window-run-templates = Run &templates
-main-window-bakes-every-generated-line = Turns every generated line into an ordinary line you can edit. The karaoke and effects they came from stop making lines.
-main-window-rerolls-every-generated-line = Makes every generated line that uses random numbers again, with new ones
-main-window-updates-the-rules = Makes this file’s generated lines with this version’s rules
+main-window-bakes-every-generated-line = Turns every generated line into an editable line and stops its source from regenerating
+main-window-rerolls-every-generated-line = Regenerates all randomised generated lines with new random values
+main-window-updates-the-rules = Updates this file’s rules level to the current version
 
-main-window-runs-the-templates = Runs this file’s karaoke templates again. If they hold code you haven’t allowed yet, it asks first.
+main-window-runs-the-templates = Re-runs this file’s karaoke templates (prompts before running unapproved code)
 
 main-window-notes-from-a-qc-pass = Notes from a QC pass, kept in the file, with the lines they mark
 
@@ -340,11 +340,11 @@ main-window-following-lines-end-at-video = Following lines, end at video
 
 main-window-tracking = Tracking
 
-main-window-applies-after-effects-motion-data = Applies After Effects motion data from Mocha or Blender to the selected lines, one line a frame
+main-window-applies-after-effects-motion-data = Applies After Effects motion data from Mocha or Blender to selected lines (one line per frame)
 
 main-window-apply-motion-data = Apply motion data…
 
-main-window-applies-power-pin-tracking-data = Applies Power-Pin tracking data to the selected lines, one line a frame
+main-window-applies-power-pin-tracking-data = Applies Power-Pin tracking data to selected lines (one line per frame)
 
 main-window-find-fade-1aa64c93 = Find fade
 
@@ -352,7 +352,7 @@ main-window-track-colour-e0d91193 = Track colour
 
 main-window-reload-video = Reload video
 
-main-window-puts-the-tracked-lines-of = Puts the tracked lines of the selection back as the lines they were made from
+main-window-puts-the-tracked-lines-of = Restores selected tracked lines to their original lines
 
 main-window-revert-motion-data = Revert motion data
 
@@ -360,9 +360,9 @@ main-window-copies-the-selected-frame-by = Copies the selected frame-by-frame li
 
 main-window-copy-motion-data-from-lines = Copy motion data from lines
 
-main-window-copies-the-selected-lines-perspective = Copies the selected lines’ perspective planes as Power-Pin data, one quad a frame
+main-window-copies-the-selected-lines-perspective = Copies selected lines’ perspective planes as Power-Pin data (one quad per frame)
 
-main-window-fits-the-selected-frame-by = Fits the selected frame-by-frame lines’ motion and carries it on for more frames
+main-window-fits-the-selected-frame-by = Extends selected frame-by-frame tracked lines by extrapolating their motion
 
 main-window-extend-tracked-lines = Extend tracked lines…
 
@@ -374,25 +374,25 @@ main-window-next-subtitle-renderer = Next subtitle renderer
 # The status bar’s help for “Next subtitle renderer”
 main-window-draws-the-subtitles-with-the = Draws the subtitles on the video with the next installed renderer
 
-main-window-gives-the-active-line-the = Gives the active line the audio selection and ends the line before it where the selection starts
+main-window-gives-the-active-line-the = Applies the audio selection to the active line and ends the previous line at its start
 
 main-window-untagged-video = Untagged video
 
 main-window-the-video-doesn-t-say = The video doesn’t say which colour matrix it uses.
 
-main-window-hikarisub-guesses-but-other-players = HikariSub guesses { $arg1 }, but other players may guess differently, so the video’s colours, and subtitle colours matched to them, can differ between players. Tag the video with its colour matrix so that every player shows it the same.
+main-window-hikarisub-guesses-but-other-players = HikariSub assumes { $arg1 }, but other players may guess differently, causing video and subtitle colours to shift. Tag the video with its colour matrix for consistent playback.
 
 main-window-hdr-or-wide-gamut-video = HDR or wide-gamut video
 
 main-window-the-video-has-hdr-or = The video has HDR or wide-gamut colours.
 
-main-window-ordinary-subtitles-work-on-it = Ordinary subtitles work on it, but subtitle colours can’t match the video’s colours.
+main-window-ordinary-subtitles-work-on-it = Standard subtitles work normally, but subtitle colours can’t be matched to the video’s gamut.
 
 main-window-set-the-ycbcr-matrix = Set the YCbCr matrix?
 
 main-window-the-subtitles-have-no-ycbcr = The subtitles have no YCbCr matrix.
 
-main-window-if-they-are-for-this-4321a742 = If they are for this video, set it to the video’s ({ $arg1 }). If they are for another video, leave it unset until you open that one.
+main-window-if-they-are-for-this-4321a742 = If these subtitles are for this video, use the video’s matrix ({ $arg1 }). Otherwise leave it unset until you open the right video.
 
 main-window-leave-unset = Leave unset
 
@@ -402,9 +402,9 @@ main-window-ycbcr-matrix-mismatch = YCbCr matrix mismatch
 
 main-window-the-video-s-ycbcr-matrix = The video’s YCbCr matrix ({ $arg1 }) differs from the subtitles’ ({ $arg2 }).
 
-main-window-if-this-video-s-colours-5c4dd57e = If this video’s colours look the same as those of the video the subtitles were made for, set the subtitles’ matrix to the video’s. If the subtitles’ colours were matched to a { $arg1 } video, convert them so that they look the same on this one.
+main-window-if-this-video-s-colours-5c4dd57e = If this video’s colours match the original video, update the subtitles’ matrix to match. If the subtitles were colour-matched to a { $arg1 } video, convert their colours so they look the same here.
 
-main-window-if-this-video-s-colours-97eedc29 = If this video’s colours look the same as those of the video the subtitles were made for, set the subtitles’ matrix to the video’s.
+main-window-if-this-video-s-colours-97eedc29 = If this video’s colours match the original video, update the subtitles’ matrix to match.
 
 main-window-keep = Keep { $arg1 }
 
@@ -414,7 +414,7 @@ main-window-set-the-layout-resolution = Set the layout resolution?
 
 main-window-the-subtitles-have-no-layout = The subtitles have no layout resolution.
 
-main-window-if-they-are-for-this-79dfc5f4 = If they are for this video, set it to the video’s ({ $arg1 }). For an older file, set it to the resolution of the video it was made for, which is often its script resolution ({ $arg2 }).
+main-window-if-they-are-for-this-79dfc5f4 = If these subtitles are for this video, use the video’s resolution ({ $arg1 }). For an older file, use the resolution it was authored for (often its script resolution, { $arg2 }).
 
 main-window-set-to-the-video-s = Set to the video’s ({ $arg1 })
 
@@ -426,13 +426,13 @@ main-window-the-video-is-and-the = The video is { $arg1 } and the subtitles’ l
 
 main-window-their-aspect-ratios-differ-set = Their aspect ratios differ. Set the layout resolution to the video’s?
 
-main-window-this-is-usually-fine-if = This is usually fine. If the subtitles have no significant formatting yet and you’ll format them on this video, set the layout resolution to the video’s.
+main-window-this-is-usually-fine-if = This is usually fine. If you haven’t formatted the subtitles yet and plan to typeset on this video, set the layout resolution to match the video.
 
 main-window-inserts-a-hard-space-at = Inserts a hard space ({ $arg1 }) at the cursor in the line editor
 
 main-window-insert-hard-space = Insert hard space
 
-main-window-moves-the-selected-lines-start = Moves the selected lines’ start and end times to the middle of their frames, so a later shift by time keeps them on whole frames
+main-window-moves-the-selected-lines-start = Centres selected lines’ start and end times on their frames so later time shifts stay frame-aligned
 
 main-window-centre-times-within-frames = Centre times within frames
 
@@ -496,7 +496,7 @@ main-window-check-for-updates-7322f65c = Check for updates
 
 main-window-you-already-have-the-latest = You already have the latest version
 
-main-window-cannot-check-for-updates = Cannot check for updates
+main-window-cannot-check-for-updates = Couldn’t check for updates
 
 main-window-a-new-version-is-available = A new version is available
 
@@ -544,35 +544,35 @@ main-window-report-an-issue-9ef896df = Report an issue
 
 main-window-credits-8487f941 = Credits
 
-main-window-the-update-to-hikarisub-could = The update to HikariSub { $arg1 } could not be installed (error { $arg2 }).
+main-window-the-update-to-hikarisub-could = Couldn’t install HikariSub { $arg1 } (error { $arg2 }).
 
-main-window-hikarisub-was-not-installed-its = HikariSub { $arg1 } was not installed: its installer did not finish. If another administrator account approved it, that account was told why.
+main-window-hikarisub-was-not-installed-its = HikariSub { $arg1 } wasn’t installed because the installer didn’t finish. If another administrator account approved it, check that account for details.
 
-main-window-cannot-write-the-update-to = Cannot write the update to { $arg1 }
+main-window-cannot-write-the-update-to = Couldn’t write update to { $arg1 }
 
-main-window-cannot-download-the-update = Cannot download the update: { $arg1 }
+main-window-cannot-download-the-update = Couldn’t download update: { $arg1 }
 
-main-window-the-downloaded-update-does-not = The downloaded update does not match its checksum, so it was deleted.
+main-window-the-downloaded-update-does-not = The downloaded update failed its checksum check and was deleted.
 
-main-window-the-download-of-hikarisub-changed = The download of HikariSub { $arg1 } changed or went missing, so it was not installed. It is downloaded again at the next check.
+main-window-the-download-of-hikarisub-changed = The downloaded HikariSub { $arg1 } file changed or disappeared and wasn’t installed. It will be re-downloaded on the next check.
 
-main-window-hikarisub-is-installed-for-all = HikariSub is installed for all users in a folder that can be changed without administrator rights, so HikariSub { $arg1 } was not installed automatically. Run { $arg2 } to install it.
+main-window-hikarisub-is-installed-for-all = HikariSub { $arg1 } wasn’t installed automatically because the shared install folder is writable without administrator rights. Run { $arg2 } to install it manually.
 
-main-window-the-installer-of-hikarisub-could = The installer of HikariSub { $arg1 } could not be started. Run { $arg2 } to install it.
+main-window-the-installer-of-hikarisub-could = Couldn’t start the HikariSub { $arg1 } installer. Run { $arg2 } to install it manually.
 
-main-window-hikarisub-could-not-be-checked = HikariSub { $arg1 } could not be checked against its release on GitHub, so it was not installed. It will be tried again when you next quit.
+main-window-hikarisub-could-not-be-checked = Couldn’t verify HikariSub { $arg1 } against the GitHub release, so it wasn’t installed. HikariSub will try again next time you quit.
 
-main-window-cannot-keep-a-copy-of = Cannot keep a copy of { $arg1 }, so the update was not installed.
+main-window-cannot-keep-a-copy-of = Couldn’t back up { $arg1 }, so the update wasn’t installed.
 
-main-window-cannot-replace-so-the-update = Cannot replace { $arg1 }, so the update was not installed.
+main-window-cannot-replace-so-the-update = Couldn’t replace { $arg1 }, so the update wasn’t installed.
 
-main-window-hikarisub-did-not-start-so = HikariSub { $arg1 } did not start, so the version you had was put back.
+main-window-hikarisub-did-not-start-so = HikariSub { $arg1 } failed to start, so your previous version was restored.
 
-main-window-the-downloaded-hikarisub-package-did = The downloaded HikariSub { $arg1 } package did not pass its checks, so it was not installed.
+main-window-the-downloaded-hikarisub-package-did = The downloaded HikariSub { $arg1 } package failed verification and wasn’t installed.
 
-main-window-hikarisub-was-not-installed-because = HikariSub { $arg1 } was not installed because the package manager is busy. It will be installed when you next quit.
+main-window-hikarisub-was-not-installed-because = HikariSub { $arg1 } wasn’t installed because the package manager is busy. It will retry next time you quit.
 
-main-window-the-package-manager-could-not = The package manager could not install HikariSub { $arg1 } (error { $arg2 }). The file is { $arg3 }.
+main-window-the-package-manager-could-not = Package manager couldn’t install HikariSub { $arg1 } (error { $arg2 }). Package file: { $arg3 }.
 
 main-window-installer = installer
 
@@ -640,15 +640,15 @@ main-window-changes-since-version-the-one = Changes since version { $arg1 }, the
 
 main-window-fetching-the-release-notes = Fetching the release notes…
 
-main-window-cannot-fetch-the-release-notes = Cannot fetch the release notes
+main-window-cannot-fetch-the-release-notes = Couldn’t fetch release notes
 
 main-window-no-release-notes-for-this = No release notes for this version
 
 main-window-no-release-notes-yet = No release notes yet
 
-main-window-hikarisub-tries-again-at-the = HikariSub tries again at the next start.
+main-window-hikarisub-tries-again-at-the = HikariSub will try again next time it starts.
 
-main-window-hikarisub-fetches-the-release-notes = HikariSub fetches the release notes only while “Check for updates automatically” is on.
+main-window-hikarisub-fetches-the-release-notes = Release notes are only fetched when “Check for updates automatically” is enabled.
 
 main-window-open-the-log = Open the Log
 
@@ -726,7 +726,7 @@ main-window-installing-hikarisub = Installing HikariSub { $arg1 }…
 
 main-window-installing-update = Installing update…
 
-main-window-enter-your-password-when-the = Enter your password when the system asks for it. HikariSub starts again when the install is done.
+main-window-enter-your-password-when-the = Enter your password when prompted. HikariSub will restart once the install finishes.
 
 main-window-help-6d7d018d = Help
 
@@ -736,39 +736,39 @@ main-window-moved-to-the-old-file = { $arg1 } moved to { $arg2 }. The old file i
 
 main-window-line-column = { $arg1 }, line { $arg2 }, column { $arg3 }
 
-main-window-could-not-be-read-so-c40a5a0d = { $arg1 } could not be read, so its list is at its defaults for now. HikariSub will not write over it.
+main-window-could-not-be-read-so-c40a5a0d = Couldn’t read { $arg1 }. Using defaults for now without overwriting the file.
 
-main-window-could-not-be-read-so-a8394731 = { $arg1 } could not be read, so its list is back at its defaults. The file is kept as { $arg2 }: fix it while HikariSub is closed and give it its name back to use it again.
+main-window-could-not-be-read-so-a8394731 = Couldn’t read { $arg1 }, so it was reset to defaults. The original was saved as { $arg2 }; quit HikariSub, fix it and rename it back to restore.
 
-main-window-could-not-be-read-so-fb9e1bb3 = { $arg1 } could not be read, so it is kept as { $arg2 } and a new one is saved.
+main-window-could-not-be-read-so-fb9e1bb3 = Couldn’t read { $arg1 }. Kept a backup as { $arg2 } and created a new file.
 
 main-window-user-folder = User folder
 
-main-window-your-settings-and-files-moved = Your settings and files moved to { $arg1 }. Help > Open user folder opens it.
+main-window-your-settings-and-files-moved = Your settings and files moved to { $arg1 }. Open it via Help › Open user folder.
 
 main-window-item-s-stayed-where-they =
     { $count ->
-        [one] { $count } item stayed where it was, because the user folder already had it.
-       *[other] { $count } items stayed where they were, because the user folder already had them.
+        [one] { $count } item stayed where it was because the user folder already had it.
+       *[other] { $count } items stayed where they were because the user folder already had them.
     }
 
-main-window-earlier-settings-came-late = Your earlier settings came after new ones were saved, so they are not used. To use them, quit HikariSub and delete settings.toml in { $arg1 }.
+main-window-earlier-settings-came-late = Earlier settings weren’t used because newer settings already exist. To use the earlier ones, quit HikariSub and delete settings.toml in { $arg1 }.
 
-main-window-earlier-settings-not-moved = HikariSub keeps its settings in { $arg1 }. An earlier version’s settings are still in { $arg2 }: to use them, quit HikariSub, copy hikari.ini from there and delete settings.toml here.
+main-window-earlier-settings-not-moved = HikariSub stores settings in { $arg1 }. Settings from an earlier version remain in { $arg2 }. To use them, quit HikariSub, copy hikari.ini over and delete settings.toml.
 
 main-window-items-could-not-be-moved =
     { $count ->
-        [one] { $count } item could not be moved. HikariSub tries it again at the next start.
-       *[other] { $count } items could not be moved. HikariSub tries them again at the next start.
+        [one] Couldn’t move { $count } item. HikariSub will try again on next start.
+       *[other] Couldn’t move { $count } items. HikariSub will try again on next start.
     }
 
 main-window-linked-scripts-stayed =
     { $count ->
-        [one] A script folder is a link to another place, so it was not moved.
-       *[other] { $count } script folders are links to other places, so they were not moved.
+        [one] Left 1 script folder in place because it’s a symbolic link.
+       *[other] Left { $count } script folders in place because they’re symbolic links.
     }
 
-main-window-the-old-dependencycontrol-stayed-behind = The old DependencyControl stayed behind: HikariSub brings a newer one.
+main-window-the-old-dependencycontrol-stayed-behind = Left the older DependencyControl behind because HikariSub bundles a newer version.
 
 main-window-moved-from = Moved from: { $arg1 }
 
@@ -776,18 +776,18 @@ main-window-not-moved = Not moved: { $arg1 }
 
 main-window-left-behind = Left behind: { $arg1 }
 
-main-window-this-portable-copy-keeps-its = This portable copy keeps its settings in { $arg1 }. An earlier version’s settings are still in { $arg2 }: to use them, quit HikariSub, copy hikari.ini from there and delete settings.toml here.
+main-window-this-portable-copy-keeps-its = This portable copy stores settings in { $arg1 }. Settings from an earlier version remain in { $arg2 }. To use them, quit HikariSub, copy hikari.ini over and delete settings.toml.
 
-main-window-this-portable-copy-found-others = This portable copy keeps its settings in { $arg1 }. There are other settings in { $arg2 }, saved by an installed copy or by an earlier version of this portable copy. Nothing was copied: to use them here, quit HikariSub and copy the files you want.
+main-window-this-portable-copy-found-others = This portable copy stores settings in { $arg1 }. Existing settings were found in { $arg2 } but weren’t copied automatically. To use them, quit HikariSub and copy the files you want.
 
-main-window-kept-your-changed-the-new = Kept your changed { $arg1 }; the new bundled version was not copied over it.
+main-window-kept-your-changed-the-new = Kept your modified { $arg1 } instead of overwriting it with the bundled version.
 
-main-window-could-not-copy-the-bundled = Could not copy the bundled { $arg1 } into the user folder.
+main-window-could-not-copy-the-bundled = Couldn’t copy bundled { $arg1 } into the user folder.
 
 main-window-removed-bundled-file-s-this =
     { $count ->
-        [one] Removed { $count } bundled file this version no longer brings.
-       *[other] Removed { $count } bundled files this version no longer brings.
+        [one] Removed { $count } retired bundled file.
+       *[other] Removed { $count } retired bundled files.
     }
 
 main-window-copied-bundled-file-s-into =
@@ -796,17 +796,17 @@ main-window-copied-bundled-file-s-into =
        *[other] Copied { $count } bundled files into the user folder.
     }
 
-main-window-your-settings-moved-from-hikari = Your settings moved from hikari.ini to settings.toml, hotkeys.toml and state.json. The old file is kept as hikari.ini.old.
+main-window-your-settings-moved-from-hikari = Migrated settings from hikari.ini to settings.toml, hotkeys.toml and state.json. Kept a backup as hikari.ini.old.
 
-main-window-could-not-be-read-so-0a519615 = { $arg1 } could not be read, so its settings are at their defaults for now. HikariSub will not write over it.
+main-window-could-not-be-read-so-0a519615 = Couldn’t read { $arg1 }. Using default settings for now without overwriting the file.
 
-main-window-could-not-be-read-so-c892bb1b = { $arg1 } could not be read, so its settings are back at their defaults. The file is kept as { $arg2 }: fix it while HikariSub is closed and give it its name back to use it again.
+main-window-could-not-be-read-so-c892bb1b = Couldn’t read { $arg1 }, so settings were reset to defaults. The original was saved as { $arg2 }; quit HikariSub, fix it and rename it back to restore.
 
 main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 
 main-window-fix-minor-errors-was-removed = Fix minor errors was removed. Your rules stay in { $arg1 }, unused.
 
-main-window-times-the-active-line-to = Times the active line to the frames around the video’s frame where a picked point keeps its colour
+main-window-times-the-active-line-to = Times the active line to consecutive frames where a picked point keeps its colour
 
 main-window-align-to-video-d03083a1 = Align to video
 
@@ -956,13 +956,13 @@ main-window-opens-a-folder-as-a = Opens a folder as a project
 
 main-window-finds-a-recent-or-project = Finds a recent or project file, a command, a line, a time, a style or a panel
 
-main-window-lists-the-subtitle-files-opened = Lists the subtitle files opened lately
+main-window-lists-the-subtitle-files-opened = Lists recently opened subtitle files
 
 main-window-recently-opened-subtitles = &Recently opened subtitles
 
 main-window-opens = Opens { $arg1 }
 
-main-window-reads-the-file-again-in = Reads the file again in the encoding you choose; it then saves as UTF-8
+main-window-reads-the-file-again-in = Reopens the file with a chosen encoding and saves future edits as UTF-8
 
 main-window-open-a-saved-file-first = Open a saved file first
 
@@ -1066,7 +1066,7 @@ main-window-moves-the-video-to-the-c61602d4 = Moves the video to the previous st
 
 main-window-moves-the-video-to-the-1a9254f3 = Moves the video to the next start or end of a line
 
-main-window-types-a-time-or-a = Types a time or a frame to show
+main-window-types-a-time-or-a = Jumps to a specific time or frame
 
 main-window-sets-the-selected-lines-start = Sets the selected lines’ start to the video frame’s time
 
@@ -1082,19 +1082,19 @@ main-window-zoom-level = Zoom level
 
 main-window-opens-an-audio-file = Opens an audio file
 
-main-window-lists-the-audio-files-opened = Lists the audio files opened lately
+main-window-lists-the-audio-files-opened = Lists recently opened audio files
 
 main-window-closes-the-audio = Closes the audio
 
 main-window-loads-an-automation-script-from = Loads an Automation script from a file
 
-main-window-loads-the-autoload-folder-s = Loads the autoload folder’s scripts again
+main-window-loads-the-autoload-folder-s = Reloads scripts from the autoload folder
 
 main-window-runs-the-last-macro-again-40f8b24c = Runs the last macro again, showing its dialogs
 
-main-window-runs-the-last-macro-again-998cd3b0 = Runs the last macro again with the same answers, without its dialogs when they are unchanged
+main-window-runs-the-last-macro-again-998cd3b0 = Re-runs the last macro with the same answers, skipping unchanged dialogs
 
-main-window-installs-turns-on-and-off = Installs, turns on and off, and uninstalls plugins
+main-window-installs-turns-on-and-off = Installs, enables, disables and uninstalls plugins
 
 main-window-finds-and-runs-any-command = Finds and runs any command by its name
 
@@ -1120,7 +1120,7 @@ main-window-lengthen-and-shift-what-follows = Lengthen and shift what follows
 
 main-window-shorten-and-shift-what-follows = Shorten and shift what follows
 
-main-window-sets-each-selected-line-to = Sets each selected line to the keyframes around it: one line takes the scene at the video frame, several lines each take the scene of their own start
+main-window-sets-each-selected-line-to = Snaps selected lines to their surrounding keyframes (uses the current video frame for one line, or each line’s own start for multiple)
 
 main-window-moves-the-start-of-each-161ece36 = Moves the start of each selected line one frame earlier, or 10 ms without video
 
@@ -1226,6 +1226,6 @@ main-window-long-date = { $weekday }, { $month } { $day }, { $year }
 
 # $error is the system's reason, in its own words.
 main-window-could-not-open-its-window =
-    HikariSub could not open its window.
+    HikariSub couldn’t open its window.
 
     { $error }

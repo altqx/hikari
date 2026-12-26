@@ -50,45 +50,45 @@ hotkeys-quick-fix = Quick fix
 
 hotkeys-repeat-last-ai-action = Repeat last AI action
 
-hotkeys-this-shortcut-already-exists-for = This shortcut already exists for “{ $arg1 }”. What to do?
+hotkeys-this-shortcut-already-exists-for = This shortcut is already assigned to “{ $arg1 }”.
 
-hotkeys-this-shortcut-already-exists-in-ac18e018 = This shortcut already exists in other windows as a shortcut for “{ $arg1 }”. What would you like to do?
+hotkeys-this-shortcut-already-exists-in-ac18e018 = This shortcut is already assigned to “{ $arg1 }” in other windows.
 
-hotkeys-this-shortcut-already-exists-in-4ef15eff = This shortcut already exists in another window as a shortcut for “{ $arg1 }”. What would you like to do?
+hotkeys-this-shortcut-already-exists-in-4ef15eff = This shortcut is already assigned to “{ $arg1 }” in another window.
 
 hotkeys-exit = Exit
 
-hotkeys-the-shortcut-of-view-all = The shortcut { $arg1 } of “View all” was removed: the View arrangements are retired; choose a layout from the layout switcher instead.
+hotkeys-the-shortcut-of-view-all = Removed shortcut { $arg1 } for “View all”. View arrangements are retired; use the layout switcher instead.
 
-hotkeys-the-shortcut-of-view-audio = The shortcut { $arg1 } of “View audio and subtitles” was removed: the View arrangements are retired; choose a layout from the layout switcher instead.
+hotkeys-the-shortcut-of-view-audio = Removed shortcut { $arg1 } for “View audio and subtitles”. View arrangements are retired; use the layout switcher instead.
 
-hotkeys-the-shortcut-of-view-video = The shortcut { $arg1 } of “View video and subtitles” was removed: the View arrangements are retired; choose a layout from the layout switcher instead.
+hotkeys-the-shortcut-of-view-video = Removed shortcut { $arg1 } for “View video and subtitles”. View arrangements are retired; use the layout switcher instead.
 
-hotkeys-the-shortcut-of-view-only-1def75e6 = The shortcut { $arg1 } of “View only video” was removed: the View arrangements are retired; choose a layout from the layout switcher instead.
+hotkeys-the-shortcut-of-view-only-1def75e6 = Removed shortcut { $arg1 } for “View only video”. View arrangements are retired; use the layout switcher instead.
 
-hotkeys-the-shortcut-of-view-only-ed718651 = The shortcut { $arg1 } of “View only subtitles” was removed: the View arrangements are retired; choose a layout from the layout switcher instead.
+hotkeys-the-shortcut-of-view-only-ed718651 = Removed shortcut { $arg1 } for “View only subtitles”. View arrangements are retired; use the layout switcher instead.
 
-hotkeys-the-shortcut-of-enable-disable = The shortcut { $arg1 } of “Enable / Disable editor” was removed: the editor is always shown; hide panels or choose a layout instead.
+hotkeys-the-shortcut-of-enable-disable = Removed shortcut { $arg1 } for “Enable / Disable editor”. The editor is always visible; hide panels or switch layouts instead.
 
-hotkeys-the-shortcut-of-open-shortcut = The shortcut { $arg1 } of “Open shortcut mapping window” was removed: the window is gone and each macro’s shortcut is set in the Automation panel.
+hotkeys-the-shortcut-of-open-shortcut = Removed shortcut { $arg1 } for “Open shortcut mapping window”. Set macro shortcuts directly in the Automation panel instead.
 
-hotkeys-the-shortcut-of-fix-minor = The shortcut { $arg1 } of “Fix minor errors (experimental)” was removed: the feature is removed.
+hotkeys-the-shortcut-of-fix-minor = Removed shortcut { $arg1 } for “Fix minor errors (experimental)” because that feature was removed.
 
-hotkeys-the-shortcut-of-convert-to-edcbaea2 = The shortcut { $arg1 } of “Convert to ASS” was removed: choose ASS in File › Save as instead.
+hotkeys-the-shortcut-of-convert-to-edcbaea2 = Removed shortcut { $arg1 } for “Convert to ASS”. Choose ASS in File › Save as instead.
 
-hotkeys-the-shortcut-of-convert-to-123dd3c9 = The shortcut { $arg1 } of “Convert to SRT” was removed: use File › Export as instead.
+hotkeys-the-shortcut-of-convert-to-123dd3c9 = Removed shortcut { $arg1 } for “Convert to SRT”. Use File › Export as instead.
 
-hotkeys-the-shortcut-of-convert-to-0b1b6ce6 = The shortcut { $arg1 } of “Convert to TMP” was removed: use File › Export as instead.
+hotkeys-the-shortcut-of-convert-to-0b1b6ce6 = Removed shortcut { $arg1 } for “Convert to TMP”. Use File › Export as instead.
 
-hotkeys-the-shortcut-of-convert-to-7142edba = The shortcut { $arg1 } of “Convert to MDVD” was removed: use File › Export as instead.
+hotkeys-the-shortcut-of-convert-to-7142edba = Removed shortcut { $arg1 } for “Convert to MDVD”. Use File › Export as instead.
 
-hotkeys-the-shortcut-of-convert-to-5f0a0ca9 = The shortcut { $arg1 } of “Convert to MPL2” was removed: use File › Export as instead.
+hotkeys-the-shortcut-of-convert-to-5f0a0ca9 = Removed shortcut { $arg1 } for “Convert to MPL2”. Use File › Export as instead.
 
-hotkeys-the-shortcut-of-open-blank = The shortcut { $arg1 } of “Open blank 2h30m audio” was removed: the command is retired and a dummy video brings its own silent audio.
+hotkeys-the-shortcut-of-open-blank = Removed shortcut { $arg1 } for “Open blank 2h30m audio”. Dummy videos now include silent audio.
 
-hotkeys-the-shortcut-of-open-video = The shortcut { $arg1 } of “Open video with FFMS2” was removed: the command is retired and videos are always indexed.
+hotkeys-the-shortcut-of-open-video = Removed shortcut { $arg1 } for “Open video with FFMS2”. Videos are now always indexed automatically.
 
-hotkeys-shortcut-is-invalid = Shortcut “{ $arg1 }” is invalid
+hotkeys-shortcut-is-invalid = Invalid shortcut: “{ $arg1 }”
 
 hotkeys-also-on = Also on { $arg1 }
 
@@ -142,7 +142,7 @@ hotkeys-underline = Underline
 
 hotkeys-apply-changes = Apply changes
 
-hotkeys-apply-the-changes-and-go = Apply the changes and go to the next line
+hotkeys-apply-the-changes-and-go = Apply changes and go to next line
 
 hotkeys-next-unconfirmed-line = Next unconfirmed line
 
@@ -158,7 +158,7 @@ hotkeys-paste-all = Paste all
 
 hotkeys-insert-difference-to-the-end = Insert difference to the end
 
-hotkeys-mark-as-unconfirmed-and-go = Mark as unconfirmed and go to the next line
+hotkeys-mark-as-unconfirmed-and-go = Mark unconfirmed and go to next line
 
 hotkeys-add-line-wrap = Add line wrap
 
@@ -226,7 +226,7 @@ hotkeys-filter = Filter
 
 hotkeys-filter-after-loading-subtitles = Filter after loading subtitles
 
-hotkeys-do-not-reset-previous-filtering = Do not reset previous filtering
+hotkeys-do-not-reset-previous-filtering = Keep previous filtering
 
 hotkeys-ignore-filtering-in-some-actions = Ignore filtering in some actions
 
@@ -380,7 +380,7 @@ hotkeys-previous-tab = Previous tab
 
 hotkeys-redo = Redo
 
-hotkeys-full-screen-bar-when-the = Full screen bar: when the pointer moves / always / never
+hotkeys-full-screen-bar-when-the = Cycle full-screen bar visibility
 
 hotkeys-delete-line = Delete line
 
@@ -396,11 +396,11 @@ hotkeys-set-audio-position-to-video = Set audio position to video time
 
 hotkeys-settings = Settings
 
-hotkeys-paste-the-selected-text = Paste the selected text
+hotkeys-paste-the-selected-text = Paste selected text
 
-hotkeys-make-times-continuous-with-the-0fe9aca7 = Make times continuous with the next line
+hotkeys-make-times-continuous-with-the-0fe9aca7 = Make continuous with next line
 
-hotkeys-make-times-continuous-with-the-a544fecd = Make times continuous with the previous line
+hotkeys-make-times-continuous-with-the-a544fecd = Make continuous with previous line
 
 hotkeys-filter-hides-selected-lines = Filter hides selected lines
 
@@ -894,11 +894,11 @@ hotkeys-audio = Audio
 
 hotkeys-node-graph = Node graph
 
-hotkeys-global-and-editor-shortcuts-must = Global and editor shortcuts must include modifiers (e.g. Shift, Ctrl, Alt).
+hotkeys-global-and-editor-shortcuts-must = Global and editor shortcuts must include a modifier key (Ctrl, Alt or Shift).
 
-hotkeys-you-cannot-use-shortcuts-for = You cannot use shortcuts for copying, cutting, and pasting.
+hotkeys-you-cannot-use-shortcuts-for = Can’t reassign standard copy, cut or paste shortcuts.
 
-hotkeys-alt-f4-is-kept-for = Alt+F4 is kept for closing the window.
+hotkeys-alt-f4-is-kept-for = Alt+F4 is reserved for closing the window.
 
 hotkeys-align-to-video = Align to video…
 
@@ -976,7 +976,7 @@ hotkeys-mux-all-episodes = Mux all episodes
 hotkeys-mux-changed-episodes = Mux changed episodes
 hotkeys-import-mkvtoolnix-settings = Import MKVToolNix settings…
 
-hotkeys-apply-the-audio-selection-and = Apply the audio selection and end the previous line there
+hotkeys-apply-the-audio-selection-and = Apply audio selection and end previous line there
 
 hotkeys-open-timecodes = Open timecodes…
 
@@ -1006,7 +1006,7 @@ hotkeys-run-the-last-macro-again = Run the last macro again
 
 hotkeys-save-audio-of-selected-lines = Save audio of selected lines…
 
-hotkeys-commit-and-use-the-default = Commit and use the default timing for the next line
+hotkeys-commit-and-use-the-default = Apply changes and use default timing for next line
 
 hotkeys-snap-to-the-scene = Snap to the scene
 

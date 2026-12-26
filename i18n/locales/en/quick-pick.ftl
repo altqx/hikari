@@ -26,15 +26,15 @@ quick-pick-not-picked = not picked
 
 quick-pick-run-a-command = Run a command
 
-quick-pick-go-to-a-line-by = Go to a line by number
+quick-pick-go-to-a-line-by = Go to line number
 
-quick-pick-go-to-a-time-or = Go to a time or a frame
+quick-pick-go-to-a-time-or = Go to time or frame
 
 quick-pick-apply-a-style = Apply a style
 
-quick-pick-show-a-panel-or-switch = Show a panel or switch the layout
+quick-pick-show-a-panel-or-switch = Show panel or switch layout
 
-quick-pick-list-these-searches = List these searches
+quick-pick-list-these-searches = Show available searches
 
 quick-pick-open = open
 
@@ -62,23 +62,23 @@ quick-pick-recently-used = Recently used
 
 quick-pick-all-commands = All commands
 
-quick-pick-type-a-line-number-1 = Type a line number, 1 to { $arg1 }.
+quick-pick-type-a-line-number-1 = Enter a line number (1–{ $arg1 }).
 
 quick-pick-not-a-line-this-document =
     { $count ->
-        [one] Not a line: { $arg1 }. This document has { $count } line.
-       *[other] Not a line: { $arg1 }. This document has { $count } lines.
+        [one] Invalid line number: { $arg1 }. This document has { $count } line.
+       *[other] Invalid line number: { $arg1 }. This document has { $count } lines.
     }
 
-quick-pick-not-a-time-or-frame = Not a time or frame: { $arg1 }. Try 3:40 or a frame number.
+quick-pick-not-a-time-or-frame = Invalid time or frame: { $arg1 }. Try 3:40 or a frame number.
 
 quick-pick-go-to-frame = Go to { $arg1 } (frame { $arg2 })
 
-quick-pick-frames-need-a-video = Frames need a video.
+quick-pick-frames-need-a-video = Open a video to jump by frame.
 
-quick-pick-no-line-shows-at-or = No line shows at { $arg1 } or after it.
+quick-pick-no-line-shows-at-or = No line at or after { $arg1 }.
 
-quick-pick-select-the-line-at = Select the line at { $arg1 }
+quick-pick-select-the-line-at = Select line at { $arg1 }
 
 quick-pick-lines =
     { $count ->
@@ -108,9 +108,9 @@ quick-pick-command-palette-12614ee4 = Command palette
 
 quick-pick-quick-open-d69c898b = Quick Open
 
-quick-pick-type-the-name-of-a = Type the name of a command
+quick-pick-type-the-name-of-a = Type a command name
 
-quick-pick-search-files-by-name-type = Search files by name. Type ? for the other searches.
+quick-pick-search-files-by-name-type = Search files by name, or type ? for other modes.
 
 quick-pick-commands =
     { $count ->
