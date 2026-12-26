@@ -69,13 +69,13 @@ visual-tools-this-line = 이 줄
 # Apply to: the lines picked for the visual tools; %1 how many
 visual-tools-picked-lines-5480c1d5 = 지정한 줄 ({ $arg1 })
 
-visual-tools-picks-the-selected-lines-the = 선택한 줄을 지정합니다: 도구가 활성 줄 대신 이 줄들을 편집합니다
+visual-tools-picks-the-selected-lines-the = 선택한 줄을 지정하여 시각 도구가 활성 줄 대신 편집하도록 합니다
 
 visual-tools-more-options = 옵션 더 보기
 
-visual-tools-pick-selected-lines-1-line = 선택한 줄 지정 (1줄 지정됨: 도구가 활성 줄 대신 이 줄을 편집함)
+visual-tools-pick-selected-lines-1-line = 선택한 줄 지정 (1줄 지정됨)
 
-visual-tools-pick-selected-lines-lines-picked = 선택한 줄 지정 ({ $count }줄 지정됨: 도구가 활성 줄 대신 이 줄들을 편집함)
+visual-tools-pick-selected-lines-lines-picked = 선택한 줄 지정 ({ $count }줄 지정됨)
 
 visual-tools-1-line-picked = 1줄 지정됨
 
@@ -115,7 +115,15 @@ visual-tools-replace-tag = 태그 교체
 
 visual-tools-restore-default-tags-f59101a1 = 기본 태그 복원
 
-visual-tools-type-the-tag-without-the = 백슬래시 없이 태그를 입력하십시오.
+visual-tools-copy-tag = 태그 복사
+
+visual-tools-move-tag = 태그 이동
+
+visual-tools-the-project-already-has-a-987af792 = 프로젝트에 “{ $arg1 }” 태그가 이미 있습니다.
+
+visual-tools-you-already-have-a-tag = “{ $arg1 }” 태그가 이미 있습니다.
+
+visual-tools-type-the-tag-without-the = 백슬래시 없이 태그 이름을 입력하십시오.
 
 visual-tools-another-tag-is-named-press = 다른 태그의 이름이 “{ $arg1 }”입니다. Enter 키를 누르면 교체합니다.
 
@@ -137,17 +145,17 @@ visual-tools-the-minimum-must-be-less = 최솟값은 최댓값({ $arg1 })보다 
 
 visual-tools-the-step-must-be-greater = 단계는 0보다 커야 합니다.
 
-visual-tools-the-step-must-be-at = 단계는 범위({ $arg1 })의 절반 이하여야 합니다.
+visual-tools-the-step-must-be-at = 단계는 범위({ $arg1 })의 절반을 넘을 수 없습니다.
 
 visual-tools-replace-the-tag = “{ $arg1 }” 태그를 교체하시겠습니까?
 
 visual-tools-restore-the-default-tags = 기본 태그를 복원하시겠습니까?
 
-visual-tools-your-tag-s-are-removed = 사용자 태그 { $count }개가 제거되고 기본 태그 22개가 범위 및 단계와 함께 복원됩니다.
+visual-tools-your-tag-s-are-removed = 사용자 태그 { $count }개를 제거하고 기본 태그 22개를 범위 및 단계와 함께 복원합니다.
 
-visual-tools-the-22-default-tags-come = 기본 태그 22개가 범위 및 단계와 함께 복원됩니다.
+visual-tools-the-22-default-tags-come = 기본 태그 22개를 범위 및 단계와 함께 복원합니다.
 
-visual-tools-the-list-keeps-at-least-b760863c = 목록에는 태그가 하나 이상 있어야 합니다.
+visual-tools-the-list-keeps-at-least-b760863c = 태그가 하나 이상 남아 있어야 합니다.
 
 visual-tools-default = 기본값
 
@@ -199,6 +207,16 @@ visual-tools-restore-default-shapes-e33a3bc2 = 기본 도형 복원
 
 visual-tools-undo-all-changes = 모든 변경 사항 실행 취소
 
+visual-tools-copy-shape = 도형 복사
+
+visual-tools-move-shape = 도형 이동
+
+visual-tools-the-project-already-has-a-411b24b9 = 프로젝트에 “{ $arg1 }” 도형이 이미 있습니다.
+
+visual-tools-you-already-have-a-shape = “{ $arg1 }” 도형이 이미 있습니다.
+
+visual-tools-copy = 복사
+
 visual-tools-type-a-name = 이름을 입력하십시오.
 
 visual-tools-a-name-can-t-contain-5cb8a0e7 = 이름에는 “;”를 넣을 수 없습니다.
@@ -207,19 +225,23 @@ visual-tools-another-shape-is-named-press = 다른 도형의 이름이 “{ $arg
 
 visual-tools-replace-the-shape = “{ $arg1 }” 도형을 교체하시겠습니까?
 
-visual-tools-takes-its-name-and-its = “{ $arg1 }”(이)가 다른 도형의 이름과 목록 위치를 이어받고, 다른 도형은 제거됩니다. 이 창이 열려 있는 동안에는 실행 취소로 되돌릴 수 있습니다.
+visual-tools-takes-its-name-and-its = 기존 도형을 “{ $arg1 }”(으)로 교체합니다. 이 창이 열려 있는 동안 실행 취소할 수 있습니다.
 
 visual-tools-keep-editing = 계속 편집
 
 visual-tools-restore-the-default-shapes = 기본 도형을 복원하시겠습니까?
 
-visual-tools-your-shape-s-are-removed = 사용자 도형 { $count }개가 제거되고 기본 도형 5개가 복원됩니다.
+visual-tools-your-shape-s-are-removed = 사용자 도형 { $count }개를 제거하고 기본 도형 5개를 복원합니다.
 
-visual-tools-the-five-default-shapes-come = 기본 도형 5개가 원래대로 복원됩니다.
+visual-tools-the-five-default-shapes-come = 기본 도형 5개를 복원합니다.
 
-visual-tools-undo-brings-yours-back-while = 이 창이 열려 있는 동안에는 실행 취소로 사용자 도형을 되돌릴 수 있습니다.
+visual-tools-undo-brings-yours-back-while = 이 창이 열려 있는 동안 실행 취소할 수 있습니다.
 
 visual-tools-restore-defaults = 기본값 복원
+
+visual-tools-hidden-by-the-project-s-d69aeb14 = { $arg1 }, 프로젝트 사본에 가려짐
+
+visual-tools-this-project = 이 프로젝트
 
 visual-tools-yours-b3df9224 = 내 항목
 
@@ -233,7 +255,9 @@ visual-tools-duplicate = 복제
 
 visual-tools-delete = 삭제
 
-visual-tools-the-list-keeps-at-least-193c045a = 목록에는 도형이 하나 이상 있어야 합니다.
+visual-tools-the-list-keeps-at-least-193c045a = 도형이 하나 이상 남아 있어야 합니다.
+
+visual-tools-hidden-by-the-project-s-f9cf3edb = 프로젝트 사본에 가려져 있습니다. 프로젝트에서 사용하려면 프로젝트로 복사하십시오.
 
 visual-tools-name = 이름
 
@@ -254,13 +278,13 @@ visual-tools-a-shape-needs-a-drawing = 도형에는 그리기 명령이 필요�
 
 visual-tools-take-from-the-active-line = 활성 줄에서 가져오기
 
-visual-tools-put-the-active-line-s = 활성 줄의 그리기 명령을 이 도형에 넣기
+visual-tools-put-the-active-line-s = 활성 줄에서 그리기 명령 복사
 
 visual-tools-the-active-line-has-no = 활성 줄에 그리기 명령이 없습니다.
 
 visual-tools-preview = 미리 보기
 
-visual-tools-the-shape-keeps-its-last = 이 그리기 명령을 사용할 수 있을 때까지 도형은 마지막 그리기 명령을 유지합니다.
+visual-tools-the-shape-keeps-its-last = 이 그리기 명령이 올바를 때까지 이전 그리기 명령을 유지합니다.
 
 visual-tools-text-171f7429 = { $arg1 } × { $arg2 }
 
@@ -271,6 +295,10 @@ visual-tools-undo-b8788a30 = “{ $arg1 }” 실행 취소
 visual-tools-redo-f18ba330 = 다시 실행
 
 visual-tools-redo-35cf688a = “{ $arg1 }” 다시 실행
+
+visual-tools-copy-to-project = 프로젝트로 복사
+
+visual-tools-move-to-project = 프로젝트로 이동
 
 visual-tools-restore-default-shapes-e0f0ed90 = 기본 도형 복원…
 
@@ -328,7 +356,7 @@ visual-tools-not-available-yet = { $arg1 } (아직 사용할 수 없음)
 
 visual-tools-pick-selected-lines = 선택한 줄 지정
 
-visual-tools-pick-selected-lines-the-tools = 선택한 줄 지정 (도구가 활성 줄 대신 이 줄들을 편집함)
+visual-tools-pick-selected-lines-the-tools = 선택한 줄 지정 (활성 줄 대신 지정한 줄 편집)
 
 visual-tools-clear-picked-lines = 지정한 줄 해제
 
@@ -355,7 +383,7 @@ visual-tools-last-change = 마지막 변경
 
 visual-tools-close = 닫기
 
-visual-tools-change-a-value-to-redo = 값을 바꾸면 해당 단계 대신 다시 실행합니다
+visual-tools-change-a-value-to-redo = 값을 편집하면 해당 단계를 대체해 다시 적용합니다
 
 visual-tools-position-pointer = 위치 포인터
 
@@ -416,7 +444,7 @@ visual-tools-drag-a-box-to-place = 끌어서 상자를 만들면 정렬에 맞�
 
 visual-tools-click-a-point-the-line = 줄이 따라갈 지점을 클릭하고 영상을 앞으로 넘긴 뒤 같은 지점을 다시 클릭하십시오. 어느 점이든 끌어서 조정할 수 있습니다.
 
-visual-tools-drag-a-box-the-text-80de2e86 = 텍스트가 맞춰질 상자를 끌어서 만들고, 오른쪽 끌기로 지금 텍스트를 둘러싼 상자를 만드십시오. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.
+visual-tools-drag-a-box-the-text-80de2e86 = 목표 크기에 맞춰 상자를 끌고, 오른쪽 끌기로 현재 텍스트를 둘러싼 상자를 만드십시오. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.
 
 visual-tools-drag-a-box-the-text-8a917056 = 텍스트가 맞춰질 상자를 끌어서 만드십시오. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.
 
@@ -434,13 +462,13 @@ visual-tools-drag-to-stretch-across-right = 끌어서 가로로, 오른쪽 끌�
 
 visual-tools-drag-round-the-origin-to = 원점 주위로 끌어 텍스트를 회전하십시오. 원점을 끌면 원점이 이동합니다.
 
-visual-tools-drag-sideways-to-turn-round = 옆으로 끌면 Y축으로, 오른쪽 끌기로 위나 아래로 끌면 X축으로 회전합니다. 원점을 끌면 원점이 이동합니다.
+visual-tools-drag-sideways-to-turn-round = 가로로 끌면 Y축으로, 오른쪽 끌기로 세로로 끌면 X축으로 회전합니다. 원점을 끌면 원점이 이동합니다.
 
-visual-tools-drag-a-box-only-what = 끌어서 상자를 만드십시오. 상자 안쪽만 보입니다. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.
+visual-tools-drag-a-box-only-what = 끌어서 상자를 만들어 줄을 클립하십시오. 가장자리를 끌면 크기가, 안쪽을 끌면 위치가 바뀝니다.
 
-visual-tools-click-to-add-points-drag-931533f2 = 클릭하여 점을 추가하고, 점을 끌어 모양을 바꾸십시오. 안쪽만 보입니다.
+visual-tools-click-to-add-points-drag-931533f2 = 클릭하여 클립 점을 추가하고 끌어 모양을 바꾸십시오.
 
-visual-tools-click-to-add-points-drag-62de5f4a = 클릭하여 점을 추가하고, 점을 끌어 모양을 바꾸십시오. 또는 도형을 고른 다음 끌어서 상자를 만드십시오.
+visual-tools-click-to-add-points-drag-62de5f4a = 클릭하여 점을 추가하고 끌어 모양을 바꾸십시오. 또는 도형을 고른 다음 끌어서 상자를 만드십시오.
 
 visual-tools-drag-to-move-the-positions = 끌어서 지정한 줄의 위치, 클립, 원점을 함께 옮기십시오. Shift를 누르면 한 축으로 고정됩니다.
 
@@ -448,12 +476,12 @@ visual-tools-choose-a-tag-then-drag = 태그를 고른 다음 화면에서 옆�
 
 visual-tools-drag-the-corners-to-lay = 모서리를 끌어 텍스트를 면에 맞추십시오. 안쪽을 끌면 이동합니다.
 
-visual-tools-drag-across-the-text-to = 텍스트를 가로질러 끌어 그라데이션 방향을 정하십시오. 양 끝을 끌어 조정하고, Enter로 적용합니다.
+visual-tools-drag-across-the-text-to = 텍스트를 가로질러 끌어 그라데이션 방향을 정하십시오. 양 끝을 끌어 조정하고 Enter로 적용합니다.
 
-visual-tools-click-to-add-path-points = 클릭하여 경로 점을 추가하고, 점을 끌어 경로 모양을 만드십시오. 텍스트가 경로를 따르며, Enter로 적용합니다.
+visual-tools-click-to-add-path-points = 클릭하여 경로 점을 추가하고 끌어 경로 모양을 만드십시오. 텍스트가 경로를 따르며 Enter로 적용합니다.
 
 # The visual tool guide: what the Position pointer writes
-visual-tools-ctrl-click-writes-it = Ctrl+클릭할 때만 씁니다.
+visual-tools-ctrl-click-writes-it = Ctrl+클릭할 때 씁니다.
 
 # The visual tool guide: what the Position shifter writes
 visual-tools-moves-the-positions-move-points = 줄에 이미 있는 위치, 이동 점, 클립, 도형, 원점을 옮깁니다.
@@ -474,7 +502,7 @@ visual-tools-a-cross-follows-the-pointer = 십자가 포인터를 따라다니�
 
 visual-tools-ctrl-click-or-middle-click = Ctrl+클릭하거나 가운데 클릭하면 줄을 그곳에 놓습니다.
 
-visual-tools-drag-anywhere-on-the-picture = 화면 어디서든 끌면 줄이 이동하며, 줄을 직접 잡을 필요는 없습니다.
+visual-tools-drag-anywhere-on-the-picture = 영상 어디서든 끌어 줄을 이동하십시오.
 
 visual-tools-shift-locks-the-drag-to = Shift를 누르면 끌기가 한 축으로 고정됩니다.
 
@@ -490,7 +518,7 @@ visual-tools-set-movement-using-2-points-05944a7a = “두 점과 영상 위치�
 
 visual-tools-left-drag-scales-the-width = 왼쪽 끌기로 너비를, 오른쪽 끌기로 높이를 조정합니다.
 
-visual-tools-shift-drag-or-middle-drag = 가운데 버튼으로 끌거나 Shift+끌기를 하면 둘 다 조정합니다.
+visual-tools-shift-drag-or-middle-drag = Shift+끌기나 가운데 버튼 끌기로 둘 다 조정합니다.
 
 visual-tools-set-scale-by-rectangle-scales = “사각형으로 크기 설정”은 직접 그린 사각형에 맞게 줄 크기를 조정합니다.
 
@@ -500,9 +528,9 @@ visual-tools-drag-the-cross-itself-to = 원점을 옮기려면 십자 자체를 
 
 visual-tools-set-angle-from-2-points-a4d29775 = “두 점으로 각도 설정”은 화면 속 대상을 따라 클릭한 두 점에서 각도를 가져옵니다.
 
-visual-tools-left-drag-turns-the-text = 왼쪽 끌기로 텍스트를 세로축 중심으로 회전합니다.
+visual-tools-left-drag-turns-the-text = 왼쪽 끌기로 세로축 중심으로 회전합니다.
 
-visual-tools-right-drag-turns-it-round = 오른쪽 끌기는 가로축 중심으로 회전하고, 가운데 버튼으로 끌면 두 축 모두 회전합니다.
+visual-tools-right-drag-turns-it-round = 오른쪽 끌기로 가로축 중심으로 회전하고, 가운데 버튼 끌기로 두 축 모두 회전합니다.
 
 visual-tools-drag-the-origin-cross-to = 원점을 옮기려면 원점 십자를 끄십시오.
 
@@ -514,7 +542,7 @@ visual-tools-invert-clip-switches-between-showing = “클립 반전”은 안�
 
 visual-tools-choose-a-mode-move-points = 점 이동, 직선·베지어 곡선·B-스플라인 추가, 자유 곡선 그리기, 별도 점 추가, 점 삭제 중에서 모드를 고르십시오.
 
-visual-tools-click-to-add-points-and = 클릭하여 점을 추가하고, 점을 끌어 모양을 바꾸십시오. 세그먼트를 오른쪽 클릭하면 곡선으로 만들거나, 직선으로 만들거나, 나누거나, 삭제할 수 있습니다.
+visual-tools-click-to-add-points-and = 클릭하여 점을 추가하고 끌어 모양을 바꾸십시오. 세그먼트를 오른쪽 클릭하면 곡선화, 직선화, 분할, 삭제할 수 있습니다.
 
 visual-tools-ctrl-click-selects-several-points = Ctrl+클릭으로 여러 점을 선택합니다. 끄는 동안 Alt를 누르면 다른 점의 x 또는 y에 맞춰집니다.
 
@@ -522,9 +550,9 @@ visual-tools-in-freehand-hold-the-button = “자유 곡선” 모드에서는 �
 
 visual-tools-or-pick-a-shape-and = 또는 도형을 고른 다음 끌어서 상자를 만들어 그리십시오. “도형 편집…”에서 직접 만든 도형을 추가할 수 있습니다.
 
-visual-tools-drag-to-move-everything-the = 끌면 “이동” 토글로 고른 항목이 지정한 모든 줄에서 같은 양만큼 이동합니다.
+visual-tools-drag-to-move-everything-the = 끌어서 지정한 모든 줄의 활성화된 구성 요소를 이동하십시오.
 
-visual-tools-or-type-an-amount-in = 또는 X와 Y에 양을 입력하십시오. Enter를 누를 때마다 줄이 그만큼 이동합니다.
+visual-tools-or-type-an-amount-in = 또는 X, Y 오프셋을 입력하고 Enter를 눌러 이동하십시오.
 
 visual-tools-choose-a-tag-in-the = 속성 막대에서 태그를 고르십시오.
 
@@ -536,21 +564,21 @@ visual-tools-drag-a-square-corner-to = 사각형 모서리를 끌어 텍스트�
 
 visual-tools-drag-inside-the-text-to = 텍스트 안쪽을 끌면 이동합니다.
 
-visual-tools-while-dragging-a-corner-shift = 모서리를 끄는 동안 Shift를 누르면 가장자리 위에 머물고, Ctrl을 누르면 맞춰지며, Alt를 누르면 중앙을 기준으로 크기가 바뀝니다.
+visual-tools-while-dragging-a-corner-shift = 모서리를 끄는 동안 Shift는 가장자리에 고정, Ctrl은 스냅, Alt는 중앙 기준 크기 조정입니다.
 
 visual-tools-a-double-click-brings-the = 두 번 클릭하면 가장 가까운 모서리가 포인터 위치로 옵니다.
 
-visual-tools-choose-a-mode-then-drag = 모드를 고른 다음, 그라데이션이 시작하는 곳에서 끝나는 곳까지 간판을 가로질러 끄십시오.
+visual-tools-choose-a-mode-then-drag = 모드를 고른 다음 그라데이션이 시작하는 곳에서 끝나는 곳까지 간판을 가로질러 끄십시오.
 
 visual-tools-drag-the-ends-and-the = 양 끝과 다른 핸들을 끌어 조정하십시오. 미리 보기가 따라 바뀝니다.
 
 visual-tools-enter-applies-the-gradient-as = Enter를 누르면 그라데이션을 한 단계로 적용합니다.
 
-visual-tools-give-the-line-a-vector = 줄에 벡터 클립을 지정하거나, 화면을 클릭하여 경로를 그리십시오.
+visual-tools-give-the-line-a-vector = 줄에 벡터 클립을 지정하거나 화면을 클릭하여 경로를 그리십시오.
 
 visual-tools-drag-the-points-to-shape = 점을 끌어 경로 모양을 만드십시오. 텍스트가 경로를 따릅니다.
 
-visual-tools-enter-applies-each-letter-becomes = Enter를 누르면 적용합니다. 글자마다 별도의 줄이 되고, 원래 줄은 주석으로 남습니다.
+visual-tools-enter-applies-each-letter-becomes = Enter를 눌러 적용하십시오: 각 글자를 별도의 줄로 나누고 원래 줄은 주석 처리합니다.
 
 # The visual tool guide's keys: what the tool's own key does
 visual-tools-chooses-this-tool = 이 도구 선택
@@ -581,6 +609,11 @@ visual-tools-changes-the-value = 값 변경
 visual-tools-applies = 적용
 
 visual-tools-drops-the-preview = 미리 보기 취소
+
+# Fixed keys, as Qt's NativeText names them
+visual-tools-key-enter = Enter
+
+visual-tools-key-esc = Esc
 
 # The shape a visual tool draws for a handle on the frame
 visual-tools-square-cf0c5e13 = 사각형
@@ -692,6 +725,10 @@ visual-tools-bottom-right = 오른쪽 아래
 
 visual-tools-cannot-read-clip-rectangle-values = 사각형 클립 값을 읽을 수 없습니다.
 
+visual-tools-cannot-measure-text = 텍스트를 측정할 수 없음: { $text }
+
+visual-tools-cannot-assign-style-to-tag = 스타일을 태그에 지정할 수 없음: { $tag }, 값: { $value }
+
 visual-tools-centre = 중앙
 
 visual-tools-centre-above = 위 바깥 중앙
@@ -717,21 +754,17 @@ visual-tools-delete-point = 점 삭제
 visual-tools-a-double-m-was-blocked = VSFilter 버그 때문에 연속된 “m”을 막았습니다
 
 visual-tools-list-of-ass-drawings-with =
-    편집할 수 있는 ASS 도형 목록입니다.
+    편집 옵션이 있는 ASS 도형 목록입니다.
     목록에서 도형을 고른 뒤 도형이 시작될 위치에
-    커서를 두고 마우스 왼쪽 버튼을 누른 채 드래그하십시오.
+    커서를 두고 마우스 왼쪽 버튼을 누른 채 끄십시오.
 
 visual-tools-list-of-tags-the-visual = 시각 도구로 편집할 수 있는 태그 목록
 
 visual-tools-tag-change-options-set-inserts =
-    태그 변경 옵션:
-    설정 - 한 줄이면 커서 위치에, 여러 줄이면
-    시작 부분에 태그를 삽입합니다.
-    더하기 - 슬라이더 값을 더해 모든 태그를 변경합니다.
-    곱하기 - 슬라이더 값에 선택한 줄 번호를 곱합니다.
-    첫 번째 줄은 변경되지 않습니다.
-    그라데이션 - 글자마다 또는 선택한 줄마다 태그를 삽입하며
-    값을 늘리거나 줄입니다.
+    설정: 한 줄이면 커서 위치에, 여러 줄이면 시작 부분에 태그를 삽입합니다.
+    더하기: 일치하는 모든 태그에 슬라이더 값을 더합니다.
+    곱하기: 슬라이더 값에 선택한 줄의 순번을 곱합니다(첫 번째 줄은 유지).
+    그라데이션: 글자나 선택한 줄에 걸쳐 태그 값을 보간합니다.
 
 visual-tools-text-alignment-works-the-same = 텍스트 정렬은 스타일과 같은 방식으로 작동합니다
 
@@ -777,7 +810,7 @@ visual-tools-vignette = 비네트
 
 visual-tools-values = 값
 
-visual-tools-picked-lines-7844888a = 고른 줄
+visual-tools-picked-lines-7844888a = 지정한 줄
 
 visual-tools-rgb = RGB
 
@@ -813,21 +846,27 @@ visual-tools-skew = 기울기
 
 visual-tools-px = px
 
-visual-tools-choose-a-tag-for-the = 그라데이션에 쓸 태그를 고르세요
+visual-tools-choose-a-tag-for-the = 그라데이션에 쓸 태그를 고르십시오
 
-visual-tools-pick-two-or-more-lines = 정지점으로 쓸 줄을 두 개 이상 고르세요
+visual-tools-pick-two-or-more-lines = 정지점으로 쓸 줄을 두 줄 이상 지정하십시오
 
-visual-tools-the-picked-lines-must-have = 고른 줄의 텍스트와 태그 블록이 같아야 합니다
+visual-tools-the-picked-lines-must-have = 지정한 줄의 텍스트와 태그 블록이 같아야 합니다
 
-visual-tools-no-tag-differs-between-the = 고른 줄 사이에 다른 태그가 없습니다
+visual-tools-no-tag-differs-between-the = 지정한 줄 사이에 서로 다른 태그가 없습니다
 
-visual-tools-drag-from-where-the-gradient = 그라데이션이 시작하는 곳에서 끝나는 곳까지 끄세요
+visual-tools-drag-from-where-the-gradient = 그라데이션이 시작하는 곳에서 끝나는 곳까지 끄십시오
 
 visual-tools-the-line-has-no-text = 줄에 덮을 텍스트나 클립이 없습니다
 
 visual-tools-strips-along-the-clip-need = 클립을 따라 띠를 만들려면 줄에 클립이 있어야 합니다
 
-visual-tools-gradients-do-not-work-on = 그라데이션은 반전 클립에서 동작하지 않습니다
+visual-tools-gradients-do-not-work-on = 그라데이션은 반전 클립에서 작동하지 않습니다
+
+visual-tools-line-has-another-tools-lines = 줄에 이미 레이어, 프레임, 모션 또는 그래프가 있습니다. 먼저 굽거나 제거하십시오.
+
+visual-tools-line-cant-have-a-gradient = 노래방 줄과 포함된 파일의 줄에는 그라데이션을 적용할 수 없습니다
+
+visual-tools-gradient-was-not-saved = 이 파일에 그라데이션을 저장하지 못했습니다
 
 visual-tools-no-characters-on-the-line = 줄에 글자가 없습니다
 
@@ -835,11 +874,11 @@ visual-tools-apply = 적용
 
 visual-tools-draw-a-path-or-give = 경로를 그리거나 줄에 벡터 클립을 지정하십시오
 
-visual-tools-left = 좌측
+visual-tools-left = 왼쪽
 
 visual-tools-reverse = 반대 방향
 
-visual-tools-right = 우측
+visual-tools-right = 오른쪽
 
 # A visual tool's short name in the full-screen tool rail
 visual-tools-rotate = 회전
@@ -854,7 +893,7 @@ visual-tools-text-can-t-be-measured = 여기서는 텍스트를 측정할 수 �
 
 visual-tools-no-text-to-place = 배치할 텍스트 없음
 
-visual-tools-the-text-is-longer-than = 텍스트가 경로보다 깁니다. 마지막 글자들은 경로 끝에서 그대로 이어집니다.
+visual-tools-the-text-is-longer-than = 텍스트가 경로 길이를 초과합니다. 남은 글자는 끝을 넘어 이어집니다.
 
 visual-tools-edit = 편집
 
@@ -866,13 +905,11 @@ visual-tools-left-above = 위 바깥 왼쪽
 
 visual-tools-left-below = 아래 바깥 왼쪽
 
-visual-tools-line-is-not-visible-on =
-    줄이 영상에 표시되지 않거나
-    길이가 0입니다
+visual-tools-line-is-not-visible-on = 줄이 영상에 표시되지 않거나 길이가 0입니다
 
 visual-tools-lock-outer-quad-off-the =
     바깥 사각형 고정
-    끔: 안쪽 사각형의 크기가 평면 안에서 바뀝니다. 켬: 바깥 사각형의 크기가 바뀌고, 안쪽 사각형이 원근을 정합니다
+    끔: 안쪽 사각형의 크기가 평면 안에서 바뀝니다. 켬: 바깥 사각형의 크기가 바뀌고 안쪽 사각형이 원근을 정합니다
 
 visual-tools-middle-left = 왼쪽 중앙
 
@@ -882,11 +919,7 @@ visual-tools-move-org-points = \org 점 이동
 
 visual-tools-move-clips = 클립 이동
 
-visual-tools-move-drawings-use-only-when =
-    도형 이동.
-    도형의 점을 옮기려는 경우에만
-    사용하십시오.
-    처음 세 옵션과 함께 쓰지 마십시오
+visual-tools-move-drawings-use-only-when = 벡터 도형 이동. 처음 세 옵션과 따로 사용하십시오.
 
 visual-tools-move-points = 점 이동
 
@@ -900,13 +933,9 @@ visual-tools-positioning-in-x-axis = X축 위치 지정
 
 visual-tools-positioning-in-y-axis = Y축 위치 지정
 
-visual-tools-preserve-proportions-so-that-vector-6da040d4 =
-    벡터 도형과 텍스트가 회전 후에도 원래 위치를
-    유지하도록 비율을 보존합니다.
+visual-tools-preserve-proportions-so-that-vector-6da040d4 = 회전 후에도 벡터 도형과 텍스트의 정렬을 유지합니다.
 
-visual-tools-preserve-proportions-so-that-vector-618508ad =
-    벡터 도형과 텍스트가 크기 조정 후에도 원래 위치를
-    유지하도록 비율을 보존합니다.
+visual-tools-preserve-proportions-so-that-vector-618508ad = 크기 조정 후에도 벡터 도형과 텍스트의 정렬을 유지합니다.
 
 visual-tools-right-above = 위 바깥 오른쪽
 
@@ -916,34 +945,15 @@ visual-tools-scale-height = 세로 크기
 
 visual-tools-scale-width = 가로 크기
 
-visual-tools-set-a-custom-rectangle-for =
-    현재 크기에 사용할 사각형을 직접 지정합니다.
-    자동 크기 계산이 제대로 작동하지 않으면
-    원래 크기에 대한 사각형을 지정할 수 있습니다.
+visual-tools-set-a-custom-rectangle-for = 자동 크기 계산이 정확하지 않으면 사용자 지정 기준 사각형을 설정하십시오.
 
-visual-tools-set-angle-from-2-points-d03b7719 =
-    두 점으로 각도를 설정합니다.
-    영상의 텍스트 아래에 두 점을 놓으면
-    그 점들로 각도를 계산합니다.
+visual-tools-set-angle-from-2-points-d03b7719 = 두 점으로 각도 설정: 영상의 가장자리를 따라 두 점을 클릭해 각도를 계산합니다.
 
-visual-tools-set-movement-using-2-points-0998a2d4 =
-    두 점과 영상 위치로 이동을 설정합니다.
-    움직이는 텍스트 앞에 첫 번째 점을 놓은 후,
-    시작 점을 지정한 영상 속 대상이
-    계속 보이는 범위 안에서
-    영상을 충분한 프레임만큼 진행합니다.
-    두 번째 점을 놓으면 이동이 생성됩니다.
+visual-tools-set-movement-using-2-points-0998a2d4 = 두 점으로 이동 설정: 한 프레임에서 지점을 클릭하고 영상을 진행한 뒤 같은 지점을 다시 클릭하십시오.
 
-visual-tools-set-position-by-rectangle-after =
-    사각형으로 위치를 설정합니다.
-    사각형을 그리면 선택한 정렬에 맞춰
-    줄이 한 축 또는 두 축에서
-    배치됩니다.
+visual-tools-set-position-by-rectangle-after = 사각형으로 위치 설정: 사각형을 끌어 한 축 또는 두 축에 줄을 정렬합니다.
 
-visual-tools-set-scale-by-rectangle-after =
-    사각형으로 크기를 설정합니다.
-    사각형을 그리면 텍스트 크기가
-    두 축 또는 한 축에서 조정됩니다.
+visual-tools-set-scale-by-rectangle-after = 사각형으로 크기 설정: 사각형을 끌어 한 축 또는 두 축에서 텍스트 크기를 조정합니다.
 
 visual-tools-shear = 기울이기
 
@@ -959,11 +969,33 @@ visual-tools-top-left = 왼쪽 위
 
 visual-tools-top-right = 오른쪽 위
 
-visual-tools-video-must-be-set-at = 영상을 줄 시작 시간보다 한 프레임 이상 뒤에 두어야 합니다
+visual-tools-video-must-be-set-at = 영상이 줄 시작 시간보다 한 프레임 이상 뒤에 있어야 합니다
 
 visual-tools-visual-editing-tools-do-not =
     시각 편집 도구는
     주석에서 작동하지 않습니다
+
+visual-tools-pathfinder-combine-the-drawing-with = 패스파인더: 도형을 줄의 클립 또는 자막 목록 순서의 다른 지정한 줄과 결합합니다
+
+visual-tools-unite = 합치기
+
+visual-tools-subtract = 빼기
+
+visual-tools-intersect = 교차
+
+visual-tools-exclude = 제외
+
+visual-tools-offset-corners = 오프셋 모서리
+
+visual-tools-miter = 마이터
+
+visual-tools-round = 둥글게
+
+visual-tools-square-17137400 = 사각형
+
+visual-tools-apply-offset = 오프셋 적용
+
+visual-tools-nothing-would-be-left-of = 도형에 남는 부분이 없습니다
 
 visual-tools-writes = 쓰는 내용
 

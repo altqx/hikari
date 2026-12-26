@@ -42,7 +42,7 @@ video-play-or-pause = 재생 또는 일시 정지
 
 video-full-screen-typesetting = 전체 화면 식자
 
-video-opens-the-video-full-screen = 시각 도구와 활성 줄, 그 도구를 옆에 두고 영상을 전체 화면으로 엽니다
+video-opens-the-video-full-screen = 시각 도구와 활성 줄 편집기와 함께 영상을 전체 화면으로 엽니다
 
 video-video-86a80ffa = 영상
 
@@ -92,7 +92,7 @@ video-the-video-could-not-be = 영상을 열 수 없음
 
 video-chapters = 챕터
 
-video-copy-video-position = 커서 위치 복사
+video-copy-video-position = 영상 위치 복사
 
 video-full-screen-on = 전체 화면 표시 위치
 
@@ -123,7 +123,7 @@ video-save-subtitles-only-as-png = 자막만 PNG로 저장…
 
 video-copy-subtitles-only = 자막만 복사
 
-video-audio-track = 오디오 트랙
+video-audio-track = 소리 트랙
 
 video-progress-bar = 진행 표시줄
 
@@ -133,15 +133,23 @@ video-change-aspect-ratio-95545b04 = 가로 세로 비율 변경…
 
 video-full-screen = 전체 화면
 
+video-show-generated-lines = 생성된 줄 표시
+
+# A button beside “Show generated lines”: while it is held, the picture shows the lines the generated ones are made from, or the other way round
+video-hold-to-compare = 길게 눌러 비교
+
+# In a corner of the picture while it shows the lines that generated ones are made from
+video-source-lines = 원본 줄
+
 video-open-editor = 편집기 열기
 
-video-open-video-2904ad10 = 영상 파일 열기
+video-open-video-2904ad10 = 영상 열기
 
-video-open-subtitles-32f2f043 = 자막 파일 열기
+video-open-subtitles-32f2f043 = 자막 열기
 
 video-change-aspect-ratio-069a699c = 가로 세로 비율 변경
 
-video-reset-zoom-and-pan = 확대/축소 및 이동 초기화
+video-reset-zoom-and-pan = 확대/축소 및 이동 재설정
 
 video-zoom-level = 확대/축소 수준
 
@@ -153,7 +161,7 @@ video-move-video-to-the-selected = 선택한 줄로 영상 이동
 
 video-after-moving-play = 이동한 뒤 재생
 
-video-double-clicking-a-line-always = 줄 두 번 클릭 시 (항상 켜짐)
+video-double-clicking-a-line-always = 줄 두 번 클릭 (항상 켜짐)
 
 video-every-line-change = 줄이 바뀔 때마다
 
@@ -177,13 +185,16 @@ video-full-screen-video = 전체 화면 영상
 
 video-seeking = 탐색하는 중…
 
-# Full screen, when a frame can't be decoded: %1 the frame number, %2 the video's file name
-video-can-t-decode-frame-of = 프레임 { $arg1 }/{ $arg2 }(을)를 디코딩할 수 없습니다. 재생을 멈췄습니다.
+# The Log, when a video can't be decoded on the graphics card while it plays: %1 the technical reason
+video-plays-without-graphics-card = 그래픽 카드가 이 영상을 디코딩할 수 없어 대신 CPU로 디코딩합니다: { $arg1 }
 
-video-seek-to-another-time-or = 다른 시간으로 탐색하거나 Esc를 눌러 전체 화면을 종료하십시오.
+# Full screen, when a frame can't be decoded: %1 the frame number, %2 the video's file name
+video-can-t-decode-frame-of = { $arg2 }의 { $arg1 }번 프레임을 디코딩할 수 없습니다. 재생을 중지했습니다.
+
+video-seek-to-another-time-or = 다른 시간으로 이동하거나 Esc를 눌러 전체 화면을 종료하십시오.
 
 # Shown for two seconds on entering full screen video
-video-press-esc-to-exit-full = 전체 화면을 끝내려면 Esc 키를 누르십시오
+video-press-esc-to-exit-full = 전체 화면을 종료하려면 Esc 키를 누르십시오
 
 video-seek-bar = 탐색 막대
 
@@ -193,6 +204,9 @@ video-no-line-at-this-time = 이 시간에 줄 없음
 video-video-time = 영상 시간, { $arg1 }
 
 video-leave-full-screen = 전체 화면 종료
+
+# The Escape key's name in menus and tips
+video-esc = Esc
 
 video-simple = 간단
 
@@ -218,9 +232,9 @@ video-line-text = { $arg1 }번 줄 텍스트
 
 video-typeset = 식자
 
-video-simple-switch-to-full-screen = 간단: 전체 화면 보기로 전환 · 프레임 위치 유지
+video-simple-switch-to-full-screen = 간단: 전체 화면 재생 · 현재 프레임 유지
 
-video-typeset-switch-to-full-screen = 식자: 전체 화면 식자로 전환 · 프레임 위치 유지
+video-typeset-switch-to-full-screen = 식자: 전체 화면 식자 · 현재 프레임 유지
 
 video-unmute = 음소거 해제
 
@@ -245,7 +259,7 @@ video-over-the-picture = 영상 위
 
 video-show-bar = 막대 표시
 
-video-show-it-when-the-pointer = 포인터를 움직이거나 키를 누르면 표시하고, 재생 중에는 2초 후에 숨깁니다
+video-show-it-when-the-pointer = 포인터를 움직이거나 키를 누르면 표시하고, 재생 중에는 2초 뒤에 숨깁니다
 
 video-picture-only = 화면만
 
@@ -259,24 +273,24 @@ video-cancel = 취소
 
 video-volume = 음량
 
-video-cannot-change-ycbcr-matrix = YCbCr 행렬(매트릭스)을 변경할 수 없음
+video-cannot-change-ycbcr-matrix = YCbCr 매트릭스를 변경할 수 없음
 
 video-invalid-keyframes-format = 잘못된 키 프레임 형식
 
 video-indexing-error-occurred = 색인 오류: { $arg1 }
 
-video-cannot-create-videosource = 영상 소스를 만들 수 없음.
+video-cannot-create-videosource = VideoSource를 만들지 못했습니다.
 
-video-cannot-convert-video-to-rgba = 영상을 RGBA로 변환할 수 없음
+video-cannot-convert-video-to-rgba = 영상을 RGBA로 변환하지 못했습니다
 
 # Title of the notice shown when Play cannot play the video
 video-play-video = 영상 재생
 
 video-no-video-is-open = 열린 영상이 없습니다.
 
-video-the-keyframes-file-could-not = 키 프레임 파일을 쓸 수 없습니다.
+video-the-keyframes-file-could-not = 키 프레임 파일을 쓰지 못했습니다.
 
-video-invalid-fps-value = 잘못된 FPS.
+video-invalid-fps-value = 잘못된 FPS 값입니다.
 
 video-no-video-open = 열린 영상 없음
 
@@ -326,12 +340,12 @@ video-aspect-ratio-017109bc = 가로 세로 비율: { $arg1 }
 video-no-subtitles-on-this-frame = 이 프레임에 자막 없음
 
 # Over the video: how long drawing the frame's subtitles took
-video-subtitles-drawn-in-ms = 자막 그리기 { $arg1 } ms
+video-subtitles-drawn-in-ms = 자막 그리기 { $arg1 }ms
 
 # Over the video: %1 events shown, %2 bitmaps libass drew, %3 their area in megapixels
 video-event-s-bitmap-s-mpx = 이벤트 { $arg1 }개, 비트맵 { $arg2 }개, { $arg3 } Mpx
 
-# Over the video: of the shown events, %1 use lur or e and %2 a drawing clip or iclip
+# Over the video: of the shown events, %1 use  lur or  e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = 흐림 { $arg1 }개, 벡터 클립 { $arg2 }개
 
 video-open-the-next-video-in = 이 폴더의 다음 영상을 여시겠습니까?
@@ -342,19 +356,19 @@ video-open = 열기
 
 video-align-to-video = 영상에 맞추기
 
-video-open-a-video-first = 먼저 영상을 여세요.
+video-open-a-video-first = 먼저 영상을 여십시오.
 
-video-select-a-line-to-align = 먼저 맞출 줄을 선택하세요.
+video-select-a-line-to-align = 먼저 맞출 줄을 선택하십시오.
 
-video-a-frame-of-the-video = 영상의 프레임 하나를 읽을 수 없습니다.
+video-a-frame-of-the-video = 영상 프레임을 읽지 못했습니다.
 
 video-the-subtitles-are-read-only = 자막이 읽기 전용입니다.
 
-video-click-a-point-that-keeps = 줄이 보여야 하는 동안 색이 유지되는 지점을 클릭하세요. 이 프레임 주변에서 그 색이 유지되는 모든 프레임에 줄의 시간이 맞춰집니다.
+video-click-a-point-that-keeps = 줄이 표시되어야 하는 동안 같은 색을 유지하는 지점을 클릭하십시오. 일치하는 인접 프레임에 줄의 시간이 맞춰집니다.
 
 video-video-frame = 영상 프레임
 
-video-arrow-keys-move-the-point-bc9cd0a2 = 화살표 키로 지점을 옮기고, Enter로 맞춥니다
+video-arrow-keys-move-the-point-bc9cd0a2 = 화살표 키로 지점을 옮기고 Enter로 맞춥니다
 
 video-point-x = 지점 X
 
@@ -364,9 +378,9 @@ video-colour-9778b73e = 색상 { $arg1 }
 
 video-tolerance = 허용 오차
 
-video-how-far-a-colour-may = 색이 얼마나 달라져도 같은 색으로 볼지, 0부터 255까지
+video-how-far-a-colour-may = 허용 색상 편차 (0–255)
 
-video-searching-frames-checked = 검색 중… 프레임 { $count }개 확인함
+video-searching-frames-checked = 검색 중… { $count }프레임 확인함
 
 video-align = 맞추기
 
@@ -376,40 +390,40 @@ video-unknown-timecodes-format = 알 수 없는 타임코드 형식
 
 video-malformed-timecodes-line = 잘못된 타임코드 줄
 
-video-must-have-at-least-two = 타임코드가 두 개 이상 있어야 합니다
+video-must-have-at-least-two = 타임코드 파일에는 항목이 두 개 이상 있어야 합니다
 
-video-timecode-file-exceeds-the-10000000 = 타임코드 파일이 10000000개 항목 제한을 넘습니다
+video-timecode-file-exceeds-the-10000000 = 타임코드 파일이 10,000,000개 항목 제한을 초과합니다
 
-video-timecodes-are-out-of-order = 타임코드의 순서가 맞지 않습니다
+video-timecodes-are-out-of-order = 타임코드 순서가 맞지 않습니다
 
 video-timecodes-are-all-identical = 타임코드가 모두 같습니다
 
-video-cannot-specify-frame-rate-for = 음수 프레임에는 프레임 레이트를 지정할 수 없습니다
+video-cannot-specify-frame-rate-for = 음수 프레임에는 프레임 속도를 설정할 수 없습니다
 
-video-end-frame-must-be-greater = 끝 프레임은 시작 프레임보다 크거나 같아야 합니다
+video-end-frame-must-be-greater = 종료 프레임은 시작 프레임보다 앞설 수 없습니다
 
-video-v1-timecode-range-exceeds-the = V1 타임코드 범위가 10000000 프레임 제한을 넘습니다
+video-v1-timecode-range-exceeds-the = V1 타임코드 범위가 10,000,000프레임 제한을 초과합니다
 
 video-fps-must-be-greater-than = FPS는 0보다 커야 합니다
 
-video-fps-must-not-be-greater = FPS는 1000보다 클 수 없습니다
+video-fps-must-not-be-greater = FPS는 1000을 초과할 수 없습니다
 
-video-override-ranges-must-not-overlap = 재정의 범위가 겹치면 안 됩니다
+video-override-ranges-must-not-overlap = 재정의 범위가 겹칠 수 없습니다
 
-video-timecode-exceeds-the-supported-timestamp = 타임코드가 지원되는 시간 범위를 넘습니다
+video-timecode-exceeds-the-supported-timestamp = 타임코드가 지원되는 타임스탬프 범위를 초과합니다
 
 # The full screen strip's current line: %1 its number, %2 its text
-video-line = { $arg1 }번째 줄: { $arg2 }
+video-line = { $arg1 }번 줄: { $arg2 }
 
 video-failed-to-parse-timecodes-file = 타임코드 파일을 해석하지 못했습니다: { $arg1 }
 
-video-could-not-open-the-timecodes = 타임코드 파일 { $arg1 }을(를) 열 수 없습니다
+video-could-not-open-the-timecodes = 타임코드 파일 { $arg1 }(을)를 열지 못했습니다
 
-video-the-timecodes-file-ends-before = 타임코드 파일이 영상보다 먼저 끝납니다({ $arg2 }개 중 { $arg1 }번째 프레임). 이후 프레임은 파일의 평균 프레임 레이트로 이어집니다.
+video-the-timecodes-file-ends-before = 타임코드 파일이 영상보다 먼저 끝납니다(프레임 { $arg1 }/{ $arg2 }). 나머지 프레임에는 파일의 평균 프레임 속도를 사용합니다.
 
 video-there-are-no-frame-times = 저장할 프레임 시간이 없습니다
 
-video-could-not-save-the-timecodes = 타임코드 파일 { $arg1 }을(를) 저장할 수 없습니다
+video-could-not-save-the-timecodes = 타임코드 파일 { $arg1 }(을)를 저장하지 못했습니다
 
 video-video-details = 영상 정보
 
@@ -435,17 +449,17 @@ video-close = 닫기
 
 video-track-colour = 색상 추적
 
-video-select-the-lines-to-track = 먼저 추적할 줄을 선택하세요.
+video-select-the-lines-to-track = 먼저 추적할 줄을 선택하십시오.
 
 video-the-clipboard-holds-no-after = 클립보드에 After Effects 추적 데이터가 없습니다.
 
-video-the-tracking-data-doesn-t-0a083b2b = 추적 데이터에 활성 줄의 프레임마다 한 행씩 있지 않습니다.
+video-the-tracking-data-doesn-t-0a083b2b = 추적 데이터가 활성 줄의 프레임 수와 일치하지 않습니다.
 
-video-selected-lines-to-frames-frames = 선택한 줄 { $count }개, { $arg1 }부터 { $arg2 }까지, { $arg3 }프레임. 프레임은 자막 없이 읽습니다.
+video-selected-lines-to-frames-frames = 선택한 줄 { $count }개, { $arg1 }–{ $arg2 }, { $arg3 }프레임. 프레임은 자막 없이 읽습니다.
 
 video-follow-tracking-data = 추적 데이터 따라가기
 
-video-moves-the-point-with-after-7ff38584 = 클립보드의 After Effects 추적 데이터로 지점을 옮깁니다. 활성 줄의 프레임마다 한 행씩입니다
+video-moves-the-point-with-after-7ff38584 = 클립보드의 After Effects 추적 데이터로 지점을 옮깁니다(활성 줄의 프레임당 한 행)
 
 video-after-effects-data-frames-from = 클립보드의 After Effects 데이터, { $count }프레임
 
@@ -453,7 +467,7 @@ video-alpha = 알파
 
 video-skip-repeated-colours = 반복되는 색상 건너뛰기
 
-video-a-frame-whose-value-is = 앞 프레임과 값이 같은 프레임은 { $arg1 }을(를) 쓰지 않습니다
+video-a-frame-whose-value-is = 앞 프레임과 값이 같으면 { $arg1 }(을)를 기록하지 않고 건너뜁니다
 
 video-sign-colour = 간판 색상
 
@@ -465,29 +479,29 @@ video-colour-on-each-frame = 프레임별 색상
 
 video-result = 결과
 
-video-reading-frame-of = { $arg2 }프레임 중 { $arg1 }번째 읽는 중…
+video-reading-frame-of = 프레임 { $arg1 }/{ $arg2 } 읽는 중…
 
-video-read-of-frames = { $arg2 }프레임 중 { $arg1 }프레임 읽음
+video-read-of-frames = { $arg1 }/{ $arg2 }프레임 읽음
 
 video-apply = 적용
 
 video-find-fade = 페이드 찾기
 
-video-select-a-line-first = 먼저 줄을 선택하세요.
+video-select-a-line-first = 먼저 줄을 선택하십시오.
 
-video-move-the-video-to-a = 영상을 간판이 완전히 보이는 줄의 프레임으로 옮기세요.
+video-move-the-video-to-a = 간판이 완전히 보이는 프레임으로 이동하십시오.
 
-video-the-tracking-data-doesn-t-cb65e4d0 = 추적 데이터에 줄의 프레임마다 한 행씩 있지 않습니다.
+video-the-tracking-data-doesn-t-cb65e4d0 = 추적 데이터가 줄의 프레임 수와 일치하지 않습니다.
 
-video-no-frame-up-to-this = 이 프레임까지 지점의 색상을 가진 프레임이 없어 페이드 인을 찾을 수 없습니다.
+video-no-frame-up-to-this = 이 프레임까지 지점 색상과 일치하는 프레임이 없어 페이드 인을 찾을 수 없습니다.
 
-video-the-point-keeps-its-colour = 지점이 줄 끝까지 색상을 유지해 페이드 아웃을 찾을 수 없습니다.
+video-the-point-keeps-its-colour = 줄 끝까지 지점 색상이 유지되어 페이드 아웃을 찾을 수 없습니다.
 
-video-line-to-frames-the-point = 줄 { $arg1 }, { $arg2 }부터 { $arg3 }까지, { $count }프레임. 이 프레임에서 지점의 색상이 완전히 보이는 색상입니다.
+video-line-to-frames-the-point = { $arg1 }번 줄 ({ $arg2 }–{ $arg3 }, { $count }프레임). 이 프레임의 지점 색상을 완전히 보이는 상태로 간주합니다.
 
 video-point = 지점
 
-video-moves-the-point-with-after-0a37482b = 클립보드의 After Effects 추적 데이터로 지점을 옮깁니다. 줄의 프레임마다 한 행씩입니다
+video-moves-the-point-with-after-0a37482b = 클립보드의 After Effects 추적 데이터로 지점을 옮깁니다(줄의 프레임당 한 행)
 
 video-find = 찾기
 
@@ -495,15 +509,23 @@ video-fade-in = 페이드 인
 
 video-fade-out = 페이드 아웃
 
-video-how-far-in-rgb-a = 프레임의 색상이 지점의 색상에서 RGB로 얼마나 떨어져도 보이는 것으로 칠지
+video-how-far-in-rgb-a = 보이는 것으로 간주할 지점 색상과의 최대 RGB 거리
 
-video-distance-from-the-colour-on = 프레임별 색상과의 거리
+video-distance-from-the-colour-on = 프레임별 색상 거리
 
 video-fade-in-ends-frame = 페이드 인 끝, 프레임 { $arg1 }
 
 video-fade-out-starts-frame = 페이드 아웃 시작, 프레임 { $arg1 }
 
-video-arrow-keys-move-the-point-5956a9e4 = 화살표 키로 지점을 옮기고, Enter로 적용합니다
+video-arrow-keys-move-the-point-5956a9e4 = 화살표 키로 지점을 옮기고 Enter로 적용합니다
+
+video-save-keyframes-file = 키 프레임 파일 저장
+
+video-keyframes-file-txt = 키 프레임 파일 (*.txt)
+
+video-there-are-no-keyframes-to = 저장할 키 프레임이 없습니다
+
+video-could-not-save-the-keyframes = 키 프레임 파일 { $arg1 }(을)를 저장하지 못했습니다
 
 # Jump to's bad input: %1 what was typed, %2 the time shown now
 video-not-a-time-or-frame = 시간이나 프레임이 아닙니다: { $arg1 }. { $arg2 } 또는 프레임 번호를 입력해 보십시오.
@@ -528,3 +550,15 @@ video-100 = 100%
 
 # A zoom level in the video zoom readout's menu
 video-200 = 200%
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitles-drawn-by = { $name }(으)로 자막을 그립니다.
+
+# Why “Next subtitle renderer” is off; libass is the renderer HikariSub always has
+video-only-libass-is-installed = 설치된 자막 렌더러가 libass뿐입니다.
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-installed = 자막 렌더러 { $name }(이)가 설치되어 있지 않아 대신 libass를 사용합니다.
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-loaded = 자막 렌더러 { $name }(을)를 불러오지 못해 대신 libass를 사용합니다.

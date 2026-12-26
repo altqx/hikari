@@ -47,11 +47,11 @@ main-window-find-next = 다음 찾기
 
 main-window-shift-times = 시간 이동…[&T]
 
-main-window-moves-line-times-by-the = 도입부, 종결부, 간격, 키 프레임 규칙에 따라 줄 시간을 옮깁니다
+main-window-moves-line-times-by-the = 도입부, 종결부, 간격, 키 프레임 규칙에 따라 줄 시간을 조정합니다
 
 main-window-timing-postprocessor = 타이밍 후처리기…[&P]
 
-main-window-go-to-start-time-of = 줄 시작 시간으로
+main-window-go-to-start-time-of = 줄 시작 시간으로 이동
 
 main-window-automation = 자동화[&A]
 
@@ -61,21 +61,21 @@ main-window-refresh-autoload-scripts = 자동 불러오기 스크립트 새로 �
 
 main-window-video = 영상[&V]
 
-main-window-open-video-35879ba2 = 영상 파일 열기…[&V]
+main-window-open-video-35879ba2 = 영상 열기…[&V]
 
-main-window-go-to-end-time-of = 종료 시간으로
+main-window-go-to-end-time-of = 줄 종료 시간으로 이동
 
-main-window-go-to-previous-keyframe = 이전 키 프레임
+main-window-go-to-previous-keyframe = 이전 키 프레임으로 이동
 
-main-window-go-to-next-keyframe = 다음 키 프레임
+main-window-go-to-next-keyframe = 다음 키 프레임으로 이동
 
 main-window-open-keyframes-34f85b9c = 키 프레임 열기
 
-main-window-run-the-last-loaded-script = 최근 스크립트 실행
+main-window-run-the-last-loaded-script = 마지막으로 불러온 스크립트 실행
 
-main-window-recently-opened-videos = 열었던 영상
+main-window-recently-opened-videos = 최근에 연 영상
 
-main-window-recently-opened-keyframes = 열었던 키 프레임
+main-window-recently-opened-keyframes = 최근에 연 키 프레임
 
 main-window-open-dummy-video-9e79762c = 더미 영상 열기
 
@@ -83,15 +83,15 @@ main-window-set-audio-position-to-video = 소리 위치를 영상 시간으로 �
 
 main-window-unload-video = 영상 닫기
 
-main-window-zoom-video = 영상 확대
+main-window-zoom-video = 영상 확대/축소
 
-main-window-reset-zoom-and-pan = 확대/축소 및 이동 초기화
+main-window-reset-zoom-and-pan = 확대/축소 및 이동 재설정
 
 main-window-a-udio = 소리[&U]
 
-main-window-open-audio-ad926a47 = 소리 파일 열기
+main-window-open-audio-ad926a47 = 소리 열기
 
-main-window-recently-opened-audio = 열었던 소리
+main-window-recently-opened-audio = 최근에 연 소리
 
 main-window-vie-w = 보기[&W]
 
@@ -141,7 +141,7 @@ main-window-find-previous = 이전 찾기
 
 main-window-style-manager = 스타일 관리[&M]
 
-main-window-carries-each-selected-line-s = 선택한 각 줄의 시간이 지정된 { $arg1 }를 같은 속도로 줄의 시작부터 끝까지 이어 갑니다
+main-window-carries-each-selected-line-s = 선택한 각 줄의 시간 지정 { $arg1 }(을)를 같은 속도로 줄 전체 길이까지 외삽합니다
 
 main-window-extrapolate-to-the-line = 줄 전체로 { $arg1 } 외삽
 
@@ -151,7 +151,7 @@ main-window-help-a6cacfd3 = 도움말[&H]
 
 main-window-check-for-updates-0f18dcf5 = 업데이트 확인[&U]
 
-main-window-shows-the-release-notes-of = 이전에 사용한 버전 이후의 릴리스 노트를 표시합니다
+main-window-shows-the-release-notes-of = 마지막 업데이트 이후 버전의 릴리스 노트를 표시합니다
 
 main-window-what-s-new-fd8b2ba2 = 새로운 기능[&N]
 
@@ -163,9 +163,9 @@ main-window-ok = 확인
 
 main-window-cancel = 취소
 
-main-window-1-step-steps-after-the = 단계 1개. 현재 단계 이후의 단계는 다시 실행할 수 있습니다.
+main-window-1-step-steps-after-the = 1단계. 이후 단계는 다시 실행할 수 있습니다.
 
-main-window-steps-steps-after-the-current = 단계 { $count }개. 현재 단계 이후의 단계는 다시 실행할 수 있습니다.
+main-window-steps-steps-after-the-current = { $count }단계. 이후 단계는 다시 실행할 수 있습니다.
 
 main-window-current-d91717a9 = { $arg1 }, 현재
 
@@ -173,33 +173,35 @@ main-window-go-to-step = 이 단계로 이동
 
 main-window-close = 닫기
 
-main-window-sort-by-start-time = 정렬 / 시작 시간
+main-window-sort-by-start-time = 시작 시간순 정렬
 
 main-window-hikarisub-b4616b51 = { $arg1 } - { $arg2 } - HikariSub
 
-main-window-sort-by-end-time = 정렬 / 종료 시간
+main-window-sort-by-end-time = 종료 시간순 정렬
 
-main-window-sort-by-styles = 정렬 / 스타일
+main-window-sort-by-styles = 스타일순 정렬
 
-main-window-sort-by-actor = 정렬 / 배우
+main-window-sort-by-actor = 배우순 정렬
 
-main-window-sort-by-effect = 정렬 / 효과
+main-window-sort-by-effect = 효과순 정렬
 
-main-window-sort-by-layer = 정렬 / 레이어
+main-window-sort-by-layer = 레이어순 정렬
 
 main-window-text = 글자
 
-main-window-sort-by-text = 정렬 / 글자
+main-window-sort-by-text = 글자순 정렬
 
 main-window-text-without-tags = 태그가 없는 글자
 
-main-window-sort-by-text-without-tags = 정렬 / 태그가 없는 글자
+main-window-sort-by-text-without-tags = 태그 없는 글자순 정렬
+
+main-window-no-line-changed = 바뀐 줄 없음
 
 main-window-open-folder = 폴더 열기…[&F]
 
 main-window-open = { $arg1 } 열기
 
-main-window-remove-subtitles-from-the-editor = 모든 자막을 삭제하고 "새 자막"으로 만들기
+main-window-remove-subtitles-from-the-editor = 편집기에서 자막 제거
 
 main-window-close-pro-ject = 프로젝트 닫기[&J]
 
@@ -207,21 +209,31 @@ main-window-imports-a-subtitle-track-from = Matroska 파일에서 자막 트랙�
 
 main-window-import-subtitles-from-mkv = MKV에서 자막 가져오기…
 
-main-window-turns-a-lyrics-file-into = 가사 파일을 열린 파일이나 새 파일의 줄로 바꿉니다
+main-window-turns-a-lyrics-file-into = 가사 파일을 열린 파일이나 새 파일의 줄로 변환합니다
 
 main-window-import-lyrics = 가사 가져오기…
 
-main-window-writes-a-copy-of-the = 문서의 사본을 다른 형식으로 씁니다
+main-window-writes-a-copy-of-the = 문서의 사본을 다른 형식으로 저장합니다
 
 main-window-export-as = 다른 형식으로 내보내기…[&E]
 
-main-window-opens-the-selected-autosave-from = 자동 저장 목록 열기
+main-window-convert-to-hss = .hss로 변환…[&V]
 
-main-window-loads-previously-loaded-files = 마지막으로 불러온 파일 열기
+main-window-shows-generated-lines = 템플릿, 노드 효과, 효과 블록, 모션에서 생성된 줄을 표시합니다. 끄면 원본 줄만 표시됩니다.
 
-main-window-loads-session-from-saved-session = 저장된 세션 파일에서 세션 불러오기
+main-window-turns-this-ass-into-a = 이 .ass 파일을 노래방, 효과, 메모, 그룹을 유지한 채 HikariSub Source 파일로 변환합니다.
 
-main-window-saves-session-to-file = 파일로 세션 저장
+main-window-mux-to-mkv = MKV로 먹싱…[&M]
+
+main-window-puts-the-video-and-these = 영상과 이 자막을 하나의 MKV 파일로 먹싱합니다
+
+main-window-opens-the-selected-autosave-from = 목록에서 자동 저장 파일을 엽니다
+
+main-window-loads-previously-loaded-files = 이전에 불러온 파일을 불러옵니다
+
+main-window-loads-session-from-saved-session = 저장된 세션 파일에서 세션을 불러옵니다
+
+main-window-saves-session-to-file = 파일로 세션을 저장합니다
 
 main-window-close-window = 창 닫기[&W]
 
@@ -229,23 +241,87 @@ main-window-history-ad218f7e = 기록
 
 main-window-selects-lines-by-expressions = 조건식으로 줄을 선택합니다
 
+main-window-moves-the-start-of-each-7ee4d3b2 = 선택한 각 줄의 시작 시간을 앞 키 프레임으로 이동합니다
+
+main-window-moves-the-start-of-each-6d74c2fe = 선택한 각 줄의 시작 시간을 종료 시간 이전 범위에서 뒤 키 프레임으로 이동합니다
+
+main-window-moves-the-end-of-each-085d1bec = 선택한 각 줄의 종료 시간을 시작 시간 이후 범위에서 앞 키 프레임으로 이동합니다
+
+main-window-moves-the-end-of-each-1c08a476 = 선택한 각 줄의 종료 시간을 뒤 키 프레임으로 이동합니다
+
+main-window-starts-each-selected-line-earlier = 선택한 줄의 시작을 이전 줄 종료 지점까지 도입부만큼 앞당깁니다
+
+main-window-add-lead-in = 도입부 추가
+
+main-window-starts-each-selected-line-later = 선택한 줄의 시작을 최소 1프레임은 남기고 도입부만큼 줄입니다
+
+main-window-remove-lead-in = 도입부 제거
+
+main-window-ends-each-selected-line-later = 선택한 줄의 종료를 다음 줄 시작 지점까지 종결부만큼 늘립니다
+
+main-window-add-lead-out = 종결부 추가
+
+main-window-ends-each-selected-line-earlier = 선택한 줄의 종료를 최소 1프레임은 남기고 종결부만큼 줄입니다
+
+main-window-remove-lead-out = 종결부 제거
+
+main-window-ends-the-line-before-the = 활성 줄 앞의 줄을 활성 줄 시작 시간에 맞춥니다
+
+main-window-starts-the-line-after-the = 활성 줄 뒤의 줄을 활성 줄 종료 시간에 맞춥니다
+
+main-window-steps-through-the-lines-one = 제안된 시작 및 종료 시간과 함께 줄을 한 줄씩 차례로 확인합니다
+
+main-window-timing-assistant = 타이밍 도우미
+
+main-window-applies-the-timing-assistant-s = 타이밍 도우미의 제안을 활성 줄에 적용하고 다음 줄로 이동합니다
+
 main-window-builds-glow-border-and-shadow = 선택한 줄 아래에 글로우, 테두리, 그림자 레이어를 만듭니다
 
 main-window-blur-and-glow-layers = 흐림 및 글로우 레이어…[&B]
 
-main-window-builds-the-layers-again-with = ‘흐림 및 글로우 레이어’가 마지막으로 쓴 값으로 레이어를 다시 만듭니다
+main-window-builds-the-layers-again-with = 마지막 흐림 및 글로우 레이어 설정으로 레이어를 다시 만듭니다
 
 main-window-build-layers-with-the-last = 마지막 값으로 레이어 만들기[&L]
 
+main-window-t-ypesetting-graph = 식자 그래프…[&Y]
+
+main-window-generated-lines = 생성된 줄[&G]
+
+main-window-show-generated-lines = 생성된 줄 표시[&S]
+
+main-window-copy-effect = 효과 복사[&C]
+
+main-window-paste-effect = 효과 붙여 넣기[&P]
+
+main-window-copies-what-makes-the-lines = 활성 줄의 효과나 모션, 또는 노래방 줄의 스타일·템플릿·노드 효과를 복사합니다
+
+main-window-gives-the-selected-lines = 선택한 줄의 효과를 복사한 효과로 교체합니다
+
+main-window-bake-all = 모두 굽기[&B]
+
+main-window-reroll-all = 모두 다시 뽑기[&R]
+
+main-window-update-rules = 규칙 업데이트…[&U]
+
+main-window-run-templates = 템플릿 실행[&T]
+
+main-window-bakes-every-generated-line = 생성된 모든 줄을 편집 가능한 일반 줄로 바꾸고 원본에서 다시 생성되지 않게 합니다
+
+main-window-rerolls-every-generated-line = 무작위 생성된 모든 줄을 새 무작위 값으로 다시 생성합니다
+
+main-window-updates-the-rules = 이 파일의 규칙 수준을 현재 버전으로 업데이트합니다
+
+main-window-runs-the-templates = 이 파일의 노래방 템플릿을 다시 실행합니다(미승인 코드는 실행 전 확인)
+
 main-window-notes-from-a-qc-pass = QC 검토 메모를 파일에 저장하고 메모가 가리키는 줄을 표시합니다
 
-main-window-changes-the-frame-rate-of = 자막 시간의 프레임 속도를 바꿉니다
+main-window-changes-the-frame-rate-of = 자막 시간의 프레임 속도를 변경합니다
 
-main-window-set-new-fps = 새 프레임 속도 설정…
+main-window-set-new-fps = 새 FPS 설정…
 
-main-window-set-fps-from-video = 영상에서 프레임 속도 설정
+main-window-set-fps-from-video = 영상에서 FPS 설정
 
-main-window-recently-opened-timecodes = 열었던 타임코드
+main-window-recently-opened-timecodes = 최근에 연 타임코드
 
 main-window-close-timecodes = 타임코드 닫기
 
@@ -253,7 +329,7 @@ main-window-follows-a-picked-point-s = 선택한 지점의 색상을 선택한 �
 
 main-window-track-colour-1772a16c = 색상 추적…
 
-main-window-finds-where-the-active-line = 선택한 지점에서 활성 줄의 간판이 나타나고 사라지는 곳을 찾아 { $arg1 }을(를) 씁니다
+main-window-finds-where-the-active-line = 선택한 지점에서 활성 줄의 간판이 나타나고 사라지는 곳을 찾아 { $arg1 }(을)를 씁니다
 
 main-window-find-fade-c7c24523 = 페이드 찾기…
 
@@ -277,11 +353,11 @@ main-window-following-lines-end-at-video = 뒤따르는 줄, 끝을 영상에
 
 main-window-tracking = 추적
 
-main-window-applies-after-effects-motion-data = Mocha나 Blender에서 만든 After Effects 모션 데이터를 선택한 줄에 적용하여 프레임마다 줄을 하나씩 만듭니다
+main-window-applies-after-effects-motion-data = Mocha나 Blender의 After Effects 모션 데이터를 선택한 줄에 적용합니다(프레임당 한 줄)
 
 main-window-apply-motion-data = 모션 데이터 적용…
 
-main-window-applies-power-pin-tracking-data = 선택한 줄에 Power-Pin 추적 데이터를 적용하여 프레임마다 줄을 하나씩 만듭니다
+main-window-applies-power-pin-tracking-data = Power-Pin 추적 데이터를 선택한 줄에 적용합니다(프레임당 한 줄)
 
 main-window-find-fade-1aa64c93 = 페이드 찾기
 
@@ -289,41 +365,47 @@ main-window-track-colour-e0d91193 = 색상 추적
 
 main-window-reload-video = 영상 다시 불러오기
 
-main-window-puts-the-tracked-lines-of = 선택 영역의 추적한 줄을 원래 만들어진 줄로 되돌립니다
+main-window-puts-the-tracked-lines-of = 선택한 추적 줄을 원래 줄로 복원합니다
 
 main-window-revert-motion-data = 모션 데이터 되돌리기
 
-main-window-copies-the-selected-frame-by = 프레임 단위로 나뉜 선택한 줄의 위치, 크기, 회전을 모션 데이터로 복사합니다
+main-window-copies-the-selected-frame-by = 선택한 프레임별 줄의 위치, 크기, 회전을 모션 데이터로 복사합니다
 
 main-window-copy-motion-data-from-lines = 줄에서 모션 데이터 복사
 
-main-window-copies-the-selected-lines-perspective = 선택한 줄의 원근 평면을 Power-Pin 데이터로 복사하여 프레임마다 사각형을 하나씩 만듭니다
+main-window-copies-the-selected-lines-perspective = 선택한 줄의 원근 평면을 Power-Pin 데이터로 복사합니다(프레임당 사각형 하나)
 
-main-window-fits-the-selected-frame-by = 프레임 단위로 나뉜 선택한 줄의 움직임을 근사하여 프레임을 더 이어 갑니다
+main-window-fits-the-selected-frame-by = 선택한 프레임별 추적 줄의 움직임을 외삽하여 연장합니다
 
 main-window-extend-tracked-lines = 추적한 줄 연장…
 
 main-window-render-cost = 렌더링 비용
 
-main-window-gives-the-active-line-the = 활성 줄에 소리 선택 영역을 적용하고, 이전 줄은 선택 영역이 시작하는 곳에서 끝냅니다
+# Video menu: goes to the next installed subtitle renderer (libass, vsfiltermod_textsub), and after the last one to the first
+main-window-next-subtitle-renderer = 다음 자막 렌더러
+
+# The status bar’s help for “Next subtitle renderer”
+main-window-draws-the-subtitles-with-the = 설치된 다음 렌더러로 영상에 자막을 그립니다
+
+main-window-gives-the-active-line-the = 활성 줄에 소리 선택 영역을 적용하고 이전 줄을 그 시작 시간에서 끝냅니다
 
 main-window-untagged-video = 태그 없는 영상
 
 main-window-the-video-doesn-t-say = 영상에 사용하는 색상 매트릭스가 명시되어 있지 않습니다.
 
-main-window-hikarisub-guesses-but-other-players = HikariSub은 { $arg1 }(으)로 추정하지만 다른 플레이어는 다르게 추정할 수 있으므로, 영상의 색상과 그에 맞춘 자막 색상이 플레이어마다 다르게 보일 수 있습니다. 모든 플레이어에서 똑같이 보이도록 영상에 색상 매트릭스 태그를 지정하십시오.
+main-window-hikarisub-guesses-but-other-players = HikariSub은 { $arg1 }(으)로 가정하지만 다른 플레이어는 다르게 추정할 수 있어 영상과 자막 색상이 달라질 수 있습니다. 일관된 재생을 위해 영상에 색상 매트릭스 태그를 지정하십시오.
 
 main-window-hdr-or-wide-gamut-video = HDR 또는 광색역 영상
 
 main-window-the-video-has-hdr-or = 영상이 HDR 또는 광색역 색상을 사용합니다.
 
-main-window-ordinary-subtitles-work-on-it = 일반 자막은 문제없이 쓸 수 있지만, 자막 색상을 영상 색상과 일치시킬 수는 없습니다.
+main-window-ordinary-subtitles-work-on-it = 일반 자막은 정상적으로 작동하지만 자막 색상을 영상 색역에 맞출 수는 없습니다.
 
 main-window-set-the-ycbcr-matrix = YCbCr 매트릭스를 설정하시겠습니까?
 
 main-window-the-subtitles-have-no-ycbcr = 자막에 YCbCr 매트릭스가 없습니다.
 
-main-window-if-they-are-for-this-4321a742 = 이 영상용 자막이면 영상 값({ $arg1 })으로 설정하십시오. 다른 영상용이면 그 영상을 열 때까지 설정하지 마십시오.
+main-window-if-they-are-for-this-4321a742 = 이 영상용 자막이면 영상의 매트릭스({ $arg1 })를 사용하십시오. 아니면 맞는 영상을 열 때까지 비워 두십시오.
 
 main-window-leave-unset = 설정 안 함
 
@@ -333,9 +415,9 @@ main-window-ycbcr-matrix-mismatch = YCbCr 매트릭스 불일치
 
 main-window-the-video-s-ycbcr-matrix = 영상의 YCbCr 매트릭스({ $arg1 })가 자막의 매트릭스({ $arg2 })와 다릅니다.
 
-main-window-if-this-video-s-colours-5c4dd57e = 이 영상의 색상이 자막을 만든 원래 영상의 색상과 같아 보이면 자막의 매트릭스를 영상 값으로 설정하십시오. 자막의 색상을 { $arg1 } 영상에 맞췄다면 이 영상에서도 같아 보이도록 색상을 변환하십시오.
+main-window-if-this-video-s-colours-5c4dd57e = 이 영상의 색상이 원본 영상과 같다면 자막의 매트릭스를 영상에 맞게 업데이트하십시오. 자막을 { $arg1 } 영상에 맞춰 색상을 지정했다면 여기에서도 같아 보이도록 색상을 변환하십시오.
 
-main-window-if-this-video-s-colours-97eedc29 = 이 영상의 색상이 자막을 만든 원래 영상의 색상과 같아 보이면 자막의 매트릭스를 영상 값으로 설정하십시오.
+main-window-if-this-video-s-colours-97eedc29 = 이 영상의 색상이 원본 영상과 같다면 자막의 매트릭스를 영상에 맞게 업데이트하십시오.
 
 main-window-keep = { $arg1 } 유지
 
@@ -345,7 +427,7 @@ main-window-set-the-layout-resolution = 레이아웃 해상도를 설정하시�
 
 main-window-the-subtitles-have-no-layout = 자막에 레이아웃 해상도가 없습니다.
 
-main-window-if-they-are-for-this-79dfc5f4 = 이 영상용 자막이면 영상 값({ $arg1 })으로 설정하십시오. 오래된 파일이면 그 파일을 만든 영상의 해상도로 설정하십시오. 대개 스크립트 해상도({ $arg2 })와 같습니다.
+main-window-if-they-are-for-this-79dfc5f4 = 이 영상용 자막이면 영상 해상도({ $arg1 })를 사용하십시오. 오래된 파일이면 제작 당시 해상도(대개 스크립트 해상도 { $arg2 })를 사용하십시오.
 
 main-window-set-to-the-video-s = 영상 값({ $arg1 })으로 설정
 
@@ -357,13 +439,13 @@ main-window-the-video-is-and-the = 영상 해상도는 { $arg1 }이고 자막의
 
 main-window-their-aspect-ratios-differ-set = 가로 세로 비율이 다릅니다. 레이아웃 해상도를 영상 값으로 설정하시겠습니까?
 
-main-window-this-is-usually-fine-if = 대개는 문제없습니다. 자막에 아직 이렇다 할 서식이 없고 이 영상에서 서식을 지정할 예정이면 레이아웃 해상도를 영상 값으로 설정하십시오.
+main-window-this-is-usually-fine-if = 대개는 문제없습니다. 아직 자막 서식을 지정하지 않았고 이 영상에서 식자를 할 예정이라면 레이아웃 해상도를 영상에 맞추십시오.
 
 main-window-inserts-a-hard-space-at = 줄 편집기의 커서 위치에 고정 공백({ $arg1 })을 삽입합니다
 
 main-window-insert-hard-space = 고정 공백 삽입
 
-main-window-moves-the-selected-lines-start = 선택한 줄의 시작 및 끝 시간을 프레임의 가운데로 옮겨, 나중에 시간 단위로 이동해도 온전한 프레임에 머무르게 합니다
+main-window-moves-the-selected-lines-start = 이후 시간 이동 시 프레임 정렬이 유지되도록 선택한 줄의 시작 및 종료 시간을 프레임 가운데로 맞춥니다
 
 main-window-centre-times-within-frames = 프레임 안에서 시간 가운데 맞추기
 
@@ -387,19 +469,19 @@ main-window-opens-audio-from-video = 영상에서 소리 열기
 
 main-window-copies-the-karaoke-timing-of = 로마자 줄의 노래방 타이밍을 해당 한자 줄에 복사합니다
 
-main-window-walks-through-the-settings-most = 대부분의 사용자가 먼저 바꾸는 설정을 차례로 안내합니다
+main-window-walks-through-the-settings-most = 대부분의 사용자가 처음에 바꾸는 설정을 차례로 안내합니다
 
 main-window-opens-the-user-guide-in = 기본 브라우저에서 사용자 가이드를 엽니다
 
 main-window-user-guide = 사용자 가이드[&G]
 
-main-window-opens-the-folder-that-holds = 설정, 스크립트, 사전, 프리셋이 있는 폴더를 엽니다
+main-window-opens-the-folder-that-holds = 설정, 스크립트, 사전, 프리셋이 들어 있는 폴더를 엽니다
 
 main-window-open-user-folder = 사용자 폴더 열기[&F]
 
-main-window-enjoying-hikarisub = HikariSub가 마음에 드시나요?
+main-window-enjoying-hikarisub = HikariSub이 마음에 드십니까?
 
-main-window-a-star-on-github-helps = GitHub에서 별표를 주시면 다른 사람들이 찾는 데 도움이 됩니다.
+main-window-a-star-on-github-helps = GitHub에 별표를 주시면 다른 사람들이 찾는 데 도움이 됩니다.
 
 main-window-star-on-github = GitHub에서 별표 주기
 
@@ -417,9 +499,9 @@ main-window-opens-a-form-for-a = GitHub에 올릴 버그, 기능 요청 또는 �
 
 main-window-checks-whether-a-newer-version = 새 버전이 있는지 확인합니다
 
-main-window-shows-program-info = 프로그램 정보 보기
+main-window-shows-program-info = 프로그램 정보를 표시합니다
 
-main-window-shows-credits = 만든 사람들 보기
+main-window-shows-credits = 만든 사람들을 표시합니다
 
 main-window-log = 로그
 
@@ -427,7 +509,7 @@ main-window-check-for-updates-7322f65c = 업데이트 확인
 
 main-window-you-already-have-the-latest = 이미 최신 버전을 사용 중입니다
 
-main-window-cannot-check-for-updates = 업데이트를 확인할 수 없음
+main-window-cannot-check-for-updates = 업데이트를 확인하지 못했습니다
 
 main-window-a-new-version-is-available = 새 버전을 사용할 수 있습니다
 
@@ -445,7 +527,7 @@ main-window-you-installed-hikarisub-from-the = HikariSub을 AUR에서 설치했�
 
 main-window-command = 명령
 
-main-window-copied = 복사함
+main-window-copied = 복사됨
 
 main-window-downloading = 다운로드 중… { $arg1 }%
 
@@ -475,35 +557,35 @@ main-window-report-an-issue-9ef896df = 문제 보고
 
 main-window-credits-8487f941 = 만든 사람들
 
-main-window-the-update-to-hikarisub-could = HikariSub { $arg1 } 업데이트를 설치하지 못했습니다(오류 { $arg2 }).
+main-window-the-update-to-hikarisub-could = HikariSub { $arg1 }(을)를 설치하지 못했습니다(오류 { $arg2 }).
 
-main-window-hikarisub-was-not-installed-its = HikariSub { $arg1 } 설치가 완료되지 않았습니다. 설치 프로그램이 끝나지 않았습니다. 다른 관리자 계정이 승인했다면 그 계정에 이유가 전달되었습니다.
+main-window-hikarisub-was-not-installed-its = 설치 프로그램이 완료되지 않아 HikariSub { $arg1 }(이)가 설치되지 않았습니다. 다른 관리자 계정에서 승인했다면 해당 계정에서 세부 정보를 확인하십시오.
 
-main-window-cannot-write-the-update-to = 업데이트를 { $arg1 }에 쓸 수 없음
+main-window-cannot-write-the-update-to = 업데이트를 { $arg1 }에 쓰지 못했습니다
 
-main-window-cannot-download-the-update = 업데이트를 다운로드할 수 없음: { $arg1 }
+main-window-cannot-download-the-update = 업데이트를 다운로드하지 못했습니다: { $arg1 }
 
-main-window-the-downloaded-update-does-not = 다운로드한 업데이트가 체크섬과 일치하지 않아 삭제했습니다.
+main-window-the-downloaded-update-does-not = 다운로드한 업데이트가 체크섬 검사에 실패해 삭제되었습니다.
 
-main-window-the-download-of-hikarisub-changed = 다운로드한 HikariSub { $arg1 } 파일이 변경되었거나 사라져 설치하지 않았습니다. 다음 확인 때 다시 다운로드합니다.
+main-window-the-download-of-hikarisub-changed = 다운로드한 HikariSub { $arg1 } 파일이 변경되었거나 사라져 설치하지 않았습니다. 다음 확인 시 다시 다운로드합니다.
 
-main-window-hikarisub-is-installed-for-all = HikariSub이 관리자 권한 없이 변경할 수 있는 폴더에 모든 사용자용으로 설치되어 있어 HikariSub { $arg1 }(을)를 자동으로 설치하지 않았습니다. 설치하려면 { $arg2 }(을)를 실행하십시오.
+main-window-hikarisub-is-installed-for-all = 공유 설치 폴더에 관리자 권한 없이 쓸 수 있어 HikariSub { $arg1 }(을)를 자동으로 설치하지 않았습니다. 수동으로 설치하려면 { $arg2 }(을)를 실행하십시오.
 
-main-window-the-installer-of-hikarisub-could = HikariSub { $arg1 } 설치 프로그램을 시작하지 못했습니다. 설치하려면 { $arg2 }(을)를 실행하십시오.
+main-window-the-installer-of-hikarisub-could = HikariSub { $arg1 } 설치 프로그램을 시작하지 못했습니다. 수동으로 설치하려면 { $arg2 }(을)를 실행하십시오.
 
-main-window-hikarisub-could-not-be-checked = HikariSub { $arg1 }(을)를 GitHub의 릴리스와 대조하지 못해 설치하지 않았습니다. 다음에 종료할 때 다시 시도합니다.
+main-window-hikarisub-could-not-be-checked = GitHub 릴리스와 대조해 HikariSub { $arg1 }(을)를 검증하지 못해 설치하지 않았습니다. 다음에 종료할 때 HikariSub이 다시 시도합니다.
 
-main-window-cannot-keep-a-copy-of = { $arg1 }의 사본을 보관할 수 없어 업데이트를 설치하지 않았습니다.
+main-window-cannot-keep-a-copy-of = { $arg1 }(을)를 백업하지 못해 업데이트를 설치하지 않았습니다.
 
-main-window-cannot-replace-so-the-update = { $arg1 }(을)를 교체할 수 없어 업데이트를 설치하지 않았습니다.
+main-window-cannot-replace-so-the-update = { $arg1 }(을)를 교체하지 못해 업데이트를 설치하지 않았습니다.
 
-main-window-hikarisub-did-not-start-so = HikariSub { $arg1 }(이)가 시작되지 않아 이전 버전으로 되돌렸습니다.
+main-window-hikarisub-did-not-start-so = HikariSub { $arg1 }(이)가 시작되지 않아 이전 버전을 복원했습니다.
 
-main-window-the-downloaded-hikarisub-package-did = 다운로드한 HikariSub { $arg1 } 패키지가 검사를 통과하지 못해 설치하지 않았습니다.
+main-window-the-downloaded-hikarisub-package-did = 다운로드한 HikariSub { $arg1 } 패키지가 검증에 실패해 설치되지 않았습니다.
 
-main-window-hikarisub-was-not-installed-because = 패키지 관리자가 사용 중이어서 HikariSub { $arg1 }(을)를 설치하지 않았습니다. 다음에 종료할 때 설치합니다.
+main-window-hikarisub-was-not-installed-because = 패키지 관리자가 사용 중이어서 HikariSub { $arg1 }(이)가 설치되지 않았습니다. 다음에 종료할 때 다시 시도합니다.
 
-main-window-the-package-manager-could-not = 패키지 관리자가 HikariSub { $arg1 }(을)를 설치하지 못했습니다(오류 { $arg2 }). 파일 위치: { $arg3 }.
+main-window-the-package-manager-could-not = 패키지 관리자가 HikariSub { $arg1 }(을)를 설치하지 못했습니다(오류 { $arg2 }). 패키지 파일: { $arg3 }.
 
 main-window-installer = 설치 프로그램
 
@@ -563,15 +645,15 @@ main-window-changes-since-version-the-one = 이전에 사용한 버전 { $arg1 }
 
 main-window-fetching-the-release-notes = 릴리스 노트를 가져오는 중…
 
-main-window-cannot-fetch-the-release-notes = 릴리스 노트를 가져올 수 없음
+main-window-cannot-fetch-the-release-notes = 릴리스 노트를 가져오지 못했습니다
 
 main-window-no-release-notes-for-this = 이 버전의 릴리스 노트 없음
 
 main-window-no-release-notes-yet = 아직 릴리스 노트 없음
 
-main-window-hikarisub-tries-again-at-the = HikariSub이 다음 시작 때 다시 시도합니다.
+main-window-hikarisub-tries-again-at-the = HikariSub이 다음에 시작할 때 다시 시도합니다.
 
-main-window-hikarisub-fetches-the-release-notes = HikariSub은 “자동으로 업데이트 확인”이 켜져 있을 때만 릴리스 노트를 가져옵니다.
+main-window-hikarisub-fetches-the-release-notes = “자동으로 업데이트 확인”이 켜져 있을 때만 릴리스 노트를 가져옵니다.
 
 main-window-open-the-log = 로그 열기
 
@@ -649,7 +731,7 @@ main-window-installing-hikarisub = HikariSub { $arg1 } 설치 중…
 
 main-window-installing-update = 업데이트 설치 중…
 
-main-window-enter-your-password-when-the = 시스템에서 요청하면 암호를 입력하십시오. 설치가 끝나면 HikariSub이 다시 시작됩니다.
+main-window-enter-your-password-when-the = 요청 시 암호를 입력하십시오. 설치가 끝나면 HikariSub이 다시 시작됩니다.
 
 main-window-help-6d7d018d = 도움말
 
@@ -659,19 +741,27 @@ main-window-moved-to-the-old-file = { $arg1 }(이)가 { $arg2 }(으)로 옮겨�
 
 main-window-line-column = { $arg1 }, { $arg2 }번째 줄, { $arg3 }번째 열
 
-main-window-could-not-be-read-so-c40a5a0d = { $arg1 }(을)를 읽을 수 없어 지금은 해당 목록을 기본값으로 사용합니다. HikariSub은 이 파일을 덮어쓰지 않습니다.
+main-window-could-not-be-read-so-c40a5a0d = { $arg1 }(을)를 읽지 못했습니다. 파일을 덮어쓰지 않고 당분간 기본값을 사용합니다.
 
-main-window-could-not-be-read-so-a8394731 = { $arg1 }(을)를 읽을 수 없어 해당 목록을 기본값으로 되돌렸습니다. 파일은 { $arg2 }(으)로 보관됩니다. 다시 사용하려면 HikariSub이 닫혀 있을 때 파일을 고친 다음 원래 이름으로 되돌리십시오.
+main-window-could-not-be-read-so-a8394731 = { $arg1 }(을)를 읽지 못해 기본값으로 재설정했습니다. 원본은 { $arg2 }(으)로 저장했습니다. 복원하려면 HikariSub을 종료하고 파일을 수정한 뒤 원래 이름으로 되돌리십시오.
 
-main-window-could-not-be-read-so-fb9e1bb3 = { $arg1 }(을)를 읽을 수 없어 { $arg2 }(으)로 보관하고 새 파일을 저장했습니다.
+main-window-could-not-be-read-so-fb9e1bb3 = { $arg1 }(을)를 읽지 못했습니다. 백업을 { $arg2 }(으)로 보관하고 새 파일을 만들었습니다.
 
 main-window-user-folder = 사용자 폴더
 
-main-window-your-settings-and-files-moved = 설정과 파일이 { $arg1 }(으)로 옮겨졌습니다. 도움말 > 사용자 폴더 열기로 열 수 있습니다.
+main-window-your-settings-and-files-moved = 설정과 파일이 { $arg1 }(으)로 옮겨졌습니다. 도움말 › 사용자 폴더 열기에서 열 수 있습니다.
 
-main-window-item-s-stayed-where-they = 사용자 폴더에 이미 있어서 항목 { $count }개는 원래 위치에 남았습니다.
+main-window-item-s-stayed-where-they = 사용자 폴더에 이미 있어 항목 { $count }개는 원래 위치에 남았습니다.
 
-main-window-the-old-dependencycontrol-stayed-behind = 이전 DependencyControl은 옮기지 않았습니다. HikariSub에 더 새로운 버전이 포함되어 있습니다.
+main-window-earlier-settings-came-late = 새 설정이 이미 있어 이전 설정을 사용하지 않았습니다. 이전 설정을 사용하려면 HikariSub을 종료하고 { $arg1 }의 settings.toml을 삭제하십시오.
+
+main-window-earlier-settings-not-moved = HikariSub은 설정을 { $arg1 }에 저장합니다. 이전 버전의 설정은 { $arg2 }에 남아 있습니다. 사용하려면 HikariSub을 종료하고 hikari.ini를 복사한 뒤 settings.toml을 삭제하십시오.
+
+main-window-items-could-not-be-moved = 항목 { $count }개를 옮기지 못했습니다. HikariSub이 다음에 시작할 때 다시 시도합니다.
+
+main-window-linked-scripts-stayed = 심볼릭 링크이므로 스크립트 폴더 { $count }개를 원래 자리에 두었습니다.
+
+main-window-the-old-dependencycontrol-stayed-behind = HikariSub에 더 새로운 버전이 기본 제공되므로 이전 DependencyControl은 남겨 두었습니다.
 
 main-window-moved-from = 옮겨 온 위치: { $arg1 }
 
@@ -679,35 +769,47 @@ main-window-not-moved = 옮기지 않음: { $arg1 }
 
 main-window-left-behind = 남겨 둠: { $arg1 }
 
-main-window-this-portable-copy-keeps-its = 이 포터블 사본은 설정을 { $arg1 }에 보관합니다. 이전 버전의 설정은 아직 { $arg2 }에 있습니다. 사용하려면 HikariSub을 종료하고 그곳에서 hikari.ini를 복사한 다음 여기 있는 settings.toml을 삭제하십시오.
+main-window-this-portable-copy-keeps-its = 이 포터블 사본은 설정을 { $arg1 }에 저장합니다. 이전 버전의 설정은 { $arg2 }에 남아 있습니다. 사용하려면 HikariSub을 종료하고 hikari.ini를 복사한 뒤 settings.toml을 삭제하십시오.
 
-main-window-kept-your-changed-the-new = 변경한 { $arg1 }(을)를 유지했습니다. 새 기본 제공 버전으로 덮어쓰지 않았습니다.
+main-window-this-portable-copy-found-others = 이 포터블 사본은 설정을 { $arg1 }에 저장합니다. { $arg2 }에서 기존 설정을 찾았지만 자동으로 복사하지는 않았습니다. 사용하려면 HikariSub을 종료하고 원하는 파일을 복사하십시오.
 
-main-window-could-not-copy-the-bundled = 기본 제공 { $arg1 }(을)를 사용자 폴더에 복사할 수 없습니다.
+main-window-kept-your-changed-the-new = 기본 제공 버전으로 덮어쓰지 않고 수정한 { $arg1 }(을)를 유지했습니다.
 
-main-window-removed-bundled-file-s-this = 이 버전에 더 이상 포함되지 않는 기본 제공 파일 { $count }개를 제거했습니다.
+main-window-could-not-copy-the-bundled = 기본 제공 { $arg1 }(을)를 사용자 폴더에 복사하지 못했습니다.
+
+main-window-removed-bundled-file-s-this = 더 이상 사용되지 않는 기본 제공 파일 { $count }개를 제거했습니다.
 
 main-window-copied-bundled-file-s-into = 기본 제공 파일 { $count }개를 사용자 폴더에 복사했습니다.
 
-main-window-your-settings-moved-from-hikari = 설정이 hikari.ini에서 settings.toml, hotkeys.toml, state.json으로 옮겨졌습니다. 이전 파일은 hikari.ini.old로 보관됩니다.
+main-window-your-settings-moved-from-hikari = hikari.ini의 설정을 settings.toml, hotkeys.toml, state.json으로 이전했습니다. 백업은 hikari.ini.old로 보관했습니다.
 
-main-window-could-not-be-read-so-0a519615 = { $arg1 }(을)를 읽을 수 없어 지금은 해당 설정을 기본값으로 사용합니다. HikariSub은 이 파일을 덮어쓰지 않습니다.
+main-window-could-not-be-read-so-0a519615 = { $arg1 }(을)를 읽지 못했습니다. 파일을 덮어쓰지 않고 당분간 기본 설정을 사용합니다.
 
-main-window-could-not-be-read-so-c892bb1b = { $arg1 }(을)를 읽을 수 없어 해당 설정을 기본값으로 되돌렸습니다. 파일은 { $arg2 }(으)로 보관됩니다. 다시 사용하려면 HikariSub이 닫혀 있을 때 파일을 고친 다음 원래 이름으로 되돌리십시오.
+main-window-could-not-be-read-so-c892bb1b = { $arg1 }(을)를 읽지 못해 설정을 기본값으로 재설정했습니다. 원본은 { $arg2 }(으)로 저장했습니다. 복원하려면 HikariSub을 종료하고 파일을 수정한 뒤 원래 이름으로 되돌리십시오.
 
 main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 
 main-window-fix-minor-errors-was-removed = 사소한 오류 수정 기능이 제거되었습니다. 규칙은 { $arg1 }에 그대로 남아 있지만 사용되지 않습니다.
 
-main-window-times-the-active-line-to = 선택한 지점이 색을 유지하는, 영상 프레임 주변의 프레임에 맞춰 활성 줄의 시간을 정합니다
+main-window-times-the-active-line-to = 선택한 지점이 색상을 유지하는 연속 프레임에 맞춰 활성 줄의 시간을 정합니다
 
 main-window-align-to-video-d03083a1 = 영상에 맞추기
 
+main-window-project = 프로젝트
+
 main-window-yours = 내 항목
+
+main-window-save-eb22fb70 = 저장
+
+main-window-in-the-project = 프로젝트의 { $arg1 }
 
 main-window-in-yours = 내 항목의 { $arg1 }
 
+main-window-save-to-project = 프로젝트에 저장
+
 main-window-save-to-yours = 내 항목에 저장
+
+main-window-where-to-save = 저장할 위치
 
 main-window-open-subtitles = 자막 열기…[&O]
 
@@ -785,7 +887,7 @@ main-window-play-or-pause = 재생 또는 일시 정지[&P]
 
 main-window-video-details = 영상 정보
 
-main-window-open-audio-3fbfe0dd = 소리 파일 열기…[&O]
+main-window-open-audio-3fbfe0dd = 소리 열기…[&O]
 
 main-window-open-audio-from-video = 영상에서 소리 열기[&V]
 
@@ -793,7 +895,7 @@ main-window-close-audio = 소리 닫기[&C]
 
 main-window-reload-audio = 소리 다시 불러오기[&R]
 
-main-window-set-audio-mark-to-video = 소리 표시선을 영상 시간으로 설정
+main-window-set-audio-mark-to-video = 소리 표시를 영상 시간으로 설정
 
 main-window-apply-the-audio-selection-and = 소리 선택 영역을 적용하고 이전 줄을 그 위치에서 끝내기
 
@@ -837,17 +939,19 @@ main-window-opens-a-video-file = 영상 파일을 엽니다
 
 main-window-opens-a-folder-as-a = 폴더를 프로젝트로 엽니다
 
+main-window-finds-a-recent-or-project = 최근 파일이나 프로젝트 파일, 명령, 줄, 시간, 스타일 또는 패널을 찾습니다
+
 main-window-lists-the-subtitle-files-opened = 최근에 연 자막 파일 목록을 표시합니다
 
-main-window-recently-opened-subtitles = 열었던 자막[&R]
+main-window-recently-opened-subtitles = 최근에 연 자막[&R]
 
-main-window-opens = { $arg1 }을(를) 엽니다
+main-window-opens = { $arg1 }(을)를 엽니다
 
-main-window-reads-the-file-again-in = 고른 인코딩으로 파일을 다시 읽습니다. 이후 UTF-8로 저장됩니다
+main-window-reads-the-file-again-in = 선택한 인코딩으로 파일을 다시 열고 이후 편집은 UTF-8로 저장합니다
 
-main-window-open-a-saved-file-first = 먼저 저장된 파일을 여세요
+main-window-open-a-saved-file-first = 먼저 저장된 파일을 여십시오
 
-main-window-turns-a-plain-text-file = 일반 텍스트 파일을 열린 파일이나 새 파일의 줄로 바꿉니다
+main-window-turns-a-plain-text-file = 일반 텍스트 파일을 열린 파일이나 새 파일의 줄로 변환합니다
 
 main-window-import-text = 텍스트 가져오기…
 
@@ -905,7 +1009,7 @@ main-window-sor-t-all-lines = 모든 줄 정렬[&T]
 
 main-window-sorts-the-selected-lines = 선택한 줄을 정렬합니다
 
-main-window-sort-s-elected-lines = 선택 줄 정렬[&E]
+main-window-sort-s-elected-lines = 선택한 줄 정렬[&E]
 
 main-window-shows-the-shift-times-panel = 시간 이동 패널을 표시합니다
 
@@ -917,7 +1021,7 @@ main-window-collects-the-fonts-the-document = 문서에 쓰인 글꼴을 폴더�
 
 main-window-resamples-the-document-to-a = 문서를 새 스크립트 해상도에 맞게 변경합니다
 
-main-window-set-fp-s = 프레임 속도 설정[&S]
+main-window-set-fp-s = FPS 설정[&S]
 
 main-window-convert-aegisub-fol-ds-to = Aegisub 접기를 줄 그룹으로 변환[&D]
 
@@ -947,13 +1051,13 @@ main-window-moves-the-video-to-the-c61602d4 = 영상을 바로 앞의 줄 시작
 
 main-window-moves-the-video-to-the-1a9254f3 = 영상을 바로 다음의 줄 시작 또는 끝으로 이동합니다
 
-main-window-types-a-time-or-a = 표시할 시간이나 프레임을 입력합니다
+main-window-types-a-time-or-a = 지정한 시간이나 프레임으로 이동합니다
 
 main-window-sets-the-selected-lines-start = 선택한 줄의 시작 시간을 영상 프레임 시간으로 설정합니다
 
 main-window-sets-the-selected-lines-end = 선택한 줄의 종료 시간을 영상 프레임 시간으로 설정합니다
 
-main-window-open-a-video-first = 먼저 영상을 여세요
+main-window-open-a-video-first = 먼저 영상을 여십시오
 
 main-window-full-screen = 전체 화면[&F]
 
@@ -975,7 +1079,9 @@ main-window-runs-the-last-macro-again-40f8b24c = 대화 상자를 표시하며 �
 
 main-window-runs-the-last-macro-again-998cd3b0 = 바뀌지 않은 대화 상자는 건너뛰고 마지막 매크로를 같은 답변으로 다시 실행합니다
 
-main-window-installs-turns-on-and-off = 플러그인을 설치하고, 켜고 끄고, 설치 제거합니다
+main-window-installs-turns-on-and-off = 플러그인을 설치하고 켜고 끄며 설치 제거합니다
+
+main-window-finds-and-runs-any-command = 이름으로 명령을 찾아 실행합니다
 
 main-window-switches-saves-and-locks-the = 창 레이아웃을 전환하고 저장하고 잠급니다
 
@@ -985,11 +1091,43 @@ main-window-moves-the-focused-panel-to = 포커스된 패널을 창의 다른 �
 
 main-window-shows-or-hides-the-log = 로그를 표시하거나 숨깁니다
 
-main-window-open-a-file-first = 먼저 파일을 여세요
+main-window-open-a-file-first = 먼저 파일을 여십시오
 
 main-window-shows-or-hides-tags-in = 줄 편집기에서 태그를 표시하거나 숨깁니다
 
-main-window-shows-replaces-or-hides-tags = 자막 목록에서 태그를 표시하거나, 기호로 바꾸거나, 숨깁니다
+main-window-save-audio-of-selected-lines = 선택한 줄의 소리 저장…
+
+main-window-saves-the-audio-from-the = 첫 번째 선택한 줄의 시작부터 마지막 선택한 줄의 끝까지 소리를 WAV 파일로 저장합니다
+
+main-window-snap-to-the-scene = 장면에 맞추기
+
+main-window-lengthen-and-shift-what-follows = 늘리고 뒤따르는 줄 이동
+
+main-window-shorten-and-shift-what-follows = 줄이고 뒤따르는 줄 이동
+
+main-window-sets-each-selected-line-to = 선택한 줄을 주변 키 프레임에 맞춥니다(한 줄이면 현재 영상 프레임 기준, 여러 줄이면 각 줄의 시작 시간 기준)
+
+main-window-moves-the-start-of-each-161ece36 = 선택한 각 줄의 시작 시간을 1프레임(영상이 없으면 10ms) 앞당깁니다
+
+main-window-moves-the-start-of-each-84d8791f = 선택한 각 줄의 시작 시간을 1프레임(영상이 없으면 10ms) 늦춥니다
+
+main-window-moves-the-end-of-each-61f80f82 = 선택한 각 줄의 종료 시간을 1프레임(영상이 없으면 10ms) 앞당깁니다. 노래방 모드에서는 현재 음절의 끝을 이동합니다
+
+main-window-moves-the-end-of-each-6af92ded = 선택한 각 줄의 종료 시간을 1프레임(영상이 없으면 10ms) 늦춥니다. 노래방 모드에서는 현재 음절의 끝을 이동합니다
+
+main-window-moves-the-end-of-each-ea5f5cca = 선택한 각 줄의 종료 시간을 한 단계 늦추고 그 아래의 모든 줄도 같은 양만큼 이동합니다. 노래방 모드에서는 현재 음절의 끝과 뒤따르는 모든 음절을 이동합니다
+
+main-window-moves-the-end-of-each-d6ed0148 = 선택한 각 줄의 종료 시간을 한 단계 앞당기고 그 아래의 모든 줄도 같은 양만큼 이동합니다. 노래방 모드에서는 현재 음절의 끝과 뒤따르는 모든 음절을 이동합니다
+
+main-window-save-keyframes = 키 프레임 저장…
+
+main-window-close-keyframes = 키 프레임 닫기
+
+main-window-saves-the-video-s-keyframes = 영상의 키 프레임을 키 프레임 파일로 저장합니다
+
+main-window-closes-the-open-keyframes-file = 열린 키 프레임 파일을 닫고 영상 자체의 키 프레임으로 돌아갑니다
+
+main-window-shows-replaces-or-hides-tags = 자막 목록에서 태그를 표시하거나 기호로 바꾸거나 숨깁니다
 
 main-window-tags-in-the-grid = 자막 목록의 태그
 
@@ -1010,6 +1148,8 @@ main-window-mark-lines-on-the-current = 현재 프레임의 줄 표시
 main-window-line = { $arg1 }번 줄
 
 main-window-lines = { $count }줄
+
+main-window-context-menu = 컨텍스트 메뉴
 
 main-window-month-january = 1월
 
@@ -1048,3 +1188,25 @@ main-window-weekday-thu = 목
 main-window-weekday-fri = 금
 
 main-window-weekday-sat = 토
+
+main-window-sunday = 일요일
+
+main-window-monday = 월요일
+
+main-window-tuesday = 화요일
+
+main-window-wednesday = 수요일
+
+main-window-thursday = 목요일
+
+main-window-friday = 금요일
+
+main-window-saturday = 토요일
+
+main-window-long-date = { $year }년 { $month } { $day }일 { $weekday }
+
+# $error is the system's reason, in its own words.
+main-window-could-not-open-its-window =
+    HikariSub 창을 열지 못했습니다.
+
+    { $error }
