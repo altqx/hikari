@@ -48,10 +48,16 @@ pub const UPDATE_WEEK_SECS: i64 = 7 * UPDATE_DAY_SECS;
 const PACKAGE_KEYS: &[&str] = &[
     "nsis",
     "portable-windows",
+    "nsis-windows-arm64",
+    "portable-windows-arm64",
     "appimage",
     "deb",
     "rpm",
     "portable-linux",
+    "appimage-linux-arm64",
+    "deb-linux-arm64",
+    "rpm-linux-arm64",
+    "portable-linux-arm64",
 ];
 
 const ALLOWED_DOWNLOAD_HOSTS: &[&str] = &[
@@ -274,15 +280,42 @@ pub fn is_valid_url_tag(tag: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'+'))
 }
 
+/// Returns the `hikarisub-update.json` `packages` key for `kind`, `windows`, and `arm64`.
+pub const fn manifest_key_for_arch(kind: PackageKind, windows: bool, arm64: bool) -> &'static str {
+    if !arm64 {
+        return kind.manifest_key(windows);
+    }
+    match kind {
+        PackageKind::NsisUser | PackageKind::NsisMachine => "nsis-windows-arm64",
+        PackageKind::Portable => {
+            if windows {
+                "portable-windows-arm64"
+            } else {
+                "portable-linux-arm64"
+            }
+        }
+        PackageKind::AppImage => "appimage-linux-arm64",
+        PackageKind::Deb => "deb-linux-arm64",
+        PackageKind::Rpm => "rpm-linux-arm64",
+        PackageKind::Arch | PackageKind::Flatpak => "",
+    }
+}
+
 /// Returns the expected release asset filename for `key` and `version` (without leading `v`).
 pub fn asset_name_for(key: &str, version: &str) -> String {
     match key {
         "nsis" => format!("HikariSub-{version}-windows-x64-setup.exe"),
         "portable-windows" => format!("HikariSub-{version}-windows-x64.zip"),
+        "nsis-windows-arm64" => format!("HikariSub-{version}-windows-arm64-setup.exe"),
+        "portable-windows-arm64" => format!("HikariSub-{version}-windows-arm64.zip"),
         "appimage" => format!("HikariSub-{version}-linux-x86_64.AppImage"),
         "deb" => format!("hikarisub-{version}-linux-amd64.deb"),
         "rpm" => format!("hikarisub-{version}-linux-x86_64.rpm"),
         "portable-linux" => format!("hikarisub-{version}-linux-x86_64.tar.gz"),
+        "appimage-linux-arm64" => format!("HikariSub-{version}-linux-aarch64.AppImage"),
+        "deb-linux-arm64" => format!("hikarisub-{version}-linux-arm64.deb"),
+        "rpm-linux-arm64" => format!("hikarisub-{version}-linux-aarch64.rpm"),
+        "portable-linux-arm64" => format!("hikarisub-{version}-linux-aarch64.tar.gz"),
         _ => String::new(),
     }
 }
@@ -576,6 +609,25 @@ pub fn choose_offer(
     os_version: &str,
     glibc_version: &str,
 ) -> UpdateOffer {
+    choose_offer_for_arch(
+        kind,
+        windows,
+        cfg!(target_arch = "aarch64"),
+        packages,
+        os_version,
+        glibc_version,
+    )
+}
+
+/// Chooses an update offer for the given CPU architecture (`arm64` vs x64).
+pub fn choose_offer_for_arch(
+    kind: PackageKind,
+    windows: bool,
+    arm64: bool,
+    packages: &ReleasePackages,
+    os_version: &str,
+    glibc_version: &str,
+) -> UpdateOffer {
     let mut offer = UpdateOffer::default();
     if kind == PackageKind::Arch {
         offer.kind = OfferKind::Aur;
@@ -584,7 +636,7 @@ pub fn choose_offer(
     if !kind.installs_updates() || !packages.from_manifest {
         return offer;
     }
-    let key = kind.manifest_key(windows);
+    let key = manifest_key_for_arch(kind, windows, arm64);
     let Some(package) = packages.packages.get(key) else {
         return offer;
     };
@@ -993,3 +1045,132 @@ pub const fn package_kind_label(kind: PackageKind) -> &'static str {
 
 /// Re-exports `AurChannel` so callers using `check` have the full package vocabulary.
 pub type UpdateAurChannel = AurChannel;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arm64_manifest_entries_validate_and_select_offers() {
+        let sha = "a".repeat(64);
+        let version = "0.1.0-rc.1";
+        let keys_and_assets = [
+            (
+                "nsis",
+                format!("HikariSub-{version}-windows-x64-setup.exe"),
+                Some("10.0.17763"),
+                None,
+            ),
+            (
+                "nsis-windows-arm64",
+                format!("HikariSub-{version}-windows-arm64-setup.exe"),
+                Some("10.0.22000"),
+                None,
+            ),
+            (
+                "portable-windows-arm64",
+                format!("HikariSub-{version}-windows-arm64.zip"),
+                Some("10.0.22000"),
+                None,
+            ),
+            (
+                "appimage-linux-arm64",
+                format!("HikariSub-{version}-linux-aarch64.AppImage"),
+                None,
+                Some("2.34"),
+            ),
+            (
+                "deb-linux-arm64",
+                format!("hikarisub-{version}-linux-arm64.deb"),
+                None,
+                Some("2.34"),
+            ),
+            (
+                "rpm-linux-arm64",
+                format!("hikarisub-{version}-linux-aarch64.rpm"),
+                None,
+                Some("2.34"),
+            ),
+            (
+                "portable-linux-arm64",
+                format!("hikarisub-{version}-linux-aarch64.tar.gz"),
+                None,
+                Some("2.34"),
+            ),
+        ];
+
+        let mut fields = ManifestFields {
+            schema: Some(1),
+            version: Some(version.to_owned()),
+            codebase: Some("qt".to_owned()),
+            offer_to: Some(vec!["qt".to_owned()]),
+            packages: BTreeMap::new(),
+            packages_is_object: true,
+        };
+        let mut release = ReleaseEntry {
+            tag: format!("v{version}"),
+            ..ReleaseEntry::default()
+        };
+        for (key, name, min_os, min_glibc) in &keys_and_assets {
+            fields.packages.insert(
+                (*key).to_owned(),
+                ManifestPackageFields {
+                    name: Some(name.clone()),
+                    sha256: Some(sha.clone()),
+                    min_os: min_os.map(str::to_owned),
+                    min_glibc: min_glibc.map(str::to_owned),
+                    size: Some(1024),
+                },
+            );
+            release.assets.push(ReleaseAsset {
+                name: name.clone(),
+                size: 1024,
+                digest: format!("sha256:{sha}"),
+            });
+        }
+
+        let parsed = read_manifest(&fields, &release);
+        assert_eq!(parsed.status, ManifestStatus::Valid);
+        assert_eq!(parsed.packages.packages.len(), keys_and_assets.len());
+
+        let win_arm64_ok = choose_offer_for_arch(
+            PackageKind::NsisUser,
+            true,
+            true,
+            &parsed.packages,
+            "10.0.22631",
+            "",
+        );
+        assert_eq!(win_arm64_ok.kind, OfferKind::Install);
+        assert_eq!(
+            win_arm64_ok.package.name,
+            format!("HikariSub-{version}-windows-arm64-setup.exe")
+        );
+
+        let win_arm64_old = choose_offer_for_arch(
+            PackageKind::NsisUser,
+            true,
+            true,
+            &parsed.packages,
+            "10.0.19045",
+            "",
+        );
+        assert_eq!(win_arm64_old.kind, OfferKind::Requirement);
+        assert_eq!(win_arm64_old.requirement, "10.0.22000");
+
+        let linux_arm64_deb =
+            choose_offer_for_arch(PackageKind::Deb, false, true, &parsed.packages, "", "2.39");
+        assert_eq!(linux_arm64_deb.kind, OfferKind::Install);
+        assert_eq!(
+            linux_arm64_deb.package.name,
+            format!("hikarisub-{version}-linux-arm64.deb")
+        );
+
+        let fallback = fallback_packages(&release);
+        assert_eq!(fallback.packages.len(), keys_and_assets.len());
+        assert_eq!(
+            fallback.packages["rpm-linux-arm64"].name,
+            format!("hikarisub-{version}-linux-aarch64.rpm")
+        );
+    }
+}

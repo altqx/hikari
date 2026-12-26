@@ -19,7 +19,12 @@ import zipfile
 AGENT_SDK = "@anthropic-ai/claude-agent-sdk"
 COOLDOWN = datetime.timedelta(days=7)
 STABLE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
-BUN_PLATFORMS = {"linux-x64": "bun-linux-x64-baseline/bun", "windows-x64": "bun-windows-x64-baseline/bun.exe"}
+BUN_PLATFORMS = {
+    "linux-x64": "bun-linux-x64-baseline/bun",
+    "linux-arm64": "bun-linux-aarch64/bun",
+    "windows-x64": "bun-windows-x64-baseline/bun.exe",
+    "windows-arm64": "bun-windows-aarch64/bun.exe",
+}
 
 
 def fetch(url):

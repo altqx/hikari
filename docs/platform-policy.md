@@ -10,7 +10,13 @@ As checked on 2026-09-27, Qt's [6.11 release schedule](https://wiki.qt.io/Qt_6.1
 
 ## Supported platforms and Windows 10 retirement
 
-Windows 10 x64 remains an **initial first-class target**, alongside Windows 11 x64, the current Ubuntu LTS and Fedora. Windows 11 x64, current Ubuntu LTS and Fedora remain the intended first-class targets as Qt advances. Each release must identify the exact operating-system versions, architectures, compiler/SDK revisions and Linux runtime requirements it qualifies; these names do not promise every compiler, older distro or architecture combination.
+Windows 10 x64 remains an **initial first-class target**, alongside Windows 11 x64, Windows 11 arm64, current Ubuntu LTS (x64 and arm64) and Fedora (x64 and arm64). Windows 11 (x64 and arm64), current Ubuntu LTS and Fedora remain the intended first-class targets. Each release must identify the exact operating-system versions, architectures, compiler/SDK revisions and Linux runtime requirements it qualifies; these names do not promise every compiler, older distro or architecture combination.
+
+Starting with `v0.1.0-rc.1` ([#1655](https://github.com/altqx/hikari/issues/1655), owner decision 2026-12-26), official releases ship **Windows arm64** and **Linux arm64** packages alongside Windows x64 and Linux x64:
+
+- **Windows arm64:** Windows 11 ARM64 (build 22000+, `windows-11-arm`, vcpkg triplet `arm64-hikari-windows-release`, Rust target `aarch64-pc-windows-msvc`), packaged as NSIS installer (`HikariSub-<V>-windows-arm64-setup.exe`), portable zip (`HikariSub-<V>-windows-arm64.zip`), PDB symbols archive, and native `windows-arm64` AI sidecar runtime. Bundled MKVToolNix uses the upstream x64 release under Windows 11 Prism emulation.
+- **Linux arm64 (`aarch64`):** AlmaLinux 9 floor (glibc 2.34, `ubuntu-24.04-arm`, vcpkg triplet `arm64-hikari-linux-release`, Rust target `aarch64-unknown-linux-gnu`), packaged as `.tar.gz`, AppImage + `.zsync`, `.deb` (`arm64`), `.rpm` (`aarch64`), Flatpak (`aarch64`), debug symbols archive, and native `linux-arm64` AI sidecar runtime.
+- **macOS (x64 and arm64):** deferred to [#2775](https://github.com/altqx/hikari/issues/2775); not part of `v0.1.0-rc.1`.
 
 Qt's [current platform matrix](https://doc.qt.io/qt-6/supported-platforms.html) lists Windows 10 1809+ and Windows 11 x64 with MSVC 2022 or MinGW-w64 13.1, and states that **Qt 6.12 will be the last version supporting Windows 10**. Its listed Ubuntu versions are 22.04 and 24.04; Fedora is not listed. HikariSub's current-Ubuntu-LTS and Fedora commitment therefore requires its own pinned build, packaging and qualification jobs wherever the chosen combination is outside Qt's published matrix. Qt's matrix alone does not qualify HikariSub, FFMS2, libass or the selected adapters.
 

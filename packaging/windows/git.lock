@@ -1,5 +1,7 @@
 # Git for the Windows package, shipped as git/ beside the executable: release archives pinned by SHA-256.
 #
 # name  version  sha256  url
-mingit   2.56.1.windows.2  e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28  https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip
-git-lfs  3.8.1             5bb771c12b3dacc535e912d0270a010c209d4da2e63819c5918e3547c2defed9  https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-windows-amd64-v3.8.1.zip
+mingit         2.56.1.windows.2  e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28  https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip
+mingit-arm64   2.56.1.windows.2  84ae1d8b39131a6ad363004a3681cc9fa7490ce8eb82bc4f956fa047a2701caf  https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-arm64.zip
+git-lfs        3.8.1             5bb771c12b3dacc535e912d0270a010c209d4da2e63819c5918e3547c2defed9  https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-windows-amd64-v3.8.1.zip
+git-lfs-arm64  3.8.1             7e70990e339efab3e793affb919355b548c9a41c5b6bb52d90267bcb84ba4784  https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-windows-arm64-v3.8.1.zip

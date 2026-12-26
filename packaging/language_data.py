@@ -16,7 +16,7 @@ from pinned import download, members, sha256
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = Path(__file__).resolve().parent / "language-data.lock"
-ARCHIVES = (".tar.gz", ".zip")
+ARCHIVES = (".tar.gz", ".zip", ".vsix")
 UNIDIC_FILES = ("sys.dic", "matrix.bin", "char.bin", "unk.dic", "dicrc", "mecabrc", "BSD", "COPYING", "AUTHORS")
 VCPKG_FILES = (
     *((f"hikari-unidic-lite/dicdir/{name}", f"Dictionary/unidic-lite/{name}") for name in UNIDIC_FILES),

@@ -10,13 +10,14 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-payload= version= codebase= out= icon= icon_header= work=
+payload= version= codebase= arch=x64 out= icon= icon_header= work=
 
 while (($#)); do
   case $1 in
     --payload) payload=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
     --codebase) codebase=$2; shift 2 ;;
+    --arch) arch=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     --icon) icon=$2; shift 2 ;;
     --icon-header) icon_header=$2; shift 2 ;;
@@ -49,7 +50,7 @@ if [[ $have_nsis != "v$want_nsis" ]]; then
   exit 1
 fi
 
-args=(--payload "$payload" --version "$version" --codebase "$codebase" --out "$work/gen")
+args=(--payload "$payload" --version "$version" --codebase "$codebase" --arch "$arch" --out "$work/gen")
 [[ -n $icon ]] && args+=(--icon "$icon")
 [[ -n $icon_header ]] && args+=(--icon-header "$icon_header")
 python3 "$here/make-payload-nsh.py" "${args[@]}"

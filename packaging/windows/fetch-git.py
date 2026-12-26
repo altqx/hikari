@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch the MinGit and git-lfs pinned in packaging/windows/git.lock and unpack them as one Git.
 
-    packaging/windows/fetch-git.py <out-dir> [--cache <dir>]
+    packaging/windows/fetch-git.py <out-dir> [--arch x64|arm64] [--cache <dir>]
 
 Git Credential Manager stays out: HikariSub answers sign-ins itself, and the manager is 20 MB of the download.
 """
@@ -20,8 +20,10 @@ sys.path.insert(0, str(HERE.parent))
 from pinned import download, members  # noqa: E402
 
 LOCK = HERE / "git.lock"
-PROGRAMS = "ucrt64/bin"
-LICENSES = "ucrt64/share/licenses"
+ARCH_LAYOUT = {
+    "x64": ("mingit", "git-lfs", "ucrt64/bin", "ucrt64/share/licenses"),
+    "arm64": ("mingit-arm64", "git-lfs-arm64", "clangarm64/bin", "clangarm64/share/licenses"),
+}
 CREDENTIAL_MANAGER = (
     "git-credential-manager",
     "av_libglesv2.dll",
@@ -73,21 +75,24 @@ def unpack_mingit(archive: bytes, out_dir: Path) -> None:
     settings.write_text(text, encoding="utf-8", newline="\n")
 
 
-def fetch(out_dir: Path, cache: Path, lock: Path = LOCK) -> Path:
+def fetch(out_dir: Path, cache: Path, lock: Path = LOCK, arch: str = "x64") -> Path:
+    if arch not in ARCH_LAYOUT:
+        raise RuntimeError(f"unsupported Windows Git architecture: {arch}")
+    mingit_key, lfs_key, programs, licenses = ARCH_LAYOUT[arch]
     pinned = read_lock(lock)
-    (git, git_digest, git_url), (lfs, lfs_digest, lfs_url) = pinned["mingit"], pinned["git-lfs"]
+    (git, git_digest, git_url), (lfs, lfs_digest, lfs_url) = pinned[mingit_key], pinned[lfs_key]
     mingit = download(git_url, git_digest, cache)
     git_lfs = members(download(lfs_url, lfs_digest, cache), lfs_url, ("git-lfs.exe",))
     if out_dir.exists():
         shutil.rmtree(out_dir)
     unpack_mingit(mingit, out_dir)
-    (out_dir / PROGRAMS / "git-lfs.exe").write_bytes(git_lfs["git-lfs.exe"])
-    lfs_license = out_dir / LICENSES / "git-lfs"
+    (out_dir / programs / "git-lfs.exe").write_bytes(git_lfs["git-lfs.exe"])
+    lfs_license = out_dir / licenses / "git-lfs"
     lfs_license.mkdir(parents=True)
     shutil.copy2(HERE / "git-lfs/LICENSE.md", lfs_license)
-    sources = SOURCES.format(git=git, lfs=lfs, licenses=LICENSES)
+    sources = SOURCES.format(git=git, lfs=lfs, licenses=licenses)
     (out_dir / "SOURCES.txt").write_text(sources, encoding="utf-8", newline="\n")
-    for needed in ("cmd/git.exe", f"{PROGRAMS}/git.exe", f"{PROGRAMS}/git-remote-https.exe", "LICENSE.txt"):
+    for needed in ("cmd/git.exe", f"{programs}/git.exe", f"{programs}/git-remote-https.exe", "LICENSE.txt"):
         if not (out_dir / needed).is_file():
             raise RuntimeError(f"MinGit lacks {needed}")
     return out_dir
@@ -96,9 +101,10 @@ def fetch(out_dir: Path, cache: Path, lock: Path = LOCK) -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out_dir", type=Path)
+    parser.add_argument("--arch", choices=sorted(ARCH_LAYOUT), default="x64")
     parser.add_argument("--cache", type=Path, default=Path("out/git-cache"))
     args = parser.parse_args(argv)
-    print(fetch(args.out_dir.resolve(), args.cache.resolve()))
+    print(fetch(args.out_dir.resolve(), args.cache.resolve(), arch=args.arch))
     return 0
 
 

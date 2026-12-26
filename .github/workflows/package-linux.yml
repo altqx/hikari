@@ -1,7 +1,7 @@
 name: Linux packages
 
-# Builds on the Linux floor (AlmaLinux 9 + gcc-toolset-14, glibc 2.34), makes the tar.gz, AppImage, Flatpak, deb and rpm,
-# and tests them in distro containers and the AUR package; release.yml calls it.
+# Builds on the Linux floor (AlmaLinux 9 + gcc-toolset-14, glibc 2.34) for x86_64 and aarch64, makes the tar.gz,
+# AppImage, Flatpak, deb and rpm, and tests them in distro containers and the AUR package; release.yml calls it.
 on:
   push:
     branches: [main]
@@ -11,6 +11,7 @@ on:
       - vcpkg-configuration.json
       - ports/**
       - triplets/x64-hikari-linux-release.cmake
+      - triplets/arm64-hikari-linux-release.cmake
       - assets/**
       - Automation/automation/**
       - packaging/linux/**
@@ -45,7 +46,7 @@ on:
     outputs:
       version:
         description: The packaged version
-        value: ${{ jobs.build-app.outputs.version }}
+        value: ${{ jobs.version.outputs.version }}
     secrets:
       # The PostHog project key; release builds only.
       HIKARI_POSTHOG_KEY:
@@ -62,9 +63,41 @@ env:
   FLOOR_IMAGE: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
 
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Version
+        id: version
+        env:
+          SUFFIX: ${{ inputs.version_suffix }}
+        run: |
+          set -euo pipefail
+          core=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          version=$core${SUFFIX:+-$SUFFIX}
+          case "$version" in 0.0.*) echo "Current versions start at 0.1.0" >&2; exit 1 ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   webview-addon:
-    name: Web view add-on (Ubuntu 22.04, glibc 2.35)
-    runs-on: ubuntu-26.04
+    name: Web view add-on (${{ matrix.arch }}, Ubuntu 22.04, glibc 2.35)
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+            artifact_suffix: ''
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            artifact_suffix: '-arm64'
     container:
       image: ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401
     defaults:
@@ -100,8 +133,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-v2-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
+          key: cargo-v2-Linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
           restore-keys: |
+            cargo-v2-Linux-${{ matrix.arch }}-
             cargo-v2-Linux-
             cargo-Linux-
 
@@ -134,20 +168,39 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-linux-webview-addon
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-webview-addon
           path: out/webview-addon/libhikari_webview.so
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
   build-app:
-    name: Build app and media helper (AlmaLinux 9)
-    runs-on: ubuntu-26.04
+    name: Build app and media helper (${{ matrix.arch }}, AlmaLinux 9)
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+            triplet: x64-hikari-linux-release
+            platform: linux-x86_64
+            sccache_target: x86_64-unknown-linux-musl
+            sccache_archive_sha: 14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb
+            sccache_bin_sha: 6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28
+            artifact_suffix: ''
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            triplet: arm64-hikari-linux-release
+            platform: linux-aarch64
+            sccache_target: aarch64-unknown-linux-musl
+            sccache_archive_sha: 1fbb6f1e11cd2ffff123b448c45d4b436f79f308a7134a9f1bfb3f1138109007
+            sccache_bin_sha: 3d1332a811c82c7ec5a9007e511332e75a49b5c14094557631f7db161e76ba0a
+            artifact_suffix: '-arm64'
     container:
       image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
     timeout-minutes: 120
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     env:
       CARGO_INCREMENTAL: '0'
       SCCACHE_DIR: ${{ github.workspace }}/out/sccache
@@ -172,27 +225,17 @@ jobs:
           mkdir -p out/evidence
           rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' | sort > out/evidence/floor-packages.tsv
 
-      - name: Version
-        id: version
-        env:
-          SUFFIX: ${{ inputs.version_suffix }}
-        run: |
-          set -euo pipefail
-          core=$(python3.11 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-          version=$core${SUFFIX:+-$SUFFIX}
-          case "$version" in 0.0.*) echo "Current versions start at 0.1.0" >&2; exit 1 ;; esac
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
       - name: Install sccache
         run: |
           set -euo pipefail
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
+          target='${{ matrix.sccache_target }}'
           curl -fsSL --retry 3 -o "$tmp/sccache.tar.gz" \
-            https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-x86_64-unknown-linux-musl.tar.gz
-          echo "14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb  $tmp/sccache.tar.gz" | sha256sum -c -
-          tar -xzf "$tmp/sccache.tar.gz" -C "$tmp" --strip-components=1 sccache-v0.23.0-x86_64-unknown-linux-musl/sccache
-          echo "6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28  $tmp/sccache" | sha256sum -c -
+            "https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-$target.tar.gz"
+          echo "${{ matrix.sccache_archive_sha }}  $tmp/sccache.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/sccache.tar.gz" -C "$tmp" --strip-components=1 "sccache-v0.23.0-$target/sccache"
+          echo "${{ matrix.sccache_bin_sha }}  $tmp/sccache" | sha256sum -c -
           install -m 0755 "$tmp/sccache" /usr/local/bin/sccache
           echo "RUSTC_WRAPPER=/usr/local/bin/sccache" >> "$GITHUB_ENV"
 
@@ -200,9 +243,10 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
-          key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          key: vcpkg-tool-v2-Linux-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
           restore-keys: |
-            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+            vcpkg-tool-v2-Linux-${{ matrix.arch }}-
+            vcpkg-tool-Linux-${{ matrix.arch }}-
 
       - name: Normalize ownership of restored vcpkg tool cache
         run: |
@@ -210,20 +254,20 @@ jobs:
             chown -R "$(id -u):$(id -g)" out/sdk/vcpkg
           fi
 
-      - name: Restore vcpkg binary cache (AlmaLinux 9 floor)
+      - name: Restore vcpkg binary cache (AlmaLinux 9 floor, ${{ matrix.arch }})
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
+          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/*-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
           restore-keys: |
-            vcpkg-archives-${{ env.FLOOR_IMAGE }}-
+            vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-
 
       - name: Provision vcpkg C libraries
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
-          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
+          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$GITHUB_ENV"
 
       - name: Restore Cargo registry cache
         id: cargo-cache
@@ -233,8 +277,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-v2-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
+          key: cargo-v2-Linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
           restore-keys: |
+            cargo-v2-Linux-${{ matrix.arch }}-
             cargo-v2-Linux-
             cargo-Linux-
 
@@ -249,10 +294,10 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-package-linux-app-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          key: sccache-package-linux-${{ matrix.arch }}-app-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            sccache-package-linux-app-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            sccache-package-linux-app-${{ env.FLOOR_IMAGE }}-
+            sccache-package-linux-${{ matrix.arch }}-app-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            sccache-package-linux-${{ matrix.arch }}-app-${{ env.FLOOR_IMAGE }}-
 
       - name: Normalize ownership of restored sccache cache
         run: |
@@ -277,7 +322,7 @@ jobs:
           CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikari-media-helper --features hikari-ffms2/vcpkg
           rm -rf out/docs out/rust-notices
           target/dist/hikarisub --export-docs out/docs
-          python3.11 packaging/notices.py linux-x86_64 out/rust-notices
+          python3.11 packaging/notices.py ${{ matrix.platform }} out/rust-notices
 
       - name: Print sccache stats and prepare caches for save
         run: |
@@ -305,7 +350,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-linux-app-bin
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-app-bin
           path: |
             target/dist/hikarisub
             target/dist/hikari-media-helper
@@ -317,8 +362,27 @@ jobs:
           retention-days: 1
 
   build-helpers:
-    name: Build plugin and Lua helpers (AlmaLinux 9)
-    runs-on: ubuntu-26.04
+    name: Build plugin and Lua helpers (${{ matrix.arch }}, AlmaLinux 9)
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+            triplet: x64-hikari-linux-release
+            sccache_target: x86_64-unknown-linux-musl
+            sccache_archive_sha: 14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb
+            sccache_bin_sha: 6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28
+            artifact_suffix: ''
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            triplet: arm64-hikari-linux-release
+            sccache_target: aarch64-unknown-linux-musl
+            sccache_archive_sha: 1fbb6f1e11cd2ffff123b448c45d4b436f79f308a7134a9f1bfb3f1138109007
+            sccache_bin_sha: 3d1332a811c82c7ec5a9007e511332e75a49b5c14094557631f7db161e76ba0a
+            artifact_suffix: '-arm64'
     container:
       image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
     timeout-minutes: 90
@@ -349,11 +413,12 @@ jobs:
           set -euo pipefail
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
+          target='${{ matrix.sccache_target }}'
           curl -fsSL --retry 3 -o "$tmp/sccache.tar.gz" \
-            https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-x86_64-unknown-linux-musl.tar.gz
-          echo "14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb  $tmp/sccache.tar.gz" | sha256sum -c -
-          tar -xzf "$tmp/sccache.tar.gz" -C "$tmp" --strip-components=1 sccache-v0.23.0-x86_64-unknown-linux-musl/sccache
-          echo "6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28  $tmp/sccache" | sha256sum -c -
+            "https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-$target.tar.gz"
+          echo "${{ matrix.sccache_archive_sha }}  $tmp/sccache.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/sccache.tar.gz" -C "$tmp" --strip-components=1 "sccache-v0.23.0-$target/sccache"
+          echo "${{ matrix.sccache_bin_sha }}  $tmp/sccache" | sha256sum -c -
           install -m 0755 "$tmp/sccache" /usr/local/bin/sccache
           echo "RUSTC_WRAPPER=/usr/local/bin/sccache" >> "$GITHUB_ENV"
 
@@ -361,9 +426,10 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
-          key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          key: vcpkg-tool-v2-Linux-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
           restore-keys: |
-            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+            vcpkg-tool-v2-Linux-${{ matrix.arch }}-
+            vcpkg-tool-Linux-${{ matrix.arch }}-
 
       - name: Normalize ownership of restored vcpkg tool cache
         run: |
@@ -371,20 +437,20 @@ jobs:
             chown -R "$(id -u):$(id -g)" out/sdk/vcpkg
           fi
 
-      - name: Restore vcpkg binary cache (AlmaLinux 9 floor)
+      - name: Restore vcpkg binary cache (AlmaLinux 9 floor, ${{ matrix.arch }})
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
+          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/*-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
           restore-keys: |
-            vcpkg-archives-${{ env.FLOOR_IMAGE }}-
+            vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-
 
       - name: Provision vcpkg C libraries
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
-          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
+          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$GITHUB_ENV"
 
       - name: Restore Cargo registry cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -393,8 +459,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-v2-Linux-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
+          key: cargo-v2-Linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
           restore-keys: |
+            cargo-v2-Linux-${{ matrix.arch }}-
             cargo-v2-Linux-
             cargo-Linux-
 
@@ -409,10 +476,10 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-package-linux-helpers-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          key: sccache-package-linux-${{ matrix.arch }}-helpers-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            sccache-package-linux-helpers-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            sccache-package-linux-helpers-${{ env.FLOOR_IMAGE }}-
+            sccache-package-linux-${{ matrix.arch }}-helpers-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            sccache-package-linux-${{ matrix.arch }}-helpers-${{ env.FLOOR_IMAGE }}-
 
       - name: Normalize ownership of restored sccache cache
         run: |
@@ -483,7 +550,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-linux-helper-bins
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-helper-bins
           path: |
             target/dist/hikari-plugin-host
             target/dist/hikari-lua-helper
@@ -493,9 +560,25 @@ jobs:
           retention-days: 1
 
   package:
-    name: Stage and build packages (AlmaLinux 9)
-    needs: [build-app, build-helpers, webview-addon]
-    runs-on: ubuntu-26.04
+    name: Stage and build packages (${{ matrix.arch }}, AlmaLinux 9)
+    needs: [version, build-app, build-helpers, webview-addon]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            deb_arch: amd64
+            runner: ubuntu-26.04
+            triplet: x64-hikari-linux-release
+            platform: linux-x86_64
+            artifact_suffix: ''
+          - arch: aarch64
+            deb_arch: arm64
+            runner: ubuntu-24.04-arm
+            triplet: arm64-hikari-linux-release
+            platform: linux-aarch64
+            artifact_suffix: '-arm64'
     container:
       image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
     timeout-minutes: 60
@@ -519,9 +602,10 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
-          key: vcpkg-tool-v2-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          key: vcpkg-tool-v2-Linux-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
           restore-keys: |
-            vcpkg-tool-Linux-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+            vcpkg-tool-v2-Linux-${{ matrix.arch }}-
+            vcpkg-tool-Linux-${{ matrix.arch }}-
 
       - name: Normalize ownership of restored vcpkg tool cache
         run: |
@@ -529,40 +613,41 @@ jobs:
             chown -R "$(id -u):$(id -g)" out/sdk/vcpkg
           fi
 
-      - name: Restore vcpkg binary cache (AlmaLinux 9 floor)
+      - name: Restore vcpkg binary cache (AlmaLinux 9 floor, ${{ matrix.arch }})
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
+          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/*-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
           restore-keys: |
-            vcpkg-archives-${{ env.FLOOR_IMAGE }}-
+            vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-
 
       - name: Provision vcpkg C libraries
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
-          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
+          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$GITHUB_ENV"
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-linux-app-bin
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-app-bin
           path: .
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-linux-helper-bins
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-helper-bins
           path: target/dist
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-linux-webview-addon
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-webview-addon
           path: out/webview-addon
 
       - name: Stage payload and build packages
         env:
           RELEASE: ${{ inputs.release && '1' || '0' }}
-          VERSION: ${{ needs.build-app.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
@@ -570,9 +655,10 @@ jobs:
           chmod +x target/dist/hikarisub target/dist/hikari-media-helper target/dist/hikari-plugin-host target/dist/hikari-lua-helper
           python3.11 -B tests/tools/packaging_tests.py
           python3.11 packaging/linux/render-desktop.py --version "$VERSION" --out out/package-desktop
-          python3.11 packaging/fetch-vsfiltermod.py linux-x86_64 out/vsfiltermod
-          python3.11 packaging/language_data.py linux-x86_64 out/language-data
+          python3.11 packaging/fetch-vsfiltermod.py ${{ matrix.platform }} out/vsfiltermod
+          python3.11 packaging/language_data.py ${{ matrix.platform }} out/language-data
           python3.11 packaging/linux/stage-payload.py \
+            --arch "$ARCH" \
             --bin-dir target/dist \
             --webview-addon out/webview-addon/libhikari_webview.so \
             --vsfiltermod out/vsfiltermod \
@@ -587,6 +673,7 @@ jobs:
           fi
           mkdir -p out/dist out/dist-old out/packaging-tools
           packaging/linux/make-packages.sh \
+            --arch "$ARCH" \
             --payload out/package-payload --desktop-dir out/package-desktop \
             --version "$VERSION" --out out/dist --tools out/packaging-tools \
             --stage out/package-stage --symbols-out out/package-stage/symbols $allow
@@ -610,30 +697,43 @@ jobs:
           case $VERSION in *-[A-Za-z]*) before=$core-a ;; esac
           python3.11 packaging/linux/render-desktop.py --version "$before" --out out/package-desktop-old
           packaging/linux/make-packages.sh \
+            --arch "$ARCH" \
             --payload out/package-payload --desktop-dir out/package-desktop-old \
             --version "$before" --out out/dist-old --tools out/packaging-tools \
             --stage out/package-stage-old --formats native $allow
-          tests/packaging/linux/make-test-packages.sh --tools out/packaging-tools --out out/dist-old --version "$VERSION"
+          tests/packaging/linux/make-test-packages.sh --arch "$ARCH" --tools out/packaging-tools --out out/dist-old --version "$VERSION"
           out/package-stage/tree/hikarisub --check-libraries
-          python3.11 packaging/linux/pack-docs-zip.py \
-            --docs-dir out/docs \
-            --out "out/dist/hikarisub-docs-$VERSION.zip" \
-            --version "$VERSION"
+          if [ "$ARCH" = x86_64 ]; then
+            python3.11 packaging/linux/pack-docs-zip.py \
+              --docs-dir out/docs \
+              --out "out/dist/hikarisub-docs-$VERSION.zip" \
+              --version "$VERSION"
+          fi
           (cd out/dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           ls -la out/dist out/dist-old
 
       - name: Asset names
         env:
-          VERSION: ${{ needs.build-app.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
         run: |
           set -euo pipefail
           cd out/dist
           for f in *; do
             echo "$f" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' || { echo "bad asset name: $f" >&2; exit 1; }
           done
-          for f in "HikariSub-$VERSION-linux-x86_64.AppImage" "HikariSub-$VERSION-linux-x86_64.AppImage.zsync" \
-                   "hikarisub-$VERSION-linux-amd64.deb" "hikarisub-$VERSION-linux-x86_64.rpm" \
-                   "hikarisub-$VERSION-linux-x86_64.tar.gz" "hikarisub-docs-$VERSION.zip"; do
+          expected=(
+            "HikariSub-$VERSION-linux-$ARCH.AppImage"
+            "HikariSub-$VERSION-linux-$ARCH.AppImage.zsync"
+            "hikarisub-$VERSION-linux-$DEB_ARCH.deb"
+            "hikarisub-$VERSION-linux-$ARCH.rpm"
+            "hikarisub-$VERSION-linux-$ARCH.tar.gz"
+          )
+          if [ "$ARCH" = x86_64 ]; then
+            expected+=("hikarisub-docs-$VERSION.zip")
+          fi
+          for f in "${expected[@]}"; do
             test -f "$f" || { echo "missing $f" >&2; exit 1; }
           done
 
@@ -649,7 +749,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-linux-packages
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-packages
           path: out/dist/
           if-no-files-found: error
           compression-level: 0
@@ -662,7 +762,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-linux-stripped-tree
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-stripped-tree
           path: out/hikarisub-linux-stripped-tree.tar
           if-no-files-found: error
           compression-level: 0
@@ -675,7 +775,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-linux-raw-symbols
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-raw-symbols
           path: out/hikarisub-linux-raw-symbols.tar
           if-no-files-found: error
           compression-level: 0
@@ -683,7 +783,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-linux-test-packages
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-test-packages
           path: out/dist-old/
           if-no-files-found: error
           compression-level: 0
@@ -692,18 +792,29 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: package-linux-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          name: package-linux-${{ matrix.arch }}-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: out/evidence/
           if-no-files-found: warn
           retention-days: 14
 
   symbols:
-    name: Symbols and PostHog dry-run (Ubuntu)
-    needs: [build-app, package]
-    runs-on: ubuntu-26.04
+    name: Symbols and PostHog dry-run (${{ matrix.arch }}, Ubuntu)
+    needs: [version, package]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+            artifact_suffix: ''
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            artifact_suffix: '-arm64'
     timeout-minutes: 45
     env:
-      VERSION: ${{ needs.build-app.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -712,7 +823,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-linux-raw-symbols
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-raw-symbols
           path: out/raw-symbols
 
       - name: Unpack raw symbols
@@ -732,7 +843,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: tools/crash/dwarf_reduce/target/release/dwarf-reduce
-          key: dwarf-reduce-Linux-${{ hashFiles('tools/crash/dwarf_reduce/Cargo.lock', 'tools/crash/dwarf_reduce/Cargo.toml', 'tools/crash/dwarf_reduce/src/**') }}
+          key: dwarf-reduce-Linux-${{ matrix.arch }}-${{ hashFiles('tools/crash/dwarf_reduce/Cargo.lock', 'tools/crash/dwarf_reduce/Cargo.toml', 'tools/crash/dwarf_reduce/src/**') }}
 
       - name: Build dwarf-reduce
         if: steps.dwarf-reduce-cache.outputs.cache-hit != 'true'
@@ -757,7 +868,7 @@ jobs:
           done
 
           mkdir -p out/symbols
-          (cd "$S" && XZ_OPT="-T0" tar -cJf "$OLDPWD/out/symbols/hikarisub-symbols-$VERSION-linux-x86_64.tar.xz" \
+          (cd "$S" && XZ_OPT="-T0" tar -cJf "$OLDPWD/out/symbols/hikarisub-symbols-$VERSION-linux-$ARCH.tar.xz" \
             --sort=name --owner=0 --group=0 --numeric-owner .)
           ls -la out/symbols
 
@@ -769,19 +880,29 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-linux-symbols
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-symbols
           path: out/symbols/
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
 
   flatpak:
-    name: Flatpak bundle (Ubuntu)
-    needs: [build-app, package]
-    runs-on: ubuntu-26.04
+    name: Flatpak bundle (${{ matrix.arch }}, Ubuntu)
+    needs: [version, package]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+            artifact_suffix: ''
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            artifact_suffix: '-arm64'
     timeout-minutes: 45
     env:
-      VERSION: ${{ needs.build-app.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -790,7 +911,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-linux-stripped-tree
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-stripped-tree
           path: out/flatpak-input
 
       - name: Restore Flatpak runtime cache
@@ -798,7 +919,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.local/share/flatpak
-          key: flatpak-gnome-48-v1
+          key: flatpak-gnome-48-${{ matrix.arch }}-v1
 
       - name: Install flatpak and GNOME 48 runtime
         run: |
@@ -820,6 +941,7 @@ jobs:
           tar -xf out/flatpak-input/hikarisub-linux-stripped-tree.tar -C out/flatpak-input
           python3 tests/packaging/check-helpers.py --dir out/flatpak-input/package-stage/tree --helpers media,plugin,lua
           packaging/linux/make-flatpak.sh \
+            --arch "${{ matrix.arch }}" \
             --payload out/flatpak-input/package-stage/tree \
             --desktop-dir out/flatpak-input/package-desktop \
             --version "$VERSION" \
@@ -828,16 +950,16 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-linux-flatpak
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-flatpak
           path: out/flatpak-dist/
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
 
   test:
-    name: ${{ matrix.image }} (${{ matrix.tests }})
-    needs: [build-app, package]
-    runs-on: ubuntu-26.04
+    name: ${{ matrix.arch }} ${{ matrix.image }} (${{ matrix.tests }})
+    needs: [version, package]
+    runs-on: ${{ matrix.runner }}
     container:
       image: ${{ matrix.digest }}
     timeout-minutes: 30
@@ -845,18 +967,29 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {image: 'ubuntu:22.04', digest: 'ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401', tests: 'appimage,tar'}
-          - {image: 'ubuntu:22.04', digest: 'ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401', tests: 'native,helper,upgrade,remove'}
-          - {image: 'ubuntu:24.04', digest: 'ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55', tests: 'appimage,tar'}
-          - {image: 'ubuntu:24.04', digest: 'ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55', tests: 'native,webview,helper,upgrade,remove'}
-          - {image: 'debian:12', digest: 'debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858', tests: 'appimage'}
-          - {image: 'debian:12', digest: 'debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858', tests: 'native,helper,upgrade,remove'}
-          - {image: 'fedora:latest', digest: 'fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80', tests: 'appimage'}
-          - {image: 'fedora:latest', digest: 'fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80', tests: 'native,webview,helper,upgrade,remove'}
-          - {image: 'opensuse/tumbleweed', digest: 'opensuse/tumbleweed@sha256:d06f305be0449924d909d839d9a0b75c76466c615a5de34062b666aaf9ffcdbf', tests: 'appimage'}
-          - {image: 'opensuse/tumbleweed', digest: 'opensuse/tumbleweed@sha256:d06f305be0449924d909d839d9a0b75c76466c615a5de34062b666aaf9ffcdbf', tests: 'native,helper,upgrade,remove'}
-          - {image: 'archlinux:latest', digest: 'archlinux:latest@sha256:3c64b538588416593f69a1aebd2f2ec0f2541b29159f32556fa7def2167147a0', tests: 'appimage,webview'}
-          - {image: 'almalinux:9', digest: 'almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16', tests: 'appimage'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'ubuntu:22.04', digest: 'ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401', tests: 'appimage,tar'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'ubuntu:22.04', digest: 'ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401', tests: 'native,helper,upgrade,remove'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'ubuntu:24.04', digest: 'ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55', tests: 'appimage,tar'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'ubuntu:24.04', digest: 'ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55', tests: 'native,webview,helper,upgrade,remove'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'debian:12', digest: 'debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858', tests: 'appimage'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'debian:12', digest: 'debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858', tests: 'native,helper,upgrade,remove'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'fedora:latest', digest: 'fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80', tests: 'appimage'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'fedora:latest', digest: 'fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80', tests: 'native,webview,helper,upgrade,remove'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'opensuse/tumbleweed', digest: 'opensuse/tumbleweed@sha256:d06f305be0449924d909d839d9a0b75c76466c615a5de34062b666aaf9ffcdbf', tests: 'appimage'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'opensuse/tumbleweed', digest: 'opensuse/tumbleweed@sha256:d06f305be0449924d909d839d9a0b75c76466c615a5de34062b666aaf9ffcdbf', tests: 'native,helper,upgrade,remove'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'archlinux:latest', digest: 'archlinux:latest@sha256:3c64b538588416593f69a1aebd2f2ec0f2541b29159f32556fa7def2167147a0', tests: 'appimage,webview'}
+          - {arch: 'x86_64', runner: 'ubuntu-26.04', artifact_suffix: '', image: 'almalinux:9', digest: 'almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16', tests: 'appimage'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'ubuntu:22.04', digest: 'ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401', tests: 'appimage,tar'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'ubuntu:22.04', digest: 'ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401', tests: 'native,helper,upgrade,remove'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'ubuntu:24.04', digest: 'ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55', tests: 'appimage,tar'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'ubuntu:24.04', digest: 'ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55', tests: 'native,webview,helper,upgrade,remove'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'debian:12', digest: 'debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858', tests: 'appimage'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'debian:12', digest: 'debian:12@sha256:2c037a04925515fdd6ea85ea14a682d0e79931f5e9f5d07b6dbfc6ba12f9e858', tests: 'native,helper,upgrade,remove'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'fedora:latest', digest: 'fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80', tests: 'appimage'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'fedora:latest', digest: 'fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80', tests: 'native,webview,helper,upgrade,remove'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'opensuse/tumbleweed', digest: 'opensuse/tumbleweed@sha256:d06f305be0449924d909d839d9a0b75c76466c615a5de34062b666aaf9ffcdbf', tests: 'appimage'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'opensuse/tumbleweed', digest: 'opensuse/tumbleweed@sha256:d06f305be0449924d909d839d9a0b75c76466c615a5de34062b666aaf9ffcdbf', tests: 'native,helper,upgrade,remove'}
+          - {arch: 'aarch64', runner: 'ubuntu-24.04-arm', artifact_suffix: '-arm64', image: 'almalinux:9', digest: 'almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16', tests: 'appimage'}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -864,15 +997,15 @@ jobs:
           submodules: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-linux-packages
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-packages
           path: /tmp/dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-linux-test-packages
+          name: hikarisub-linux${{ matrix.artifact_suffix }}-test-packages
           path: /tmp/dist-old
       - name: Package tests
         env:
-          VERSION: ${{ needs.build-app.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
           TESTS: ${{ matrix.tests }}
         run: |
           bash tests/packaging/linux/container-test.sh --dist /tmp/dist --old /tmp/dist-old --version "$VERSION" \
@@ -880,7 +1013,7 @@ jobs:
 
   aur:
     name: AUR hikarisub-beta-bin (archlinux)
-    needs: [build-app, package]
+    needs: [version, package]
     runs-on: ubuntu-26.04
     container:
       image: archlinux:latest@sha256:3c64b538588416593f69a1aebd2f2ec0f2541b29159f32556fa7def2167147a0
@@ -896,7 +1029,7 @@ jobs:
           path: /tmp/dist
       - name: Render, build, lint, install and remove
         env:
-          VERSION: ${{ needs.build-app.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           bash tests/packaging/linux/aur-test.sh --dist /tmp/dist --version "$VERSION" --expect-version-switch

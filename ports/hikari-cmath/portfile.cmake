@@ -5,11 +5,16 @@
 set(options "")
 if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW)
     # cl has neither the GCC builtins nor __int128 that CORE-MATH needs.
+    set(clang_cl_paths
+        "$ENV{VCINSTALLDIR}/Tools/Llvm/x64/bin"
+        "$ENV{VCINSTALLDIR}/Tools/Llvm/bin"
+        "$ENV{ProgramFiles}/LLVM/bin"
+    )
+    if("$ENV{PROCESSOR_ARCHITECTURE}" STREQUAL "ARM64" OR "$ENV{PROCESSOR_ARCHITEW6432}" STREQUAL "ARM64")
+        list(PREPEND clang_cl_paths "$ENV{VCINSTALLDIR}/Tools/Llvm/ARM64/bin")
+    endif()
     find_program(CLANG_CL clang-cl
-        PATHS
-            "$ENV{VCINSTALLDIR}/Tools/Llvm/x64/bin"
-            "$ENV{VCINSTALLDIR}/Tools/Llvm/bin"
-            "$ENV{ProgramFiles}/LLVM/bin"
+        PATHS ${clang_cl_paths}
     )
     if(NOT CLANG_CL)
         vcpkg_find_acquire_program(CLANG)

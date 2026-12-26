@@ -10,6 +10,7 @@ library is missing. The optional fourth argument receives the host-side sonames,
 """
 import fnmatch
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -37,12 +38,20 @@ def dynamic(path):
     return needed, (soname[0] if soname else None)
 
 
+def ldconfig_arch_tag():
+    machine = platform.machine().lower()
+    if machine in ("aarch64", "arm64"):
+        return "AArch64"
+    return "x86-64"
+
+
 def ldconfig_map():
+    arch_tag = ldconfig_arch_tag()
     out = subprocess.run(["/sbin/ldconfig", "-p"], capture_output=True, text=True, check=True).stdout
     found = {}
     for line in out.splitlines():
         m = re.match(r"\s*(\S+)\s+\(([^)]*)\)\s+=>\s+(\S+)", line)
-        if m and "x86-64" in m.group(2):
+        if m and arch_tag in m.group(2):
             found.setdefault(m.group(1), m.group(3))
     return found
 

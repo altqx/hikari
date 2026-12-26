@@ -69,15 +69,21 @@ fi
 if [ "$kind" = deb ]; then
 	command -v dpkg-deb >/dev/null || fail 4 "dpkg-deb is missing"
 	installed=$(dpkg-query -W -f '${Version}' hikarisub 2>/dev/null) || fail 2 "hikarisub is not installed"
-	arch=amd64
-	[ "$(dpkg --print-architecture)" = "$arch" ] || fail 2 "this system is not $arch"
-	asset="hikarisub-$version-linux-amd64.deb"
+	arch=$(dpkg --print-architecture)
+	case $arch in
+		amd64|arm64) ;;
+		*) fail 2 "this system architecture '$arch' is not supported" ;;
+	esac
+	asset="hikarisub-$version-linux-$arch.deb"
 else
 	command -v rpm >/dev/null || fail 4 "rpm is missing"
 	installed=$(rpm -q --qf '%{VERSION}-%{RELEASE}' hikarisub 2>/dev/null) || fail 2 "hikarisub is not installed"
-	arch=x86_64
-	[ "$(uname -m)" = "$arch" ] || fail 2 "this system is not $arch"
-	asset="hikarisub-$version-linux-x86_64.rpm"
+	arch=$(uname -m)
+	case $arch in
+		x86_64|aarch64) ;;
+		*) fail 2 "this system architecture '$arch' is not supported" ;;
+	esac
+	asset="hikarisub-$version-linux-$arch.rpm"
 fi
 installed=${installed%-*}
 case $installed in

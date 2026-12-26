@@ -6,18 +6,22 @@
 $ErrorActionPreference = 'Stop'
 
 $RustupVersion = '1.29.3'
-$RustupInitSha256 = '38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db'
+$RustupInitSha256X64 = '38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db'
+$RustupInitSha256Arm64 = '407e0d72f81d26a01f9d032b8317908cbb2917ba22765474b682b41390792ad9'
 
 $root = Resolve-Path (Join-Path $PSScriptRoot '../..')
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
 $env:PATH = "$cargoHome\bin;$env:PATH"
 
 if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+    $isArm64 = ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') -or ($env:PROCESSOR_ARCHITEW6432 -eq 'ARM64')
+    $triple = if ($isArm64) { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
+    $expectedSha = if ($isArm64) { $RustupInitSha256Arm64 } else { $RustupInitSha256X64 }
     $init = Join-Path ([IO.Path]::GetTempPath()) "rustup-init-$RustupVersion.exe"
     Invoke-WebRequest -UseBasicParsing -OutFile $init `
-        "https://static.rust-lang.org/rustup/archive/$RustupVersion/x86_64-pc-windows-msvc/rustup-init.exe"
+        "https://static.rust-lang.org/rustup/archive/$RustupVersion/$triple/rustup-init.exe"
     $have = (Get-FileHash -Algorithm SHA256 $init).Hash.ToLowerInvariant()
-    if ($have -ne $RustupInitSha256) { throw "rustup-init.exe has SHA-256 $have, not the pinned $RustupInitSha256" }
+    if ($have -ne $expectedSha) { throw "rustup-init.exe has SHA-256 $have, not the pinned $expectedSha" }
     & $init -y -q --no-modify-path --profile minimal --default-toolchain none | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "rustup-init failed ($LASTEXITCODE)" }
     Remove-Item $init

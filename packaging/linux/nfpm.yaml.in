@@ -1,6 +1,6 @@
 # nFPM config for the deb and the rpm; make-packages.sh fills the @...@ values.
 name: hikarisub
-arch: amd64
+arch: @ARCH@
 platform: linux
 version: "@VERSION@"
 version_schema: none

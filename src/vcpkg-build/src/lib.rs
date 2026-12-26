@@ -226,13 +226,24 @@ impl VcpkgPrefix {
     /// Resolves `pkg-config` / `pkgconf`, preferring `PKG_CONFIG`, then vcpkg's host `pkgconf`
     /// binary on Windows, then `pkg-config` / `pkgconf` on `PATH`.
     pub fn pkg_config_binary(&self) -> PathBuf {
-        if let Some(explicit) = env::var_os("PKG_CONFIG").filter(|v| !v.is_empty()) {
+        let explicit = env::var_os("PKG_CONFIG");
+        self.pkg_config_binary_with(explicit.as_deref())
+    }
+
+    fn pkg_config_binary_with(&self, explicit: Option<&std::ffi::OsStr>) -> PathBuf {
+        if let Some(explicit) = explicit.filter(|v| !v.is_empty()) {
             return PathBuf::from(explicit);
         }
 
         if self.target_os == "windows" {
             let mut candidates = vec![self.prefix.join("tools/pkgconf/pkgconf.exe")];
             if let Some(parent) = self.prefix.parent() {
+                if self.triplet.starts_with("arm64-") {
+                    candidates.push(parent.join("arm64-windows/tools/pkgconf/pkgconf.exe"));
+                    candidates.push(
+                        parent.join("arm64-hikari-windows-release/tools/pkgconf/pkgconf.exe"),
+                    );
+                }
                 candidates.push(parent.join("x64-windows/tools/pkgconf/pkgconf.exe"));
                 candidates
                     .push(parent.join("x64-hikari-windows-release/tools/pkgconf/pkgconf.exe"));
@@ -342,7 +353,9 @@ impl VcpkgPrefix {
 fn default_triplet(target_os: &str, target_arch: &str) -> Result<&'static str, Error> {
     match (target_os, target_arch) {
         ("linux", "x86_64") => Ok("x64-hikari-linux-release"),
+        ("linux", "aarch64") => Ok("arm64-hikari-linux-release"),
         ("windows", "x86_64") => Ok("x64-hikari-windows-release"),
+        ("windows", "aarch64") => Ok("arm64-hikari-windows-release"),
         _ => Err(Error::UnsupportedTarget {
             os: target_os.to_owned(),
             arch: target_arch.to_owned(),
@@ -707,6 +720,30 @@ mod tests {
         let missing =
             VcpkgPrefix::discover_from("linux", "x86_64", "gnu", Some(&tmp.0), None, None);
         assert!(matches!(missing, Err(Error::PrefixNotFound { .. })));
+
+        for (os, arch, env_name, expected_triplet) in [
+            ("linux", "x86_64", "gnu", "x64-hikari-linux-release"),
+            ("linux", "aarch64", "gnu", "arm64-hikari-linux-release"),
+            ("windows", "x86_64", "msvc", "x64-hikari-windows-release"),
+            ("windows", "aarch64", "msvc", "arm64-hikari-windows-release"),
+        ] {
+            let dir = installed.join(expected_triplet);
+            fs::create_dir_all(dir.join("include")).unwrap();
+            fs::create_dir_all(dir.join("lib")).unwrap();
+            let resolved =
+                VcpkgPrefix::discover_from(os, arch, env_name, Some(&installed), None, None)
+                    .expect("triplet discovery");
+            assert_eq!(resolved.triplet(), expected_triplet);
+            assert_eq!(resolved.prefix(), dir);
+        }
+
+        let arm64_prefix =
+            VcpkgPrefix::discover_from("windows", "aarch64", "msvc", Some(&installed), None, None)
+                .expect("windows arm64 prefix");
+        let host_pkgconf = installed.join("arm64-windows/tools/pkgconf/pkgconf.exe");
+        fs::create_dir_all(host_pkgconf.parent().unwrap()).unwrap();
+        fs::write(&host_pkgconf, b"").unwrap();
+        assert_eq!(arm64_prefix.pkg_config_binary_with(None), host_pkgconf);
     }
 
     #[test]

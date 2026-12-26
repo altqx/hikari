@@ -1,8 +1,9 @@
 name: AI sidecar
 
-# Builds hikari-ai (ADR 0026, ADR 0031): the runtime for linux-x64 and windows-x64 and the bundle both run, each twice
-# and byte-identical, never with the Claude Agent SDK inside. On main it publishes the next ai-v<protocol>.<n>.0 to the
-# ai-channel release when the sidecar changed since the last ai-v* tag: on a merge, by hand, and from each app release.
+# Builds hikari-ai (ADR 0026, ADR 0031): the runtime for linux-x64, linux-arm64, windows-x64 and windows-arm64 and the
+# bundle all four run, each twice and byte-identical, never with the Claude Agent SDK inside. On main it publishes the
+# next ai-v<protocol>.<n>.0 to the ai-channel release when the sidecar changed since the last ai-v* tag: on a merge, by
+# hand, and from each app release.
 on:
   push:
     branches: [main]
@@ -97,7 +98,7 @@ jobs:
           path: out/bun-downloads
           key: ai-sidecar-bun-${{ hashFiles('tools/release/bun.json') }}
 
-      - name: Build both platforms twice and compare
+      - name: Build all platforms twice and compare
         run: tools/release/build-ai-sidecar.sh "$VERSION" out/ai-sidecar "$GITHUB_SHA"
 
       - name: Save Bun downloads cache

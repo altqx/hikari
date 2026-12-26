@@ -12,3 +12,5 @@ In the live planning session on 2026-09-27, altqx chose “Advance Qt; explicitl
 **Note (2026-10-30):** the build moved to Qt 6.12.0 LTS after qualification ([#527](https://github.com/altqx/hikari/issues/527)). The 6.11.2 kit stays restorable for rollback.
 
 **Note (2026-12-05):** the build moved to the Qt 6.12.1 patch release (owner Q1098, [#1674](https://github.com/altqx/hikari/issues/1674)). It carries the fix for the 6.12.0 render-thread crash ([#1260](https://github.com/altqx/hikari/issues/1260), QTBUG-151670), so the scene-graph workaround from #1265 is gone. Going back to 6.12.0 is a revert of that change.
+
+**Note (2026-12-26):** for `v0.1.0-rc.1` on Rust/GPUI ([ADR 0040](0040-the-app-is-rust-on-gpui.md)), altqx expanded release packaging to include **Windows arm64** (Windows 11 ARM64, build 22000+) and **Linux arm64** (`aarch64`, AlmaLinux 9 glibc 2.34 floor) alongside Windows x64 and Linux x64 ([#1655](https://github.com/altqx/hikari/issues/1655)). macOS x64 and macOS arm64 remain deferred to [#2775](https://github.com/altqx/hikari/issues/2775).

@@ -307,6 +307,11 @@ fn default_stage_copy(
 
 /// Verifies `request` against `SHA256SUMS`, optionally stages a private copy for all-users installs, and launches the installer.
 pub fn apply(request: &ApplyRequest, env: &mut ApplyEnv<'_>) -> i32 {
+    apply_for_arch(request, env, cfg!(target_arch = "aarch64"))
+}
+
+/// Verifies and launches the NSIS installer for the specified CPU architecture (`arm64` vs x64).
+pub fn apply_for_arch(request: &ApplyRequest, env: &mut ApplyEnv<'_>, arm64: bool) -> i32 {
     if check_install_version(&request.version, &env.installed) != InstallCheck::Ok {
         return APPLY_BAD_ARGUMENTS;
     }
@@ -322,7 +327,8 @@ pub fn apply(request: &ApplyRequest, env: &mut ApplyEnv<'_>) -> i32 {
     if sums.len() > MAX_SUMS_BYTES {
         return APPLY_NO_SUMS;
     }
-    let asset = asset_name_for("nsis", &request.version);
+    let key = if arm64 { "nsis-windows-arm64" } else { "nsis" };
+    let asset = asset_name_for(key, &request.version);
     if listed_sha256(&sums, &asset).is_none() {
         return APPLY_MISMATCH;
     }
@@ -381,4 +387,68 @@ pub fn apply(request: &ApplyRequest, env: &mut ApplyEnv<'_>) -> i32 {
         return APPLY_FAILED;
     }
     APPLY_OK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_for_arch_verifies_arm64_installer_against_sha256sums() {
+        let dir = std::env::temp_dir().join(format!("hikari-apply-arm64-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let installer_file = dir.join("setup.exe");
+        fs::write(&installer_file, b"arm64-installer-bytes").unwrap();
+        let digest = hash_file(&installer_file).unwrap();
+
+        let request = ApplyRequest {
+            version: "0.2.0".to_owned(),
+            file: r"C:\Users\tester\AppData\Local\HikariSub\setup.exe".to_owned(),
+            pid: 42,
+            relaunch: true,
+        };
+
+        let x64_only_sums = format!("{digest}  HikariSub-0.2.0-windows-x64-setup.exe\n");
+        let mut launched = false;
+        let mut env_missing = ApplyEnv {
+            installed: "0.1.0".to_owned(),
+            install_dir: r"C:\Program Files\HikariSub".to_owned(),
+            all_users: false,
+            staging_parent: None,
+            source_override: Some(installer_file.clone()),
+            fetch_sums: Box::new(move |_| Some(x64_only_sums.clone())),
+            stage_private_copy: None,
+            run: Box::new(|_, _| {
+                launched = true;
+                true
+            }),
+        };
+        assert_eq!(
+            apply_for_arch(&request, &mut env_missing, true),
+            APPLY_MISMATCH
+        );
+        drop(env_missing);
+        assert!(!launched);
+
+        let arm64_sums = format!("{digest}  HikariSub-0.2.0-windows-arm64-setup.exe\n");
+        let mut launched_args = String::new();
+        let mut env_ok = ApplyEnv {
+            installed: "0.1.0".to_owned(),
+            install_dir: r"C:\Program Files\HikariSub".to_owned(),
+            all_users: false,
+            staging_parent: None,
+            source_override: Some(installer_file),
+            fetch_sums: Box::new(move |_| Some(arm64_sums.clone())),
+            stage_private_copy: None,
+            run: Box::new(|_, args| {
+                launched_args = args.to_owned();
+                true
+            }),
+        };
+        assert_eq!(apply_for_arch(&request, &mut env_ok, true), APPLY_OK);
+        drop(env_ok);
+        assert!(launched_args.contains("/UPDATE /WAITPID=42 /RELAUNCH"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

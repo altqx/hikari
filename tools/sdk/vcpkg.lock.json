@@ -10,10 +10,20 @@
    "sha256": "7e97ef6bcd58f74d079f40d086b801a0222c5d15e4ea0d8d507a538033493d04",
    "bytes": 8548168
   },
+  "linux-arm64": {
+   "asset": "vcpkg-glibc-arm64",
+   "sha256": "d7a07b1df2ba45841669effa9890870fa96e74665f12409bb9b0436cc5408ed2",
+   "bytes": 8292248
+  },
   "windows": {
    "asset": "vcpkg.exe",
    "sha256": "13b8175e99a884c5ad34249218754b45541a1a63f216e92603aee57a285ac741",
    "bytes": 6745912
+  },
+  "windows-arm64": {
+   "asset": "vcpkg-arm64.exe",
+   "sha256": "5e8d7acd0f3049411ad1eacd3af2a946014ed430c27010e384ee1289a8e98cbc",
+   "bytes": 7015736
   }
  },
  "ffms2": {

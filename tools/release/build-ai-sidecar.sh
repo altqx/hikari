@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the AI sidecar's release assets into <out> (ADR 0031):
-#   hikari-ai-<version>.zip                            the bundle and its provider SDK files, each with its bytecode, for every platform
-#   hikari-ai-runtime-<runtime>-{linux-x64,windows-x64}.gz   the runtime that runs it
-#   build.json                                         what the manifest says about this build
+#   hikari-ai-<version>.zip                                                          the bundle and its provider SDK files, each with its bytecode, for every platform
+#   hikari-ai-runtime-<runtime>-{linux-x64,linux-arm64,windows-x64,windows-arm64}.gz the runtime that runs it
+#   build.json                                                                       what the manifest says about this build
 #   tools/release/build-ai-sidecar.sh <version> <out> [<commit>]
 # Each part is built twice and must come out byte-identical, the split must start about as fast as one executable,
 # and the notices must name Bun, JavaScriptCore and tinycc. HIKARI_BUN_DOWNLOADS seeds the pinned Bun archives.
@@ -13,6 +13,7 @@ out=$(mkdir -p "${2:?usage: build-ai-sidecar.sh <version> <out> [<commit>]}" && 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 commit=${3:-${GITHUB_SHA:-$(git -C "$root" rev-parse HEAD)}}
 downloads=${HIKARI_BUN_DOWNLOADS:-$out/bun-downloads}
+platforms=(linux-x64 linux-arm64 windows-x64 windows-arm64)
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -20,14 +21,17 @@ trap 'rm -rf "$tmp"' EXIT
 bun_for() {
     python3 "$root/tools/release/fetch-bun.py" "$downloads" "$1"
 }
-bun_for linux-x64 > "$tmp/linux-bun" & pid_linux=$!
-bun_for windows-x64 > "$tmp/windows-bun" & pid_windows=$!
+fetch_pids=()
+for platform in "${platforms[@]}"; do
+    bun_for "$platform" > "$tmp/bun-$platform" &
+    fetch_pids+=($!)
+done
 failed=0
-wait "$pid_linux" || failed=1
-wait "$pid_windows" || failed=1
+for pid in "${fetch_pids[@]}"; do
+    wait "$pid" || failed=1
+done
 (( failed == 0 ))
-bun=$(cat "$tmp/linux-bun")
-windows_bun=$(cat "$tmp/windows-bun")
+bun=$(cat "$tmp/bun-linux-x64")
 api=$(tr -d '[:space:]' < "$root/tools/release/api-version.txt")
 [[ -n "$api" ]] || { echo "::error::no API version in tools/release/api-version.txt"; exit 1; }
 build_id="$version+${commit:0:12}"
@@ -39,12 +43,10 @@ done
 cd "$root/src/ai-sidecar"
 "$bun" ci --ignore-scripts --omit=optional
 build_pids=()
-for platform in linux-x64 windows-x64; do
-    runtime=$bun
+for platform in "${platforms[@]}"; do
+    runtime=$(cat "$tmp/bun-$platform")
     single=()
-    if [[ $platform == windows-x64 ]]; then
-        runtime=$windows_bun
-    else
+    if [[ $platform == linux-x64 ]]; then
         single=(--single)
     fi
     for pass in 1 2; do
@@ -58,9 +60,9 @@ for pid in "${build_pids[@]}"; do
     wait "$pid" || failed=1
 done
 (( failed == 0 ))
-for platform in linux-x64 windows-x64; do
+for platform in "${platforms[@]}"; do
     exe=
-    [[ $platform == windows-x64 ]] && exe=.exe
+    [[ $platform == windows-* ]] && exe=.exe
     for file in "hikari-ai-runtime$exe" $bundle_files build.json; do
         if ! cmp "$out/pass-1/$platform/$file" "$out/pass-2/$platform/$file"; then
             echo "::error::the two $platform builds of $file differ"
@@ -72,11 +74,14 @@ for platform in linux-x64 windows-x64; do
         exit 1
     fi
 done
-for file in $bundle_files build.json; do
-    if ! cmp "$out/pass-1/linux-x64/$file" "$out/pass-1/windows-x64/$file"; then
-        echo "::error::$file differs between the platforms, so one bundle can't serve both"
-        exit 1
-    fi
+for platform in "${platforms[@]}"; do
+    [[ $platform == linux-x64 ]] && continue
+    for file in $bundle_files build.json; do
+        if ! cmp "$out/pass-1/linux-x64/$file" "$out/pass-1/$platform/$file"; then
+            echo "::error::$file differs between linux-x64 and $platform, so one bundle can't serve all platforms"
+            exit 1
+        fi
+    done
 done
 
 built="$out/pass-1/linux-x64"
@@ -93,11 +98,17 @@ with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         with open(f"{built}/{name}", "rb") as f:
             z.writestr(info, f.read(), compresslevel=9)
 EOF
-(gzip -n -9 -c "$built/hikari-ai-runtime" > "$out/hikari-ai-runtime-$runtime_id-linux-x64.gz") & pid_gz_linux=$!
-(gzip -n -9 -c "$out/pass-1/windows-x64/hikari-ai-runtime.exe" > "$out/hikari-ai-runtime-$runtime_id-windows-x64.gz") & pid_gz_windows=$!
+gz_pids=()
+for platform in "${platforms[@]}"; do
+    exe=
+    [[ $platform == windows-* ]] && exe=.exe
+    (gzip -n -9 -c "$out/pass-1/$platform/hikari-ai-runtime$exe" > "$out/hikari-ai-runtime-$runtime_id-$platform.gz") &
+    gz_pids+=($!)
+done
 failed=0
-wait "$pid_gz_linux" || failed=1
-wait "$pid_gz_windows" || failed=1
+for pid in "${gz_pids[@]}"; do
+    wait "$pid" || failed=1
+done
 (( failed == 0 ))
 
 "$bun" tools/startup.ts --runtime "$built/hikari-ai-runtime" --bundle "$built/hikari-ai.js" \

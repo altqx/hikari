@@ -7,7 +7,7 @@ umask 022
 here=$(cd "$(dirname "$0")" && pwd)
 source_dir=$(cd "$here/../.." && pwd)
 
-payload='' desktop_dir='' version='' out_dir='' work_dir=''
+payload='' desktop_dir='' version='' out_dir='' work_dir='' arch=''
 while [ $# -gt 0 ]; do
     case "$1" in
         --payload) payload=$2; shift 2 ;;
@@ -15,13 +15,22 @@ while [ $# -gt 0 ]; do
         --version) version=$2; shift 2 ;;
         --out) out_dir=$2; shift 2 ;;
         --work) work_dir=$2; shift 2 ;;
+        --arch) arch=$2; shift 2 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 [ -n "$payload" ] && [ -n "$desktop_dir" ] && [ -n "$version" ] && [ -n "$out_dir" ] || {
-    echo "usage: $0 --payload <dir> --desktop-dir <dir> --version <V> --out <dir> [--work <dir>]" >&2
+    echo "usage: $0 --payload <dir> --desktop-dir <dir> --version <V> --out <dir> [--arch x86_64|aarch64] [--work <dir>]" >&2
     exit 2
 }
+if [ -z "$arch" ]; then
+    arch=$(uname -m)
+fi
+case "$arch" in
+    x86_64 | amd64) arch=x86_64 ;;
+    aarch64 | arm64) arch=aarch64 ;;
+    *) echo "error: unsupported Flatpak architecture: $arch" >&2; exit 2 ;;
+esac
 if ! [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
     echo "error: $version is not a SemVer release version without build metadata" >&2
     exit 2
@@ -58,7 +67,7 @@ cp -a "$here/flatpak/io.github.altqx.HikariSub.yaml" "$stage/"
 repo=$work_dir/repo
 build_dir=$work_dir/build
 rm -rf "$repo" "$build_dir"
-flatpak-builder --force-clean --disable-rofiles-fuse --repo="$repo" "$build_dir" \
+flatpak-builder --force-clean --disable-rofiles-fuse --arch="$arch" --repo="$repo" "$build_dir" \
     "$stage/io.github.altqx.HikariSub.yaml"
 if [ -f "$payload/libhikari_webview.so" ] && [ ! -f "$build_dir/files/lib/hikarisub/libhikari_webview.so" ]; then
     echo "error: Flatpak build lacks /app/lib/hikarisub/libhikari_webview.so" >&2
@@ -81,8 +90,8 @@ for d in Automation/automation automation-native Dictionary/unidic-lite licenses
     }
 done
 
-bundle=$out_dir/HikariSub-$version-linux-x86_64.flatpak
+bundle=$out_dir/HikariSub-$version-linux-$arch.flatpak
 rm -f "$bundle"
-flatpak build-bundle "$repo" "$bundle" io.github.altqx.HikariSub --arch=x86_64
+flatpak build-bundle "$repo" "$bundle" io.github.altqx.HikariSub --arch="$arch"
 test -s "$bundle"
 echo "built $(basename "$bundle")"

@@ -15,14 +15,29 @@ dnf -y -q install dnf-plugins-core epel-release >/dev/null
 dnf config-manager --set-enabled crb
 dnf -y -q makecache >/dev/null
 
+arch=$(uname -m)
+case "$arch" in
+    x86_64)
+        extra_arch_pkgs="gcc-toolset-14-libquadmath-devel nasm"
+        CMAKE_ARCH=x86_64
+        CMAKE_SHA256=630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0 ;;
+    aarch64)
+        extra_arch_pkgs=""
+        CMAKE_ARCH=aarch64
+        CMAKE_SHA256=609735983e3bdf24b6ab379d918458d64196fe72b98226f62dd5e9fe7b2997cc ;;
+    *)
+        echo "almalinux9.sh: unsupported architecture $arch" >&2
+        exit 1 ;;
+esac
+
 # Build tools (docs/build.md), the compiler, and what vcpkg's ports need:
 # OpenSSL's Configure wants the perl modules, autotools ports want
-# autoconf-archive, FFmpeg wants nasm. (curl-minimal, already present,
+# autoconf-archive, FFmpeg on x86_64 wants nasm. (curl-minimal, already present,
 # provides curl.)
 pkgs="gcc-toolset-14-gcc gcc-toolset-14-gcc-c++ gcc-toolset-14-binutils
-      gcc-toolset-14-libatomic-devel gcc-toolset-14-libquadmath-devel
+      gcc-toolset-14-libatomic-devel
       git make ninja-build pkgconf-pkg-config autoconf autoconf-archive automake libtool
-      nasm python3 tar gzip zip unzip xz bzip2 patch diffutils findutils which file
+      $extra_arch_pkgs python3 tar gzip zip unzip xz bzip2 patch diffutils findutils which file
       perl perl-IPC-Cmd perl-FindBin perl-File-Compare perl-File-Copy perl-Time-Piece perl-lib
       patchelf binutils zsync desktop-file-utils hunspell-en-US"
 # The system libraries the official Qt binaries and the app link against
@@ -39,10 +54,9 @@ dnf -y -q install $pkgs >/dev/null
 # CMake 3.31 (EL9 ships 3.26; the project needs 3.28), pinned by the
 # SHA-256 that Kitware publishes (cmake-3.31.8-SHA-256.txt).
 CMAKE_VERSION=3.31.8
-CMAKE_SHA256=630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0
 cmake_tgz=/tmp/cmake-$CMAKE_VERSION.tar.gz
 curl -fsSL -o "$cmake_tgz" \
-    "https://github.com/Kitware/CMake/releases/download/v$CMAKE_VERSION/cmake-$CMAKE_VERSION-linux-x86_64.tar.gz"
+    "https://github.com/Kitware/CMake/releases/download/v$CMAKE_VERSION/cmake-$CMAKE_VERSION-linux-$CMAKE_ARCH.tar.gz"
 echo "$CMAKE_SHA256  $cmake_tgz" | sha256sum -c - >/dev/null
 rm -rf /opt/cmake && mkdir -p /opt/cmake
 tar -xzf "$cmake_tgz" -C /opt/cmake --strip-components=1
@@ -71,4 +85,5 @@ EOF
 
 . /etc/profile.d/hikari-floor.sh
 { grep -E '^PRETTY_NAME=' /etc/os-release; ldd --version | head -1; g++ --version | head -1
-  cmake --version | head -1; autoconf --version | head -1; ninja --version; nasm -v; patchelf --version; } >&2
+  cmake --version | head -1; autoconf --version | head -1; ninja --version;
+  if command -v nasm >/dev/null 2>&1; then nasm -v; fi; patchelf --version; } >&2
