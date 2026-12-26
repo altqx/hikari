@@ -1,4 +1,4 @@
-node-effects-opens-node-effects-with-the = Opens node effects with the selected lines as the sources of a typesetting graph
+node-effects-opens-node-effects-with-the = Opens node effects using the selected lines as sources for a typesetting graph
 
 node-effects-edits-this-file-s-node = Edits this file’s node effects on a canvas, with a preview on the video
 
@@ -20,12 +20,12 @@ node-effects-source-lines = Source lines
 
 node-effects-undo = Undo
 
-node-effects-select-the-lines-a-typesetting = Select the lines a typesetting graph should run on.
+node-effects-select-the-lines-a-typesetting = Select the lines to run a typesetting graph on.
 
 # A node on the canvas for a screen reader: "Choose, palette: 1 of 1 inputs wired"
 node-effects-of-inputs-wired = { $arg1 }, { $arg2 }: { $arg3 } of { $arg4 } inputs wired
 
-node-effects-that-node-doesn-t-fit = That node doesn’t fit into this wire.
+node-effects-that-node-doesn-t-fit = That node can’t be inserted into this wire.
 
 node-effects-add-node-cfb3ebda = Add node
 
@@ -109,9 +109,9 @@ node-effects-this-file-has-no-node = This file has no node effects yet
 
 node-effects-this-graph-can-t-be = This graph can’t be read
 
-node-effects-a-graph-turns-karaoke-lines = A graph turns karaoke lines into new lines. It is saved in the file as a Comment line, and the lines it writes are marked fx with its name.
+node-effects-a-graph-turns-karaoke-lines = A graph generates new lines from karaoke lines. It’s saved as a Comment line, and generated lines are marked “fx” with its name.
 
-node-effects-a-graph-in-a-hss = A graph turns karaoke lines into new lines. It is saved in the file as a block of its own. The karaoke lines stay as they are, and the new lines follow when you change them.
+node-effects-a-graph-in-a-hss = A graph generates new lines from karaoke lines and saves as its own block. Your karaoke lines stay untouched, and generated lines update automatically as you edit.
 
 node-effects-new-graph = New graph
 
@@ -233,7 +233,7 @@ node-effects-nodes-927e4992 =
        *[other] { $count } { $arg1 } nodes
     }
 
-node-effects-is-not-a-node-this = “{ $arg1 }” is not a node this HikariSub knows. It may come from a newer version. Update HikariSub, or delete the node; its fields and wires are kept until then.
+node-effects-is-not-a-node-this = HikariSub doesn’t recognise the node “{ $arg1 }”. It may come from a newer version. Update HikariSub or delete the node; its fields and wires are kept until then.
 
 node-effects-drag-a-value-to-change = Drag a value to change it · Shift for fine steps
 
@@ -307,14 +307,14 @@ node-effects-search-inputs = Search inputs
 
 node-effects-search-outputs = Search outputs
 
-node-effects-no-input-can-take-this = No input can take this output.
+node-effects-no-input-can-take-this = No compatible input for this output.
 
-node-effects-no-output-can-feed-this = No output can feed this input.
+node-effects-no-output-can-feed-this = No compatible output for this input.
 
 # Removes the frame but keeps the nodes in it
 node-effects-delete-the-frame = Delete the frame
 
-node-effects-values-from-the-last-run = Values from the last run show for one node at a time.
+node-effects-values-from-the-last-run = Select a single node to inspect values from the last run.
 
 node-effects-problems-266ce18e = Problems
 
@@ -446,15 +446,15 @@ node-effects-set-to = Set to { $arg1 }×{ $arg2 }
 
 node-effects-kept-from-the-last-run = Kept from the last run that worked
 
-node-effects-no-lines-to-preview-on = No lines to preview on. Select lines in the grid, then choose Subtitles › Typesetting graph….
+node-effects-no-lines-to-preview-on = No lines to preview. Select lines in the Grid, then choose Subtitles › Typesetting graph… to start.
 
-node-effects-no-karaoke-line-of-this = No karaoke line of this graph’s style to preview on.
+node-effects-no-karaoke-line-of-this = No karaoke lines match this graph’s style to preview.
 
-node-effects-nothing-runs-until-you-trust = Nothing runs until you trust the file’s Lua: choose Preview in the notice above.
+node-effects-nothing-runs-until-you-trust = Nothing runs until you trust this file’s Lua code. Choose Preview above to allow it.
 
 node-effects-no-preview-the-graph-has = No preview: the graph has problems.
 
-node-effects-the-graph-writes-no-lines = The graph writes no lines for line { $arg1 }.
+node-effects-the-graph-writes-no-lines = This graph produces no output for line { $arg1 }.
 
 # Which karaoke lines the graph applies to: "24 karaoke lines, Default" or "24 karaoke lines, all styles"
 node-effects-1-karaoke-line = 1 karaoke line
@@ -483,8 +483,8 @@ node-effects-chosen-line-s-weren-t =
 # Chosen Lines that a gradient, layers, frames or motion of the .hss already makes Lines from
 node-effects-chosen-lines-with-an-effect =
     { $count ->
-        [one] { $count } chosen line has an effect or motion, so the graph skips it
-       *[other] { $count } chosen lines have an effect or motion, so the graph skips them
+        [one] { $count } chosen line already has an effect or motion and will be skipped
+       *[other] { $count } chosen lines already have an effect or motion and will be skipped
     }
 
 node-effects-text-actor-or-time = Text, actor or time
@@ -514,7 +514,7 @@ node-effects-line-e77fc286 = Line { $arg1 }, { $arg2 }
 
 node-effects-line-1024d166 = Line { $arg1 }
 
-node-effects-pick-or-add-a-graph = Pick or add a graph to see the karaoke lines it applies to.
+node-effects-pick-or-add-a-graph = Choose or create a graph to see its target karaoke lines.
 
 node-effects-no-graph = No graph
 
@@ -534,7 +534,7 @@ node-effects-problems-0b2e6b50 =
        *[other] { $count } problems
     }
 
-node-effects-apply-stopped-with-a-problem = Apply stopped with a problem; nothing changed.
+node-effects-apply-stopped-with-a-problem = Apply stopped because of a problem. Nothing was changed.
 
 # After Apply: %n the Lines written, %1 the karaoke Lines they came from, %2 the run's time
 node-effects-applied-lines-from-in =
@@ -551,7 +551,7 @@ node-effects-apply-options = Apply options
 
 node-effects-leave-node-effects = Leave node effects
 
-node-effects-this-graph-was-saved-by = This graph was saved by a newer HikariSub, so it opens read-only. Update HikariSub to edit it.
+node-effects-this-graph-was-saved-by = This graph was saved by a newer version of HikariSub and opened read-only. Update HikariSub to edit it.
 
 node-effects-rename-194fe08b = Rename…
 
@@ -572,7 +572,7 @@ node-effects-sources-chosen-line-s =
        *[other] Sources: { $count } chosen lines
     }
 
-node-effects-the-file-changed-while-applying = The file changed while applying; nothing changed.
+node-effects-the-file-changed-while-applying = The file changed while applying. Nothing was written.
 
 node-effects-apply-again = Apply again
 
@@ -580,21 +580,21 @@ node-effects-apply-to-the-chosen-lines = Apply to the chosen lines
 
 node-effects-dismiss = Dismiss
 
-node-effects-keeps-a-copy-of-this = Keeps a copy of this graph in your user folder, to add to other files.
+node-effects-keeps-a-copy-of-this = Saves a copy in your user folder to reuse in other files.
 
-node-effects-keeps-a-copy-in-the = Keeps a copy in the project’s .hikari folder, for everyone who opens the project.
+node-effects-keeps-a-copy-in-the = Saves a copy in the project’s .hikari folder to share with everyone opening it.
 
 node-effects-export-as-template-lines = Export as template lines
 
-node-effects-adds-template-lines-after-the = Adds template lines after the graph line that make the same lines in Aegisub’s karaoke templater.
+node-effects-adds-template-lines-after-the = Adds karaoke template lines after the graph line that reproduce this effect in Aegisub.
 
 node-effects-delete-graph = Delete graph
 
-node-effects-removes-the-graph-line-and = Removes the graph line and the lines it wrote. Undo brings them back.
+node-effects-removes-the-graph-line-and = Deletes the graph line and its generated lines. You can undo this.
 
-node-effects-removes-the-graph-and-its-lines = Removes the graph and the lines it makes. Undo brings them back.
+node-effects-removes-the-graph-and-its-lines = Deletes the graph and its generated lines. You can undo this.
 
-node-effects-runs-on-every-karaoke-line = Runs on every karaoke line of the graph’s style, ticked or not.
+node-effects-runs-on-every-karaoke-line = Runs on every karaoke line with this graph’s style, whether selected or not.
 
 node-effects-apply-to-the-selected-lines = Apply to the selected lines
 
@@ -614,7 +614,7 @@ node-effects-problem-s =
 
 node-effects-more-options = More options
 
-node-effects-only-the-lines-selected-in = Only the lines selected in “Source lines” are regenerated; the others keep their output.
+node-effects-only-the-lines-selected-in = Regenerates only the lines selected in Source lines. Other lines keep their output.
 
 node-effects-select-lines-in-source-lines = Select lines in “Source lines” first.
 
@@ -622,7 +622,7 @@ node-effects-select-karaoke-lines-in-source = Select karaoke lines in “Source 
 
 node-effects-apply-to-the-line-at = Apply to the line at the playhead
 
-node-effects-these-nodes-have-no-form = These nodes have no form in a karaoke template, so the graph can’t be exported:
+node-effects-these-nodes-have-no-form = These nodes have no equivalent in a karaoke template, so the graph can’t be exported:
 
 node-effects-graph-name = Graph name
 
@@ -680,23 +680,23 @@ node-effects-that-wire-would-make-a = That wire would make a loop.
 
 node-effects-gradient-strips = Gradient strips
 
-node-effects-each-line-cut-into-eight = Each line cut into eight strips, coloured from pink to blue.
+node-effects-each-line-cut-into-eight = Cuts each line into eight strips shaded from pink to blue.
 
 node-effects-ring-of-copies = Ring of copies
 
-node-effects-eight-copies-of-each-syllable = Eight copies of each syllable on a circle around it, each turned to its place, while it is sung.
+node-effects-eight-copies-of-each-syllable = Places eight rotated copies of each syllable in a ring while it’s sung.
 
 node-effects-particle-burst = Particle burst
 
-node-effects-twelve-copies-of-each-syllable = Twelve copies of each syllable fly out to random places around it and fade.
+node-effects-twelve-copies-of-each-syllable = Scatters twelve fading copies of each syllable outward in random directions.
 
 node-effects-audio-pulse = Audio pulse
 
-node-effects-each-syllable-grows-with-how = Each syllable grows with how loud the audio is while it is sung. Needs audio open.
+node-effects-each-syllable-grows-with-how = Scales each syllable with audio loudness while it’s sung. Requires open audio.
 
 node-effects-highlight-flashes = Highlight flashes
 
-node-effects-an-outline-flashes-on-each = An outline flashes on each syllable once for every highlight, as the templater’s multi does.
+node-effects-an-outline-flashes-on-each = Flashes an outline on each syllable for every highlight, like the templater’s multi modifier.
 
 node-effects-paint-and-cloud = Paint and cloud
 
@@ -704,43 +704,43 @@ node-effects-syllables-marked-paint-fill-from = Syllables marked {"{"}\-paint{"}
 
 node-effects-shake = Shake
 
-node-effects-one-line-per-frame-step = One line per frame step, each moved a random distance up to the amplitude from the line’s position.
+node-effects-one-line-per-frame-step = Creates one line per frame step, randomly offset within the chosen amplitude.
 
 node-effects-typewriter = Typewriter
 
-node-effects-each-character-appears-after-the = Each character appears after the one before it, by grapheme cluster, and stays to the line’s end.
+node-effects-each-character-appears-after-the = Reveals each character one by one (by grapheme cluster) until the line ends.
 
 node-effects-fade-by-letter = Fade by letter
 
-node-effects-each-character-fades-in-after = Each character fades in after the one before it.
+node-effects-each-character-fades-in-after = Fades each character in one after another.
 
 node-effects-wobble = Wobble
 
-node-effects-the-characters-rise-and-fall = The characters rise and fall in a wave, one line per character and frame step.
+node-effects-the-characters-rise-and-fall = Moves characters up and down in a wave, one line per character and frame step.
 
 node-effects-bounce = Bounce
 
-node-effects-each-character-jumps-up-after = Each character jumps up after the one before it and comes part of the way back down, as myaa.Bounce does.
+node-effects-each-character-jumps-up-after = Bounces each character up in sequence and settles partway down, like myaa.Bounce.
 
 node-effects-focus-lines = Focus lines
 
-node-effects-spikes-at-random-angles-around = Spikes at random angles around the line’s position, drawn again on every frame step.
+node-effects-spikes-at-random-angles-around = Draws spikes at random angles around the line, redrawn on every frame step.
 
 node-effects-grain = Grain
 
-node-effects-random-characters-in-the-grain = Random characters in the Grain font over each character, in two colours. Needs the Grain font.
+node-effects-random-characters-in-the-grain = Overlays two-colour random characters in the Grain font over each letter. Requires the Grain font.
 
 node-effects-chromatic-aberration = Chromatic aberration
 
-node-effects-two-coloured-copies-offset-either = Two coloured copies offset either side of the line, under the line itself.
+node-effects-two-coloured-copies-offset-either = Places two coloured copies offset on either side behind the line.
 
 node-effects-random-move = Random move
 
-node-effects-the-line-moves-from-its = The line moves from its position to a random point within the distance.
+node-effects-the-line-moves-from-its = Moves the line to a random point within the chosen distance.
 
 node-effects-karaoke-to-alpha = Karaoke to alpha
 
-node-effects-each-syllable-appears-at-its = Each syllable appears at its karaoke time and stays to the line’s end.
+node-effects-each-syllable-appears-at-its = Reveals each syllable at its karaoke time and keeps it visible until the line ends.
 
 node-effects-deleted-node-s =
     { $count ->
@@ -748,7 +748,7 @@ node-effects-deleted-node-s =
        *[other] Deleted { $count } nodes
     }
 
-node-effects-a-graph-name-can-t = A graph name can’t be empty, start or end with a space, end with a dot, or hold “karaoke”, a comma, a double quote, a control character or any of / \ : * ? < > |.
+node-effects-a-graph-name-can-t = A graph name can’t be empty, start or end with a space, end with a dot, or contain “karaoke”, a comma, double quotes, control characters or / \ : * ? < > |.
 
 node-effects-another-graph-in-this-file = Another graph in this file has that name.
 
@@ -777,19 +777,19 @@ node-effects-aegisub-3-2-2-templates = Aegisub 3.2.2 templates
 
 node-effects-text-outlines = Text outlines
 
-node-effects-each-syllable-is-drawn-as = Each syllable is drawn as a hollow drawing in its style’s font, and its outline thickens while it is sung.
+node-effects-each-syllable-is-drawn-as = Converts each syllable into a hollow vector outline that thickens while it’s sung.
 
 node-effects-striped-letters = Striped letters
 
-node-effects-each-syllable-s-letters-are = Each syllable’s letters are cut into thin horizontal stripes, which fade in as it is sung.
+node-effects-each-syllable-s-letters-are = Slices each syllable’s letters into thin horizontal stripes that fade in as it’s sung.
 
 node-effects-noise-fill = Noise fill
 
-node-effects-noise-fill-summary = Each line’s text filled with soft noise in four shades from blue to white, one line for each shade.
+node-effects-noise-fill-summary = Fills each line’s text with soft four-shade noise from blue to white, one line per shade.
 
 node-effects-striped-text = Striped text
 
-node-effects-striped-text-summary = Each line’s text filled with slanted stripes in two colours, one line for each.
+node-effects-striped-text-summary = Fills each line’s text with slanted two-colour stripes, one line per colour.
 
 node-effects-for-karaoke-lines = For karaoke lines
 
@@ -809,9 +809,9 @@ node-effects-delete-from-the-library-691a8b98 = Delete “{ $arg1 }” from the 
 
 node-effects-files-that-use-it-keep = Files that use it keep their own copy.
 
-node-effects-this-project-already-has-rename = This project already has “{ $arg1 }”. Rename one of them, then move it.
+node-effects-this-project-already-has-rename = This project already has “{ $arg1 }”. Rename one before moving it.
 
-node-effects-yours-already-has-rename-one = Yours already has “{ $arg1 }”. Rename one of them, then move it.
+node-effects-yours-already-has-rename-one = Your library already has “{ $arg1 }”. Rename one before moving it.
 
 node-effects-saved-graphs = Saved graphs
 
@@ -833,21 +833,21 @@ node-effects-another-graph-in-this-library = Another graph in this library has t
 
 node-effects-saved-in-this-project-s =
     { $count ->
-        [one] Saved in this project’s library. Its { $count } node goes in as one group.
-       *[other] Saved in this project’s library. Its { $count } nodes go in as one group.
+        [one] Saved in this project’s library. Inserts { $count } node as a group.
+       *[other] Saved in this project’s library. Inserts { $count } nodes as a group.
     }
 
 node-effects-saved-in-your-library-its =
     { $count ->
-        [one] Saved in your library. Its { $count } node goes in as one group.
-       *[other] Saved in your library. Its { $count } nodes go in as one group.
+        [one] Saved in your library. Inserts { $count } node as a group.
+       *[other] Saved in your library. Inserts { $count } nodes as a group.
     }
 
 # %1 is the plugin's name
 node-effects-from-the-plugin-its-node =
     { $count ->
-        [one] From the plugin { $arg1 }. Its { $count } node goes in as one group.
-       *[other] From the plugin { $arg1 }. Its { $count } nodes go in as one group.
+        [one] From plugin { $arg1 }. Inserts { $count } node as a group.
+       *[other] From plugin { $arg1 }. Inserts { $count } nodes as a group.
     }
 
 node-effects-frame-title = Frame title
@@ -872,4 +872,4 @@ node-effects-add-a-tag = Add a tag
 
 node-effects-lua-nodes-run-without-a-complete = Lua nodes run without a complete sandbox on this system: { $arg1 }
 
-node-effects-image-cannot-export = Cannot export to template lines: the templater can’t read image files.
+node-effects-image-cannot-export = Can’t export to template lines: the templater can’t read image files.

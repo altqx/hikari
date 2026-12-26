@@ -4,11 +4,11 @@ explorer-explorer = Explorer
 
 explorer-untitled = untitled
 
-explorer-move-to-the-trash-9ea9d5cf = Move to the trash
+explorer-move-to-the-trash-9ea9d5cf = Move to trash
 
-explorer-move-to-the-trash-fc3ba86b = Move to the trash…
+explorer-move-to-the-trash-fc3ba86b = Move to trash…
 
-explorer-move-the-folder-and-everything = Move the folder “{ $arg1 }” and everything in it to the trash?
+explorer-move-the-folder-and-everything = Move “{ $arg1 }” and its contents to the trash?
 
 explorer-move-to-the-trash-8a417c12 = Move “{ $arg1 }” to the trash?
 
@@ -22,7 +22,7 @@ explorer-collapsed = collapsed
 
 explorer-new-name-for = New name for { $arg1 }
 
-explorer-no-files-to-show-here = No files to show here.
+explorer-no-files-to-show-here = No files here.
 
 explorer-open-a-folder-as-a = Open a folder as a project to see its files here.
 
@@ -48,13 +48,13 @@ explorer-show-in-folder = Show in folder
 
 explorer-copy-path = Copy path
 
-explorer-type-a-name = Type a name.
+explorer-type-a-name = Enter a name.
 
-explorer-can-t-be-a-name = “{ $arg1 }” can’t be a name.
+explorer-can-t-be-a-name = “{ $arg1 }” isn’t a valid name.
 
 explorer-a-name-can-t-contain = A name can’t contain { $arg1 }.
 
-explorer-is-already-in-this-folder = “{ $arg1 }” is already in this folder.
+explorer-is-already-in-this-folder = “{ $arg1 }” already exists in this folder.
 
 explorer-couldn-t-rename = Couldn’t rename “{ $arg1 }”.
 

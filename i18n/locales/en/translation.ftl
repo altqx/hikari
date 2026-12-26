@@ -13,7 +13,7 @@ translation-type-the-translation-pastes-the = Type the translation. { $arg1 } pa
 
 translation-type-the-translation = Type the translation.
 
-translation-karaoke-line-the-tags-before = Karaoke line: the tags before its text are carried, the karaoke timing is not.
+translation-karaoke-line-the-tags-before = Karaoke line: leading tags are copied, but karaoke timing isn’t.
 
 translation-choose-subtitle-file = Choose subtitle file
 
@@ -21,25 +21,25 @@ translation-subtitle-files-ass-srt-sub = Subtitle files (*.hss *.ass *.srt *.sub
 
 translation-translation-matching-options = Translation matching options
 
-translation-original-the-text = Original: the text with the right timing. The pasted translation is matched to it, and it is deleted later.
+translation-original-the-text = Original: the timed lines. The pasted translation is matched to them, then the original lines are deleted.
 
-translation-translation-the-text = Translation: the text pasted in, moved line by line until each one sits beside its original.
+translation-translation-the-text = Translation: the pasted lines, shifted line by line to align with the original.
 
 translation-original = Original
 
 translation-add-line = Add line
 
-translation-a-blank-line-before-the-11cb1d2d = A blank line before the selected one; the original moves down. Time the new line.
+translation-a-blank-line-before-the-11cb1d2d = Inserts a blank line before the selection and shifts original lines down. Time the new line.
 
-translation-a-blank-line-before-the-0cd0ed9a = A blank line before the selected one; the translation moves down.
+translation-a-blank-line-before-the-0cd0ed9a = Inserts a blank line before the selection and shifts translation lines down.
 
-translation-joins-the-selected-line-with-eb842ff7 = Joins the selected line with the next one; the original moves up.
+translation-joins-the-selected-line-with-eb842ff7 = Joins the selected line with the next and shifts original lines up.
 
-translation-joins-the-selected-line-with-15047200 = Joins the selected line with the next one; the translation moves up.
+translation-joins-the-selected-line-with-15047200 = Joins the selected line with the next and shifts translation lines up.
 
-translation-deletes-the-selected-line-the-44dab858 = Deletes the selected line; the original moves up.
+translation-deletes-the-selected-line-the-44dab858 = Deletes the selected line and shifts original lines up.
 
-translation-deletes-the-selected-line-the-9eb70e2e = Deletes the selected line; the translation moves up.
+translation-deletes-the-selected-line-the-9eb70e2e = Deletes the selected line and shifts translation lines up.
 
 translation-close = Close
 
@@ -57,9 +57,9 @@ translation-tags-from-original-the-translation = Tags from original: the transla
 
 translation-paste-translation = Paste translation
 
-translation-could-not-open-nothing-was = Could not open { $arg1 }; nothing was changed.
+translation-could-not-open-nothing-was = Couldn’t open { $arg1 }. Nothing was changed.
 
-translation-translation-needs-an-ass-file = Translation needs an ASS file: plain text cannot store it.
+translation-translation-needs-an-ass-file = Translation mode requires an ASS file; plain text can’t store both texts.
 
 translation-run-24e38ab7 = Run { $arg1 }: { $arg2 }, { $arg3 }
 
@@ -75,7 +75,7 @@ translation-run-f9be9553 = Run { $arg1 }: { $arg2 } ({ $arg3 })
 
 translation-turn-on-translation-mode-for = Turn on Translation mode for this file?
 
-translation-each-line-keeps-its-text = Each line keeps its text as the Original text and gets a Translated text beside it. The file saves both until you turn the mode off.
+translation-each-line-keeps-its-text = Keeps each line’s current text as Original text and adds a Translated text field beside it. Both are saved until you turn Translation mode off.
 
 translation-turn-on = Turn on
 
@@ -83,7 +83,7 @@ translation-not-now = Not now
 
 translation-turn-off-translation-mode = Turn off Translation mode?
 
-translation-each-translated-line-keeps-its = Each translated line keeps its Translated text; its Original text is deleted.
+translation-each-translated-line-keeps-its = Keeps the Translated text on each translated line and deletes its Original text.
 
 translation-turn-off = Turn off
 

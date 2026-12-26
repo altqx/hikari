@@ -66,11 +66,11 @@ tags-becomes = { $arg1 } becomes { $arg2 }
 
 tags-drop-overridden-tags = Drop overridden tags
 
-tags-a-tag-a-later-one = A tag a later one in its block replaces, and repeats of { $arg1 }, { $arg2 }, { $arg3 } and { $arg4 }
+tags-a-tag-a-later-one = Tags replaced by a later tag in the same block, plus duplicate { $arg1 }, { $arg2 }, { $arg3 } and { $arg4 }
 
 tags-clean-tags-rules = Clean Tags rules
 
-tags-what-the-bundled-clean-tags = What the bundled Clean Tags script does: merges blocks, moves line-wide tags to the start, drops empty blocks
+tags-what-the-bundled-clean-tags = Matches the bundled Clean Tags script: merges blocks, moves line-wide tags to the start and drops empty blocks
 
 tags-delete-lines-left-empty = Delete lines left empty
 
@@ -78,7 +78,7 @@ tags-lines = Lines
 
 tags-selected-lines = Selected lines
 
-tags-whole-file-without-comment-lines = Whole file, without comment lines
+tags-whole-file-without-comment-lines = Whole file (excluding comments)
 
 tags-blocks = Blocks
 

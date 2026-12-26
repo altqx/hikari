@@ -69,18 +69,18 @@ source-control-merge-edit = Edit…
 source-control-merge-edit-label = Merged text
 source-control-merge-use-text = Use this text
 source-control-merge-stop-editing = Cancel
-source-control-merge-bad-text = This doesn’t fit here. Keep the form of the text you started from.
+source-control-merge-bad-text = This text doesn’t fit the expected format here. Keep the original line structure.
 source-control-merge-open-as-text = Open as text
 source-control-merge-stashed = Stashed changes
-source-control-merge-no-conflicts = Everything merged on its own. Finish writes the file and stages it.
+source-control-merge-no-conflicts = Everything merged automatically. Click Finish to write and stage the file.
 source-control-merge-same-as-yours = Same result as yours
-source-control-merge-file-rewritten = The file changed after this tab opened. Finish replaces it.
+source-control-merge-file-rewritten = The file changed since this tab opened. Finish will overwrite it.
 source-control-merge-file-deleted = One side deleted this file. Mark it as resolved to keep it deleted.
 source-control-merge-cannot-open = Couldn’t open the merge
 source-control-merge-finish-failed = Couldn’t finish the merge
 source-control-merge-unsaved = This file has unsaved changes in another tab. Save or undo them first.
 source-control-leave-merge-title = Close the merge
-source-control-leave-merge-question = Close this tab? Your answers to the conflicts are lost.
+source-control-leave-merge-question = Close this tab? Your conflict resolutions will be lost.
 source-control-leave-merge-now = Close
 source-control-merge-removed = (removed)
 source-control-merge-absent = (absent)
@@ -93,11 +93,11 @@ source-control-no-repository = Open a folder or a file in a Git repository to se
 source-control-folder-has-no-repository = This folder isn’t in a Git repository yet
 source-control-open-folder = Open folder…
 source-control-wide-repository = Files here are in the repository { $name }
-source-control-wide-repository-detail = It holds your whole home folder or a whole drive, so HikariSub doesn’t open it on its own.
+source-control-wide-repository-detail = This repository covers your home folder or an entire drive, so HikariSub doesn’t open it automatically.
 source-control-open-repository = Open this repository
 source-control-repository = Repository
 source-control-cannot-read = Git couldn’t read this repository
-source-control-cannot-watch = Changes made by other programs don’t show here by themselves
+source-control-cannot-watch = Changes made by other programs won’t appear automatically
 source-control-refresh = Refresh
 source-control-git-missing = Git isn’t installed
 source-control-git-missing-detail = Source control needs Git { $name } or newer.
@@ -108,11 +108,11 @@ source-control-check-again = Check again
 source-control-cancel = Cancel
 source-control-and-more = … and { $count } more
 
-source-control-untrusted-banner = Commit, pull and push in { $name } wait for trust
+source-control-untrusted-banner = Trust { $name } to commit, pull and push
 source-control-trust-first = Trust this folder first
 source-control-needs-repository = Open a file or folder in a Git repository first
-source-control-publish-git-is-busy = Git is working in this repository. Wait until it is done.
-source-control-publish-needs-commit = Make a first commit, then you can publish it
+source-control-publish-git-is-busy = Git is busy in this repository. Wait until it finishes.
+source-control-publish-needs-commit = Make an initial commit before publishing
 source-control-publish-needs-branch = Switch to a branch first
 source-control-publish-has-remote = This repository already has a remote. Push sends your commits there.
 source-control-trust-to-commit = Trust this folder to commit
@@ -142,21 +142,21 @@ source-control-write-message = Write commit message
 source-control-stop-writing-message = Stop writing the message
 source-control-writing-message = Reading the changes…
 source-control-write-message-failed = Couldn’t write the message
-source-control-message-all-kept = Nothing was sent. Every changed file is on the list of files kept from AI.
+source-control-message-all-kept = Nothing was sent because every changed file is excluded from AI.
 source-control-message-files-kept =
     { $count ->
-        [one] { $count } file was kept from the AI
-       *[other] { $count } files were kept from the AI
+        [one] { $count } file excluded from AI
+       *[other] { $count } files excluded from AI
     }
-source-control-ai-said-nothing = The answer was empty. Try again.
-source-control-ai-no-answer = There was no answer. Try again.
+source-control-ai-said-nothing = The model returned an empty response. Try again.
+source-control-ai-no-answer = No response received. Try again.
 source-control-message-placeholder = Message ({ $key } to commit on { $branch })
 source-control-commit-and-push = Commit and push
 source-control-continue-rebase = Continue the rebase
 source-control-more-ways-to-commit = More ways to commit
-source-control-only-media = Stage all leaves video and audio out. Stage them one by one to commit them.
-source-control-left-out = Stage all leaves this out
-source-control-nothing-staged-now = Nothing is staged now, so there was nothing to commit
+source-control-only-media = Stage all skips video and audio files. Stage them individually to commit them.
+source-control-left-out = Skipped by “Stage all”
+source-control-nothing-staged-now = Nothing is staged to commit
 source-control-amend = Amend the last commit
 source-control-undo-commit = Undo the last commit…
 
@@ -194,8 +194,8 @@ source-control-mark-resolved = Mark resolved
 source-control-discard-ellipsis = Discard…
 source-control-add-to-gitignore = Add to .gitignore
 source-control-copy-path = Copy path
-source-control-show-in-folder = Open in the file manager
-source-control-show-in-explorer = Reveal in the explorer
+source-control-show-in-folder = Show in folder
+source-control-show-in-explorer = Show in explorer
 source-control-settings = Settings…
 source-control-switch-to = Switch to
 source-control-new-branch = New branch…
@@ -258,33 +258,33 @@ source-control-start-failed = Couldn’t start the repository
 source-control-has-conflicts = Some files have conflicts. Resolve them under Merge conflicts.
 source-control-took-too-long = Git took too long and was stopped
 source-control-git-was-busy = Another Git command was using this repository. Try again.
-source-control-not-staged-again = Your changes are back. What was staged isn’t staged any more.
+source-control-not-staged-again = Your changes are back, but previously staged files are now unstaged.
 source-control-loose-commits-title = Keep these commits?
 source-control-loose-commits-question =
     { $count ->
-        [one] { $count } commit here is on no branch. Once you leave it, it doesn’t show here any more.
-       *[other] { $count } commits here are on no branch. Once you leave them, they don’t show here any more.
+        [one] { $count } commit isn’t on any branch. Once you leave it, it won’t appear here.
+       *[other] { $count } commits aren’t on any branch. Once you leave them, they won’t appear here.
     }
 source-control-loose-commits-leave = Leave without them
 source-control-unmerged-title = Mark it resolved?
-source-control-unmerged-question = { $name } doesn’t look merged. It still has the marks Git puts around a conflict, or only one side’s version.
+source-control-unmerged-question = { $name } still looks unmerged: it contains Git conflict markers or only one side’s changes.
 source-control-unmerged-anyway = Mark resolved anyway
-source-control-still-stashed = Your changes couldn’t be put back on this branch. They are safe in the newest stash.
-source-control-stash-message = HikariSub: changes put aside
-source-control-stash-left-behind = Changes that HikariSub put aside are still in the newest stash. Pop it to get them back.
+source-control-still-stashed = Couldn’t restore your changes on this branch. They’re safe in the newest stash.
+source-control-stash-message = HikariSub: stashed changes
+source-control-stash-left-behind = Your stashed changes are still in the newest stash. Pop it to restore them.
 
 source-control-discard-title = Discard changes
 source-control-discard = Discard
 source-control-discard-question =
     { $count ->
-        [one] Discard changes to { $count } file? This can’t be undone. A new file goes to the trash.
-       *[other] Discard changes to { $count } files? This can’t be undone. New files go to the trash.
+        [one] Discard changes to { $count } file? This can’t be undone. A new file moves to the trash.
+       *[other] Discard changes to { $count } files? This can’t be undone. New files move to the trash.
     }
 source-control-abort-merge-title = Abort the merge
-source-control-abort-merge-question = Abort the merge? The files go back to how they were before it, and conflicts you resolved are lost.
+source-control-abort-merge-question = Abort the merge? Files revert to their previous state and resolved conflicts will be lost.
 source-control-abort-merge-now = Abort merge
 source-control-abort-rebase-title = Abort the rebase
-source-control-abort-rebase-question = Abort the rebase? The branch goes back to how it was before it, and conflicts you resolved are lost.
+source-control-abort-rebase-question = Abort the rebase? The branch reverts to its previous state and resolved conflicts will be lost.
 source-control-abort-rebase-now = Abort rebase
 source-control-drop-stash-title = Drop the stash
 source-control-drop-stash-question = Drop “{ $name }”? Its changes are lost.
@@ -292,27 +292,27 @@ source-control-drop-stash-now = Drop
 source-control-delete-branch-title = Delete the branch
 source-control-delete-branch-question = Delete the local branch { $name }?
 source-control-delete-branch-now = Delete
-source-control-delete-unmerged-question = { $name } has commits that aren’t merged. Delete it anyway? You could lose them.
+source-control-delete-unmerged-question = { $name } has unmerged commits. Delete it anyway? Those commits may be lost.
 source-control-delete-anyway = Delete anyway
 source-control-undo-commit-title = Undo the last commit
 source-control-undo-commit-question = Undo the last commit? Its changes stay staged.
 source-control-undo-commit-now = Undo the commit
 source-control-amend-title = Amend the last commit
 source-control-amend-anyway = Amend anyway
-source-control-commit-is-published = The last commit is already on { $name }. If you change it here, you can only push it with force.
+source-control-commit-is-published = The last commit is already pushed to { $name }. Amending it requires a force push.
 source-control-committer-title = Who is committing?
-source-control-committer-about = Git needs a name and an e-mail. They go into every commit you make, and anyone who can see the repository can see them.
+source-control-committer-about = Git needs a name and email address. They’re recorded in every commit and visible to anyone with access to the repository.
 source-control-committer-name = Name
-source-control-committer-email = E-mail
+source-control-committer-email = Email
 source-control-committer-go = Save and continue
-source-control-no-committer = Git doesn’t know who is committing. Commit once here to enter your name and e-mail.
+source-control-no-committer = Git needs your name and email. Commit here once to set them.
 source-control-merge-title = Merge
 source-control-merge-question = Merge { $name } into { $into }?
 source-control-merge-now = Merge
 source-control-lock-title = Repository locked
-source-control-lock-question = Git left a lock in { $name }, most likely because it was stopped before it finished. HikariSub isn’t running Git there now. If Git is working in a terminal or another app, let it finish. Otherwise remove the lock to go on. Your files aren’t touched.
+source-control-lock-question = Git left a lock file in { $name }, probably from an interrupted command. If Git is running in another app or terminal, let it finish. Otherwise, remove the lock to continue. Your files won’t be touched.
 source-control-lock-remove = Remove the lock
-source-control-lock-removed = The lock is gone. Try again.
+source-control-lock-removed = Lock removed. Try again.
 source-control-lock-not-removed = The lock couldn’t be removed. Something may still be using it.
 source-control-large-files-title = Large files
 source-control-large-file = { $name } is { $size }
@@ -322,8 +322,8 @@ source-control-commit-anyway = Commit anyway
 source-control-unsaved-title = Unsaved changes
 source-control-unsaved-question =
     { $count ->
-        [one] { $count } open document has changes that aren’t saved. Git only sees what is saved.
-       *[other] { $count } open documents have changes that aren’t saved. Git only sees what is saved.
+        [one] { $count } open document has unsaved changes. Git only sees saved files.
+       *[other] { $count } open documents have unsaved changes. Git only sees saved files.
     }
 source-control-save-and-continue = Save and continue
 source-control-stash-and-continue = Stash and continue
@@ -336,41 +336,41 @@ source-control-new-branch-now = Create and switch
 source-control-rename-branch-title = Rename the branch
 source-control-rename-branch-now = Rename
 source-control-branch-name = Branch name
-source-control-branch-name-not-allowed = Git doesn’t allow this name. Leave out spaces and characters such as ~ ^ : ? * [
+source-control-branch-name-not-allowed = Invalid Git branch name. Avoid spaces and characters such as ~ ^ : ? * [
 source-control-branch-name-taken = There is already a branch named { $name }
 
 source-control-fetch = Fetch
 source-control-pull-rebase = Pull (rebase)
 source-control-publish-branch = Publish branch
-source-control-pull-first = The remote branch has commits that you don’t have. Pull first.
+source-control-pull-first = The remote branch has newer commits. Pull first.
 source-control-no-push-remote = Git doesn’t know which remote to push to. Push this branch once in a terminal with: git push -u <remote> <branch>
 source-control-pushed-to-unknown-site = Pushed to { $name }. To see its pull requests here, choose “Connect this host…” in the Pull requests panel.
 source-control-sign-in-first = Pushing to { $name } needs a sign-in.
 source-control-use-password = Use a password or token
 source-control-rejected-title = Push refused
-source-control-rejected-question = { $name } has commits that you don’t have. Pull them first, then push again.
+source-control-rejected-question = { $name } has newer commits. Pull first, then push again.
 source-control-pull-and-push = Pull, then push
 source-control-force-push = Force push (with lease)…
 source-control-force-push-title = Force push
-source-control-force-push-question = Replace { $name } with your branch? Commits that only the remote has are lost there. If somebody pushed something you haven’t seen, nothing is replaced.
+source-control-force-push-question = Replace { $name } with your branch? Commits only on the remote will be lost. If someone pushed newer commits you haven’t fetched, the push is cancelled.
 source-control-force-push-now = Force push
 
 source-control-sign-in-to = Git needs to sign in to { $name }
 source-control-sign-in-as = Git needs the password or token of { $user } on { $name }
-source-control-sign-in-not-encrypted = This address isn’t encrypted. Others on the network could read the password.
+source-control-sign-in-not-encrypted = This connection isn’t encrypted. Others on the network could read your password.
 source-control-user-name = User name
 source-control-password-or-token = Password or token
 source-control-password = Password
 source-control-ssh-password-for = SSH needs the password of { $name }
 source-control-passphrase-for = SSH needs the passphrase of the key { $name }
 source-control-git-asks = Git asks: { $name }
-source-control-touch-key = Touch your security key to go on
+source-control-touch-key = Touch your security key to continue
 source-control-new-host-title = Unknown server
-source-control-new-host-question = SSH connects to { $name } for the first time. Trust it only if this is the key the server’s owner gives:
+source-control-new-host-question = First SSH connection to { $name }. Trust it only if this key matches the server owner’s fingerprint:
 source-control-trust-host = Trust this host
-source-control-no-password-store = Your system’s password store can’t be used now
-source-control-not-signed-in = The sign-in is missing, or the site refused it
-source-control-server-not-trusted = SSH doesn’t trust the server’s key. The details say why.
+source-control-no-password-store = Your system password store isn’t available
+source-control-not-signed-in = Not signed in, or the site refused your credentials
+source-control-server-not-trusted = SSH doesn’t trust the server’s key. See the details for more.
 
 source-control-clone-title = Clone repository
 source-control-clone-now = Clone
@@ -380,7 +380,7 @@ source-control-clone-choose = Choose…
 source-control-clone-name = Name of the new folder
 source-control-clone-trust = Trust this folder
 source-control-clone-name-not-allowed = This can’t be a folder name
-source-control-clone-name-taken = There is already something with this name in the folder
+source-control-clone-name-taken = A file or folder with this name already exists there
 source-control-clone-connecting = Connecting…
 source-control-clone-downloading = Downloading…
 source-control-clone-unpacking = Unpacking…
@@ -389,12 +389,12 @@ source-control-clone-writing = Writing the files…
 source-control-ahead-and-behind = { $ahead } to push, { $behind } to pull
 source-control-options-git = Git
 source-control-options-git-path = Git program
-source-control-options-git-path-help = Leave this empty to use the Git that HikariSub finds on this computer
+source-control-options-git-path-help = Leave empty to use the system Git installation
 source-control-options-git-at = Git { $version } · { $path }
 source-control-options-git-bundled = Git { $version } · comes with HikariSub
 source-control-options-fetching = Fetching
 source-control-options-fetch = Fetch automatically
-source-control-options-fetch-help = Looks for new commits every 5 minutes and when you come back to HikariSub. It never asks you to sign in.
+source-control-options-fetch-help = Checks for new commits every 5 minutes and when you return to HikariSub. Never prompts for sign-in.
 
 source-control-disk-and-staged = On disk ↔ staged
 source-control-staged-and-commit = Staged ↔ last commit
@@ -439,10 +439,10 @@ source-control-unstage-change = Unstage this change
 source-control-discard-line = Discard this line…
 source-control-discard-change = Discard this change…
 source-control-discard-line-title = Discard this line’s change
-source-control-discard-line-question = Put this line back as it was? This can’t be undone.
+source-control-discard-line-question = Revert this line? This can’t be undone.
 source-control-discard-change-title = Discard this change
-source-control-discard-change-question = Put this part of the file back as it was? This can’t be undone.
-source-control-changed-meanwhile = The file changed after it was shown, so nothing was done. Look at it again first.
+source-control-discard-change-question = Revert this change? This can’t be undone.
+source-control-changed-meanwhile = The file changed since this view loaded, so nothing was applied. Reload and try again.
 
 source-control-compare-rows-with = Compare rows with…
 source-control-last-commit = Last commit (HEAD)
@@ -462,18 +462,18 @@ source-control-not-committed-yet = Not committed yet
 source-control-line-added = Added
 source-control-line-changed-text = { $fields } · “{ $old }” → “{ $new }”
 source-control-line-converted-from = Converted from { $name }
-source-control-line-not-found-before = The line can’t be matched in any earlier version
+source-control-line-not-found-before = No match for this line in earlier commits
 source-control-line-more-before = There may be older changes
 source-control-line-shallow-clone = This clone has no older commits
 
 source-control-set-up-drivers = Merge subtitles with HikariSub…
 source-control-drivers-title = Merge subtitles with HikariSub
 source-control-drivers-question =
-    Git will merge and compare the .ass and .hss files of this repository by line, also in a terminal. For that, this clone’s .git/config tells Git where HikariSub is.
+    Git will merge and compare .ass and .hss files in this repository by line, including from a terminal. This updates .git/config in this clone with HikariSub’s path.
 
-    Git also stops converting the line endings of these files. Unchanged files it had converted are checked out again.
+    Git will also stop converting line endings for these files, and re-checkout unchanged files whose endings it had converted.
 source-control-drivers-lines =
-    These lines are added to .gitattributes, in a commit of their own:
+    Adds these lines to .gitattributes in a separate commit:
 
     { $lines }
 source-control-drivers-now = Set up
@@ -481,12 +481,12 @@ source-control-drivers-missing = This repository merges subtitles with HikariSub
 source-control-define-drivers = Set up
 source-control-setting-up-drivers = Setting up…
 source-control-drivers-failed = Couldn’t set up merging with HikariSub
-source-control-drivers-unavailable = Git can’t start HikariSub from this kind of package
+source-control-drivers-unavailable = Git can’t launch HikariSub from this package format
 source-control-drivers-done = Git now merges and compares subtitles here with HikariSub.
 source-control-attributes-not-committed = .gitattributes already had changes, so it isn’t committed yet.
 source-control-attributes-commit-failed = .gitattributes couldn’t be committed: { $reason }
 source-control-attributes-kept =
-    These lines of .gitattributes say otherwise and stay as they are:
+    These .gitattributes lines already define another driver and stay unchanged:
     { $name }
 source-control-line-ends-left =
     These files keep their line endings for now:
@@ -499,7 +499,7 @@ source-control-left-failed = it couldn’t be replaced
 source-control-accounts = Accounts
 source-control-accounts-sites = Git sites
 source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, sign in, token
-source-control-accounts-about = Your sign-ins at Git sites. Clone, pull and push use them, and so do pull requests. They are kept in your system’s password store.
+source-control-accounts-about = Your accounts on Git hosts, used for cloning, pulling, pushing and pull requests. Tokens stay in your system password store.
 source-control-account-signed-out = Not signed in
 source-control-account-signed-in = Signed in as { $name }
 source-control-account-until-closed = Signed in as { $name } until HikariSub closes
@@ -515,21 +515,21 @@ source-control-open-page = Open { $name }
 source-control-open-page-again = Open the page again
 source-control-code-ends-in = Code ends in { $time }
 source-control-sign-in-starting = Asking { $name } for a code…
-source-control-sign-in-in-browser = Sign in at { $name } in your browser, then come back here.
+source-control-sign-in-in-browser = Sign in to { $name } in your browser, then return here.
 source-control-sign-in-checking = Signing in at { $name }…
-source-control-sign-in-denied = { $name } says that you didn’t allow the sign-in.
-source-control-sign-in-too-late = The sign-in at { $name } took too long.
-source-control-sign-in-not-offered = { $name } doesn’t offer this sign-in.
+source-control-sign-in-denied = { $name } reported that sign-in was cancelled.
+source-control-sign-in-too-late = Sign-in to { $name } timed out.
+source-control-sign-in-not-offered = { $name } doesn’t support this sign-in method.
 source-control-site-unreachable = { $name } can’t be reached. Check your connection.
-source-control-site-asked-too-much = { $name } wants to be asked less often. HikariSub waits a while before it asks again.
-source-control-token-refused = { $name } didn’t take this sign-in.
+source-control-site-asked-too-much = { $name } is rate-limiting requests. HikariSub will wait before trying again.
+source-control-token-refused = { $name } rejected this sign-in.
 source-control-try-again = Try again
 source-control-use-a-code = Use a code
 source-control-use-the-browser = Sign in through the browser
 source-control-use-a-token = Use a token instead
 source-control-token = Token
-source-control-token-help-github = Make a token in the site’s developer settings. A classic one needs repo, workflow and read:org. A fine-grained one needs Contents, Pull requests and Actions (read and write), and Commit statuses and Metadata (read).
-source-control-token-help-gitlab = Make an access token in your profile’s preferences, with the scope api.
+source-control-token-help-github = Create a token in developer settings. Classic tokens need repo, workflow and read:org. Fine-grained tokens need read and write for Contents, Pull requests and Actions, plus read for Commit statuses and Metadata.
+source-control-token-help-gitlab = Create a personal access token in your profile preferences with the api scope.
 source-control-token-help-forgejo = Make a token under Settings › Applications, with write:repository, write:issue, read:user and read:organization. To publish new repositories, add write:user or write:organization.
 source-control-stay-until-closed = Stay signed in until HikariSub closes
 source-control-connect-title = Connect a Git site
@@ -538,14 +538,14 @@ source-control-host-address = Address
 source-control-look-up = Look it up
 source-control-looking-up = Looking it up…
 source-control-host-is-known = { $name } is in the list already.
-source-control-host-not-recognised = It didn’t say what it is. Choose its kind and enter its API address:
+source-control-host-not-recognised = Couldn’t detect the host type. Choose a host kind and enter its API URL.
 source-control-host-kind = Kind of site
 source-control-host-api-url = API address
 source-control-host-client-id = Client ID (optional)
 source-control-host-uses-app = Client ID: { $name }
-source-control-client-id-help-github = To sign in with a code, make an OAuth app in the site’s developer settings with the callback address { $name } and the device flow turned on. HikariSub needs no client secret. Without a client ID, you sign in with a token.
-source-control-client-id-help-gitlab = To sign in with a code or in the browser, add an application in your profile’s preferences with the redirect address { $name } and the scope api, and leave Confidential off. HikariSub needs no secret. Without a client ID, you sign in with a token.
-source-control-client-id-help-forgejo = To sign in through the browser, add an OAuth2 application under Settings › Applications with the redirect address { $name }, and leave the box for a confidential client off. HikariSub needs no secret. Without a client ID, you sign in with a token.
+source-control-client-id-help-github = For device-code sign-in, create an OAuth app in developer settings with callback URL { $name } and device flow enabled (no client secret needed). Without a client ID, sign in with a token.
+source-control-client-id-help-gitlab = For browser or device-code sign-in, add an application in profile preferences with redirect URI { $name }, the api scope and Confidential unchecked (no secret needed). Without a client ID, sign in with a token.
+source-control-client-id-help-forgejo = For browser sign-in, add an OAuth2 application under Settings › Applications with redirect URI { $name } and Confidential client unchecked (no secret needed). Without a client ID, sign in with a token.
 source-control-edit-host = Edit…
 source-control-edit-host-title = Edit Git site
 source-control-edit-host-save = Save
@@ -565,10 +565,10 @@ source-control-publish-name = Name
 source-control-publish-about = Description (optional)
 source-control-publish-private = Private
 source-control-publish-private-help = Only you and the people you invite can see it.
-source-control-publish-private-shared-help = Members of the organisation or group may see it, and the people you invite.
+source-control-publish-private-shared-help = Visible to members of the organisation or group and people you invite.
 source-control-publish-public-help = Everyone can see it.
-source-control-publish-sign-in-first = Sign in to the site that should have the repository.
-source-control-publish-by-hand = Make an empty repository on the { $name } page that opened in your browser. Then paste its address here.
+source-control-publish-sign-in-first = Sign in to the Git host where you want to publish.
+source-control-publish-by-hand = Create an empty repository on the { $name } page in your browser, then paste its URL here.
 source-control-publish-address = Address
 source-control-publishing = Publishing…
 source-control-publish-failed = Couldn’t publish the repository
@@ -576,7 +576,7 @@ source-control-published = This repository is published. Push sends new commits 
 source-control-sign-in-at = Sign in to { $name }
 source-control-pr-no-remote = Publish this repository to a Git site to work with pull requests.
 source-control-pr-not-at-site = This repository’s remote isn’t at a Git site, so it has no pull requests.
-source-control-pr-unknown-site = HikariSub doesn’t know what kind of site { $name } is yet.
+source-control-pr-unknown-site = HikariSub doesn’t recognise { $name } yet.
 source-control-pr-signed-out = Sign in to see the pull requests here.
 source-control-pr-show-more = Show more
 source-control-pr-open-at-site = Open in the browser
@@ -587,7 +587,7 @@ source-control-pr-approved = Approved
 source-control-pr-changes-requested = Changes requested
 source-control-pr-approvals = { $given } of { $needed } approvals
 source-control-pr-status = #{ $number } { $title }. { $state }
-source-control-pr-asks-for-review = Your review is wanted
+source-control-pr-asks-for-review = Review requested
 source-control-checks-passed = Checks passed
 source-control-checks-failed = Checks failed
 source-control-checks-running = Checks are running
@@ -599,18 +599,18 @@ source-control-pr-description = Description
 source-control-pr-base = Base
 source-control-pr-as-draft = Draft
 source-control-pr-creating = Creating the pull request…
-source-control-pr-pushes-and-asks = Pushes { $branch } to { $from } and asks { $to } to take it.
-source-control-pr-asks = Asks { $to } to take { $branch } from { $from }.
+source-control-pr-pushes-and-asks = Pushes { $branch } to { $from } and opens a request to merge into { $to }.
+source-control-pr-asks = Opens a request to merge { $branch } from { $from } into { $to }.
 source-control-pr-not-created = Couldn’t create the pull request
 source-control-pr-created = Pull request #{ $number } was created.
 source-control-mr-created = Merge request !{ $number } was created.
 source-control-options-notifications = Desktop notifications
-source-control-options-notifications-help = Tells you when somebody asks for your review, and when the checks of your branch are done.
+source-control-options-notifications-help = Notifies you when someone requests your review or when checks finish on your branch.
 source-control-options-grid = Grid
 source-control-options-row-marks = Mark changed lines
 source-control-options-row-marks-help = Marks the lines that changed since the last commit
 source-control-options-line-history = Show who last changed a line
-source-control-options-line-history-help = Rest the pointer on a row’s number to see the commit
+source-control-options-line-history-help = Hover over a row number to see the commit
 source-control-pr-open = Open pull request
 source-control-mr-open = Open merge request
 source-control-pr-conversation = Conversation
@@ -637,15 +637,15 @@ source-control-more = More
 source-control-pr-blocked-account = Your account can’t merge here
 source-control-pr-blocked-draft = Drafts can’t be merged
 source-control-pr-blocked-conflicts = It has conflicts
-source-control-pr-blocked-behind = Its branch needs the newest changes of the base first
+source-control-pr-blocked-behind = Branch is behind the base branch
 source-control-pr-blocked-approvals = { $count ->
     [one] 1 approval needed
    *[other] { $count } approvals needed
 }
 source-control-pr-blocked-approval = Approval needed
-source-control-pr-blocked-threads = Open threads need to be resolved first
+source-control-pr-blocked-threads = Resolve open threads first
 source-control-pr-blocked-unknown = Checking whether it can be merged…
-source-control-pr-blocked-rule = A rule of this repository stops the merge
+source-control-pr-blocked-rule = Blocked by a repository rule
 source-control-pr-no-description = No description
 source-control-pr-did-approve = { $author } approved
 source-control-pr-did-request-changes = { $author } requested changes
@@ -664,14 +664,14 @@ source-control-pr-pending = { $count ->
 }
 source-control-pr-submit = Submit review
 source-control-pr-submit-as = Submit as…
-source-control-pr-maybe-sent = { $name } didn’t answer in time. What you sent may have arrived, so look for it before you send it again.
+source-control-pr-maybe-sent = { $name } timed out. Your submission may have gone through, so check before sending again.
 source-control-pr-new-commits = There are new commits.
 source-control-pr-default-branch = Default branch
-source-control-pr-new-commits-wait = There are new commits. You can show them once your comments are sent or removed.
+source-control-pr-new-commits-wait = New commits are available. Submit or discard your pending comments to load them.
 source-control-pr-show-new-commits = Show them
 source-control-pr-read-the-rest = Read the rest in the browser
 source-control-pr-leave-title = Unsent comments
-source-control-pr-leave-question = Your comments on this pull request aren’t sent yet. They will be lost.
+source-control-pr-leave-question = Your pending comments haven’t been submitted and will be lost.
 source-control-pr-leave-now = Discard and close
 source-control-pr-resolved = Resolved
 source-control-pr-outdated = Outdated
@@ -690,12 +690,12 @@ source-control-pr-new-comment = New comment
 source-control-pr-pending-comment = Pending comment
 source-control-pr-draft-by-ai = Draft · AI
 source-control-pr-review-with-ai = Review with AI
-source-control-pr-ai-reviewing = Writing a review. Nothing is sent before you submit it.
+source-control-pr-ai-reviewing = Drafting a review. Nothing is posted until you submit it.
 source-control-pr-stop-ai-review = Stop
 source-control-pr-ai-review-failed = Couldn’t write a review
 source-control-pr-ai-review-ready = Review written
-source-control-pr-ai-no-review = The answer wasn’t a review. Try again.
-source-control-pr-ai-read-a-part = The pull request is large, so not all of its changes were read.
+source-control-pr-ai-no-review = The model didn’t return a valid review. Try again.
+source-control-pr-ai-read-a-part = This pull request is large, so only part of its diff was reviewed.
 source-control-pr-add-to-review = Add to review
 source-control-pr-edit-comment = Edit
 source-control-pr-remove-comment = Remove
@@ -709,12 +709,12 @@ source-control-pr-open-log = Open log
 source-control-pr-fetching = Fetching the pull request…
 source-control-pr-not-fetched = Couldn’t read the changed files
 source-control-pr-reading-files = Reading the changed files…
-source-control-pr-trust-to-fetch = Fetching the changed files waits for your trust in this folder.
+source-control-pr-trust-to-fetch = Trust this folder to fetch the changed files.
 source-control-pr-try-again = Try again
 source-control-pr-apply-suggestion = Apply suggestion
 source-control-pr-open-to-apply = Open the file to apply it
 source-control-pr-suggestion-applied = Suggestion applied to { $name }. It isn’t saved yet.
-source-control-pr-suggestion-does-not-fit = This suggestion can’t be applied: the line is different now, or it adds or removes lines.
+source-control-pr-suggestion-does-not-fit = Can’t apply this suggestion: the line has changed, or the suggestion adds or removes lines.
 source-control-open-review-thread = Open the review thread
 source-control-clone-url-invalid = Enter an https://, ssh://, or git@ repository address
 source-control-clone-your-github-repos = Your GitHub repositories
@@ -729,7 +729,7 @@ source-control-clone-private-badge = Private
 source-control-clone-refresh-repos = Refresh
 source-control-clone-retry = Retry
 source-control-github-clone-section = GitHub cloning
-source-control-github-clone-description = Connect the read-only HikariSub Repository Reader GitHub App (Contents: read, Metadata: read) to browse and clone your private GitHub repositories. Commit, push, and pull stay with Source Control.
+source-control-github-clone-description = Connect the read-only HikariSub Repository Reader GitHub App (Contents: read, Metadata: read) to browse and clone private GitHub repositories. Commits, pulls and pushes stay in Source control.
 source-control-github-clone-connected = Private GitHub repositories are connected.
 source-control-github-clone-not-connected = Only public GitHub repositories are listed until you connect private repositories.
 source-control-github-clone-connect = Connect private repositories…

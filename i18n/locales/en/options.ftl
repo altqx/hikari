@@ -4,7 +4,7 @@ options-interface-theme = Interface theme
 
 options-follow-system-theme = Follow system theme
 
-options-light-or-dark-as-the = Light or Dark as the system’s colour scheme sets it; high contrast stays as chosen
+options-light-or-dark-as-the = Switches between Light and Dark with your system colour scheme; high-contrast themes stay as chosen.
 
 options-choose-f13a012b = Choose…
 
@@ -18,7 +18,7 @@ options-program-font = Program font
 
 options-preview-text = Preview text
 
-options-the-sample-text-of-the = The sample text of the style and font previews.
+options-the-sample-text-of-the = Sample text shown in style and font previews.
 
 options-window = Window
 
@@ -28,7 +28,7 @@ options-off-by-default-on-windows = Off by default on Windows, KDE Plasma and GN
 
 options-ai-side-bar = AI side bar
 
-options-the-other-side-bar-holds = The other side bar holds the tools. Swap side bars in the View menu switches them.
+options-the-other-side-bar-holds = Tools sit in the opposite side bar. Use View › Swap side bars to switch them.
 
 options-left = Left
 
@@ -90,7 +90,7 @@ options-remove-the-tag-button = Remove the tag button
 
 options-new-end-times = New end times
 
-options-number-of-autosaves-can-be = Number of autosaves can be set from 2 to 1000000
+options-number-of-autosaves-can-be = Number of autosaves to keep (2–1000000)
 
 options-number-of-tab-name-characters = Number of tab name characters. Range from 20 to 150
 
@@ -126,7 +126,7 @@ options-long-syllables-for = Long syllables for { $arg1 }
 
 options-cs = cs
 
-options-switch-long-syllables-between-and = Switch long syllables between { $arg1 } and { $arg2 } changes the syllables at least this long.
+options-switch-long-syllables-between-and = Applies “Switch long syllables between { $arg1 } and { $arg2 }” to syllables at least this long.
 
 options-load-audio-into-ram = Load audio into RAM
 
@@ -139,7 +139,7 @@ options-lead-out = Lead-out
 
 options-line-boundaries-thickness = Line boundaries thickness
 
-options-0-10000-at-0-audio = 0–10000. At 0, audio cache files are never removed.
+options-0-10000-at-0-audio = 0–10000. Set to 0 to keep audio cache files forever.
 
 options-none = None
 
@@ -167,7 +167,7 @@ options-privacy = Privacy
 
 options-send-anonymous-usage-data = Send anonymous usage data
 
-options-which-features-are-used-errors = Which features are used, errors and crashes, and how fast things open. Never your files, their names or what is in them.
+options-which-features-are-used-errors = Which features are used, errors, crashes and startup times. Never your files, file names or subtitle contents.
 
 options-what-is-sent = What is sent
 
@@ -203,7 +203,7 @@ options-ass-is-written-beside-the-hss = For players and other programs. The .ass
 
 options-generated-lines = Generated lines
 
-options-what-to-do-when-a-finished-ass = What to do when a finished .ass with the same lines is already there.
+options-what-to-do-when-a-finished-ass = What to do when an existing .ass already has the same generated lines.
 
 options-use-the-finished-lines-again = Use the finished lines again
 
@@ -267,7 +267,7 @@ options-grammar = Grammar
 
 options-grammar-check = Grammar check
 
-options-harper-checks-the-text-field = Harper checks the Text field (the Translated field in translation mode) after you stop typing. It runs as a separate program only while grammar check is on.
+options-harper-checks-the-text-field = Harper checks the text field (or Translated text in Translation mode) after you pause typing. It runs as a separate program only while grammar check is on.
 
 options-off = Off
 
@@ -279,11 +279,11 @@ options-english-canada = English (Canada)
 
 options-english-australia = English (Australia)
 
-options-while-spelling-is-checked-harper = While spelling is checked, Harper leaves spelling to the dictionary above, so a word is never marked twice.
+options-while-spelling-is-checked-harper = While spell checking is on, Harper leaves spelling to the dictionary above so words aren’t marked twice.
 
 options-rule-groups = Rule groups
 
-options-choose-an-english-above-to = Choose an English above to switch them.
+options-choose-an-english-above-to = Choose an English variant above to configure rules.
 
 options-rules =
     { $count ->
@@ -302,9 +302,9 @@ options-active-line = Active line
 options-export = Export
 options-muxing = Muxing
 options-mkvtoolnix-folder = MKVToolNix folder
-options-the-mkvtoolnix-that-muxes = Used for muxing. When empty, HikariSub looks for MKVToolNix itself.
+options-the-mkvtoolnix-that-muxes = Used for muxing. Leave empty to detect MKVToolNix automatically.
 options-jobs-at-once = Jobs at once
-options-how-many-queued-muxes-run = How many muxes from the queue run together
+options-how-many-queued-muxes-run = Maximum queued muxes to run at once
 
 options-keys = Keys
 
@@ -312,7 +312,7 @@ options-discord = Discord
 
 options-show-the-line-as-it = Show the line as it was
 
-options-above-the-text-with-what = Above the text, with what you changed since the line became active.
+options-above-the-text-with-what = Shows your edits to the active line above the text field.
 
 options-glossary = Glossary
 
@@ -332,13 +332,13 @@ options-scroll-bar = Scroll bar
 
 options-minimap = Minimap
 
-options-the-minimap-shows-the-whole = The minimap shows the whole file in miniature at the right edge of the Grid. In a narrow or very short Grid it’s a plain scroll bar.
+options-the-minimap-shows-the-whole = Shows a miniature overview of the file along the right edge of the Grid. Falls back to a plain scroll bar when the Grid is too small.
 
 options-separated-by-semicolons-applies-when = Separated by semicolons. Applies when the audio opens again.
 
 options-applies-when-the-audio-opens = Applies when the audio opens again.
 
-options-0-keeps-them-all-applies = 0 keeps them all. Applies when the audio opens again.
+options-0-keeps-them-all-applies = Set to 0 to keep all files. Applies when the audio opens again.
 
 options-styles-for-new-files = Styles for new files
 
@@ -358,7 +358,7 @@ options-count-spaces-and-punctuation-for-16b5e325 = Count spaces and punctuation
 
 options-cps-warning = CPS warning
 
-options-lines-that-read-faster-are = Lines that read faster are tinted, more strongly up to the error level.
+options-lines-that-read-faster-are = Tints lines above this reading speed, intensifying up to the error threshold.
 
 options-cps = CPS
 
@@ -390,7 +390,7 @@ options-full-screen = Full screen
 
 options-bar-position = Bar position
 
-options-below-keeps-the-whole-picture = Below keeps the whole picture in view; the bar sits in the black strip under it.
+options-below-keeps-the-whole-picture = Below keeps the whole picture visible by placing the bar in the strip underneath.
 
 options-below-the-picture-letterbox = Below the picture (letterbox)
 
@@ -398,7 +398,7 @@ options-over-the-picture = Over the picture
 
 options-show-bar = Show bar
 
-options-auto-hide-shows-it-when = Auto-hide shows it when the pointer moves or a key is pressed, and hides it 2 seconds later while playing. Below the picture, the strip stays reserved.
+options-auto-hide-shows-it-when = Auto-hide shows the bar on pointer movement or keypress and hides it after 2 seconds during playback. Below the picture, the strip stays reserved.
 
 options-auto-hide = Auto-hide
 
@@ -426,7 +426,7 @@ options-subtitles-on-video = Subtitles on video
 
 options-preview-subtitles-at = Preview subtitles at
 
-options-screen-size-draws-subtitles-at = Screen size draws subtitles at the size the picture takes on screen, so they stay sharp on large and high-DPI screens. The script’s layout is the same either way. Also used by the previews in the Style manager, the font picker and the Template editor.
+options-screen-size-draws-subtitles-at = Screen size renders subtitles at display resolution so they stay sharp on large and high-DPI screens without changing layout. Also used in Style manager, font picker and Template editor previews.
 
 options-video-resolution-only-with = Video resolution only with this filter.
 
@@ -436,15 +436,15 @@ options-screen-size-sharp = Screen size (sharp)
 
 options-turn-off-the-edits-preview = Turn off the edits preview
 
-options-applies-when-the-tab-opens = Applies when the tab opens again.
+options-applies-when-the-tab-opens = Takes effect the next time the tab opens.
 
 options-decoding = Decoding
 
 options-decode-video-with-the-graphics-card = Decode video with the graphics card
 
-options-plays-large-videos-more-smoothly-turn = Plays large videos more smoothly. Turn it off if the picture is wrong or missing. Applies when the video opens again.
+options-plays-large-videos-more-smoothly-turn = Improves playback of large videos. Turn off if the picture looks wrong or blank. Takes effect the next time a video opens.
 
-options-applies-when-the-video-opens = Applies when the video opens again.
+options-applies-when-the-video-opens = Takes effect the next time a video opens.
 
 options-preferred-audio = Preferred audio
 
@@ -467,13 +467,13 @@ options-waits-for-trust = Waits for trust
 
 options-reset-the-settings-on-to = Reset the settings on { $arg1 } to their defaults?
 
-options-shortcuts-and-the-appearance-stay = Shortcuts and the appearance stay as they are: reset them on their own pages.
+options-shortcuts-and-the-appearance-stay = Shortcuts and appearance aren’t affected; reset them on their own pages.
 
 options-plugins-1aed34a5 = Plugins
 
 options-reset-all-992c28ad = Reset all…
 
-options-resets-every-setting-but-the = Resets every setting but the shortcuts and the appearance
+options-resets-every-setting-but-the = Resets all settings except shortcuts and appearance
 
 options-close = Close
 
@@ -501,7 +501,7 @@ options-settings-contents = Settings contents
 
 options-reset-page-c4c0bc83 = Reset page…
 
-options-hikarisub-keeps-the-last-values = HikariSub keeps the last values it could read, and your changes here wait until it reads again.
+options-hikarisub-keeps-the-last-values = HikariSub keeps the last readable values. Changes made here wait until the file can be read again.
 
 options-nothing-is-changed-here = Nothing is changed here.
 
@@ -509,7 +509,7 @@ options-no-settings-match = No settings match “{ $arg1 }”.
 
 options-backup-copies-kept = Backup copies kept
 
-options-earlier-saves-of-each-file = Earlier saves of each file kept in the Recovery folder. Range from 0 to 100
+options-earlier-saves-of-each-file = Previous saves kept in the “Recovery” folder (0–100)
 
 options-show = Show
 
@@ -519,7 +519,7 @@ options-hide = Hide
 
 options-tags-in-the-grid = Tags in the Grid
 
-options-the-wheel-zooms-around-the = The wheel zooms around the pointer. Zoom video shows a frame to drag.
+options-the-wheel-zooms-around-the = The scroll wheel zooms around the pointer. Zoom video shows a draggable frame.
 
 options-as-in-aegisub-3-5 = As in Aegisub 3.5
 
@@ -547,7 +547,7 @@ options-resizes-the-video-panel-reversed = Resizes the video panel (reversed)
 
 options-always-fit-the-video-panel = Always fit the video panel to the video
 
-options-a-visual-tool-that-uses = A visual tool that uses the wheel, or drags with the middle button, keeps it.
+options-a-visual-tool-that-uses = Visual tools that use the scroll wheel or middle-drag take priority.
 
 options-start-zoom = Start zoom
 
@@ -555,7 +555,7 @@ options-visual-tools = Visual tools
 
 options-handle-size = Handle size
 
-options-size-of-the-visual-tools = Size of the visual tools’ handles. Range from 50 to 400
+options-size-of-the-visual-tools = Size of visual tool handles (50–400)
 
 options-script-resolution = Script resolution
 
@@ -608,7 +608,7 @@ options-don-t-play-after-changing = Don’t play after changing the line
 
 options-play-in-mono = Play in mono
 
-options-mixes-the-channels-for-the = Mixes the channels for the audio panel and editing playback. General video playback keeps the file’s channels.
+options-mixes-the-channels-for-the = Mixes channels down to mono for the audio panel and editing playback. Normal video playback keeps original channels.
 
 options-show-the-time-beside-the = Show the time beside the cursor
 
@@ -668,7 +668,7 @@ options-script-dialogs = Script dialogs
 
 options-fill-in-my-last-answers = Fill in my last answers
 
-options-script-dialogs-open-with-the = Script dialogs open with the answers you gave last time. A value the script works out itself, from the selection say, still wins. Off: they open with the script’s values, and ⋯ › Last used fills yours in.
+options-script-dialogs-open-with-the = Opens script dialogs with your last answers, while keeping values the script computes itself. When off, dialogs use the script’s defaults and ⋯ › Last used fills in yours.
 
 options-kept-answers-and-presets = Kept answers and presets
 
@@ -708,11 +708,11 @@ options-autosave-every = Autosave every
 
 options-seconds = seconds
 
-options-seconds-from-a-change-to = Seconds from a change to its autosave. Range from 5 to 3600
+options-seconds-from-a-change-to = Delay after an edit before autosaving (5–3600 seconds)
 
 options-trusted-folders = Trusted folders
 
-options-hikarisub-trusts-these-folders-and = HikariSub trusts these folders and the folders inside them: scripts a subtitle file names load without asking, and a file inside a Project opens the Project.
+options-hikarisub-trusts-these-folders-and = HikariSub trusts these folders and their subfolders: scripts named by a subtitle file load without asking, and opening a file opens its project.
 
 options-legacy = Legacy
 
@@ -722,7 +722,7 @@ options-roll-back-the-last-import = Roll back the last import…
 
 options-script-shortcuts = Script shortcuts
 
-options-adds-the-script-shortcuts-of = Adds the script shortcuts of a legacy Hotkeys.txt at once
+options-adds-the-script-shortcuts-of = Imports script shortcuts from a legacy “Hotkeys.txt” file
 
 options-macro = Macro
 
@@ -762,13 +762,13 @@ options-at-most-once-a-day = At most once a day, when HikariSub starts.
 
 options-stable-versions-only = Stable versions only
 
-options-off-prereleases-beta-versions-are = Off: prereleases (beta versions) are offered too.
+options-off-prereleases-beta-versions-are = When off, prereleases (beta versions) are also offered.
 
 options-skipped-version = Skipped version
 
 options-offer-it-again = Offer it again
 
-options-skip-this-version-hides-one = Skip this version hides one version; a newer one is offered again.
+options-skip-this-version-hides-one = “Skip this version” hides only that release; newer ones are still offered.
 
 options-installing = Installing
 
@@ -778,7 +778,7 @@ options-downloads-the-update-in-the = Downloads the update in the background and
 
 options-you-installed-hikarisub-from-the = You installed HikariSub from the AUR, so your package manager installs updates.
 
-options-this-copy-does-not-install = This copy does not install updates itself: the update window opens the download page.
+options-this-copy-does-not-install = This build doesn’t install updates automatically; the update window opens the download page.
 
 options-the-mode = The mode
 
@@ -792,13 +792,13 @@ options-128 = { $arg1 }/128
 
 options-show-what-i-am-doing = Show what I am doing in Discord
 
-options-your-discord-status-shows-what = Your Discord status shows what you choose below. Never folders, your subtitles, the video or line counts.
+options-your-discord-status-shows-what = Shows only what you choose below in Discord. Never folder names, subtitles, videos or line counts.
 
 options-what-shows = What shows
 
-options-the-mode-follows-your-layout = The mode follows your layout. While one of the activities below is going, it shows instead.
+options-the-mode-follows-your-layout = Follows your current layout, or shows one of the active tasks below instead.
 
-options-unticked-activities-show-the-layout = Unticked activities show the layout’s mode. A layout you saved shows the mode of the layout it came from.
+options-unticked-activities-show-the-layout = Unticked activities fall back to your layout’s mode. Custom layouts inherit the mode of the layout they were based on.
 
 options-the-mode-s-icon = The mode’s icon
 
@@ -864,11 +864,11 @@ options-nothing-is-shown-in-discord = Nothing is shown in Discord. Presence is o
 
 options-12-34-elapsed = 12:34 elapsed
 
-options-roughly-how-discord-shows-it = Roughly how Discord shows it to people who can see your status. Buttons show to them, not to you.
+options-roughly-how-discord-shows-it = Approximate preview of what others see on Discord. Buttons are visible to others, not to you.
 
 options-let-plugins-connect-to-the = Let plugins connect to the internet
 
-options-hikarisub-makes-each-request-over = HikariSub makes each request, over HTTPS and only to the hosts the plugin listed when you installed it. Off: HikariSub refuses every request a plugin makes through it. A Full trust plugin can still connect on its own.
+options-hikarisub-makes-each-request-over = HikariSub sends requests over HTTPS only to hosts declared at install time. When off, HikariSub blocks all plugin network requests. Full-trust plugins can still connect directly.
 
 options-shortcuts-hotkeys-txt = Shortcuts (Hotkeys.txt)
 
@@ -878,7 +878,7 @@ options-import-legacy-shortcuts-a251f077 = Import legacy shortcuts
 
 options-vector-clip-smoothing = Vector clip smoothing
 
-options-how-closely-a-freehand-stroke = How closely a freehand stroke is followed. Range from 0 to 100
+options-how-closely-a-freehand-stroke = How closely to follow freehand strokes (0–100)
 
 options-drawing-smoothing = Drawing smoothing
 
@@ -908,7 +908,7 @@ options-remove-item = Remove item { $arg1 }
 
 options-not-set = Not set
 
-options-the-file-could-not-be = The file could not be read.
+options-the-file-could-not-be = Couldn’t read the file.
 
 options-added-script-shortcut-s =
     { $count ->
@@ -948,7 +948,7 @@ options-pink = Pink
 
 options-themes = Themes
 
-options-a-built-in-theme-could = A built-in theme could not be read, so Dark is shown.
+options-a-built-in-theme-could = Couldn’t read the built-in theme, so “Dark” is used instead.
 
 # A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
 options-text-a99d9f30 = { $arg1 } ({ $arg2 })
@@ -1002,11 +1002,11 @@ options-success = Success
 
 options-always-send-crash-reports = Always send crash reports
 
-options-after-a-crash-or-a = After a crash or a freeze, the report is sent without asking: what crashed, your system, settings and the last Log lines. Never your subtitles, files or their names.
+options-after-a-crash-or-a = Sends crash and freeze reports automatically without asking: crash details, system info, settings and recent Log lines. Never your subtitles, files or file names.
 
 options-primary-language = Primary language
 
-options-words-in-other-languages-are = Words in other languages are checked with the other installed dictionaries for their script. Words in a script with no dictionary are not marked.
+options-words-in-other-languages-are = Checks words in other languages using installed dictionaries for their script. Scripts with no dictionary aren’t marked.
 
 options-chat = Chat
 
@@ -1024,9 +1024,9 @@ options-delete-provider = Delete provider
 
 options-delete-the-provider = Delete the provider “{ $arg1 }”?
 
-options-its-key-is-removed-from = Its key is removed from the keychain. Roles that use its models go back to the chat model.
+options-its-key-is-removed-from = Removes its key from the keychain. Roles using its models revert to the chat model.
 
-options-roles-that-use-its-models = Roles that use its models go back to the chat model.
+options-roles-that-use-its-models = Roles using its models revert to the chat model.
 
 options-chat-completions = Chat Completions
 
@@ -1040,13 +1040,13 @@ options-openrouter-ai-refused-the-sign = openrouter.ai refused the sign-in.
 
 options-auth-openai-com-refused-the = auth.openai.com refused the sign-in. Approve HikariSub’s request with the ChatGPT account you want, then try again.
 
-options-your-chatgpt-workspace-turns-off = Your ChatGPT workspace turns off sign-in codes. Sign in through the browser instead.
+options-your-chatgpt-workspace-turns-off = Your ChatGPT workspace disables sign-in codes. Sign in through the browser instead.
 
 options-the-code-expired-before-it = The code expired before it was entered.
 
 options-sign-in-timed-out-waiting = Sign-in timed out waiting for the browser.
 
-options-browser-sign-in-isn-t = Browser sign-in isn’t available while another app uses port 1455. Close that app’s sign-in to use it.
+options-browser-sign-in-isn-t = Browser sign-in can’t run while another app is using port 1455. Close that app’s sign-in window and try again.
 
 options-couldn-t-reach-check-the = Couldn’t reach { $arg1 }. Check the connection.
 
@@ -1068,17 +1068,17 @@ options-no-answer-from-the-provider = No answer from the provider
 
 options-unexpected-answer = Unexpected answer
 
-options-a-key-goes-only-over = A key goes only over HTTPS, to this computer or to a Tailscale peer
+options-a-key-goes-only-over = Keys are only sent over HTTPS, to localhost or to a Tailscale peer
 
 options-enter-a-key = Enter a key
 
 options-no-system-keychain-is-available = No system keychain is available
 
-options-access-to-the-keychain-was = Access to the keychain was refused
+options-access-to-the-keychain-was = Keychain access was denied
 
 options-can-t-save-the-provider = Can’t save the provider list
 
-options-fill-in-the-name-and = Fill in the name and a valid address
+options-fill-in-the-name-and = Enter a name and a valid URL
 
 options-can-t-download-the-ai = Can’t download the AI component
 
@@ -1112,7 +1112,7 @@ options-downloading-of-mb = Downloading { $arg1 } · { $arg2 } of { $arg3 } MB
 
 options-couldn-t-check-no-connection = Couldn’t check: no connection
 
-options-is-ready-starts-once-ai = { $arg1 } is ready · starts once AI has been idle for 2 minutes
+options-is-ready-starts-once-ai = { $arg1 } ready · switches after 2 minutes of AI idle
 
 options-is-available-mb = { $arg1 } is available · { $arg2 } MB
 
@@ -1120,11 +1120,11 @@ options-newest-this-hikarisub-runs = Newest this HikariSub runs
 
 options-up-to-date = Up to date
 
-options-last-checked-hikarisub-tries-again = Last checked { $arg1 }. HikariSub tries again in an hour.
+options-last-checked-hikarisub-tries-again = Last checked { $arg1 }. Retries in an hour.
 
-options-hikarisub-tries-again-in-an = HikariSub tries again in an hour.
+options-hikarisub-tries-again-in-an = Retries in an hour.
 
-options-hikarisub-keeps-and-installs-nothing = HikariSub keeps { $arg1 } and installs nothing from that list.
+options-hikarisub-keeps-and-installs-nothing = HikariSub keeps { $arg1 } and skips everything from that list.
 
 options-update-hikarisub-to-get-newer = Update HikariSub to get newer AI features.
 
@@ -1144,13 +1144,13 @@ options-installed-with-80e776eb = Installed with { $arg1 }.
 
 options-installed-with-so-hikarisub-won = Installed with { $arg1 }, so HikariSub won’t update it. Run this in a terminal:
 
-options-installed-with-update-it-as = Installed with { $arg1 }; update it as you installed it.
+options-installed-with-update-it-as = Installed with { $arg1 }. Update it the same way.
 
-options-installed-in-an-unknown-way-f2378454 = Installed in an unknown way; update it as you installed it.
+options-installed-in-an-unknown-way-f2378454 = Installed externally. Update it the same way you installed it.
 
-options-has-a-fault-that-breaks = { $arg1 } has a fault that breaks HikariSub’s agent.
+options-has-a-fault-that-breaks = { $arg1 } has a known bug that breaks HikariSub’s agent.
 
-options-is-older-than-the-oldest-69488482 = { $arg1 } is older than the oldest HikariSub supports ({ $arg2 }).
+options-is-older-than-the-oldest-69488482 = { $arg1 } is older than the minimum version HikariSub supports ({ $arg2 }).
 
 options-is-out-installed-with = { $arg1 } · { $arg2 } is out · installed with { $arg3 }
 
@@ -1162,7 +1162,7 @@ options-installed-in-an-unknown-way-b2cf8136 = { $arg1 } · installed in an unkn
 
 options-updating = Updating…
 
-options-update-didn-t-take = Update didn’t take
+options-update-didn-t-take = Update didn’t apply
 
 options-update-available = Update available
 
@@ -1222,9 +1222,9 @@ options-get-a-key-in-google = Get a key in Google AI Studio
 
 options-a-key-from-google-ai = A key from Google AI Studio. Vertex AI and Google Cloud sign-in aren’t supported.
 
-options-sign-in-opens-openrouter-ai = Sign-in opens openrouter.ai in your browser and makes a key for HikariSub. It goes to the keychain, like a pasted key.
+options-sign-in-opens-openrouter-ai = Opens openrouter.ai in your browser to create a key for HikariSub and saves it in the keychain.
 
-options-sign-out-deletes-the-key = Sign out deletes the key from this computer. It stays in { $arg1 } until you delete it there.
+options-sign-out-deletes-the-key = Signing out removes the key from this computer, but it stays in { $arg1 } until you revoke it there.
 
 options-your-openrouter-keys = your OpenRouter keys
 
@@ -1232,13 +1232,13 @@ options-waiting-for-openrouter-ai-in = Waiting for openrouter.ai in your browser
 
 options-open-the-page-again = Open the page again
 
-options-a-local-server-such-as = A local server such as Ollama or LM Studio needs no key. A key is sent only over HTTPS, to this computer or to a Tailscale peer.
+options-a-local-server-such-as = Local servers like Ollama or LM Studio need no key. Keys are only sent over HTTPS, to localhost or to a Tailscale peer.
 
-options-your-first-provider-downloads-the-89b9c29a = Your first provider downloads the AI component once: { $arg1 } MB.
+options-your-first-provider-downloads-the-89b9c29a = Adding your first provider downloads the AI component once ({ $arg1 } MB).
 
-options-your-first-provider-downloads-the-0f4a36f6 = Your first provider downloads the AI component once.
+options-your-first-provider-downloads-the-0f4a36f6 = Adding your first provider downloads the AI component once.
 
-options-test-connection-and-add-download = Test connection and Add download it. It runs only when you use an AI feature, and never while AI is turned off.
+options-test-connection-and-add-download = Test connection and Add start the download. It runs only when you use an AI feature, never while AI is off.
 
 options-of-mb = { $arg1 } of { $arg2 } MB
 
@@ -1312,15 +1312,15 @@ options-same-as-chat = Same as chat
 
 options-add-a-provider-first = Add a provider first
 
-options-a-role-without-its-own = A role without its own model uses the chat model. Vision lists only models that read images.
+options-a-role-without-its-own = Roles without their own model use the chat model. Vision lists only image-capable models.
 
 options-external-agents = External agents
 
 options-not-found-on-path = Not found on PATH.
 
-options-not-offered-this-system-can = Not offered: this system can’t keep it to its own folders.
+options-not-offered-this-system-can = Unavailable: this system can’t isolate it to its own folders.
 
-options-not-offered-its-command-is = Not offered: its command is inside an open project, which it could read.
+options-not-offered-its-command-is = Unavailable: its command lives inside an open project folder.
 
 options-found-on-path = Found on PATH.
 
@@ -1332,11 +1332,11 @@ options-import-from-codex-read-only = Import from ~/.codex (read-only)
 
 options-import-the-chatgpt-sign-in-81e1f8db = Import the ChatGPT sign-in
 
-options-import-the-chatgpt-sign-in-e4d11ab1 = Import the ChatGPT sign-in from ~/.codex? HikariSub and Codex in your terminal will then share one sign-in, and when one of them refreshes it, the other has to sign in again.
+options-import-the-chatgpt-sign-in-e4d11ab1 = Import the ChatGPT sign-in from ~/.codex? HikariSub and terminal Codex will share one session, so refreshing in one signs out the other.
 
 options-import = Import
 
-options-hikarisub-keeps-its-own-chatgpt = HikariSub keeps its own ChatGPT sign-in for Codex, apart from the one in ~/.codex, so neither signs the other out.
+options-hikarisub-keeps-its-own-chatgpt = HikariSub keeps a separate ChatGPT sign-in for Codex from ~/.codex so neither signs the other out.
 
 options-signed-in-as = Signed in as { $arg1 }
 
@@ -1354,13 +1354,13 @@ options-open-auth-openai-com-sign = Open auth.openai.com, sign in to ChatGPT and
 
 options-copy = Copy
 
-options-nothing-was-saved-because-hikarisub = Nothing was saved because HikariSub’s keys folder can’t be made private to you, for example on a FAT32 or exFAT drive.
+options-nothing-was-saved-because-hikarisub = Nothing was saved because HikariSub’s keys folder can’t be restricted to your user (for example, on FAT32 or exFAT).
 
-options-not-offered-hikarisub-can-t = Not offered: HikariSub can’t open a private tools channel for it on this system.
+options-not-offered-hikarisub-can-t = Unavailable: HikariSub can’t open a private tools channel on this system.
 
-options-on-windows-this-agent-runs = On Windows this agent runs with low rights. It can read your files and other apps’ saved passwords, but not HikariSub’s keys.
+options-on-windows-this-agent-runs = On Windows, this agent runs with reduced permissions. It can still read your files and other apps’ saved passwords, but not HikariSub’s keys.
 
-options-is-older-than-the-oldest-031309b8 = { $arg1 } is older than the oldest HikariSub supports ({ $arg2 }). Run this in a terminal:
+options-is-older-than-the-oldest-031309b8 = { $arg1 } is older than the minimum version HikariSub supports ({ $arg2 }). Run this in a terminal:
 
 options-command = Command
 
@@ -1368,13 +1368,13 @@ options-arguments = Arguments
 
 options-id = Id
 
-options-nothing-ai-related-downloads-starts = Nothing AI-related downloads, starts or reads your keychain. Providers, keys and threads are kept, and turning AI back on brings them back without a restart.
+options-nothing-ai-related-downloads-starts = Stops all AI downloads, processes and keychain access. Providers, keys and threads stay saved and return immediately if you turn AI back on.
 
 options-inline-ai-actions-and-ai = Inline AI actions and AI rows in every menu. The agent panel shows only a button to turn AI on.
 
 options-open-auth-openai-com = Open auth.openai.com
 
-options-auth-openai-com-is-open = auth.openai.com is open in your browser. Sign in there; HikariSub finishes when the page says you can close it.
+options-auth-openai-com-is-open = auth.openai.com is open in your browser. Finish signing in there until the page says you can close it.
 
 options-waiting-for-the-code-it = Waiting for the code · it expires in { $arg1 }
 
@@ -1406,19 +1406,19 @@ options-hikarisub-keeps-its-own-google = HikariSub keeps its own Google sign-in 
 
 options-add-agent = Add agent
 
-options-any-agent-that-speaks-acp = Any agent that speaks ACP over stdio. It runs with its own folder as its home and can write nowhere else.
+options-any-agent-that-speaks-acp = Any ACP agent communicating over stdio. It runs with its own home folder and can’t write elsewhere.
 
 options-mcp = MCP
 
 options-let-agents-outside-hikarisub-edit = Let agents outside HikariSub edit through MCP
 
-options-claude-code-codex-and-other = Claude Code, Codex and other agents read the open documents. Their edits wait in the review until you keep or undo them.
+options-claude-code-codex-and-other = Claude Code, Codex and other external agents can read open documents. Their edits wait in Review until you keep or undo them.
 
-options-mcp-needs-the-ai-component-0339b2b6 = MCP needs the AI component, downloaded once: { $arg1 } MB.
+options-mcp-needs-the-ai-component-0339b2b6 = MCP requires a one-time download of the AI component ({ $arg1 } MB).
 
-options-mcp-needs-the-ai-component-a63e74df = MCP needs the AI component, downloaded once.
+options-mcp-needs-the-ai-component-a63e74df = MCP requires a one-time download of the AI component.
 
-options-it-runs-only-while-an = It runs only while an agent uses HikariSub, and never while AI is turned off.
+options-it-runs-only-while-an = Runs only while an external agent is connected, never while AI is off.
 
 options-download = Download
 
@@ -1430,11 +1430,11 @@ options-also-listen-on-http-127-a88a4a78 = Also listen on http://127.0.0.1
 
 options-also-listen-on-http-127-33704542 = Also listen on http://127.0.0.1:{ $arg1 }
 
-options-for-agents-that-connect-over = For agents that connect over HTTP. Only this computer can reach it, and only with the token.
+options-for-agents-that-connect-over = For HTTP-based agents. Only reachable from this computer with your token.
 
 options-let-them-read-your-skills = Let them read your skills
 
-options-yours-this-project-s-and = Yours, this project’s and the built-in ones. Skills guide the agent; they grant no permission.
+options-yours-this-project-s-and = Includes yours, this project’s and built-in skills. Skills guide the agent without granting extra permissions.
 
 options-copy-setup = Copy setup
 
@@ -1454,9 +1454,9 @@ options-json-with-the-address-and = JSON with the address and token
 
 options-holds-your-token-keep-it = Holds your token; keep it private.
 
-options-reset-token-makes-a-new = Reset token makes a new token. Agents set up with the old one stop working until you copy the setup again.
+options-reset-token-makes-a-new = Generates a new token. Existing agents stop working until you update their setup.
 
-options-the-json-setup-is-for = The JSON setup is for agents that connect over HTTP, so it needs “Also listen on http://127.0.0.1”.
+options-the-json-setup-is-for = The JSON setup uses HTTP and requires “Also listen on http://127.0.0.1”.
 
 options-agent = Agent
 
@@ -1474,7 +1474,7 @@ options-cost-cap-per-day = Cost cap per day
 
 options-no-cap = No cap
 
-options-at-a-cap-the-turn = At a cap the turn stops after its current change. The agent never raises a cap; only you can.
+options-at-a-cap-the-turn = When a cap is reached, the turn stops after its current step. Only you can raise a cap.
 
 options-show-the-cost-meter = Show the cost meter
 
@@ -1484,25 +1484,25 @@ options-about-skills = About skills
 
 options-this-project = This project
 
-options-no-skills-in-this-project = No skills in this project yet. A skill is a folder with a SKILL.md in it.
+options-no-skills-in-this-project = No skills in this project yet. Add a folder containing SKILL.md.
 
-options-no-skills-of-yours-yet = No skills of yours yet. A skill is a folder with a SKILL.md in it.
+options-no-skills-of-yours-yet = No personal skills yet. Add a folder containing SKILL.md.
 
 options-open-folder = Open folder
 
 options-open-project-folder = Open project folder
 
-options-read-the-folders-again = Read the folders again
+options-read-the-folders-again = Reload folders
 
 options-skill-s-can-t-be =
     { $count ->
-        [one] { $count } skill can’t be offered. Fix it in its folder, then read the folders again.
-       *[other] { $count } skills can’t be offered. Fix them in their folders, then read the folders again.
+        [one] { $count } skill couldn’t be loaded. Fix it in its folder, then reload.
+       *[other] { $count } skills couldn’t be loaded. Fix them in their folders, then reload.
     }
 
-options-threads-started-in-this-window = Threads started in this window use this project’s skills. A new or changed skill shows in the next thread.
+options-threads-started-in-this-window = New threads in this window use this project’s skills. Added or edited skills appear in the next thread.
 
-options-hikari-ai-reads-a-skill = Hikari AI reads a skill when the work matches its description. Skills are instructions and give no permission. A new or changed skill shows in the next thread.
+options-hikari-ai-reads-a-skill = Hikari AI loads a skill when a task matches its description. Skills are instructions only and grant no permissions. Changes appear in the next thread.
 
 options-inline-actions = Inline actions
 
@@ -1530,7 +1530,7 @@ options-ai-components = AI components
 
 options-what-s-new = What’s new
 
-options-ai-component-stopped-working-so = AI component { $arg1 } stopped working, so HikariSub went back to { $arg2 } and won’t install { $arg1 } again.
+options-ai-component-stopped-working-so = AI component { $arg1 } stopped working. HikariSub reverted to { $arg2 } and won’t reinstall { $arg1 }.
 
 options-a-crash-report-was-sent = A crash report was sent.
 
@@ -1550,13 +1550,13 @@ options-update-ai-components-automatically = Update AI components automatically
 
 options-your-administrator-turned-automatic-upda = Your administrator turned automatic updates off on this computer.
 
-options-hikarisub-checks-every-hour-while = HikariSub checks every hour while AI is on. A new version downloads in the background and starts once AI has been idle for 2 minutes. If it doesn’t start, HikariSub goes back to the one before.
+options-hikarisub-checks-every-hour-while = Checks hourly while AI is on. Updates download in the background and switch after 2 minutes of AI idle, rolling back automatically if the new version fails to start.
 
-options-hikarisub-still-checks-every-hour = HikariSub still checks every hour, and downloads only when you press Update now.
+options-hikarisub-still-checks-every-hour = Still checks hourly, but downloads only when you click Update now.
 
 options-use-prompt-caching = Use prompt caching
 
-options-the-provider-keeps-the-start = The provider keeps the start of a conversation for a few minutes, so the next turn costs less. Nothing is stored on this computer.
+options-the-provider-keeps-the-start = Lets the provider cache the start of a conversation for a few minutes to reduce follow-up costs. Nothing is stored locally.
 
 options-what-is-sent-to-providers = What is sent to providers
 
@@ -1568,7 +1568,7 @@ options-web-search = Web search
 
 options-let-ai-search-the-web = Let AI search the web
 
-options-the-agent-can-look-up = The agent can look up names, terms, lyrics and references, and says where it found them. The provider or your search service gets each search the agent writes and the pages it opens.
+options-the-agent-can-look-up = Lets the agent look up names, terms, lyrics and references and cite its sources. Search queries and opened pages go to your provider or search service.
 
 options-google-search-and-reads-pages = Google Search, and reads pages
 
@@ -1582,7 +1582,7 @@ options-search-service = Search service
 
 options-brave-search-search-only = Brave Search (search only)
 
-options-brave-search-only-searches-providers = Brave Search only searches: providers without their own search can’t read a page with it.
+options-brave-search-only-searches-providers = Brave Search returns search results only; providers without built-in search can’t open full pages with it.
 
 options-for-providers-without-their-own = For providers without their own search. Anthropic, Google Gemini, OpenAI and OpenRouter search without one.
 
@@ -1608,17 +1608,17 @@ options-search-service-error = Search service error ({ $arg1 })
 
 options-not-tested = Not tested
 
-options-saved-in-the-keychain-hikarisub = Saved in the keychain. HikariSub sends only the searches the agent writes, never your files. Test connection runs one search, which counts against your { $arg1 } plan.
+options-saved-in-the-keychain-hikarisub = Saved in the keychain. Only the agent’s search queries are sent, never your files. Test connection runs one search against your { $arg1 } plan.
 
 options-refused-the-key-paste-a = { $arg1 } refused the key. Paste a new one from your { $arg1 } dashboard.
 
-options-your-plan-has-no-searches = Your { $arg1 } plan has no searches left. Until it resets, providers without their own search answer without searching and say so.
+options-your-plan-has-no-searches = Your { $arg1 } plan is out of searches. Until it resets, providers without built-in search will answer without searching and tell you.
 
-options-the-key-is-in-the = The key is in the keychain. Providers charge for their own searches on top of tokens. { $arg1 } bills searches on your { $arg1 } plan.
+options-the-key-is-in-the = Saved in the keychain. Built-in provider searches are billed separately from tokens; { $arg1 } bills searches to your { $arg1 } plan.
 
 options-remove-the-key = Remove the { $arg1 } key?
 
-options-it-is-deleted-from-the = It is deleted from the keychain. Providers without their own search stop searching until you add a key.
+options-it-is-deleted-from-the = Deletes the key from the keychain. Providers without built-in search won’t search until you add a new key.
 
 options-your-actions-appear-in-the = Your actions appear in the AI menus. They follow the mode for new threads and change only the text.
 
@@ -1636,7 +1636,7 @@ options-delete-mcp-server = Delete MCP server
 
 options-delete-the-mcp-server = Delete the MCP server “{ $arg1 }”?
 
-options-its-secrets-are-removed-from = Its secrets are removed from the keychain, and the agent loses its tools.
+options-its-secrets-are-removed-from = Removes its secrets from the keychain and disconnects its tools from the agent.
 
 options-starting = Starting…
 
@@ -1674,13 +1674,13 @@ options-leave-empty-to-keep-the-9552452b = Leave empty to keep the stored token
 
 options-optional = Optional
 
-options-one-name-value-per-line = One NAME=value per line. They go to the keychain, and only to this server.
+options-one-name-value-per-line = One NAME=value per line. Stored in the keychain and passed only to this server.
 
-options-the-token-goes-to-the = The token goes to the keychain, and only to this URL.
+options-the-token-goes-to-the = Stored in the keychain and sent only to this URL.
 
 options-trust-what-this-server-says = Trust what this server says about its tools
 
-options-a-trusted-server-s-read = A trusted server’s read-only tools run without asking. Without trust, every tool asks as a change would.
+options-a-trusted-server-s-read = Read-only tools on trusted servers run without asking. Untrusted servers ask before every tool call.
 
 options-give-the-server-a-name = Give the server a name.
 
@@ -1690,9 +1690,9 @@ options-type-the-server-s-http = Type the server’s http or https URL.
 
 options-write-each-variable-as-name = Write each variable as NAME=value on its own line.
 
-options-the-keychain-didn-t-take = The keychain didn’t take the secrets; nothing was saved.
+options-the-keychain-didn-t-take = Couldn’t store the secrets in the keychain. Nothing was saved.
 
-options-the-json-setup-needs-the-f8e5ba8f = The JSON setup needs the address, which it gets once HikariSub listens on 127.0.0.1.
+options-the-json-setup-needs-the-f8e5ba8f = The JSON setup needs an address. Enable “Also listen on http://127.0.0.1” first.
 
 options-mcp-servers = MCP servers
 
@@ -1708,11 +1708,11 @@ options-only-reads-never-asks = { $arg1 } · only reads, never asks
 
 options-asks-every-time = { $arg1 } · asks every time
 
-options-servers-run-as-you-outside = Servers run as you, outside the AI component’s sandbox. Tools that may change or delete things ask first in every mode. Changes apply at once.
+options-servers-run-as-you-outside = Servers run with your user permissions outside the AI sandbox. Tools that can change or delete data always ask first. Changes apply immediately.
 
 options-compact-long-conversations-automatically = Compact long conversations automatically
 
-options-at-90-of-the-model = At 90% of the model’s context window, old tool results are cleared, then older turns are summarised. Your history stays in the panel.
+options-at-90-of-the-model = At 90% of the context window, old tool results are cleared and earlier turns are summarised. Full history stays visible in the panel.
 
 options-found-an-asdf-shim-that = Found an asdf shim that asdf couldn’t resolve: { $arg1 }
 
@@ -1732,7 +1732,7 @@ options-timing-keys-work-in-every = Timing keys work in every panel
 
 options-in-the-timing-layout = In the Timing layout
 
-options-the-audio-panel-s-shortcuts = The audio panel’s shortcuts also work in the video and the line editor, as most already do in the grid. Unlike Aegisub’s Medusa keys, arrows, Page Up and Down, Home, End, Enter, Tab and Escape keep their panel’s meaning. In a text box only shortcuts with Ctrl, Alt or Meta work.
+options-the-audio-panel-s-shortcuts = Lets audio panel shortcuts work in the video and line editor panels as well as the Grid. Unlike Aegisub’s Medusa keys, navigation and editing keys (arrows, Page Up/Down, Home, End, Enter, Tab, Escape) keep their normal panel behaviour. Inside text fields, only Ctrl, Alt or Meta shortcuts trigger.
 
 options-not-installed = Not installed
 
@@ -1768,9 +1768,9 @@ options-on = On
 
 options-icons = Icons
 
-options-replaces-hikarisub-s-interface-icons = Replaces HikariSub’s interface icons. Icons a theme doesn’t cover show HikariSub’s own.
+options-replaces-hikarisub-s-interface-icons = Replaces HikariSub’s interface icons, falling back to HikariSub’s defaults for any missing icons.
 
-options-this-window-has-no-trusted = This window has no trusted project to keep it in.
+options-this-window-has-no-trusted = This window has no trusted project to save it in.
 
 options-a-project-can-t-set-0a50e93a = A project can’t set “{ $arg1 }”.
 

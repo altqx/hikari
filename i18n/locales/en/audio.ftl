@@ -211,7 +211,7 @@ audio-indexing-video = Indexing video { $arg1 }%
 
 audio-loading-audio = Loading audio { $arg1 }%
 
-audio-not-applied-the-line-cannot = Not applied: the line cannot take these times as it is.
+audio-not-applied-the-line-cannot = Not applied: the line can’t take these times.
 
 audio-every-line-is-tapped = Every line is tapped.
 
@@ -225,7 +225,7 @@ audio-undid = Undid “{ $arg1 }”
 audio-looking-for-devices = Looking for devices…
 
 # The output device chosen on the audio panel or in Settings > Audio was unplugged and no other is connected; %1 is its name
-audio-is-not-connected-no-output = { $arg1 } is not connected. No output device is available.
+audio-is-not-connected-no-output = { $arg1 } isn’t connected, and no other output device is available.
 
 # Playing couldn't start. When the reason is known, one of the sentences from audio-no-output-device to audio-output-stopped follows
 audio-cannot-open-output = Failed creating audio playback device.
@@ -235,9 +235,9 @@ audio-player-failed = Audio player failed.
 
 audio-no-output-device = No output device is available.
 
-audio-output-refuses-format = The output device doesn’t accept the format of this audio.
+audio-output-refuses-format = The output device doesn’t support the format of this audio.
 
-audio-output-not-available = The output device is not available.
+audio-output-not-available = The output device isn’t available.
 
 audio-output-in-use = Another program is using the output device.
 
@@ -246,7 +246,7 @@ audio-output-stopped = The output device stopped.
 audio-try-again = Try again
 
 # The output device chosen on the audio panel or in Settings > Audio was unplugged; %1 is its name, %2 the system default that plays instead
-audio-is-not-connected-audio-plays = { $arg1 } is not connected. Audio plays through { $arg2 }.
+audio-is-not-connected-audio-plays = { $arg1 } isn’t connected. Playing through { $arg2 } instead.
 
 # Status bar while Snap to vocal onsets (the audio panel's Tap menu, Karaoke mode) reads the audio
 audio-finding-vocal-onsets = Finding vocal onsets…
@@ -312,8 +312,8 @@ audio-save-audio-of-selected-lines = Save audio of selected lines
 
 audio-wav-audio-wav = WAV audio (*.wav)
 
-audio-open-audio-and-select-lines = Open audio and select lines with some length first.
+audio-open-audio-and-select-lines = Open audio and select lines with a duration first.
 
 audio-the-audio-is-still-loading = The audio is still loading.
 
-audio-the-audio-couldn-t-be = The audio couldn’t be saved there.
+audio-the-audio-couldn-t-be = Couldn’t save the audio there.
