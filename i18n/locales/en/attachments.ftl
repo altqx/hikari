@@ -6,7 +6,7 @@ attachments-the-attachments-would-total-mb = The attachments would total { $arg1
 
 attachments-attachments-67eef1e3 = Attachments
 
-attachments-could-not-read-nothing-was = Could not read “{ $arg1 }”; nothing was attached.
+attachments-could-not-read-nothing-was = Couldn’t read “{ $arg1 }”. Nothing was attached.
 
 attachments-attachments-22ca1048 = Attachments…
 
@@ -24,7 +24,7 @@ attachments-cancel = Cancel
 
 attachments-extract-50747070 = Extract
 
-attachments-could-not-write = Could not write { $arg1 }.
+attachments-could-not-write = Couldn’t write { $arg1 }.
 
 attachments-already-exists-replace-it = “{ $arg1 }” already exists. Replace it?
 
@@ -44,7 +44,7 @@ attachments-font = Font
 
 attachments-graphic = Graphic
 
-attachments-attached-fonts-are-used-to = Attached fonts are used to draw these subtitles, and travel with the file. Extracting writes a copy; the subtitles do not change.
+attachments-attached-fonts-are-used-to = Attached fonts travel with the file and render its subtitles. Extracting writes a copy without changing the subtitles.
 
 attachments-attach-font = Attach font…
 

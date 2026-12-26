@@ -6,8 +6,8 @@ spelling-turned-off = { $arg1 } turned off
 
 spelling-grammar-check-no-longer-uses =
     { $count ->
-        [one] Grammar check no longer uses its { $count } rule. Turn it back on in Settings › Spelling & grammar.
-       *[other] Grammar check no longer uses its { $count } rules. Turn it back on in Settings › Spelling & grammar.
+        [one] Grammar check no longer uses its { $count } rule. Re-enable it in Settings › Spelling and grammar.
+       *[other] Grammar check no longer uses its { $count } rules. Re-enable it in Settings › Spelling and grammar.
     }
 
 spelling-undo = Undo
@@ -67,13 +67,13 @@ spelling-cancel = Cancel
 
 spelling-grammar-check-is-off = Grammar check is off
 
-spelling-checks-the-grammar-of-the = Checks the grammar of the whole file from the active line
+spelling-checks-the-grammar-of-the = Checks grammar across the file starting from the active line
 
 spelling-grammar-check-cancelled = Grammar check cancelled
 
 spelling-no-more-grammar-findings = No more grammar findings
 
-spelling-choose-an-english-in-settings = Choose an English in Settings to check grammar with Harper.
+spelling-choose-an-english-in-settings = Choose an English variant in Settings to check grammar with Harper.
 
 spelling-check-grammar = Check grammar
 
@@ -115,9 +115,9 @@ spelling-checking-line-of-1998db01 = Checking · line { $arg1 } of { $arg2 }
 
 spelling-spell-checking-is-turned-off = Spell checking is turned off.
 
-spelling-no-dictionary-for-was-found = No dictionary for { $arg1 } was found, so nothing can be checked.
+spelling-no-dictionary-for-was-found = No dictionary found for { $arg1 }.
 
-spelling-no-dictionary-was-found-so = No dictionary was found, so nothing can be checked.
+spelling-no-dictionary-was-found-so = No dictionary found.
 
 spelling-no-more-spelling-mistakes = No more spelling mistakes
 
@@ -159,14 +159,14 @@ spelling-close = Close
 
 spelling-words-added-to-dictionary-92c328ff = Words added to dictionary
 
-spelling-no-dictionary-files-were-found = No dictionary files were found in the “{ $arg1 }” folder. Spell checking will be disabled.
+spelling-no-dictionary-files-were-found = No dictionary files found in “{ $arg1 }”. Spell checking is disabled.
 
-spelling-failed-to-initialise-the-spellchecker = Failed to initialise the spellchecker.
+spelling-failed-to-initialise-the-spellchecker = Couldn’t initialise the spellchecker.
 
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = The edited line cannot be committed.
+spelling-the-edited-line-cannot-be = Couldn’t apply the edit to the current line.
 
 spelling-proper-nouns = Proper nouns
 
@@ -182,7 +182,7 @@ spelling-compound-words-written-as-one = Compound words written as one word inst
 
 spelling-phrase-corrections = Phrase corrections
 
-spelling-common-phrase-level-mistakes-where = Common phrase-level mistakes where a standard expression is preferred.
+spelling-common-phrase-level-mistakes-where = Common phrase mistakes with a preferred standard expression.
 
 spelling-capitalisation-and-case = Capitalisation and case
 
@@ -206,7 +206,7 @@ spelling-multi-word-compounds-that-should = Multi-word compounds that should be 
 
 spelling-spelling-and-orthography = Spelling and orthography
 
-spelling-misspellings-and-word-forms-spelled = Misspellings and word forms spelled the wrong way.
+spelling-misspellings-and-word-forms-spelled = Misspellings and incorrect word forms.
 
 spelling-style-and-redundancy = Style and redundancy
 
@@ -218,7 +218,7 @@ spelling-agreement-articles-prepositions-verb-for = Agreement, articles, preposi
 
 spelling-word-choice-and-usage = Word choice and usage
 
-spelling-more-standard-or-idiomatic-wording = More standard or idiomatic wording for understandable phrases.
+spelling-more-standard-or-idiomatic-wording = More natural or standard phrasing.
 
 spelling-regionalisms-and-dialect = Regionalisms and dialect
 
@@ -226,7 +226,7 @@ spelling-wording-that-may-not-fit = Wording that may not fit the chosen English.
 
 spelling-miscellaneous = Miscellaneous
 
-spelling-rules-that-fit-none-of = Rules that fit none of the groups above.
+spelling-rules-that-fit-none-of = Other rules not listed above.
 
 spelling-the-grammar-checker-stopped = The grammar checker stopped.
 
@@ -238,6 +238,6 @@ spelling-another-file-is-open-in = Another file is open in the editor.
 
 spelling-the-line-changed-since-it = The line changed since it was checked.
 
-spelling-the-text-there-cannot-be = The text there cannot be replaced.
+spelling-the-text-there-cannot-be = Can’t replace the text here.
 
-spelling-was-not-added-to-the = “{ $arg1 }” was not added to the dictionary.
+spelling-was-not-added-to-the = Couldn’t add “{ $arg1 }” to the dictionary.

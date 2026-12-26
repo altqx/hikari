@@ -42,7 +42,7 @@ video-play-or-pause = Play or pause
 
 video-full-screen-typesetting = Full screen typesetting
 
-video-opens-the-video-full-screen = Opens the video full screen with the visual tools, the active line and its tools beside it
+video-opens-the-video-full-screen = Opens the video full screen with visual tools and the active line editor
 
 video-video-86a80ffa = Video
 
@@ -80,7 +80,7 @@ video-video-f9356318 = Video ({ $arg1 })
 
 video-keyframes-file-txt-pass-stats = Keyframes file (*.txt *.pass *.stats *.log)
 
-video-the-file-could-not-be = the file could not be read
+video-the-file-could-not-be = the file couldn’t be read
 
 video-the-file-has-no-usable = the file has no usable video track
 
@@ -88,7 +88,7 @@ video-the-media-helper-ended = the media helper ended
 
 video-a-media-component-is-missing = a media component is missing
 
-video-the-video-could-not-be = the video could not be opened
+video-the-video-could-not-be = the video couldn’t be opened
 
 video-chapters = Chapters
 
@@ -186,7 +186,7 @@ video-full-screen-video = Full screen video
 video-seeking = Seeking…
 
 # The Log, when a video can't be decoded on the graphics card while it plays: %1 the technical reason
-video-plays-without-graphics-card = The graphics card can’t decode this video, so the processor does: { $arg1 }
+video-plays-without-graphics-card = The graphics card can’t decode this video, so the CPU is decoding it instead: { $arg1 }
 
 # Full screen, when a frame can't be decoded: %1 the frame number, %2 the video's file name
 video-can-t-decode-frame-of = Can’t decode frame { $arg1 } of { $arg2 }. Playback stopped.
@@ -232,9 +232,9 @@ video-line-text = Line { $arg1 } text
 
 video-typeset = Typeset
 
-video-simple-switch-to-full-screen = Simple: switch to full-screen watching · the frame keeps its place
+video-simple-switch-to-full-screen = Simple: full-screen playback · keeps the current frame
 
-video-typeset-switch-to-full-screen = Typeset: switch to full-screen typesetting · the frame keeps its place
+video-typeset-switch-to-full-screen = Typeset: full-screen typesetting · keeps the current frame
 
 video-unmute = Unmute
 
@@ -259,7 +259,7 @@ video-over-the-picture = Over the picture
 
 video-show-bar = Show bar
 
-video-show-it-when-the-pointer = Show it when the pointer moves or a key is pressed; hide it 2 seconds later while playing
+video-show-it-when-the-pointer = Show on pointer movement or keypress, and hide after 2 seconds during playback
 
 video-picture-only = Picture only
 
@@ -273,22 +273,22 @@ video-cancel = Cancel
 
 video-volume = Volume
 
-video-cannot-change-ycbcr-matrix = Cannot change YCbCr matrix
+video-cannot-change-ycbcr-matrix = Can’t change YCbCr matrix
 
 video-invalid-keyframes-format = Invalid keyframes format
 
-video-indexing-error-occurred = Indexing error occurred: { $arg1 }
+video-indexing-error-occurred = Indexing error: { $arg1 }
 
-video-cannot-create-videosource = Cannot create VideoSource.
+video-cannot-create-videosource = Couldn’t create VideoSource.
 
-video-cannot-convert-video-to-rgba = Cannot convert video to RGBA
+video-cannot-convert-video-to-rgba = Couldn’t convert video to RGBA
 
 # Title of the notice shown when Play cannot play the video
 video-play-video = Play video
 
 video-no-video-is-open = No video is open.
 
-video-the-keyframes-file-could-not = The keyframes file could not be written.
+video-the-keyframes-file-could-not = Couldn’t write the keyframes file.
 
 video-invalid-fps-value = Invalid FPS value.
 
@@ -364,11 +364,11 @@ video-open-a-video-first = Open a video first.
 
 video-select-a-line-to-align = Select a line to align first.
 
-video-a-frame-of-the-video = A frame of the video could not be read.
+video-a-frame-of-the-video = Couldn’t read a video frame.
 
 video-the-subtitles-are-read-only = The subtitles are read-only.
 
-video-click-a-point-that-keeps = Click a point that keeps its colour while the line should show. The line is timed to every frame around this one where it does.
+video-click-a-point-that-keeps = Click a point that keeps the same colour while the line should appear. The line will be timed to matching adjacent frames.
 
 video-video-frame = Video frame
 
@@ -382,7 +382,7 @@ video-colour-9778b73e = Colour { $arg1 }
 
 video-tolerance = Tolerance
 
-video-how-far-a-colour-may = How far a colour may drift and still count as the same, from 0 to 255
+video-how-far-a-colour-may = Allowed colour drift (0–255)
 
 video-searching-frames-checked =
     { $count ->
@@ -398,23 +398,23 @@ video-unknown-timecodes-format = Unknown timecodes format
 
 video-malformed-timecodes-line = Malformed timecodes line
 
-video-must-have-at-least-two = Must have at least two timecodes to do anything useful
+video-must-have-at-least-two = Timecodes file needs at least two entries
 
-video-timecode-file-exceeds-the-10000000 = Timecode file exceeds the 10000000 entry limit
+video-timecode-file-exceeds-the-10000000 = Timecode file exceeds the 10,000,000-entry limit
 
 video-timecodes-are-out-of-order = Timecodes are out of order
 
 video-timecodes-are-all-identical = Timecodes are all identical
 
-video-cannot-specify-frame-rate-for = Cannot specify frame rate for negative frames
+video-cannot-specify-frame-rate-for = Can’t set a frame rate for negative frames
 
-video-end-frame-must-be-greater = End frame must be greater than or equal to start frame
+video-end-frame-must-be-greater = End frame can’t be before start frame
 
-video-v1-timecode-range-exceeds-the = V1 timecode range exceeds the 10000000 frame limit
+video-v1-timecode-range-exceeds-the = V1 timecode range exceeds the 10,000,000-frame limit
 
-video-fps-must-be-greater-than = FPS must be greater than zero
+video-fps-must-be-greater-than = FPS must be greater than 0
 
-video-fps-must-not-be-greater = FPS must not be greater than 1000
+video-fps-must-not-be-greater = FPS can’t exceed 1000
 
 video-override-ranges-must-not-overlap = Override ranges must not overlap
 
@@ -423,15 +423,15 @@ video-timecode-exceeds-the-supported-timestamp = Timecode exceeds the supported 
 # The full screen strip's current line: %1 its number, %2 its text
 video-line = Line { $arg1 }: { $arg2 }
 
-video-failed-to-parse-timecodes-file = Failed to parse timecodes file: { $arg1 }
+video-failed-to-parse-timecodes-file = Couldn’t parse timecodes file: { $arg1 }
 
-video-could-not-open-the-timecodes = Could not open the timecodes file { $arg1 }
+video-could-not-open-the-timecodes = Couldn’t open timecodes file { $arg1 }
 
-video-the-timecodes-file-ends-before = The timecodes file ends before the video does (frame { $arg1 } of { $arg2 }). Later frames continue at its average frame rate.
+video-the-timecodes-file-ends-before = The timecodes file ends before the video (frame { $arg1 } of { $arg2 }). Remaining frames use its average frame rate.
 
 video-there-are-no-frame-times = There are no frame times to save
 
-video-could-not-save-the-timecodes = Could not save the timecodes file { $arg1 }
+video-could-not-save-the-timecodes = Couldn’t save timecodes file { $arg1 }
 
 video-video-details = Video details
 
@@ -461,7 +461,7 @@ video-select-the-lines-to-track = Select the lines to track first.
 
 video-the-clipboard-holds-no-after = The clipboard holds no After Effects tracking data.
 
-video-the-tracking-data-doesn-t-0a083b2b = The tracking data doesn’t have one row for each frame of the active line.
+video-the-tracking-data-doesn-t-0a083b2b = Tracking data doesn’t match the frame count of the active line.
 
 video-selected-lines-to-frames-frames =
     { $count ->
@@ -483,7 +483,7 @@ video-alpha = Alpha
 
 video-skip-repeated-colours = Skip repeated colours
 
-video-a-frame-whose-value-is = A frame whose value is the same as the frame before writes no { $arg1 }
+video-a-frame-whose-value-is = Skips writing { $arg1 } when a frame matches the previous one
 
 video-sign-colour = Sign colour
 
@@ -505,18 +505,18 @@ video-find-fade = Find fade
 
 video-select-a-line-first = Select a line first.
 
-video-move-the-video-to-a = Move the video to a frame of the line where the sign is fully shown.
+video-move-the-video-to-a = Seek to a frame where the sign is fully visible.
 
-video-the-tracking-data-doesn-t-cb65e4d0 = The tracking data doesn’t have one row for each frame of the line.
+video-the-tracking-data-doesn-t-cb65e4d0 = Tracking data doesn’t match the frame count of the line.
 
-video-no-frame-up-to-this = No frame up to this one has the point’s colour, so the fade in can’t be found.
+video-no-frame-up-to-this = No frame up to this one matches the point’s colour, so fade-in can’t be found.
 
-video-the-point-keeps-its-colour = The point keeps its colour to the end of the line, so the fade out can’t be found.
+video-the-point-keeps-its-colour = The point keeps its colour until the line ends, so fade-out can’t be found.
 
 video-line-to-frames-the-point =
     { $count ->
-        [one] Line { $arg1 }, { $arg2 } to { $arg3 }, { $count } frame. The point’s colour on this frame is the fully shown colour.
-       *[other] Line { $arg1 }, { $arg2 } to { $arg3 }, { $count } frames. The point’s colour on this frame is the fully shown colour.
+        [one] Line { $arg1 } ({ $arg2 }–{ $arg3 }, { $count } frame). The point’s colour on this frame is treated as fully visible.
+       *[other] Line { $arg1 } ({ $arg2 }–{ $arg3 }, { $count } frames). The point’s colour on this frame is treated as fully visible.
     }
 
 video-point = Point
@@ -529,7 +529,7 @@ video-fade-in = Fade in
 
 video-fade-out = Fade out
 
-video-how-far-in-rgb-a = How far, in RGB, a frame’s colour may be from the point’s and still count as shown
+video-how-far-in-rgb-a = Maximum RGB colour distance from the point to count as visible
 
 video-distance-from-the-colour-on = Distance from the colour on each frame
 
@@ -545,7 +545,7 @@ video-keyframes-file-txt = Keyframes file (*.txt)
 
 video-there-are-no-keyframes-to = There are no keyframes to save
 
-video-could-not-save-the-keyframes = Could not save the keyframes file { $arg1 }
+video-could-not-save-the-keyframes = Couldn’t save keyframes file { $arg1 }
 
 # Jump to's bad input: %1 what was typed, %2 the time shown now
 video-not-a-time-or-frame = Not a time or frame: { $arg1 }. Try { $arg2 } or a frame number.
@@ -578,7 +578,7 @@ video-subtitles-drawn-by = Subtitles drawn by { $name }.
 video-only-libass-is-installed = libass is the only subtitle renderer installed.
 
 # $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
-video-subtitle-renderer-not-installed = The subtitle renderer { $name } is not installed; libass is used.
+video-subtitle-renderer-not-installed = Subtitle renderer { $name } isn’t installed; using libass instead.
 
 # $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
-video-subtitle-renderer-not-loaded = The subtitle renderer { $name } could not be loaded; libass is used.
+video-subtitle-renderer-not-loaded = Couldn’t load subtitle renderer { $name }; using libass instead.

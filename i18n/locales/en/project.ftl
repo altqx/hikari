@@ -1,14 +1,14 @@
-project-settings-unreadable-kept-from-ai = The settings file of this Project can’t be read, so its files are kept from AI: { $path }
+project-settings-unreadable-kept-from-ai = Couldn’t read this project’s settings file, so its files are hidden from AI: { $path }
 
-project-in-project-toml-looks-like = { $arg1 } in project.toml looks like a credential, so it is ignored. Keys go in this Project’s credentials file (.hikari/credentials.toml) or this machine’s environment, never in project.toml.
+project-in-project-toml-looks-like = Ignored { $arg1 } in project.toml because it looks like a credential. Put keys in .hikari/credentials.toml or environment variables instead.
 
 project-project-settings-e7549066 = Project settings
 
-project-could-not-be-read-so-335d3d13 = { $arg1 } could not be read, so its settings don’t apply.
+project-could-not-be-read-so-335d3d13 = Couldn’t read { $arg1 }, so its settings weren’t applied.
 
-project-a-project-can-t-set = A Project can’t set { $arg1 }, so the project file’s value is ignored.
+project-a-project-can-t-set = Projects can’t override { $arg1 }, so the value in project.toml was ignored.
 
-project-the-project-font-folder-can = The project font folder { $arg1 } can’t be opened.
+project-the-project-font-folder-can = Couldn’t open the project font folder { $arg1 }.
 
 project-open-folder = Open folder
 
@@ -20,7 +20,7 @@ project-this-project-has-its-own-5d10113c = This project has its own scripts, pl
 
 project-this-project-has-its-own-b13f822f = This project has its own AI keys. Trust “{ $arg1 }” to use them; until then Hikari AI uses yours.
 
-project-project-toml-holds-an-ai-0513fb6b = project.toml holds an AI key for { $arg1 }. HikariSub ignores it: keys go in .hikari/credentials.toml, which git doesn’t share.
+project-project-toml-holds-an-ai-0513fb6b = Ignored an AI key for { $arg1 } in project.toml. Put keys in .hikari/credentials.toml, which Git doesn’t commit.
 
 project-project-settings-5b75c9c0 = Project settings…
 
@@ -54,7 +54,7 @@ project-used-for-files-that-haven = Used for files that haven’t been exported 
 
 project-overridden-in-this-project = Overridden in this project
 
-project-saving-a-file-writes-the = Saving a file writes the switched-on fields into its Script Info.
+project-saving-a-file-writes-the = Saving a file writes the enabled fields into its Script Info.
 
 project-ask-before-changing-them-on = Ask before changing them on save
 
@@ -68,11 +68,11 @@ project-trust-title = Trust this folder?
 
 project-trust-question = Trust { $folder } only if you know where its files come from.
 
-project-trust-runs = Lua in templates and graphs, the project’s scripts, and Git’s hooks and filters then run with your rights, without asking.
+project-trust-runs = Lua in templates and graphs, project scripts, and Git hooks and filters will run with your permissions without asking.
 
-project-trust-uses = The project’s plugin settings and AI keys are used too.
+project-trust-uses = The project’s plugin settings and AI keys will also be used.
 
-project-trust-wide = This folder holds many others. Everything in them is trusted too, also what you add later.
+project-trust-wide = This folder contains many subfolders. Everything inside, including files added later, will also be trusted.
 
 project-trust-change-later = You can change this in Settings › General › Trusted folders.
 
@@ -88,13 +88,13 @@ project-not-found-uses-yours = Not found. Uses yours
 
 project-needs-no-key = Needs no key
 
-project-project-toml-holds-an-ai-088e0148 = project.toml holds an AI key for { $arg1 }, which is ignored. Keys go in the credentials file. If project.toml was committed or shared, replace the key at the provider too.
+project-project-toml-holds-an-ai-088e0148 = Ignored an AI key for { $arg1 } in project.toml. Put keys in the credentials file instead. If project.toml was committed or shared, rotate the key with your provider.
 
 project-move-to-credentials-file = Move to credentials file
 
 project-isn-t-trusted-so-its = “{ $arg1 }” isn’t trusted, so its keys aren’t used. Hikari AI uses yours in this window.
 
-project-a-key-from-this-machine = A key from this machine’s environment or from this Project’s credentials file replaces yours, only in this Project’s windows. The environment comes first. Base URLs, budgets and on/off stay yours.
+project-a-key-from-this-machine = Environment variables or this project’s credentials file override your key inside this project’s windows (environment takes priority). Base URLs, caps and on/off settings stay yours.
 
 project-provider = Provider
 
@@ -122,7 +122,7 @@ project-open-file = Open file
 
 project-show-in-folder = Show in folder
 
-project-creates-the-file-and-hikari = Creates the file and .hikari/.gitignore, which keeps it and project.local.toml out of git. Keys never reach Hikari AI or the model.
+project-creates-the-file-and-hikari = Creates the file and .hikari/.gitignore to keep it and project.local.toml out of Git. Keys are never sent to Hikari AI or models.
 
 project-hide-presence-while-this-project = Hide presence while this project is open
 
@@ -132,6 +132,6 @@ project-in-this-project = In this project
 
 project-show-name = Show name
 
-project-an-empty-line-uses-yours = An empty line uses yours. Until you trust this folder, your own presence shows.
+project-an-empty-line-uses-yours = Leave empty to use yours. Your own presence shows until you trust this folder.
 
-project-what-shows-stays-yours-a = What shows stays yours: a project can’t show the file or project name.
+project-what-shows-stays-yours-a = Visibility settings stay yours: a project can’t reveal file or project names.

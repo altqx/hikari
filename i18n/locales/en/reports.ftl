@@ -2,7 +2,7 @@ reports-as-a-zip-to-drag = { $arg1 }, as a .zip to drag into the issue
 
 reports-a-crash-report-was-sent = A crash report was sent.
 
-reports-a-report-helps-find-the = A report helps find the cause. You can read all of it before it goes.
+reports-a-report-helps-find-the = A report helps us find the cause. You can review everything before sending.
 
 reports-a-short-summary = A short summary
 
@@ -14,7 +14,7 @@ reports-always-included = Always included
 
 reports-always-send-crash-reports = Always send crash reports
 
-reports-ask-away-name-the-panel = Ask away. Name the panel or command it is about.
+reports-ask-away-name-the-panel = Mention the panel or command your question is about.
 
 reports-attached = Attached
 
@@ -22,7 +22,7 @@ reports-bug = Bug
 
 reports-cancel = Cancel
 
-reports-check-it-there-and-press = Check it there and press Create. You need a GitHub account.
+reports-check-it-there-and-press = Review it on GitHub and press Create. Requires a GitHub account.
 
 reports-close = Close
 
@@ -46,11 +46,11 @@ reports-done = Done
 
 reports-drag-it-into-the-description = Drag it into the description, or copy it and paste it there.
 
-reports-drag-the-zip-into-the = Drag the .zip into the description. Only you choose to share it.
+reports-drag-the-zip-into-the = Drag the .zip into the description if you want to share it.
 
 reports-feature-request = Feature request
 
-reports-file-names-become-file1-file2 = File names become file1, file2… Your subtitle file, its text and your folders are never in a report.
+reports-file-names-become-file1-file2 = File names are replaced with file1, file2… Your subtitle file, its text and folder paths are never included.
 
 reports-finish-on-github = Finish on GitHub
 
@@ -82,7 +82,7 @@ reports-hikarisub-stopped-responding-a-freeze = HikariSub stopped responding. A 
 
 reports-it-froze-for-10-seconds = It froze for 10 seconds or more. A report shows where it was stuck.
 
-reports-the-crash-report-could-not-6a1c14a3 = The crash report could not be sent. It is kept for the next start.
+reports-the-crash-report-could-not-6a1c14a3 = Couldn’t send the crash report. HikariSub will try again next time it starts.
 
 reports-it-works-again-a-report = It works again. A report shows where it was stuck.
 
@@ -128,15 +128,15 @@ reports-subtitle-file = Subtitle file
 
 reports-system-and-settings = System and settings
 
-reports-the-form-opened-in-your = The { $arg1 } form opened in your browser, filled in.
+reports-the-form-opened-in-your = Opened the pre-filled { $arg1 } form in your browser.
 
-reports-the-crash-report-could-not-042f03f0 = The crash report could not be sent.
+reports-the-crash-report-could-not-042f03f0 = Couldn’t send the crash report.
 
-reports-the-report-is-too-long-d0943502 = The report is too long for a link, so it is on the clipboard.
+reports-the-report-is-too-long-d0943502 = The report is too long for a URL, so it was copied to your clipboard.
 
-reports-the-report-is-too-long-238713f8 = The report is too long for a link, so it is on the clipboard. Paste it into the form.
+reports-the-report-is-too-long-238713f8 = The report is too long for a URL, so it was copied to your clipboard. Paste it into the form.
 
-reports-the-browser-did-not-open = The browser did not open. The issue is on the clipboard. Paste it into a new issue on GitHub.
+reports-the-browser-did-not-open = Couldn’t open your browser. The report was copied to your clipboard to paste into a new GitHub issue.
 
 reports-report-text = Report text
 
@@ -182,4 +182,4 @@ reports-always-send-crash-reports-is-4d175a72 = “Always send crash reports” 
 
 reports-just-now = just now
 
-reports-crash-monitor-did-not-start = The crash monitor did not start: { $reason }. If HikariSub crashes before you start it again, there may be no crash report.
+reports-crash-monitor-did-not-start = The crash monitor couldn’t start: { $reason }. If HikariSub crashes during this session, no crash report may be saved.

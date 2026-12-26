@@ -46,25 +46,25 @@ conversion-choose-how-the-subtitles-fit = Choose how the subtitles fit it.
 
 conversion-as-made-on-a-video = As made, on a { $arg1 } × { $arg2 } video
 
-conversion-fit-the-subtitles-to-the-6aea1849 = Fit the subtitles to the video. Everything keeps its size and place on the picture, and new positions use the video’s pixels.
+conversion-fit-the-subtitles-to-the-6aea1849 = Fit the subtitles to the video. Everything keeps its size and position, and new positions use the video’s pixels.
 
 conversion-fit-the-subtitles-to-the-f86012ec = Fit the subtitles to the video. Signs stay on what they mark; text keeps its proportions.
 
-conversion-change-nothing-they-still-fit = Change nothing. They still fit this video when it plays, but positions you add are in the old size.
+conversion-change-nothing-they-still-fit = Change nothing. Playback still scales to fit, but new positions use the old resolution.
 
 conversion-change-nothing-the-picture-is-b44ef57d = Change nothing. The picture is wider, so the player stretches the subtitles sideways.
 
 conversion-change-nothing-the-picture-is-c7b09f81 = Change nothing. The picture is taller, so the player stretches the subtitles upwards.
 
-conversion-fit-them-and-stretch-the = Fit them and stretch the text with the picture. For a video that is the same picture, stretched.
+conversion-fit-them-and-stretch-the = Fit and stretch the text to match the video. Use this when the video itself is stretched.
 
-conversion-only-the-file-s-size-0f67b6a5 = Only the file’s size changes. Text gets smaller and signs slide up and left, off what they mark.
+conversion-only-the-file-s-size-0f67b6a5 = Change only the resolution header. Text shrinks and signs shift up and left.
 
-conversion-only-the-file-s-size-2327adbd = Only the file’s size changes. Text gets bigger and signs slide down and right, off what they mark.
+conversion-only-the-file-s-size-2327adbd = Change only the resolution header. Text grows and signs shift down and right.
 
-conversion-only-the-file-s-size-7d1ee497 = Only the file’s size changes. Text gets smaller and signs slide off what they mark.
+conversion-only-the-file-s-size-7d1ee497 = Change only the resolution header. Text shrinks and signs shift out of place.
 
-conversion-only-the-file-s-size-87988f90 = Only the file’s size changes. Text gets bigger and signs slide off what they mark.
+conversion-only-the-file-s-size-87988f90 = Change only the resolution header. Text grows and signs shift out of place.
 
 conversion-a-line-of-dialogue = A line of dialogue
 
@@ -106,7 +106,7 @@ conversion-from-subtitles = From subtitles
 
 conversion-no-video-is-open = No video is open
 
-conversion-the-resolution-the-lines-are = The resolution the lines are written for now.
+conversion-the-resolution-the-lines-are = Current script resolution of the lines.
 
 conversion-target = Target
 
@@ -114,7 +114,7 @@ conversion-target-width = Target width
 
 conversion-target-height = Target height
 
-conversion-the-same-as-the-subtitles = The same as the subtitles: nothing to resample.
+conversion-the-same-as-the-subtitles = Same as the subtitles; nothing to resample.
 
 conversion-positions-sizes-and-margins-are = Positions, sizes and margins are scaled by { $arg1 }.
 
@@ -152,11 +152,11 @@ conversion-bottom-edge = Bottom edge
 
 conversion-same-on-both-sides = Same on both sides
 
-conversion-added-to-or-cut-from = Added to (+) or cut from (−) each edge of the subtitles’ picture before it is scaled.
+conversion-added-to-or-cut-from = Added (+) or cropped (−) on each edge before scaling.
 
 conversion-ycbcr-matrix = YCbCr matrix
 
-conversion-colours-are-converted-so-that = Colours are converted so that they look the same under the new matrix.
+conversion-colours-are-converted-so-that = Converts colours to match under the new matrix.
 
 conversion-the-subtitles-have-no-ycbcr = The subtitles have no YCbCr matrix to convert from.
 
@@ -166,20 +166,20 @@ conversion-rotated-lines-keep-their-shape = Rotated lines keep their shape on sc
 
 conversion-stretch = Stretch
 
-conversion-in-line-value-cannot-be = In line { $arg1 }, value “{ $arg2 }” cannot be scaled in tag “{ $arg3 }”.
+conversion-in-line-value-cannot-be = Line { $arg1 }: can’t scale “{ $arg2 }” in tag “{ $arg3 }”.
 
 conversion-value-s-could-not-be =
     { $count ->
-        [one] { $count } value could not be scaled.
-       *[other] { $count } values could not be scaled.
+        [one] { $count } value couldn’t be scaled.
+       *[other] { $count } values couldn’t be scaled.
     }
 
-conversion-line-was-only-scaled-it = Line { $arg1 } was only scaled: it moves, changes shape over time or cannot be measured.
+conversion-line-was-only-scaled-it = Line { $arg1 } was only scaled: it moves, changes shape over time or can’t be measured.
 
 conversion-rotated-line-s-could-not =
     { $count ->
-        [one] { $count } rotated line could not keep its shape.
-       *[other] { $count } rotated lines could not keep their shape.
+        [one] { $count } rotated line couldn’t keep its shape.
+       *[other] { $count } rotated lines couldn’t keep their shape.
     }
 
 conversion-comment-line-s-removed =

@@ -92,7 +92,7 @@ grid-interpolate-across-lines = Interpolate across lines…
 
 grid-select-at-least-three-lines = Select at least three lines: the first, the last and the lines between them.
 
-grid-fills-the-lines-between-the = Fills the lines between the first and last selected line with the tag values between theirs
+grid-fills-the-lines-between-the = Interpolates tag values across the lines between the first and last selected lines
 
 grid-swap-lines = Swap lines
 
@@ -147,8 +147,8 @@ grid-aegisub-folds-became-line-groups =
 
 grid-folds-were-skipped-they-overlap =
     { $count ->
-        [one] { $count } fold was skipped: it overlaps a line group or does not pair.
-       *[other] { $count } folds were skipped: they overlap a line group or do not pair.
+        [one] { $count } fold was skipped because it overlaps a line group or isn’t paired.
+       *[other] { $count } folds were skipped because they overlap a line group or aren’t paired.
     }
 
 grid-this-would-leave-lines-outside = This would leave lines outside their line group
@@ -157,7 +157,7 @@ grid-nothing-was-changed = Nothing was changed.
 
 grid-this-would-break-the-line = This would break the line group “{ $arg1 }”.
 
-grid-nothing-was-changed-remove-the = Nothing was changed. Remove the group (its description line is deleted) and try again, or cancel.
+grid-nothing-was-changed-remove-the = Nothing was changed. Removing the group deletes its description line. Remove it and try again, or cancel.
 
 grid-cancel = Cancel
 
@@ -351,9 +351,9 @@ grid-folded = folded
 
 grid-unfolded = unfolded
 
-grid-paste-the-clipboard-into-these-a30b0dbe = Paste the clipboard into these columns of the selected line:
+grid-paste-the-clipboard-into-these-a30b0dbe = Paste into these columns of the selected line
 
-grid-paste-the-clipboard-into-these-bf955ccc = Paste the clipboard into these columns of the { $arg1 } selected lines:
+grid-paste-the-clipboard-into-these-bf955ccc = Paste into these columns of the { $arg1 } selected lines
 
 grid-columns-to-copy-from-the-e239d240 = Columns to copy from the selected line
 
@@ -361,7 +361,7 @@ grid-columns-to-copy-from-the-3dde3264 = Columns to copy from the { $arg1 } sele
 
 grid-tags = Tags
 
-grid-paste-puts-each-tag-into = Paste puts each tag into the start block, replacing the same tag.
+grid-paste-puts-each-tag-into = Pasting puts each tag into the start block and replaces any existing tag of the same kind.
 
 grid-select-all = Select all
 
@@ -387,7 +387,7 @@ grid-seconds = Seconds
 
 grid-unit = Unit
 
-grid-frames-need-a-video = Frames need a video.
+grid-frames-need-a-video = Requires an open video.
 
 grid-save-audio-of-selected-lines = Save audio of selected lines…
 
@@ -468,7 +468,7 @@ grid-made-lines = { $count } · { $by }
 grid-couldnt-make-lines = ! { $reason }
 
 # Tooltip of a line's generated lines after their eye was closed
-grid-hidden-in-the-preview = Hidden in the preview; exports keep it
+grid-hidden-in-the-preview = Hidden in preview; still included in exports
 
 # In the menu of a generated line that was changed by hand
 grid-undo-this-change = Undo this change

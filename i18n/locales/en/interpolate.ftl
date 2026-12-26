@@ -16,8 +16,8 @@ interpolate-interpolate-across-lines = Interpolate across lines
 
 interpolate-line-s-from-line-to =
     { $count ->
-        [one] { $count } line, from line { $arg1 } to line { $arg2 }. The video shows the result while this is open.
-       *[other] { $count } lines, from line { $arg1 } to line { $arg2 }. The video shows the result while this is open.
+        [one] { $count } line (lines { $arg1 }–{ $arg2 }). The video previews the result while this dialog is open.
+       *[other] { $count } lines (lines { $arg1 }–{ $arg2 }). The video previews the result while this dialog is open.
     }
 
 interpolate-the-first-and-last-lines-1b1aa7e3 = The first and last lines have different text, so only the start tags are interpolated.
@@ -42,7 +42,7 @@ interpolate-rotate-the-shortest-way = Rotate the shortest way
 
 interpolate-cascade-transforms = Cascade transforms
 
-interpolate-each-line-s-tags-run = Each line’s { $arg1 } tags run one after another over the line
+interpolate-each-line-s-tags-run = Runs each line’s { $arg1 } tags in sequence across the line
 
 interpolate-result = Result
 

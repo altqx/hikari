@@ -44,7 +44,7 @@ automation-save-as-preset-b6c259f6 = Save as preset
 
 automation-preset-name = Preset name
 
-automation-a-preset-named-exists-saving = A preset named “{ $arg1 }” exists. Saving replaces it.
+automation-a-preset-named-exists-saving = A preset named “{ $arg1 }” already exists. Saving will replace it.
 
 automation-replace = Replace
 
@@ -130,7 +130,7 @@ automation-applied-the-templates-have-problems =
 
 automation-cancelling = Cancelling…
 
-automation-the-script-has-not-stopped = The script has not stopped yet. Force stop ends its helper; nothing is changed.
+automation-the-script-has-not-stopped = The script hasn’t stopped yet. Force stop ends its helper without changing the document.
 
 automation-log-1-line = Log · 1 line
 
@@ -146,7 +146,7 @@ automation-show-the-log = Show the log
 
 automation-open-in-panel = Open in panel
 
-automation-its-validation-did-not-let = Its validation did not let it run; nothing was changed.
+automation-its-validation-did-not-let = The script’s validation prevented it from running. Nothing was changed.
 
 automation-progress = Progress
 
@@ -174,7 +174,7 @@ automation-uninstall-script = Uninstall script
 
 automation-uninstall-ef25ddde = Uninstall { $arg1 }?
 
-automation-dependencycontrol-deletes-its-files-from = DependencyControl deletes its files from your user folder. The modules it brought stay, for other scripts.
+automation-dependencycontrol-deletes-its-files-from = DependencyControl deletes this script’s files from your user folder. Shared modules stay for other scripts.
 
 automation-uninstall-4641d045 = Uninstall
 
@@ -278,7 +278,7 @@ automation-unfolded = Unfolded
 
 automation-stopped = Stopped
 
-automation-the-script-s-process-ended = The script’s process ended. Reload to start it again; its macro is not rerun.
+automation-the-script-s-process-ended = The script’s process ended. Reload to restart it. The macro won’t run again automatically.
 
 automation-show-less = Show less
 
@@ -298,7 +298,7 @@ automation-clear-shortcut = Clear shortcut
 
 automation-already-assigned-to = Already assigned to: { $arg1 }
 
-automation-also-uses-and-takes-it = { $arg1 } also uses { $arg2 } and takes it.
+automation-also-uses-and-takes-it = { $arg1 } also uses { $arg2 } and runs instead.
 
 automation-trust-this-folder-to-use = Trust this folder to use them
 
@@ -394,44 +394,44 @@ automation-automation = Automation
 
 automation-the-protected-reference-can-t = The protected reference can’t be changed.
 
-automation-the-macro-s-changes-could = The macro’s changes could not be applied; nothing was changed.
+automation-the-macro-s-changes-could = Couldn’t apply the macro’s changes. Nothing was changed.
 
-automation-this-subtitle-file-does-not = This subtitle file does not have any scripts added
+automation-this-subtitle-file-does-not = This subtitle file has no scripts added
 
 automation-has-no-macros-to-run = { $arg1 } has no macros to run
 
 automation-did-not-load-its-error = { $arg1 } did not load. Its error is in Details.
 
-automation-cannot-start-editor = Cannot start editor.
+automation-cannot-start-editor = Couldn’t start editor.
 
-automation-not-loaded-its-macros-are = Not loaded: its macros { $arg1 } are the built-in Karaoke Templater’s, which runs them instead.
+automation-not-loaded-its-macros-are = Not loaded: its macros ({ $arg1 }) are built into HikariSub’s Karaoke Templater, which runs instead.
 
 automation-built-in = Built-in
 
-automation-the-macro-was-cancelled-nothing = The macro was cancelled; nothing was changed.
+automation-the-macro-was-cancelled-nothing = Macro cancelled. Nothing was changed.
 
-automation-can-t-run-on-this-44f0c9a8 = “{ $arg1 }” can’t run on this document: it needs { $arg2 } MB, and a macro can use at most { $arg3 } MB.
+automation-can-t-run-on-this-44f0c9a8 = “{ $arg1 }” can’t run on this document. It needs { $arg2 } MB, above the { $arg3 } MB limit.
 
-automation-run-the-macro-on-a = Run the macro on a smaller file, for example a copy with only the lines it needs.
+automation-run-the-macro-on-a = Try running the macro on a smaller copy with only the lines it needs.
 
 automation-validation-lua-script-failed = Validation Lua script “{ $arg1 }” failed
 
-automation-the-script-s-helper-ended = The script’s helper ended; reload the script to use it again.
+automation-the-script-s-helper-ended = The script’s helper ended. Reload the script to use it again.
 
-automation-the-document-changed-while-the = The document changed while the macro ran; nothing was changed.
+automation-the-document-changed-while-the = The document changed while the macro ran. Nothing was applied.
 
 automation-checking = Checking…
 
 # Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.
-automation-can-t-run-on-this-b614b0d4 = Can’t run on this document: it needs { $arg1 } MB, and a macro can use at most { $arg2 } MB
+automation-can-t-run-on-this-b614b0d4 = Can’t run on this document: needs { $arg1 } MB (limit { $arg2 } MB)
 
 automation-can-t-run-on-this-538ef0eb = Can’t run on this selection
 
-automation-its-validation-function-stopped-with = Its validation function stopped with an error
+automation-its-validation-function-stopped-with = Validation failed with an error
 
-automation-the-last-run-s-macro = The last run’s macro is no longer loaded, so it can’t be repeated.
+automation-the-last-run-s-macro = The last macro is no longer loaded and can’t be repeated.
 
-automation-new-or-changed-scripts-not-loaded = Not loaded, because these scripts are new or changed: { $arg1 }. Refresh the autoload scripts yourself to load them.
+automation-new-or-changed-scripts-not-loaded = Skipped new or changed scripts: { $arg1 }. Refresh autoload scripts to load them.
 
 automation-repeated-with-the-last-answers = Repeated with the last answers
 
@@ -441,27 +441,27 @@ automation-repeat-last-run-46d98250 = Repeat last run: { $arg1 }
 
 automation-repeat-last-run-as-with = Repeat last run: { $arg1 }, as { $arg2 } with the same answers
 
-automation-this-dialog-has-changed-since-b36a51dc = This dialog has changed since the plugin recorded it, so it is shown with its answers filled in.
+automation-this-dialog-has-changed-since-b36a51dc = This dialog changed since the plugin recorded it, so your saved answers are filled in for review.
 
-automation-repeat-last-run-asks-questions = Repeat last run asks questions again rather than answering them for you.
+automation-repeat-last-run-asks-questions = Repeat last run shows prompts again instead of answering them automatically.
 
-automation-an-earlier-dialog-of-this = An earlier dialog of this run has changed, so this one is shown with your last answers filled in.
+automation-an-earlier-dialog-of-this = An earlier dialog in this run changed, so this one is shown with your last answers filled in.
 
-automation-this-dialog-has-changed-since-1433fe59 = This dialog has changed since the last run, so it is shown with your last answers filled in.
+automation-this-dialog-has-changed-since-1433fe59 = This dialog changed since the last run, so it’s shown with your last answers filled in.
 
-automation-the-last-run-did-not = The last run did not show this dialog, so it is shown with your last answers filled in.
+automation-the-last-run-did-not = The last run didn’t show this dialog, so it’s shown with your last answers filled in.
 
-automation-this-window-s-project-doesn = This window’s project doesn’t show the script.
+automation-this-window-s-project-doesn = This script isn’t inside the current project.
 
-automation-open-a-document-to-run = Open a document to run a macro on.
+automation-open-a-document-to-run = Open a document before running a macro.
 
-automation-the-line-being-edited-can = The line being edited can’t be committed, so the macro can’t start.
+automation-the-line-being-edited-can = The current line edit couldn’t be applied, so the macro can’t start.
 
-automation-the-subtitles-were-reloaded-while = The subtitles were reloaded while the macro ran; nothing was changed.
+automation-the-subtitles-were-reloaded-while = The subtitles were reloaded while the macro ran. Nothing was applied.
 
-automation-its-document-was-closed-while = Its document was closed while the macro ran; nothing was changed.
+automation-its-document-was-closed-while = The document closed while the macro ran. Nothing was applied.
 
-automation-the-macro-was-force-stopped = The macro was force stopped; reload the script to use it again.
+automation-the-macro-was-force-stopped = The macro was force-stopped. Reload the script to use it again.
 
 automation-script-resolution = Script resolution
 
@@ -487,7 +487,7 @@ automation-the-script-or-its-macro = The script or its macro changed
 
 automation-not-a-macro-shortcut = Not a macro shortcut
 
-automation-several-loaded-scripts-have-this-954b2f58 = Several loaded scripts have this file name, so a shortcut cannot tell their macros apart.
+automation-several-loaded-scripts-have-this-954b2f58 = Several loaded scripts share this file name, so a shortcut can’t tell their macros apart.
 
 # A short duration in milliseconds
 automation-ms = { $arg1 } ms
@@ -522,9 +522,9 @@ automation-template-problem-s-see-the =
        *[other] { $count } template problems: see the log.
     }
 
-automation-the-script-wrote-more-than = The script wrote more than this log keeps; the rest is not kept.
+automation-the-script-wrote-more-than = The script wrote more than this log holds. The rest was truncated.
 
-automation-the-rest-of-this-message = The rest of this message is not kept.
+automation-the-rest-of-this-message = The rest of this message was truncated.
 
 automation-fatal = fatal
 
@@ -538,7 +538,7 @@ automation-debug = debug
 
 automation-trace = trace
 
-automation-the-run-is-no-longer = The run is no longer kept.
+automation-the-run-is-no-longer = This run is no longer in history.
 
 automation-empty-value = empty value
 
@@ -550,7 +550,7 @@ automation-dependencycontrol-s-updater-is-turned = DependencyControl’s updater
 
 automation-dependencycontrol-is-busy-with-another = DependencyControl is busy with another update. Try again later.
 
-automation-its-feed-has-no-release = Its feed has no release that fits this system.
+automation-its-feed-has-no-release = No release in this feed matches your system.
 
 automation-couldn-t-read-the-feed = Couldn’t read the feed: no network connection.
 
@@ -564,9 +564,9 @@ automation-dependencycontrol-blocks-its-feed = DependencyControl blocks its feed
 
 automation-a-downloaded-file-didn-t = A downloaded file didn’t match its feed.
 
-automation-a-file-couldn-t-be-40b159f8 = A file couldn’t be written. Close what uses it and try again.
+automation-a-file-couldn-t-be-40b159f8 = Couldn’t write a file. Close any program using it and try again.
 
-automation-a-file-couldn-t-be-6246cae1 = A file couldn’t be downloaded.
+automation-a-file-couldn-t-be-6246cae1 = Couldn’t download a file.
 
 automation-dependencycontrol-couldn-t-install-it = DependencyControl couldn’t install it (status { $arg1 }).
 
@@ -598,7 +598,7 @@ automation-install-6948a562 = Install { $arg1 }
 
 automation-uninstall-9ed0f73a = Uninstall { $arg1 }
 
-automation-the-user-folder-can-t = The user folder can’t be written.
+automation-the-user-folder-can-t = Couldn’t write to the user folder.
 
 automation-the-uninstall-was-cancelled = The uninstall was cancelled.
 
@@ -606,11 +606,11 @@ automation-is-uninstalled = { $arg1 } is uninstalled.
 
 automation-is-installed = { $arg1 } is installed.
 
-automation-the-run-ended-before-it = The run ended before it finished.
+automation-the-run-ended-before-it = The run stopped before finishing.
 
 automation-dependencycontrol-has-no-record-of = DependencyControl has no record of it.
 
-automation-some-of-its-files-couldn = Some of its files couldn’t be deleted. Close what uses them and try again.
+automation-some-of-its-files-couldn = Some files couldn’t be deleted. Close any program using them and try again.
 
 automation-automation-folder-reset = Automation folder reset
 
@@ -618,7 +618,7 @@ automation-automation-folder-not-reset = Automation folder not reset
 
 automation-the-karaoke-templater-and-several = The karaoke templater and several scripts are now built into HikariSub. Old copies could replace or break them, so your automation folder was reset.
 
-automation-your-automation-folder-wasn-t = Your automation folder wasn’t reset: { $arg1 }. Nothing was moved or deleted. HikariSub tries again at the next start.
+automation-your-automation-folder-wasn-t = Couldn’t reset your automation folder: { $arg1 }. Nothing was moved or deleted; HikariSub will try again next time it starts.
 
 automation-moved = Moved
 
@@ -630,7 +630,7 @@ automation-use = { $arg1 }: use { $arg2 }
 
 automation-text-5b9e02a8 = { $arg1 }: { $arg2 }
 
-automation-scripts-you-copied-in-by = Scripts you copied in by hand aren’t reinstalled. They’re still in the backup folder.
+automation-scripts-you-copied-in-by = Manually copied scripts aren’t reinstalled. They’re still in the backup folder.
 
 automation-reinstall-script-s =
     { $count ->
