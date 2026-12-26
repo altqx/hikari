@@ -1,4 +1,4 @@
-hotkeys-keys-for = Klawisze dla “{ $arg1 }”
+hotkeys-keys-for = Klawisze dla „{ $arg1 }”
 
 hotkeys-global-shortcut = Skrót globalny
 
@@ -32,7 +32,7 @@ hotkeys-take-it = Przejmij
 
 hotkeys-keep-both = Zachowaj oba
 
-hotkeys-clear = Oczyść
+hotkeys-clear = Wyczyść
 
 hotkeys-cancel = Anuluj
 
@@ -40,49 +40,55 @@ hotkeys-blur-and-glow-layers = Warstwy rozmycia i poświaty…
 
 hotkeys-build-layers-with-the-last = Zbuduj warstwy z ostatnimi wartościami
 
+hotkeys-typesetting-graph = Graf typesettingu…
+
 hotkeys-shift-click-to-set-a = Shift+kliknięcie ustawia skrót
+
+hotkeys-ai-actions = Akcje AI
 
 hotkeys-quick-fix = Szybka poprawka
 
-hotkeys-this-shortcut-already-exists-for = Ten skrót jest już przypisany do “{ $arg1 }”. Co zrobić?
+hotkeys-repeat-last-ai-action = Powtórz ostatnią akcję AI
 
-hotkeys-this-shortcut-already-exists-in-ac18e018 = Ten skrót jest już używany w innych oknach jako skrót do “{ $arg1 }”. Co chcesz zrobić?
+hotkeys-this-shortcut-already-exists-for = Ten skrót jest już przypisany do „{ $arg1 }”.
 
-hotkeys-this-shortcut-already-exists-in-4ef15eff = Ten skrót jest już używany w innym oknie jako skrót do “{ $arg1 }”. Co chcesz zrobić?
+hotkeys-this-shortcut-already-exists-in-ac18e018 = Ten skrót jest już przypisany do „{ $arg1 }” w innych oknach.
 
-hotkeys-exit = Wyjście
+hotkeys-this-shortcut-already-exists-in-4ef15eff = Ten skrót jest już przypisany do „{ $arg1 }” w innym oknie.
 
-hotkeys-the-shortcut-of-view-all = Usunięto skrót { $arg1 } polecenia “Widok wszystko”: układy menu Widok zostały wycofane; zamiast tego wybierz układ w przełączniku układów.
+hotkeys-exit = Zakończ
 
-hotkeys-the-shortcut-of-view-audio = Usunięto skrót { $arg1 } polecenia “Widok audio i napisy”: układy menu Widok zostały wycofane; zamiast tego wybierz układ w przełączniku układów.
+hotkeys-the-shortcut-of-view-all = Usunięto skrót { $arg1 } polecenia „Widok wszystko”. Układy widoku zostały wycofane; użyj przełącznika układów.
 
-hotkeys-the-shortcut-of-view-video = Usunięto skrót { $arg1 } polecenia “Widok wideo i napisy”: układy menu Widok zostały wycofane; zamiast tego wybierz układ w przełączniku układów.
+hotkeys-the-shortcut-of-view-audio = Usunięto skrót { $arg1 } polecenia „Widok audio i napisy”. Układy widoku zostały wycofane; użyj przełącznika układów.
 
-hotkeys-the-shortcut-of-view-only-1def75e6 = Usunięto skrót { $arg1 } polecenia “Widok tylko wideo”: układy menu Widok zostały wycofane; zamiast tego wybierz układ w przełączniku układów.
+hotkeys-the-shortcut-of-view-video = Usunięto skrót { $arg1 } polecenia „Widok wideo i napisy”. Układy widoku zostały wycofane; użyj przełącznika układów.
 
-hotkeys-the-shortcut-of-view-only-ed718651 = Usunięto skrót { $arg1 } polecenia “Widok tylko napisy”: układy menu Widok zostały wycofane; zamiast tego wybierz układ w przełączniku układów.
+hotkeys-the-shortcut-of-view-only-1def75e6 = Usunięto skrót { $arg1 } polecenia „Widok tylko wideo”. Układy widoku zostały wycofane; użyj przełącznika układów.
 
-hotkeys-the-shortcut-of-enable-disable = Usunięto skrót { $arg1 } polecenia “Włącz / Wyłącz edytor”: edytor jest zawsze widoczny; zamiast tego ukryj panele lub wybierz układ.
+hotkeys-the-shortcut-of-view-only-ed718651 = Usunięto skrót { $arg1 } polecenia „Widok tylko napisy”. Układy widoku zostały wycofane; użyj przełącznika układów.
 
-hotkeys-the-shortcut-of-open-shortcut = Usunięto skrót { $arg1 } polecenia “Otwórz okno mapowania skrótów”: tego okna już nie ma, a skrót każdego makra ustawia się w panelu Automatyzacja.
+hotkeys-the-shortcut-of-enable-disable = Usunięto skrót { $arg1 } polecenia „Włącz / Wyłącz edytor”. Edytor jest zawsze widoczny; ukryj panele lub zmień układ.
 
-hotkeys-the-shortcut-of-fix-minor = Usunięto skrót { $arg1 } polecenia “Popraw drobne błędy (eksperymentalne)”: ta funkcja została usunięta.
+hotkeys-the-shortcut-of-open-shortcut = Usunięto skrót { $arg1 } polecenia „Otwórz okno mapowania skrótów”. Skróty makr ustawisz bezpośrednio w panelu Automatyzacja.
 
-hotkeys-the-shortcut-of-convert-to-edcbaea2 = Skrót { $arg1 } polecenia „Konwertuj do ASS” został usunięty: zamiast tego wybierz ASS w Plik › Zapisz jako.
+hotkeys-the-shortcut-of-fix-minor = Usunięto skrót { $arg1 } polecenia „Popraw drobne błędy (eksperymentalne)”, ponieważ funkcja została usunięta.
 
-hotkeys-the-shortcut-of-convert-to-123dd3c9 = Skrót { $arg1 } polecenia „Konwertuj do SRT” został usunięty: zamiast tego użyj Plik › Eksportuj jako.
+hotkeys-the-shortcut-of-convert-to-edcbaea2 = Usunięto skrót { $arg1 } polecenia „Konwertuj do ASS”. Wybierz ASS w Plik › Zapisz jako.
 
-hotkeys-the-shortcut-of-convert-to-0b1b6ce6 = Skrót { $arg1 } polecenia „Konwertuj do TMP” został usunięty: zamiast tego użyj Plik › Eksportuj jako.
+hotkeys-the-shortcut-of-convert-to-123dd3c9 = Usunięto skrót { $arg1 } polecenia „Konwertuj do SRT”. Użyj Plik › Eksportuj jako.
 
-hotkeys-the-shortcut-of-convert-to-7142edba = Skrót { $arg1 } polecenia „Konwertuj do MDVD” został usunięty: zamiast tego użyj Plik › Eksportuj jako.
+hotkeys-the-shortcut-of-convert-to-0b1b6ce6 = Usunięto skrót { $arg1 } polecenia „Konwertuj do TMP”. Użyj Plik › Eksportuj jako.
 
-hotkeys-the-shortcut-of-convert-to-5f0a0ca9 = Skrót { $arg1 } polecenia „Konwertuj do MPL2” został usunięty: zamiast tego użyj Plik › Eksportuj jako.
+hotkeys-the-shortcut-of-convert-to-7142edba = Usunięto skrót { $arg1 } polecenia „Konwertuj do MDVD”. Użyj Plik › Eksportuj jako.
 
-hotkeys-the-shortcut-of-open-blank = Usunięto skrót { $arg1 } polecenia “Otwórz puste audio na 2:30 godziny”: polecenie zostało wycofane, a puste wideo ma własne ciche audio.
+hotkeys-the-shortcut-of-convert-to-5f0a0ca9 = Usunięto skrót { $arg1 } polecenia „Konwertuj do MPL2”. Użyj Plik › Eksportuj jako.
 
-hotkeys-the-shortcut-of-open-video = Usunięto skrót { $arg1 } polecenia “Otwórz wideo przez FFMS2”: polecenie zostało wycofane, a wideo jest zawsze indeksowane.
+hotkeys-the-shortcut-of-open-blank = Usunięto skrót { $arg1 } polecenia „Otwórz puste audio 2h30m”. Atrapa wideo zawiera teraz ciche audio.
 
-hotkeys-shortcut-is-invalid = Skrót “{ $arg1 }” nie jest prawidłowy
+hotkeys-the-shortcut-of-open-video = Usunięto skrót { $arg1 } polecenia „Otwórz wideo przez FFMS2”. Wideo jest teraz zawsze indeksowane automatycznie.
+
+hotkeys-shortcut-is-invalid = Nieprawidłowy skrót: „{ $arg1 }”
 
 hotkeys-also-on = Także na { $arg1 }
 
@@ -150,13 +156,13 @@ hotkeys-add-italic = Wstaw kursywę
 
 hotkeys-paste-all = Wklej wszystko
 
-hotkeys-insert-difference-to-the-end = Wstaw różnicę końcową
+hotkeys-insert-difference-to-the-end = Wstaw różnicę do końca
 
 hotkeys-mark-as-unconfirmed-and-go = Oznacz jako niepewną i przejdź do następnej linijki
 
 hotkeys-add-line-wrap = Wstaw łamanie wiersza
 
-hotkeys-insert-difference-from-the-start = Wstaw różnicę początkową
+hotkeys-insert-difference-from-the-start = Wstaw różnicę od początku
 
 hotkeys-first-tag-button = Przycisk tagu 1
 
@@ -220,11 +226,11 @@ hotkeys-filter = Filtruj
 
 hotkeys-filter-after-loading-subtitles = Filtruj po wczytaniu napisów
 
-hotkeys-do-not-reset-previous-filtering = Nie resetuj wcześniejszego filtrowania
+hotkeys-do-not-reset-previous-filtering = Nie resetuj poprzedniego filtrowania
 
-hotkeys-ignore-filtering-in-some-actions = Ignoruj filtrowanie przy niektórych akcjach
+hotkeys-ignore-filtering-in-some-actions = Ignoruj filtrowanie w niektórych akcjach
 
-hotkeys-reverse-filtering = Filtrowanie odwrócone
+hotkeys-reverse-filtering = Odwróć filtrowanie
 
 hotkeys-hide-actor = Ukryj aktora
 
@@ -298,7 +304,7 @@ hotkeys-close-audio = Zamknij audio
 
 hotkeys-user-guide = Podręcznik użytkownika
 
-hotkeys-credits = Lista osób pomocnych przy tworzeniu programu
+hotkeys-credits = Autorzy
 
 hotkeys-history = Historia
 
@@ -366,9 +372,9 @@ hotkeys-load-last-session = Wczytaj ostatnią sesję
 
 hotkeys-next-tab = Następna zakładka
 
-hotkeys-play-or-pause = Odtwórz lub wstrzymaj
+hotkeys-play-or-pause = Odtwarzaj lub wstrzymaj
 
-hotkeys-play-active-line = Odtwórz aktywną linijkę
+hotkeys-play-active-line = Odtwarzaj aktywną linijkę
 
 hotkeys-previous-tab = Poprzednia zakładka
 
@@ -384,7 +390,7 @@ hotkeys-delete-text = Usuń tekst
 
 hotkeys-save = Zapisz
 
-hotkeys-select-line-at-current-video = Zaznacz linijkę w bieżącym czasie wideo
+hotkeys-select-line-at-current-video = Zaznacz linijkę w bieżącej pozycji wideo
 
 hotkeys-set-audio-position-to-video = Ustaw pozycję audio na czas wideo
 
@@ -392,9 +398,9 @@ hotkeys-settings = Ustawienia
 
 hotkeys-paste-the-selected-text = Wklej zaznaczony tekst
 
-hotkeys-make-times-continuous-with-the-0fe9aca7 = Ustaw czasy jako ciągłe z następną linijką
+hotkeys-make-times-continuous-with-the-0fe9aca7 = Ustaw ciągłe czasy z następną linijką
 
-hotkeys-make-times-continuous-with-the-a544fecd = Ustaw czasy jako ciągłe z poprzednią linijką
+hotkeys-make-times-continuous-with-the-a544fecd = Ustaw ciągłe czasy z poprzednią linijką
 
 hotkeys-filter-hides-selected-lines = Filtr ukrywa zaznaczone linijki
 
@@ -424,9 +430,9 @@ hotkeys-unload-video = Zamknij wideo
 
 hotkeys-save-frame-as-png = Zapisz klatkę jako PNG
 
-hotkeys-5-seconds-backward = 5 sekund do tyłu
+hotkeys-5-seconds-backward = 5 sekund wstecz
 
-hotkeys-1-minute-backward = 1 minuta do tyłu
+hotkeys-1-minute-backward = 1 minuta wstecz
 
 hotkeys-progress-bar = Pasek postępu
 
@@ -455,6 +461,9 @@ hotkeys-save-frame-with-subtitles-as = Zapisz klatkę z napisami jako PNG
 hotkeys-hide-tags-in-the-line = Ukryj tagi w edytorze linijki
 
 hotkeys-render-cost = Koszt renderowania
+
+# Goes to the next installed subtitle renderer (libass, vsfiltermod_textsub), and after the last one to the first
+hotkeys-next-subtitle-renderer = Następny renderer napisów
 
 hotkeys-tap-to-time = Timing stukaniem
 
@@ -568,9 +577,11 @@ hotkeys-centre-times-within-frames = Wyśrodkuj czasy w klatkach
 
 hotkeys-track-colour = Śledź kolor…
 
-hotkeys-find-fade = Znajdź pojawianie i zanikanie…
+hotkeys-find-fade = Znajdź zanikanie…
 
-hotkeys-convert-aegisub-folds-to-line = Konwertuj zwinięcia Aegisub na grupy linijek
+hotkeys-lock-layout = Zablokuj układ
+
+hotkeys-convert-aegisub-folds-to-line = Konwertuj zwinięcia Aegisuba na grupy linijek
 
 hotkeys-close-timecodes = Zamknij kody czasowe
 
@@ -578,17 +589,17 @@ hotkeys-next-qc-note = Następna notatka QC
 
 hotkeys-previous-qc-note = Poprzednia notatka QC
 
-hotkeys-play-before-the-mark = Odtwórz przed znacznikiem
+hotkeys-play-before-the-mark = Odtwarzaj przed znacznikiem
 
-hotkeys-play-after-the-mark = Odtwórz po znaczniku
+hotkeys-play-after-the-mark = Odtwarzaj po znaczniku
 
-hotkeys-play-the-first-500-ms = Odtwórz pierwsze 500 ms
+hotkeys-play-the-first-500-ms = Odtwarzaj pierwsze 500 ms
 
-hotkeys-play-the-last-500-ms = Odtwórz ostatnie 500 ms
+hotkeys-play-the-last-500-ms = Odtwarzaj ostatnie 500 ms
 
-hotkeys-play-500-ms-before-the = Odtwórz 500 ms przed początkiem
+hotkeys-play-500-ms-before-the = Odtwarzaj 500 ms przed początkiem
 
-hotkeys-play-500-ms-after-the = Odtwórz 500 ms po końcu
+hotkeys-play-500-ms-after-the = Odtwarzaj 500 ms po końcu
 
 hotkeys-collect-fonts = Zbierz czcionki…
 
@@ -604,7 +615,9 @@ hotkeys-revert-the-line = Cofnij zmiany linijki
 
 hotkeys-insert-the-line-as-it = Wstaw linijkę sprzed zmian
 
-hotkeys-vector-clip-freehand = Wycinek wektorowy: rysuj odręcznie
+hotkeys-vector-clip-freehand = Wycinek wektorowy: odręcznie
+
+hotkeys-import-settings = Importuj ustawienia…
 
 hotkeys-apply-motion-data = Zastosuj dane ruchu…
 
@@ -614,29 +627,29 @@ hotkeys-copy-motion-data-from-lines = Kopiuj dane ruchu z linijek
 
 hotkeys-extend-tracked-lines = Przedłuż śledzone linijki…
 
-hotkeys-extrapolate-move-to-the-line = Ekstrapoluj \move na całą linijkę
+hotkeys-extrapolate-move-to-the-line = Ekstrapoluj \move na linijkę
 
 hotkeys-remove-tags = Usuń tagi…
 
-hotkeys-interpolate-across-lines = Interpoluj między wierszami…
+hotkeys-interpolate-across-lines = Interpoluj między linijkami…
 
-hotkeys-insert-balanced-break = Wstaw zrównoważony podział wiersza
+hotkeys-insert-balanced-break = Wstaw zrównoważony podział
 
 hotkeys-move-break-left = Przesuń podział w lewo
 
 hotkeys-move-break-right = Przesuń podział w prawo
 
-hotkeys-remove-breaks = Usuń podziały wierszy
+hotkeys-remove-breaks = Usuń podziały
 
 hotkeys-wrap-only-at-n-q2 = Zawijaj tylko przy \N (\q2)
 
-hotkeys-change-case-to-lowercase = Zmień na małe litery
+hotkeys-change-case-to-lowercase = Zmień wielkość liter na małe litery
 
-hotkeys-change-case-to-uppercase = Zmień na wielkie litery
+hotkeys-change-case-to-uppercase = Zmień wielkość liter na WIELKIE LITERY
 
-hotkeys-change-case-to-title-case = Zmień na wielkie pierwsze litery wyrazów
+hotkeys-change-case-to-title-case = Zmień wielkość liter na Wielkie Pierwsze Litery
 
-hotkeys-change-case-to-sentence-case = Zmień na wielką literę na początku zdania
+hotkeys-change-case-to-sentence-case = Zmień wielkość liter jak w zdaniu
 
 hotkeys-change-text-to-full-width = Zmień tekst na pełną szerokość
 
@@ -644,27 +657,27 @@ hotkeys-change-text-to-half-width = Zmień tekst na połowę szerokości
 
 hotkeys-swap-dialogue-alternatives = Zamień warianty dialogu
 
-hotkeys-change-alignment-to-bottom-left = Zmień wyrównanie: na dole po lewej (\an1), zachowaj pozycję
+hotkeys-change-alignment-to-bottom-left = Zmień wyrównanie na dolny lewy (\an1), zachowaj pozycję
 
-hotkeys-change-alignment-to-bottom-centre = Zmień wyrównanie: na dole pośrodku (\an2), zachowaj pozycję
+hotkeys-change-alignment-to-bottom-centre = Zmień wyrównanie na dolny środek (\an2), zachowaj pozycję
 
-hotkeys-change-alignment-to-bottom-right = Zmień wyrównanie: na dole po prawej (\an3), zachowaj pozycję
+hotkeys-change-alignment-to-bottom-right = Zmień wyrównanie na dolny prawy (\an3), zachowaj pozycję
 
-hotkeys-change-alignment-to-middle-left = Zmień wyrównanie: pośrodku po lewej (\an4), zachowaj pozycję
+hotkeys-change-alignment-to-middle-left = Zmień wyrównanie na środkowy lewy (\an4), zachowaj pozycję
 
-hotkeys-change-alignment-to-middle-centre = Zmień wyrównanie: na środku (\an5), zachowaj pozycję
+hotkeys-change-alignment-to-middle-centre = Zmień wyrównanie na środek (\an5), zachowaj pozycję
 
-hotkeys-change-alignment-to-middle-right = Zmień wyrównanie: pośrodku po prawej (\an6), zachowaj pozycję
+hotkeys-change-alignment-to-middle-right = Zmień wyrównanie na środkowy prawy (\an6), zachowaj pozycję
 
-hotkeys-change-alignment-to-top-left = Zmień wyrównanie: u góry po lewej (\an7), zachowaj pozycję
+hotkeys-change-alignment-to-top-left = Zmień wyrównanie na górny lewy (\an7), zachowaj pozycję
 
-hotkeys-change-alignment-to-top-centre = Zmień wyrównanie: u góry pośrodku (\an8), zachowaj pozycję
+hotkeys-change-alignment-to-top-centre = Zmień wyrównanie na górny środek (\an8), zachowaj pozycję
 
-hotkeys-change-alignment-to-top-right = Zmień wyrównanie: u góry po prawej (\an9), zachowaj pozycję
+hotkeys-change-alignment-to-top-right = Zmień wyrównanie na górny prawy (\an9), zachowaj pozycję
 
 hotkeys-align-left-edges = Wyrównaj lewe krawędzie
 
-hotkeys-align-centres = Wyrównaj środki
+hotkeys-align-centres = Wyrównaj środki w poziomie
 
 hotkeys-align-right-edges = Wyrównaj prawe krawędzie
 
@@ -686,29 +699,29 @@ hotkeys-phantom-keep-the-start-aligned = Fantom: zachowaj wyrównanie początku
 
 hotkeys-phantom-keep-the-end-aligned = Fantom: zachowaj wyrównanie końca
 
-hotkeys-cycle-blur = Cykl \blur
+hotkeys-cycle-blur = Przełączaj \blur
 
-hotkeys-cycle-blur-back = Cykl \blur wstecz
+hotkeys-cycle-blur-back = Przełączaj \blur wstecz
 
-hotkeys-cycle-bord = Cykl \bord
+hotkeys-cycle-bord = Przełączaj \bord
 
-hotkeys-cycle-bord-back = Cykl \bord wstecz
+hotkeys-cycle-bord-back = Przełączaj \bord wstecz
 
-hotkeys-cycle-shad = Cykl \shad
+hotkeys-cycle-shad = Przełączaj \shad
 
-hotkeys-cycle-shad-back = Cykl \shad wstecz
+hotkeys-cycle-shad-back = Przełączaj \shad wstecz
 
-hotkeys-cycle-alpha = Cykl \alpha
+hotkeys-cycle-alpha = Przełączaj \alpha
 
-hotkeys-cycle-alpha-back = Cykl \alpha wstecz
+hotkeys-cycle-alpha-back = Przełączaj \alpha wstecz
 
-hotkeys-cycle-an = Cykl \an
+hotkeys-cycle-an = Przełączaj \an
 
-hotkeys-cycle-an-back = Cykl \an wstecz
+hotkeys-cycle-an-back = Przełączaj \an wstecz
 
-hotkeys-cycle-fsp = Cykl \fsp
+hotkeys-cycle-fsp = Przełączaj \fsp
 
-hotkeys-cycle-fsp-back = Cykl \fsp wstecz
+hotkeys-cycle-fsp-back = Przełączaj \fsp wstecz
 
 hotkeys-add-qc-note = Dodaj notatkę QC…
 
@@ -722,6 +735,18 @@ hotkeys-import-lyrics = Importuj tekst piosenki…
 
 hotkeys-import-text = Importuj tekst…
 
+hotkeys-keep-ai-change = Zachowaj zmianę AI
+
+hotkeys-undo-ai-change = Cofnij zmianę AI
+
+hotkeys-next-ai-change = Następna zmiana AI
+
+hotkeys-previous-ai-change = Poprzednia zmiana AI
+
+hotkeys-keep-all-ai-changes = Zachowaj wszystkie zmiany AI
+
+hotkeys-undo-all-ai-changes = Cofnij wszystkie zmiany AI
+
 hotkeys-agent-panel = Panel agenta
 
 hotkeys-new-agent-thread = Nowy wątek agenta
@@ -730,23 +755,69 @@ hotkeys-open-folder = Otwórz folder…
 
 hotkeys-close-project = Zamknij projekt
 
+hotkeys-node-effects = Efekty węzłowe
+
+hotkeys-snap-start-to-the-previous = Przyklej początek do poprzedniej klatki kluczowej
+
+hotkeys-snap-start-to-the-next = Przyklej początek do następnej klatki kluczowej
+
+hotkeys-snap-end-to-the-previous = Przyklej koniec do poprzedniej klatki kluczowej
+
+hotkeys-snap-end-to-the-next = Przyklej koniec do następnej klatki kluczowej
+
+hotkeys-add-lead-in-to-the = Dodaj wstęp do zaznaczonych linijek
+
+hotkeys-remove-lead-in-from-the = Usuń wstęp z zaznaczonych linijek
+
+hotkeys-add-lead-out-to-the = Dodaj zakończenie do zaznaczonych linijek
+
+hotkeys-remove-lead-out-from-the = Usuń zakończenie z zaznaczonych linijek
+
+hotkeys-move-start-one-frame-earlier = Przesuń początek o jedną klatkę wcześniej
+
+hotkeys-move-start-one-frame-later = Przesuń początek o jedną klatkę później
+
+hotkeys-move-end-one-frame-earlier = Przesuń koniec o jedną klatkę wcześniej
+
+hotkeys-move-end-one-frame-later = Przesuń koniec o jedną klatkę później
+
+hotkeys-extend-the-previous-line-to = Przedłuż poprzednią linijkę do tego początku
+
+hotkeys-extend-the-next-line-to = Przedłuż następną linijkę do tego końca
+
+hotkeys-timing-assistant = Asystent timingu
+
+hotkeys-accept-the-timing-assistant-s = Zaakceptuj sugestię asystenta timingu
+
+hotkeys-toggle-left-side-bar = Przełącz lewy pasek boczny
+
+hotkeys-toggle-right-side-bar = Przełącz prawy pasek boczny
+
+hotkeys-swap-side-bars = Zamień paski boczne
+
+hotkeys-quick-open = Szybkie otwieranie…
+
+hotkeys-command-palette = Paleta poleceń…
+
+hotkeys-clear-command-history = Wyczyść historię poleceń
+
 hotkeys-full-screen-typesetting = Typesetting na pełnym ekranie
 
 hotkeys-jump-to = Przejdź do
 
-hotkeys-zoom-50 = Powiększenie 50 %
+hotkeys-zoom-50 = Powiększenie 50%
 
-hotkeys-zoom-100 = Powiększenie 100 %
+hotkeys-zoom-100 = Powiększenie 100%
 
-hotkeys-zoom-200 = Powiększenie 200 %
+hotkeys-zoom-200 = Powiększenie 200%
 
 hotkeys-zoom-in = Powiększ
 
 hotkeys-zoom-out = Pomniejsz
 
-hotkeys-zoom-to-fit = Dopasuj powiększenie do panelu
+hotkeys-zoom-to-fit = Dopasuj powiększenie
 
-hotkeys-zoom-to-1-1-device = Powiększ do pikseli urządzenia 1:1
+hotkeys-zoom-to-1-1-device = Powiększenie 1:1 w pikselach urządzenia
 
 hotkeys-next-subtitle-boundary = Następna granica napisu
 
@@ -786,7 +857,7 @@ hotkeys-fit-the-graph = Dopasuj graf
 
 hotkeys-frame-the-selection = Dopasuj do zaznaczenia
 
-hotkeys-zoom-to-100 = Powiększenie 100 %
+hotkeys-zoom-to-100 = Powiększenie 100%
 
 hotkeys-select-the-nearest-node-left = Zaznacz najbliższy węzeł po lewej
 
@@ -808,6 +879,10 @@ hotkeys-rename = Zmień nazwę…
 
 hotkeys-about-this-node = O tym węźle
 
+hotkeys-compare-with-the-source = Porównaj ze źródłem
+
+hotkeys-add-chapter-here = Dodaj rozdział tutaj
+
 hotkeys-global = Globalne
 
 hotkeys-subtitles = Napisy
@@ -820,17 +895,17 @@ hotkeys-audio = Audio
 
 hotkeys-node-graph = Graf węzłów
 
-hotkeys-global-and-editor-shortcuts-must = Skróty globalne i edytora muszą zawierać modyfikator (np. Shift, Ctrl, Alt).
+hotkeys-global-and-editor-shortcuts-must = Skróty globalne i edytora muszą zawierać klawisz modyfikujący (Ctrl, Alt lub Shift).
 
-hotkeys-you-cannot-use-shortcuts-for = Nie można używać skrótów kopiowania, wycinania i wklejania.
+hotkeys-you-cannot-use-shortcuts-for = Nie można zmienić standardowych skrótów kopiowania, wycinania i wklejania.
 
-hotkeys-alt-f4-is-kept-for = Skrót Alt+F4 jest zarezerwowany do zamykania okna.
+hotkeys-alt-f4-is-kept-for = Alt+F4 jest zarezerwowany do zamykania okna.
 
 hotkeys-align-to-video = Dopasuj do wideo…
 
 hotkeys-split-lines-at-tag-blocks = Podziel linijki na blokach tagów
 
-hotkeys-split-lines-every-n-frames = Dziel linijki co N klatek lub sekund…
+hotkeys-split-lines-every-n-frames = Podziel linijki co N klatek lub sekund…
 
 hotkeys-import-subtitles-from-mkv = Importuj napisy z MKV…
 
@@ -854,7 +929,7 @@ hotkeys-sort-selected-lines-by-style = Sortuj zaznaczone linijki według stylu
 
 hotkeys-timing-postprocessor = Postprocesor timingu…
 
-hotkeys-resample-subtitles = Zmień rozdzielczość napisów…
+hotkeys-resample-subtitles = Przeskaluj napisy…
 
 hotkeys-close-tab = Zamknij zakładkę
 
@@ -881,6 +956,44 @@ hotkeys-set-end-time-from-video = Ustaw czas końcowy z wideo
 hotkeys-set-start-time-from-video = Ustaw czas początkowy z wideo
 
 hotkeys-export-as = Eksportuj jako…
+
+hotkeys-mux-to-mkv = Wmuksuj do MKV…
+
+hotkeys-chapters = Rozdziały
+
+hotkeys-convert-to-hss = Konwertuj do .hss…
+
+hotkeys-bake-generated-lines = Utrwal wygenerowane linijki
+
+hotkeys-reroll-generated-lines = Wylosuj ponownie wygenerowane linijki
+
+hotkeys-reroll-with-previews = Wylosuj ponownie z podglądem…
+
+hotkeys-remove-line-effect = Usuń efekt lub ruch linijki
+
+hotkeys-edit-line-effect = Edytuj efekt linijki…
+
+hotkeys-copy-line-effect = Kopiuj efekt linijki
+
+hotkeys-paste-line-effect = Wklej efekt na zaznaczone linijki
+
+hotkeys-bake-all-generated-lines = Utrwal wszystkie wygenerowane linijki
+
+hotkeys-reroll-all-generated-lines = Wylosuj ponownie wszystkie wygenerowane linijki
+
+hotkeys-update-generated-line-rules = Aktualizuj reguły wygenerowanych linijek…
+
+hotkeys-show-generated-lines = Pokaż wygenerowane linijki
+
+hotkeys-template-gallery = Szablony karaoke…
+
+hotkeys-mux-queue = Kolejka muksowania
+
+hotkeys-mux-all-episodes = Wmuksuj wszystkie odcinki
+
+hotkeys-mux-changed-episodes = Wmuksuj zmienione odcinki
+
+hotkeys-import-mkvtoolnix-settings = Importuj ustawienia MKVToolNix…
 
 hotkeys-apply-the-audio-selection-and = Zastosuj zaznaczenie audio i zakończ tam poprzednią linijkę
 
@@ -910,7 +1023,21 @@ hotkeys-open-dummy-video = Otwórz atrapę wideo…
 
 hotkeys-run-the-last-macro-again = Uruchom ponownie ostatnie makro
 
-hotkeys-cycle-tags-in-the-grid = Przełącz tryb tagów na liście napisów
+hotkeys-save-audio-of-selected-lines = Zapisz audio zaznaczonych linijek…
+
+hotkeys-commit-and-use-the-default = Zatwierdź i użyj domyślnego timingu dla następnej linijki
+
+hotkeys-snap-to-the-scene = Przyklej do sceny
+
+hotkeys-lengthen-and-shift-what-follows = Wydłuż i przesuń następne
+
+hotkeys-shorten-and-shift-what-follows = Skróć i przesuń następne
+
+hotkeys-save-keyframes = Zapisz klatki kluczowe…
+
+hotkeys-close-keyframes = Zamknij klatki kluczowe
+
+hotkeys-cycle-tags-in-the-grid = Przełączaj tagi na liście napisów
 
 hotkeys-show-tags-in-the-grid = Pokaż tagi na liście napisów
 
@@ -933,3 +1060,47 @@ hotkeys-split-at-the-cursor-at = Podziel w miejscu kursora, na klatce wideo
 hotkeys-split-by-karaoke-syllables = Podziel według sylab karaoke
 
 hotkeys-join-as-karaoke = Złącz jako karaoke
+
+hotkeys-group-files-and-session = Pliki i sesja
+
+hotkeys-group-editing-lines = Edycja linijek
+
+hotkeys-group-view-panels-and-layouts = Widok, panele i układy
+
+hotkeys-group-tools-and-automation = Narzędzia i automatyzacja
+
+hotkeys-group-duplicate-swap-and-move = Duplikuj, zamień i przenieś
+
+hotkeys-group-join-and-group = Złącz i grupuj
+
+hotkeys-group-split = Podziel
+
+hotkeys-group-times = Czasy
+
+hotkeys-group-copy-and-paste = Kopiuj i wklej
+
+hotkeys-group-select = Zaznacz
+
+hotkeys-group-filtering = Filtrowanie
+
+hotkeys-group-apply = Zastosuj
+
+hotkeys-group-original-line = Linijka sprzed zmian
+
+hotkeys-group-split-at-cursor = Podziel w miejscu kursora
+
+hotkeys-group-formatting = Formatowanie
+
+hotkeys-group-insert-paste-and-complete = Wstaw, wklej i uzupełnij
+
+hotkeys-group-place-runs = Wstaw fragmenty
+
+hotkeys-group-capture = Przechwytywanie
+
+hotkeys-group-visual-tools = Narzędzia wizualne
+
+hotkeys-group-vector-clip-tools = Narzędzia wycinka wektorowego
+
+hotkeys-group-navigation = Nawigacja
+
+hotkeys-group-macros-and-plugins = Makra i wtyczki

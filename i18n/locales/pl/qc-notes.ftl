@@ -16,9 +16,9 @@ qc-notes-no-more-notes = Nie ma więcej notatek
 
 qc-notes-quick-fix = Szybka poprawka
 
-qc-notes-the-chosen-row-has-no = Wybrany wiersz nie ma szybkich poprawek.
+qc-notes-the-chosen-row-has-no = Brak szybkich poprawek dla tego wiersza.
 
-qc-notes-no-problem-at-the-caret = Żaden problem w miejscu kursora nie ma szybkiej poprawki.
+qc-notes-no-problem-at-the-caret = Brak szybkiej poprawki w miejscu kursora.
 
 qc-notes-import-notes-file-8c5135f4 = Importuj plik notatek…
 
@@ -45,11 +45,11 @@ qc-notes-info-7e9ae60d = informacja
 
 qc-notes-hint = wskazówka
 
-qc-notes-the-fix-could-not-be = Nie udało się zastosować poprawki. Jej linijka zmieniła się od wykrycia problemu.
+qc-notes-the-fix-could-not-be = Nie udało się zastosować poprawki, ponieważ linijka zmieniła się po wykryciu problemu.
 
-qc-notes-has-no-notes-a-note = { $arg1 } nie zawiera notatek. Notatka to linijka zaczynająca się od czasu, np. 3:24 lub 0:03:24.
+qc-notes-has-no-notes-a-note = Nie znaleziono notatek w { $arg1 }. Notatki muszą zaczynać się od znacznika czasu, np. 3:24 lub 0:03:24.
 
-qc-notes-the-clipboard-has-no-notes = Schowek nie zawiera notatek. Notatka to linijka zaczynająca się od czasu, np. 3:24 lub 0:03:24.
+qc-notes-the-clipboard-has-no-notes = Nie znaleziono notatek w schowku. Notatki muszą zaczynać się od znacznika czasu, np. 3:24 lub 0:03:24.
 
 qc-notes-imported-note-s =
     { $count ->
@@ -99,9 +99,9 @@ qc-notes-this-file-already-has-note =
 
 qc-notes-adding-skips-note-s-that =
     { $count ->
-        [one] Dodawanie pominie { $count } notatkę, która już tu jest.
-        [few] Dodawanie pominie { $count } notatki, które już tu są.
-       *[other] Dodawanie pominie { $count } notatek, które już tu są.
+        [one] Dodawanie pomija { $count } zduplikowaną notatkę.
+        [few] Dodawanie pomija { $count } zduplikowane notatki.
+       *[other] Dodawanie pomija { $count } zduplikowanych notatek.
     }
 
 qc-notes-add-note-s =
@@ -111,11 +111,11 @@ qc-notes-add-note-s =
        *[other] Dodaj { $count } notatek
     }
 
-qc-notes-replace-the-notes-in-this = Zastąp notatki w tym pliku
+qc-notes-replace-the-notes-in-this = Zastąp istniejące notatki
 
 qc-notes-cancel = Anuluj
 
-qc-notes-could-not-be-read = Nie można odczytać { $arg1 }: { $arg2 }
+qc-notes-could-not-be-read = Nie udało się odczytać { $arg1 }: { $arg2 }
 
 qc-notes-delete-all-notes-72d7184f = Usuń wszystkie notatki
 
@@ -126,7 +126,7 @@ qc-notes-delete-all-qc-note-s =
        *[other] Usunąć wszystkie { $count } notatek QC z tego pliku?
     }
 
-qc-notes-undo-brings-them-back = Cofnięcie je przywróci.
+qc-notes-undo-brings-them-back = Możesz to cofnąć.
 
 qc-notes-delete-all = Usuń wszystkie
 
@@ -147,7 +147,7 @@ qc-notes-exported-note-s =
        *[other] Wyeksportowano { $count } notatek.
     }
 
-qc-notes-the-notes-could-not-be = Nie można zapisać notatek.
+qc-notes-the-notes-could-not-be = Nie udało się zapisać notatek.
 
 qc-notes-in-this-file = W tym pliku
 
@@ -207,15 +207,15 @@ qc-notes-no-line-cd85d67e = Brak linijki
 
 qc-notes-drop-a-notes-file-here = Upuść tutaj plik notatek
 
-qc-notes-open-a-subtitle-file-to = Otwórz plik napisów, aby przechowywać w nim notatki QC.
+qc-notes-open-a-subtitle-file-to = Otwórz plik napisów, aby zapisywać w nim notatki QC.
 
-qc-notes-only-ass-and-ssa-files = Notatki QC można przechowywać tylko w plikach ASS i SSA. Zapisz ten plik jako ASS, aby dodać notatki.
+qc-notes-only-ass-and-ssa-files = Notatki QC można przechowywać tylko w plikach .hss, ASS i SSA. Zapisz ten plik jako ASS, aby dodać notatki.
 
 qc-notes-import-from-the-clipboard = Importuj ze schowka
 
 qc-notes-notes-start-with-a-time =
     Notatki zaczynają się od czasu: 3:24 - …
-    Linijki [Sekcja] je grupują.
+    Wiersze [Sekcja] je grupują.
 
 qc-notes-previous = Poprzednia
 
@@ -247,15 +247,51 @@ qc-notes-add-note-ctrl-enter = Dodaj notatkę (Ctrl+Enter)
 
 qc-notes-save-ctrl-enter = Zapisz (Ctrl+Enter)
 
-qc-notes-reads-at-cps-the-limit = Szybkość czytania { $arg1 } CPS; limit wynosi { $arg2 }.
+qc-notes-reads-at-cps-the-limit = { $arg1 } CPS (limit: { $arg2 }).
 
-qc-notes-line-has-characters-the-limit = Liczba znaków w wierszu { $arg1 }: { $arg2 }; limit wynosi { $arg3 }.
+qc-notes-line-has-characters-the-limit = Wiersz { $arg1 } ma { $arg2 } znaków (limit: { $arg3 }).
 
 qc-notes-line-s-the-limit-is =
     { $count ->
-        [one] { $count } wiersz; limit wynosi { $arg1 }.
-        [few] { $count } wiersze; limit wynosi { $arg1 }.
-       *[other] { $count } wierszy; limit wynosi { $arg1 }.
+        [one] { $count } wiersz (limit: { $arg1 }).
+        [few] { $count } wiersze (limit: { $arg1 }).
+       *[other] { $count } wierszy (limit: { $arg1 }).
     }
 
 qc-notes-reading = Czytelność
+
+qc-notes-menu-item-disabled = { $arg1 } (wył.)
+
+qc-notes-notes-and-problems = Notatki i problemy
+
+qc-notes-notes = Notatki
+
+qc-notes-no-problems = Brak problemów w tym pliku
+
+qc-notes-the-file = Plik
+
+qc-notes-whole-file = Cały plik
+
+qc-notes-open-in-text-editor = Otwórz w edytorze tekstu
+
+qc-notes-no-text-editor = Nie udało się otworzyć systemowego edytora tekstu.
+
+qc-notes-kind = Rodzaj
+
+qc-notes-kind-note = Notatka
+
+qc-notes-kind-qc = QC
+
+qc-notes-kind-review = Przegląd
+
+qc-notes-for = Dla
+
+qc-notes-for-line = Linijka { $line }
+
+qc-notes-for-no-line = Linijka
+
+qc-notes-for-a-time = Czas
+
+qc-notes-add-a-note = Dodaj notatkę…
+
+qc-notes-turn-into-a-note = Zamień w notatkę

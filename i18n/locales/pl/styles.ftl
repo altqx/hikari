@@ -22,7 +22,7 @@ styles-angle-292dd339 = kąt
 
 styles-spacing-2d012805 = odstępy
 
-styles-alignment-8525a20a = położenie tekstu
+styles-alignment-8525a20a = wyrównanie
 
 styles-margins = marginesy
 
@@ -30,13 +30,13 @@ styles-encoding = kodowanie
 
 styles-copy-styles = Kopiuj style
 
-styles-of-styles-already-exist-in = Miejsce docelowe ({ $arg3 }) ma już { $arg1 } z { $arg2 } stylów.
+styles-of-styles-already-exist-in = { $arg1 } z { $arg2 } stylów już istnieje w: { $arg3 }.
 
 styles-more-are-the-same-as =
     { $count ->
-        [one] Jeszcze { $count } styl jest identyczny z tamtym i pozostaje bez zmian.
-        [few] Jeszcze { $count } style są identyczne z tamtymi i pozostają bez zmian.
-       *[other] Jeszcze { $count } stylów jest identycznych z tamtymi i pozostaje bez zmian.
+        [one] Jeszcze { $count } styl jest identyczny i pozostaje bez zmian.
+        [few] Jeszcze { $count } style są identyczne i pozostają bez zmian.
+       *[other] Jeszcze { $count } stylów jest identycznych i pozostaje bez zmian.
     }
 
 styles-copy-style-s =
@@ -76,19 +76,19 @@ styles-opaque-box = Nieprzezroczyste tło
 
 styles-outline = Obwódka
 
-styles-opaque-box-per-line-libass = Nieprzezroczyste tło dla każdej linijki (libass)
+styles-opaque-box-per-line-libass = Nieprzezroczyste tło na linijkę (libass)
 
 styles-edit-style-c247fa55 = Edytuj styl
 
-styles-this-file-has-no-style = Ten plik nie ma stylu o nazwie “{ $arg1 }”.
+styles-this-file-has-no-style = Ten plik nie ma stylu o nazwie „{ $arg1 }”.
 
 styles-create-it-from-default-and = Utworzyć go na podstawie stylu Default i edytować?
 
 styles-the-style-is-gone = Styl już nie istnieje.
 
-styles-apply-the-changes-to = Zastosować zmiany w stylu “{ $arg1 }”?
+styles-apply-the-changes-to = Zastosować zmiany w stylu „{ $arg1 }”?
 
-styles-the-catalogue-is-shown-now = Wyświetlany jest teraz katalog “{ $arg1 }”; zmiany trafią do “{ $arg2 }”.
+styles-the-catalogue-is-shown-now = Wyświetlany jest katalog „{ $arg1 }”; zmiany dotyczą „{ $arg2 }”.
 
 styles-discard = Odrzuć
 
@@ -110,52 +110,64 @@ styles-deleted-unused-styles =
        *[other] Usunięto { $count } nieużywanych stylów
     }
 
-styles-every-style-is-used-by = Każdy styl jest używany przez jakąś linijkę.
+styles-every-style-is-used-by = Wszystkie style są używane.
 
-styles-undo-puts-them-back = Cofnij przywraca je.
+styles-undo-puts-them-back = Możesz to cofnąć.
 
 styles-border-618eff31 = obwódka
 
-styles-the-styles-changed-while-this = Style zmieniły się, gdy to okno było otwarte. Niczego nie skopiowano.
+styles-the-styles-changed-while-this = Style zmieniły się, gdy to okno było otwarte. Nic nie skopiowano.
 
 styles-this-file-4b17f007 = ten plik
 
 styles-the-catalogue = katalog
 
+styles-move-catalogue = Przenieś katalog
+
+styles-copy-catalogue = Kopiuj katalog
+
+styles-the-project-already-has-a = Projekt ma już katalog o nazwie „{ $arg1 }”.
+
+styles-you-already-have-a-catalogue = Masz już katalog o nazwie „{ $arg1 }”.
+
+styles-move = Przenieś
+
+styles-copy = Kopiuj
+
 styles-delete-catalogue = Usuń katalog
 
-styles-delete-the-catalogue = Usunąć katalog “{ $arg1 }”?
+styles-delete-the-catalogue = Usunąć katalog „{ $arg1 }”?
 
 styles-it-has-no-styles = Nie zawiera stylów.
 
-styles-its-one-style-goes-with = Jego jedyny styl zostanie usunięty razem z nim. Tej operacji nie można cofnąć.
+styles-its-one-style-goes-with = Jego styl również zostanie usunięty. Tej operacji nie można cofnąć.
 
 styles-its-styles-go-with-it =
     { $count ->
-        [one] Jego { $count } styl zostanie usunięty razem z nim. Tej operacji nie można cofnąć.
-        [few] Jego { $count } style zostaną usunięte razem z nim. Tej operacji nie można cofnąć.
-       *[other] Jego { $count } stylów zostanie usuniętych razem z nim. Tej operacji nie można cofnąć.
+        [one] Jego { $count } styl również zostanie usunięty. Tej operacji nie można cofnąć.
+        [few] Jego { $count } style również zostaną usunięte. Tej operacji nie można cofnąć.
+       *[other] Jego { $count } stylów również zostanie usuniętych. Tej operacji nie można cofnąć.
     }
 
-styles-a-style-needs-a-name = Styl musi mieć nazwę.
+styles-a-style-needs-a-name = Wpisz nazwę stylu.
 
-styles-the-catalogue-already-has-a = Katalog ma już styl o nazwie “{ $arg1 }”.
+styles-the-catalogue-already-has-a = Katalog ma już styl o nazwie „{ $arg1 }”.
 
-styles-this-file-already-has-a = Ten plik ma już styl o nazwie “{ $arg1 }”.
+styles-this-file-already-has-a = Ten plik ma już styl o nazwie „{ $arg1 }”.
 
 styles-its-file-was-closed = Jego plik został zamknięty.
 
 styles-style-not-renamed = Nie zmieniono nazwy stylu
 
-styles-keeps-its-name-the-other = Styl “{ $arg1 }” zachowuje swoją nazwę; pozostałe zmiany zostały zastosowane. { $arg2 }
+styles-keeps-its-name-the-other = Zachowano nazwę „{ $arg1 }”; pozostałe zmiany zastosowano. { $arg2 }
 
-styles-changes-to-not-applied = Nie zastosowano zmian w stylu “{ $arg1 }”
+styles-changes-to-not-applied = Nie zastosowano zmian w „{ $arg1 }”
 
-styles-the-file-shown-now-uses = Wyświetlany teraz plik używa katalogu “{ $arg1 }”.
+styles-the-file-shown-now-uses = Wyświetlany plik używa katalogu „{ $arg1 }”.
 
-styles-you-edited-it-in-the = Edytowano go w poprzednio wyświetlanym pliku.
+styles-you-edited-it-in-the = Edytowano w poprzednio wyświetlanym pliku.
 
-styles-reset = Przywróć: { $arg1 }
+styles-reset = Przywróć { $arg1 }
 
 styles-put-back-the-value-it = Przywróć poprzednią wartość
 
@@ -165,7 +177,7 @@ styles-multiple-values-1293a248 = { $arg1 }: wiele wartości
 
 styles-transparency = Przezroczystość: { $arg1 }
 
-styles-transparency-0-opaque-to-255 = Przezroczystość, od 0 (nieprzezroczysty) do 255
+styles-transparency-0-opaque-to-255 = Przezroczystość, 0 (nieprzezroczyste) do 255
 
 styles-catalogue-styles = Style katalogu
 
@@ -183,15 +195,33 @@ styles-load-from-a-file = Wczytaj z pliku…
 
 styles-more-options = Więcej opcji
 
-styles-move-to-top = Przesuń na początek
+styles-move-to-top = Przenieś na górę
 
-styles-move-to-bottom = Przesuń na koniec
+styles-move-to-bottom = Przenieś na dół
 
 styles-sort-by-name = Sortuj według nazwy
 
 styles-filter-styles = Filtruj style
 
 styles-catalogue = Katalog
+
+styles-hidden-by-the-project-s-145959e1 = { $arg1 }, ukryty przez kopię projektu
+
+styles-hidden-by-the-project-s-3d969639 = Ukryty przez kopię projektu
+
+styles-this-project = Ten projekt
+
+styles-from-plugins = Z wtyczek
+
+styles-copy-to-project = Kopiuj do projektu
+
+styles-move-to-project = Przenieś do projektu
+
+styles-hidden-by-the-project-s-3e498633 = Ukryty przez kopię projektu. Skopiuj go do projektu, aby go tam używać.
+
+styles-this-catalogue-comes-with-a = Dostarczony przez wtyczkę i tylko do odczytu.
+
+styles-copy-to-my-catalogues = Kopiuj do moich katalogów
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = Kopiuje zaznaczone style katalogu do tego pliku
 
@@ -231,7 +261,7 @@ styles-emphasis = Wyróżnienie
 
 styles-text-encoding = Kodowanie tekstu
 
-styles-1-detect-text-direction-libass = -1 - Wykrywanie kierunku tekstu (libass)
+styles-1-detect-text-direction-libass = -1 - Wykryj kierunek tekstu (libass)
 
 styles-0-ansi = 0 - ANSI
 
@@ -243,7 +273,7 @@ styles-77-mac = 77 - Mac
 
 styles-128-japanese = 128 - Japoński
 
-styles-129-hangul = 129 - Koreański
+styles-129-hangul = 129 - Hangul
 
 styles-130-johab = 130 - Johab
 
@@ -267,13 +297,13 @@ styles-204-russian = 204 - Rosyjski
 
 styles-222-thai = 222 - Tajski
 
-styles-238-central-european-polish = 238 - Europa Środkowa (Polski)
+styles-238-central-european-polish = 238 - Środkowoeuropejski (Polski)
 
 styles-255-oem = 255 - OEM
 
 styles-apply = Zastosuj
 
-styles-no-styles-in-this-file = Ten plik nie ma stylów. Utwórz styl przyciskiem + albo skopiuj go z katalogu.
+styles-no-styles-in-this-file = Brak stylów w tym pliku. Dodaj styl przyciskiem + albo skopiuj z katalogu.
 
 styles-copy-to-catalogue = Kopiuj do katalogu
 
@@ -309,9 +339,9 @@ styles-line-s-use-it =
 
 styles-finding-fonts-reading-font-file =
     { $count ->
-        [one] Wyszukiwanie czcionek · odczytane pliki czcionek: { $count } · { $arg1 } %
-        [few] Wyszukiwanie czcionek · odczytane pliki czcionek: { $count } · { $arg1 } %
-       *[other] Wyszukiwanie czcionek · odczytane pliki czcionek: { $count } · { $arg1 } %
+        [one] Wyszukiwanie czcionek · odczyt { $count } pliku czcionki · { $arg1 }%
+        [few] Wyszukiwanie czcionek · odczyt { $count } plików czcionek · { $arg1 }%
+       *[other] Wyszukiwanie czcionek · odczyt { $count } plików czcionek · { $arg1 }%
     }
 
 styles-revert-style = Cofnij zmiany stylu
@@ -344,9 +374,9 @@ styles-spacing-103be71b = Odstępy
 
 styles-border-type = Typ obwódki
 
-styles-alignment-bf989589 = Położenie tekstu
+styles-alignment-bf989589 = Wyrównanie
 
-styles-alignment-4bd75245 = Położenie tekstu { $arg1 }
+styles-alignment-4bd75245 = Wyrównanie { $arg1 }
 
 styles-top-left = Lewy górny róg
 
@@ -354,11 +384,11 @@ styles-top = Góra
 
 styles-top-right = Prawy górny róg
 
-styles-left = Lewa strona
+styles-left = Lewa
 
 styles-middle = Środek
 
-styles-right = Prawa strona
+styles-right = Prawa
 
 styles-bottom-left = Lewy dolny róg
 
@@ -372,19 +402,28 @@ styles-right-margin = Margines prawy
 
 styles-vertical-margin = Margines pionowy
 
-styles-a-catalogue-named-already-exists = Katalog o nazwie “{ $arg1 }” już istnieje.
+styles-a-catalogue-named-already-exists = Katalog o nazwie „{ $arg1 }” już istnieje.
 
 styles-catalogue-name = Nazwa katalogu
 
 styles-choose-ass-file = Wybierz plik ASS
 
+# A plugin's style catalogue in the Style manager: the catalogue's title, then the plugin's name.
+styles-text = { $arg1 } ({ $arg2 })
+
 styles-copy-of = Kopia { $arg1 }
 
 styles-the-document-has-no-styles = Dokument nie ma stylów do edycji.
 
-styles-the-catalogue-no-longer-exists = Katalog “{ $arg1 }” już nie istnieje.
+styles-the-catalogue-no-longer-exists = Katalog „{ $arg1 }” już nie istnieje.
 
-styles-style-named-already-exists = Styl o nazwie “{ $arg1 }” już istnieje.
+styles-could-not-save-the-catalogue = Nie udało się zapisać katalogu „{ $arg1 }”.
+
+styles-could-not-delete-the-catalogue = Nie udało się usunąć katalogu „{ $arg1 }”.
+
+styles-the-project-s-copy-hides = Ukryty przez kopię projektu. Skopiuj go, aby edytować.
+
+styles-style-named-already-exists = Styl o nazwie „{ $arg1 }” już istnieje.
 
 styles-none = Brak
 
@@ -404,7 +443,7 @@ styles-filter = Filtruj
 
 styles-step-through-lines = Przechodzenie przez linijki
 
-styles-step-through-lines-enter-applies = Przechodzenie przez linijki: Enter stosuje styl i przechodzi do następnej linijki, Shift+Enter wraca
+styles-step-through-lines-enter-applies = Przechodzenie przez linijki: Enter stosuje styl i przechodzi dalej, Shift+Enter wraca
 
 styles-no-styles-the-file-has = Brak stylów: plik nie ma stylów ASS
 
@@ -423,7 +462,7 @@ styles-the-current-line-s-style = styl bieżącej linijki
 
 styles-apply-to-the-selected-lines-7ee10d8f = Zastosuj do zaznaczonych linijek
 
-styles-apply-to-the-selected-lines-a39d6fd1 = Zastosuj do zaznaczonych linijek: ustawia ich styl (Enter lub dwukrotne kliknięcie stylu)
+styles-apply-to-the-selected-lines-a39d6fd1 = Zastosuj styl do zaznaczonych linijek (Enter lub podwójne kliknięcie)
 
 styles-new-style-83e5cf73 = Nowy styl…
 
@@ -434,9 +473,77 @@ styles-select-lines-with-this-style = Zaznacz linijki z tym stylem
 styles-copy-to-the-catalogue = Kopiuj do katalogu…
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
-styles-enter-applies-to-line-and = Enter stosuje “{ $arg1 }” do linijki { $arg2 } i przechodzi do { $arg3 }.
+styles-enter-applies-to-line-and = Enter stosuje „{ $arg1 }” do linijki { $arg2 } i przechodzi do { $arg3 }.
 
 # The style step's foot line at the last Line: %1 the highlighted style, %2 the active Line's number
-styles-enter-applies-to-line = Enter stosuje “{ $arg1 }” do linijki { $arg2 }.
+styles-enter-applies-to-line = Enter stosuje „{ $arg1 }” do linijki { $arg2 }.
 
 styles-choose-a-style = Wybierz styl
+
+styles-styles = Style
+
+styles-text-direction = Kierunek tekstu
+
+styles-direction-automatic = Automatyczny
+
+styles-direction-left-to-right = Od lewej do prawej
+
+styles-direction-right-to-left = Od prawej do lewej
+
+styles-vertical-text = Tekst pionowy
+
+styles-change-included-style = Zmienić we wszystkich plikach używających { $file }, czy tylko w tym pliku?
+
+styles-only-in-this-file = Tylko w tym pliku
+
+styles-in-included-file = W { $file }
+
+styles-included-file-has-unsaved-changes = Plik { $file } ma niezapisane zmiany na innej zakładce. Najpierw go zapisz lub zamknij.
+
+styles-included-file-not-editable = Pliku { $file } nie można teraz edytować.
+
+styles-cloud = Chmura
+
+styles-cloud-quota = { $count } / { $limit }
+
+styles-cloud-offline = Offline
+
+styles-cloud-offline-note = Offline: wyświetlane są zapisane w pamięci podręcznej style z chmury (tylko do odczytu).
+
+styles-cloud-save-to-cloud = Zapisz w chmurze
+
+styles-cloud-save-selected-to-cloud = Zapisuje zaznaczone style w chmurze
+
+styles-cloud-save-catalogue-to-cloud = Zapisuje zaznaczone style katalogu w chmurze
+
+styles-cloud-copy-to-catalogue = Kopiuj do katalogu
+
+styles-cloud-copy-to-catalogue-tip = Kopiuje zaznaczone style z chmury do aktywnego katalogu lokalnego
+
+styles-cloud-limit-reached = Osiągnięto limit stylów w chmurze ({ $count } z { $limit })
+
+styles-cloud-limit-reached-note = Osiągnięto limit stylów w chmurze ({ $count } z { $limit }). Usuń styl z chmury, aby zapisać kolejne.
+
+styles-cloud-not-enough-room = Pozostało tylko { $remaining } z { $limit } miejsc na style w chmurze.
+
+styles-cloud-refresh = Odśwież style w chmurze
+
+styles-cloud-empty = Brak stylów w chmurze. Skopiuj tu style lub dodaj nowy przyciskiem +.
+
+styles-cloud-referenced-fonts = Czcionki: { $fonts }
+
+styles-cloud-fonts-hint = Ze stylami w chmurze zapisywane są nazwy czcionek; pliki czcionek nigdy nie są przesyłane.
+
+styles-cloud-sign-in-hint = Zaloguj się na konto HikariSub, aby korzystać ze stylów w chmurze.
+
+styles-cloud-save-failed = Nie udało się zapisać stylu w chmurze
+
+styles-cloud-delete-failed = Nie udało się usunąć stylu z chmury
+
+styles-cloud-conflict = Zaktualizowano na innym komputerze. Wczytano ponownie z chmury.
+
+styles-cloud-pending = Trwa zapisywanie w chmurze. Spróbuj ponownie za chwilę.
+
+styles-cloud-missing-extra-font = Używana czcionka „{ $font }” nie jest zainstalowana
+
+styles-cloud-tier-tooltip = Pokazuje style w chmurze ({ $count } / { $limit })

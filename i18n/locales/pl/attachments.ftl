@@ -1,12 +1,12 @@
 attachments-is-mb-over-10-mb = „{ $arg1 }” ma { $arg2 } MB, ponad 10 MB.
 
-attachments-the-licence-of-restricts-embedding = Licencja „{ $arg1 }” ogranicza osadzanie go w innych plikach.
+attachments-the-licence-of-restricts-embedding = Licencja „{ $arg1 }” ogranicza osadzanie w innych plikach.
 
 attachments-the-attachments-would-total-mb = Załączniki zajęłyby łącznie { $arg1 } MB, ponad 50 MB.
 
 attachments-attachments-67eef1e3 = Załączniki
 
-attachments-could-not-read-nothing-was = Nie udało się odczytać „{ $arg1 }”; nic nie zostało załączone.
+attachments-could-not-read-nothing-was = Nie udało się odczytać „{ $arg1 }”. Nic nie załączono.
 
 attachments-attachments-22ca1048 = Załączniki…
 
@@ -38,13 +38,13 @@ attachments-size = Rozmiar
 
 attachments-these-subtitles-have-no-attachments = Te napisy nie mają załączników.
 
-attachments-only-ass-subtitles-hold-attachments = Załączniki mogą mieć tylko napisy ASS.
+attachments-only-ass-subtitles-hold-attachments = Załączniki mogą zawierać tylko napisy ASS.
 
 attachments-font = Czcionka
 
 attachments-graphic = Grafika
 
-attachments-attached-fonts-are-used-to = Załączone czcionki służą do rysowania tych napisów i są przenoszone razem z plikiem. Wyodrębnianie zapisuje kopię; napisy się nie zmieniają.
+attachments-attached-fonts-are-used-to = Załączone czcionki są zapisywane w pliku i renderują jego napisy. Wyodrębnienie zapisuje kopię bez zmiany napisów.
 
 attachments-attach-font = Załącz czcionkę…
 
