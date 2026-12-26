@@ -104,8 +104,6 @@ karaoke-use-the-suggestion = 제안 사용
 
 karaoke-choose-two-different-styles = 서로 다른 스타일 두 개를 선택하십시오.
 
-karaoke-pairs-of-romaji-and-kanji = 로마자 줄과 한자 줄의 쌍이 여기에 표시됩니다.
-
 karaoke-no-karaoke-lines-in = “{ $arg1 }”에 노래방 줄 없음
 
 karaoke-the-document-has-no-styles = 문서에 스타일이 없습니다.
@@ -123,8 +121,6 @@ karaoke-no-kanji-line-31fea5a6 = 한자 줄 없음
 karaoke-no-romaji-line-000a377e = 로마자 줄 없음
 
 karaoke-of-groups = 그룹 { $arg1 }/{ $arg2 }
-
-karaoke-a-pair-s-syllables-and = 쌍의 음절과 해당 한자가 여기에 표시됩니다.
 
 karaoke-choose-the-romaji-and-kanji = 로마자 스타일과 한자 스타일 선택
 

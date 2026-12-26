@@ -1225,8 +1225,6 @@ agent-quick-actions-hint = Up/Down to choose · Enter to run · Shift+Enter for 
 
 agent-workflows-title = Studio workflows
 
-agent-workflows-subtitle = Run a saved studio workflow or edit templates.
-
 agent-workflows-manage = Manage workflows
 
 agent-workflows-new = New workflow

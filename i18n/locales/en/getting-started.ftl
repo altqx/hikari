@@ -22,8 +22,6 @@ getting-started-later-settings-general-language = Later: Settings › General �
 
 getting-started-interface-language = Interface language
 
-getting-started-this-window-switches-to-the = Updates immediately when you pick a language.
-
 getting-started-choose-what-to-bring-over = Choose what to bring over
 
 getting-started-bring-over-your-old-settings = Bring over your old settings?
@@ -78,15 +76,11 @@ getting-started-the-original-text-above-your = Original text above your translat
 
 getting-started-audio-across-the-top-for = Audio across the top for timing lines by ear.
 
-getting-started-backups-while-you-work-and = Autosaves while you work, and spelling and grammar checks in the line editor.
-
 getting-started-a-large-video-with-the = Large video view with visual tools and the Styles panel.
 
 getting-started-the-template-editor-beside-the = Template editor beside the video, with audio in Karaoke mode.
 
 getting-started-video-and-audio = Video and audio
-
-getting-started-how-subtitles-are-drawn-on = Subtitle renderer and audio output device.
 
 getting-started-later-settings-video-and-settings = Later: Settings › Video and Settings › Audio
 
@@ -132,10 +126,6 @@ getting-started-step-of-edee6b0e = Step { $arg1 } of { $arg2 }, { $arg3 }
 getting-started-current = current
 
 getting-started-done = done
-
-getting-started-skip-setup-keeps-hikarisub-s = Skipping setup keeps HikariSub’s defaults.
-
-getting-started-this-window-changes-as-you = Preview updates as you choose.
 
 getting-started-high-contrast = High contrast
 
@@ -194,8 +184,6 @@ getting-started-no-ai-menus-panels-or = Hides AI menus and panels, downloads not
 getting-started-turn-ai-on = Turn AI on
 
 getting-started-hikarisub-downloads-the-ai-component = Downloads the AI component once after Finish. Configure a provider or sign in under Settings › AI.
-
-getting-started-which-versions-hikarisub-offers-you = Choose release channel, automatic update checks and anonymous usage data.
 
 getting-started-later-settings-updates-and-privacy = Later: Settings › Updates and privacy
 

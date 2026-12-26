@@ -22,8 +22,6 @@ getting-started-later-settings-general-language = பின்னர்: அம�
 
 getting-started-interface-language = இடைமுக மொழி
 
-getting-started-this-window-switches-to-the = நீங்கள் தேர்ந்தெடுக்கும் மொழிக்கு இந்தச் சாளரம் மாறும்.
-
 getting-started-choose-what-to-bring-over = எதைக் கொண்டுவருவது எனத் தேர்ந்தெடுக்கவும்
 
 getting-started-bring-over-your-old-settings = உங்கள் பழைய அமைப்புகளைக் கொண்டுவரவா?
@@ -74,15 +72,11 @@ getting-started-the-original-text-above-your = மொழிபெயர்ப்
 
 getting-started-audio-across-the-top-for = காதால் கேட்டு வரிகளை நேரமிட, மேலே முழு அகலத்திலும் ஆடியோ.
 
-getting-started-backups-while-you-work-and = நீங்கள் பணிபுரியும்போது காப்புப்பிரதிகள், வரி திருத்தியின் உரை மீதான சரிபார்ப்புகள்.
-
 getting-started-a-large-video-with-the = காட்சிக் கருவிகள் மற்றும் பாணிகள் பலகத்துடன் பெரிய வீடியோ.
 
 getting-started-the-template-editor-beside-the = வீடியோவின் அருகே வார்ப்புரு திருத்தி, கரோக்கி பயன்முறையில் ஆடியோ.
 
 getting-started-video-and-audio = வீடியோ மற்றும் ஆடியோ
-
-getting-started-how-subtitles-are-drawn-on = வசன வரிகள் வீடியோவில் எப்படி வரையப்படுகின்றன, ஒலி எங்கே செல்கிறது.
 
 getting-started-later-settings-video-and-settings = பின்னர்: அமைப்புகள் › வீடியோ மற்றும் அமைப்புகள் › ஆடியோ
 
@@ -125,10 +119,6 @@ getting-started-step-of-edee6b0e = படி { $arg1 } / { $arg2 }, { $arg3 }
 getting-started-current = தற்போதையது
 
 getting-started-done = முடிந்தது
-
-getting-started-skip-setup-keeps-hikarisub-s = அமைவைத் தவிர்த்தால் HikariSub இன் இயல்புநிலைகள் இருக்கும்.
-
-getting-started-this-window-changes-as-you = நீங்கள் தேர்வு செய்யச் செய்ய இந்தச் சாளரம் மாறும்.
 
 getting-started-high-contrast = உயர் மாறுபாடு
 
@@ -187,8 +177,6 @@ getting-started-no-ai-menus-panels-or = AI பட்டிகள், பலக�
 getting-started-turn-ai-on = AI ஐ இயக்கு
 
 getting-started-hikarisub-downloads-the-ai-component = முடி அழுத்திய பின் HikariSub AI கூறை ஒருமுறை பதிவிறக்கும். வழங்குநரைச் சேர்ப்பது அல்லது முகவரில் உள்நுழைவது அமைப்புகள் › AI இல்.
-
-getting-started-which-versions-hikarisub-offers-you = HikariSub உங்களுக்கு எந்தப் பதிப்புகளை வழங்குகிறது, அது தானாகவே அவற்றைத் தேடுகிறதா, அநாமதேய பயன்பாட்டுத் தரவை அனுப்புகிறதா என்பது.
 
 getting-started-later-settings-updates-and-privacy = பின்னர்: அமைப்புகள் › புதுப்பிப்புகளும் தனியுரிமையும்
 

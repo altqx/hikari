@@ -190,8 +190,6 @@ export-hide-steps = ซ่อนขั้นตอน
 
 export-show-steps = แสดงขั้นตอน
 
-export-writes-the-document-as-it = เขียนเอกสารตามที่เป็นอยู่
-
 export-hidden-by-the-project-s = ถูกซ่อนโดยสูตรของโปรเจกต์ที่มีชื่อเดียวกัน
 
 export-save-recipe-cfd621c9 = บันทึกสูตร…
