@@ -34,7 +34,7 @@ colours-recent-colours = สีล่าสุด
 
 colours-hex = Hex
 
-colours-0-is-opaque-255-fully = 0 คือทึบแสง 255 คือโปร่งใสทั้งหมด
+colours-0-is-opaque-255-fully = 0 คือทึบแสง 255 คือโปร่งใส
 
 colours-no-colour = ไม่มีสี
 
@@ -98,6 +98,6 @@ colours-screen-pixels-around-the-pointer = พิกเซลบนหน้า�
 
 colours-picking-a-colour-from-the = ไม่สามารถเลือกสีจากหน้าจอได้: เซสชัน Wayland นี้ไม่มีพอร์ทัลจับภาพหน้าจอ (xdg-desktop-portal ที่มี PickColor)
 
-colours-the-desktop-s-screenshot-portal = ไม่ได้ใช้พอร์ทัลจับภาพหน้าจอของเดสก์ท็อปที่นี่
+colours-the-desktop-s-screenshot-portal = พอร์ทัลจับภาพหน้าจอของเดสก์ท็อปไม่ได้ทำงานอยู่
 
-colours-the-desktop-could-not-pick = เดสก์ท็อปไม่สามารถเลือกสีจากหน้าจอได้
+colours-the-desktop-could-not-pick = ไม่สามารถเลือกสีจากหน้าจอได้

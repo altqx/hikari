@@ -38,7 +38,7 @@ tag-list-gradient-of-border-colour = ไล่ระดับสีเส้น�
 
 tag-list-gradient-of-shadow-colour = ไล่ระดับสีเงา
 
-tag-list-text-alignment-ssa = การจัดวางแนวข้อความ (SSA)
+tag-list-text-alignment-ssa = การจัดแนวข้อความ (SSA)
 
 tag-list-transparency = ความโปร่งใส
 
@@ -48,17 +48,17 @@ tag-list-bold-text = ข้อความตัวหนา
 
 tag-list-edge-blur = เบลอขอบ
 
-tag-list-blur-of-border-shadow-or = เบลอขอบ เงา หรือตัวอักษร
+tag-list-blur-of-border-shadow-or = เบลอขอบ เงา หรือแบบอักษร
 
 tag-list-thickness-of-border = ความหนาของขอบ
 
 tag-list-vector-clip-rectangle-clip = คลิปเวกเตอร์ / คลิปสี่เหลี่ยม
 
-tag-list-font-distortion = บิดเบือนอักษร
+tag-list-font-distortion = การบิดเบือนแบบอักษร
 
-tag-list-fading-in-fading-out-of-14c49c1d = ข้อความปรากฏขึ้น / หายไป
+tag-list-fading-in-fading-out-of-14c49c1d = ข้อความค่อยๆ ปรากฏและจางหาย
 
-tag-list-fading-in-fading-out-of-5136f3b9 = ข้อความปรากฏขึ้น / หายไป (เวอร์ชันขั้นสูง)
+tag-list-fading-in-fading-out-of-5136f3b9 = ข้อความค่อยๆ ปรากฏและจางหาย (ขั้นสูง)
 
 tag-list-skew-on-x-axis = ความเอียงแกน X
 
@@ -76,7 +76,7 @@ tag-list-rotation-on-y-axis = หมุนตามแกน Y
 
 tag-list-rotation-on-z-axis = หมุนตามแกน Z
 
-tag-list-font-size = ขนาดอักษร
+tag-list-font-size = ขนาดแบบอักษร
 
 tag-list-scale-on-x-and-y = ปรับขนาดตามแกน X และแกน Y
 
@@ -86,57 +86,57 @@ tag-list-scale-on-y-axis = ปรับขนาดตามแกน Y
 
 tag-list-font-spacing = ระยะห่างตัวอักษร
 
-tag-list-vertical-font-spacing = ช่องว่างแนวตั้งระหว่างตัวอักษร
+tag-list-vertical-font-spacing = ระยะห่างแนวตั้งระหว่างตัวอักษร
 
-tag-list-italic-text = ตัวเอียง
+tag-list-italic-text = ข้อความตัวเอียง
 
 tag-list-reverse-vector-clip-or-rectangle = กลับด้านคลิปเวกเตอร์หรือคลิปสี่เหลี่ยม
 
-tag-list-text-jitter = ข้อความไม่คงที่
+tag-list-text-jitter = ข้อความสั่นไหว
 
 tag-list-karaoke-timing = จัดเวลาคาราโอเกะ
 
-tag-list-karaoke-timing-smooth-transition = จัดเวลาคาราโอเกะแบบเปลี่ยนราบรื่น
+tag-list-karaoke-timing-smooth-transition = จัดเวลาคาราโอเกะ (ไล่สีนุ่มนวล)
 
-tag-list-karaoke-timing-border = เส้นขอบเวลาคาราโอเกะ
+tag-list-karaoke-timing-border = จัดเวลาคาราโอเกะ (เส้นขอบ)
 
 tag-list-karaoke-timing-not-supported = จัดเวลาคาราโอเกะ (ไม่รองรับ)
 
 tag-list-text-movement = เคลื่อนตำแหน่งข้อความ
 
-tag-list-text-movement-along-a-circle = เคลื่อนตำแหน่งเป็นวงกลม
+tag-list-text-movement-along-a-circle = เคลื่อนตำแหน่งข้อความเป็นวงกลม
 
-tag-list-text-movement-along-a-curve-e2c1e667 = เคลื่อนตำแหน่งตามแนวโค้ง (3 จุด)
+tag-list-text-movement-along-a-curve-e2c1e667 = เคลื่อนตำแหน่งข้อความตามแนวโค้ง 3 จุด
 
-tag-list-text-movement-along-a-curve-ad5a09d3 = เคลื่อนตำแหน่งตามแนวโค้ง (4 จุด)
+tag-list-text-movement-along-a-curve-ad5a09d3 = เคลื่อนตำแหน่งข้อความตามแนวโค้ง 4 จุด
 
 tag-list-vector-drawing-movement = เคลื่อนตำแหน่งภาพวาดเวกเตอร์
 
-tag-list-anchor-for-rotation = จุดศูนย์กลางการหมุน
+tag-list-anchor-for-rotation = จุดหมุน
 
-tag-list-drawing-and-its-scale = ภาพวาดเวกเตอร์และขนาด
+tag-list-drawing-and-its-scale = มาตราส่วนภาพวาดเวกเตอร์
 
-tag-list-offset-of-y-vector-points = เลื่อนจุดเวกเตอร์แกน Y
+tag-list-offset-of-y-vector-points = ระยะเยื้องแกน Y ของเส้นฐานภาพวาด
 
-tag-list-text-wrap-method = วิธีแบ่งบรรทัด
+tag-list-text-wrap-method = วิธีตัดบรรทัด
 
 tag-list-reset-tags = รีเซ็ตแท็ก
 
-tag-list-font-point-randomness = สุ่มจุดตัวอักษร
+tag-list-font-point-randomness = สุ่มจุดแบบอักษร
 
-tag-list-font-point-randomness-seed = ค่าเริ่มต้นการสุ่มจุดของอักษร
+tag-list-font-point-randomness-seed = ค่าตั้งต้นการสุ่มจุดแบบอักษร
 
-tag-list-font-point-randomness-on-x = สุ่มจุดตัวอักษรตามแกน X
+tag-list-font-point-randomness-on-x = สุ่มจุดแบบอักษรตามแกน X
 
-tag-list-font-point-randomness-on-y = สุ่มจุดตัวอักษรตามแกน Y
+tag-list-font-point-randomness-on-y = สุ่มจุดแบบอักษรตามแกน Y
 
-tag-list-font-point-randomness-on-z = สุ่มจุดตัวอักษรตามแกน Z
+tag-list-font-point-randomness-on-z = สุ่มจุดแบบอักษรตามแกน Z
 
 tag-list-text-strikethrough = ขีดฆ่าข้อความ
 
 tag-list-text-shadow = เงาข้อความ
 
-tag-list-text-animation = ข้อความเคลื่อนไหว
+tag-list-text-animation = แอนิเมชันข้อความ
 
 tag-list-text-underline = ขีดเส้นใต้ข้อความ
 
@@ -148,7 +148,7 @@ tag-list-shadow-on-x-axis = เงาตามแกน X
 
 tag-list-shadow-on-y-axis = เงาตามแกน Y
 
-tag-list-z-coordinate-for-tags-frx = พิกัด Z ใช้สำหรับแท็ก \frx และ \fry
+tag-list-z-coordinate-for-tags-frx = พิกัด Z สำหรับ \frx และ \fry
 
 tag-list-tag-list = รายการแท็ก
 
