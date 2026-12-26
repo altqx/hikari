@@ -65,15 +65,15 @@ tabs-close-all-tabs-6e2e37c9 =
        *[other] Zamknąć wszystkie { $count } zakładek?
     }
 
-tabs-you-are-asked-about-unsaved = Następnie pojawi się pytanie o niezapisane zmiany.
+tabs-you-are-asked-about-unsaved = Pojawi się pytanie o zapisanie niezapisanych zmian.
 
 tabs-cancel = Anuluj
 
 tabs-open-video = Otwórz wideo
 
-tabs-open-with-the-video = Otworzyć “{ $arg1 }” razem z wideo?
+tabs-open-with-the-video = Otworzyć „{ $arg1 }” razem z wideo?
 
-tabs-it-is-next-to-and = Leży obok pliku { $arg1 } i ma taką samą nazwę.
+tabs-it-is-next-to-and = Znaleziono obok pliku { $arg1 } pod pasującą nazwą.
 
 tabs-open-both = Otwórz oba
 

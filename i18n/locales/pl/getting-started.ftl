@@ -8,7 +8,7 @@ getting-started-line-editor = Edytor linijki
 
 getting-started-audio = Audio
 
-getting-started-style = Style
+getting-started-style = Styl
 
 getting-started-grid = Lista napisów
 
@@ -16,7 +16,7 @@ getting-started-template-editor = Edytor szablonów
 
 getting-started-welcome-to-hikarisub = Witaj w HikariSub
 
-getting-started-let-s-get-started-by = Zacznijmy od wyboru języka. Nic nie zostanie zapisane przed kliknięciem Zakończ, a każdy wybór można później zmienić.
+getting-started-let-s-get-started-by = Wybierz język, aby rozpocząć. Nic nie zostanie zapisane przed kliknięciem Zakończ, a każde ustawienie możesz później zmienić.
 
 getting-started-later-settings-general-language = Później: Ustawienia › Ogólne › Język
 
@@ -26,15 +26,19 @@ getting-started-choose-what-to-bring-over = Wybierz, co przenieść
 
 getting-started-bring-over-your-old-settings = Przenieść dawne ustawienia?
 
-getting-started-the-next-pages-start-from = Kolejne strony zaczynają od tych wartości; zmiana wprowadzona na nich ma pierwszeństwo przed zaimportowaną.
+getting-started-the-next-pages-start-from = Kolejne strony zostaną wstępnie wypełnione tymi ustawieniami; wszelkie zmiany wprowadzone na nich mają pierwszeństwo.
+
+getting-started-later-settings-general-import-settings = Później: Ustawienia › Ogólne › Importuj ustawienia…
 
 getting-started-import-my-old-settings = Importuj moje dawne ustawienia
 
 getting-started-recommended = Zalecane
 
-getting-started-shortcuts-fonts-audio-and-video = Skróty klawiszowe, czcionki, opcje audio i wideo oraz słowa dodane do słownika.
+getting-started-shortcuts-fonts-audio-and-video = Skróty klawiszowe, czcionki, opcje audio i wideo oraz słowa ze słownika.
 
 getting-started-set-up-from-scratch = Skonfiguruj od zera
+
+getting-started-start-from-hikarisub-s-defaults = Zacznij z domyślnymi ustawieniami HikariSub. Opcja Ustawienia › Ogólne › Importuj ustawienia… jest dostępna w każdej chwili.
 
 getting-started-read-again = Wczytaj ponownie
 
@@ -46,7 +50,7 @@ getting-started-follow-system-theme = Używaj motywu systemowego
 
 getting-started-accent-colour = Kolor akcentu
 
-getting-started-further-high-contrast-settings-are = Więcej ustawień wysokiego kontrastu jest w sekcji Ustawienia › Wygląd.
+getting-started-further-high-contrast-settings-are = Więcej opcji wysokiego kontrastu znajdziesz w Ustawienia › Wygląd.
 
 getting-started-title-bar = Pasek tytułu
 
@@ -54,9 +58,9 @@ getting-started-hikarisub-s = HikariSub
 
 getting-started-system = Systemowy
 
-getting-started-the-system-s-suits-this = Do tego pulpitu pasuje pasek systemowy.
+getting-started-the-system-s-suits-this = Systemowy pasek tytułu pasuje do tego pulpitu.
 
-getting-started-hikarisub-s-suits-this-desktop = Do tego pulpitu pasuje pasek HikariSub.
+getting-started-hikarisub-s-suits-this-desktop = Pasek tytułu HikariSub pasuje do tego pulpitu.
 
 getting-started-later-view-layout-or-the = Później: Widok › Układ lub przełącznik układów na pasku tytułu
 
@@ -70,17 +74,17 @@ getting-started-karaoke = Karaoke
 
 getting-started-the-original-text-above-your = Tekst oryginalny nad tłumaczeniem, z włączonym trybem tłumaczenia.
 
-getting-started-audio-across-the-top-for = Audio na całej szerokości u góry, do timingu linijek na słuch.
+getting-started-audio-across-the-top-for = Audio na całej szerokości u góry do timingu linijek na słuch.
 
-getting-started-a-large-video-with-the = Duże wideo z narzędziami wizualnymi i panelem Style.
+getting-started-a-large-video-with-the = Duży podgląd wideo z narzędziami wizualnymi i panelem Style.
 
-getting-started-the-template-editor-beside-the = Edytor szablonów obok wideo, audio w trybie karaoke.
+getting-started-the-template-editor-beside-the = Edytor szablonów obok wideo, z audio w trybie karaoke.
 
 getting-started-video-and-audio = Wideo i audio
 
 getting-started-later-settings-video-and-settings = Później: Ustawienia › Wideo i Ustawienia › Audio
 
-getting-started-subtitles-drawn-by = Napisy rysuje
+getting-started-subtitles-drawn-by = Napisy renderuje
 
 getting-started-the-only-renderer-here = Jedyny dostępny tu renderer.
 
@@ -91,6 +95,9 @@ getting-started-sound-plays-on = Dźwięk odtwarzany na
 getting-started-test-sound = Testuj dźwięk
 
 getting-started-editing = Edycja
+
+# Getting started > Video and audio > Sound plays on, while the system's output devices are first listed
+getting-started-looking-for-devices = Szukanie urządzeń…
 
 getting-started-welcome = Witaj
 
@@ -104,11 +111,11 @@ getting-started-ready = Gotowe
 
 getting-started-full-screen = Pełny ekran
 
-getting-started-s-settings-were-found-on = Na tym komputerze znaleziono ustawienia programu { $arg1 }. Nic w nich nie zostanie zmienione.
+getting-started-s-settings-were-found-on = Znaleziono ustawienia programu { $arg1 } na tym komputerze. Oryginały nie zostaną zmienione.
 
-getting-started-settings-from-and-were-found-395aacaf = Na tym komputerze znaleziono ustawienia programów { $arg1 } i { $arg2 }. Nic w nich nie zostanie zmienione.
+getting-started-settings-from-and-were-found-395aacaf = Znaleziono ustawienia programów { $arg1 } i { $arg2 } na tym komputerze. Oryginały nie zostaną zmienione.
 
-getting-started-settings-from-and-were-found-7b5c553d = Na tym komputerze znaleziono ustawienia programów { $arg1 }, { $arg2 } i { $arg3 }. Nic w nich nie zostanie zmienione.
+getting-started-settings-from-and-were-found-7b5c553d = Znaleziono ustawienia programów { $arg1 }, { $arg2 } i { $arg3 } na tym komputerze. Oryginały nie zostaną zmienione.
 
 getting-started-hikarisub-built-in = HikariSub (wbudowane)
 
@@ -130,11 +137,11 @@ getting-started-icons-3972097e = Ikony
 
 getting-started-how-do-you-mostly-work = Jak najczęściej pracujesz?
 
-getting-started-this-sets-the-layout-your = To ustawia układ, z jakim otworzy się pierwsza karta. Zostaw Edycję, by mieć wszystkiego po trochu.
+getting-started-this-sets-the-layout-your = Ustawia domyślny układ dla nowych zakładek. Do ogólnego użytku wybierz Edycję.
 
-getting-started-video-audio-the-line-editor = Wideo, audio, edytor linii i siatka.
+getting-started-video-audio-the-line-editor = Wideo, audio, edytor linijki i Lista napisów.
 
-getting-started-just-the-picture-and-a = Tylko obraz i pole linii. Widok › Typesetting na pełnym ekranie w każdej chwili.
+getting-started-just-the-picture-and-a = Wideo i pojedyncze pole linijki. Przełącz w dowolnym momencie w Widok › Typesetting na pełnym ekranie.
 
 getting-started-later-settings-general-saving-and = Później: Ustawienia › Ogólne › Zapisywanie i Ustawienia › Pisownia i gramatyka
 
@@ -166,17 +173,17 @@ getting-started-at-most-once-a-day-10246040 = Najwyżej raz dziennie, przy uruch
 
 getting-started-updates-and-privacy = Aktualizacje i prywatność
 
-getting-started-hikarisub-can-help-with-translation = HikariSub może pomóc w tłumaczeniu, przeglądzie i z agentem, który edytuje razem z Tobą. AI pozostaje wyłączone, dopóki go nie włączysz.
+getting-started-hikarisub-can-help-with-translation = Opcjonalna pomoc AI przy tłumaczeniu, przeglądzie i edycji. Wyłączona, dopóki jej nie włączysz.
 
 getting-started-later-settings-ai = Później: Ustawienia › AI
 
 getting-started-keep-ai-off = Pozostaw AI wyłączone
 
-getting-started-no-ai-menus-panels-or = Bez menu, paneli i pobrań AI. Nic o Twoich napisach nie opuszcza tego komputera.
+getting-started-no-ai-menus-panels-or = Ukrywa menu i panele AI, nic nie pobiera i nic nie wysyła z tego komputera.
 
 getting-started-turn-ai-on = Włącz AI
 
-getting-started-hikarisub-downloads-the-ai-component = HikariSub pobierze składnik AI raz, po Zakończ. Dostawcę dodasz lub do agenta zalogujesz się w Ustawienia › AI.
+getting-started-hikarisub-downloads-the-ai-component = Pobiera składnik AI jednorazowo po kliknięciu Zakończ. Skonfiguruj dostawcę lub zaloguj się w Ustawienia › AI.
 
 getting-started-later-settings-updates-and-privacy = Później: Ustawienia › Aktualizacje i prywatność
 
@@ -186,21 +193,21 @@ getting-started-tested-releases = Przetestowane wydania.
 
 getting-started-pre-releases-too = Także wersje wstępne
 
-getting-started-beta-versions-as-well-to = Również wersje beta, aby wypróbować nadchodzące zmiany. Mogą zawierać błędy.
+getting-started-beta-versions-as-well-to = Dołącz kompilacje beta, aby wypróbować nadchodzące funkcje. Mogą zawierać błędy.
 
 getting-started-check-for-updates-automatically = Automatycznie sprawdzaj aktualizacje
 
 getting-started-send-anonymous-usage-data = Wysyłaj anonimowe dane o użytkowaniu
 
-getting-started-which-features-are-used-errors = Które funkcje są używane, błędy i awarie oraz jak szybko wszystko się otwiera. Nigdy Twoje pliki, ich nazwy ani ich zawartość.
+getting-started-which-features-are-used-errors = Użycie funkcji, awarie i czas uruchamiania. Nigdy Twoje pliki, nazwy plików ani tekst napisów.
 
 getting-started-what-is-sent = Co jest wysyłane
 
-getting-started-your-discord-status-shows-the = Twój status w Discordzie pokazuje tryb, w którym pracujesz. Nigdy foldery, napisy ani wideo.
+getting-started-your-discord-status-shows-the = Pokazuje bieżący tryb edycji w Discordzie. Nigdy nie udostępnia nazw folderów, napisów ani wideo.
 
 getting-started-you-re-set = Wszystko gotowe
 
-getting-started-finish-saves-these-choices-everything = Zakończ zapisuje te wybory. Wszystko znajdziesz w Ustawieniach.
+getting-started-finish-saves-these-choices-everything = Zakończ zapisuje te wybory. Możesz je zmienić w dowolnym momencie w Ustawieniach.
 
 getting-started-language = Język
 
@@ -214,7 +221,7 @@ getting-started-layout = Układ
 
 getting-started-full-screen-once-a-video = Pełny ekran po otwarciu wideo
 
-getting-started-on-downloads-after-finish = Włączone, pobranie po Zakończ
+getting-started-on-downloads-after-finish = Włączone, pobiera po kliknięciu Zakończ
 
 getting-started-on = Włączone
 
@@ -230,7 +237,7 @@ getting-started-pre-releases-not-automatically = Wersje wstępne, nie automatycz
 
 getting-started-your-files = Twoje pliki
 
-getting-started-everything-of-yours-is-in = Wszystkie twoje pliki są w jednym folderze. Skopiuj go, aby przenieść swoją konfigurację na inny komputer.
+getting-started-everything-of-yours-is-in = Wszystkie Twoje ustawienia i dane znajdują się w jednym folderze. Skopiuj go, aby przenieść konfigurację na inny komputer.
 
 getting-started-open-folder = Otwórz folder
 
@@ -238,7 +245,7 @@ getting-started-good-to-know = Warto wiedzieć
 
 getting-started-open-anything-or-run-any = Otwórz cokolwiek lub uruchom dowolne polecenie
 
-getting-started-formats-presets-and-themes-from = Formaty, ustawienia i motywy z katalogu wtyczek
+getting-started-formats-presets-and-themes-from = Formaty, presety i motywy z katalogu wtyczek
 
 getting-started-automation-plugins = Automatyzacja › Wtyczki
 
@@ -256,4 +263,4 @@ getting-started-i-said-i-d-be = Mówiłem, że będę tam przed dziewiątą.
 
 getting-started-default-settings-in-use = Używane są ustawienia domyślne
 
-getting-started-help-getting-started-opens-the = Konfigurację można uruchomić ponownie z menu Pomoc › Pierwsze kroki.
+getting-started-help-getting-started-opens-the = Otwórz tę konfigurację ponownie w dowolnym momencie w Pomoc › Pierwsze kroki.
