@@ -229,6 +229,7 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             nsh = (nsis_out / "payload.nsh").read_text(encoding="utf-8")
             self.assertIn('!define HS_VERSION "0.1.0-beta.7"', nsh)
+            self.assertIn('!define HS_ARCH "x64"', nsh)
             self.assertIn('!define HS_ICON_IDS ".ass=109,.ssa=110,.srt=111,.sub=112,.hss=127"', nsh)
             self.assertIn("HikariSub.exe", nsh)
             self.assertIn("hikari-media-helper.exe", nsh)
@@ -237,6 +238,49 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("hikarisub-confine.exe", nsh)
             self.assertIn("bundled-files.sha256", nsh)
             self.assertIn("BadMutex.dll", nsh)
+
+            arm64_crt = root / "redist" / "arm64" / "Microsoft.VC143.CRT"
+            arm64_crt.mkdir(parents=True)
+            for dll in ("vcruntime140.dll", "msvcp140.dll"):
+                (arm64_crt / dll).write_bytes(b"MZarm64")
+            arm64_payload = root / "payload-arm64" / "HikariSub"
+            arm64_files = STAGE_WIN.stage_windows_payload(
+                bin_dir=bin_dir,
+                out_dir=arm64_payload,
+                language_data_dir=fake_language_data("windows-arm64", root / "arm64-lang", vcpkg),
+                rust_notices_dir=root / "rust-notices",
+                vcpkg_prefix=vcpkg,
+                crt_dir=root / "redist",
+                run_dumpbin=False,
+                vsfiltermod=None,
+                git=git,
+                mkvtoolnix=mkvtoolnix,
+                arch="arm64",
+            )
+            self.assertEqual((arm64_payload / "vcruntime140.dll").read_bytes(), b"MZarm64")
+            self.assertIn("harper-ls.exe", arm64_files)
+            self.assertNotIn("Csri/VSFiltermod.dll", arm64_files)
+            arm64_nsh_out = root / "nsis-gen-arm64"
+            arm64_proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(TREE / "packaging/windows/make-payload-nsh.py"),
+                    "--payload",
+                    str(arm64_payload),
+                    "--version",
+                    "0.1.0-rc.1",
+                    "--codebase",
+                    "qt",
+                    "--arch",
+                    "arm64",
+                    "--out",
+                    str(arm64_nsh_out),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(arm64_proc.returncode, 0, arm64_proc.stderr)
+            self.assertIn('!define HS_ARCH "arm64"', (arm64_nsh_out / "payload.nsh").read_text(encoding="utf-8"))
 
     def test_mkvtoolnix_is_the_pinned_one_with_its_licence_and_source(self) -> None:
         with tempfile.TemporaryDirectory() as td:

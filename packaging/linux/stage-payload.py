@@ -40,6 +40,7 @@ def stage_payload(
     repo_root: Path = ROOT,
     webview_addon: Path | None = None,
     vsfiltermod: Path | None = None,
+    arch: str = "x86_64",
 ) -> list[str]:
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -125,7 +126,7 @@ def stage_payload(
             "vcpkg installed prefix is required (pass --vcpkg-prefix or set HIKARI_VCPKG_INSTALLED)"
         )
 
-    language_data.stage("linux-x86_64", language_data_dir, vcpkg_prefix, out_dir)
+    language_data.stage(f"linux-{arch}", language_data_dir, vcpkg_prefix, out_dir)
     language_data.list_dictionaries(out_dir)
     notices.stage(rust_notices_dir, out_dir)
 
@@ -155,10 +156,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--arch", choices=("x86_64", "aarch64"), default="x86_64")
     parser.add_argument("--vcpkg-prefix", type=Path, default=None)
     parser.add_argument("--webview-addon", type=Path, default=None)
     parser.add_argument(
-        "--vsfiltermod", type=Path, required=True, help="directory from packaging/fetch-vsfiltermod.py"
+        "--vsfiltermod", type=Path, default=None, help="directory from packaging/fetch-vsfiltermod.py"
     )
     parser.add_argument(
         "--language-data", type=Path, required=True, help="directory from packaging/language_data.py"
@@ -172,7 +174,8 @@ def main(argv: list[str] | None = None) -> int:
         args.rust_notices.resolve(),
         args.vcpkg_prefix,
         webview_addon=args.webview_addon.resolve() if args.webview_addon else None,
-        vsfiltermod=args.vsfiltermod.resolve(),
+        vsfiltermod=args.vsfiltermod.resolve() if args.vsfiltermod else None,
+        arch=args.arch,
     )
     print(f"staged {len(bundled)} files into {args.out}")
     return 0

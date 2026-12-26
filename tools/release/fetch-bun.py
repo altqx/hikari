@@ -19,7 +19,7 @@ def sha256_file(path: Path) -> str:
 
 def main() -> None:
     if len(sys.argv) != 3:
-        sys.exit("usage: fetch-bun.py <downloads-dir> <linux-x64|windows-x64>")
+        sys.exit("usage: fetch-bun.py <downloads-dir> <linux-x64|linux-arm64|windows-x64|windows-arm64>")
     downloads = Path(sys.argv[1])
     platform = sys.argv[2]
     manifest = json.loads((Path(__file__).resolve().parent / "bun.json").read_text(encoding="utf-8"))

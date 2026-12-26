@@ -30,6 +30,9 @@ SetCompressorDictSize 64
 !endif
 
 !include "${HS_PAYLOAD_NSH}"
+!ifndef HS_ARCH
+  !define HS_ARCH "x64"
+!endif
 
 !include MUI2.nsh
 !include LogicLib.nsh
@@ -1271,6 +1274,18 @@ Function .onInit
   ${EndIf}
   Call HsCheckAdmin
 
+!if "${HS_ARCH}" == "arm64"
+  ${IfNot} ${IsNativeARM64}
+    StrCpy $R8 2
+    StrCpy $R7 "HikariSub ARM64 needs 64-bit ARM64 Windows."
+    Call HsFail
+  ${EndIf}
+  ${IfNot} ${AtLeastBuild} 22000
+    StrCpy $R8 2
+    StrCpy $R7 "HikariSub ARM64 needs Windows 11 or later."
+    Call HsFail
+  ${EndIf}
+!else
   ${IfNot} ${RunningX64}
     StrCpy $R8 2
     StrCpy $R7 "HikariSub needs 64-bit Windows."
@@ -1281,6 +1296,7 @@ Function .onInit
     StrCpy $R7 "HikariSub needs Windows 10 version 1809 or later."
     Call HsFail
   ${EndIf}
+!endif
 
   Call HsFindExisting
 

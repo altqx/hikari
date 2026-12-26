@@ -228,11 +228,17 @@ unresolved_on_host_list()
     pass "$dir: every unresolved library is on the host list"
 }
 
+case "$(uname -m)" in
+    x86_64) arch=x86_64 deb_arch=amd64 rpm_arch=x86_64 ;;
+    aarch64) arch=aarch64 deb_arch=arm64 rpm_arch=aarch64 ;;
+    *) fail "unsupported architecture $(uname -m)" ;;
+esac
+
 native_file()
 {
     case $family in
-        deb) echo "$1/hikarisub-$2-linux-amd64.deb" ;;
-        dnf|zypper) echo "$1/hikarisub-$2-linux-x86_64.rpm" ;;
+        deb) echo "$1/hikarisub-$2-linux-$deb_arch.deb" ;;
+        dnf|zypper) echo "$1/hikarisub-$2-linux-$rpm_arch.rpm" ;;
         *) fail "no native package for $family" ;;
     esac
 }
@@ -242,7 +248,7 @@ if want appimage || want tar; then
 fi
 
 if want appimage; then
-    appimage=$dist/HikariSub-$version-linux-x86_64.AppImage
+    appimage=$dist/HikariSub-$version-linux-$arch.AppImage
     [ -f "$appimage" ] || fail "no $appimage"
     work=/tmp/appimage
     rm -rf "$work" && mkdir -p "$work" && cp "$appimage" "$work/" && chmod 0755 "$work"/*.AppImage && chown -R tester "$work"
@@ -268,24 +274,24 @@ if want appimage; then
 fi
 
 if want tar; then
-    tarball=$dist/hikarisub-$version-linux-x86_64.tar.gz
+    tarball=$dist/hikarisub-$version-linux-$arch.tar.gz
     [ -f "$tarball" ] || fail "no $tarball"
     rm -rf /tmp/tar && mkdir -p /tmp/tar && tar -xzf "$tarball" -C /tmp/tar && chown -R tester /tmp/tar
-    (cd /tmp/tar/hikarisub-linux-x86_64 && sha256sum --quiet -c SHA256SUMS) || fail "the tar.gz SHA256SUMS do not match"
-    [ ! -e /tmp/tar/hikarisub-linux-x86_64/package-kind.txt ] || fail "the tar.gz carries a package-kind.txt"
+    (cd "/tmp/tar/hikarisub-linux-$arch" && sha256sum --quiet -c SHA256SUMS) || fail "the tar.gz SHA256SUMS do not match"
+    [ ! -e "/tmp/tar/hikarisub-linux-$arch/package-kind.txt" ] || fail "the tar.gz carries a package-kind.txt"
     [ "$family" = deb ] || fail "the tar test runs on a deb-family image (it installs the deb's Depends)"
     deb=$(native_file "$dist" "$version")
     [ -f "$deb" ] || fail "no $deb for the tar test's dependencies"
     DEBIAN_FRONTEND=noninteractive apt-get satisfy -y -qq --no-install-recommends \
         "$(dpkg-deb -f "$deb" Depends)" > /dev/null
-    check_version portable-linux /tmp/tar/hikarisub-linux-x86_64/hikarisub
-    check_helpers tar /tmp/tar/hikarisub-linux-x86_64
-    gui_start tar /tmp/tar/hikarisub-linux-x86_64/hikarisub
+    check_version portable-linux "/tmp/tar/hikarisub-linux-$arch/hikarisub"
+    check_helpers tar "/tmp/tar/hikarisub-linux-$arch"
+    gui_start tar "/tmp/tar/hikarisub-linux-$arch/hikarisub"
     check_webview_backend tar disabled
     rm -rf /tmp/xdg-tar && mkdir -p /tmp/xdg-tar/data /tmp/xdg-tar/config && chown -R tester /tmp/xdg-tar
-    as_tester env XDG_DATA_HOME=/tmp/xdg-tar/data /tmp/tar/hikarisub-linux-x86_64/install-desktop-integration.sh > /dev/null ||
+    as_tester env XDG_DATA_HOME=/tmp/xdg-tar/data "/tmp/tar/hikarisub-linux-$arch/install-desktop-integration.sh" > /dev/null ||
         fail "tar: install-desktop-integration.sh"
-    grep -qx 'Exec="/tmp/tar/hikarisub-linux-x86_64/hikarisub" --open-folder' \
+    grep -qx "Exec=\"/tmp/tar/hikarisub-linux-$arch/hikarisub\" --open-folder" \
         /tmp/xdg-tar/data/applications/io.github.altqx.HikariSub.desktop || fail "tar: Open Folder action Exec="
     link_handler tar XDG_DATA_HOME=/tmp/xdg-tar/data XDG_CONFIG_HOME=/tmp/xdg-tar/config
     host_list_not_bundled tar '/tmp/tar/'
@@ -458,13 +464,13 @@ if want helper; then
             expect_rc 2 "the bad version '$bad'" "$good" "$bad"
         done
         expect_rc 2 'a version not newer than the installed one' "$forged" 0.0.9
-        publish 99.0.0 "$(printf '%064d' 0)" "hikarisub-99.0.0-linux-amd64.deb"
-        publish 99.0.0 "$(printf '%064d' 0)" "hikarisub-99.0.0-linux-x86_64.rpm"
+        publish 99.0.0 "$(printf '%064d' 0)" "hikarisub-99.0.0-linux-$deb_arch.deb"
+        publish 99.0.0 "$(printf '%064d' 0)" "hikarisub-99.0.0-linux-$rpm_arch.rpm"
         expect_rc 3 'a SHA256SUMS whose digest does not match' "$good" 99.0.0
         publish 98.0.0 "$sha" "hikarisub-98.0.0-windows-x64-setup.exe"
         expect_rc 3 "a digest listed under another file's name" "$good" 98.0.0
-        publish 97.0.0 "$sha" "hikarisub-97.0.0-linux-amd64.deb"
-        publish 97.0.0 "$sha" "hikarisub-97.0.0-linux-x86_64.rpm"
+        publish 97.0.0 "$sha" "hikarisub-97.0.0-linux-$deb_arch.deb"
+        publish 97.0.0 "$sha" "hikarisub-97.0.0-linux-$rpm_arch.rpm"
         expect_rc 3 'a listed package of another version' "$good" 97.0.0
         expect_rc 6 'a version with no release' "$good" 96.0.0
         set +e; env FAKE_CURL_OFFLINE=1 PKEXEC_UID=$uid "$helper" install "$good" "$version" > /tmp/helper.log 2>&1
@@ -477,8 +483,8 @@ if want helper; then
         for f in "$old"/hikarisub-wrongname-*."$ext"; do [ -f "$f" ] && wrong=$f; done
         if [ -n "$wrong" ]; then
             cp "$wrong" /tmp/helper-wrong && chown tester /tmp/helper-wrong
-            publish 95.0.0 "$(sha256sum /tmp/helper-wrong | cut -d' ' -f1)" "hikarisub-95.0.0-linux-amd64.deb"
-            publish 95.0.0 "$(sha256sum /tmp/helper-wrong | cut -d' ' -f1)" "hikarisub-95.0.0-linux-x86_64.rpm"
+            publish 95.0.0 "$(sha256sum /tmp/helper-wrong | cut -d' ' -f1)" "hikarisub-95.0.0-linux-$deb_arch.deb"
+            publish 95.0.0 "$(sha256sum /tmp/helper-wrong | cut -d' ' -f1)" "hikarisub-95.0.0-linux-$rpm_arch.rpm"
             expect_rc 3 'a listed package that is not hikarisub' /tmp/helper-wrong 95.0.0
         fi
         [ "$(installed_version)" = 0.0.9-1 ] || fail "helper: a refused package changed the install ($(installed_version))"

@@ -4,7 +4,7 @@
   "description": "Source-matched FFMS2 fork plus the Hikari private API, built from pinned sources",
   "homepage": "https://github.com/altqx/ffms2",
   "license": "MIT",
-  "supports": "x64 & (windows | linux) & !uwp & !mingw",
+  "supports": "(x64 | arm64) & (windows | linux) & !uwp & !mingw",
   "dependencies": [
     {"name": "ffmpeg", "default-features": false, "features": ["avcodec", "avformat", "swresample", "swscale"]},
     "zlib",

@@ -18,7 +18,7 @@ const { values } = parseArgs({
 });
 const { target, runtime, out, version } = values;
 if (!target || !runtime || !out || !version || !values["build-id"] || values["api-version"] === undefined) {
-    console.error("usage: bun tools/build.ts --target <linux-x64|windows-x64> --runtime <bun> --out <dir> " +
+    console.error("usage: bun tools/build.ts --target <linux-x64|linux-arm64|windows-x64|windows-arm64> --runtime <bun> --out <dir> " +
         "--version <ai version> --build-id <id> --api-version <n> [--single]");
     process.exit(64);
 }
@@ -31,7 +31,8 @@ const defines = [`--define=HIKARI_BUILD_ID=${JSON.stringify(values["build-id"])}
     `--define=HIKARI_API_VERSION=${Number(values["api-version"])}`,
     `--define=HIKARI_AI_VERSION=${JSON.stringify(version)}`,
     `--define=HIKARI_PACKAGES=${JSON.stringify(packages)}`];
-const compile = [...kCompileFlags, `--target=bun-${target}-baseline`, `--compile-executable-path=${runtime}`];
+const bunTarget = target.endsWith("-x64") ? `bun-${target}-baseline` : `bun-${target}`;
+const compile = [...kCompileFlags, `--target=${bunTarget}`, `--compile-executable-path=${runtime}`];
 
 function bun(args: string[]): void {
     const run = Bun.spawnSync([process.execPath, "build", ...args], { cwd: kRoot, stdio: ["ignore", "inherit", "inherit"] });

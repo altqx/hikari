@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-PLATFORMS = ("linux-x64", "windows-x64")
+PLATFORMS = ("linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$")
 AGENTS = ("claude", "codex")
 RUNTIME = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{8}$")

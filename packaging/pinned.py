@@ -49,7 +49,7 @@ def download(url: str, expected: str, cache: Path) -> bytes:
 
 def members(archive: bytes, url: str, names: tuple[str, ...]) -> dict[str, bytes]:
     found: dict[str, bytes] = {}
-    if url.endswith(".zip"):
+    if url.endswith((".zip", ".vsix")):
         with zipfile.ZipFile(io.BytesIO(archive)) as z:
             for info in z.infolist():
                 name = info.filename.rsplit("/", 1)[-1]

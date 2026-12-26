@@ -96,7 +96,7 @@ def find_pdb_for_binary(bin_dir: Path, src_exe: Path) -> Path:
     raise RuntimeError(f"no PDB found for {src_exe.name} (checked: {searched})")
 
 
-def find_crt_dlls(crt_dir: Path | None) -> list[Path]:
+def find_crt_dlls(crt_dir: Path | None, arch: str = "x64") -> list[Path]:
     if crt_dir is None:
         env_dir = os.environ.get("VCToolsRedistDir", "").strip()
         if env_dir:
@@ -108,9 +108,9 @@ def find_crt_dlls(crt_dir: Path | None) -> list[Path]:
         raise RuntimeError(f"refusing CRT DLLs from System32: {crt_dir}")
 
     search_roots = [crt_dir]
-    x64_dir = crt_dir / "x64"
-    if x64_dir.is_dir():
-        for child in sorted(x64_dir.glob("Microsoft.VC*.CRT")):
+    arch_dir = crt_dir / arch
+    if arch_dir.is_dir():
+        for child in sorted(arch_dir.glob("Microsoft.VC*.CRT")):
             if child.is_dir():
                 search_roots.insert(0, child)
 
@@ -170,6 +170,7 @@ def stage_windows_payload(
     vsfiltermod: Path | None = None,
     git: Path | None = None,
     mkvtoolnix: Path | None = None,
+    arch: str = "x64",
 ) -> list[str]:
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -230,7 +231,7 @@ def stage_windows_payload(
         newline="\n",
     )
 
-    for dll in find_crt_dlls(crt_dir):
+    for dll in find_crt_dlls(crt_dir, arch=arch):
         shutil.copy2(dll, out_dir / dll.name.lower())
 
     if vsfiltermod is not None:
@@ -277,7 +278,8 @@ def stage_windows_payload(
     if vcpkg_prefix is None or not vcpkg_prefix.is_dir():
         raise RuntimeError("vcpkg installed prefix is required (--vcpkg-prefix or HIKARI_VCPKG_INSTALLED)")
 
-    language_data.stage("windows-x86_64", language_data_dir, vcpkg_prefix, out_dir)
+    language_platform = "windows-arm64" if arch == "arm64" else "windows-x86_64"
+    language_data.stage(language_platform, language_data_dir, vcpkg_prefix, out_dir)
     language_data.list_dictionaries(out_dir)
     notices.stage(rust_notices_dir, out_dir)
 
@@ -324,9 +326,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--symbols-out", type=Path, default=None)
     parser.add_argument("--vcpkg-prefix", type=Path, default=None)
     parser.add_argument("--crt-dir", type=Path, default=None)
+    parser.add_argument("--arch", choices=("x64", "arm64"), default="x64")
     parser.add_argument("--skip-dumpbin", action="store_true")
     parser.add_argument(
-        "--vsfiltermod", type=Path, required=True, help="directory from packaging/fetch-vsfiltermod.py"
+        "--vsfiltermod", type=Path, default=None, help="directory from packaging/fetch-vsfiltermod.py"
     )
     parser.add_argument("--git", type=Path, required=True, help="directory from packaging/windows/fetch-git.py")
     parser.add_argument(
@@ -346,9 +349,10 @@ def main(argv: list[str] | None = None) -> int:
         vcpkg_prefix=args.vcpkg_prefix.resolve() if args.vcpkg_prefix else None,
         crt_dir=args.crt_dir.resolve() if args.crt_dir else None,
         run_dumpbin=not args.skip_dumpbin,
-        vsfiltermod=args.vsfiltermod.resolve(),
+        vsfiltermod=args.vsfiltermod.resolve() if args.vsfiltermod else None,
         git=args.git.resolve(),
         mkvtoolnix=args.mkvtoolnix.resolve(),
+        arch=args.arch,
     )
     print(f"Windows payload: {len(files)} files in {args.out}")
     return 0

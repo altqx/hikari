@@ -13,7 +13,8 @@ pub mod whats_new;
 pub use apply::{
     ApplyEnv, DELETE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_DELETE_CHILD,
     FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_WRITE_DATA, TreeEntry, WRITE_DAC, WRITE_OWNER,
-    apply, command_line, is_protected, parse_windows_command_line, quote_windows_arg,
+    apply, apply_for_arch, command_line, is_protected, parse_windows_command_line,
+    quote_windows_arg,
 };
 pub use check::{
     APPLY_BAD_ARGUMENTS, APPLY_FAILED, APPLY_MISMATCH, APPLY_NO_SUMS, APPLY_OK,
@@ -23,12 +24,13 @@ pub use check::{
     ReleaseAsset, ReleaseEntry, ReleasePackages, SUMS_NAME, StartupArguments, UPDATE_DAY_SECS,
     UPDATE_WEEK_SECS, UpdateOffer, UpdatePackage, WhatsNewShown, WindowRequest,
     appimage_staging_path, asset_name_for, automatic_check_due, check_install_version,
-    check_listed_sha256, choose_offer, dotted_version_at_least, download_deadline_ms,
-    fallback_packages, find_newer_release, is_allowed_download_host, is_plain_windows_path,
-    is_prerelease, is_release_version, is_sha256_hex, is_valid_asset_name, is_valid_url_tag,
-    listed_sha256, manual_install_command, nsis_update_arguments, offered_to, package_kind_label,
-    parse_apply_arguments, parse_startup_arguments, read_manifest, sums_url, update_candidates,
-    update_copy_key, whats_new_copy_key, whats_new_releases, whats_new_shown, whats_new_since,
+    check_listed_sha256, choose_offer, choose_offer_for_arch, dotted_version_at_least,
+    download_deadline_ms, fallback_packages, find_newer_release, is_allowed_download_host,
+    is_plain_windows_path, is_prerelease, is_release_version, is_sha256_hex, is_valid_asset_name,
+    is_valid_url_tag, listed_sha256, manifest_key_for_arch, manual_install_command,
+    nsis_update_arguments, offered_to, package_kind_label, parse_apply_arguments,
+    parse_startup_arguments, read_manifest, sums_url, update_candidates, update_copy_key,
+    whats_new_copy_key, whats_new_releases, whats_new_shown, whats_new_since,
 };
 pub use checker::{BoxedStorage, CheckEvent, OfferInfo, UpdateChecker, UpdateFeed};
 pub use installer::{

@@ -20,4 +20,6 @@ all  Dictionary/ta_IN.dic                                4c079bde24d3232d4195e78
 all  licenses/dictionaries/ta_IN/COPYING                 9fec7edfc79e99b210d43413ac1f309654c8c4c622ee8f51a24a3eb693f92a4e  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/ta_IN/COPYING
 all  licenses/harper/LICENSE                             fbc8f1bffe04ab962340fabb1324d57d8b875070f67759d606516144ee53ac19  https://raw.githubusercontent.com/Automattic/harper/v3.1.0/LICENSE
 linux-x86_64    harper-ls      5e431c4c1a9bae694dfeb7e72d094f9efb8d8e43da27124052acf5d9848f98be  https://github.com/Automattic/harper/releases/download/v3.1.0/harper-ls-x86_64-unknown-linux-musl.tar.gz
+linux-aarch64   harper-ls      b108673b89e1533914e4a27c0d933e82dc7ba7818ec4c682ed498fa76732b39d  https://github.com/Automattic/harper/releases/download/v3.1.0/harper-ls-aarch64-unknown-linux-musl.tar.gz
 windows-x86_64  harper-ls.exe  0827f6940a1cc150335ea475307dfa0b7c1237a5e5dd24b1a506fab5839addf8  https://github.com/Automattic/harper/releases/download/v3.1.0/harper-ls-x86_64-pc-windows-msvc.zip
+windows-arm64   harper-ls.exe  636995310d46dcc3c1bbe35867af2e189aafcaf1a7749eda8680ca0e153b50fb  https://github.com/Automattic/harper/releases/download/v3.1.0/harper-win32-arm64-3.1.0.vsix

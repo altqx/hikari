@@ -23,7 +23,7 @@ const MAX_EXECUTABLE_BYTES: u64 = 512 << 20;
 const MAX_BUNDLE_UNPACKED_BYTES: u64 = 256 << 20;
 
 pub const AGENT_CLIS: &[&str] = &["claude", "codex"];
-const PLATFORMS: &[&str] = &["linux-x64", "windows-x64"];
+const PLATFORMS: &[&str] = &["linux-x64", "linux-arm64", "windows-x64", "windows-arm64"];
 const ALLOWED_BUNDLE_FILES: &[&str] = &[
     "hikari-ai.js",
     "hikari-ai.js.jsc",
@@ -36,11 +36,19 @@ const ALLOWED_BUNDLE_FILES: &[&str] = &[
 ];
 
 pub fn sidecar_platform() -> &'static str {
-    #[cfg(windows)]
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    {
+        "windows-arm64"
+    }
+    #[cfg(all(windows, not(target_arch = "aarch64")))]
     {
         "windows-x64"
     }
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), target_arch = "aarch64"))]
+    {
+        "linux-arm64"
+    }
+    #[cfg(all(not(windows), not(target_arch = "aarch64")))]
     {
         "linux-x64"
     }

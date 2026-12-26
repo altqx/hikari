@@ -173,6 +173,20 @@ class LinuxPackagingTests(unittest.TestCase):
                     STAGE_PAYLOAD.stage_payload(bin_dir, root / "missing", language, rust_notices, vcpkg_prefix=vcpkg)
                 lost.write_bytes(kept)
 
+            arm64_lang = fake_language_data("linux-aarch64", root / "arm64-lang", vcpkg)
+            arm64_bundled = STAGE_PAYLOAD.stage_payload(
+                bin_dir,
+                root / "tree-arm64",
+                arm64_lang,
+                rust_notices,
+                vcpkg_prefix=vcpkg,
+                webview_addon=addon,
+                vsfiltermod=vsfm,
+                arch="aarch64",
+            )
+            self.assertIn("harper-ls", arm64_bundled)
+            self.assertIn("Csri/vsfiltermod.so", arm64_bundled)
+
     def test_rust_notices_follow_shipped_programs_and_need_a_text(self) -> None:
         tree = "0app v1.0.0 (/src/app)\n1shared v2.0.0\n2deep v3.0.0\n\n0bench v1.0.0 (/b)\n1only-bench v1.0.0\n1shared v2.0.0 (*)\n"
         self.assertEqual(

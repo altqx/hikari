@@ -93,11 +93,22 @@ def detect_platform() -> str:
     raise RuntimeError(f"Unsupported host platform for vcpkg SDK: {platform.system()}")
 
 
-def default_triplet(host_platform: str) -> str:
+def detect_arch() -> str:
+    machine = platform.machine().lower()
+    if machine in ("x86_64", "amd64"):
+        return "x64"
+    if machine in ("aarch64", "arm64"):
+        return "arm64"
+    raise RuntimeError(f"Unsupported host architecture for vcpkg SDK: {platform.machine()}")
+
+
+def default_triplet(host_platform: str, host_arch: str = "x64") -> str:
+    if host_arch not in ("x64", "arm64"):
+        raise RuntimeError(f"No default triplet for architecture {host_arch}")
     if host_platform == "windows":
-        return "x64-hikari-windows-release"
+        return f"{host_arch}-hikari-windows-release"
     if host_platform == "linux":
-        return "x64-hikari-linux-release"
+        return f"{host_arch}-hikari-linux-release"
     raise RuntimeError(f"No default triplet for platform {host_platform}")
 
 
@@ -217,12 +228,18 @@ def download_vcpkg_tool(tool_path: Path, url: str, expected_sha256: str, expecte
     raise RuntimeError("Official vcpkg tool acquisition failed:\n  " + "\n  ".join(errors))
 
 
-def provision_vcpkg_checkout(sdk_dir: Path, host_platform: str, lock: dict) -> tuple[Path, Path]:
+def tool_lock_key(host_platform: str, host_arch: str = "x64") -> str:
+    return f"{host_platform}-arm64" if host_arch == "arm64" else host_platform
+
+
+def provision_vcpkg_checkout(
+    sdk_dir: Path, host_platform: str, lock: dict, host_arch: str = "x64"
+) -> tuple[Path, Path]:
     repo = lock["repository"]
     commit = lock["commit"]
     tree = lock["tree"]
     release = lock["tool_release"]
-    tool_info = lock["tools"][host_platform]
+    tool_info = lock["tools"][tool_lock_key(host_platform, host_arch)]
 
     vcpkg_root = sdk_dir / "vcpkg"
     if not (vcpkg_root / ".git").exists():
@@ -371,14 +388,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     host_platform = detect_platform()
-    triplet = args.triplet or default_triplet(host_platform)
+    host_arch = detect_arch()
+    triplet = args.triplet or default_triplet(host_platform, host_arch)
     sdk_dir = args.sdk_dir.resolve()
     sdk_dir.mkdir(parents=True, exist_ok=True)
     installed_dir = (args.installed_dir or (sdk_dir / "vcpkg-installed")).resolve()
     binary_cache = (args.binary_cache or (sdk_dir / "vcpkg-archives")).resolve()
 
     lock = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
-    vcpkg_root, tool_path = provision_vcpkg_checkout(sdk_dir, host_platform, lock)
+    vcpkg_root, tool_path = provision_vcpkg_checkout(sdk_dir, host_platform, lock, host_arch)
     print(f"vcpkg ready: {tool_path}")
 
     if args.install:

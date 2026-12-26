@@ -69,6 +69,12 @@ class ProvisionVcpkgTests(unittest.TestCase):
     def test_default_triplets(self) -> None:
         self.assertEqual(PROVISION.default_triplet("linux"), "x64-hikari-linux-release")
         self.assertEqual(PROVISION.default_triplet("windows"), "x64-hikari-windows-release")
+        self.assertEqual(PROVISION.default_triplet("linux", "arm64"), "arm64-hikari-linux-release")
+        self.assertEqual(PROVISION.default_triplet("windows", "arm64"), "arm64-hikari-windows-release")
+        self.assertEqual(PROVISION.tool_lock_key("linux", "x64"), "linux")
+        self.assertEqual(PROVISION.tool_lock_key("linux", "arm64"), "linux-arm64")
+        self.assertEqual(PROVISION.tool_lock_key("windows", "x64"), "windows")
+        self.assertEqual(PROVISION.tool_lock_key("windows", "arm64"), "windows-arm64")
 
     def test_vcpkg_work_dirs_stay_outside_vcpkg_checkout(self) -> None:
         sdk_dir = Path("/tmp/hikari-sdk")

@@ -214,8 +214,18 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          name: hikarisub-linux-arm64-packages
+          path: artifacts/linux-arm64
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
           name: hikarisub-linux-flatpak
           path: artifacts/linux-flatpak
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-linux-arm64-flatpak
+          path: artifacts/linux-arm64-flatpak
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -224,13 +234,28 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          name: hikarisub-windows-arm64-installer
+          path: artifacts/windows-arm64
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
           name: hikarisub-linux-symbols
           path: artifacts/linux-symbols
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          name: hikarisub-linux-arm64-symbols
+          path: artifacts/linux-arm64-symbols
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
           name: hikarisub-windows-symbols
           path: artifacts/windows-symbols
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-windows-arm64-symbols
+          path: artifacts/windows-arm64-symbols
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -245,15 +270,25 @@ jobs:
           names=(
             "HikariSub-$VERSION-windows-x64-setup.exe"
             "HikariSub-$VERSION-windows-x64.zip"
+            "HikariSub-$VERSION-windows-arm64-setup.exe"
+            "HikariSub-$VERSION-windows-arm64.zip"
             "HikariSub-$VERSION-linux-x86_64.AppImage"
             "HikariSub-$VERSION-linux-x86_64.AppImage.zsync"
             "HikariSub-$VERSION-linux-x86_64.flatpak"
             "hikarisub-$VERSION-linux-amd64.deb"
             "hikarisub-$VERSION-linux-x86_64.rpm"
             "hikarisub-$VERSION-linux-x86_64.tar.gz"
+            "HikariSub-$VERSION-linux-aarch64.AppImage"
+            "HikariSub-$VERSION-linux-aarch64.AppImage.zsync"
+            "HikariSub-$VERSION-linux-aarch64.flatpak"
+            "hikarisub-$VERSION-linux-arm64.deb"
+            "hikarisub-$VERSION-linux-aarch64.rpm"
+            "hikarisub-$VERSION-linux-aarch64.tar.gz"
             "hikarisub-docs-$VERSION.zip"
             "hikarisub-symbols-$VERSION-linux-x86_64.tar.xz"
+            "hikarisub-symbols-$VERSION-linux-aarch64.tar.xz"
             "HikariSub-$VERSION-windows-x64-symbols.zip"
+            "HikariSub-$VERSION-windows-arm64-symbols.zip"
             "$mkvtoolnix_source"
           )
           for name in "${names[@]}"; do
@@ -274,7 +309,7 @@ jobs:
         run: |
           set -euo pipefail
           tools/ci/apt-install.sh libarchive-tools unzip
-          mkdir -p scan/tar scan/deb scan/rpm scan/appimage scan/zip
+          mkdir -p scan/tar scan/deb scan/rpm scan/appimage scan/zip scan/tar-arm64 scan/deb-arm64 scan/rpm-arm64 scan/zip-arm64
           appimage="$PWD/release/HikariSub-$VERSION-linux-x86_64.AppImage"
           chmod +x "$appimage"
           pids=()
@@ -283,12 +318,16 @@ jobs:
           (bsdtar -xf "release/hikarisub-$VERSION-linux-x86_64.rpm" -C scan/rpm) & pids+=($!)
           (cd scan/appimage && "$appimage" --appimage-extract > /dev/null) & pids+=($!)
           (unzip -q "release/HikariSub-$VERSION-windows-x64.zip" -d scan/zip) & pids+=($!)
+          (tar -xzf "release/hikarisub-$VERSION-linux-aarch64.tar.gz" -C scan/tar-arm64) & pids+=($!)
+          (dpkg-deb -x "release/hikarisub-$VERSION-linux-arm64.deb" scan/deb-arm64) & pids+=($!)
+          (bsdtar -xf "release/hikarisub-$VERSION-linux-aarch64.rpm" -C scan/rpm-arm64) & pids+=($!)
+          (unzip -q "release/HikariSub-$VERSION-windows-arm64.zip" -d scan/zip-arm64) & pids+=($!)
           failed=0
           for pid in "${pids[@]}"; do
             wait "$pid" || failed=1
           done
           (( failed == 0 ))
-          python3 - scan "release/HikariSub-$VERSION-windows-x64-setup.exe" <<'PY'
+          python3 - scan "release/HikariSub-$VERSION-windows-x64-setup.exe" "release/HikariSub-$VERSION-windows-arm64-setup.exe" <<'PY'
           import os, sys
           needle = "HIKARISUB_UPDATE_FEED"
           forms = [needle.encode("utf-8"), needle.encode("utf-16-le"), needle.encode("utf-32-le")]
@@ -370,8 +409,18 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          name: hikarisub-linux-arm64-symbols
+          path: artifacts/linux-arm64-symbols
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
           name: hikarisub-windows-symbols
           path: artifacts/windows-symbols
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-windows-arm64-symbols
+          path: artifacts/windows-arm64-symbols
 
       - name: Restore dwarf-reduce cache
         id: dwarf-reduce-cache
@@ -392,7 +441,7 @@ jobs:
             echo "::warning::No HIKARI_POSTHOG_SYMBOLS_KEY: crashes in this release show unresolved frames."
             exit 0
           fi
-          mkdir -p posthog-symbols/linux posthog-symbols/windows
+          mkdir -p posthog-symbols/linux posthog-symbols/linux-arm64 posthog-symbols/windows posthog-symbols/windows-arm64
           failed=0
           tools/ci/apt-install.sh zstd binutils unzip || failed=1
           if [[ ! -x tools/crash/dwarf_reduce/target/release/dwarf-reduce ]]; then
@@ -403,11 +452,19 @@ jobs:
             fi
           fi
           linux_symbols=$(find artifacts/linux-symbols -type f -name "hikarisub-symbols-$VERSION-linux-x86_64.tar.xz" | head -n 1)
+          linux_arm64_symbols=$(find artifacts/linux-arm64-symbols -type f -name "hikarisub-symbols-$VERSION-linux-aarch64.tar.xz" | head -n 1)
           windows_symbols=$(find artifacts/windows-symbols -type f -name "HikariSub-$VERSION-windows-x64-symbols.zip" | head -n 1)
+          windows_arm64_symbols=$(find artifacts/windows-arm64-symbols -type f -name "HikariSub-$VERSION-windows-arm64-symbols.zip" | head -n 1)
           if [[ -n "$linux_symbols" ]]; then
             tar -xJf "$linux_symbols" -C posthog-symbols/linux || failed=1
           else
             echo "::warning::hikarisub-symbols-$VERSION-linux-x86_64.tar.xz is missing from hikarisub-linux-symbols."
+            failed=1
+          fi
+          if [[ -n "$linux_arm64_symbols" ]]; then
+            tar -xJf "$linux_arm64_symbols" -C posthog-symbols/linux-arm64 || failed=1
+          else
+            echo "::warning::hikarisub-symbols-$VERSION-linux-aarch64.tar.xz is missing from hikarisub-linux-arm64-symbols."
             failed=1
           fi
           if [[ -n "$windows_symbols" ]]; then
@@ -416,7 +473,13 @@ jobs:
             echo "::warning::HikariSub-$VERSION-windows-x64-symbols.zip is missing from hikarisub-windows-symbols."
             failed=1
           fi
-          for set in linux windows; do
+          if [[ -n "$windows_arm64_symbols" ]]; then
+            unzip -q "$windows_arm64_symbols" -d posthog-symbols/windows-arm64 || failed=1
+          else
+            echo "::warning::HikariSub-$VERSION-windows-arm64-symbols.zip is missing from hikarisub-windows-arm64-symbols."
+            failed=1
+          fi
+          for set in linux linux-arm64 windows windows-arm64; do
             [[ -d "posthog-symbols/$set" ]] || continue
             python3 tools/crash/posthog_symbols.py "posthog-symbols/$set" || failed=1
           done
@@ -614,8 +677,11 @@ jobs:
           set -euo pipefail
           mkdir release manifest
           for name in "HikariSub-$VERSION-windows-x64-setup.exe" "HikariSub-$VERSION-windows-x64.zip" \
+              "HikariSub-$VERSION-windows-arm64-setup.exe" "HikariSub-$VERSION-windows-arm64.zip" \
               "HikariSub-$VERSION-linux-x86_64.AppImage" "hikarisub-$VERSION-linux-amd64.deb" \
-              "hikarisub-$VERSION-linux-x86_64.rpm" "hikarisub-$VERSION-linux-x86_64.tar.gz"; do
+              "hikarisub-$VERSION-linux-x86_64.rpm" "hikarisub-$VERSION-linux-x86_64.tar.gz" \
+              "HikariSub-$VERSION-linux-aarch64.AppImage" "hikarisub-$VERSION-linux-arm64.deb" \
+              "hikarisub-$VERSION-linux-aarch64.rpm" "hikarisub-$VERSION-linux-aarch64.tar.gz"; do
             echo "stand-in for $name" > "release/$name"
           done
           python3 - release > assets.json <<'PY'

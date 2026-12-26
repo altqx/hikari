@@ -1,6 +1,7 @@
 # deb dependencies of the host libraries: "<soname> <dependency>", read by resolve-deps.sh; a missing soname fails.
 # The alternatives cover the t64 renames of Ubuntu 24.04 and Debian 13; plain names are Ubuntu 22.04's and Debian 12's.
 ld-linux-x86-64.so.2 @glibc
+ld-linux-aarch64.so.1 @glibc
 libc.so.6 @glibc
 libm.so.6 @glibc
 libmvec.so.1 @glibc

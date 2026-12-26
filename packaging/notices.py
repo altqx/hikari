@@ -3,7 +3,7 @@
 
 Run, it writes the notices of the Rust crates linked into them, from Cargo.lock:
 
-  python3 packaging/notices.py linux-x86_64|windows-x86_64 <out folder>
+  python3 packaging/notices.py linux-x86_64|linux-aarch64|windows-x86_64|windows-arm64 <out folder>
 
 Fails for a crate without a licence text; add its upstream text as packaging/rust-notices/<crate>.txt.
 """
@@ -40,8 +40,25 @@ BUILDS = {
             ),
         ),
     ),
+    "linux-aarch64": (
+        "aarch64-unknown-linux-gnu",
+        (
+            (("--no-default-features", "--features", "hikari-app/vcpkg"), ("hikari-app",)),
+            (
+                ("--features", f"{HELPER_FEATURES},hikari-webview-addon-cdylib-sys/wry"),
+                (*HELPERS, "hikari-webview-addon-cdylib-sys"),
+            ),
+        ),
+    ),
     "windows-x86_64": (
         "x86_64-pc-windows-msvc",
+        (
+            (("--features", "hikari-app/vcpkg"), ("hikari-app",)),
+            (("--features", HELPER_FEATURES), (*HELPERS, "hikari-os-hooks")),
+        ),
+    ),
+    "windows-arm64": (
+        "aarch64-pc-windows-msvc",
         (
             (("--features", "hikari-app/vcpkg"), ("hikari-app",)),
             (("--features", HELPER_FEATURES), (*HELPERS, "hikari-os-hooks")),

@@ -7,11 +7,23 @@
       "member": "bun-linux-x64-baseline/bun",
       "sha256": "f05d28a3862f4b84395c7fa32480b835dd47482e80b7e7a49a115227f0c06083"
     },
+    "linux-arm64": {
+      "archive": "bun-linux-aarch64.zip",
+      "archive_sha256": "18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84",
+      "member": "bun-linux-aarch64/bun",
+      "sha256": "04778f1f42399a69d086853e9c7af4acf574b2f21a43d0dc673853d8b84a2923"
+    },
     "windows-x64": {
       "archive": "bun-windows-x64-baseline.zip",
       "archive_sha256": "3c081c73865e7a3453a9d514cc2ba3d699880621bcf67bb17241ff5194cb1d4b",
       "member": "bun-windows-x64-baseline/bun.exe",
       "sha256": "e06ad0864463c68892ae71a2a64af7eae1585cac5dd9b80bc042f45605587cb1"
+    },
+    "windows-arm64": {
+      "archive": "bun-windows-aarch64.zip",
+      "archive_sha256": "41f57d49c3c6811888d9633c569e40b4eb1f7e92b5e5336e3abd3af03187d77a",
+      "member": "bun-windows-aarch64/bun.exe",
+      "sha256": "8bd7f9210f9d58cc21f398d1478e53b2ff919a0c8fc935b5086f3f64667cec6d"
     }
   }
 }

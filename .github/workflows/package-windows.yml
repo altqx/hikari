@@ -1,7 +1,8 @@
 name: Windows packages
 
-# Builds the Windows payload on windows-2025, then the NSIS installer and the portable zip on Ubuntu with makensis 3.13
-# built from source: windows-2025 images carry no NSIS and Ubuntu's 3.09 has CVE-2025-43715. release.yml calls it.
+# Builds the Windows x64 and arm64 payloads on windows-2025 / windows-11-arm, then the NSIS installers and portable zips
+# on Ubuntu with makensis 3.13 built from source: Windows runner images carry no NSIS and Ubuntu's 3.09 has CVE-2025-43715.
+# release.yml calls it.
 on:
   push:
     branches: [main]
@@ -11,6 +12,7 @@ on:
       - vcpkg-configuration.json
       - ports/**
       - triplets/x64-hikari-windows-release.cmake
+      - triplets/arm64-hikari-windows-release.cmake
       - assets/windows/**
       - Automation/automation/**
       - packaging/windows/**
@@ -96,10 +98,34 @@ jobs:
           echo "version $version (suffix '${suffix}')"
 
   build-app:
-    name: Windows app build
+    name: Windows ${{ matrix.arch }} app build
     needs: version
-    runs-on: windows-2025
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+            triplet: x64-hikari-windows-release
+            vs_component: Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+            vcvars_bat: vcvars64.bat
+            vcvars_args: ''
+            sccache_target: x86_64-pc-windows-msvc
+            sccache_archive_sha: 7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e
+            sccache_bin_sha: efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199
+            artifact_suffix: ''
+          - arch: arm64
+            runner: windows-11-arm
+            triplet: arm64-hikari-windows-release
+            vs_component: Microsoft.VisualStudio.Component.VC.Tools.ARM64
+            vcvars_bat: vcvarsall.bat
+            vcvars_args: arm64
+            sccache_target: aarch64-pc-windows-msvc
+            sccache_archive_sha: 5164ab83df4848a9654d41f68aaedfcbbe9791a13332fcd7379f784ceeace4fc
+            sccache_bin_sha: a4865b1931a7704f5f244a0ed9e0c6cc9185e21071504bc7d8b3f3dee4f8dd7a
+            artifact_suffix: '-arm64'
     defaults:
       run:
         shell: pwsh
@@ -113,9 +139,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+          $vs = & $vswhere -latest -products * -requires ${{ matrix.vs_component }} -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with ${{ matrix.vs_component }}' }
+          $bat = Join-Path $vs "VC\Auxiliary\Build\${{ matrix.vcvars_bat }}"
+          $args = '${{ matrix.vcvars_args }}'
+          $invoke = if ($args) { "`"$bat`" $args" } else { "`"$bat`"" }
+          cmd /c "$invoke >nul && set" | ForEach-Object {
             if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
           }
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
@@ -124,22 +153,23 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
-          key: vcpkg-tool-v2-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          key: vcpkg-tool-v2-Windows-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
           restore-keys: |
-            vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+            vcpkg-tool-v2-Windows-${{ matrix.arch }}-
+            vcpkg-tool-Windows-${{ matrix.arch }}-
 
-      - name: Restore vcpkg binary cache (Windows 2025)
+      - name: Restore vcpkg binary cache (${{ matrix.runner }})
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-windows-release.cmake') }}
+          key: vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/*-windows-release.cmake') }}
           restore-keys: |
-            vcpkg-archives-windows-2025-
+            vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-
 
       - name: Provision vcpkg C libraries
         run: |
           $ErrorActionPreference = 'Stop'
-          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$env:GITHUB_ENV"
+          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$env:GITHUB_ENV"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Restore Cargo registry cache
@@ -150,8 +180,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-v2-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
+            cargo-v2-${{ runner.os }}-${{ matrix.arch }}-
             cargo-v2-${{ runner.os }}-
             cargo-${{ runner.os }}-
 
@@ -178,26 +209,27 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/sccache-cache
-          key: sccache-windows-dist-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          key: sccache-windows-${{ matrix.arch }}-dist-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            sccache-windows-dist-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            sccache-windows-dist-app-
+            sccache-windows-${{ matrix.arch }}-dist-app-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            sccache-windows-${{ matrix.arch }}-dist-app-
 
       - name: Install sccache
         run: |
           $ErrorActionPreference = 'Stop'
           $ver = 'v0.23.0'
-          $archiveSha = '7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e'
-          $binSha = 'efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199'
+          $target = '${{ matrix.sccache_target }}'
+          $archiveSha = '${{ matrix.sccache_archive_sha }}'
+          $binSha = '${{ matrix.sccache_bin_sha }}'
           $dir = Join-Path $env:RUNNER_TEMP 'sccache'
           $cacheDir = Join-Path $env:RUNNER_TEMP 'sccache-cache'
-          $zip = Join-Path $dir "sccache-$ver-x86_64-pc-windows-msvc.zip"
+          $zip = Join-Path $dir "sccache-$ver-$target.zip"
           New-Item -ItemType Directory -Force -Path $dir, $cacheDir | Out-Null
-          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/mozilla/sccache/releases/download/$ver/sccache-$ver-x86_64-pc-windows-msvc.zip"
+          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/mozilla/sccache/releases/download/$ver/sccache-$ver-$target.zip"
           $haveArchive = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
           if ($haveArchive -ne $archiveSha) { throw "sccache archive SHA-256 $haveArchive != $archiveSha" }
           Expand-Archive -Path $zip -DestinationPath $dir -Force
-          $exe = Join-Path $dir "sccache-$ver-x86_64-pc-windows-msvc\sccache.exe"
+          $exe = Join-Path $dir "sccache-$ver-$target\sccache.exe"
           $haveBin = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           if ($haveBin -ne $binSha) { throw "sccache.exe SHA-256 $haveBin != $binSha" }
           "RUSTC_WRAPPER=$exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
@@ -245,17 +277,41 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-windows-app-bin
+          name: hikarisub-windows${{ matrix.artifact_suffix }}-app-bin
           path: out/app-bin/
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
 
   build-helpers:
-    name: Windows helper builds
+    name: Windows ${{ matrix.arch }} helper builds
     needs: version
-    runs-on: windows-2025
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+            triplet: x64-hikari-windows-release
+            vs_component: Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+            vcvars_bat: vcvars64.bat
+            vcvars_args: ''
+            sccache_target: x86_64-pc-windows-msvc
+            sccache_archive_sha: 7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e
+            sccache_bin_sha: efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199
+            artifact_suffix: ''
+          - arch: arm64
+            runner: windows-11-arm
+            triplet: arm64-hikari-windows-release
+            vs_component: Microsoft.VisualStudio.Component.VC.Tools.ARM64
+            vcvars_bat: vcvarsall.bat
+            vcvars_args: arm64
+            sccache_target: aarch64-pc-windows-msvc
+            sccache_archive_sha: 5164ab83df4848a9654d41f68aaedfcbbe9791a13332fcd7379f784ceeace4fc
+            sccache_bin_sha: a4865b1931a7704f5f244a0ed9e0c6cc9185e21071504bc7d8b3f3dee4f8dd7a
+            artifact_suffix: '-arm64'
     defaults:
       run:
         shell: pwsh
@@ -269,9 +325,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+          $vs = & $vswhere -latest -products * -requires ${{ matrix.vs_component }} -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with ${{ matrix.vs_component }}' }
+          $bat = Join-Path $vs "VC\Auxiliary\Build\${{ matrix.vcvars_bat }}"
+          $args = '${{ matrix.vcvars_args }}'
+          $invoke = if ($args) { "`"$bat`" $args" } else { "`"$bat`"" }
+          cmd /c "$invoke >nul && set" | ForEach-Object {
             if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
           }
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
@@ -280,22 +339,23 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
-          key: vcpkg-tool-v2-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          key: vcpkg-tool-v2-Windows-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
           restore-keys: |
-            vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+            vcpkg-tool-v2-Windows-${{ matrix.arch }}-
+            vcpkg-tool-Windows-${{ matrix.arch }}-
 
-      - name: Restore vcpkg binary cache (Windows 2025)
+      - name: Restore vcpkg binary cache (${{ matrix.runner }})
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-windows-release.cmake') }}
+          key: vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/*-windows-release.cmake') }}
           restore-keys: |
-            vcpkg-archives-windows-2025-
+            vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-
 
       - name: Provision vcpkg C libraries
         run: |
           $ErrorActionPreference = 'Stop'
-          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$env:GITHUB_ENV"
+          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$env:GITHUB_ENV"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Restore Cargo registry cache
@@ -305,8 +365,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-v2-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
+            cargo-v2-${{ runner.os }}-${{ matrix.arch }}-
             cargo-v2-${{ runner.os }}-
             cargo-${{ runner.os }}-
 
@@ -323,26 +384,27 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/sccache-cache
-          key: sccache-windows-dist-helpers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          key: sccache-windows-${{ matrix.arch }}-dist-helpers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            sccache-windows-dist-helpers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            sccache-windows-dist-helpers-
+            sccache-windows-${{ matrix.arch }}-dist-helpers-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            sccache-windows-${{ matrix.arch }}-dist-helpers-
 
       - name: Install sccache
         run: |
           $ErrorActionPreference = 'Stop'
           $ver = 'v0.23.0'
-          $archiveSha = '7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e'
-          $binSha = 'efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199'
+          $target = '${{ matrix.sccache_target }}'
+          $archiveSha = '${{ matrix.sccache_archive_sha }}'
+          $binSha = '${{ matrix.sccache_bin_sha }}'
           $dir = Join-Path $env:RUNNER_TEMP 'sccache'
           $cacheDir = Join-Path $env:RUNNER_TEMP 'sccache-cache'
-          $zip = Join-Path $dir "sccache-$ver-x86_64-pc-windows-msvc.zip"
+          $zip = Join-Path $dir "sccache-$ver-$target.zip"
           New-Item -ItemType Directory -Force -Path $dir, $cacheDir | Out-Null
-          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/mozilla/sccache/releases/download/$ver/sccache-$ver-x86_64-pc-windows-msvc.zip"
+          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/mozilla/sccache/releases/download/$ver/sccache-$ver-$target.zip"
           $haveArchive = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
           if ($haveArchive -ne $archiveSha) { throw "sccache archive SHA-256 $haveArchive != $archiveSha" }
           Expand-Archive -Path $zip -DestinationPath $dir -Force
-          $exe = Join-Path $dir "sccache-$ver-x86_64-pc-windows-msvc\sccache.exe"
+          $exe = Join-Path $dir "sccache-$ver-$target\sccache.exe"
           $haveBin = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           if ($haveBin -ne $binSha) { throw "sccache.exe SHA-256 $haveBin != $binSha" }
           "RUSTC_WRAPPER=$exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
@@ -394,17 +456,37 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-windows-helper-bins
+          name: hikarisub-windows${{ matrix.artifact_suffix }}-helper-bins
           path: out/helper-bins/
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
 
   stage:
-    name: Windows payload & symbols
+    name: Windows ${{ matrix.arch }} payload & symbols
     needs: [version, build-app, build-helpers]
-    runs-on: windows-2025
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+            triplet: x64-hikari-windows-release
+            platform: windows-x86_64
+            vs_component: Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+            vcvars_bat: vcvars64.bat
+            vcvars_args: ''
+            artifact_suffix: ''
+          - arch: arm64
+            runner: windows-11-arm
+            triplet: arm64-hikari-windows-release
+            platform: windows-arm64
+            vs_component: Microsoft.VisualStudio.Component.VC.Tools.ARM64
+            vcvars_bat: vcvarsall.bat
+            vcvars_args: arm64
+            artifact_suffix: '-arm64'
     defaults:
       run:
         shell: pwsh
@@ -418,9 +500,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'No Visual Studio with the x64 C++ tools' }
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+          $vs = & $vswhere -latest -products * -requires ${{ matrix.vs_component }} -property installationPath
+          if (-not $vs) { throw 'No Visual Studio with ${{ matrix.vs_component }}' }
+          $bat = Join-Path $vs "VC\Auxiliary\Build\${{ matrix.vcvars_bat }}"
+          $args = '${{ matrix.vcvars_args }}'
+          $invoke = if ($args) { "`"$bat`" $args" } else { "`"$bat`"" }
+          cmd /c "$invoke >nul && set" | ForEach-Object {
             if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
           }
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
@@ -429,22 +514,23 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
-          key: vcpkg-tool-v2-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+          key: vcpkg-tool-v2-Windows-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
           restore-keys: |
-            vcpkg-tool-Windows-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+            vcpkg-tool-v2-Windows-${{ matrix.arch }}-
+            vcpkg-tool-Windows-${{ matrix.arch }}-
 
-      - name: Restore vcpkg binary cache (Windows 2025)
+      - name: Restore vcpkg binary cache (${{ matrix.runner }})
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-windows-2025-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/x64-hikari-windows-release.cmake') }}
+          key: vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/*-windows-release.cmake') }}
           restore-keys: |
-            vcpkg-archives-windows-2025-
+            vcpkg-archives-${{ matrix.runner }}-${{ matrix.arch }}-
 
       - name: Provision vcpkg C libraries
         run: |
           $ErrorActionPreference = 'Stop'
-          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$env:GITHUB_ENV"
+          python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$env:GITHUB_ENV"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Restore Cargo registry cache
@@ -454,8 +540,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-v2-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
+            cargo-v2-${{ runner.os }}-${{ matrix.arch }}-
             cargo-v2-${{ runner.os }}-
             cargo-${{ runner.os }}-
 
@@ -469,12 +556,12 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-windows-app-bin
+          name: hikarisub-windows${{ matrix.artifact_suffix }}-app-bin
           path: target/dist
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-windows-helper-bins
+          name: hikarisub-windows${{ matrix.artifact_suffix }}-helper-bins
           path: target/dist
 
       - name: Restore downloads for the package
@@ -486,20 +573,20 @@ jobs:
             out/mkvtoolnix-cache
             out/vsfiltermod-cache
             out/language-data-cache
-          key: package-downloads-windows-v2-${{ hashFiles('packaging/windows/git.lock', 'packaging/windows/mkvtoolnix.lock', 'packaging/vsfiltermod.lock', 'packaging/language-data.lock') }}
+          key: package-downloads-windows-${{ matrix.arch }}-v2-${{ hashFiles('packaging/windows/git.lock', 'packaging/windows/mkvtoolnix.lock', 'packaging/vsfiltermod.lock', 'packaging/language-data.lock') }}
           restore-keys: |
-            package-downloads-windows-
+            package-downloads-windows-${{ matrix.arch }}-
 
       - name: Fetch what the package carries
         run: |
           $ErrorActionPreference = 'Stop'
-          python packaging/fetch-vsfiltermod.py windows-x86_64 out/vsfiltermod
+          python packaging/fetch-vsfiltermod.py ${{ matrix.platform }} out/vsfiltermod
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python packaging/windows/fetch-git.py out/git
+          python packaging/windows/fetch-git.py out/git --arch ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/windows/fetch-mkvtoolnix.py out/mkvtoolnix
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python packaging/language_data.py windows-x86_64 out/language-data
+          python packaging/language_data.py ${{ matrix.platform }} out/language-data
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Save downloads for the package
@@ -522,9 +609,10 @@ jobs:
           python -B tests/tools/packaging_windows_tests.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          python packaging/notices.py windows-x86_64 out/rust-notices
+          python packaging/notices.py ${{ matrix.platform }} out/rust-notices
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/windows/stage-payload.py `
+            --arch ${{ matrix.arch }} `
             --bin-dir target/dist `
             --vsfiltermod out/vsfiltermod `
             --git out/git `
@@ -559,30 +647,39 @@ jobs:
           python tests/packaging/check-helpers.py --dir $p --helpers app,media,plugin,lua,confine
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          if (-not (Get-Command llvm-symbolizer -ErrorAction SilentlyContinue)) { $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH" }
+          if (-not (Get-Command llvm-symbolizer -ErrorAction SilentlyContinue)) {
+            $llvmPaths = @(
+              "$env:ProgramFiles\LLVM\bin",
+              "$env:VCINSTALLDIR\Tools\Llvm\ARM64\bin",
+              "$env:VCINSTALLDIR\Tools\Llvm\x64\bin",
+              "$env:VCINSTALLDIR\Tools\Llvm\bin"
+            ) | Where-Object { $_ -and (Test-Path $_) }
+            if ($llvmPaths) { $env:PATH = ($llvmPaths -join ';') + ";$env:PATH" }
+          }
           python -B tools/crash/check_crash_records.py "$p/HikariSub.exe" --symbols out/symbols/HikariSub --evidence out/evidence/crash
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          Compress-Archive -Path 'out/symbols/HikariSub/*' -DestinationPath "out/symbols/HikariSub-$env:VERSION-windows-x64-symbols.zip"
+          Compress-Archive -Path 'out/symbols/HikariSub/*' -DestinationPath "out/symbols/HikariSub-$env:VERSION-windows-${{ matrix.arch }}-symbols.zip"
           Remove-Item -Recurse -Force out/symbols/HikariSub
           Get-ChildItem out/symbols | Format-Table Name, Length
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-windows-symbols
-          path: out/symbols/HikariSub-${{ needs.version.outputs.version }}-windows-x64-symbols.zip
+          name: hikarisub-windows${{ matrix.artifact_suffix }}-symbols
+          path: out/symbols/HikariSub-${{ needs.version.outputs.version }}-windows-${{ matrix.arch }}-symbols.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-windows-payload
+          name: hikarisub-windows${{ matrix.artifact_suffix }}-payload
           path: out/package/payload/HikariSub/
           if-no-files-found: error
           retention-days: 7
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.arch == 'x64'
         with:
           name: hikarisub-windows-sources
           path: out/mkvtoolnix/source/
@@ -593,7 +690,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: package-windows-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          name: package-windows-${{ matrix.arch }}-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             out/package/payload/payload-manifest.txt
             out/evidence/crash/
@@ -601,10 +698,20 @@ jobs:
           retention-days: 14
 
   installer:
-    name: NSIS installer and portable zip (Ubuntu, makensis 3.13)
+    name: Windows ${{ matrix.arch }} NSIS installer and portable zip (Ubuntu, makensis 3.13)
     needs: [version, stage]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            artifact_suffix: ''
+            zip_dir: HikariSub_x64
+          - arch: arm64
+            artifact_suffix: '-arm64'
+            zip_dir: HikariSub_arm64
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -614,7 +721,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-windows-payload
+          name: hikarisub-windows${{ matrix.artifact_suffix }}-payload
           path: payload/HikariSub
 
       - name: Restore makensis cache
@@ -650,18 +757,19 @@ jobs:
         run: |
           set -euo pipefail
           packaging/windows/build-installer.sh \
-            --payload payload/HikariSub --version "$VERSION" --codebase qt \
+            --payload payload/HikariSub --version "$VERSION" --codebase qt --arch "${{ matrix.arch }}" \
             --icon assets/windows/HikariLargeIcon.ico --icon-header assets/windows/FileTypeIcons.h \
-            --out "dist/HikariSub-$VERSION-windows-x64-setup.exe" --work nsis-work
+            --out "dist/HikariSub-$VERSION-windows-${{ matrix.arch }}-setup.exe" --work nsis-work
 
       - name: Build the elevation rule test
+        if: matrix.arch == 'x64'
         run: HS_MAKENSIS="nsis-work/nsis-$(sed -n 's/^MAKENSIS_VERSION=//p' packaging/windows/tools.lock)/Bin/makensis" tests/packaging/windows/build-protected-test.sh nsis-work/protected-test.exe
 
       # 7-Zip can extract NSIS installers.
       - name: Check the installer contents
         run: |
           set -euo pipefail
-          setup="dist/HikariSub-$VERSION-windows-x64-setup.exe"
+          setup="dist/HikariSub-$VERSION-windows-${{ matrix.arch }}-setup.exe"
           7z x -y -onsis-check "$setup" > /dev/null
           (cd payload/HikariSub && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > payload.txt
           (cd nsis-check && find . -type f | sed 's|^\./||' | LC_ALL=C sort) |
@@ -677,10 +785,9 @@ jobs:
       - name: Make the portable zip
         run: |
           set -euo pipefail
-          # One HikariSub_x64 folder, the layout HikariSub legacy's zip has.
           mkdir -p zipstage
-          cp -a payload/HikariSub zipstage/HikariSub_x64
-          (cd zipstage && zip -qrX "../dist/HikariSub-$VERSION-windows-x64.zip" HikariSub_x64)
+          cp -a payload/HikariSub "zipstage/${{ matrix.zip_dir }}"
+          (cd zipstage && zip -qrX "../dist/HikariSub-$VERSION-windows-${{ matrix.arch }}.zip" "${{ matrix.zip_dir }}")
           for f in dist/*; do
             name=$(basename "$f")
             [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "bad asset name: $name"; exit 1; }
@@ -689,19 +796,27 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hikarisub-windows-installer
+          name: hikarisub-windows${{ matrix.artifact_suffix }}-installer
           path: |
-            dist/HikariSub-${{ needs.version.outputs.version }}-windows-x64-setup.exe
-            dist/HikariSub-${{ needs.version.outputs.version }}-windows-x64.zip
+            dist/HikariSub-${{ needs.version.outputs.version }}-windows-${{ matrix.arch }}-setup.exe
+            dist/HikariSub-${{ needs.version.outputs.version }}-windows-${{ matrix.arch }}.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
   symbols-check:
-    name: Windows symbols PostHog dry-run
+    name: Windows ${{ matrix.arch }} symbols PostHog dry-run
     needs: [version, stage]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            artifact_suffix: ''
+          - arch: arm64
+            artifact_suffix: '-arm64'
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -711,7 +826,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: hikarisub-windows-symbols
+          name: hikarisub-windows${{ matrix.artifact_suffix }}-symbols
           path: symbols-zip
 
       - name: Install unzip, zstd and binutils
@@ -740,7 +855,7 @@ jobs:
           set -euo pipefail
           chmod +x tools/crash/dwarf_reduce/target/release/dwarf-reduce
           mkdir -p symbols-check
-          unzip -q "symbols-zip/HikariSub-$VERSION-windows-x64-symbols.zip" -d symbols-check
+          unzip -q "symbols-zip/HikariSub-$VERSION-windows-${{ matrix.arch }}-symbols.zip" -d symbols-check
           test -f symbols-check/HikariSub.pdb
           test -f symbols-check/hikari-media-helper.pdb
           test -f symbols-check/hikari-plugin-host.pdb

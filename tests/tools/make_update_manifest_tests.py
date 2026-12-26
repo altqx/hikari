@@ -162,6 +162,30 @@ class ManifestTest(unittest.TestCase):
                              text)
         self.refused(run("--tag", "v0.1.0-beta.1", "--verify", self.path("none.json")), "cannot read")
 
+    def test_arm64_and_x64_packages_carry_platform_requirements(self):
+        version = "0.1.0-rc.1"
+        extra = (
+            f"HikariSub-{version}-windows-x64-setup.exe",
+            f"HikariSub-{version}-windows-x64.zip",
+            f"HikariSub-{version}-windows-arm64-setup.exe",
+            f"HikariSub-{version}-windows-arm64.zip",
+            f"hikarisub-{version}-linux-amd64.deb",
+            f"hikarisub-{version}-linux-x86_64.rpm",
+            f"hikarisub-{version}-linux-x86_64.tar.gz",
+            f"HikariSub-{version}-linux-aarch64.AppImage",
+            f"hikarisub-{version}-linux-arm64.deb",
+            f"hikarisub-{version}-linux-aarch64.rpm",
+            f"hikarisub-{version}-linux-aarch64.tar.gz",
+        )
+        manifest = self.made(version, extra=extra)
+        packages = manifest["packages"]
+        self.assertEqual(packages["nsis"]["min_os"], "10.0.17763")
+        self.assertEqual(packages["nsis-windows-arm64"]["min_os"], "10.0.22000")
+        self.assertEqual(packages["portable-windows-arm64"]["min_os"], "10.0.22000")
+        for key in ("appimage-linux-arm64", "deb-linux-arm64", "rpm-linux-arm64", "portable-linux-arm64"):
+            self.assertEqual(packages[key]["min_glibc"], "2.34")
+        self.assertEqual(len(packages), 12)
+
     def test_every_pitch_in_the_tree_is_valid(self):
         for path in glob.glob(os.path.join(TREE, "packaging", "offer", "*.json")):
             version = os.path.basename(path)[:-len(".json")]

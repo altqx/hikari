@@ -16,6 +16,9 @@ SCRIPT = os.path.join(TREE, "tools", "release", "make-ai-manifest.py")
 RUNTIME = "1.4.4-0123abcd"
 
 
+PLATFORMS = ("linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
+
+
 class AiManifestTest(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory()
@@ -36,7 +39,7 @@ class AiManifestTest(unittest.TestCase):
     def build(self, version, runtime=RUNTIME):
         folder = self.path(f"build-{version}")
         os.makedirs(folder, exist_ok=True)
-        names = [f"hikari-ai-{version}.zip"] + [f"hikari-ai-runtime-{runtime}-{p}.gz" for p in ("linux-x64", "windows-x64")]
+        names = [f"hikari-ai-{version}.zip"] + [f"hikari-ai-runtime-{runtime}-{p}.gz" for p in PLATFORMS]
         for name in names:
             with open(os.path.join(folder, name), "wb") as file:
                 file.write(f"stand-in {name} {version}".encode())
@@ -68,9 +71,24 @@ class AiManifestTest(unittest.TestCase):
         data = b"stand-in hikari-ai-1.0.0.zip 1.0.0"
         self.assertEqual(release["bundle"], {"name": "hikari-ai-1.0.0.zip", "size": len(data),
                                              "sha256": hashlib.sha256(data).hexdigest()})
-        self.assertEqual(sorted(manifest["runtimes"][RUNTIME]), ["linux-x64", "windows-x64"])
-        self.assertEqual(uploads, ["hikari-ai-1.0.0.zip", f"hikari-ai-runtime-{RUNTIME}-linux-x64.gz",
-                                   f"hikari-ai-runtime-{RUNTIME}-windows-x64.gz"])
+        self.assertEqual(sorted(manifest["runtimes"][RUNTIME]), sorted(PLATFORMS))
+        self.assertEqual(uploads, ["hikari-ai-1.0.0.zip"] + [f"hikari-ai-runtime-{RUNTIME}-{p}.gz" for p in PLATFORMS])
+
+    def test_adding_arm64_to_an_x64_only_published_runtime_uploads_only_missing_platforms(self):
+        first, _ = self.made("1.0.0")
+        x64_only = json.loads(json.dumps(first))
+        for p in ("linux-arm64", "windows-arm64"):
+            del x64_only["runtimes"][RUNTIME][p]
+        second, uploads = self.made("1.1.0", x64_only)
+        self.assertEqual(sorted(second["runtimes"][RUNTIME]), sorted(PLATFORMS))
+        self.assertEqual(
+            uploads,
+            [
+                "hikari-ai-1.1.0.zip",
+                f"hikari-ai-runtime-{RUNTIME}-linux-arm64.gz",
+                f"hikari-ai-runtime-{RUNTIME}-windows-arm64.gz",
+            ],
+        )
 
     def test_a_published_runtime_keeps_its_entry_and_is_not_uploaded_again(self):
         first, _ = self.made("1.0.0")
