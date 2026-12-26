@@ -134,6 +134,7 @@ pub struct ColumnLayout {
     widths: Vec<f32>,
     saved_widths: HashMap<GridColumn, f32>,
     fitted_widths: HashMap<GridColumn, f32>,
+    widths_gen: u64,
     qc_gutter_extra: f32,
     marks_gutter_extra: f32,
     karaoke_gutter_extra: f32,
@@ -154,6 +155,7 @@ impl ColumnLayout {
             widths: Vec::new(),
             saved_widths: HashMap::new(),
             fitted_widths: HashMap::new(),
+            widths_gen: 0,
             qc_gutter_extra: 0.0,
             marks_gutter_extra: 0.0,
             karaoke_gutter_extra: 0.0,
@@ -255,13 +257,19 @@ impl ColumnLayout {
         &self.saved_widths
     }
 
+    pub(crate) fn widths_generation(&self) -> u64 {
+        self.widths_gen
+    }
+
     /// Unsaved widths of fixed columns, already widened to fit their header labels.
     pub fn set_fitted_widths(&mut self, widths: HashMap<GridColumn, f32>) {
         self.fitted_widths = widths;
+        self.widths_gen = self.widths_gen.wrapping_add(1);
     }
 
     pub fn load_saved_widths(&mut self, widths: HashMap<GridColumn, f32>) {
         self.saved_widths = widths;
+        self.widths_gen = self.widths_gen.wrapping_add(1);
     }
 
     pub fn set_column_width(&mut self, col: GridColumn, width: f32) {
@@ -271,10 +279,12 @@ impl ColumnLayout {
             MIN_COLUMN_WIDTH
         };
         self.saved_widths.insert(col, width.max(min));
+        self.widths_gen = self.widths_gen.wrapping_add(1);
     }
 
     pub fn reset_column_width(&mut self, col: GridColumn) {
         self.saved_widths.remove(&col);
+        self.widths_gen = self.widths_gen.wrapping_add(1);
     }
 
     /// Recomputes visible columns, widths, scrollbar visibility, and clamped scroll offsets.

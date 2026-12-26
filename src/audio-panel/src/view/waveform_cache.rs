@@ -45,7 +45,7 @@ impl WaveformCacheKey {
 pub(super) struct WaveformCache {
     key: Option<WaveformCacheKey>,
     audio_ref: Option<Weak<DisplayAudio>>,
-    columns: WaveformColumns,
+    columns: Arc<WaveformColumns>,
     hits: u64,
     computations: u64,
 }
@@ -65,14 +65,14 @@ impl WaveformCache {
             self.hits += 1;
             return;
         }
-        self.columns = legacy_waveform(
+        self.columns = Arc::new(legacy_waveform(
             audio,
             view.position_sample(),
             view.width(),
             view.height(),
             view.samples(),
             view.scale(),
-        );
+        ));
         self.key = Some(key);
         self.audio_ref = Some(Arc::downgrade(audio));
         self.computations += 1;
@@ -82,10 +82,15 @@ impl WaveformCache {
         self.key = None;
         self.audio_ref = None;
         if !self.columns.min.is_empty() || !self.columns.peak.is_empty() {
-            self.columns = WaveformColumns::default();
+            self.columns = Arc::new(WaveformColumns::default());
         }
     }
 
+    pub(super) fn columns_arc(&self) -> &Arc<WaveformColumns> {
+        &self.columns
+    }
+
+    #[cfg(test)]
     pub(super) fn columns(&self) -> &WaveformColumns {
         &self.columns
     }

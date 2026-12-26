@@ -566,8 +566,40 @@ impl AudioPanelView {
         }
     }
 
-    fn store_level(&self, id: &'static str, value: i32, cx: &mut Context<Self>) {
+    fn store_level(&mut self, id: &'static str, value: i32, cx: &mut Context<Self>) {
+        self.pending_level_stores.retain(|(k, _)| *k != id);
         self.store_setting(id, SettingValue::Int(i64::from(value)), cx);
+    }
+
+    fn defer_store_level(&mut self, id: &'static str, value: i32, cx: &mut Context<Self>) {
+        if let Some(entry) = self.pending_level_stores.iter_mut().find(|(k, _)| *k == id) {
+            entry.1 = value;
+        } else {
+            self.pending_level_stores.push((id, value));
+        }
+        self.level_store_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(150))
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.level_store_task = None;
+                panel.flush_pending_level_stores(cx);
+            });
+        }));
+    }
+
+    pub(super) fn flush_pending_level_stores(&mut self, cx: &mut Context<Self>) {
+        if self.pending_level_stores.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.pending_level_stores);
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            settings.update(cx, |settings, cx| {
+                for (id, value) in pending {
+                    let _ = settings.set(id, SettingValue::Int(i64::from(value)), cx);
+                }
+            });
+        }
     }
 
     /// Stretches the waveform, keeping the point at `anchor` (0 to 1 across it) in place.
@@ -579,8 +611,16 @@ impl AudioPanelView {
         cx.notify();
     }
 
+    fn set_horizontal_zoom_live(&mut self, value: i32, anchor: f32, cx: &mut Context<Self>) {
+        self.audio_settings.horizontal_zoom = value;
+        self.view
+            .set_samples_percent(value, true, anchor, SCROLLBAR_THICKNESS);
+        self.defer_store_level(ids::AUDIO_HORIZONTAL_ZOOM, value, cx);
+        cx.notify();
+    }
+
     pub(super) fn set_vertical_zoom(&mut self, value: i32, cx: &mut Context<Self>) {
-        self.apply_vertical_zoom(value, cx);
+        self.apply_vertical_zoom(value, true, cx);
         if self.audio_settings.link {
             self.audio_settings.volume = value;
             self.store_level(ids::AUDIO_VOLUME, value, cx);
@@ -588,10 +628,23 @@ impl AudioPanelView {
         self.push_volume(cx);
     }
 
-    fn apply_vertical_zoom(&mut self, value: i32, cx: &mut Context<Self>) {
+    fn set_vertical_zoom_live(&mut self, value: i32, cx: &mut Context<Self>) {
+        self.apply_vertical_zoom(value, false, cx);
+        if self.audio_settings.link {
+            self.audio_settings.volume = value;
+            self.defer_store_level(ids::AUDIO_VOLUME, value, cx);
+        }
+        self.push_volume(cx);
+    }
+
+    fn apply_vertical_zoom(&mut self, value: i32, immediate_store: bool, cx: &mut Context<Self>) {
         self.audio_settings.vertical_zoom = value;
         self.view.set_scale(audio_scale_from_slider(value));
-        self.store_level(ids::AUDIO_VERTICAL_ZOOM, value, cx);
+        if immediate_store {
+            self.store_level(ids::AUDIO_VERTICAL_ZOOM, value, cx);
+        } else {
+            self.defer_store_level(ids::AUDIO_VERTICAL_ZOOM, value, cx);
+        }
         cx.notify();
     }
 
@@ -599,7 +652,7 @@ impl AudioPanelView {
         self.audio_settings.volume = value;
         self.store_level(ids::AUDIO_VOLUME, value, cx);
         if self.audio_settings.link {
-            self.apply_vertical_zoom(value, cx);
+            self.apply_vertical_zoom(value, true, cx);
         }
         self.push_volume(cx);
         cx.notify();
@@ -641,14 +694,14 @@ impl AudioPanelView {
             let step = whole_notches(&mut self.zoom_wheel_rest, rotation);
             if step != 0 {
                 let value = (self.audio_settings.vertical_zoom + step).clamp(1, 100);
-                self.set_vertical_zoom(value, cx);
+                self.set_vertical_zoom_live(value, cx);
             }
         } else if held.shift != self.audio_settings.wheel_default_to_zoom {
             let step = whole_notches(&mut self.zoom_wheel_rest, rotation);
             if step != 0 {
                 let along = (event.position.x - bounds.origin.x) / bounds.size.width;
                 let value = (self.audio_settings.horizontal_zoom - step).clamp(0, 100);
-                self.set_horizontal_zoom(value, along, cx);
+                self.set_horizontal_zoom_live(value, along, cx);
             }
         } else {
             let columns = -rotation * self.view.width() as f32 / 360.0;

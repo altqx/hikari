@@ -61,13 +61,7 @@ impl AudioPanelView {
             end_ms: self.selection_end_ms,
             modified: self.modified,
         };
-        let ints = |ms: &[i64]| -> Vec<i32> { ms.iter().map(|&ms| ms as i32).collect() };
-        let (keyframes, keyframe_snap) = self
-            .shared
-            .timeline
-            .lock()
-            .map(|tl| (ints(tl.keyframes_ms()), ints(tl.keyframe_snap_ms())))
-            .unwrap_or_default();
+        let (_, keyframes, keyframe_snap) = self.cached_keyframes();
         let (spans, active) = self.session_line_spans();
         let snap = AudioSnapContext {
             view: Some(&self.view),

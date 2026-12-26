@@ -91,6 +91,10 @@ fn points_to_px(points: f32) -> f32 {
     points * 4.0 / 3.0
 }
 
+pub(crate) fn shape_font_spec(font: AudioShapeFont) -> (f32, FontWeight) {
+    shape_font(font)
+}
+
 fn shape_font(font: AudioShapeFont) -> (f32, FontWeight) {
     match font {
         AudioShapeFont::Scale => (points_to_px(BASE_FONT_PT - 1.0), FontWeight::NORMAL),
@@ -556,6 +560,17 @@ fn shape_audio_line(
         }],
         None,
     )
+}
+
+pub(crate) fn paint_text_shape(
+    window: &mut Window,
+    cx: &mut App,
+    origin: Point<Pixels>,
+    shape: &AudioShape,
+    base_font: &Font,
+    cache: &mut AudioTextCache,
+) {
+    paint_text(window, cx, origin, shape, base_font, Some(cache));
 }
 
 fn paint_text(

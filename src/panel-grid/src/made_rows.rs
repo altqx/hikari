@@ -88,6 +88,10 @@ impl MadeLabel {
         self.width + LABEL_GAP
     }
 
+    pub(crate) fn width(&self) -> f32 {
+        self.width
+    }
+
     fn arrow_room(&self) -> f32 {
         self.folded.map_or(0.0, |_| LABEL_ARROW)
     }
@@ -162,11 +166,17 @@ pub(crate) struct MadeRuns {
     placed_for: Option<PlacedFor>,
     info: HashMap<LineId, MadeInfo>,
     words: HashMap<LineId, MadeWords>,
-    label_widths: HashMap<LineId, f32>,
+    pub(crate) label_widths: HashMap<LineId, f32>,
     unseen: BTreeSet<HssId>,
     slow: Arc<SlowSources>,
-    generation: u64,
+    pub(crate) generation: u64,
     cursor: Option<MadeRow>,
+}
+
+impl MadeRuns {
+    pub(crate) fn has_info(&self) -> bool {
+        !self.info.is_empty()
+    }
 }
 
 impl PlacedFor {
@@ -346,6 +356,7 @@ impl GridView {
             self.made.unseen = unseen;
             self.made.generation += 1;
             self.made.words.clear();
+            self.invalidate_prepared_rows();
             cx.notify();
         }
     }
@@ -354,6 +365,7 @@ impl GridView {
         if self.made.slow != slow {
             self.made.slow = slow;
             self.made.words.clear();
+            self.invalidate_prepared_rows();
             cx.notify();
         }
     }
@@ -848,9 +860,6 @@ impl GridView {
             });
             cells.push(self.fitted(key, shaped, room, look.font_size, ink, look));
         }
-        let geometry = self.layout.geometry;
-        let top =
-            geometry.header_height + proxy_row as f32 * geometry.row_height - self.layout.content_y;
         PreparedRow {
             text_indent,
             selected: current,
@@ -863,7 +872,7 @@ impl GridView {
                 0
             },
             cells,
-            ..PreparedRow::at(top, palette)
+            ..PreparedRow::at(palette)
         }
     }
 

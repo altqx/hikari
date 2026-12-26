@@ -315,6 +315,17 @@ impl VideoStageElement {
             generation: prev.generation,
         };
         let changed = next_without_gen != prev;
+        let geometry_changed = next_without_gen.script_width != prev.script_width
+            || next_without_gen.script_height != prev.script_height
+            || next_without_gen.video_width != prev.video_width
+            || next_without_gen.video_height != prev.video_height
+            || next_without_gen.sar_num != prev.sar_num
+            || next_without_gen.sar_den != prev.sar_den
+            || next_without_gen.stage_rect != prev.stage_rect
+            || next_without_gen.image_rect != prev.image_rect
+            || next_without_gen.zoom != prev.zoom
+            || next_without_gen.pan != prev.pan
+            || next_without_gen.scale_factor != prev.scale_factor;
         let viewport = if changed {
             VideoViewport {
                 generation: prev.generation.saturating_add(1),
@@ -334,14 +345,14 @@ impl VideoStageElement {
                 shared.fit_wanted = true;
             }
         }
-        (viewport, changed, stage_size)
+        (viewport, geometry_changed, stage_size)
     }
 }
 
 pub(crate) struct StagePrepaint {
     hitbox: Hitbox,
     viewport: VideoViewport,
-    viewport_changed: bool,
+    geometry_changed: bool,
     cursor: CursorStyle,
     cursor_hidden: bool,
 }
@@ -382,7 +393,7 @@ impl Element for VideoStageElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let (viewport, viewport_changed, _) = self.update_viewport(
+        let (viewport, geometry_changed, _) = self.update_viewport(
             bounds,
             window.scale_factor(),
             shown_script_resolution(self.input.shell, cx),
@@ -422,7 +433,7 @@ impl Element for VideoStageElement {
         StagePrepaint {
             hitbox,
             viewport,
-            viewport_changed,
+            geometry_changed,
             cursor,
             cursor_hidden,
         }
@@ -516,7 +527,7 @@ impl Element for VideoStageElement {
             ));
         }
 
-        if prepaint.viewport_changed
+        if prepaint.geometry_changed
             && let Some(source) = &self.input.source
         {
             source.on_viewport_changed(&viewport);
