@@ -947,7 +947,6 @@ dependencies = [
  "hikari-hss-generate",
  "hikari-hss-session",
  "hikari-subtitle",
- "sha2",
 ]
 
 [[package]]

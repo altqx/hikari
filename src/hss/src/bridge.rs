@@ -10,7 +10,7 @@ use libhss::{
 use std::sync::Arc;
 
 pub fn ass_event_to_line(event: &AssEvent, line_id: LineId) -> Line {
-    Line {
+    let mut line = Line {
         id: line_id,
         comment: event.comment,
         layer: IntField::canonical(event.layer),
@@ -26,6 +26,8 @@ pub fn ass_event_to_line(event: &AssEvent, line_id: LineId) -> Line {
         margin_vertical: IntField::canonical(event.margin_vertical),
         effect: event.effect.clone(),
         text: event.text.clone(),
+        unconfirmed: event.unconfirmed,
+        unparsed: event.unparsed,
         span: event.span,
         edited: event.edited,
         inserted: event.inserted,
@@ -37,12 +39,17 @@ pub fn ass_event_to_line(event: &AssEvent, line_id: LineId) -> Line {
         }
         .into(),
         ..Line::default()
-    }
-    .with_translation(event.translation.clone())
-    .with_extra(event.extra.clone())
+    };
+    line.set_outer_groups(event.outer_groups.clone());
+    line.set_extradata_ids(event.extradata_ids.clone());
+    line.set_generated_from(LineId(event.generated_from));
+    line.set_original_span(event.original_span);
+    line.set_translation(event.translation.clone());
+    line.set_extra(event.extra.clone());
+    line
 }
 
-pub fn line_view_to_ass_event_view<'a>(v: &LineView<'a>) -> AssEventView<'a> {
+pub(crate) fn line_view_to_ass_event_view<'a>(v: &LineView<'a>) -> AssEventView<'a> {
     AssEventView {
         comment: v.comment,
         layer: v.layer,
@@ -83,16 +90,19 @@ pub fn line_to_ass_event(line: &Line) -> AssEvent {
         visibility: line.visibility,
         group: line.group,
         outer_groups: line.outer_groups().to_vec(),
+        unconfirmed: line.unconfirmed,
         extradata_ids: line.extradata_ids().to_vec(),
         extra: line.extra().to_vec(),
+        generated_from: line.generated_from().0,
         span: line.span,
-        edited: line.edited,
+        original_span: line.original_span(),
+        unparsed: line.unparsed,
         inserted: line.inserted,
+        edited: line.edited,
         speaker: line.details.speaker.clone(),
         status: line.details.status,
         forced: line.details.forced,
         sound: line.details.sound,
-        ..AssEvent::default()
     }
 }
 

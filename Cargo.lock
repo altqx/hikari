@@ -4368,7 +4368,6 @@ dependencies = [
  "hikari-hss-session",
  "hikari-seams",
  "hikari-subtitle",
- "sha2 0.11.3",
 ]
 
 [[package]]

@@ -5,7 +5,7 @@ mod bridge;
 pub use bridge::{
     HssDocumentSubtitleExt, KaraokeBlockSubtitleExt, KaraokeSourcesSubtitleExt,
     LineBlockSubtitleExt, TemplateBlockSubtitleExt, ass_event_to_line,
-    generated_ass_line_from_line, line_to_ass_event, line_view_to_ass_event_view, section_body,
+    generated_ass_line_from_line, line_to_ass_event, section_body,
 };
 pub use libhss::{
     AssBlock, AssExtraDataEntry, AttachmentKind, BlockField, BlockKey, BlockMeta, CURRENT_ENGINE,
