@@ -22,8 +22,6 @@ getting-started-later-settings-general-language = Później: Ustawienia › Ogó
 
 getting-started-interface-language = Język interfejsu
 
-getting-started-this-window-switches-to-the = To okno przełącza się na wybrany język.
-
 getting-started-choose-what-to-bring-over = Wybierz, co przenieść
 
 getting-started-bring-over-your-old-settings = Przenieść dawne ustawienia?
@@ -74,15 +72,11 @@ getting-started-the-original-text-above-your = Tekst oryginalny nad tłumaczenie
 
 getting-started-audio-across-the-top-for = Audio na całej szerokości u góry, do timingu linijek na słuch.
 
-getting-started-backups-while-you-work-and = Kopie zapasowe w trakcie pracy oraz sprawdzanie tekstu w edytorze linijki.
-
 getting-started-a-large-video-with-the = Duże wideo z narzędziami wizualnymi i panelem Style.
 
 getting-started-the-template-editor-beside-the = Edytor szablonów obok wideo, audio w trybie karaoke.
 
 getting-started-video-and-audio = Wideo i audio
-
-getting-started-how-subtitles-are-drawn-on = Jak napisy są rysowane na wideo i dokąd trafia dźwięk.
 
 getting-started-later-settings-video-and-settings = Później: Ustawienia › Wideo i Ustawienia › Audio
 
@@ -125,10 +119,6 @@ getting-started-step-of-edee6b0e = Krok { $arg1 } z { $arg2 }, { $arg3 }
 getting-started-current = bieżący
 
 getting-started-done = ukończony
-
-getting-started-skip-setup-keeps-hikarisub-s = Pominięcie konfiguracji zachowuje domyślne ustawienia HikariSub.
-
-getting-started-this-window-changes-as-you = To okno zmienia się wraz z Twoim wyborem.
 
 getting-started-high-contrast = Wysoki kontrast
 
@@ -187,8 +177,6 @@ getting-started-no-ai-menus-panels-or = Bez menu, paneli i pobrań AI. Nic o Two
 getting-started-turn-ai-on = Włącz AI
 
 getting-started-hikarisub-downloads-the-ai-component = HikariSub pobierze składnik AI raz, po Zakończ. Dostawcę dodasz lub do agenta zalogujesz się w Ustawienia › AI.
-
-getting-started-which-versions-hikarisub-offers-you = Które wersje HikariSub Ci proponuje, czy sam ich szuka i czy wysyła anonimowe dane o użytkowaniu.
 
 getting-started-later-settings-updates-and-privacy = Później: Ustawienia › Aktualizacje i prywatność
 

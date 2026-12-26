@@ -220,8 +220,6 @@ export-hide-steps = Hide steps
 
 export-show-steps = Show steps
 
-export-writes-the-document-as-it = Exports the document unchanged.
-
 export-hidden-by-the-project-s = Hidden by the project’s recipe of the same name
 
 export-save-recipe-cfd621c9 = Save recipe…

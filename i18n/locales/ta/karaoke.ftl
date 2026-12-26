@@ -112,8 +112,6 @@ karaoke-use-the-suggestion = பரிந்துரையைப் பயன�
 
 karaoke-choose-two-different-styles = இரண்டு வெவ்வேறு பாணிகளைத் தேர்வுசெய்யவும்.
 
-karaoke-pairs-of-romaji-and-kanji = ரோமாஜி மற்றும் காஞ்சி வரிகளின் இணைகள் இங்கே தோன்றும்.
-
 karaoke-no-karaoke-lines-in = “{ $arg1 }” இல் கரோக்கி வரிகள் இல்லை
 
 karaoke-the-document-has-no-styles = ஆவணத்தில் பாணிகள் இல்லை.
@@ -131,8 +129,6 @@ karaoke-no-kanji-line-31fea5a6 = காஞ்சி வரி இல்லை
 karaoke-no-romaji-line-000a377e = ரோமாஜி வரி இல்லை
 
 karaoke-of-groups = { $arg2 } குழுக்களில் { $arg1 }
-
-karaoke-a-pair-s-syllables-and = ஒரு இணையின் அசைகளும் அவற்றின் காஞ்சியும் இங்கே தோன்றும்.
 
 karaoke-choose-the-romaji-and-kanji = ரோமாஜி மற்றும் காஞ்சி பாணிகளைத் தேர்வுசெய்யவும்
 

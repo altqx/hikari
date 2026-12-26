@@ -22,8 +22,6 @@ getting-started-later-settings-general-language = 나중에: 설정 › 일반 �
 
 getting-started-interface-language = 인터페이스 언어
 
-getting-started-this-window-switches-to-the = 이 창은 선택한 언어로 바뀝니다.
-
 getting-started-choose-what-to-bring-over = 가져올 항목 선택
 
 getting-started-bring-over-your-old-settings = 이전 설정을 가져오시겠습니까?
@@ -74,15 +72,11 @@ getting-started-the-original-text-above-your = 번역 모드를 켜고 번역문
 
 getting-started-audio-across-the-top-for = 위쪽에 소리를 가로로 놓고 귀로 들으며 줄 타이밍을 맞춥니다.
 
-getting-started-backups-while-you-work-and = 작업 중 백업과 줄 편집기 글자 검사를 설정합니다.
-
 getting-started-a-large-video-with-the = 큰 영상 화면에 시각 도구와 스타일 패널을 함께 둡니다.
 
 getting-started-the-template-editor-beside-the = 영상 옆에 템플릿 편집기를 두고 소리는 노래방 모드로 표시합니다.
 
 getting-started-video-and-audio = 영상 및 소리
-
-getting-started-how-subtitles-are-drawn-on = 영상에 자막을 그리는 방식과 소리를 출력할 장치를 정합니다.
 
 getting-started-later-settings-video-and-settings = 나중에: 설정 › 영상, 설정 › 소리
 
@@ -125,10 +119,6 @@ getting-started-step-of-edee6b0e = { $arg2 }단계 중 { $arg1 }단계, { $arg3 
 getting-started-current = 현재
 
 getting-started-done = 완료
-
-getting-started-skip-setup-keeps-hikarisub-s = 설정을 건너뛰면 HikariSub 기본값을 사용합니다.
-
-getting-started-this-window-changes-as-you = 선택하는 대로 이 창이 바뀝니다.
 
 getting-started-high-contrast = 고대비
 
@@ -187,8 +177,6 @@ getting-started-no-ai-menus-panels-or = AI 메뉴, 패널, 다운로드가 없�
 getting-started-turn-ai-on = AI 켜기
 
 getting-started-hikarisub-downloads-the-ai-component = 마침 후에 HikariSub가 AI 구성 요소를 한 번 내려받습니다. 제공자 추가나 에이전트 로그인은 설정 › AI에서 합니다.
-
-getting-started-which-versions-hikarisub-offers-you = HikariSub이 제공할 버전, 스스로 업데이트를 확인할지, 익명 사용 데이터를 보낼지 정합니다.
 
 getting-started-later-settings-updates-and-privacy = 나중에: 설정 › 업데이트 및 개인정보
 

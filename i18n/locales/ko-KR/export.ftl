@@ -190,8 +190,6 @@ export-hide-steps = 단계 숨김
 
 export-show-steps = 단계 표시
 
-export-writes-the-document-as-it = 문서를 있는 그대로 내보냅니다.
-
 export-hidden-by-the-project-s = 이름이 같은 프로젝트 레시피에 가려짐
 
 export-save-recipe-cfd621c9 = 레시피 저장…

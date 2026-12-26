@@ -104,8 +104,6 @@ karaoke-use-the-suggestion = ใช้คำแนะนำ
 
 karaoke-choose-two-different-styles = เลือกสไตล์สองแบบที่ต่างกัน
 
-karaoke-pairs-of-romaji-and-kanji = คู่บรรทัดโรมาจิและคันจิจะแสดงที่นี่
-
 karaoke-no-karaoke-lines-in = ไม่มีบรรทัดคาราโอเกะใน “{ $arg1 }”
 
 karaoke-the-document-has-no-styles = เอกสารไม่มีสไตล์
@@ -123,8 +121,6 @@ karaoke-no-kanji-line-31fea5a6 = ไม่มีบรรทัดคันจ�
 karaoke-no-romaji-line-000a377e = ไม่มีบรรทัดโรมาจิ
 
 karaoke-of-groups = { $arg1 } จาก { $arg2 } กลุ่ม
-
-karaoke-a-pair-s-syllables-and = พยางค์ของคู่และคันจิของพยางค์จะแสดงที่นี่
 
 karaoke-choose-the-romaji-and-kanji = เลือกสไตล์โรมาจิและคันจิ
 

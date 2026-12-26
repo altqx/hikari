@@ -206,8 +206,6 @@ export-hide-steps = படிகளை மறை
 
 export-show-steps = படிகளைக் காட்டு
 
-export-writes-the-document-as-it = ஆவணத்தை உள்ளபடியே எழுதுகிறது.
-
 export-hidden-by-the-project-s = அதே பெயருள்ள திட்டப்பணிச் செய்முறையால் மறைக்கப்பட்டது
 
 export-save-recipe-cfd621c9 = செய்முறையைச் சேமி…

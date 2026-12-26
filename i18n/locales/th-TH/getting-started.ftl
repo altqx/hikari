@@ -22,8 +22,6 @@ getting-started-later-settings-general-language = ภายหลัง: กา�
 
 getting-started-interface-language = ภาษาของอินเทอร์เฟซ
 
-getting-started-this-window-switches-to-the = หน้าต่างนี้จะเปลี่ยนเป็นภาษาที่คุณเลือก
-
 getting-started-choose-what-to-bring-over = เลือกสิ่งที่จะนำมาใช้
 
 getting-started-bring-over-your-old-settings = นำการตั้งค่าเดิมของคุณมาใช้หรือไม่?
@@ -74,15 +72,11 @@ getting-started-the-original-text-above-your = ข้อความต้นฉ
 
 getting-started-audio-across-the-top-for = เสียงเต็มความกว้างด้านบน สำหรับจัดเวลาบรรทัดด้วยการฟัง
 
-getting-started-backups-while-you-work-and = การสำรองข้อมูลระหว่างทำงาน และการตรวจข้อความในตัวแก้ไขบรรทัด
-
 getting-started-a-large-video-with-the = วิดีโอขนาดใหญ่พร้อมเครื่องมือภาพและแผงสไตล์
 
 getting-started-the-template-editor-beside-the = ตัวแก้ไขเทมเพลตอยู่ข้างวิดีโอ และเสียงอยู่ในโหมดคาราโอเกะ
 
 getting-started-video-and-audio = วิดีโอและเสียง
-
-getting-started-how-subtitles-are-drawn-on = วิธีวาดคำบรรยายบนวิดีโอ และอุปกรณ์ที่ใช้เล่นเสียง
 
 getting-started-later-settings-video-and-settings = ภายหลัง: การตั้งค่า › วิดีโอ และ การตั้งค่า › เสียง
 
@@ -125,10 +119,6 @@ getting-started-step-of-edee6b0e = ขั้นที่ { $arg1 } จาก { $
 getting-started-current = ปัจจุบัน
 
 getting-started-done = เสร็จแล้ว
-
-getting-started-skip-setup-keeps-hikarisub-s = ข้ามการตั้งค่าจะใช้ค่าเริ่มต้นของ HikariSub
-
-getting-started-this-window-changes-as-you = หน้าต่างนี้จะเปลี่ยนไปตามที่คุณเลือก
 
 getting-started-high-contrast = คอนทราสต์สูง
 
@@ -187,8 +177,6 @@ getting-started-no-ai-menus-panels-or = ไม่มีเมนู แผง �
 getting-started-turn-ai-on = เปิด AI
 
 getting-started-hikarisub-downloads-the-ai-component = HikariSub จะดาวน์โหลดส่วนประกอบ AI ครั้งเดียวหลังเสร็จสิ้น คุณเพิ่มผู้ให้บริการหรือลงชื่อเข้าใช้เอเจนต์ได้ใน การตั้งค่า › AI
-
-getting-started-which-versions-hikarisub-offers-you = เวอร์ชันที่ HikariSub เสนอให้คุณ การตรวจหาเวอร์ชันใหม่เอง และการส่งข้อมูลการใช้งานแบบไม่ระบุตัวตน
 
 getting-started-later-settings-updates-and-privacy = ภายหลัง: การตั้งค่า › การอัปเดตและความเป็นส่วนตัว
 

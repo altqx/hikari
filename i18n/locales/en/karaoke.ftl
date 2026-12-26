@@ -112,8 +112,6 @@ karaoke-use-the-suggestion = Use the suggestion
 
 karaoke-choose-two-different-styles = Choose two different styles.
 
-karaoke-pairs-of-romaji-and-kanji = Paired romaji and kanji lines appear here.
-
 karaoke-no-karaoke-lines-in = No karaoke lines in “{ $arg1 }”
 
 karaoke-the-document-has-no-styles = The document has no styles.
@@ -131,8 +129,6 @@ karaoke-no-kanji-line-31fea5a6 = no kanji line
 karaoke-no-romaji-line-000a377e = no romaji line
 
 karaoke-of-groups = { $arg1 } of { $arg2 } groups
-
-karaoke-a-pair-s-syllables-and = Syllables and kanji for the selected pair appear here.
 
 karaoke-choose-the-romaji-and-kanji = Choose the romaji and kanji styles
 
