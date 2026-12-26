@@ -44,7 +44,7 @@ time-shift-leave-as-they-are = Pozostaw bez zmian
 
 time-shift-fix-overlaps = Popraw nakładanie
 
-time-shift-recalculate-from-text-length = Przelicz z długości tekstu
+time-shift-recalculate-from-text-length = Przelicz na podstawie długości tekstu
 
 time-shift-move-tag-times-too = Przesuń także czasy tagów ({ $arg1 }, { $arg2 }, { $arg3 })
 
@@ -111,7 +111,7 @@ time-shift-gap-s-closed =
 
 time-shift-snapped =
     { $count ->
-        [one] { $count } przyklejony
+        [one] { $count } przyklejona
         [few] { $count } przyklejone
        *[other] { $count } przyklejonych
     }
@@ -146,7 +146,7 @@ time-shift-more-line-s-change =
        *[other] Zmienia się jeszcze { $count } linijek.
     }
 
-time-shift-one-undo-step = Jeden krok cofania: “{ $arg1 }”
+time-shift-one-undo-step = Jeden krok cofania: „{ $arg1 }”
 
 time-shift-timing-postprocessor = Postprocesor timingu
 
@@ -158,7 +158,7 @@ time-shift-all-lines = Wszystkie linijki
 
 time-shift-selected-lines = Zaznaczone linijki
 
-time-shift-selected-line-and-below = Zaznaczona linijka i niżej
+time-shift-selected-line-and-below = Zaznaczona linijka i poniżej
 
 time-shift-starting-at-or-after-the = Zaczynające się w zaznaczeniu lub po nim
 
@@ -172,7 +172,7 @@ time-shift-ms = { $arg1 } ms
 
 time-shift-back = Wstecz
 
-time-shift-the-rules-need-a-video = Reguły wymagają wideo.
+time-shift-the-rules-need-a-video = Te reguły wymagają wideo.
 
 time-shift-lead-in-9ffdea16 = Wstęp
 
@@ -184,9 +184,9 @@ time-shift-end-later-by = Zakończ później o
 
 time-shift-close-small-gaps = Zamykaj małe przerwy
 
-time-shift-start-back-to-the-previous = Cofnij początek do poprzedniego końca, jeśli w granicach
+time-shift-start-back-to-the-previous = Cofnij początek do poprzedniego końca, jeśli w zakresie
 
-time-shift-end-on-to-the-next = Przedłuż koniec do następnego początku, jeśli w granicach
+time-shift-end-on-to-the-next = Przedłuż koniec do następnego początku, jeśli w zakresie
 
 time-shift-both-gap-limits-are-0 = Oba limity przerw wynoszą 0 ms. Zwiększ jeden, aby zamykać przerwy.
 
@@ -194,17 +194,17 @@ time-shift-before = przed
 
 time-shift-after = po
 
-time-shift-start-within = Początek w granicach
+time-shift-start-within = Początek w zakresie
 
-time-shift-start-within-before = Początek w granicach, przed
+time-shift-start-within-before = Początek w zakresie, przed
 
-time-shift-start-within-after = Początek w granicach, po
+time-shift-start-within-after = Początek w zakresie, po
 
-time-shift-end-within = Koniec w granicach
+time-shift-end-within = Koniec w zakresie
 
-time-shift-end-within-before = Koniec w granicach, przed
+time-shift-end-within-before = Koniec w zakresie, przed
 
-time-shift-end-within-after = Koniec w granicach, po
+time-shift-end-within-after = Koniec w zakresie, po
 
 time-shift-needs-keyframes = Wymaga klatek kluczowych.
 
@@ -229,7 +229,7 @@ time-shift-snap-to-keyframes = Przyklejaj do klatek kluczowych
 
 time-shift-no-document-open = Brak otwartego dokumentu
 
-time-shift-no-styles-selected-for-time = Nie wybrano stylów do przesunięcia
+time-shift-no-styles-selected-for-time = Nie wybrano stylów do przesuwania czasów
 
 time-shift-no-lines-selected-for-shifting = Nie zaznaczono linijek do przesunięcia
 
@@ -241,9 +241,19 @@ time-shift-the-times-could-not-be = Nie udało się przesunąć czasów.
 
 time-shift-timing-default = { $arg1 } (domyślny dla Timingu)
 
+time-shift-move-preset = Przenieś preset
+
+time-shift-copy-preset = Kopiuj preset
+
+time-shift-the-project-already-has-a = Projekt ma już preset o nazwie „{ $arg1 }”.
+
+time-shift-you-already-have-a-preset = Masz już preset o nazwie „{ $arg1 }”.
+
+time-shift-copy = Kopiuj
+
 time-shift-delete-preset-949189bf = Usuń preset
 
-time-shift-delete-the-preset = Usunąć preset “{ $arg1 }”?
+time-shift-delete-the-preset = Usunąć preset „{ $arg1 }”?
 
 time-shift-delete = Usuń
 
@@ -253,7 +263,13 @@ time-shift-preset-ab12586e = Preset
 
 time-shift-preset-a24d0f5e = Preset: { $arg1 }
 
-time-shift-last-used = ostatnio użyte
+time-shift-last-used = ostatnio użyty
+
+time-shift-hidden-by-the-project-s-ac978967 = { $arg1 }, ukryty przez kopię projektu
+
+time-shift-hidden-by-the-project-s-e3b6cf8d = Ukryty przez kopię projektu
+
+time-shift-this-project = Ten projekt
 
 time-shift-yours = Twoje
 
@@ -267,6 +283,10 @@ time-shift-move-to-yours = Przenieś do Twoich
 
 time-shift-delete-preset-224b8dc3 = Usuń preset…
 
+time-shift-copy-to-project = Kopiuj do projektu
+
+time-shift-move-to-project = Przenieś do projektu
+
 time-shift-use-in-the-timing-layout = Używaj w układzie Timing
 
 time-shift-rename-preset-605ff22e = Zmień nazwę presetu
@@ -275,9 +295,9 @@ time-shift-save-as-preset-07add15d = Zapisz jako preset
 
 time-shift-preset-name = Nazwa presetu
 
-time-shift-a-preset-named-exists-saving = Preset o nazwie “{ $arg1 }” już istnieje. Zapisanie go zastąpi.
+time-shift-a-preset-named-exists-saving = Preset „{ $arg1 }” już istnieje. Zapisanie go zastąpi.
 
-time-shift-replace = Zamień
+time-shift-replace = Zastąp
 
 time-shift-rename = Zmień nazwę
 
@@ -285,4 +305,77 @@ time-shift-save = Zapisz
 
 time-shift-centre-times-within-frames = Wyśrodkuj czasy w klatkach
 
-time-shift-times-were-not-centred-within = Czasy nie zostały wyśrodkowane w klatkach: nie otwarto wideo
+time-shift-times-were-not-centred-within = Nie można wyśrodkować czasów w klatkach: nie otwarto wideo
+
+time-shift-already-on-a-keyframe = Już na klatce kluczowej.
+
+time-shift-snapped-to-the-keyframe-frame-10666a16 =
+    { $count ->
+        [one] Przyklejono do klatki kluczowej { $count } klatkę wcześniej.
+        [few] Przyklejono do klatki kluczowej { $count } klatki wcześniej.
+       *[other] Przyklejono do klatki kluczowej { $count } klatek wcześniej.
+    }
+
+time-shift-snapped-to-the-keyframe-frame-9faeaa2d =
+    { $count ->
+        [one] Przyklejono do klatki kluczowej { $count } klatkę później.
+        [few] Przyklejono do klatki kluczowej { $count } klatki później.
+       *[other] Przyklejono do klatki kluczowej { $count } klatek później.
+    }
+
+time-shift-lead-in-of-ms-linked = Wstęp { $arg1 } ms, połączono z poprzednią linijką.
+
+time-shift-lead-in-of-ms = Wstęp { $arg1 } ms.
+
+time-shift-lead-out-of-ms = Zakończenie { $arg1 } ms.
+
+time-shift-no-rule-applies = Żadna reguła nie ma zastosowania.
+
+time-shift-linked-it-ended-ms-before = Połączono: poprzednia linijka skończyła się { $arg1 } ms wcześniej.
+
+time-shift-linked-it-overlapped-this-line = Połączono: poprzednia linijka nakładała się o { $arg1 } ms.
+
+time-shift-no-more-lines-accepted-skipped = Koniec linijek. Zaakceptowano: { $arg1 }, pominięto: { $arg2 }.
+
+time-shift-select-a-line-to-time = Zaznacz linijkę do timingu.
+
+time-shift-line-of = Linijka { $arg1 } z { $arg2 }
+
+time-shift-now = Obecnie
+
+time-shift-suggested = Sugestia
+
+time-shift-why = Powód
+
+time-shift-suggested-start = Sugerowany początek
+
+time-shift-suggested-end = Sugerowany koniec
+
+time-shift-previous-end = Poprzedni koniec
+
+time-shift-accept = Zaakceptuj
+
+time-shift-accept-enter = Zaakceptuj (Enter)
+
+time-shift-done = Gotowe
+
+time-shift-change = Zmień
+
+time-shift-change-the-suggested-times-alt = Zmień sugerowane czasy (Alt+C)
+
+time-shift-skip = Pomiń
+
+time-shift-skip-this-line-alt-s = Pomiń tę linijkę (Alt+S)
+
+time-shift-accepted-skipped-each-accepted-line = Zaakceptowano: { $arg1 }, pominięto: { $arg2 }. Każda zaakceptowana linijka to jeden krok cofania.
+
+time-shift-join-lines-that-overlap-by = Łącz linijki nakładające się maksymalnie o
+
+time-shift-overlap-closed = nakładanie zamknięte
+
+time-shift-overlap-s-closed =
+    { $count ->
+        [one] { $count } nakładanie zamknięte
+        [few] { $count } nakładania zamknięte
+       *[other] { $count } nakładań zamkniętych
+    }

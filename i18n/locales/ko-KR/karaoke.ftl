@@ -8,15 +8,15 @@ karaoke-a-karaoke-tag-has-no = 노래방 태그에 길이가 없거나 재정의
 
 karaoke-not-read-by-the-audio = 소리 편집기가 읽지 않음
 
-karaoke-no-karaoke-tag-s-duration = 길이가 \k50처럼 숫자로 시작하는 노래방 태그가 없어 소리 편집기가 줄을 새로 분할합니다
+karaoke-no-karaoke-tag-s-duration = 숫자 길이로 시작하는 노래방 태그(예: \k50)가 없어 소리 편집기가 줄을 다시 분할합니다
 
 karaoke-other-syllables-in-the-audio = 소리 편집기의 다른 음절
 
-karaoke-the-audio-editor-splits-at = 소리 편집기는 모든 \k 태그에서 분할하고 숫자를 자체 방식으로 읽으므로, \keep, \kfo50, \k(50) 같은 태그에서는 재생과 다른 음절이 나옵니다
+karaoke-the-audio-editor-splits-at = 소리 편집기는 모든 \k 태그에서 분할하고 길이를 다르게 해석하므로 \keep, \kfo50, \k(50) 같은 태그는 재생과 일치하지 않습니다
 
 karaoke-syllables-don-t-match-the = 음절이 줄과 맞지 않음
 
-karaoke-the-syllables-last-s-the = 음절 길이는 { $arg1 }초, 줄 길이는 { $arg2 }초입니다
+karaoke-the-syllables-last-s-the = 음절 합계는 { $arg1 }초, 줄 길이는 { $arg2 }초입니다
 
 karaoke-zero-length-syllable = 길이가 0인 음절
 
@@ -32,11 +32,15 @@ karaoke-check = 검사
 
 karaoke-detail = 세부 정보
 
-karaoke-line-f27821f9 = 줄 { $arg1 }: { $arg2 }. { $arg3 }
+karaoke-line-f27821f9 = { $arg1 }번 줄: { $arg2 }. { $arg3 }
 
 karaoke-1-more-problem-not-listed = 표시되지 않은 문제가 1개 더 있습니다. 이 문제를 고친 뒤 다시 검사하십시오
 
-karaoke-more-problems-not-listed-fix = 표시되지 않은 문제가 { $count }개 더 있습니다. 이 문제들을 고친 뒤 다시 검사하십시오
+karaoke-more-problems-not-listed-fix =
+    { $count ->
+        [0] 표시되지 않은 문제가 없습니다
+       *[other] 표시되지 않은 문제가 { $count }개 더 있습니다. 이 문제를 고친 뒤 다시 검사하십시오
+    }
 
 karaoke-re-check = 다시 검사
 
@@ -48,9 +52,13 @@ karaoke-the-kanji-timing-could-not = 한자 타이밍을 적용하지 못했습�
 
 karaoke-the-subtitles-are-read-only = 자막이 읽기 전용입니다.
 
-karaoke-apply-the-kanji-timing-of = 줄 { $count }개의 한자 타이밍을 적용하시겠습니까?
+karaoke-apply-the-kanji-timing-of =
+    { $count ->
+        [0] 적용할 한자 타이밍이 없습니다.
+       *[other] { $count }줄의 한자 타이밍을 적용하시겠습니까?
+    }
 
-karaoke-they-are-done-but-not = 작업은 끝났지만 아직 자막에 반영되지 않았습니다.
+karaoke-they-are-done-but-not = 타이밍은 끝났지만 아직 자막에 반영되지 않았습니다.
 
 karaoke-apply = 적용
 
@@ -84,13 +92,13 @@ karaoke-suggest-groupings = 그룹 제안
 
 karaoke-multi-highlight = 다중 강조 (#)
 
-karaoke-write-each-further-syllable-of = 템플릿 실행기의 다중 효과를 위해 그룹의 두 번째 이후 음절을 # 음절로 씁니다
+karaoke-write-each-further-syllable-of = 다중 강조 템플릿을 위해 그룹의 추가 음절을 # 음절로 기록합니다
 
 karaoke-furigana = 후리가나
 
-karaoke-write-each-kanji-s-reading = 로마자로 부르는 대로 각 한자 뒤에 읽는 법을 씁니다 (漢|かん)
+karaoke-write-each-kanji-s-reading = 로마자에서 가져온 각 한자의 읽는 법을 추가합니다 (漢|かん)
 
-karaoke-no-reading-dictionary-readings-come = 읽는 법 사전이 없습니다. 읽는 법은 로마자에서만 가져옵니다.
+karaoke-no-reading-dictionary-readings-come = 불러온 읽는 법 사전이 없습니다. 읽는 법은 로마자에서만 가져옵니다.
 
 karaoke-dictionary = 사전: { $arg1 }
 
@@ -130,9 +138,9 @@ karaoke-s = { $arg1 }초
 
 karaoke-groups = 그룹
 
-karaoke-up-and-down-syllables-right = 위/아래: 음절. 오른쪽/왼쪽: 한자. Enter는 연결, Backspace는 연결 해제.
+karaoke-up-and-down-syllables-right = 위/아래: 음절. 오른쪽/왼쪽: 한자. Enter로 연결, Backspace로 연결 해제합니다.
 
-karaoke-has-no-kanji-left-enter = “{ $arg1 }”에 남은 한자가 없습니다. Enter를 누르면 단독으로 연결하고(빈 그룹), Backspace를 누르면 앞 그룹을 다시 열어 ↑로 이 음절을 넣을 수 있습니다.
+karaoke-has-no-kanji-left-enter = “{ $arg1 }”에 남은 한자가 없습니다. Enter를 눌러 빈 그룹으로 연결하거나, Backspace로 이전 그룹을 다시 열어 ↑로 추가하십시오.
 
 karaoke-click-a-kanji-the-current = 한자를 클릭하면 현재 그룹이 그 한자에서 끝납니다. 음절을 클릭하면 그 로마자에서 끝납니다.
 

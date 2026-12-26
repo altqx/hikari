@@ -4,19 +4,19 @@ karaoke-syllables = Sylaby { $arg1 }
 
 karaoke-unclosed-syllable = Niezamknięta sylaba
 
-karaoke-a-karaoke-tag-has-no = Tag karaoke nie ma czasu trwania albo jego blok tagów nigdy się nie zamyka
+karaoke-a-karaoke-tag-has-no = Tag karaoke nie ma czasu trwania albo ma niezamknięty blok tagów
 
 karaoke-not-read-by-the-audio = Nieodczytywane przez edytor audio
 
-karaoke-no-karaoke-tag-s-duration = Czas żadnego tagu karaoke nie zaczyna się od cyfry, jak w \k50, więc edytor audio dzieli linijkę od nowa
+karaoke-no-karaoke-tag-s-duration = Żaden tag karaoke nie zaczyna się od liczbowego czasu trwania (np. \k50), więc edytor audio dzieli linijkę od nowa
 
 karaoke-other-syllables-in-the-audio = Inne sylaby w edytorze audio
 
-karaoke-the-audio-editor-splits-at = Edytor audio dzieli tekst przy każdym tagu \k i odczytuje jego liczbę po swojemu, więc tag taki jak \keep, \kfo50 czy \k(50) daje w nim inne sylaby niż przy odtwarzaniu
+karaoke-the-audio-editor-splits-at = Edytor audio dzieli przy każdym tagu \k i inaczej odczytuje jego czas trwania, więc tagi takie jak \keep, \kfo50 czy \k(50) nie będą zgodne z odtwarzaniem
 
 karaoke-syllables-don-t-match-the = Sylaby nie pasują do linijki
 
-karaoke-the-syllables-last-s-the = Sylaby trwają { $arg1 } s; linijka trwa { $arg2 } s
+karaoke-the-syllables-last-s-the = Sylaby trwają łącznie { $arg1 } s; linijka trwa { $arg2 } s
 
 karaoke-zero-length-syllable = Sylaba o zerowej długości
 
@@ -55,12 +55,12 @@ karaoke-the-subtitles-are-read-only = Napisy są tylko do odczytu.
 
 karaoke-apply-the-kanji-timing-of =
     { $count ->
-        [one] Zastosować timing kanji { $count } linijki?
-        [few] Zastosować timing kanji { $count } linijek?
-       *[other] Zastosować timing kanji { $count } linijek?
+        [one] Zastosować timing kanji dla { $count } linijki?
+        [few] Zastosować timing kanji dla { $count } linijek?
+       *[other] Zastosować timing kanji dla { $count } linijek?
     }
 
-karaoke-they-are-done-but-not = Są gotowe, ale jeszcze nie trafiły do napisów.
+karaoke-they-are-done-but-not = Te linijki mają już timing, ale nie zostały jeszcze zapisane w napisach.
 
 karaoke-apply = Zastosuj
 
@@ -94,13 +94,13 @@ karaoke-suggest-groupings = Zaproponuj grupy
 
 karaoke-multi-highlight = Wielokrotne podświetlenie (#)
 
-karaoke-write-each-further-syllable-of = Zapisuje każdą kolejną sylabę grupy jako sylabę #, na potrzeby efektów multi w templaterze
+karaoke-write-each-further-syllable-of = Zapisuj kolejne sylaby w grupie jako sylaby # dla szablonów wielokrotnego podświetlenia
 
 karaoke-furigana = Furigana
 
-karaoke-write-each-kanji-s-reading = Zapisuje czytanie każdego kanji po nim (漢|かん), tak jak śpiewa je romaji
+karaoke-write-each-kanji-s-reading = Dodawaj czytanie każdego kanji z romaji (漢|かん)
 
-karaoke-no-reading-dictionary-readings-come = Brak słownika czytań: czytania pochodzą tylko z romaji.
+karaoke-no-reading-dictionary-readings-come = Brak słownika czytań; czytania pochodzą tylko z romaji.
 
 karaoke-dictionary = Słownik: { $arg1 }
 
@@ -114,7 +114,7 @@ karaoke-use-the-suggestion = Użyj sugestii
 
 karaoke-choose-two-different-styles = Wybierz dwa różne style.
 
-karaoke-no-karaoke-lines-in = Brak linijek karaoke w “{ $arg1 }”
+karaoke-no-karaoke-lines-in = Brak linijek karaoke w „{ $arg1 }”
 
 karaoke-the-document-has-no-styles = Dokument nie ma stylów.
 
@@ -142,9 +142,9 @@ karaoke-groups = Grupy
 
 karaoke-up-and-down-syllables-right = W górę i w dół: sylaby. W prawo i w lewo: kanji. Enter łączy, Backspace rozłącza.
 
-karaoke-has-no-kanji-left-enter = Sylabie “{ $arg1 }” nie zostały już żadne kanji. Enter łączy ją samodzielnie (pusta grupa); Backspace ponownie otwiera poprzednią grupę, do której ↑ ją dołącza.
+karaoke-has-no-kanji-left-enter = Nie zostało już żadne kanji dla „{ $arg1 }”. Naciśnij Enter, aby połączyć jako pustą grupę, albo Backspace, aby otworzyć poprzednią grupę i dodać je za pomocą ↑.
 
-karaoke-click-a-kanji-the-current = Kliknij kanji: bieżąca grupa kończy się na nim. Kliknij sylabę: grupa kończy się na jej romaji.
+karaoke-click-a-kanji-the-current = Kliknij kanji, aby zakończyć na nim bieżącą grupę; kliknij sylabę, aby zakończyć na niej jej romaji.
 
 karaoke-blank-cs = pusta ← { $arg1 } · { $arg2 } cs
 

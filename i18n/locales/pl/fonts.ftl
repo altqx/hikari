@@ -2,19 +2,19 @@ fonts-font-catalogues = Katalogi czcionek
 
 fonts-add = Dodaj
 
-fonts-adds-fonts-to-an-existing = Dodaje czcionki do wcześniej utworzonego katalogu
+fonts-adds-fonts-to-an-existing = Dodaje czcionki do istniejącego katalogu
 
 fonts-manage = Zarządzaj
 
-fonts-manages-font-catalogues = Umożliwia zarządzanie katalogami czcionek
+fonts-manages-font-catalogues = Zarządza katalogami czcionek
 
 fonts-filter = Filtruj
 
-fonts-filters-fonts-to-those-containing = Pokazuje tylko czcionki zawierające wpisane znaki
+fonts-filters-fonts-to-those-containing = Filtruje czcionki zawierające te znaki
 
 fonts-add-fonts-from-subtitles-970d76e0 = Dodaj czcionki z napisów
 
-fonts-manage-font-catalogues = Zarządzanie katalogami czcionek
+fonts-manage-font-catalogues = Zarządzaj katalogami czcionek
 
 fonts-delete = Usuń
 
@@ -22,43 +22,55 @@ fonts-yours = Twoje
 
 fonts-refresh-fonts = Odśwież czcionki
 
-fonts-refresh-fonts-reads-the-installed = Odśwież czcionki: ponownie wczytuje zainstalowane i zewnętrzne czcionki
+fonts-refresh-fonts-reads-the-installed = Ponownie skanuje zainstalowane i zewnętrzne czcionki
 
 fonts-enter-a-name-for-the = Wpisz nazwę katalogu.
 
-fonts-already-exists = “{ $arg1 }” już istnieje.
+fonts-already-exists = „{ $arg1 }” już istnieje.
 
 fonts-rename-font-catalogue = Zmień nazwę katalogu czcionek
 
-fonts-a-catalogue-named-already-exists = Katalog o nazwie “{ $arg1 }” już istnieje.
+fonts-a-catalogue-named-already-exists = Katalog o nazwie „{ $arg1 }” już istnieje.
 
-fonts-merge-adds-the-fonts-of = Scalenie dodaje do niego czcionki z “{ $arg1 }”. Zamiana najpierw usuwa stary katalog “{ $arg2 }”.
+fonts-merge-adds-the-fonts-of = Scalenie dodaje do niego czcionki z „{ $arg1 }”. Zamiana najpierw usuwa istniejący katalog „{ $arg2 }”.
 
 fonts-replace = Zamień
 
 fonts-delete-font-catalogue = Usuń katalog czcionek
 
-fonts-delete-the-catalogue = Usunąć katalog “{ $arg1 }”?
+fonts-delete-the-catalogue = Usunąć katalog „{ $arg1 }”?
 
 fonts-it-holds-no-fonts = Nie zawiera żadnych czcionek.
 
-fonts-its-fonts-stay-installed-and = Jego czcionki pozostaną zainstalowane i w innych katalogach.
+fonts-its-fonts-stay-installed-and = Same czcionki pozostaną zainstalowane i zachowane w innych katalogach.
 
-fonts-the-file-holds-no-font = Plik nie zawiera katalogu czcionek.
+fonts-the-file-holds-no-font = Nie znaleziono katalogów czcionek w tym pliku.
 
 fonts-text = { $arg1 } ({ $arg2 })
 
 fonts-load-font-catalogues = Wczytaj katalogi czcionek
 
-fonts-of-catalogues-in-already-exist = Już istniejące katalogi z “{ $arg3 }”: { $arg1 } z { $arg2 }.
+fonts-of-catalogues-in-already-exist = { $arg1 } z { $arg2 } katalogów w „{ $arg3 }” już istnieje.
 
 fonts-the-file-s-new-catalogues = Nowe katalogi z pliku zostaną dodane.
 
-fonts-those-with-the-same-fonts = Katalogi z takimi samymi czcionkami jak Twoje pozostaną bez zmian.
+fonts-those-with-the-same-fonts = Identyczne katalogi pozostaną bez zmian.
 
 fonts-catalogue = Katalog
 
-fonts-here-new = tutaj: { $arg1 }, nowe: +{ $arg2 }
+fonts-move-font-catalogue = Przenieś katalog czcionek
+
+fonts-copy-font-catalogue = Kopiuj katalog czcionek
+
+fonts-the-project-already-has-a = Projekt ma już katalog o nazwie „{ $arg1 }”.
+
+fonts-you-already-have-a-catalogue = Masz już katalog o nazwie „{ $arg1 }”.
+
+fonts-move = Przenieś
+
+fonts-copy = Kopiuj
+
+fonts-here-new = tutaj: { $arg1 }, +{ $arg2 } nowe
 
 fonts-here-in-the-file = tutaj: { $arg1 }, w pliku: { $arg2 }
 
@@ -120,33 +132,39 @@ fonts-more-options = Więcej opcji
 
 fonts-load-from-a-file = Wczytaj z pliku
 
+fonts-this-project = Ten projekt
+
 fonts-copy-to-yours = Kopiuj do Twoich
 
 fonts-move-to-yours = Przenieś do Twoich
 
+fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, przysłonięty przez kopię projektu
+
+fonts-hidden-by-the-project-s-122192d4 = Zastąpiony przez kopię projektu. Skopiuj go do projektu, aby użyć go tutaj.
+
 fonts-show = Pokaż
 
-fonts-in-13314509 = W “{ $arg1 }”
+fonts-in-13314509 = W „{ $arg1 }”
 
 fonts-in-the-catalogue = W katalogu
 
 fonts-not-in-a-catalogue = Poza katalogiem
 
-fonts-sample = Przykład
+fonts-sample = Próbka
 
-fonts-in-b901f49a = “{ $arg1 }” w “{ $arg2 }”
+fonts-in-b901f49a = „{ $arg1 }” w „{ $arg2 }”
 
 fonts-saved = Zapisano
 
-fonts-not-saved-the-safety-copy = Nie zapisano: nie można zapisać kopii zapasowej
+fonts-not-saved-the-safety-copy = Nie zapisano: nie udało się zapisać kopii zapasowej
 
-fonts-catalogues-are-saved-automatically-to = Katalogi są zapisywane automatycznie w pliku fonts.toml w folderze "catalogs" folderu użytkownika.
+fonts-catalogues-are-saved-automatically-to = Katalogi są zapisywane automatycznie w pliku fonts.toml w folderze „catalogs” folderu użytkownika.
 
 fonts-catalogue-name = Nazwa katalogu
 
 fonts-create = Utwórz
 
-fonts-rename-2a673de3 = Zmień nazwę “{ $arg1 }”
+fonts-rename-2a673de3 = Zmień nazwę „{ $arg1 }”
 
 fonts-fonts-fd226a15 = Czcionki
 
@@ -158,38 +176,42 @@ fonts-cancel = Anuluj
 
 fonts-merge = Scal
 
+fonts-copy-to-project = Kopiuj do projektu
+
+fonts-move-to-project = Przenieś do projektu
+
 fonts-choose-font-catalogue-file = Wybierz plik katalogu czcionek
 
 fonts-text-files-txt = Pliki tekstowe (*.txt)
 
-fonts-select-the-folder-where-you-f0945e13 = Wybierz folder, gdzie mają zostać skopiowane czcionki
+fonts-select-the-folder-where-you-f0945e13 = Wybierz folder docelowy dla skopiowanych czcionek
 
-fonts-choose-a-name-for-the = Wybierz nazwę dla archiwum
+fonts-choose-a-name-for-the = Wybierz nazwę archiwum
 
-fonts-lists-the-fonts-the-subtitles = Wyświetla listę czcionek używanych w napisach i informuje, czy każda z nich jest dostępna na tym komputerze.
+fonts-lists-the-fonts-the-subtitles = Wyświetla listę wszystkich czcionek używanych przez napisy i sprawdza, czy są zainstalowane.
 
-fonts-copies-each-font-file-the = Kopiuje do folderu każdy plik czcionki używanej w napisach.
+fonts-copies-each-font-file-the = Kopiuje wszystkie czcionki używane przez napisy do folderu.
 
-fonts-puts-each-font-file-the = Umieszcza w archiwum zip każdy plik czcionki używanej w napisach.
+fonts-puts-each-font-file-the = Pakuje wszystkie czcionki używane przez napisy do archiwum zip.
 
-fonts-links-each-font-file-the = Tworzy w folderze dowiązanie do każdego pliku czcionki używanej w napisach. Dowiązania przestaną działać, jeśli czcionki zostaną przeniesione lub usunięte.
+fonts-links-each-font-file-the = Tworzy w folderze dowiązania do każdego używanego pliku czcionki. Dowiązania przestaną działać po przeniesieniu lub usunięciu czcionek.
 
 fonts-collect-fonts = Zbierz czcionki
 
-fonts-writing-the-new-archive-replaces = Zapisanie nowego archiwum zastąpi ten plik.
+fonts-writing-the-new-archive-replaces = Istniejące archiwum zostanie nadpisane.
 
 fonts-font-files-already-exist-in =
     { $count ->
-        [one] { $count } plik czcionki już istnieje w “{ $arg1 }”.
-        [few] { $count } pliki czcionek już istnieją w “{ $arg1 }”.
-       *[other] { $count } plików czcionek już istnieje w “{ $arg1 }”.
+        [one] { $count } plik czcionki już istnieje w „{ $arg1 }”.
+        [few] { $count } pliki czcionek już istnieją w „{ $arg1 }”.
+       *[other] { $count } plików czcionek już istnieje w „{ $arg1 }”.
     }
 
 fonts-and-more =
     { $count ->
-        [one] i { $count } inny
-        [few] i { $count } inne
-       *[other] i { $count } innych
+        [one] i { $count } więcej
+        [few] i { $count } więcej
+       *[other] i { $count } więcej
     }
 
 fonts-keep-existing = Zachowaj istniejące
@@ -200,9 +222,9 @@ fonts-weight = Grubość { $arg1 }
 
 fonts-not-on-this-computer = Brak na tym komputerze
 
-fonts-couldn-t-link-turn-on = Nie można dowiązać: włącz tryb dewelopera lub użyj folderu na dysku z czcionką
+fonts-couldn-t-link-turn-on = Nie udało się dowiązać: włącz tryb dewelopera lub użyj folderu na dysku z czcionką
 
-fonts-couldn-t-link = Nie można dowiązać
+fonts-couldn-t-link = Nie udało się dowiązać
 
 fonts-simulated-bold-and-italic = symulowane pogrubienie i kursywa
 
@@ -240,12 +262,12 @@ fonts-made-italic-by-the-renderer =
 
 fonts-zip-archive-adds-file-s =
     { $count ->
-        [one] Archiwum zip doda { $count } plik.
-        [few] Archiwum zip doda { $count } pliki.
-       *[other] Archiwum zip doda { $count } plików.
+        [one] Dodaje { $count } plik do archiwum zip.
+        [few] Dodaje { $count } pliki do archiwum zip.
+       *[other] Dodaje { $count } plików do archiwum zip.
     }
 
-fonts-link-to-a-folder-links-b4f21238 = Dowiązanie w folderze dowiąże { $arg1 } i skopiuje { $arg2 } bez pliku do dowiązania.
+fonts-link-to-a-folder-links-b4f21238 = Dowiązuje { $arg1 } i kopiuje { $arg2 }, które nie mają pliku na dysku.
 
 fonts-file-s =
     { $count ->
@@ -256,23 +278,23 @@ fonts-file-s =
 
 fonts-link-to-a-folder-links-aeb7f28a =
     { $count ->
-        [one] Dowiązanie w folderze dowiąże { $count } plik.
-        [few] Dowiązanie w folderze dowiąże { $count } pliki.
-       *[other] Dowiązanie w folderze dowiąże { $count } plików.
+        [one] Dowiązuje { $count } plik.
+        [few] Dowiązuje { $count } pliki.
+       *[other] Dowiązuje { $count } plików.
     }
 
 fonts-copy-to-a-folder-copies =
     { $count ->
-        [one] Kopiowanie do folderu skopiuje { $count } plik.
-        [few] Kopiowanie do folderu skopiuje { $count } pliki.
-       *[other] Kopiowanie do folderu skopiuje { $count } plików.
+        [one] Kopiuje { $count } plik.
+        [few] Kopiuje { $count } pliki.
+       *[other] Kopiuje { $count } plików.
     }
 
 fonts-attach-to-subtitles-adds-file =
     { $count ->
-        [one] Załączenie do napisów doda { $count } plik.
-        [few] Załączenie do napisów doda { $count } pliki.
-       *[other] Załączenie do napisów doda { $count } plików.
+        [one] Załącza { $count } plik.
+        [few] Załącza { $count } pliki.
+       *[other] Załącza { $count } plików.
     }
 
 fonts-collecting-fonts = Zbieranie czcionek
@@ -298,7 +320,7 @@ fonts-zip-archive = Archiwum zip
 
 fonts-attach-to-subtitles = Załącz do napisów
 
-fonts-fonts-from-the-mkv-file = Czcionki z pliku MKV są kopiowane: nie ma pliku, do którego można by się dowiązać.
+fonts-fonts-from-the-mkv-file = Czcionki z pliku MKV są kopiowane, ponieważ nie mają osobnego pliku na dysku.
 
 fonts-save-to = Zapisz w
 
@@ -308,11 +330,11 @@ fonts-choose-a-folder = Wybierz folder
 
 fonts-browse = Przeglądaj…
 
-fonts-write-beside-the-subtitles-in = Zapisz obok napisów, w folderze “Fonts”
+fonts-write-beside-the-subtitles-in = Zapisz w folderze „Fonts” obok napisów
 
-fonts-beside-the-video-when-the = Obok wideo, gdy czcionki pochodzą z pliku MKV.
+fonts-beside-the-video-when-the = Zapisywane obok wideo przy zbieraniu czcionek z pliku MKV.
 
-fonts-take-the-fonts-from-the = Pobierz czcionki z wczytanego pliku MKV
+fonts-take-the-fonts-from-the = Użyj czcionek z wczytanego pliku MKV
 
 fonts-some-fonts-were-not-found = Nie znaleziono niektórych czcionek, więc kolekcja jest niekompletna.
 
@@ -342,18 +364,18 @@ fonts-start-on-all-tabs = Rozpocznij na wszystkich zakładkach
 
 fonts-start = Rozpocznij
 
-fonts-adds-each-font-file-the = Dodaje każdy plik czcionki używany przez napisy do ich sekcji [Fonts], jako jeden krok, który można cofnąć.
+fonts-adds-each-font-file-the = Osadza każdą używaną czcionkę w sekcji [Fonts] napisów jako jeden krok cofania.
 
 fonts-font-s-already-attached-to =
     { $count ->
-        [one] { $count } czcionka jest już załączona do “{ $arg1 }”.
-        [few] { $count } czcionki są już załączone do “{ $arg1 }”.
-       *[other] { $count } czcionek jest już załączonych do “{ $arg1 }”.
+        [one] { $count } czcionka jest już załączona do „{ $arg1 }”.
+        [few] { $count } czcionki są już załączone do „{ $arg1 }”.
+       *[other] { $count } czcionek jest już załączonych do „{ $arg1 }”.
     }
 
 fonts-bold-italic-966d8e2f = Pogrubiona kursywa
 
-fonts-not-with-attach-to-subtitles = Niedostępne przy Załącz do napisów: czcionki z pliku MKV są już dołączone do wideo.
+fonts-not-with-attach-to-subtitles = Niedostępne z opcją Załącz do napisów, ponieważ czcionki z pliku MKV są już osadzone w wideo.
 
 fonts-font-and-style = Czcionka i styl
 
@@ -361,15 +383,15 @@ fonts-file = Plik
 
 fonts-lines = Linijki
 
-fonts-start-lists-the-fonts-the-d6b9e8e7 = Rozpocznij wyświetli czcionki używane w napisach i sprawdzi, czy każda z nich jest na tym komputerze.
+fonts-start-lists-the-fonts-the-d6b9e8e7 = Wyświetla listę wszystkich czcionek używanych przez napisy i sprawdza, czy są zainstalowane.
 
-fonts-closing-the-window-keeps-it = Zamknięcie okna nie przerywa pracy.
+fonts-closing-the-window-keeps-it = Zamknięcie tego okna nie przerwie zbierania czcionek.
 
 fonts-stop = Zatrzymaj
 
 fonts-ready-to-attach-to-513c89eb = Gotowe do załączenia do: { $arg1 }
 
-fonts-attach-it-incomplete = Załącz mimo niekompletności
+fonts-attach-it-incomplete = Załącz jako niekompletne
 
 fonts-attach-fonts = Załącz czcionki
 
@@ -387,27 +409,27 @@ fonts-search-fonts = Szukaj czcionek
 
 fonts-font-catalogue = Katalog czcionek: { $arg1 }
 
-fonts-has = Zawiera “{ $arg1 }”
+fonts-has = Zawiera „{ $arg1 }”
 
 fonts-characters = Znaki
 
-fonts-only-fonts-that-have = Tylko czcionki zawierające “{ $arg1 }”
+fonts-only-fonts-that-have = Tylko czcionki zawierające „{ $arg1 }”
 
 fonts-characters-filter = Filtr znaków
 
 fonts-add-to-a-catalogue-87535488 = Dodaj do katalogu
 
-fonts-add-to-a-catalogue-3b803e36 = Dodaj “{ $arg1 }” do katalogu
+fonts-add-to-a-catalogue-3b803e36 = Dodaj „{ $arg1 }” do katalogu
 
-fonts-no-installed-font-is-called = Żadna zainstalowana czcionka nie nazywa się “{ $arg1 }”.
+fonts-no-installed-font-is-called = Brak zainstalowanej czcionki o nazwie „{ $arg1 }”.
 
-fonts-is-installed-but-not-in = Czcionka “{ $arg1 }” jest zainstalowana, ale nie ma jej na tej liście.
+fonts-is-installed-but-not-in = „{ $arg1 }” jest zainstalowana, ale nie ma jej na tej liście.
 
-fonts-no-installed-font-is-in = W “{ $arg1 }” nie ma żadnej zainstalowanej czcionki.
+fonts-no-installed-font-is-in = Brak zainstalowanych czcionek w „{ $arg1 }”.
 
 fonts-no-fonts-match = Brak pasujących czcionek
 
-fonts-use-anyway = Mimo to użyj “{ $arg1 }”
+fonts-use-anyway = Mimo to użyj „{ $arg1 }”
 
 fonts-size = Rozmiar
 
@@ -439,13 +461,13 @@ fonts-fonts-18e561e9 =
        *[other] { $count } czcionek
     }
 
-fonts-sample-text = Przykładowy tekst
+fonts-sample-text = Tekst przykładowy
 
 fonts-selected-text = Zaznaczony tekst
 
 fonts-line-text = Tekst linijki
 
-fonts-style-editor-sample = Próbka edytora stylu
+fonts-style-editor-sample = Próbka edytora stylów
 
 fonts-no-catalogues-yet = Brak katalogów
 
@@ -455,17 +477,17 @@ fonts-add-fonts-from-subtitles-4fbe3f2c = Dodaj czcionki z napisów…
 
 fonts-only-fonts-that-have-these = Tylko czcionki zawierające te znaki
 
-fonts-clear = Oczyść
+fonts-clear = Wyczyść
 
 fonts-apply = Zastosuj
 
-fonts-drawn-by-the-subtitle-renderer = Renderer napisów rysuje ją czcionką { $arg1 } ({ $arg2 }).
+fonts-drawn-by-the-subtitle-renderer = Renderowane czcionką { $arg1 } ({ $arg2 }).
 
-fonts-not-installed-under-this-name = Nie zainstalowano pod tą nazwą: renderer napisów zastępuje ją czcionką { $arg1 } ({ $arg2 }).
+fonts-not-installed-under-this-name = Nie zainstalowano pod tą nazwą. Renderer podstawia { $arg1 } ({ $arg2 }).
 
-fonts-not-installed-the-subtitle-renderer = Nie zainstalowano: renderer napisów używa zamiast niej czcionki { $arg1 } ({ $arg2 }).
+fonts-not-installed-the-subtitle-renderer = Nie zainstalowano. Renderer używa czcionki zastępczej { $arg1 } ({ $arg2 }).
 
-fonts-no-font-answers-this-name = Żadna czcionka nie odpowiada tej nazwie.
+fonts-no-font-answers-this-name = Nie znaleziono pasującej czcionki.
 
 fonts-all-fonts = Wszystkie czcionki
 
@@ -473,82 +495,82 @@ fonts-without-catalogue = Bez katalogu
 
 fonts-autosave = Autozapis
 
-fonts-cannot-load-external-font-folder = Nie można wczytać zewnętrznego folderu czcionek
+fonts-cannot-load-external-font-folder = Nie udało się wczytać zewnętrznego folderu czcionek
 
-fonts-cannot-add-external-font-file = Nie można dodać zewnętrznego pliku czcionki { $arg1 }.
+fonts-cannot-add-external-font-file = Nie udało się dodać zewnętrznego pliku czcionki { $arg1 }.
 
-fonts-font-a8db6470 = czcionki: { $arg1 }
+fonts-font-a8db6470 = { $arg1 } czcionka
 
-fonts-fonts-cfcbff71 = czcionki: { $arg1 }
+fonts-fonts-cfcbff71 = czcionek: { $arg1 }
 
-fonts-found-font-file = Znaleziono plik czcionki “{ $arg1 }”.
+fonts-found-font-file = Znaleziono plik czcionki „{ $arg1 }”.
 
-fonts-the-renderer-also-used-it = Renderer użył też czcionki “{ $arg1 }” ({ $arg2 }); nie została ona zebrana.
+fonts-the-renderer-also-used-it = Renderer użył też czcionki „{ $arg1 }” ({ $arg2 }), która nie została zebrana.
 
-fonts-copied-font = Skopiowano czcionkę “{ $arg1 }”.
+fonts-copied-font = Skopiowano czcionkę „{ $arg1 }”.
 
-fonts-added-font-to-the-archive = Dodano do archiwum czcionkę “{ $arg1 }”.
+fonts-added-font-to-the-archive = Dodano czcionkę „{ $arg1 }” do archiwum.
 
-fonts-font-belongs-to-a-style = Czcionka “{ $arg1 }” należy do stylu, który nie jest wykorzystywany.
+fonts-font-belongs-to-a-style = Czcionka „{ $arg1 }” należy do nieużywanego stylu.
 
 fonts-will-not-be-copied = Nie zostanie skopiowana.
 
-fonts-font-is-missing-normal-style = Czcionka “{ $arg1 }” nie ma stylu normalnego.
+fonts-font-is-missing-normal-style = Czcionka „{ $arg1 }” nie ma stylu zwykłego.
 
-fonts-font-is-missing-bold-italics = Czcionka “{ $arg1 }” nie ma pogrubienia z kursywą.
+fonts-font-is-missing-bold-italics = Czcionka „{ $arg1 }” nie ma pogrubionej kursywy.
 
-fonts-font-is-missing-bold = Czcionka “{ $arg1 }” nie ma pogrubienia.
+fonts-font-is-missing-bold = Czcionka „{ $arg1 }” nie ma pogrubienia.
 
-fonts-font-is-missing-italics = Czcionka “{ $arg1 }” nie ma kursywy.
+fonts-font-is-missing-italics = Czcionka „{ $arg1 }” nie ma kursywy.
 
-fonts-cannot-check-the-characters-in = Nie można sprawdzić znaków czcionki “{ $arg1 }”.
+fonts-cannot-check-the-characters-in = Nie udało się sprawdzić znaków w czcionce „{ $arg1 }”.
 
-fonts-font-does-not-contain-characters = Czcionka “{ $arg1 }” nie zawiera znaków: “{ $arg2 }”.
+fonts-font-does-not-contain-characters = W czcionce „{ $arg1 }” brakuje znaków: „{ $arg2 }”.
 
-fonts-characters-were-drawn-by-the = Znaki “{ $arg1 }” zostały narysowane czcionką zastępczą “{ $arg2 }”.
+fonts-characters-were-drawn-by-the = Znaki „{ $arg1 }” użyły czcionki zastępczej „{ $arg2 }”.
 
-fonts-cannot-get-the-contents-of = Nie można pobrać zawartości czcionki “{ $arg1 }”.
+fonts-cannot-get-the-contents-of = Nie udało się odczytać czcionki „{ $arg1 }”.
 
-fonts-cannot-open-file = Nie można otworzyć pliku “{ $arg1 }”.
+fonts-cannot-open-file = Nie udało się otworzyć pliku „{ $arg1 }”.
 
-fonts-cannot-find-font-in-fonts = Nie można znaleźć czcionki “{ $arg1 }” w folderze Fonts.
+fonts-cannot-find-font-in-fonts = Nie udało się znaleźć czcionki „{ $arg1 }” w folderze Fonts.
 
-fonts-cannot-copy-font = Nie można skopiować czcionki “{ $arg1 }”.
+fonts-cannot-copy-font = Nie udało się skopiować czcionki „{ $arg1 }”.
 
-fonts-cannot-zip-font = Nie można spakować czcionki “{ $arg1 }”.
+fonts-cannot-zip-font = Nie udało się dodać czcionki „{ $arg1 }” do archiwum zip.
 
-fonts-linked-font = Dowiązano czcionkę “{ $arg1 }”.
+fonts-linked-font = Dowiązano czcionkę „{ $arg1 }”.
 
-fonts-attached-font = Załączono czcionkę “{ $arg1 }”.
+fonts-attached-font = Załączono czcionkę „{ $arg1 }”.
 
-fonts-cannot-attach-font = Nie można załączyć czcionki “{ $arg1 }”.
+fonts-cannot-attach-font = Nie udało się załączyć czcionki „{ $arg1 }”.
 
-fonts-couldn-t-link-font-turn = Nie można dowiązać czcionki “{ $arg1 }”: włącz tryb dewelopera lub użyj folderu na dysku z czcionką.
+fonts-couldn-t-link-font-turn = Nie udało się dowiązać czcionki „{ $arg1 }”: włącz tryb dewelopera lub użyj folderu na dysku z czcionką.
 
-fonts-couldn-t-link-font = Nie można dowiązać czcionki “{ $arg1 }”.
+fonts-couldn-t-link-font = Nie udało się dowiązać czcionki „{ $arg1 }”.
 
 fonts-styles = Style: { $arg1 }
 
 fonts-attachments-need-ass-subtitles = Załączniki wymagają napisów ASS.
 
-fonts-select-the-folder-where-you-d0a75107 = Wybierz folder, w którym mają zostać dowiązane czcionki
+fonts-select-the-folder-where-you-d0a75107 = Wybierz folder docelowy dla dowiązanych czcionek
 
-fonts-no-subtitles-loaded-load-subtitles = Brak wczytanych napisów. Wczytaj napisy albo odznacz tę opcję.
+fonts-no-subtitles-loaded-load-subtitles = Brak wczytanych napisów. Otwórz plik napisów lub wyłącz tę opcję.
 
 # disambiguation: the folder the font collector writes beside the subtitles
 fonts-fonts-67d15136 = Fonts
 
-fonts-the-save-path-is-not = Wybrana ścieżka zapisu jest niepoprawna.
+fonts-the-save-path-is-not = Nieprawidłowa ścieżka zapisu.
 
-fonts-the-zip-file-already-exists = Plik zip już istnieje, usunąć go?
+fonts-the-zip-file-already-exists = Plik zip już istnieje. Zastąpić go?
 
 fonts-confirmation = Potwierdzenie
 
-fonts-found-font-56a2f6c0 = Znaleziono czcionkę “{ $arg1 }”
+fonts-found-font-56a2f6c0 = Znaleziono czcionkę „{ $arg1 }”
 
-fonts-found-font-25fbafcf = Znaleziono czcionkę “{ $arg1 }”.
+fonts-found-font-25fbafcf = Znaleziono czcionkę „{ $arg1 }”.
 
-fonts-font-not-found = Nie znaleziono czcionki “{ $arg1 }”.
+fonts-font-not-found = Nie znaleziono czcionki „{ $arg1 }”.
 
 fonts-in-styles = W stylach:{"\u000A"}
 
@@ -558,89 +580,92 @@ fonts-in-lines = W linijkach:{" "}
 
 fonts-checked-by-the-subtitle-renderer = Sprawdzone przez renderer napisów ({ $arg1 }).
 
-fonts-tab-the-renderer-could-not = Zakładka { $arg1 }: renderer nie mógł odczytać tego dokumentu; nie został on sprawdzony.
+fonts-tab-the-renderer-could-not = Zakładka { $arg1 }: renderer nie mógł odczytać tego dokumentu (pominięto).
 
-fonts-families-the-renderer-did-not = Rodziny czcionek, których renderer nie znalazł: { $arg1 }.
+fonts-families-the-renderer-did-not = Nieznalezione rodziny czcionek: { $arg1 }.
 
-fonts-families-answered-by-a-font = Rodziny zastąpione czcionką o innej nazwie: { $arg1 }.
+fonts-families-answered-by-a-font = Zastąpione rodziny czcionek: { $arg1 }.
 
-fonts-characters-no-font-has = Znaki, których nie ma żadna czcionka: { $arg1 }.
+fonts-characters-no-font-has = Brakujące znaki (nie zawiera ich żadna czcionka): { $arg1 }.
 
-fonts-characters-drawn-by-a-fallback = Znaki narysowane czcionką zastępczą z tego komputera: { $arg1 }.
+fonts-characters-drawn-by-a-fallback = Znaki wyrenderowane systemową czcionką zastępczą: { $arg1 }.
 
-fonts-tab-with-the-collected-fonts = Zakładka { $arg1 }: przy użyciu samych zebranych czcionek różnią się klatki: { $arg2 } z { $arg3 }.
+fonts-tab-with-the-collected-fonts = Zakładka { $arg1 }: przy samych zebranych czcionkach różni się { $arg2 } z { $arg3 } klatek.
 
-fonts-different-fonts-with-the-same = Różne czcionki o tej samej nazwie pliku: { $arg1 }. W folderze zostaje zachowana tylko jedna z nich.
+fonts-different-fonts-with-the-same = Różne czcionki mają tę samą nazwę pliku: { $arg1 }. W folderze można zachować tylko jedną.
 
-fonts-the-video-shows-the-subtitles = Wideo wyświetla napisy za pomocą { $arg1 }; to sprawdzenie nie weryfikuje jego wyniku.
+fonts-the-video-shows-the-subtitles = Wideo renderuje napisy przez { $arg1 }, czego to sprawdzenie nie weryfikuje.
 
-fonts-with-the-collected-fonts-alone = Z samymi zebranymi czcionkami każda klatka wygląda tak jak na tym komputerze.
+fonts-with-the-collected-fonts-alone = Każda klatka renderuje się identycznie przy użyciu samych zebranych czcionek.
 
 fonts-found = znaleziono
 
 fonts-attached = załączono
 
+# shown after a font's file name, and beside a font in a list
+fonts-from-the-video = z wideo
+
 fonts-copied = skopiowano
 
-fonts-copied-that-have-no-file = Skopiowano { $arg1 } bez pliku do dowiązania.
+fonts-copied-that-have-no-file = Skopiowano { $arg1 } (brak pliku na dysku do dowiązania).
 
 fonts-finished-linked = Zakończono, dowiązano { $arg1 }.
 
 fonts-finished = Zakończono, { $arg1 } { $arg2 }.
 
-fonts-not-found = Nieznalezione { $arg1 }.
+fonts-not-found = Nie znaleziono { $arg1 }.
 
-fonts-cannot-link = Niedowiązane { $arg1 }.
+fonts-cannot-link = Nie udało się dowiązać { $arg1 }.
 
-fonts-cannot-attach = Niezałączone { $arg1 }.
+fonts-cannot-attach = Nie udało się załączyć { $arg1 }.
 
-fonts-cannot-copy = Nieskopiowane { $arg1 }.
+fonts-cannot-copy = Nie udało się skopiować { $arg1 }.
 
-fonts-nothing-was-attached-cannot-take = Nic nie zostało załączone: do “{ $arg1 }” nie można teraz dodać załączników.
+fonts-nothing-was-attached-cannot-take = Nic nie załączono: „{ $arg1 }” nie może teraz przyjąć załączników.
 
-fonts-some-fonts-do-not-contain = Niektóre czcionki nie mają wszystkich znaków użytych w tekście.
+fonts-some-fonts-do-not-contain = Niektórym czcionkom brakuje glifów użytych w tekście.
 
-fonts-the-renderer-cannot-reproduce-the = Renderer nie może odtworzyć napisów wyłącznie z tych czcionek: kolekcja jest niekompletna.
+fonts-the-renderer-cannot-reproduce-the = Renderer nie może odtworzyć napisów wyłącznie z tych czcionek. Kolekcja jest niekompletna.
 
-fonts-the-output-does-not-hold = Wynik nie zawiera każdej zebranej czcionki pod jej własną nazwą: kolekcja jest niekompletna.
+fonts-the-output-does-not-hold = W wyniku brakuje niektórych zebranych czcionek pod ich oryginalnymi nazwami. Kolekcja jest niekompletna.
 
 fonts-writing-was-cancelled = Zapis został anulowany.
 
-fonts-the-output-is-labelled-incomplete = Wynik oznaczono jako niekompletny (“{ $arg1 }”).
+fonts-the-output-is-labelled-incomplete = Wynik oznaczono jako niekompletny („{ $arg1 }”).
 
 fonts-completed-successfully-linked = Zakończono pomyślnie, dowiązano { $arg1 }.
 
 fonts-completed-successfully = Zakończono pomyślnie, { $arg1 } { $arg2 }.
 
-fonts-undo-removes-them-from-in = Cofnij usunie je z “{ $arg1 }” w jednym kroku.
+fonts-undo-removes-them-from-in = Cofnij usuwa je z „{ $arg1 }” w jednym kroku.
 
-fonts-finished-in = Zakończono w czasie { $arg1 }
+fonts-finished-in = Zakończono w { $arg1 }
 
 fonts-cancelled-nothing-was-written = Anulowano; nic nie zostało zapisane.
 
-fonts-the-subtitle-renderer-is-not = Renderer napisów jest niedostępny; nie można sprawdzić czcionek.
+fonts-the-subtitle-renderer-is-not = Renderer napisów jest niedostępny. Nie można sprawdzić czcionek.
 
-fonts-cannot-retrieve-the-font-file = Nie można pobrać rozmiarów i nazw plików czcionek; kopiowanie zostanie anulowane.
+fonts-cannot-retrieve-the-font-file = Nie udało się odczytać nazw i rozmiarów plików czcionek. Kopiowanie anulowane.
 
-fonts-retrieved-sizes-and-names-of = Pobrano rozmiary i nazwy czcionek ({ $arg1 }), upłynęło { $arg2 } ms.
+fonts-retrieved-sizes-and-names-of = Przeskanowano { $arg1 } czcionek w { $arg2 } ms.
 
-fonts-ready-to-attach-to-0c8b5b40 = Do “{ $arg2 }” zostaną załączone { $arg1 }.
+fonts-ready-to-attach-to-0c8b5b40 = Gotowe do załączenia { $arg1 } do „{ $arg2 }”.
 
-fonts-ready-to-add-to-the = Do archiwum “{ $arg2 }” zostaną dodane { $arg1 }.
+fonts-ready-to-add-to-the = Gotowe do dodania { $arg1 } do archiwum „{ $arg2 }”.
 
-fonts-ready-to-link-into-fc55a28b = W “{ $arg2 }” zostaną dowiązane { $arg1 }.
+fonts-ready-to-link-into-fc55a28b = Gotowe do dowiązania { $arg1 } w „{ $arg2 }”.
 
-fonts-ready-to-copy-to-590a50b5 = Do “{ $arg2 }” zostaną skopiowane { $arg1 }.
+fonts-ready-to-copy-to-590a50b5 = Gotowe do skopiowania { $arg1 } do „{ $arg2 }”.
 
-fonts-this-collection-is-incomplete-it-82a528b0 = Ta kolekcja jest niekompletna. Zostanie załączona dopiero po potwierdzeniu tego faktu.
+fonts-this-collection-is-incomplete-it-82a528b0 = Ta kolekcja jest niekompletna. Potwierdź, aby załączyć ją mimo to.
 
-fonts-this-collection-is-incomplete-it-4b1c8a9f = Ta kolekcja jest niekompletna. Zostanie zapisana dopiero po potwierdzeniu tego faktu, a wynik zostanie oznaczony jako niekompletny.
+fonts-this-collection-is-incomplete-it-4b1c8a9f = Ta kolekcja jest niekompletna. Potwierdź, aby zapisać ją mimo to (wynik zostanie oznaczony jako niekompletny).
 
-fonts-is-already-attached-and-was = “{ $arg1 }” jest już załączony i został zachowany.
+fonts-is-already-attached-and-was = Zachowano istniejący załącznik „{ $arg1 }”.
 
-fonts-already-exists-in-the-folder = “{ $arg1 }” już istnieje w folderze i został zachowany.
+fonts-already-exists-in-the-folder = Zachowano istniejący plik „{ $arg1 }”.
 
-fonts-cannot-create-folder = Nie można utworzyć folderu.
+fonts-cannot-create-folder = Nie udało się utworzyć folderu.
 
 fonts-path-is-not-available = Ścieżka jest niedostępna
 
@@ -648,34 +673,34 @@ fonts-video = Wideo: { $arg1 }
 
 fonts-this-video-is-not-an = To wideo nie jest plikiem MKV.
 
-fonts-cannot-open-mkv-file = Nie można otworzyć pliku MKV
+fonts-cannot-open-mkv-file = Nie udało się otworzyć pliku MKV
 
-fonts-loaded-mkv-file-does-not = Wczytany plik MKV nie ma żadnych czcionek.
+fonts-loaded-mkv-file-does-not = Wczytany plik MKV nie ma załączonych czcionek.
 
-fonts-font-named = Czcionka o nazwie “{ $arg1 }”.
+fonts-font-named = Czcionka o nazwie „{ $arg1 }”.
 
 fonts-no-folder = (brak folderu)
 
-fonts-saved-a-font-named = Zapisano czcionkę o nazwie “{ $arg1 }”.
+fonts-saved-a-font-named = Zapisano czcionkę „{ $arg1 }”.
 
-fonts-cannot-save-font-named = Nie można zapisać czcionki o nazwie “{ $arg1 }”.
+fonts-cannot-save-font-named = Nie udało się zapisać czcionki „{ $arg1 }”.
 
 fonts-completed-copied-fonts-failed-to =
-    Zakończono, skopiowano czcionki: { $arg1 }.
+    Zakończono, skopiowano czcionek: { $arg1 }.
     Nie udało się skopiować czcionek: { $arg2 }.
 
-fonts-completed-successfully-and-copied-fonts = Zakończono pomyślnie, skopiowano czcionki: { $arg1 }.
+fonts-completed-successfully-and-copied-fonts = Zakończono pomyślnie, skopiowano czcionek: { $arg1 }.
 
 fonts-added-fonts-to =
     { $count ->
-        [one] Dodano { $count } czcionkę do “{ $arg1 }”
-        [few] Dodano { $count } czcionki do “{ $arg1 }”
-       *[other] Dodano { $count } czcionek do “{ $arg1 }”
+        [one] Dodano { $count } czcionkę do „{ $arg1 }”
+        [few] Dodano { $count } czcionki do „{ $arg1 }”
+       *[other] Dodano { $count } czcionek do „{ $arg1 }”
     }
 
-fonts-the-fonts-were-added-to = Czcionki zostały dodane do “{ $arg1 }”, ale nie można było ich zapisać.
+fonts-the-fonts-were-added-to = Dodano czcionki do „{ $arg1 }”, ale nie udało się zapisać.
 
-fonts-fonts-toml-in-the-catalogs = Nie można zapisać pliku fonts.toml w folderze "catalogs" folderu użytkownika. Zapis zostanie ponowiony przy zamykaniu programu.
+fonts-fonts-toml-in-the-catalogs = Nie można zapisać pliku fonts.toml w folderze „catalogs” folderu użytkownika. Zapis zostanie ponowiony przy zamykaniu programu.
 
 fonts-from-the-styles-and-tags-54c14d91 = Ze stylów i tagów { $arg1 } otwartych plików.
 
@@ -700,6 +725,12 @@ fonts-the-fonts-of-every-style-546ce4c1 =
 
 fonts-the-fonts-of-every-style-da5e85b0 = Czcionki każdego stylu i każdego tagu { $arg1 } w { $arg2 }.
 
-fonts-the-fonts-holds-now-are = Obecne czcionki katalogu “{ $arg1 }” zostaną najpierw usunięte.
+fonts-the-fonts-holds-now-are = Istniejące czcionki w „{ $arg1 }” zostaną najpierw usunięte.
 
 fonts-add-fonts = Dodaj czcionki
+
+fonts-show-fonts = Pokaż czcionki
+
+fonts-no-installed-font-matches = Brak pasujących zainstalowanych czcionek
+
+fonts-drawn-by-hikarisub-not-by = Renderowane przez HikariSub zamiast renderera napisów

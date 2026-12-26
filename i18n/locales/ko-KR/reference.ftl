@@ -28,7 +28,7 @@ reference-next-match = 다음 일치 항목
 
 reference-reference-lines-protected-read-only = 참조 줄(보호됨, 읽기 전용)
 
-reference-read-only-independent-it-moves = 읽기 전용입니다. 독립: 따로 움직입니다. 연동: 편집 중인 줄을 시간에 맞춰 따라갑니다.
+reference-read-only-independent-it-moves = 읽기 전용입니다. 독립 모드는 따로 스크롤되며, 연동 모드는 편집 중인 줄을 시간에 맞춰 따라갑니다.
 
 reference-copy = 복사
 
@@ -36,6 +36,6 @@ reference-also-in = 다른 위치
 
 reference-no-other-occurrences = 다른 곳에 없음
 
-reference-the-reference-is-protected-read = 참조 문서는 보호되어 있습니다(읽기 전용).
+reference-the-reference-is-protected-read = 참조 문서는 보호되어 있으며 읽기 전용입니다.
 
 reference-line = { $arg1 }, { $arg2 }번 줄

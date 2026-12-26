@@ -1,32 +1,30 @@
-search-text-884364be = “{ $arg1 }”
+search-text-884364be = „{ $arg1 }”
 
 search-or = { $arg1 } lub { $arg2 }
 
 search-text-5fce334e = ,{" "}
 
-search-has-no-style-named = W { $arg1 } nie ma stylu o nazwie { $arg2 }.
+search-has-no-style-named = { $arg1 } nie ma stylu o nazwie { $arg2 }.
 
-search-the-other-chosen-styles-are = Pozostałe wybrane style istnieją. Szukanie z brakującymi znajdzie mniej linijek.
+search-the-other-chosen-styles-are = Pozostałe wybrane style istnieją. Pozostawienie brakujących zawęża wyszukiwanie.
 
-search-has-none-of-the-chosen = W { $arg1 } nie ma żadnego z wybranych stylów.
+search-has-none-of-the-chosen = { $arg1 } nie ma żadnego z wybranych stylów.
 
-search-searching-only-these-styles-would = Szukanie tylko w tych stylach nic nie znajdzie.
+search-searching-only-these-styles-would = Szukanie wyłącznie w tych stylach nic nie znajdzie.
 
 search-replace-in-files-0680b145 = Zamień w plikach
 
-search-replace-in-every-matching-file = Zamienić we wszystkich pasujących plikach w “{ $arg1 }”?
+search-replace-in-every-matching-file = Zamienić we wszystkich pasujących plikach w „{ $arg1 }”?
 
-search-the-files-are-changed-on = Pliki zostaną zmienione na dysku; Cofnij ich nie przywróci. Najpierw kopia każdego pliku trafia do folderu ReplaceBackup.
+search-the-files-are-changed-on = Pliki są modyfikowane na dysku i tej operacji nie można cofnąć. Najpierw tworzone są kopie zapasowe w ReplaceBackup.
 
 search-find = Znajdź
 
-search-could-not-find = Nie znaleziono “{ $arg1 }”.
+search-could-not-find = Nie znaleziono „{ $arg1 }”.
 
-search-the-search-folder-does-not = Folder wyszukiwania “{ $arg1 }” nie istnieje.
+search-the-search-folder-does-not = Folder „{ $arg1 }” nie istnieje.
 
-search-line-cannot-be-replaced-because =
-    Nie można zamienić linijki { $arg1 },
-    ponieważ została zmieniona.
+search-line-cannot-be-replaced-because = Linijka { $arg1 } została zmieniona i nie można w niej dokonać zamiany.
 
 search-match-case = Uwzględniaj wielkość liter
 
@@ -115,7 +113,7 @@ search-find-all = Znajdź wszystko
 
 search-options = Opcje
 
-search-options-that-differ-from-the = Opcje różniące się od domyślnych
+search-options-that-differ-from-the = Opcje inne niż domyślne
 
 search-replace-with = Zamień na
 
@@ -134,7 +132,7 @@ search-choose-folder-0b50a2ac = Wybierz folder…
 
 search-files = Pliki
 
-search-file-patterns-separated-by-semicolons = Wzorce plików rozdzielone średnikami, np. *.ass; *.srt
+search-file-patterns-separated-by-semicolons = Wzorce rozdzielone średnikami, np. *.ass; *.srt
 
 search-field = Pole
 
@@ -194,14 +192,20 @@ search-cancel = Anuluj
 
 search-replaced-times = Liczba zamian: { $arg1 }.
 
-search-invalid-regular-expression = Nieprawidłowe wyrażenie regularne “{ $arg1 }”: { $arg2 }
+search-invalid-regular-expression = Nieprawidłowe wyrażenie regularne „{ $arg1 }”: { $arg2 }
 
-search-failed-to-find-match-for = Nie znaleziono dopasowania do wyrażenia regularnego: { $arg1 }
+search-failed-to-find-match-for = Nie udało się dopasować wyrażenia regularnego: { $arg1 }
 
 search-cannot-back-up = Nie można utworzyć kopii zapasowej { $arg1 }.
 
 search-cannot-open-file = Nie można otworzyć pliku { $arg1 }.
 
-search-cannot-write-file-it-was = Nie można zapisać pliku { $arg1 }; pozostał bez zmian.
+search-cannot-write-file-it-was = Nie można zapisać { $arg1 }; plik pozostał bez zmian.
 
-search-could-not-be-restored-its = Nie można przywrócić { $arg1 }; kopia zapasowa jest w { $arg2 }.
+search-file-has-bytes-it-would-lose = Nie można wykonać zamiany w { $arg1 }: niektóre bajty nie mogą zostać bezpiecznie odkodowane i zapisane z powrotem. Plik pozostał bez zmian.
+
+search-file-saved-as-utf-8 = Zapisano { $arg1 } jako UTF-8, ponieważ oryginalne kodowanie nie obsługuje nowego tekstu.
+
+search-lines-locked = Pominięto linijki należące do bloku karaoke w { $arg1 }: { $arg2 }
+
+search-could-not-be-restored-its = Nie można przywrócić { $arg1 }; kopia zapasowa znajduje się w { $arg2 }.

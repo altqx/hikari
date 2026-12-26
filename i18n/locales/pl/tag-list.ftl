@@ -38,9 +38,9 @@ tag-list-gradient-of-border-colour = Gradient koloru obwódki
 
 tag-list-gradient-of-shadow-colour = Gradient koloru cienia
 
-tag-list-text-alignment-ssa = Położenie tekstu (układ SSA)
+tag-list-text-alignment-ssa = Wyrównanie tekstu (SSA)
 
-tag-list-transparency = Przezroczystość całego tekstu
+tag-list-transparency = Przezroczystość
 
 tag-list-text-position = Położenie tekstu
 
@@ -56,9 +56,9 @@ tag-list-vector-clip-rectangle-clip = Wycinek wektorowy / prostokątny
 
 tag-list-font-distortion = Deformacja czcionki
 
-tag-list-fading-in-fading-out-of-14c49c1d = Pojawianie / znikanie tekstu
+tag-list-fading-in-fading-out-of-14c49c1d = Pojawianie i znikanie tekstu
 
-tag-list-fading-in-fading-out-of-5136f3b9 = Pojawianie / znikanie tekstu (zaawansowana wersja)
+tag-list-fading-in-fading-out-of-5136f3b9 = Pojawianie i znikanie tekstu (zaawansowane)
 
 tag-list-skew-on-x-axis = Pochylenie w osi X
 
@@ -86,39 +86,39 @@ tag-list-scale-on-y-axis = Skala w osi Y
 
 tag-list-font-spacing = Odstępy między znakami
 
-tag-list-vertical-font-spacing = Odstęp między znakami w pionie
+tag-list-vertical-font-spacing = Odstępy między znakami w pionie
 
-tag-list-italic-text = Kursywa / pochylenie tekstu
+tag-list-italic-text = Tekst kursywą
 
 tag-list-reverse-vector-clip-or-rectangle = Odwrócony wycinek wektorowy lub prostokątny
 
-tag-list-text-jitter = Trzęsienie tekstu
+tag-list-text-jitter = Drganie tekstu
 
 tag-list-karaoke-timing = Timing karaoke
 
-tag-list-karaoke-timing-smooth-transition = Timing karaoke z płynnym przejściem
+tag-list-karaoke-timing-smooth-transition = Timing karaoke (płynne wypełnienie)
 
-tag-list-karaoke-timing-border = Timing karaoke z obwódką
+tag-list-karaoke-timing-border = Timing karaoke (obwódka)
 
 tag-list-karaoke-timing-not-supported = Timing karaoke (nieobsługiwane)
 
 tag-list-text-movement = Ruch tekstu
 
-tag-list-text-movement-along-a-circle = Ruch po okręgu
+tag-list-text-movement-along-a-circle = Ruch tekstu po okręgu
 
-tag-list-text-movement-along-a-curve-e2c1e667 = Ruch po krzywej (3 punkty)
+tag-list-text-movement-along-a-curve-e2c1e667 = Ruch tekstu po krzywej (3 punkty)
 
-tag-list-text-movement-along-a-curve-ad5a09d3 = Ruch po krzywej (4 punkty)
+tag-list-text-movement-along-a-curve-ad5a09d3 = Ruch tekstu po krzywej (4 punkty)
 
 tag-list-vector-drawing-movement = Ruch rysunku wektorowego
 
-tag-list-anchor-for-rotation = Kotwica dla obrotów
+tag-list-anchor-for-rotation = Środek obrotu
 
-tag-list-drawing-and-its-scale = Rysunek wektorowy i skala
+tag-list-drawing-and-its-scale = Skala rysunku wektorowego
 
-tag-list-offset-of-y-vector-points = Przesunięcie punktów wektora w osi Y
+tag-list-offset-of-y-vector-points = Przesunięcie bazowej linii rysunku w osi Y
 
-tag-list-text-wrap-method = Sposób łamania wierszy
+tag-list-text-wrap-method = Sposób łamania wiersza
 
 tag-list-reset-tags = Reset tagów
 

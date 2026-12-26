@@ -28,6 +28,28 @@ workspace-px = px
 
 workspace-panel = Panel
 
+workspace-swap-side-bars = Zamień paski boczne
+
+workspace-dock-floating-panels-to-lock = Zadokuj pływające panele, aby zablokować układ
+
+workspace-lock-layout = Zablokuj układ
+
+workspace-unlock-it-to-move-panels = Odblokuj, aby przenosić panele. Zmiana rozmiaru nadal działa.
+
+workspace-unlock = Odblokuj
+
+workspace-move-to-the-left-side = Przenieś do lewego paska bocznego
+
+workspace-move-to-the-right-side = Przenieś do prawego paska bocznego
+
+workspace-move-out-of-the-side = Przenieś poza pasek boczny
+
+workspace-move-left-in-the-side = Przesuń w lewo na pasku bocznym
+
+workspace-move-right-in-the-side = Przesuń w prawo na pasku bocznym
+
+workspace-reset-side-bars = Resetuj paski boczne
+
 workspace-tab-with = W zakładce z
 
 workspace-left-of = Na lewo od
@@ -37,6 +59,10 @@ workspace-above = Nad
 workspace-right-of = Na prawo od
 
 workspace-below = Pod
+
+workspace-left-side-bar = Lewy pasek boczny
+
+workspace-right-side-bar = Prawy pasek boczny
 
 workspace-placement = Umiejscowienie
 
@@ -58,13 +84,15 @@ workspace-translation = Tłumaczenie
 
 workspace-typesetting = Typesetting
 
-workspace-the-file-is-larger-than = plik jest większy niż { $arg1 } B
+workspace-hidden-by-the-project-s-7919a9ee = Ukryty przez kopię projektu
+
+workspace-the-file-is-larger-than = plik jest większy niż { $arg1 } bajtów
 
 workspace-it-is-not-a-layout = nie jest to plik układu
 
 workspace-it-was-written-by-a = został zapisany przez nowszą wersję
 
-workspace-its-format-is-not-known = jego format jest nieznany
+workspace-its-format-is-not-known = jego format nie jest rozpoznawany
 
 workspace-it-names-panels-from-a = zawiera panele z nowszej wersji
 
@@ -74,7 +102,7 @@ workspace-it-names-an-unknown-panel = zawiera nieznany panel ({ $arg1 })
 
 workspace-it-holds-no-layout = nie zawiera układu
 
-workspace-it-holds-no-classic-arrangement = nie zawiera układu “Classic”
+workspace-it-holds-no-classic-arrangement = nie zawiera układu „Classic”
 
 workspace-it-holds-more-windows-or = zawiera więcej okien lub paneli, niż ma HikariSub
 
@@ -84,15 +112,15 @@ workspace-it-puts-a-panel-in = umieszcza panel w nieistniejącym oknie
 
 workspace-the-docking-engine-could-not = mechanizm dokowania nie mógł go przywrócić
 
-workspace-the-saved-panel-layout-at = Zapisanego układu paneli w { $arg1 } nie udało się odczytać ani skopiować: nie został przywrócony ani zmieniony. Wyświetlany jest układ Edycja.
+workspace-the-saved-panel-layout-at = Nie udało się odczytać ani skopiować zapisanego układu paneli w { $arg1 }. Użyto układu Edycja; plik pozostał bez zmian.
 
-workspace-the-saved-panel-layout-was = Zapisany układ paneli nie został przywrócony, ponieważ { $arg1 }. Wyświetlany jest układ Edycja; zapisany plik zachowano w { $arg2 }.
+workspace-the-saved-panel-layout-was = Nie udało się przywrócić zapisanego układu paneli, ponieważ { $arg1 }. Użyto układu Edycja; zapisany plik zachowano w { $arg2 }.
 
 workspace-the-panel-layout-could-not = Nie udało się zapisać układu paneli w { $arg1 }.
 
-workspace-the-panel-layout-of-this = Układ paneli tej zakładki nie został przywrócony, ponieważ { $arg1 }. Zakładka wyświetla układ Edycja.
+workspace-the-panel-layout-of-this = Nie udało się przywrócić układu paneli tej zakładki, ponieważ { $arg1 }. Użyto układu Edycja.
 
-workspace-the-panel-layout-of-was = Układ paneli zakładki { $arg1 } nie został przywrócony, ponieważ { $arg2 }. Zakładka wyświetla układ Edycja.
+workspace-the-panel-layout-of-was = Nie udało się przywrócić układu paneli dla { $arg1 }, ponieważ { $arg2 }. Użyto układu Edycja.
 
 workspace-the-layout-is-kept-at = Układ zachowano w { $arg1 }.
 
@@ -101,23 +129,23 @@ workspace-text = { $arg1 } ({ $arg2 })
 
 workspace-the-file-can-t-be = nie można odczytać pliku
 
-workspace-the-panel-layout-saved-in = Układ paneli zapisany w { $arg1 } nie został użyty, ponieważ { $arg2 }.
+workspace-the-panel-layout-saved-in = Pominięto układ paneli zapisany w { $arg1 }, ponieważ { $arg2 }.
 
 workspace-it-is-not-a-layouts = nie jest to plik układów
 
-workspace-the-saved-layouts-were-not-2d9ef722 = Zapisane układy nie zostały odczytane, ponieważ { $arg1 }. Plik zachowano w { $arg2 }.
+workspace-the-saved-layouts-were-not-2d9ef722 = Nie udało się odczytać zapisanych układów, ponieważ { $arg1 }. Plik zachowano w { $arg2 }.
 
-workspace-some-saved-layouts-were-not = Niektórych zapisanych układów nie odczytano: ich nazwy nie mogą być nazwą układu lub wystąpiły już wcześniej. Plik w pierwotnej postaci zachowano w { $arg1 }.
+workspace-some-saved-layouts-were-not = Pominięto niektóre zapisane układy z nieprawidłowymi lub powtarzającymi się nazwami. Oryginalny plik zachowano w { $arg1 }.
 
-workspace-the-saved-layouts-at-could = Zapisanych układów w { $arg1 } nie udało się odczytać ani skopiować: nie są używane ani zmieniane.
+workspace-the-saved-layouts-at-could = Nie udało się odczytać ani skopiować zapisanych układów w { $arg1 }. Plik pozostał bez zmian.
 
-workspace-the-saved-layouts-were-not-7b0a3cf2 = Zapisane układy nie zostały zmienione: łącznie przekroczyłyby { $arg1 } B. Najpierw usuń nieużywane układy.
+workspace-the-saved-layouts-were-not-7b0a3cf2 = Nie udało się zapisać układów: łączny rozmiar przekroczyłby { $arg1 } bajtów. Najpierw usuń nieużywane układy.
 
 workspace-the-saved-layouts-could-not = Nie udało się zapisać układów w { $arg1 }.
 
 workspace-enter-a-name-for-the = Wpisz nazwę układu.
 
-workspace-the-name-is-longer-than = Nazwa przekracza limit znaków ({ $arg1 }).
+workspace-the-name-is-longer-than = Nazwa może mieć najwyżej { $arg1 } znaków.
 
 workspace-the-name-cannot-hold-line = Nazwa nie może zawierać podziałów wiersza ani tabulatorów.
 
@@ -127,7 +155,11 @@ workspace-a-layout-named-already-exists = Układ o nazwie { $arg1 } już istniej
 
 workspace-layout = Układ: { $arg1 }
 
+workspace-layout-locked = Układ: { $arg1 }, zablokowany
+
 workspace-layout-of-this-tab = Układ tej zakładki
+
+workspace-layout-of-this-tab-locked = Układ tej zakładki, zablokowany
 
 workspace-save-layout-as-6ca35613 = Zapisz układ jako…
 
@@ -139,11 +171,17 @@ workspace-save-layout-as-24052662 = Zapisz układ jako
 
 workspace-name = Nazwa
 
+workspace-save-to = Zapisz w
+
+workspace-this-project = Ten projekt
+
 workspace-yours = Twoje
 
-workspace-saving-replaces-the-layout = Zapisanie zastąpi układ { $arg1 }.
+workspace-where-to-save = Gdzie zapisać
 
-workspace-replace = Zamień
+workspace-saving-replaces-the-layout = Zapisanie zastąpi układ „{ $arg1 }”.
+
+workspace-replace = Zastąp
 
 workspace-save = Zapisz
 
@@ -151,21 +189,37 @@ workspace-cancel = Anuluj
 
 workspace-delete-layout = Usuń układ
 
-workspace-delete-the-layout = Usunąć układ “{ $arg1 }”?
+workspace-delete-the-layout = Usunąć układ „{ $arg1 }”?
 
-workspace-tabs-that-use-it-keep = Zakładki, które go używają, zachowają swoje rozmieszczenie pod nazwą presetu, z którego powstał.
+workspace-tabs-that-use-it-keep = Zakładki, które go używają, zachowają bieżące rozmieszczenie paneli.
+
+workspace-move-layout = Przenieś układ
+
+workspace-copy-layout = Kopiuj układ
+
+workspace-the-project-already-has-a = Projekt ma już układ o nazwie „{ $arg1 }”.
+
+workspace-you-already-have-a-layout = Masz już układ o nazwie „{ $arg1 }”.
+
+workspace-copy = Kopiuj
+
+workspace-copy-to-project = Kopiuj do projektu
 
 workspace-copy-to-yours = Kopiuj do Twoich
 
 workspace-move-to-yours = Przenieś do Twoich
 
+workspace-move-to-project = Przenieś do projektu
+
 workspace-saved-layouts = Zapisane układy
+
+workspace-hidden-by-the-project-s-8f556a28 = { $arg1 }, ukryty przez kopię projektu
 
 workspace-cannot-be-used-a9ca0735 = { $arg1 }, nie można użyć
 
 workspace-cannot-be-used-a802490b = Nie można użyć: { $arg1 }
 
-workspace-comes-with-a-plugin-so = Pochodzi z wtyczki, więc nie można go tu zmienić. Zapisz układ jako… tworzy Twoją własną kopię.
+workspace-comes-with-a-plugin-so = Pochodzi z wtyczki i jest tylko do odczytu. Użyj Zapisz układ jako…, aby utworzyć własną kopię.
 
 workspace-rename = Zmień nazwę
 
@@ -173,12 +227,16 @@ workspace-delete = Usuń
 
 workspace-karaoke = Karaoke
 
+workspace-plugin = { $arg1 } (wtyczka)
+
+workspace-drag-a-panel-here = Przeciągnij panel tutaj
+
 workspace-layout-is-locked = Układ jest zablokowany
 
-workspace-shows-or-hides-the-side-21aec39a = Pokazuje lub ukrywa pasek boczny po lewej stronie okna
+workspace-shows-or-hides-the-side-21aec39a = Pokazuje lub ukrywa lewy pasek boczny
 
-workspace-shows-or-hides-the-side-f11bd2d5 = Pokazuje lub ukrywa pasek boczny po prawej stronie okna
+workspace-shows-or-hides-the-side-f11bd2d5 = Pokazuje lub ukrywa prawy pasek boczny
 
 workspace-swaps-the-panels-of-the = Zamienia panele lewego i prawego paska bocznego
 
-workspace-puts-the-side-bars-back = Przywraca paski boczne do stanu początkowego
+workspace-puts-the-side-bars-back = Przywraca domyślne ustawienia obu pasków bocznych

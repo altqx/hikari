@@ -8,11 +8,11 @@ editor-show-frames = Pokaż klatki
 
 editor-comment = Komentarz
 
-editor-sets-the-line-as-a = Ustawia linijkę jako komentarz. Komentarze nie są wyświetlane
+editor-sets-the-line-as-a = Oznacza linijkę jako komentarz, aby nie była wyświetlana
 
 editor-layer = Warstwa
 
-editor-line-layer-higher-layers-are = Warstwa linijki, wyższe warstwy są na wierzchu
+editor-line-layer-higher-layers-are = Warstwa linijki. Wyższe warstwy są na wierzchu
 
 editor-start = Początek
 
@@ -40,9 +40,20 @@ editor-edits-the-current-line-s = Edytuje styl bieżącej linijki
 
 editor-actor = Aktor
 
-editor-line-actor-label-does-not = Oznaczenie aktora linijki. Nie wpływa na wygląd napisów
+editor-line-actor-label-does-not = Oznaczenie aktora linijki. Nie wpływa na wygląd
 
 editor-margins = Marginesy
+
+editor-line-speaker = Kto wypowiada linijkę. Pozostaw puste, aby użyć aktora
+
+# Read out for an empty Speaker box. $actor: the line's actor
+editor-speaker-is-the-actor = Mówca, puste, Aktor to { $actor }
+
+editor-line-status = Status roboczy tej linijki
+
+editor-line-forced = Pokazuje linijkę nawet przy wyłączonych napisach
+
+editor-line-sound-description = Oznacza linijkę jako opis dźwięku dla widzów niedosłyszących
 
 editor-left-margin = Margines lewy
 
@@ -58,13 +69,13 @@ editor-line-top-and-bottom-margins = Margines górny i dolny linijki
 
 editor-effect = Efekt
 
-editor-line-effect-used-to-mark = Efekt linijki. Służy do oznaczania linijek, na których zastosowane ma być karaoke bądź efekty VSFilter
+editor-line-effect-used-to-mark = Pole efektu używane przez szablony karaoke i VSFilter
 
 editor-line-as-it-was = Linijka sprzed zmian
 
 editor-add-word-to-dictionary = Dodaj słowo do słownika
 
-editor-was-not-added-to-the = Słowo “{ $arg1 }” nie zostało dodane do słownika.
+editor-was-not-added-to-the = Nie udało się dodać „{ $arg1 }” do słownika.
 
 editor-revert-the-line = Cofnij zmiany linijki
 
@@ -125,9 +136,9 @@ editor-not-applied = Nie zastosowano: { $arg1 }
 
 editor-cancel = Anuluj
 
-editor-tag-inserted-in-place-of = Tag wstawiany w miejsce kursora
+editor-tag-inserted-in-place-of = Wstaw tag w miejscu kursora
 
-editor-insert-tag-at-start-of = Tag wstawiany na początku tekstu
+editor-insert-tag-at-start-of = Wstaw tag na początku tekstu
 
 editor-plain-text = Zwykły tekst
 
@@ -155,21 +166,21 @@ editor-save = Zapisz
 
 editor-select-whole-characters = Zaznacz całe znaki.
 
-editor-braces-and-backslashes-are-ass = Nawiasy klamrowe i ukośniki odwrotne to składnia ASS: edytuj je przy widocznych tagach.
+editor-braces-and-backslashes-are-ass = Nawiasy klamrowe i ukośniki odwrotne to składnia ASS. Pokaż tagi, aby je edytować.
 
-editor-this-touches-a-drawing-or = To dotyczy rysunku lub uszkodzonego tagu: edytuj go przy widocznych tagach.
+editor-this-touches-a-drawing-or = To dotyczy rysunku lub uszkodzonego tagu. Pokaż tagi, aby to edytować.
 
 editor-select-the-whole-line-break = Zaznacz całe łamanie wiersza lub twardą spację.
 
-editor-here-the-text-would-become = W tym miejscu tekst stałby się częścią rysunku lub tagu: edytuj go przy widocznych tagach.
+editor-here-the-text-would-become = Edycja w tym miejscu weszłaby w rysunek lub blok tagów. Pokaż tagi, aby to edytować.
 
 editor-saving = Zapisywanie…
 
 editor-saved = Zapisano
 
-editor-saved-the-disk-could-not = Zapisano; dysk nie potwierdził, że dane zostały utrwalone
+editor-saved-the-disk-could-not = Zapisano, ale dysk nie potwierdził zapisu
 
-editor-save-cancelled-nothing-was-written = Anulowano zapis; nic nie zostało zapisane
+editor-save-cancelled-nothing-was-written = Anulowano zapis. Nic nie zostało zapisane
 
 editor-save-failed-the-file-on = Zapis nie powiódł się; plik na dysku pozostał bez zmian
 
@@ -177,25 +188,25 @@ editor-end-time-is-before-start = Czas końcowy jest wcześniejszy niż czas poc
 
 editor-margins-must-be-between-0 = Marginesy muszą mieścić się w zakresie od 0 do 9999.
 
-editor-start-is-not-a-frame = Początek nie jest numerem klatki.
+editor-start-is-not-a-frame = Początek nie jest prawidłowym numerem klatki.
 
-editor-end-is-not-a-frame = Koniec nie jest numerem klatki.
+editor-end-is-not-a-frame = Koniec nie jest prawidłowym numerem klatki.
 
-editor-start-is-not-a-time-1d995e50 = Początek nie jest czasem w formacie 0:00:01.00.
+editor-start-is-not-a-time-1d995e50 = Początek nie jest prawidłowym czasem (np. 0:00:01.00).
 
-editor-end-is-not-a-time-b0a59f9d = Koniec nie jest czasem w formacie 0:00:01.00.
+editor-end-is-not-a-time-b0a59f9d = Koniec nie jest prawidłowym czasem (np. 0:00:01.00).
 
-editor-start-is-not-a-time-2f26651d = Początek nie jest czasem w formacie { $arg1 }.
+editor-start-is-not-a-time-2f26651d = Początek nie jest prawidłowym czasem (np. { $arg1 }).
 
-editor-end-is-not-a-time-3b29e5fe = Koniec nie jest czasem w formacie { $arg1 }.
+editor-end-is-not-a-time-3b29e5fe = Koniec nie jest prawidłowym czasem (np. { $arg1 }).
 
 editor-margins-must-be-whole-numbers = Marginesy muszą być liczbami całkowitymi.
 
 editor-the-file-changed-on-disk = Plik na dysku zmienił się od czasu otwarcia. Wczytaj go ponownie lub zapisz w innym miejscu.
 
-editor-duration-is-not-a-frame = Czas trwania nie jest numerem klatki.
+editor-duration-is-not-a-frame = Czas trwania nie jest prawidłowym numerem klatki.
 
-editor-duration-is-not-a-time = Czas trwania nie jest poprawnym czasem.
+editor-duration-is-not-a-time = Czas trwania nie jest prawidłowym czasem.
 
 editor-unconfirmed-applies-in-translation-mode = Oznaczanie linijek jako niepewne działa tylko w trybie tłumaczenia.
 
@@ -225,12 +236,12 @@ editor-a-tag-starts-with-a = Tag zaczyna się od ukośnika odwrotnego, na przyk�
 
 editor-number-of-characters-in-each =
     { $count ->
-        [one] Liczba znaków w każdym wierszu. Wartość powinna wynosić { $arg1 } lub mniej, a linijka może mieć najwyżej { $count } wiersz.
-        [few] Liczba znaków w każdym wierszu. Wartość powinna wynosić { $arg1 } lub mniej, a linijka może mieć najwyżej { $count } wiersze.
-       *[other] Liczba znaków w każdym wierszu. Wartość powinna wynosić { $arg1 } lub mniej, a linijka może mieć najwyżej { $count } wierszy.
+        [one] Liczba znaków w każdym wierszu. Utrzymuj na poziomie { $arg1 } lub mniej, w najwyżej { $count } wierszu.
+        [few] Liczba znaków w każdym wierszu. Utrzymuj na poziomie { $arg1 } lub mniej, w najwyżej { $count } wierszach.
+       *[other] Liczba znaków w każdym wierszu. Utrzymuj na poziomie { $arg1 } lub mniej, w najwyżej { $count } wierszach.
     }
 
-editor-characters-per-second-keep-it = Znaki na sekundę. Wartość powinna wynosić { $arg1 } lub mniej.
+editor-characters-per-second-keep-it = Znaki na sekundę. Utrzymuj na poziomie { $arg1 } lub mniej.
 
 editor-split-here = Podziel tutaj
 
@@ -241,3 +252,7 @@ editor-keep-times = Zachowaj czasy
 editor-at-the-video-frame = Na klatce wideo
 
 editor-nothing-to-split-both-halves = Nie ma nic do podzielenia: obie części muszą zawierać tekst.
+
+editor-line-from-included-file = Ta linijka pochodzi z dołączonego pliku i nie można jej tutaj edytować.
+
+editor-line-from-karaoke-block = Ta linijka należy do bloku karaoke i nie można jej tutaj edytować.
