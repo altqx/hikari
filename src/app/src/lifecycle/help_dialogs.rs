@@ -11,8 +11,8 @@ use hikari_shell::{DialogContent, DialogWindowSpec, dialog_text_size};
 use hikari_theme::UiFont;
 
 use super::dialog_window::{
-    accept, body_text, default_button, field_box, link_button, open_hosted, palette, scroll_list,
-    section_label, tr, tr_args,
+    accept, body_text, default_button, field_box, link_button, open_hosted, palette, row,
+    scroll_list, section_label, tr, tr_args,
 };
 
 const APP_ICON_PNG: &[u8] =
@@ -63,8 +63,7 @@ impl Render for AboutDialog {
         .on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(version.to_string()));
         });
-        let header = div()
-            .flex()
+        let header = row(cx)
             .gap(px(16.0))
             .w(px(412.0))
             .child(img(Arc::clone(&self.icon)).size(px(64.0)).flex_shrink_0())
@@ -81,8 +80,7 @@ impl Render for AboutDialog {
                             .child("HikariSub"),
                     )
                     .child(
-                        div()
-                            .flex()
+                        row(cx)
                             .items_center()
                             .gap(px(4.0))
                             .child(div().text_color(p.muted).child(tr_args(
@@ -105,8 +103,7 @@ impl Render for AboutDialog {
             .line_height(UiFont::label_height(cx) * 1.1)
             .child(tr(cx, "main-window-hikarisub-is-free-software-under"));
         let report = Arc::clone(&self.on_report_issue);
-        let links = div()
-            .flex()
+        let links = row(cx)
             .gap(px(24.0))
             .child(link_button(
                 "aboutWebsite",
@@ -298,9 +295,8 @@ fn credit_row(
     } else {
         SharedString::from(licence.to_owned())
     };
-    div()
+    row(cx)
         .id(("credit", index))
-        .flex()
         .items_center()
         .gap(px(10.0))
         .pl(px(10.0))
@@ -336,8 +332,7 @@ fn credit_row(
 }
 
 fn person(name: &'static str, role: SharedString, cx: &App) -> impl IntoElement {
-    div()
-        .flex()
+    row(cx)
         .gap(px(12.0))
         .child(
             div()

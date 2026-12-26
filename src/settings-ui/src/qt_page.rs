@@ -917,24 +917,33 @@ impl SettingsPanelView {
                       on: bool,
                       target: SettingsTab,
                       cx: &mut Context<Self>| {
+            let text_col = rgba(c.text);
             div()
                 .id(id)
+                .role(accesskit::Role::Tab)
+                .aria_label(label.clone())
+                .aria_selected(on)
                 .h(px(30.0))
                 .px(px(12.0))
                 .flex()
                 .items_center()
-                .text_color(rgba(if on { c.text } else { c.muted }))
-                .when(on, |el| {
-                    el.font_weight(FontWeight::SEMIBOLD)
-                        .border_b_2()
-                        .border_color(rgba(c.accent))
+                .border_b_2()
+                .border_color(if on {
+                    rgba(c.accent)
+                } else {
+                    gpui::rgba(0x0000_0000)
                 })
+                .text_color(rgba(if on { c.text } else { c.muted }))
+                .when(on, |el| el.font_weight(FontWeight::SEMIBOLD))
+                .when(!on, |el| el.hover(move |s| s.text_color(text_col)))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.set_tab(target, cx)))
                 .child(label)
         };
         Some(
             div()
+                .id("settings-scope-tabs")
+                .role(accesskit::Role::TabList)
                 .flex()
                 .flex_row_for(program_direction(cx))
                 .ps_for(program_direction(cx), px(12.0))

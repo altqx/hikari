@@ -1,12 +1,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Subscription, TextRun, Window, accesskit, canvas, div, font, img, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontFeatures,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Subscription, TextRun, Window, accesskit, canvas, div, font, img,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -48,6 +49,10 @@ const BRAND: TypeRole = TypeRole::new(20.0, FontWeight::SEMIBOLD);
 const HEADING: TypeRole = TypeRole::new(13.5, FontWeight::SEMIBOLD);
 pub(crate) const TEXT: TypeRole = TypeRole::new(12.5, FontWeight::NORMAL);
 const SMALL: TypeRole = TypeRole::new(11.5, FontWeight::NORMAL);
+
+fn tabular_figures() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+}
 
 /// What the Home page asks the window to do.
 #[derive(Clone, Debug, PartialEq)]
@@ -485,6 +490,7 @@ impl HomePageView {
                         .border_1()
                         .border_color(colour_to_rgba(roles.line()))
                         .type_role(SMALL, cx)
+                        .font_features(tabular_figures())
                         .text_color(colour_to_rgba(roles.muted()))
                         .child(self.version.clone()),
                 )
@@ -811,7 +817,26 @@ impl HomePageView {
                     .h(px(108.0))
                     .rounded(px(ThemeMetrics::RADIUS))
                     .overflow_hidden()
-                    .child(img(picture).size_full().object_fit(gpui::ObjectFit::Cover))
+                    .child(
+                        img(picture)
+                            .size_full()
+                            .rounded(px(ThemeMetrics::RADIUS))
+                            .object_fit(gpui::ObjectFit::Cover),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(40.0))
+                            .rounded_b(px(ThemeMetrics::RADIUS))
+                            .bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(gpui::rgba(0x0000_0000), 0.0),
+                                linear_color_stop(gpui::rgba(0x0000_00A8), 1.0),
+                            )),
+                    )
                     .child(
                         div()
                             .absolute()
@@ -947,6 +972,7 @@ impl HomePageView {
                                 .bg(colour_to_rgba(roles.accent()))
                                 .text_color(colour_to_rgba(roles.on_accent()))
                                 .type_role(SMALL, cx)
+                                .font_features(tabular_figures())
                                 .child(updates_text),
                         )
                     }),

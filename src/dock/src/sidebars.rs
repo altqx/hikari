@@ -856,10 +856,13 @@ impl SideBarFrameState {
             .h(px(SIDEBAR_STRIP_HEIGHT))
             .bg(palette.panel)
             .when(drop_index.is_some(), |strip| {
-                strip
-                    .bg(palette.drop_fill)
-                    .border_1()
-                    .border_color(palette.accent)
+                strip.bg(palette.drop_fill).child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_1()
+                        .border_color(palette.accent),
+                )
             })
             .child(
                 canvas(

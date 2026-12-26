@@ -384,7 +384,9 @@ impl PluginsPanelView {
             .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
+            .cursor_pointer()
             .when(chosen, |item| item.bg(c.select).child(chosen_mark(c, dir)))
+            .when(!chosen, |item| item.hover(move |s| s.bg(c.hover)))
             .child(plugin_picture(picture, 24.0, window, cx))
             .children(
                 row.is_locked

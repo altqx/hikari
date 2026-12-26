@@ -7,7 +7,7 @@ use gpui::{
 };
 use hikari_hotkeys::{HotkeyAnswer, HotkeyConflict};
 use hikari_i18n::FluentArgs;
-use hikari_theme::{TypeRole, UiFontStyled as _};
+use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
 use crate::controls::{Button, ComboBox, Popover, control_scope, icon_element};
@@ -586,6 +586,7 @@ impl HotkeyCapturePopup {
         } else {
             SharedString::from(self.keys.clone())
         };
+        let radius = px(ThemeMetrics::RADIUS);
         let mut keys = div()
             .id("hotkey-capture-keys")
             .key_context(RECORDS_KEYS_CONTEXT)
@@ -593,23 +594,31 @@ impl HotkeyCapturePopup {
             .role(accesskit::Role::TextInput)
             .aria_label(self.title(cx))
             .aria_value(value)
+            .relative()
             .flex()
             .items_center()
             .justify_center()
             .gap(px(6.0))
             .h(px(48.0))
             .w_full()
+            .rounded(radius)
             .bg(colour_to_rgba(roles.field()))
+            .border_1()
             .border_color(colour_to_rgba(if focused {
                 roles.focus()
             } else {
                 roles.line()
-            }));
-        keys = if focused {
-            keys.border_2()
-        } else {
-            keys.border_1()
-        };
+            }))
+            .when(focused, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset(px(-1.0))
+                        .rounded(radius)
+                        .border_2()
+                        .border_color(colour_to_rgba(roles.focus())),
+                )
+            });
         if self.keys.is_empty() {
             return keys.child(
                 div()

@@ -3,8 +3,9 @@ use std::rc::Rc;
 
 use gpui::{
     Bounds, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
+    ObjectFit, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Subscription, Window, accesskit, canvas, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_accounts::AccountStatus;
 use hikari_shell::widgets::icon;
@@ -111,6 +112,7 @@ impl Render for AccountTitleBarButton {
                     .h(px(BUTTON_HEIGHT_PX))
                     .px(px(8.0))
                     .rounded(px(ThemeMetrics::RADIUS))
+                    .cursor_pointer()
                     .hover(move |s| s.bg(raised))
                     .children(icon(
                         "account",
@@ -142,6 +144,7 @@ impl Render for AccountTitleBarButton {
                     .h(px(BUTTON_HEIGHT_PX))
                     .px(px(8.0))
                     .rounded(px(ThemeMetrics::RADIUS))
+                    .cursor_pointer()
                     .when(open, |d| d.bg(raised))
                     .hover(move |s| s.bg(raised))
                     .children(icon(
@@ -174,13 +177,18 @@ impl Render for AccountTitleBarButton {
                 let avatar = if let Some(image) = avatar_image {
                     div()
                         .size(px(AVATAR_SIZE_PX))
-                        .rounded(px(AVATAR_SIZE_PX / 2.0))
+                        .rounded_full()
                         .overflow_hidden()
-                        .child(img(image).size(px(AVATAR_SIZE_PX)))
+                        .child(
+                            img(image)
+                                .size(px(AVATAR_SIZE_PX))
+                                .rounded_full()
+                                .object_fit(ObjectFit::Cover),
+                        )
                 } else {
                     div()
                         .size(px(AVATAR_SIZE_PX))
-                        .rounded(px(AVATAR_SIZE_PX / 2.0))
+                        .rounded_full()
                         .bg(avatar_bg)
                         .text_color(avatar_fg)
                         .text_size(px(10.0))
@@ -202,7 +210,8 @@ impl Render for AccountTitleBarButton {
                     .items_center()
                     .justify_center()
                     .size(px(BUTTON_HEIGHT_PX))
-                    .rounded(px(ThemeMetrics::RADIUS))
+                    .rounded_full()
+                    .cursor_pointer()
                     .when(open, |d| d.bg(raised))
                     .hover(move |s| s.bg(raised))
                     .child(avatar)
@@ -210,10 +219,10 @@ impl Render for AccountTitleBarButton {
                         d.child(
                             div()
                                 .absolute()
-                                .top(px(2.0))
-                                .right(px(2.0))
+                                .top(px(1.0))
+                                .right(px(1.0))
                                 .size(px(7.0))
-                                .rounded(px(3.5))
+                                .rounded_full()
                                 .bg(warn_col)
                                 .border_1()
                                 .border_color(bg_col),

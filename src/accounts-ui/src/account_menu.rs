@@ -1,9 +1,10 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Entity, FontFeatures, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px,
 };
 use hikari_accounts::{AccountStatus, SyncBadgeStatus};
 use hikari_shell::controls::{ControlColours, Popover, rgba};
@@ -16,7 +17,12 @@ use crate::{
 };
 
 const MENU_MIN_WIDTH: f32 = 228.0;
+const MENU_MAX_WIDTH: f32 = 300.0;
 const ROW_HEIGHT: f32 = 28.0;
+
+fn tabular_figures() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+}
 
 /// Renders the anchored account popover menu for signing-in or signed-in states (zero AI items).
 pub fn render_account_popover(
@@ -104,16 +110,27 @@ pub fn render_account_popover(
             let header = div()
                 .flex()
                 .flex_col()
+                .min_w_0()
                 .gap(px(2.0))
                 .px(px(8.0))
                 .py(px(6.0))
                 .child(
                     div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgba(c.text))
                         .child(name_text),
                 )
-                .child(div().text_color(rgba(c.muted)).child(handle_text))
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_color(rgba(c.muted))
+                        .child(handle_text),
+                )
                 .child(div().text_color(subtitle_colour).child(subtitle));
 
             let sync_row = menu_row(
@@ -197,6 +214,7 @@ pub fn render_account_popover(
                     .flex()
                     .flex_col()
                     .min_w(px(MENU_MIN_WIDTH))
+                    .max_w(px(MENU_MAX_WIDTH))
                     .gap(px(2.0))
                     .child(header)
                     .child(div().h(px(1.0)).w_full().my(px(2.0)).bg(rgba(c.line)))
@@ -246,9 +264,24 @@ fn menu_row(
         .when_some(icon_name, |row, name| {
             row.children(icon(name, 14.0, roles.text(), roles.accent(), window, cx))
         })
-        .child(div().flex_1().min_w_0().child(label))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(label),
+        )
         .when_some(badge, |row, badge| {
-            row.child(div().text_color(muted_col).child(badge))
+            row.child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .font_features(tabular_figures())
+                    .text_color(muted_col)
+                    .child(badge),
+            )
         })
         .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()

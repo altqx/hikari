@@ -8,10 +8,10 @@ use gpui::{
 
 use super::button::{ClickHandler, icon_element};
 use super::range::ScrollBar;
-use super::style::{ControlColours, POPUP_RADIUS, RADIUS, over, popover_shadow, rgba};
+use super::style::{ControlColours, POPUP_RADIUS, RADIUS, over, popover_shadow, rgba, transparent};
 use super::tooltip::with_tooltip;
 use crate::dialog_frame::DIALOG_MARGIN_PX;
-use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::window_frame::FrameMode;
 
 /// qt-final's `PopoverBackground`: panel colour, line border, radius 4, eight soft shadow rings.
@@ -131,7 +131,7 @@ impl RenderOnce for FieldError {
             .role(accesskit::Role::Alert)
             .aria_label(self.text.clone())
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_start()
             .gap(px(6.0))
             .text_color(rgba(c.danger));
@@ -528,10 +528,11 @@ fn title_bar_button(
         .flex()
         .items_center()
         .justify_center()
+        .when(high_contrast, |d| d.border_1().border_color(transparent()))
         .hover(move |s| {
             let s = s.bg(rgba(hover));
             if high_contrast {
-                s.border_1().border_color(rgba(line))
+                s.border_color(rgba(line))
             } else {
                 s
             }

@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, KeyDownEvent, Pixels,
-    Render, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, accesskit,
-    div, prelude::*, px, uniform_list,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontFeatures,
+    KeyDownEvent, Pixels, Render, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, accesskit, div, prelude::*, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::FluentArgs;
@@ -22,6 +23,10 @@ const LIST_MARGIN: f32 = 3.0;
 const MIN_LIST_HEIGHT: f32 = 28.0;
 const SEARCH_WIDTH: f32 = 236.0;
 const COUNT_TEXT: f32 = 12.0;
+
+fn tabular_figures() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+}
 
 /// Events emitted by [`ChooseStylesPopover`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,6 +233,8 @@ impl ChooseStylesPopover {
         cx: &mut Context<Self>,
     ) -> Vec<impl IntoElement + use<>> {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
+        let hover = rgba(c.hover);
         let list_focused = self.list_focus.is_focused(window);
         let shown = self.shown(cx);
         range
@@ -245,6 +252,7 @@ impl ChooseStylesPopover {
                         .flex_shrink_0()
                         .mt(px(2.0))
                         .text_size(px(COUNT_TEXT))
+                        .font_features(tabular_figures())
                         .text_color(rgba(count_ink))
                         .child(count.to_string())
                 });
@@ -256,13 +264,16 @@ impl ChooseStylesPopover {
                     .w_full()
                     .h(px(ROW_HEIGHT))
                     .pt(px(2.0))
-                    .pl(px(3.0))
-                    .pr(px(12.0))
+                    .ps_for(dir, px(3.0))
+                    .pe_for(dir, px(12.0))
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(5.0))
+                    .cursor_pointer()
                     .text_color(rgba(ink))
                     .when(highlighted, |row| row.bg(rgba(c.accent)))
+                    .when(!highlighted, |row| row.hover(move |s| s.bg(hover)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.make_current(index, cx);
                         this.toggle(index, cx);
@@ -368,8 +379,10 @@ impl ChooseStylesPopover {
                 .disabled(none_shown)
                 .on_click(cx.listener(move |this, _, _, cx| this.check_shown(check, cx)))
         };
+        let dir = program_direction(cx);
         div()
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
             .child(button(
@@ -388,6 +401,7 @@ impl ChooseStylesPopover {
             .child(
                 div()
                     .whitespace_nowrap()
+                    .font_features(tabular_figures())
                     .text_color(rgba(c.muted))
                     .child(selected),
             )
@@ -406,12 +420,16 @@ impl Render for ChooseStylesPopover {
             search = search.leading(icon, 7.0, 27.0);
         }
         let act = self.action_text.clone().map(|text| {
-            div().flex().justify_end().child(
-                Button::new("choose-styles-act", text)
-                    .primary()
-                    .disabled(self.checked.is_empty())
-                    .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
-            )
+            div()
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .justify_end()
+                .child(
+                    Button::new("choose-styles-act", text)
+                        .primary()
+                        .disabled(self.checked.is_empty())
+                        .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                )
         });
         let keep = cx.entity().downgrade();
         let revert = keep.clone();
