@@ -48,10 +48,10 @@ position-vertically = 세로로
 
 position-active-line = 활성 줄
 
-position-video-frame = 비디오 프레임
+position-video-frame = 영상 프레임
 
 position-phantom = 팬텀
 
-position-keep-the-start-aligned = 시작 부분 맞춤 유지
+position-keep-the-start-aligned = 시작 맞춤 유지
 
-position-keep-the-end-aligned = 끝부분 맞춤 유지
+position-keep-the-end-aligned = 끝 맞춤 유지
