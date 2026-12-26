@@ -11,6 +11,7 @@ mod direction;
 mod inline_menu;
 pub mod inline_ui;
 pub mod model_picker;
+pub mod quick_actions;
 pub mod restore_dialog;
 pub mod review;
 pub mod review_panel;
@@ -86,6 +87,9 @@ pub use inline_ui::{
     format_inline_doing, format_inline_money, format_inline_notice, open_ai_settings,
 };
 pub use model_picker::{ModelPickerEvent, ModelPickerItems, ModelPickerView, model_picker_texts};
+pub use quick_actions::{
+    QuickActionPopoverView, install_quick_actions, preset_detail_id, preset_label_id,
+};
 pub use restore_dialog::open_restore_checkpoint;
 pub use review::{
     AiReviewHandle, AiReviewHub, FsReviewDisk, KeptFile, PANEL_REVIEW, ReviewHubAsk,

@@ -583,6 +583,7 @@ fn install_ai_runtime(
     );
     cx.set_global(AiSettingsBridgeHandle(bridge));
     cx.set_global(presence::PresenceAgent(agent_controller.clone()));
+    hikari_ai_ui::install_quick_actions(agent_controller.clone(), cx);
 
     cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
         pages.register(

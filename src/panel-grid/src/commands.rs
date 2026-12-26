@@ -24,9 +24,9 @@ use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
-    GRID_AI_MENU, HotkeyWindow, I18nHandle, LogNoticeRequest, LogSeverity, MediaSessionHandle,
-    MenuItem, ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle, log_notice,
-    register_panel_menu, show_status_message,
+    GRID_AI_MENU, GRID_AI_QUICK_ACTIONS, HotkeyWindow, I18nHandle, LogNoticeRequest, LogSeverity,
+    MediaSessionHandle, MenuItem, QuickActionsHandle, ServiceRegistryGlobal, SettingsHandle,
+    WorkspaceHandle, log_notice, register_panel_menu, show_status_message,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
@@ -1151,6 +1151,27 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
         reg.register_handler(GRID_AI_MENU, |_args, window, cx| {
             if let Some(window) = window {
                 update_active_grid(cx, |grid, cx| grid.show_ai_menu(window, cx))?;
+            }
+            Ok(Value::Null)
+        });
+        reg.register(CommandDescriptor::custom(
+            GRID_AI_QUICK_ACTIONS,
+            HotkeyWindow::Grid,
+        ));
+        reg.set_availability(GRID_AI_QUICK_ACTIONS, |cx| {
+            if QuickActionsHandle::when_on(cx).is_some() {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Hidden
+            }
+        });
+        reg.register_handler(GRID_AI_QUICK_ACTIONS, |_args, window, cx| {
+            if let Some(window) = window
+                && let Some(grid) = active_grid(cx)
+                && let Some(host) = QuickActionsHandle::when_on(cx)
+            {
+                let context = grid.read(cx).build_quick_action_context(cx);
+                host.open(context, window, cx);
             }
             Ok(Value::Null)
         });

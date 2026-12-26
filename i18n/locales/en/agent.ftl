@@ -1176,3 +1176,141 @@ agent-swarm-board-target-all = All
 agent-swarm-board-send = Send
 
 agent-swarm-board-seq = #{ $seq }
+
+agent-quick-actions-title = Quick AI actions
+
+agent-quick-actions-selection =
+    { $count ->
+        [one] { $count } line selected
+       *[other] { $count } lines selected
+    }
+
+agent-quick-actions-playhead = Playhead { $timecode }
+
+agent-quick-actions-translate = Translate selection
+
+agent-quick-actions-translate-detail = Translate selected lines while keeping ASS tags and timing
+
+agent-quick-actions-honya = Polish with Honya
+
+agent-quick-actions-honya-detail = Polish dialogue using the project glossary and voice rules
+
+agent-quick-actions-timing-cps = Fix timing and CPS
+
+agent-quick-actions-timing-cps-detail = Fix overlaps, keyframe snaps, and high reading speed
+
+agent-quick-actions-typeset-sign = Typeset sign at playhead
+
+agent-quick-actions-typeset-sign-detail = Inspect the frame at the playhead and typeset the visible sign
+
+agent-quick-actions-inspect-tags = Inspect and explain tags
+
+agent-quick-actions-inspect-tags-detail = Explain override tags and style effects without editing lines
+
+agent-quick-actions-custom = Custom instruction…
+
+agent-quick-actions-custom-detail = Send your own instruction with this selection attached
+
+agent-quick-actions-custom-placeholder = Describe what AI should do with this selection…
+
+agent-quick-actions-target-active = Active thread
+
+agent-quick-actions-target-side = New side thread
+
+agent-quick-actions-run = Run
+
+agent-quick-actions-hint = Up/Down to choose · Enter to run · Shift+Enter for side thread · Esc to close
+
+agent-workflows-title = Studio workflows
+
+agent-workflows-subtitle = Launch a repeatable studio workflow in one click or manage saved templates.
+
+agent-workflows-manage = Manage workflows
+
+agent-workflows-new = New workflow
+
+agent-workflows-slash-run = Run workflow template
+
+agent-workflows-slash-manage = Manage workflow templates
+
+agent-workflows-empty-custom = No custom workflow templates saved yet.
+
+agent-workflows-scope-builtin = Built-in
+
+agent-workflows-scope-user = Synced user
+
+agent-workflows-scope-project = Project
+
+agent-workflows-action-run = Run
+
+agent-workflows-action-edit = Edit
+
+agent-workflows-action-duplicate = Duplicate
+
+agent-workflows-action-delete = Delete
+
+agent-workflows-editor-create-title = Create workflow template
+
+agent-workflows-editor-edit-title = Edit workflow template
+
+agent-workflows-field-name = Name
+
+agent-workflows-field-name-placeholder = Episode sign QC pass
+
+agent-workflows-field-description = Description
+
+agent-workflows-field-description-placeholder = Short summary of what this workflow does
+
+agent-workflows-field-scope = Storage scope
+
+agent-workflows-field-mode = Workflow mode
+
+agent-workflows-field-model = Preferred model (optional)
+
+agent-workflows-field-model-placeholder = Leave blank to use the active model
+
+agent-workflows-field-skills = Skill references (comma-separated)
+
+agent-workflows-field-skills-placeholder = episode-swarm
+
+agent-workflows-field-swarm = Swarm preset (optional)
+
+agent-workflows-field-swarm-placeholder = episode-swarm
+
+agent-workflows-field-prompt = Prompt template
+
+agent-workflows-field-prompt-placeholder = Instructions sent when this workflow launches…
+
+agent-workflows-save = Save workflow
+
+agent-workflows-close = Close
+
+agent-workflows-error-name-required = Enter a workflow name.
+
+agent-workflows-error-prompt-required = Enter a prompt template.
+
+agent-workflows-saved-toast = Workflow template saved
+
+agent-workflows-deleted-toast = Workflow template deleted
+
+agent-workflows-duplicated-toast = Workflow template duplicated
+
+agent-workflow-tpl-full-episode-swarm = Full episode Honya and typeset swarm
+
+agent-workflow-tpl-full-episode-swarm-detail = Coordinate Honya translation, TLC, sign typesetting, and final QC across scenes
+
+agent-workflow-tpl-qc-cps = QC and fix CPS and overlaps
+
+agent-workflow-tpl-qc-cps-detail = Audit high CPS, overlaps, and short flashes, then tighten flagged lines
+
+agent-workflow-tpl-typeset-signs = Typeset signs in active scene
+
+agent-workflow-tpl-typeset-signs-detail = Inspect frames around the playhead and typeset visible on-screen signs
+
+agent-workflow-tpl-audit-fonts = Audit and fix missing fonts
+
+agent-workflow-tpl-audit-fonts-detail = Check style and override fonts against installed and attached fonts
+
+agent-workflow-tpl-preview-clip = Cut and burn 15 s preview clip
+
+agent-workflow-tpl-preview-clip-detail = Render a 15-second hardsubbed preview clip around the active playhead

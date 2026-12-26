@@ -46,6 +46,9 @@ use crate::thread::{
     AgentThread, EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode,
     ThreadFilter, ThreadGroup, ThreadKind, ThreadRepository, ThreadSearchHit, WorkflowMode,
 };
+use crate::workflows::{
+    QuickActionDispatch, WorkflowScope, WorkflowStoreError, WorkflowTemplate, WorkflowTemplateStore,
+};
 use crate::{AiApiHost, ApiCaller};
 
 const RECENT_MODELS_KEPT: usize = 5;
@@ -299,6 +302,7 @@ struct Callbacks {
     on_models_changed: Vec<VoidCb>,
     on_agent_models_changed: Vec<VoidCb>,
     on_settings_changed: Vec<VoidCb>,
+    on_workflows_changed: Vec<VoidCb>,
     on_asked: Vec<AskedCb>,
 }
 
@@ -313,6 +317,7 @@ struct ControllerState {
     streaming_tail: Option<StreamingTail>,
     swarm_projection: SwarmProjection,
     swarm_command_handler: Option<SwarmCommandHandler>,
+    workflows: WorkflowTemplateStore,
     busy_source_id: u64,
     callbacks: Callbacks,
 }
@@ -403,6 +408,11 @@ impl AgentController {
             }
         }
         let store_dir = user_folder.as_ref().map(|d| d.join("ai").join("threads"));
+        let project_root = host
+            .project_folder()
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from);
+        let workflows = WorkflowTemplateStore::new(user_folder.clone(), project_root);
         let state = Arc::new(Mutex::new(ControllerState {
             threads: None,
             store_dir,
@@ -414,6 +424,7 @@ impl AgentController {
             streaming_tail: None,
             swarm_projection: SwarmProjection::new(),
             swarm_command_handler: None,
+            workflows,
             busy_source_id: 0,
             callbacks: Callbacks::default(),
         }));
@@ -565,6 +576,15 @@ impl AgentController {
             .expect("agent ctrl")
             .callbacks
             .on_settings_changed
+            .push(cb);
+    }
+
+    pub fn on_workflows_changed(&self, cb: VoidCb) {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_workflows_changed
             .push(cb);
     }
 
@@ -1536,8 +1556,287 @@ impl AgentController {
     }
 
     pub fn project_changed(&self) {
+        let project_root = self
+            .host
+            .project_folder()
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from);
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            st.workflows.set_project_root(project_root);
+        }
+        self.emit_workflows_changed();
         self.emit_threads_changed();
         self.emit_thread_changed();
+    }
+
+    pub fn workflow_templates(&self) -> Vec<WorkflowTemplate> {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .workflows
+            .templates()
+            .to_vec()
+    }
+
+    pub fn workflow_template(&self, id: &str) -> Option<WorkflowTemplate> {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .workflows
+            .get(id)
+            .cloned()
+    }
+
+    pub fn has_user_workflow_scope(&self) -> bool {
+        self.user_folder.is_some()
+    }
+
+    pub fn has_project_workflow_scope(&self) -> bool {
+        self.host
+            .project_folder()
+            .is_some_and(|p| !p.trim().is_empty())
+    }
+
+    pub fn reload_workflow_templates(&self) {
+        let project_root = self
+            .host
+            .project_folder()
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from);
+        {
+            let mut st = self.state.lock().expect("agent ctrl");
+            st.workflows
+                .set_roots(self.user_folder.clone(), project_root);
+        }
+        self.emit_workflows_changed();
+    }
+
+    pub fn save_workflow_template(
+        &self,
+        scope: WorkflowScope,
+        template: WorkflowTemplate,
+    ) -> Result<WorkflowTemplate, WorkflowStoreError> {
+        let saved = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .workflows
+            .save(scope, template)?;
+        self.emit_workflows_changed();
+        Ok(saved)
+    }
+
+    pub fn duplicate_workflow_template(
+        &self,
+        source_id: &str,
+        target_scope: WorkflowScope,
+    ) -> Result<WorkflowTemplate, WorkflowStoreError> {
+        let copy = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .workflows
+            .duplicate(source_id, target_scope)?;
+        self.emit_workflows_changed();
+        Ok(copy)
+    }
+
+    pub fn delete_workflow_template(
+        &self,
+        scope: WorkflowScope,
+        id: &str,
+    ) -> Result<(), WorkflowStoreError> {
+        self.state
+            .lock()
+            .expect("agent ctrl")
+            .workflows
+            .delete(scope, id)?;
+        self.emit_workflows_changed();
+        Ok(())
+    }
+
+    pub fn launch_workflow_template(
+        &self,
+        id: &str,
+        mut extra_attachments: Vec<ContextAttachment>,
+        new_thread: bool,
+    ) -> Result<String, String> {
+        let template = self
+            .workflow_template(id)
+            .ok_or_else(|| format!("workflow template not found: {id}"))?;
+        let thread_id = if new_thread || self.current().is_empty() {
+            self.new_thread()
+                .ok_or_else(|| "agent engine unavailable".to_owned())?
+        } else {
+            self.current()
+        };
+        self.set_workflow_mode(&thread_id, template.workflow_mode);
+        if let Some(model) = template.preferred_model.as_deref()
+            && !model.is_empty()
+        {
+            self.set_model(model);
+        }
+
+        let mut next_att_id = extra_attachments
+            .iter()
+            .map(|a| a.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        let mut skill_names: Vec<String> = template.skill_refs.clone();
+        if let Some(preset) = &template.swarm_preset
+            && !skill_names.iter().any(|s| s == preset)
+        {
+            skill_names.push(preset.clone());
+        }
+        for skill in skill_names {
+            let candidate = MentionCandidate {
+                id: format!("skill:{skill}"),
+                kind: MentionKind::Skill,
+                token: format!("@skill {skill}"),
+                argument: skill.clone(),
+                detail: skill,
+                estimated_tokens: MentionKind::Skill.default_estimated_tokens(),
+                document_id: self.host.editing_target(),
+                thread_id: None,
+            };
+            extra_attachments.push(self.resolve_mention(&candidate, next_att_id));
+            next_att_id = next_att_id.saturating_add(1);
+        }
+
+        let prompt = if let Some(preset) = &template.swarm_preset {
+            format!(
+                "[workflow:{}][swarm:{}]\n{}",
+                template.id, preset, template.prompt_template
+            )
+        } else {
+            template.prompt_template
+        };
+        self.send_with_attachments(&prompt, extra_attachments, QueuedMessageMode::Queue);
+        Ok(thread_id)
+    }
+
+    pub fn dispatch_quick_action(&self, req: QuickActionDispatch) -> Result<String, String> {
+        let instruction = if req.custom_instruction.trim().is_empty() {
+            req.preset.default_prompt().to_owned()
+        } else {
+            req.custom_instruction.trim().to_owned()
+        };
+        if instruction.is_empty() {
+            return Err("empty quick action instruction".to_owned());
+        }
+
+        let thread_id = if req.new_side_thread || self.current().is_empty() {
+            self.new_thread()
+                .ok_or_else(|| "agent engine unavailable".to_owned())?
+        } else {
+            self.current()
+        };
+        if let Some(mode) = req.preset.workflow_mode() {
+            self.set_workflow_mode(&thread_id, mode);
+        }
+
+        let active_doc = req.document_id.or_else(|| self.host.editing_target());
+        let mut attachments = Vec::new();
+        let mut next_id = 1u64;
+
+        let mut line_ids = req.selected_line_ids.clone();
+        let mut serialized = String::new();
+        if !line_ids.is_empty() {
+            if let (Some(api), Some(doc_id)) = (self.host.api(), active_doc)
+                && let Ok(val) = api.call(
+                    &self.mention_caller(),
+                    "lines.get",
+                    json!({
+                        "document": doc_id,
+                        "ids": line_ids,
+                        "fields": ["start", "end", "style", "actor", "text"],
+                    }),
+                )
+                && let Some(arr) = val.get("lines").and_then(Value::as_array)
+                && !arr.is_empty()
+            {
+                let lines: Vec<String> = arr
+                    .iter()
+                    .map(|l| {
+                        let lid = l.get("id").and_then(Value::as_i64).unwrap_or(0);
+                        let text = l.get("text").and_then(Value::as_str).unwrap_or("");
+                        format!("#{lid}: {text}")
+                    })
+                    .collect();
+                serialized = clipped_text(&lines.join("\n"));
+            }
+            if serialized.is_empty() && !req.selected_lines_preview.is_empty() {
+                let lines: Vec<String> = req
+                    .selected_lines_preview
+                    .iter()
+                    .map(|(lid, text)| format!("#{lid}: {text}"))
+                    .collect();
+                serialized = clipped_text(&lines.join("\n"));
+            }
+            let label = format!("@selection ({})", line_ids.len());
+            let estimated_tokens = estimate_text_tokens(&serialized)
+                .max(MentionKind::Selection.default_estimated_tokens());
+            attachments.push(ContextAttachment {
+                id: next_id,
+                kind: MentionKind::Selection,
+                label,
+                estimated_tokens,
+                payload: ContextPayload::Selection {
+                    document_id: active_doc,
+                    line_ids: std::mem::take(&mut line_ids),
+                    serialized,
+                },
+            });
+            next_id = next_id.saturating_add(1);
+        } else {
+            let sel_candidate = MentionCandidate {
+                id: "kind:selection".to_owned(),
+                kind: MentionKind::Selection,
+                token: "@selection".to_owned(),
+                argument: String::new(),
+                detail: String::new(),
+                estimated_tokens: MentionKind::Selection.default_estimated_tokens(),
+                document_id: active_doc,
+                thread_id: None,
+            };
+            let resolved = self.resolve_mention(&sel_candidate, next_id);
+            if matches!(
+                &resolved.payload,
+                ContextPayload::Selection { line_ids, .. } if !line_ids.is_empty()
+            ) {
+                attachments.push(resolved);
+                next_id = next_id.saturating_add(1);
+            }
+        }
+
+        let playhead_ms = req.playhead_ms.or_else(|| {
+            let api = self.host.api()?;
+            let (_, ms) = Self::current_video_frame_and_time(api.as_ref(), &self.mention_caller());
+            ms
+        });
+        if let Some(ms) = playhead_ms {
+            let timecode = format_timecode_ms(ms);
+            attachments.push(ContextAttachment {
+                id: next_id,
+                kind: MentionKind::Frame,
+                label: format!("@frame {timecode}"),
+                estimated_tokens: MentionKind::Frame.default_estimated_tokens(),
+                payload: ContextPayload::Frame {
+                    time_ms: Some(ms),
+                    timecode,
+                    with_subs: true,
+                    width: 0,
+                    height: 0,
+                    media_type: None,
+                    base64: None,
+                },
+            });
+        }
+
+        self.send_with_attachments(&instruction, attachments, QueuedMessageMode::Queue);
+        Ok(thread_id)
     }
 
     pub fn new_thread(&self) -> Option<String> {
@@ -3482,6 +3781,19 @@ impl AgentController {
             .expect("agent ctrl")
             .callbacks
             .on_settings_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
+    fn emit_workflows_changed(&self) {
+        let cbs = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .callbacks
+            .on_workflows_changed
             .clone();
         for cb in cbs {
             cb();

@@ -40,10 +40,10 @@ use hikari_shell::{
     HotkeyWindow, I18nEntity, InlineAiHandle, KeymapHandle, LineJump, LineJumpGlobal,
     LinesToReviewHandle, LocaleChanged, ManualInputSurface, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration,
-    ProblemsChanged, ProblemsHandle, SHOW_GENERATED_LINES, SearchHitsGlobal, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
-    ShownLines, SlowLinesChanged, SlowLinesStore, WindowDocumentChanged, WindowSpelling,
-    WorkspaceHandle, active_theme,
+    ProblemsChanged, ProblemsHandle, QuickActionContext, QuickActionsHandle, SHOW_GENERATED_LINES,
+    SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    ShellPreferences, ShowFocusedContextMenu, ShownLines, SlowLinesChanged, SlowLinesStore,
+    WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
     generated_lines, hotkey_id_of, hotkey_window_of, note_command_use, note_manual_user_input,
     shell_window_of, show_context_menu, shown_lines_changed, shows_generated_lines,
@@ -2371,6 +2371,52 @@ impl GridView {
             let rows = ai.menu_rows(GRID_AI_SUBMENU, cx);
             let spec = ContextMenuSpec::new(self.keyboard_menu_anchor(), rows);
             show_context_menu(window, cx, spec);
+        }
+    }
+
+    pub fn build_quick_action_context(&self, cx: &App) -> QuickActionContext {
+        let selection = self.model.selection();
+        let mut selected_line_ids: Vec<LineId> = selection.selected.iter().copied().collect();
+        if selected_line_ids.is_empty()
+            && let Some(active) = selection.active
+        {
+            selected_line_ids.push(active);
+        }
+        let document_id = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|ws| ws.0.read(cx).active_in(self.window));
+        let mut selected_lines_preview = Vec::new();
+        if let Some(session_entity) = self.own_session(cx) {
+            let session_ref = session_entity.read(cx);
+            let doc = session_ref.session().document();
+            let ordered: Vec<LineId> = doc
+                .lines()
+                .filter(|line| selected_line_ids.contains(&line.id))
+                .map(|line| line.id)
+                .collect();
+            if !ordered.is_empty() {
+                selected_line_ids = ordered;
+            }
+            for &id in &selected_line_ids {
+                if let Some(line) = doc.line(id) {
+                    selected_lines_preview
+                        .push((id, String::from_utf8_lossy(&line.text).into_owned()));
+                }
+            }
+        }
+        let playhead_ms = cx.try_global::<MediaSessionHandle>().and_then(|media| {
+            let timeline = media.0.read(cx).timeline();
+            timeline.ms_at_frame(timeline.current_frame()?)
+        });
+        let anchor_origin = self.keyboard_menu_anchor();
+        QuickActionContext {
+            document_id,
+            selected_line_ids,
+            selected_lines_preview,
+            active_line_id: selection.active,
+            playhead_ms,
+            anchor: Bounds::new(anchor_origin, size(px(180.0), px(22.0))),
+            from_editor: false,
         }
     }
 
@@ -5338,6 +5384,24 @@ impl GridPanelView {
         }
         let ks = &event.keystroke;
         let m = ks.modifiers;
+        #[cfg(target_os = "macos")]
+        let is_quick_action_key = m.platform && !m.control && !m.shift && !m.alt && ks.key == "k";
+        #[cfg(not(target_os = "macos"))]
+        let is_quick_action_key = m.control && !m.platform && !m.shift && !m.alt && ks.key == "k";
+        if is_quick_action_key && let Some(host) = QuickActionsHandle::when_on(cx) {
+            let user_claimed = cx.try_global::<KeymapHandle>().is_some_and(|h| {
+                h.0.read(cx)
+                    .keymap()
+                    .own_shortcut(HotkeyWindow::Grid, ks)
+                    .is_some()
+            });
+            if !user_claimed {
+                let context = self.grid.read(cx).build_quick_action_context(cx);
+                host.open(context, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+        }
         if m.control && !m.shift && !m.alt && !m.platform {
             let clipboard = match ks.key.as_str() {
                 "c" => Some("GRID_COPY"),
@@ -6228,5 +6292,105 @@ mod prefix_shaping_tests {
             *surfaces.lock().expect("surfaces"),
             vec![ManualInputSurface::Grid]
         );
+    }
+
+    #[gpui::test]
+    fn grid_quick_actions_captures_exact_selection_without_invalidating_grid(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use hikari_shell::{GRID_AI_QUICK_ACTIONS, QuickActionsHost};
+        use std::rc::Rc;
+        use std::sync::{Arc, Mutex};
+
+        struct RecordingQuickActions {
+            opened: Arc<Mutex<Vec<QuickActionContext>>>,
+        }
+
+        impl QuickActionsHost for RecordingQuickActions {
+            fn is_on(&self, _cx: &App) -> bool {
+                true
+            }
+            fn open(&self, context: QuickActionContext, _window: &mut Window, _cx: &mut App) {
+                self.opened.lock().expect("opened").push(context);
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install_shell_globals(cx);
+        });
+        let ass = concat!(
+            "[Script Info]\nScriptType: v4.00+\n\n",
+            "[V4+ Styles]\n",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, ",
+            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, ",
+            "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+            "[Events]\n",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+            "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,First line\n",
+            "Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,Second line\n",
+            "Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,Third line\n",
+        );
+        let doc = Document::new(load_ass(ass.as_bytes()).document);
+        let line0 = doc.lines().next().expect("line 0").id;
+        let line2 = doc.lines().nth(2).expect("line 2").id;
+
+        let opened: Arc<Mutex<Vec<QuickActionContext>>> = Arc::new(Mutex::new(Vec::new()));
+        cx.update(|cx| {
+            cx.set_global(QuickActionsHandle(Rc::new(RecordingQuickActions {
+                opened: Arc::clone(&opened),
+            })));
+        });
+
+        let grid = cx.new(GridView::new);
+        let grid_in_root = grid.clone();
+        let (_, vcx) = cx.add_window_view(move |_, _| TestRoot { grid: grid_in_root });
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_document(doc.clone(), None, gcx);
+                let mut sel = Selection {
+                    active: Some(line0),
+                    ..Selection::default()
+                };
+                sel.selected.insert(line0);
+                sel.selected.insert(line2);
+                g.set_selection(sel, Some(line0), gcx);
+            });
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let notifies = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let notifies_cb = Arc::clone(&notifies);
+        let _obs = vcx.update(|_, cx| {
+            cx.observe(&grid, move |_, _| {
+                notifies_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+        });
+
+        vcx.update(|window, cx| {
+            let host = QuickActionsHandle::when_on(cx).expect("quick actions installed");
+            let ctx = grid.read(cx).build_quick_action_context(cx);
+            host.open(ctx, window, cx);
+        });
+
+        assert_eq!(
+            notifies.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "opening quick actions must not invalidate GridView's retained cache"
+        );
+        let recorded = opened.lock().expect("opened");
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].active_line_id, Some(line0));
+        assert!(recorded[0].selected_line_ids.contains(&line0));
+        assert!(recorded[0].selected_line_ids.contains(&line2));
+        assert!(!recorded[0].from_editor);
+
+        let i18n = hikari_i18n::I18n::bundled();
+        let menu = grid_row_menu(&i18n, 2, GridMenuToggles::default());
+        assert!(menu.iter().any(|item| matches!(
+            item,
+            hikari_shell::MenuItem::Command { command_id, .. } if command_id == GRID_AI_QUICK_ACTIONS
+        )));
     }
 }

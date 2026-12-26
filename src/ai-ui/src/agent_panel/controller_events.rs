@@ -22,6 +22,7 @@ enum ControllerEvent {
     ModelsChanged,
     RunStateChanged,
     SettingsChanged,
+    WorkflowsChanged,
     ComponentsChanged,
     Asked,
 }
@@ -36,6 +37,7 @@ struct DirtyTopics {
     models_changed: bool,
     run_state_changed: bool,
     settings_changed: bool,
+    workflows_changed: bool,
     components_changed: bool,
     asked: bool,
 }
@@ -51,6 +53,7 @@ impl DirtyTopics {
             ControllerEvent::ModelsChanged => self.models_changed = true,
             ControllerEvent::RunStateChanged => self.run_state_changed = true,
             ControllerEvent::SettingsChanged => self.settings_changed = true,
+            ControllerEvent::WorkflowsChanged => self.workflows_changed = true,
             ControllerEvent::ComponentsChanged => self.components_changed = true,
             ControllerEvent::Asked => self.asked = true,
         }
@@ -65,6 +68,7 @@ impl DirtyTopics {
             && !self.models_changed
             && !self.run_state_changed
             && !self.settings_changed
+            && !self.workflows_changed
             && !self.components_changed
             && !self.asked
     }
@@ -78,6 +82,7 @@ impl DirtyTopics {
             && !self.models_changed
             && !self.run_state_changed
             && !self.settings_changed
+            && !self.workflows_changed
             && !self.components_changed
             && !self.asked
     }
@@ -91,6 +96,7 @@ impl DirtyTopics {
             && !self.models_changed
             && !self.run_state_changed
             && !self.settings_changed
+            && !self.workflows_changed
             && !self.components_changed
             && !self.asked
     }
@@ -105,7 +111,7 @@ pub(super) fn follow(
     cx: &mut Context<AgentPanelView>,
 ) -> Task<()> {
     let (events, mut received) = unbounded();
-    let hooks: [(ControllerHook, ControllerEvent); 10] = [
+    let hooks: [(ControllerHook, ControllerEvent); 11] = [
         (
             AgentController::on_stream_chunk,
             ControllerEvent::StreamChunk,
@@ -145,6 +151,10 @@ pub(super) fn follow(
         (
             AgentController::on_settings_changed,
             ControllerEvent::SettingsChanged,
+        ),
+        (
+            AgentController::on_workflows_changed,
+            ControllerEvent::WorkflowsChanged,
         ),
     ];
     for (connect, topic) in hooks {
@@ -247,6 +257,7 @@ impl AgentPanelView {
             || dirty.current_changed
             || dirty.models_changed
             || dirty.settings_changed
+            || dirty.workflows_changed
             || dirty.components_changed
             || dirty.asked;
         self.timeline.update(cx, |tv, cx| {

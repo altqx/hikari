@@ -41,6 +41,7 @@ pub mod tasks;
 pub mod thread;
 pub mod tools;
 pub mod updater;
+pub mod workflows;
 
 use serde_json::Value;
 

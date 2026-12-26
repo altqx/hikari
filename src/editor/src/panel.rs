@@ -28,11 +28,12 @@ use hikari_shell::{
     InlineAiHandle, KeymapChanged, KeymapHandle, LineSelection, LineSpan, LineText,
     LiteralMenuItem, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
     PanelRegistration, PanelRegistrationStore, PluginContent, ProblemsChanged, ProblemsHandle,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, TextMenuAction,
-    TextMenuCapabilities, TypingStep, WindowDocumentChanged, WindowGrammar, WindowSpelling,
-    WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text, colour_to_rgba,
-    line_suggestions, menu_is_open, menu_took_press, plugin_content, register_typing_history,
-    shared_session, shell_window_of, show_context_menu, window_spell_checker,
+    QuickActionContext, QuickActionsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
+    ShellPreferences, TextMenuAction, TextMenuCapabilities, TypingStep, WindowDocumentChanged,
+    WindowGrammar, WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows,
+    clipboard_has_text, colour_to_rgba, line_suggestions, menu_is_open, menu_took_press,
+    plugin_content, register_typing_history, shared_session, shell_window_of, show_context_menu,
+    window_spell_checker,
 };
 use hikari_subtitle::{DetailsChange, LineId, SubtitleFormat};
 use serde_json::json;
@@ -1952,6 +1953,21 @@ impl EditorPanel {
     ) {
         if !event.keystroke.is_modifier_key() {
             hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::Editor, cx);
+        }
+        let ks = &event.keystroke;
+        let m = ks.modifiers;
+        #[cfg(target_os = "macos")]
+        let is_quick_action_key = m.platform && !m.control && !m.shift && !m.alt && ks.key == "k";
+        #[cfg(not(target_os = "macos"))]
+        let is_quick_action_key = m.control && !m.platform && !m.shift && !m.alt && ks.key == "k";
+        if is_quick_action_key
+            && let Some(host) = QuickActionsHandle::when_on(cx)
+            && self.shortcut_action(ks, true, cx).is_none()
+        {
+            let context = self.build_quick_action_context(cx);
+            host.open(context, window, cx);
+            cx.stop_propagation();
+            return;
         }
         if self.controls_focus.is_focused(window) && self.control_key(event, window, cx) {
             cx.stop_propagation();
@@ -4420,6 +4436,63 @@ impl EditorPanel {
         let rows = ai.menu_rows(EDITOR_AI_SUBMENU, cx);
         let spec = ContextMenuSpec::new(button.bottom_left(), rows).below(button);
         show_context_menu(window, cx, spec);
+    }
+
+    pub fn build_quick_action_context(&self, cx: &App) -> QuickActionContext {
+        let document_id = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|ws| ws.0.read(cx).active_in(self.settings_window));
+        let mut selected_line_ids = Vec::new();
+        let mut selected_lines_preview = Vec::new();
+        let mut active_line_id = self.last_active_line;
+        if let Some(session_entity) = &self.active_session {
+            let session_ref = session_entity.read(cx);
+            let session = session_ref.session();
+            let doc = session.document();
+            let sel = session.selection();
+            if active_line_id.is_none() {
+                active_line_id = sel.active;
+            }
+            for line in doc.lines() {
+                if sel.selected.contains(&line.id) {
+                    selected_line_ids.push(line.id);
+                    selected_lines_preview
+                        .push((line.id, String::from_utf8_lossy(&line.text).into_owned()));
+                }
+            }
+            if selected_line_ids.is_empty()
+                && let Some(active) = active_line_id
+                && let Some(line) = doc.line(active)
+            {
+                selected_line_ids.push(active);
+                selected_lines_preview
+                    .push((active, String::from_utf8_lossy(&line.text).into_owned()));
+            }
+        }
+        let playhead_ms = cx.try_global::<MediaSessionHandle>().and_then(|media| {
+            let timeline = media.0.read(cx).timeline();
+            timeline.ms_at_frame(timeline.current_frame()?)
+        });
+        let anchor = self
+            .input_for(self.active_role)
+            .read(cx)
+            .caret_bounds()
+            .or_else(|| self.anchors.ai.get())
+            .unwrap_or_else(|| {
+                Bounds::new(
+                    gpui::point(px(24.0), px(24.0)),
+                    gpui::size(px(180.0), px(22.0)),
+                )
+            });
+        QuickActionContext {
+            document_id,
+            selected_line_ids,
+            selected_lines_preview,
+            active_line_id,
+            playhead_ms,
+            anchor,
+            from_editor: true,
+        }
     }
 
     pub(crate) fn line_text_has_keyboard(&self, window: &Window, cx: &App) -> bool {

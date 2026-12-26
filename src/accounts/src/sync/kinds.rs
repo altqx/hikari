@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value, json};
 
 use crate::error::AccountError;
+use crate::sync::workflows::{
+    AI_WORKFLOWS_PRESET_CATEGORY, MAX_WORKFLOW_SYNC_BYTES, sanitize_workflow_template_value,
+};
 use crate::sync::{MAX_PRESET_BYTES, SyncKind, SyncKindId, SyncPayload};
 
 const SAVED_LAYOUTS_FILE: &str = "layouts.json";
@@ -575,7 +578,7 @@ impl SyncKind for PresetsSyncKind {
                 entries.insert(key.clone(), entry.clone());
                 continue;
             }
-            let Ok(blob) = serde_json::from_value::<PresetBlob>(entry.value.clone()) else {
+            let Ok(mut blob) = serde_json::from_value::<PresetBlob>(entry.value.clone()) else {
                 continue;
             };
             if !blob.ext.is_empty() && !is_safe_extension(&blob.ext) {
@@ -585,6 +588,26 @@ impl SyncKind for PresetsSyncKind {
                 continue;
             };
             if !is_safe_preset_file_name(&file_name) {
+                continue;
+            }
+            if category == AI_WORKFLOWS_PRESET_CATEGORY {
+                if blob.format != "json" || blob.ext != "json" {
+                    continue;
+                }
+                let Some(stem) = Path::new(&file_name).file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let Some(clean_body) = sanitize_workflow_template_value(stem, &blob.body) else {
+                    continue;
+                };
+                blob.body = clean_body;
+                if preset_body_bytes(&blob).is_some_and(|b| b.len() <= MAX_WORKFLOW_SYNC_BYTES)
+                    && let Ok(clean_value) = serde_json::to_value(&blob)
+                {
+                    let mut clean_entry = entry.clone();
+                    clean_entry.value = clean_value;
+                    entries.insert(key.clone(), clean_entry);
+                }
                 continue;
             }
             if preset_body_bytes(&blob).is_some_and(|b| b.len() <= MAX_PRESET_BYTES) {
@@ -616,8 +639,14 @@ impl SyncKind for PresetsSyncKind {
                 continue;
             };
             let dir = root.join(category);
+            if is_symlink(&root) || is_symlink(&dir) {
+                continue;
+            }
             fs::create_dir_all(&dir).map_err(io_err)?;
             let path = dir.join(&file_name);
+            if is_symlink(&path) {
+                continue;
+            }
             write_file_atomically(&path, &bytes, None).map_err(io_err)?;
             desired_paths.insert(path);
         }
@@ -910,7 +939,12 @@ fn write_sty_catalog(styles: &[StyleValues]) -> Vec<u8> {
 
 fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
     let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len() as usize > MAX_PRESET_BYTES {
+    let limit = if category == AI_WORKFLOWS_PRESET_CATEGORY {
+        MAX_WORKFLOW_SYNC_BYTES
+    } else {
+        MAX_PRESET_BYTES
+    };
+    if !meta.is_file() || meta.len() as usize > limit {
         return None;
     }
     let file_name = path.file_name()?.to_str()?;
@@ -923,7 +957,19 @@ fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
         .unwrap_or_default()
         .to_owned();
     let text = fs::read_to_string(path).ok()?;
-    let blob = if ext == "json"
+    let blob = if category == AI_WORKFLOWS_PRESET_CATEGORY {
+        if ext != "json" {
+            return None;
+        }
+        let stem = path.file_stem()?.to_str()?;
+        let parsed = serde_json::from_str::<Value>(&text).ok()?;
+        let clean = sanitize_workflow_template_value(stem, &parsed)?;
+        PresetBlob {
+            format: "json".to_owned(),
+            ext,
+            body: clean,
+        }
+    } else if ext == "json"
         && let Ok(parsed) = serde_json::from_str::<Value>(&text)
     {
         PresetBlob {
