@@ -77,15 +77,24 @@ fn exact(sources: &Path) -> cc::Build {
 }
 
 fn clang_cl() -> PathBuf {
-    [
+    let arm64_host = std::env::var("PROCESSOR_ARCHITECTURE")
+        .is_ok_and(|v| v.eq_ignore_ascii_case("arm64"))
+        || std::env::var("PROCESSOR_ARCHITEW6432").is_ok_and(|v| v.eq_ignore_ascii_case("arm64"));
+    let mut candidates = Vec::new();
+    if arm64_host {
+        candidates.push(("VCINSTALLDIR", "Tools/Llvm/ARM64/bin"));
+    }
+    candidates.extend([
         ("VCINSTALLDIR", "Tools/Llvm/x64/bin"),
+        ("VCINSTALLDIR", "Tools/Llvm/bin"),
         ("ProgramFiles", "LLVM/bin"),
-    ]
-    .into_iter()
-    .filter_map(|(var, folder)| Some(PathBuf::from(std::env::var_os(var)?).join(folder)))
-    .map(|folder| folder.join("clang-cl.exe"))
-    .find(|program| program.is_file())
-    .unwrap_or_else(|| "clang-cl".into())
+    ]);
+    candidates
+        .into_iter()
+        .filter_map(|(var, folder)| Some(PathBuf::from(std::env::var_os(var)?).join(folder)))
+        .map(|folder| folder.join("clang-cl.exe"))
+        .find(|program| program.is_file())
+        .unwrap_or_else(|| "clang-cl".into())
 }
 
 fn variant(sources: &Path, name: &str) -> cc::Build {

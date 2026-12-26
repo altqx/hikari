@@ -18,7 +18,7 @@ dnf -y -q makecache >/dev/null
 arch=$(uname -m)
 case "$arch" in
     x86_64)
-        extra_arch_pkgs="nasm"
+        extra_arch_pkgs="gcc-toolset-14-libquadmath-devel nasm"
         CMAKE_ARCH=x86_64
         CMAKE_SHA256=630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0 ;;
     aarch64)
@@ -35,7 +35,7 @@ esac
 # autoconf-archive, FFmpeg on x86_64 wants nasm. (curl-minimal, already present,
 # provides curl.)
 pkgs="gcc-toolset-14-gcc gcc-toolset-14-gcc-c++ gcc-toolset-14-binutils
-      gcc-toolset-14-libatomic-devel gcc-toolset-14-libquadmath-devel
+      gcc-toolset-14-libatomic-devel
       git make ninja-build pkgconf-pkg-config autoconf autoconf-archive automake libtool
       $extra_arch_pkgs python3 tar gzip zip unzip xz bzip2 patch diffutils findutils which file
       perl perl-IPC-Cmd perl-FindBin perl-File-Compare perl-File-Copy perl-Time-Piece perl-lib

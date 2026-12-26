@@ -67,7 +67,7 @@ cp -a "$here/flatpak/io.github.altqx.HikariSub.yaml" "$stage/"
 repo=$work_dir/repo
 build_dir=$work_dir/build
 rm -rf "$repo" "$build_dir"
-flatpak-builder --force-clean --disable-rofiles-fuse --repo="$repo" "$build_dir" \
+flatpak-builder --force-clean --disable-rofiles-fuse --arch="$arch" --repo="$repo" "$build_dir" \
     "$stage/io.github.altqx.HikariSub.yaml"
 if [ -f "$payload/libhikari_webview.so" ] && [ ! -f "$build_dir/files/lib/hikarisub/libhikari_webview.so" ]; then
     echo "error: Flatpak build lacks /app/lib/hikarisub/libhikari_webview.so" >&2

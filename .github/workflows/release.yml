@@ -308,10 +308,21 @@ jobs:
       - name: Check no test feed is built in
         run: |
           set -euo pipefail
-          tools/ci/apt-install.sh libarchive-tools unzip
-          mkdir -p scan/tar scan/deb scan/rpm scan/appimage scan/zip scan/tar-arm64 scan/deb-arm64 scan/rpm-arm64 scan/zip-arm64
+          tools/ci/apt-install.sh libarchive-tools unzip squashfs-tools
+          mkdir -p scan/tar scan/deb scan/rpm scan/appimage scan/zip scan/tar-arm64 scan/deb-arm64 scan/rpm-arm64 scan/appimage-arm64 scan/zip-arm64
           appimage="$PWD/release/HikariSub-$VERSION-linux-x86_64.AppImage"
+          appimage_arm64="$PWD/release/HikariSub-$VERSION-linux-aarch64.AppImage"
           chmod +x "$appimage"
+          arm64_sqfs_offset=$(python3 - "$appimage_arm64" <<'PY'
+          import struct, sys
+          with open(sys.argv[1], "rb") as f:
+              hdr = f.read(64)
+          assert hdr[:4] == b"\x7fELF" and hdr[4] == 2 and hdr[5] == 1, "not a 64-bit LE ELF AppImage"
+          e_shoff, = struct.unpack_from("<Q", hdr, 40)
+          e_shentsize, e_shnum = struct.unpack_from("<HH", hdr, 58)
+          print(e_shoff + e_shentsize * e_shnum)
+          PY
+          )
           pids=()
           (tar -xzf "release/hikarisub-$VERSION-linux-x86_64.tar.gz" -C scan/tar) & pids+=($!)
           (dpkg-deb -x "release/hikarisub-$VERSION-linux-amd64.deb" scan/deb) & pids+=($!)
@@ -321,12 +332,14 @@ jobs:
           (tar -xzf "release/hikarisub-$VERSION-linux-aarch64.tar.gz" -C scan/tar-arm64) & pids+=($!)
           (dpkg-deb -x "release/hikarisub-$VERSION-linux-arm64.deb" scan/deb-arm64) & pids+=($!)
           (bsdtar -xf "release/hikarisub-$VERSION-linux-aarch64.rpm" -C scan/rpm-arm64) & pids+=($!)
+          (unsquashfs -q -o "$arm64_sqfs_offset" -d scan/appimage-arm64/squashfs-root "$appimage_arm64" > /dev/null) & pids+=($!)
           (unzip -q "release/HikariSub-$VERSION-windows-arm64.zip" -d scan/zip-arm64) & pids+=($!)
           failed=0
           for pid in "${pids[@]}"; do
             wait "$pid" || failed=1
           done
           (( failed == 0 ))
+          test -f scan/appimage-arm64/squashfs-root/usr/lib/hikarisub/hikarisub
           python3 - scan "release/HikariSub-$VERSION-windows-x64-setup.exe" "release/HikariSub-$VERSION-windows-arm64-setup.exe" <<'PY'
           import os, sys
           needle = "HIKARISUB_UPDATE_FEED"
@@ -443,7 +456,7 @@ jobs:
           fi
           mkdir -p posthog-symbols/linux posthog-symbols/linux-arm64 posthog-symbols/windows posthog-symbols/windows-arm64
           failed=0
-          tools/ci/apt-install.sh zstd binutils unzip || failed=1
+          tools/ci/apt-install.sh zstd binutils binutils-multiarch unzip || failed=1
           if [[ ! -x tools/crash/dwarf_reduce/target/release/dwarf-reduce ]]; then
             if cargo build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml; then
               echo "built=true" >> "$GITHUB_OUTPUT"
@@ -642,7 +655,7 @@ jobs:
       - name: Check the symbol upload packs on this runner
         run: |
           set -euo pipefail
-          tools/ci/apt-install.sh zstd binutils
+          tools/ci/apt-install.sh zstd binutils binutils-multiarch
           cargo test --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml
           mkdir symbols-check
           printf 'int main(void) { return 0; }\n' | gcc -g -Wl,--build-id -x c - -o symbols-check/probe
