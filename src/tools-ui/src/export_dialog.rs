@@ -2704,6 +2704,7 @@ impl ExportDialogView {
                     .ps_for(dir, px(20.0))
                     .flex()
                     .flex_row_for(dir)
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
                     .child(export_hint(fps_label.clone(), cx).w_auto())
@@ -2982,6 +2983,7 @@ impl Render for ExportDialogView {
         });
         let save_to = div()
             .flex_1()
+            .min_w_0()
             .flex()
             .flex_row_for(dir)
             .items_center()
@@ -3116,6 +3118,7 @@ impl Render for ExportDialogView {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_color(colour_to_rgba(roles.danger()))
                             .child(self.write_failed_text.clone()),
                     )

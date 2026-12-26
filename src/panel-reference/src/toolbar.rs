@@ -2,7 +2,7 @@ use gpui::{App, Context, Entity, EventEmitter, Render, SharedString, Window, div
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{CONTROL_HEIGHT, Segment, SegmentedButtons, ToolButton};
-use hikari_shell::{I18nEntity, MenuItem, active_theme, colour_to_rgba};
+use hikari_shell::{I18nEntity, LocaleDirectionExt as _, MenuItem, active_theme, colour_to_rgba};
 
 use crate::navigation::ReferenceNavigation;
 use crate::panel::ReferenceAction;
@@ -211,7 +211,7 @@ impl Render for ReferenceToolbar {
         div()
             .id("referenceBar")
             .flex()
-            .flex_row()
+            .flex_row_for(self.i18n.read(cx).direction())
             .items_center()
             .gap(px(SPACING))
             .min_w_0()

@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement as _,
-    PathBuilder, Pixels, SharedString, Stateful, Styled as _, Window, canvas, div, point,
-    prelude::*, px,
+    PathBuilder, Pixels, SharedString, Stateful, Styled as _, Window, accesskit, canvas, div,
+    point, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_shell::controls::icon_element;
@@ -70,8 +70,10 @@ pub fn label(text: impl Into<SharedString>) -> Div {
 pub fn field_label(text: impl Into<SharedString>, cx: &App) -> Div {
     let roles = active_theme(cx).roles;
     div()
-        .w(px(104.0))
+        .w(px(124.0))
         .flex_none()
+        .overflow_hidden()
+        .text_ellipsis()
         .text_color(colour_to_rgba(roles.text()))
         .whitespace_nowrap()
         .child(text.into())
@@ -95,7 +97,7 @@ pub fn form_row_no_label(field: impl IntoElement, cx: &App) -> Div {
         .flex_row_for(dir)
         .items_center()
         .gap(px(12.0))
-        .child(div().w(px(104.0)).flex_none())
+        .child(div().w(px(124.0)).flex_none())
         .child(field)
 }
 
@@ -189,18 +191,27 @@ impl FormSection {
         )
         .size(px(16.0))
         .flex_none();
+        let collapsible = self.on_toggle.is_some();
         let mut header = div()
             .id(self.id.clone())
-            .a11y_checkbox(self.title.clone(), expanded)
             .h(px(20.0))
             .flex()
             .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
-            .cursor_pointer()
-            .child(arrow)
+            .when(collapsible, |d| {
+                d.a11y_checkbox(self.title.clone(), expanded)
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.85))
+                    .child(arrow)
+            })
+            .when(!collapsible, |d| {
+                d.role(accesskit::Role::Heading)
+                    .aria_label(self.title.clone())
+            })
             .child(
                 div()
+                    .flex_none()
                     .font_weight(FontWeight::BOLD)
                     .text_color(colour_to_rgba(roles.text()))
                     .child(self.title),
@@ -208,6 +219,9 @@ impl FormSection {
             .when(!self.summary.is_empty(), |d| {
                 d.child(
                     div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
                         .ms_for(dir, px(4.0))
                         .text_color(colour_to_rgba(roles.muted()))
                         .whitespace_nowrap()

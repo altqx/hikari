@@ -5,8 +5,8 @@ use gpui::{
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle, ShellPreferences, active_theme,
-    colour_to_rgba, panel_padding_px,
+    CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle, LocaleDirectionExt as _,
+    ShellPreferences, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
@@ -128,6 +128,7 @@ impl Render for ReferencePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
         let i18n = self.i18n.read(cx);
+        let dir = i18n.direction();
         let grid_label: SharedString = i18n
             .get("reference-reference-lines-protected-read-only")
             .into_owned()
@@ -166,10 +167,19 @@ impl Render for ReferencePanel {
                     .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
                     .px(panel_padding_px())
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
+                    .text_align_for(dir)
                     .text_size(px(FOOTER_TEXT_SIZE))
                     .text_color(colour_to_rgba(roles.muted()))
-                    .child(div().min_w_0().truncate().child(footer)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .truncate()
+                            .child(footer),
+                    ),
             )
     }
 }

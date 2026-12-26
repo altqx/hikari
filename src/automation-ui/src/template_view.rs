@@ -1350,9 +1350,16 @@ impl TemplateEditorView {
             .items_center()
             .justify_center()
             .rounded(px(4.0))
-            .text_color(rgba(c.muted))
+            .cursor_pointer()
             .when(self.picker.is_some(), |d| d.bg(rgba(c.pressed)))
-            .child("⌄")
+            .children(icon_element(
+                "chevron-down",
+                14.0,
+                c.muted,
+                false,
+                window,
+                cx,
+            ))
             .hk_tooltip(choose);
         let button = if shown.editable {
             let view = cx.entity();
@@ -1408,11 +1415,38 @@ impl TemplateEditorView {
         } = row;
         let id = ElementId::from(SharedString::from(id));
         let hover = c.hover;
-        let mark = match (on, radio) {
-            (true, true) => "●",
-            (true, false) => "✓",
-            (false, true) => "○",
-            (false, false) => "",
+        let mark_colour = rgba(if on { c.accent } else { c.muted });
+        let mark = if radio {
+            div()
+                .size(px(12.0))
+                .rounded_full()
+                .border_1()
+                .border_color(mark_colour)
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(on, |d| {
+                    d.child(div().size(px(6.0)).rounded_full().bg(mark_colour))
+                })
+                .into_any_element()
+        } else if on {
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let mut path = gpui::PathBuilder::stroke(px(1.6));
+                    let o = bounds.origin;
+                    path.move_to(gpui::point(o.x + px(2.0), o.y + px(6.5)));
+                    path.line_to(gpui::point(o.x + px(5.0), o.y + px(9.5)));
+                    path.line_to(gpui::point(o.x + px(10.5), o.y + px(3.0)));
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, mark_colour);
+                    }
+                },
+            )
+            .size(px(12.0))
+            .into_any_element()
+        } else {
+            div().size(px(12.0)).into_any_element()
         };
         let element = div()
             .id(id.clone())
@@ -1431,13 +1465,15 @@ impl TemplateEditorView {
             .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
+            .cursor_pointer()
             .hover(move |s| s.bg(rgba(hover)))
             .child(
                 div()
                     .w(px(14.0))
                     .flex_shrink_0()
-                    .text_center()
-                    .text_color(rgba(if on { c.accent } else { c.muted }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .child(mark),
             )
             .child(line_of(text, c.text).flex_1())
@@ -2148,11 +2184,16 @@ impl TemplateEditorView {
             .items_center()
             .gap(px(8.0))
             .when(narrow, |d| {
-                d.child(div().text_color(rgba(c.muted)).child(if folded {
-                    dir.chevron_forward()
+                let role = if folded {
+                    if dir.is_rtl() {
+                        "chevron-left"
+                    } else {
+                        "chevron-right"
+                    }
                 } else {
-                    "⌄"
-                }))
+                    "chevron-down"
+                };
+                d.children(icon_element(role, 14.0, c.muted, false, window, cx))
             })
             .child(line_of(title, c.text).font_weight(FontWeight::BOLD))
             .child(line_of(note.clone(), c.muted).flex_1().text_align_by(&note))
@@ -2415,7 +2456,7 @@ impl TemplateEditorView {
                         d.child(
                             div()
                                 .absolute()
-                                .left_0()
+                                .end_for(dir.flipped(), px(0.0))
                                 .top_0()
                                 .bottom_0()
                                 .w(px(3.0))

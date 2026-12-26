@@ -131,6 +131,7 @@ impl TagButtonSettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         div()
             .id(("settings-tag-button", index))
             .role(accesskit::Role::ListBoxOption)
@@ -141,7 +142,7 @@ impl TagButtonSettingsView {
             .h(px(ROW_HEIGHT))
             .px(px(8.0))
             .flex()
-            .flex_row_for(program_direction(cx))
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
             .when(chosen && self.focus.is_focused(window), |el| {
@@ -151,7 +152,7 @@ impl TagButtonSettingsView {
                 el.bg(rgba(c.select)).child(
                     div()
                         .absolute()
-                        .left_0()
+                        .end_for(dir.flipped(), px(0.0))
                         .top_0()
                         .bottom_0()
                         .w(px(3.0))

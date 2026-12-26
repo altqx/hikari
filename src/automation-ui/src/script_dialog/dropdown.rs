@@ -266,6 +266,7 @@ impl Render for ScriptDropdown {
             .w_full()
             .min_w(px(ComboBox::MIN_WIDTH))
             .bg(rgba(c.raised))
+            .cursor_pointer()
             .active(move |s| s.bg(rgba(down)))
             .pl(px(start - 1.0))
             .pr(px(end - 1.0))

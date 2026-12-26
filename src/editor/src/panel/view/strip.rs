@@ -617,9 +617,7 @@ impl EditorPanel {
                 let cell = tool_frame(("alignmentCell", n as usize), &theme, true, checked, false)
                     .w(px(TOOL))
                     .a11y_button(name.clone())
-                    .when(ring, |el| {
-                        el.border_1().border_color(colour_to_rgba(roles.focus()))
-                    })
+                    .when(ring, |el| el.border_color(colour_to_rgba(roles.focus())))
                     .child(icon(&format!("alignment-{n}"), 16.0, true, window, cx))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.click_alignment_cell(n, Some(window), cx);

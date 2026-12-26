@@ -1,7 +1,7 @@
 use gpui::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Global, IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _,
-    Subscription, Window, div, px, size,
+    Global, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
+    Styled as _, Subscription, Window, div, px, size,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue};
@@ -71,6 +71,7 @@ enum Spin {
 /// Resample Subtitles dialog matching qt-final `ResampleWindow.qml`.
 pub struct ResampleDialogView {
     focus_handle: FocusHandle,
+    scroll: ScrollHandle,
     workspace: Entity<WorkspaceEntity>,
     visible: bool,
     document_id: Option<DocumentId>,
@@ -205,6 +206,7 @@ impl ResampleDialogView {
         };
         Self {
             focus_handle: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             workspace,
             visible: false,
             document_id: None,
@@ -702,7 +704,10 @@ impl Render for ResampleDialogView {
             .child(row(size_col, Some(target_label), target_row, dir))
             .child(row(size_col, None, hint_beside_label(scale_hint, cx), dir));
 
-        let mut layout = DialogLayout::new(WIDTH).fit_width().child(sizes);
+        let mut layout = DialogLayout::new(WIDTH)
+            .fit_width()
+            .scrolls(&self.scroll)
+            .child(sizes);
         if self.shape_differs() {
             let aspect_index = ASPECTS.iter().position(|a| *a == self.aspect);
             let aspect_hint = t(

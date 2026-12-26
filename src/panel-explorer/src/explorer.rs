@@ -1596,8 +1596,13 @@ impl ExplorerPanelView {
                 false,
             ),
         ];
+        let dir = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.read(cx).direction())
+            .unwrap_or(LayoutDirection::Ltr);
         div()
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(TOOLBAR_GAP))
             .children(buttons.map(|(action, icon, label, checked)| {
@@ -1988,6 +1993,9 @@ impl Render for ExplorerPanelView {
         if let Some(problem) = self.controller.problem() {
             root = root.child(
                 div()
+                    .id("explorer-problem")
+                    .role(accesskit::Role::Alert)
+                    .min_w_0()
                     .mx(panel_padding_px())
                     .mt(px(4.0))
                     .text_color(colour_to_rgba(roles.danger()))

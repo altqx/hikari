@@ -392,13 +392,14 @@ pub(crate) fn style_row(
         .flex_row_for(dir)
         .items_center()
         .gap(px(8.0))
+        .cursor_pointer()
         .when(chosen, |d| d.bg(colour_to_rgba(roles.select())))
         .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
         .when(chosen, |d| {
             d.child(
                 div()
                     .absolute()
-                    .left_0()
+                    .end_for(dir.flipped(), px(0.0))
                     .top_0()
                     .bottom_0()
                     .w(px(3.0))

@@ -409,12 +409,14 @@ impl Render for ColumnsWindow {
                 .flex_col()
                 .children(tag_lines)
                 .children(named_row)
-                .child(
-                    div()
-                        .max_w(px(MAX_TEXT_WIDTH))
-                        .text_color(p.muted)
-                        .child(tr(cx, "grid-paste-puts-each-tag-into")),
-                )
+                .when(self.paste, |d| {
+                    d.child(
+                        div()
+                            .max_w(px(MAX_TEXT_WIDTH))
+                            .text_color(p.muted)
+                            .child(tr(cx, "grid-paste-puts-each-tag-into")),
+                    )
+                })
         });
         div().track_focus(&self.focus).flex().flex_col().child(
             body_column(cx)

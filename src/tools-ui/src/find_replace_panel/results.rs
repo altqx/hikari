@@ -318,12 +318,16 @@ impl FindReplacePanelView {
                     let _ = panel.update(cx, |this, cx| this.toggle_result(row, cx));
                 }
             });
+        let roles = active_theme(cx).roles;
+        let is_current = self.results_list.current == row;
+        let hover = colour_to_rgba(roles.hover());
         let dir = program_direction(cx);
         let indent = px(PANEL_CONTENT_PADDING + if result.header { 0.0 } else { 16.0 });
         let line = div()
             .id(("findResult", row))
             .role(gpui::accesskit::Role::ListItem)
             .aria_label(name)
+            .aria_selected(is_current)
             .w_full()
             .flex()
             .flex_row_for(dir)
@@ -331,7 +335,10 @@ impl FindReplacePanelView {
             .pe_for(dir, panel_padding_px())
             .items_center()
             .gap(px(4.0))
-            .whitespace_nowrap();
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .when(is_current, |d| d.bg(colour_to_rgba(roles.select())))
+            .when(!is_current, |d| d.hover(move |s| s.bg(hover)));
         if result.header {
             return Some(
                 line.child(check)
@@ -344,17 +351,15 @@ impl FindReplacePanelView {
                             .text_ellipsis_middle()
                             .text_align_by(&text)
                             .font_weight(gpui::FontWeight::BOLD)
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.toggle_result_group(row, cx)
-                                }),
-                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.results_list.current = row;
+                                this.toggle_result_group(row, cx)
+                            }))
                             .child(text),
                     )
                     .into_any_element(),
             );
         }
-        let roles = active_theme(cx).roles;
         let [before, found, after] = split_at_match(result);
         let replaces = self.opts.replace_shown;
         let words = div()
@@ -365,8 +370,11 @@ impl FindReplacePanelView {
             .flex_row_for(dir)
             .overflow_hidden()
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                this.results_list.current = row;
                 if event.click_count() == 2 {
                     this.show_result(row, cx);
+                } else {
+                    cx.notify();
                 }
             }))
             .child(div().flex_none().child(before))

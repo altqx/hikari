@@ -371,6 +371,7 @@ impl HistoryPanelView {
                         div()
                             .w(px(INDEX_WIDTH))
                             .flex_none()
+                            .whitespace_nowrap()
                             .flex()
                             .justify_end_for(dir)
                             .text_color(ink(roles.muted()))
@@ -408,7 +409,7 @@ impl HistoryPanelView {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .left_0()
+                    .end_for(dir.flipped(), px(0.0))
                     .w(px(CURRENT_STRIPE))
                     .bg(colour_to_rgba(roles.accent())),
             );

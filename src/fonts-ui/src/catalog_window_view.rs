@@ -6,8 +6,8 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, PromptLevel, Render, ScrollStrategy,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    MouseDownEvent, ParentElement as _, Pixels, Point, PromptLevel, Render, ScrollHandle,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     UniformListScrollHandle, Window, accesskit, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -20,13 +20,14 @@ use hikari_shell::style_preview::StyleSample;
 use hikari_shell::{
     AppDialog, ClashAction, ClashReviewSpec, ClashRow, ClashRowResult, DialogContent,
     DialogWindowSpec, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle,
-    LocaleChanged, LogNoticeRequest, LogSeverity, OpenFileRequest, SettingsHandle,
+    LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, OpenFileRequest,
+    SettingsHandle,
     controls::{
-        Button, CheckBox, ControlColours, FieldLook, TierSaveButton, TierTransfer, ToolButton,
-        field_frame, icon_element, rgba, tier_transfer_menu,
+        Button, CheckBox, ControlColours, FieldLook, ScrollBar, TierSaveButton, TierTransfer,
+        ToolButton, field_frame, icon_element, rgba, tier_transfer_menu,
     },
-    dialog_body, dialog_window_handle, open_clash_review, post_notice, show_context_menu,
-    show_dialog_window, with_text_menu,
+    dialog_body, dialog_window_handle, open_clash_review, post_notice, program_direction,
+    show_context_menu, show_dialog_window, with_text_menu,
 };
 
 use crate::catalog_window::FontCatalogWindowState;
@@ -81,6 +82,7 @@ pub struct FontCatalogWindowView {
     renaming: Option<CatalogKey>,
     resolve_request: u64,
     resolution: Option<PickerResolution>,
+    catalogues_scroll: ScrollHandle,
     list_scroll: UniformListScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -172,6 +174,7 @@ impl FontCatalogWindowView {
             renaming: None,
             resolve_request: 0,
             resolution: None,
+            catalogues_scroll: ScrollHandle::new(),
             list_scroll: UniformListScrollHandle::new(),
             _subs: subs,
         };
@@ -961,14 +964,11 @@ impl FontCatalogWindowView {
             .id("font-catalog-catalogues")
             .track_focus(&self.catalogues_focus)
             .flex_1()
-            .min_h(px(120.0))
+            .min_h_0()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
-            .p(px(1.0))
-            .bg(rgba(c.field))
-            .border_1()
-            .border_color(rgba(c.line));
+            .track_scroll(&self.catalogues_scroll)
+            .overflow_y_scroll();
         if rows.is_empty() {
             list = list.child(
                 div()
@@ -1012,7 +1012,23 @@ impl FontCatalogWindowView {
             .gap(px(6.0))
             .child(small_label(tr(cx, "fonts-catalogues"), rgba(c.muted)))
             .child(toolbar)
-            .child(list)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(120.0))
+                    .flex()
+                    .flex_col()
+                    .p(px(1.0))
+                    .bg(rgba(c.field))
+                    .border_1()
+                    .border_color(rgba(c.line))
+                    .child(list)
+                    .child(
+                        ScrollBar::vertical("font-catalog-catalogues-bar", &self.catalogues_scroll)
+                            .at_edge(),
+                    ),
+            )
             .when(hidden, |el| {
                 el.child(
                     div()
@@ -1032,6 +1048,7 @@ impl FontCatalogWindowView {
         c: &ControlColours,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let raised = c.raised;
         let name = if row.hidden {
             tr_arg(cx, "fonts-hidden-by-the-project-s-bf5db5f2", &row.key.name)
@@ -1047,7 +1064,7 @@ impl FontCatalogWindowView {
             .h(px(ROW_HEIGHT))
             .flex_shrink_0()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .px(px(8.0))
@@ -1055,7 +1072,7 @@ impl FontCatalogWindowView {
                 el.bg(rgba(c.select)).child(
                     div()
                         .absolute()
-                        .left_0()
+                        .end_for(dir.flipped(), px(0.0))
                         .top_0()
                         .w(px(3.0))
                         .h_full()
@@ -1082,6 +1099,7 @@ impl FontCatalogWindowView {
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .truncate()
                     .when(row.hidden, |el| el.text_color(rgba(c.muted)))
                     .when(on, |el| el.font_weight(FontWeight::SEMIBOLD))
@@ -1089,6 +1107,7 @@ impl FontCatalogWindowView {
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .text_size(px(NOTE_TEXT_PX))
                     .text_color(rgba(c.muted))
                     .child(row.fonts.to_string()),
@@ -1283,28 +1302,35 @@ impl FontCatalogWindowView {
                 }),
                 cx,
             ));
+        let dir = program_direction(cx);
         let header = div()
             .h(px(26.0))
             .flex_shrink_0()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(10.0))
-            .pl(px(10.0))
+            .ps_for(dir, px(10.0))
             .bg(rgba(c.raised))
             .border_b_1()
             .border_color(rgba(c.line))
             .text_size(px(NOTE_TEXT_PX))
             .text_color(rgba(c.muted))
-            .child(div().w(px(20.0)))
+            .child(div().w(px(20.0)).flex_shrink_0())
             .child(
                 div()
                     .w(px(FONT_COLUMN))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .truncate()
                     .child(tr(cx, "fonts-font-8a5b4a2e")),
             )
             .child(
                 div()
                     .w(px(CATALOGUES_COLUMN))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .truncate()
                     .child(tr(cx, "fonts-catalogues")),
             )
             .child(
@@ -1349,16 +1375,17 @@ impl FontCatalogWindowView {
                             .w_full()
                             .h(px(ROW_HEIGHT))
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .items_center()
                             .gap(px(10.0))
-                            .pl(px(10.0))
+                            .ps_for(dir, px(10.0))
+                            .cursor_pointer()
                             .when(is_selected, |el| el.bg(rgba(c.select)))
                             .when(is_selected && current == Some(index), |el| {
                                 el.child(
                                     div()
                                         .absolute()
-                                        .left_0()
+                                        .end_for(dir.flipped(), px(0.0))
                                         .top_0()
                                         .w(px(3.0))
                                         .h_full()
@@ -1377,28 +1404,34 @@ impl FontCatalogWindowView {
                             ))
                             .child({
                                 let view = view.clone();
-                                div().id(("font-catalog-member", index)).w(px(20.0)).child(
-                                    CheckBox::new(("font-catalog-member-box", index), "")
-                                        .aria_label(member_name)
-                                        .checked(member)
-                                        .disabled(!can_toggle)
-                                        .on_toggle(move |checked, _, cx| {
-                                            cx.stop_propagation();
-                                            let _ = view.update(cx, |this, cx| {
-                                                this.set_membership(
-                                                    vec![toggled.clone()],
-                                                    checked,
-                                                    cx,
-                                                );
-                                            });
-                                        }),
-                                )
+                                div()
+                                    .id(("font-catalog-member", index))
+                                    .w(px(20.0))
+                                    .flex_shrink_0()
+                                    .child(
+                                        CheckBox::new(("font-catalog-member-box", index), "")
+                                            .aria_label(member_name)
+                                            .checked(member)
+                                            .disabled(!can_toggle)
+                                            .on_toggle(move |checked, _, cx| {
+                                                cx.stop_propagation();
+                                                let _ = view.update(cx, |this, cx| {
+                                                    this.set_membership(
+                                                        vec![toggled.clone()],
+                                                        checked,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
                             })
                             .child(
                                 div()
                                     .w(px(FONT_COLUMN))
+                                    .flex_shrink_0()
+                                    .overflow_hidden()
                                     .flex()
-                                    .flex_row()
+                                    .flex_row_for(dir)
                                     .items_baseline()
                                     .gap(px(6.0))
                                     .child(div().min_w_0().truncate().child(font.clone()))
@@ -1415,6 +1448,8 @@ impl FontCatalogWindowView {
                             .child(
                                 div()
                                     .w(px(CATALOGUES_COLUMN))
+                                    .flex_shrink_0()
+                                    .overflow_hidden()
                                     .truncate()
                                     .text_size(px(NOTE_TEXT_PX))
                                     .text_color(rgba(c.muted))
@@ -1457,7 +1492,17 @@ impl FontCatalogWindowView {
                     .child(tr(cx, "fonts-no-fonts-match")),
             )
         } else {
-            table.child(rows)
+            let list_bar = self.list_scroll.0.borrow().base_handle.clone();
+            table.child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(rows)
+                    .child(ScrollBar::vertical("font-catalog-list-bar", &list_bar).at_edge()),
+            )
         };
         let current_font = self.current_font(cx).unwrap_or_default();
         let preview = if current_font.is_empty() {

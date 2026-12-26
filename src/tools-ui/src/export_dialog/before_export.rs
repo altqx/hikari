@@ -532,12 +532,7 @@ impl ExportDialogView {
             .flex_col()
             .gap(px(6.0))
             .child(self.recipe_row(cx));
-        if state.steps.is_empty() {
-            column = column.child(export_hint(
-                text("export-writes-the-document-as-it", cx),
-                cx,
-            ));
-        } else if state.steps_visible {
+        if !state.steps.is_empty() && state.steps_visible {
             column = column.child(self.steps_panel(window, cx));
         }
         let missing = self.before_export.missing_count();

@@ -192,6 +192,7 @@ impl Render for SetNewFpsWindow {
         let old_description = old.is_none().then(|| problem_text.clone());
         let caption = |text: SharedString| label(text).pt(px(6.0));
         let old_column = div()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -214,6 +215,7 @@ impl Render for SetNewFpsWindow {
             Some(_) => scale.clone().map(SharedString::from),
         };
         let new_column = div()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(6.0))

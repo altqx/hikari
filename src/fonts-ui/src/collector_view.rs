@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
     Global, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
-    div, prelude::FluentBuilder as _, px,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window, accesskit, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
@@ -14,13 +14,14 @@ use hikari_i18n::FluentArgs;
 use hikari_shell::{
     AppDialog, BackgroundRun, ContextMenuSpec, DialogContent, DialogWindowSpec, FileDialogCallback,
     FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity, I18nHandle,
-    LiteralMenuItem, MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
-    OpenFolderRequest, RunCard, SaveFileRequest,
+    LiteralMenuItem, LocaleDirectionExt as _, MessageBoxSpec, MessageChoice, MessageChoiceRole,
+    MessageHost, NoticeSeverity, OpenFolderRequest, RunCard, SaveFileRequest,
     controls::{
-        Button, ButtonKind, CheckBox, ControlColours, FieldLook, field_frame, icon_element, rgba,
+        Button, ButtonKind, CheckBox, ControlColours, FieldLook, ScrollBar, field_frame,
+        icon_element, rgba,
     },
-    dialog_body, dialog_window_handle, run_line, show_context_menu, show_dialog_window,
-    with_text_menu,
+    dialog_body, dialog_window_handle, program_direction, run_line, show_context_menu,
+    show_dialog_window, with_text_menu,
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled as _};
 
@@ -78,6 +79,7 @@ pub struct FontCollectorView {
     path: Entity<InputState>,
     acknowledge: bool,
     start_focus: FocusHandle,
+    rows_scroll: ScrollHandle,
     messages: Entity<MessageHost>,
     _subscriptions: Vec<Subscription>,
 }
@@ -112,6 +114,7 @@ impl FontCollectorView {
             path,
             acknowledge: false,
             start_focus: cx.focus_handle().tab_stop(true),
+            rows_scroll: ScrollHandle::new(),
             messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             _subscriptions: vec![path_sub, observe],
         }
@@ -337,9 +340,12 @@ impl FontCollectorView {
             tr(cx, "fonts-zip-archive"),
             tr(cx, "fonts-attach-to-subtitles"),
         ];
+        let dir = program_direction(cx);
         let mut row = div()
+            .id("font-collector-actions")
+            .role(accesskit::Role::TabList)
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .h(px(24.0))
             .rounded(px(4.0))
             .border_1()
@@ -352,12 +358,22 @@ impl FontCollectorView {
             row = row.child(
                 div()
                     .id(("font-collector-action", i))
+                    .role(accesskit::Role::Tab)
+                    .aria_label(label.clone())
+                    .aria_selected(on)
                     .relative()
                     .flex_1()
+                    .min_w_0()
+                    .px(px(6.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(i > 0, |el| el.border_l_1().border_color(rgba(c.control)))
+                    .when(i > 0 && !dir.is_rtl(), |el| {
+                        el.border_l_1().border_color(rgba(c.control))
+                    })
+                    .when(i > 0 && dir.is_rtl(), |el| {
+                        el.border_r_1().border_color(rgba(c.control))
+                    })
                     .when(on, |el| {
                         el.bg(rgba(c.select))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -380,7 +396,7 @@ impl FontCollectorView {
                             ctrl.update(cx, |c, cx| c.set_action(action, cx));
                         }
                     })
-                    .child(label),
+                    .child(div().min_w_0().truncate().child(label)),
             );
         }
         row.into_any_element()
@@ -392,9 +408,10 @@ impl FontCollectorView {
         let rows = self.controller.read(cx).rows().to_vec();
         let log = self.controller.read(cx).log_text().trim().to_owned();
         let small = px(12.0);
+        let dir = program_direction(cx);
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(12.0))
             .h(px(ThemeMetrics::GRID_HEADER_HEIGHT))
@@ -406,7 +423,7 @@ impl FontCollectorView {
             .text_color(rgba(c.muted))
             .child(
                 div()
-                    .pl(px(24.0))
+                    .ps_for(dir, px(24.0))
                     .w(px(174.0 + 24.0))
                     .flex_shrink_0()
                     .child(tr(cx, "fonts-font-and-style")),
@@ -419,6 +436,7 @@ impl FontCollectorView {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .track_scroll(&self.rows_scroll)
             .overflow_y_scroll();
         if rows.is_empty() {
             let text = if log.is_empty() {
@@ -467,13 +485,14 @@ impl FontCollectorView {
                 div()
                     .id(("font-collector-row", index))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(12.0))
                     .h(px(ThemeMetrics::GRID_ROW_HEIGHT))
                     .flex_shrink_0()
                     .px(px(12.0))
                     .text_size(small)
+                    .cursor_pointer()
                     .hover(move |s| s.bg(rgba(c.hover)))
                     .when(!row.notes.is_empty(), |el| {
                         el.tooltip(text_tooltip(row.notes.clone()))
@@ -486,7 +505,7 @@ impl FontCollectorView {
                     .child(
                         div()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .items_center()
                             .gap(px(8.0))
                             .w(px(174.0 + 24.0))
@@ -495,12 +514,14 @@ impl FontCollectorView {
                             .child(div().size(px(16.0)).flex_shrink_0().children(glyph))
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .whitespace_nowrap()
                                     .child(row.family.clone()),
                             )
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .text_color(rgba(c.muted))
                                     .whitespace_nowrap()
                                     .child(Self::style_name(row, cx)),
@@ -539,7 +560,18 @@ impl FontCollectorView {
             .border_1()
             .border_color(rgba(c.line))
             .child(header)
-            .child(body)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(body)
+                    .child(
+                        ScrollBar::vertical("font-collector-rows-bar", &self.rows_scroll).at_edge(),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -786,11 +818,12 @@ impl Render for FontCollectorView {
         let small = px(12.0);
         let label = |text: String| {
             div()
-                .w(px(41.0))
+                .min_w(px(64.0))
                 .h(px(24.0))
                 .flex()
                 .items_center()
                 .flex_shrink_0()
+                .whitespace_nowrap()
                 .text_size(small)
                 .text_color(rgba(c.muted))
                 .child(text)

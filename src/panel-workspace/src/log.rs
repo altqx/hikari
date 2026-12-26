@@ -873,7 +873,7 @@ impl LogPanelView {
             .highlight(0..entry.title.len(), bold);
         let details = (!entry.details.is_empty())
             .then(|| self.selectable(entry, LogText::Details, cx))
-            .map(|details| div().pl(px(14.0)).text_color(muted).child(details));
+            .map(|details| div().ps_for(dir, px(14.0)).text_color(muted).child(details));
         let spoken = [&entry.title, &entry.text, &entry.details]
             .into_iter()
             .filter(|part| !part.is_empty())
@@ -910,7 +910,7 @@ impl LogPanelView {
                 d.child(
                     div()
                         .absolute()
-                        .left_0()
+                        .end_for(dir.flipped(), px(0.0))
                         .top_0()
                         .bottom_0()
                         .w(px(2.0))
@@ -919,6 +919,8 @@ impl LogPanelView {
             })
             .child(
                 div()
+                    .flex_none()
+                    .whitespace_nowrap()
                     .text_color(muted)
                     .child(SharedString::from(entry.time.clone())),
             )

@@ -764,14 +764,20 @@ impl AutomationPanelView {
             row = row.bg(select).child(
                 div()
                     .absolute()
-                    .left_0()
+                    .end_for(dir.flipped(), px(0.0))
                     .top_0()
                     .bottom_0()
                     .w(px(3.0))
                     .bg(accent),
             );
             if self.focus.is_focused(window) {
-                row = row.border_1().border_color(colour_to_rgba(roles.text()));
+                row = row.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_1()
+                        .border_color(colour_to_rgba(roles.text())),
+                );
             }
         } else if hovered {
             row = row.bg(select.opacity(0.45));

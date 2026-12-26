@@ -708,7 +708,7 @@ fn grid_row(label_text: Option<SharedString>, content: impl IntoElement, cx: &Ap
         .gap(px(8.0))
         .child(
             div()
-                .w(px(72.0))
+                .min_w(px(80.0))
                 .flex_none()
                 .whitespace_nowrap()
                 .children(label_text),

@@ -8,11 +8,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardItem, Context,
-    Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    Keystroke, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
-    RenderImage, SharedString, Styled as _, Subscription, Task, Window, canvas, div, img, point,
-    px, size,
+    AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardItem,
+    Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, Keystroke, Modifiers, MouseDownEvent, ParentElement as _, Pixels, Render,
+    RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, canvas, div, img, point, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, Panel, PanelEvent, PanelInfo, PanelState,
@@ -21,11 +21,12 @@ use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::{
     PluginApiBridge, PluginLifecycleEvent, PluginRpcError, WebViewPanelSpec,
 };
+use hikari_shell::controls::{Button, ScrollBar};
 use hikari_shell::{
     CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, KeymapHandle, LocaleChanged,
-    OverlayOcclusion, OverlayOcclusionEvent, OverlayOcclusionHandle, PanelDescriptor,
-    PanelRegistration, TextMenuAction, TextMenuCapabilities, active_theme, colour_to_rgba,
-    menu_is_open, panel_padding_px, show_context_menu, text_menu_spec,
+    LocaleDirectionExt as _, OverlayOcclusion, OverlayOcclusionEvent, OverlayOcclusionHandle,
+    PanelDescriptor, PanelRegistration, TextMenuAction, TextMenuCapabilities, active_theme,
+    colour_to_rgba, menu_is_open, panel_padding_px, show_context_menu, text_menu_spec,
 };
 use hikari_webview_core::{
     DisplaySupport, ForwardedShortcut, LoadedPanelsLedger, LogicalRect, PageQuestion,
@@ -143,6 +144,7 @@ pub struct WebViewPanelView {
     blocked_popups: Arc<AtomicUsize>,
     shortcuts_forwarded: Vec<ForwardedShortcut>,
     stand_in: Option<AnyView>,
+    body_scroll: ScrollHandle,
     occlusion_entity: Option<Entity<OverlayOcclusion>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -278,6 +280,7 @@ impl WebViewPanelView {
             blocked_popups: Arc::new(AtomicUsize::new(0)),
             shortcuts_forwarded: Vec::new(),
             stand_in: None,
+            body_scroll: ScrollHandle::new(),
             occlusion_entity,
             _subscriptions: subscriptions,
         };
@@ -964,21 +967,12 @@ impl WebViewPanelView {
             .child(EmptyStateView::new(SharedString::from(text)).with_icon("plugins"))
     }
 
-    fn render_non_webview_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_non_webview_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
+        let dir = self.i18n.read(cx).direction();
         let i18n = self.i18n.read(cx);
-        let mut container = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p(panel_padding_px())
-            .bg(colour_to_rgba(roles.panel()))
-            .text_color(colour_to_rgba(roles.text()));
 
-        match self.session.state().clone() {
+        let column = match self.session.state().clone() {
             PanelLifecycleState::Held => {
                 let heading = self.format_ftl(
                     "plugins-hikarisub-closed-while-s-panel",
@@ -991,28 +985,32 @@ impl WebViewPanelView {
                 );
                 let load_again_label =
                     SharedString::from(i18n.get("plugins-load-again").into_owned());
-                container = container
-                    .child(heading)
+                div()
+                    .my_auto()
+                    .flex_none()
+                    .w_full()
+                    .max_w(px(480.0))
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_center()
+                    .gap_3()
+                    .child(div().w_full().min_w_0().child(heading))
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .text_color(colour_to_rgba(roles.muted()))
                             .child(detail),
                     )
                     .child(
-                        div()
-                            .id("webview-load-again")
-                            .px_3()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(colour_to_rgba(roles.accent()))
-                            .text_color(colour_to_rgba(roles.on_accent()))
-                            .cursor_pointer()
-                            .child(load_again_label)
-                            .on_mouse_down(
-                                MouseButton::Left,
+                        Button::new("webview-load-again", load_again_label)
+                            .primary()
+                            .on_click(
                                 cx.listener(|this, _ev, window, cx| this.load_again(window, cx)),
                             ),
-                    );
+                    )
             }
             PanelLifecycleState::Error(detail) => {
                 let heading =
@@ -1021,87 +1019,87 @@ impl WebViewPanelView {
                 let load_again_label =
                     SharedString::from(i18n.get("plugins-load-again").into_owned());
                 let detail_for_copy = detail.clone();
-                container = container
-                    .child(heading)
+                div()
+                    .my_auto()
+                    .flex_none()
+                    .w_full()
+                    .max_w(px(480.0))
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_center()
+                    .gap_3()
+                    .child(div().w_full().min_w_0().child(heading))
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .text_color(colour_to_rgba(roles.muted()))
                             .child(SharedString::from(detail)),
                     )
                     .child(
                         div()
                             .flex()
+                            .flex_row_for(dir)
+                            .flex_wrap()
+                            .justify_center()
                             .gap_2()
+                            .child(Button::new("webview-copy-error", copy_label).on_click(
+                                cx.listener(move |_this, _ev, _window, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        detail_for_copy.clone(),
+                                    ));
+                                }),
+                            ))
                             .child(
-                                div()
-                                    .id("webview-copy-error")
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(colour_to_rgba(roles.control()))
-                                    .cursor_pointer()
-                                    .child(copy_label)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_this, _ev, _window, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                detail_for_copy.clone(),
-                                            ));
-                                        }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("webview-retry-load")
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(colour_to_rgba(roles.accent()))
-                                    .text_color(colour_to_rgba(roles.on_accent()))
-                                    .cursor_pointer()
-                                    .child(load_again_label)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _ev, window, cx| {
-                                            this.load_again(window, cx);
-                                        }),
-                                    ),
+                                Button::new("webview-retry-load", load_again_label)
+                                    .primary()
+                                    .on_click(cx.listener(|this, _ev, window, cx| {
+                                        this.load_again(window, cx);
+                                    })),
                             ),
-                    );
+                    )
             }
             PanelLifecycleState::NeedsX11(_) => {
                 let heading =
                     SharedString::from(i18n.get("plugins-webview-needs-x11").into_owned());
                 let relaunch =
                     SharedString::from(i18n.get("plugins-webview-restart-xwayland").into_owned());
-                container = container.child(heading).child(
-                    div()
-                        .id("webview-restart-xwayland")
-                        .px_3()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(colour_to_rgba(roles.accent()))
-                        .text_color(colour_to_rgba(roles.on_accent()))
-                        .cursor_pointer()
-                        .child(relaunch)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|_this, _ev, _window, cx| {
+                div()
+                    .my_auto()
+                    .flex_none()
+                    .w_full()
+                    .max_w(px(480.0))
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_center()
+                    .gap_3()
+                    .child(div().w_full().min_w_0().child(heading))
+                    .child(
+                        Button::new("webview-restart-xwayland", relaunch)
+                            .primary()
+                            .on_click(cx.listener(|_this, _ev, _window, cx| {
                                 if let Ok(exe) = std::env::current_exe() {
                                     let args: Vec<_> = std::env::args_os().skip(1).collect();
                                     if xwayland_relaunch_command(&exe, &args).spawn().is_ok() {
                                         cx.quit();
                                     }
                                 }
-                            }),
-                        ),
-                );
+                            })),
+                    )
             }
             PanelLifecycleState::DisabledAlmaLinux9 => {
                 let msg = SharedString::from(
                     i18n.get("plugins-webview-disabled-almalinux9").into_owned(),
                 );
-                container = container.child(EmptyStateView::new(msg).with_icon("plugins"));
+                return div()
+                    .size_full()
+                    .bg(colour_to_rgba(roles.panel()))
+                    .child(EmptyStateView::new(msg).with_icon("plugins"))
+                    .into_any_element();
             }
             PanelLifecycleState::Stopped
             | PanelLifecycleState::Disabled
@@ -1112,10 +1110,35 @@ impl WebViewPanelView {
                     &self.session.spec().title,
                     cx,
                 );
-                container = container.child(EmptyStateView::new(placeholder).with_icon("plugins"));
+                return div()
+                    .size_full()
+                    .bg(colour_to_rgba(roles.panel()))
+                    .child(EmptyStateView::new(placeholder).with_icon("plugins"))
+                    .into_any_element();
             }
-        }
-        container
+        };
+
+        div()
+            .relative()
+            .size_full()
+            .min_w_0()
+            .bg(colour_to_rgba(roles.panel()))
+            .text_color(colour_to_rgba(roles.text()))
+            .child(
+                div()
+                    .id("webview-non-webview-body")
+                    .size_full()
+                    .min_w_0()
+                    .track_scroll(&self.body_scroll)
+                    .overflow_y_scroll()
+                    .p(panel_padding_px())
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(column),
+            )
+            .child(ScrollBar::vertical("webview-non-webview-scroll", &self.body_scroll).at_edge())
+            .into_any_element()
     }
 }
 
@@ -1148,12 +1171,20 @@ impl Panel for WebViewPanelView {
             window,
             cx,
         );
+        let dir = self.i18n.read(cx).direction();
         div()
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap_1()
+            .min_w_0()
             .children(icon)
-            .child(SharedString::from(self.session.spec().title.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(self.session.spec().title.clone())),
+            )
     }
 }
 

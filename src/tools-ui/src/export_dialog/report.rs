@@ -312,6 +312,7 @@ impl ExportDialogView {
             .items_center()
             .gap(px(12.0))
             .text_size(role_px(TypeRole::SMALL, cx))
+            .cursor_pointer()
             .map(|row| match chosen {
                 true => row.bg(colour_to_rgba(roles.select())),
                 false => row.hover(move |row| row.bg(hover)),
@@ -324,7 +325,7 @@ impl ExportDialogView {
                 div()
                     .min_w(number_width)
                     .flex_none()
-                    .text_right()
+                    .text_align_for(dir.flipped())
                     .font_family(mono_font_family(cx))
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(number.to_string()),

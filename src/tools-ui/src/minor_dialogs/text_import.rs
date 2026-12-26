@@ -5,7 +5,8 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ass::{
@@ -25,7 +26,8 @@ use serde_json::{Map, Value, json};
 
 use super::kit::{
     self, DialogBody, Palette, body_column, button, checkbox, combo, field_error, input_text,
-    label, menu_heading, mirrored_row, new_input, radio, text_field, tr, tr_args,
+    label, list_bar, list_frame, menu_heading, mirrored_row, new_input, radio, text_field, tr,
+    tr_args,
 };
 use super::{active_session, set_setting_text, setting_text};
 
@@ -208,6 +210,7 @@ struct TextImportDialog {
     shell: WindowId,
     focus: FocusHandle,
     default_button: FocusHandle,
+    preview_scroll: ScrollHandle,
     file_name: SharedString,
     bytes: Option<Vec<u8>>,
     encoding: String,
@@ -278,6 +281,7 @@ impl TextImportDialog {
             shell,
             focus: cx.focus_handle(),
             default_button: cx.focus_handle().tab_stop(true),
+            preview_scroll: ScrollHandle::new(),
             file_name: path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -569,6 +573,8 @@ impl Render for TextImportDialog {
                 line.text.clone().into()
             };
             mirrored_row(cx)
+                .px(px(8.0))
+                .py(px(2.0))
                 .gap(px(12.0))
                 .child(
                     div()
@@ -604,7 +610,22 @@ impl Render for TextImportDialog {
             })
             .when(can_import, |d| {
                 d.child(menu_heading(tr(cx, "documents-preview"), false, cx))
-                    .children(preview_rows)
+                    .child(
+                        list_frame(cx)
+                            .rounded(px(4.0))
+                            .h(px(150.0))
+                            .relative()
+                            .child(
+                                div()
+                                    .id("textImportPreview")
+                                    .size_full()
+                                    .track_scroll(&self.preview_scroll)
+                                    .overflow_y_scroll()
+                                    .py(px(4.0))
+                                    .children(preview_rows),
+                            )
+                            .child(list_bar("textImportPreviewBar", &self.preview_scroll, cx)),
+                    )
             })
             .when(can_import && more > 0, |d| {
                 d.child(div().text_color(p.muted).child(tr_args(

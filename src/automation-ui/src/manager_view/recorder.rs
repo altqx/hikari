@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use gpui::{AnyElement, FontWeight, KeyDownEvent, Keystroke};
-use hikari_shell::controls::{Button, RADIUS};
+use hikari_shell::controls::{Button, RADIUS, push_button_focused};
 use hikari_shell::{
     HotkeyCapture, HotkeyWindow, KeymapHandle, RECORDS_KEYS_CONTEXT, capture_hotkey,
     capture_refusal_text, display_shortcut,
@@ -223,10 +223,12 @@ impl AutomationPanelView {
             .px(px(6.0))
             .py(px(2.0))
             .rounded(px(RADIUS))
+            .border_1()
+            .border_color(gpui::transparent_black())
             .text_size(small_px(window, 2.0));
         let add = self.tr("automation-add-shortcut", cx);
         if keys.is_none() && self.current.as_ref() != Some(&current) {
-            return frame.border_1().invisible().child(add).into_any_element();
+            return frame.invisible().child(add).into_any_element();
         }
         let taken = keys.as_ref().is_some_and(|(_, taken)| *taken);
         let hover = colour_to_rgba(roles.hover());
@@ -241,6 +243,7 @@ impl AutomationPanelView {
         frame
             .id(("keys", index))
             .a11y_button(name)
+            .cursor_pointer()
             .text_color(colour_to_rgba(if taken {
                 roles.warning()
             } else {
@@ -248,7 +251,6 @@ impl AutomationPanelView {
             }))
             .when(!flat, |button| {
                 button
-                    .border_1()
                     .border_color(colour_to_rgba(roles.line()))
                     .bg(colour_to_rgba(roles.raised()))
             })
@@ -382,7 +384,8 @@ impl AutomationPanelView {
         let buttons = div()
             .flex()
             .flex_row_for(dir)
-            .justify_end()
+            .flex_wrap()
+            .justify_end_for(dir)
             .gap(px(8.0))
             .child(
                 Button::new("reassignOk", self.tr("automation-reassign", cx))
@@ -404,9 +407,19 @@ impl AutomationPanelView {
             .a11y_dialog(title.clone(), true, false)
             .track_focus(&self.question)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.stop_recording(window, cx);
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "escape" => {
+                        cx.stop_propagation();
+                        this.stop_recording(window, cx);
+                    }
+                    "enter" if !push_button_focused(window, cx) => {
+                        cx.stop_propagation();
+                        this.assign(true, window, cx);
+                    }
+                    _ => {}
                 }
             }))
             .max_w(px(QUESTION_WIDTH))

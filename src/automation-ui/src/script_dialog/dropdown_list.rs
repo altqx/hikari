@@ -248,7 +248,9 @@ impl DropdownList {
                             .flex()
                             .flex_row_for(this.content.dir)
                             .items_center()
+                            .cursor_pointer()
                             .bg(rgba(if lit { c.accent } else { c.field }))
+                            .when(!lit, |row| row.hover(move |s| s.bg(rgba(c.hover))))
                             .text_color(rgba(if lit { c.on_accent } else { c.text }))
                             .child(div().min_w_0().truncate().child(text))
                             .on_click(cx.listener(move |this, _, window, cx| {

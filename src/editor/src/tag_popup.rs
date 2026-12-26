@@ -380,10 +380,19 @@ impl Render for TagListPopup {
                                 .border_color(colour_to_rgba(roles.accent())),
                         )
                     })
-                    .child(div().relative().child(text.clone()))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .truncate()
+                            .child(text.clone()),
+                    )
                     .children(detail.clone().map(|detail| {
                         div()
                             .relative()
+                            .flex_none()
                             .text_color(colour_to_rgba(roles.muted()))
                             .child(detail)
                     }))

@@ -233,10 +233,11 @@ impl DialogContent for KaraokeCheckDialog {
 impl Render for KaraokeCheckDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
+        let dir = program_direction(cx);
         let header = (!self.rows.is_empty()).then(|| {
             mirrored_row(cx)
                 .gap(px(12.0))
-                .ps_for(program_direction(cx), px(12.0))
+                .px(px(12.0))
                 .py(px(4.0))
                 .text_color(p.muted)
                 .child(
@@ -271,13 +272,26 @@ impl Render for KaraokeCheckDialog {
                 .role(Role::ListItem)
                 .aria_label(name)
                 .aria_selected(current)
+                .relative()
                 .flex()
-                .flex_row_for(program_direction(cx))
+                .flex_row_for(dir)
                 .gap(px(12.0))
                 .h(px(30.0))
                 .items_center()
-                .px(px(6.0))
-                .when(current, |d| d.bg(accent))
+                .px(px(12.0))
+                .cursor_pointer()
+                .when(current, |d| {
+                    d.bg(p.select).child(
+                        div()
+                            .absolute()
+                            .end_for(dir.flipped(), px(0.0))
+                            .top_0()
+                            .bottom_0()
+                            .w(px(3.0))
+                            .bg(accent),
+                    )
+                })
+                .when(!current, |d| d.hover(|s| s.bg(p.raised)))
                 .active(move |s| s.bg(pressed))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.focus.focus(window, cx);
@@ -287,6 +301,7 @@ impl Render for KaraokeCheckDialog {
                     div()
                         .w(px(48.0))
                         .flex_none()
+                        .whitespace_nowrap()
                         .child(row.source.number.to_string()),
                 )
                 .child(
