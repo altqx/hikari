@@ -41,14 +41,6 @@ pub(crate) fn tr_fmt_cx(cx: &App, id: &str, args: &FluentArgs<'_>) -> SharedStri
     }
 }
 
-pub(crate) fn tr_bundled(id: &str) -> String {
-    BUNDLED_I18N.with(|i18n| i18n.get(id).into_owned())
-}
-
-pub(crate) fn tr_fmt_bundled(id: &str, args: &FluentArgs<'_>) -> String {
-    BUNDLED_I18N.with(|i18n| i18n.format(id, args))
-}
-
 pub use agent_panel::{
     AGENT_CHIP_FOLD_THRESHOLD, AGENT_CHIP_HEIGHT_PX, AGENT_CHIP_RADIUS_PX,
     AGENT_COMPOSER_LINE_HEIGHT_PX, AGENT_COMPOSER_MAX_LINES, AGENT_COMPOSER_RADIUS_PX,
@@ -65,14 +57,13 @@ pub use agent_panel::{
     TimelineView, VISUAL_CACHE_MAX_BYTES, VISUAL_CACHE_MAX_ENTRIES, VISUAL_MAX_DIMENSION_PX,
     VISUAL_MAX_ENCODED_BASE64_BYTES, VisualCompareMode, VisualCompareSpec, VisualCompareState,
     VisualReviewCache, build_timeline_rows, classify_outcome_stage, collect_pending_actions,
-    compute_composer_metrics, compute_popup_rect_above, compute_word_diff_runs,
-    format_approval_summary, format_scope_badge, format_timestamp_ms, group_workers_by_outcome,
-    is_groupable_read_tool, is_pending_action_item, parse_batch_edit_item, parse_burned_clip_item,
-    parse_confined_clip_id, parse_inlines, parse_line_pill_at, parse_markdown,
-    parse_swarm_model_value, parse_timestamp_at, parse_visual_compare_item,
-    pending_action_index_set, quiet_title_point_size, restore_checkpoint_via_review_hub,
-    swarm_run_state_label_id, validate_png_header, visible_file_chips, word_diff_styled_text,
-    worker_state_label_id,
+    compute_composer_metrics, compute_popup_rect_above, compute_word_diff_runs, format_scope_badge,
+    format_timestamp_ms, group_workers_by_outcome, is_groupable_read_tool, is_pending_action_item,
+    parse_batch_edit_item, parse_burned_clip_item, parse_confined_clip_id, parse_inlines,
+    parse_line_pill_at, parse_markdown, parse_swarm_model_value, parse_timestamp_at,
+    parse_visual_compare_item, pending_action_index_set, quiet_title_point_size,
+    restore_checkpoint_via_review_hub, swarm_run_state_label_id, validate_png_header,
+    visible_file_chips, word_diff_styled_text, worker_state_label_id,
 };
 pub use commands::{
     CMD_AI_ACTIONS, CMD_KEEP_AI_CHANGE, CMD_KEEP_ALL_AI_CHANGES, CMD_NEW_AI_THREAD,

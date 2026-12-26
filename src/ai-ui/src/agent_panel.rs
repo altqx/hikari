@@ -36,7 +36,7 @@ use serde_json::Value;
 
 use crate::direction::flow_row;
 use crate::model_picker::{ModelPickerEvent, ModelPickerView, model_picker_texts};
-use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
+use crate::{tr_cx, tr_fmt_cx};
 
 mod action_dock;
 mod answer;
@@ -219,21 +219,6 @@ pub fn compute_popup_rect_above(
 
 pub fn quiet_title_point_size(body_pt: f32) -> f32 {
     (body_pt * 12.0 / 13.0).max(8.0)
-}
-
-pub fn format_approval_summary(item: &Value) -> String {
-    let summary = item.get("summary").and_then(Value::as_str).unwrap_or("");
-    if !summary.is_empty() {
-        return summary.to_owned();
-    }
-    if let Some(tool) = item.get("tool").and_then(Value::as_str)
-        && !tool.is_empty()
-    {
-        let mut args = FluentArgs::new();
-        args.set("arg1", tool);
-        return tr_fmt_bundled("agent-use", &args);
-    }
-    tr_bundled("agent-allow-this-action")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -590,6 +575,12 @@ impl AgentPanelView {
         self.inspector.update(cx, |_, cx| cx.notify());
         self.swarm_overview.update(cx, |_, cx| cx.notify());
         self.swarm_board.update(cx, |_, cx| cx.notify());
+        self.model_picker.update(cx, |picker, cx| {
+            if picker.is_open() {
+                picker.refresh(cx);
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn sync_header(&self, cx: &mut Context<Self>) {
@@ -1172,14 +1163,6 @@ impl AgentPanelView {
     pub fn request_delete_thread(&mut self, id: &str, title: &str, cx: &mut Context<Self>) {
         self.confirm_delete_thread = Some((id.to_owned(), title.to_owned()));
         cx.notify();
-    }
-
-    pub fn delete_confirmation_prompt(&self) -> Option<String> {
-        self.confirm_delete_thread.as_ref().map(|(_, title)| {
-            let mut args = FluentArgs::new();
-            args.set("arg1", title.as_str());
-            tr_fmt_bundled("agent-delete-46175a0d", &args)
-        })
     }
 
     pub fn confirm_delete(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1786,7 +1769,7 @@ impl AgentPanelView {
         });
     }
 
-    pub fn model_button_label(&self) -> String {
+    pub fn model_button_label(&self, cx: &App) -> String {
         if let Some(t) = self.controller.thread()
             && !t.model_text.is_empty()
         {
@@ -1796,7 +1779,7 @@ impl AgentPanelView {
         if !default.is_empty() {
             return default;
         }
-        tr_bundled("agent-choose-a-model")
+        tr_cx(cx, "agent-choose-a-model").to_string()
     }
 }
 
@@ -5432,5 +5415,62 @@ mod tests {
                 .is_err(),
             "dispatch_quick_action must return Err when engine is unavailable"
         );
+    }
+
+    #[gpui::test]
+    fn model_button_label_tracks_active_locale_and_reacts_to_live_switch(cx: &mut TestAppContext) {
+        let i18n = cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+            let entity = cx.new(|_| I18nEntity::new(hikari_i18n::I18n::bundled()));
+            cx.set_global(I18nHandle(entity.clone()));
+            entity
+        });
+        let temp = TempDir::new("model-label-locale");
+        let host = Arc::new(TestHost::new(Some("/shows/ep04")));
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let store = cx.read(|cx| new_ai_settings_store(settings.read(cx)));
+        store
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_OFF, false)
+            .expect("ai on");
+        let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
+        let controller = AgentController::new(features, store, host, Some(temp.0.clone()));
+        let (agent, vcx) =
+            cx.add_window_view(|window, cx| AgentPanelView::new(controller, window, cx));
+        vcx.run_until_parked();
+
+        let en_expected = vcx.read(|cx| i18n.read(cx).get("agent-choose-a-model").into_owned());
+        let en_label = vcx.read(|cx| agent.read(cx).model_button_label(cx));
+        assert_eq!(en_label, en_expected);
+
+        let before_renders =
+            vcx.read(|cx| agent.read(cx).composer_sub_view().read(cx).render_count());
+        vcx.update(|_, cx| {
+            assert!(i18n.update(cx, |e, cx| e.set_language("pl", cx)));
+        });
+        vcx.run_until_parked();
+
+        let pl_expected = vcx.read(|cx| i18n.read(cx).get("agent-choose-a-model").into_owned());
+        let pl_label = vcx.read(|cx| agent.read(cx).model_button_label(cx));
+        assert_ne!(pl_expected, en_expected);
+        assert_eq!(pl_label, pl_expected);
+        let after_pl_renders =
+            vcx.read(|cx| agent.read(cx).composer_sub_view().read(cx).render_count());
+        assert!(after_pl_renders > before_renders);
+
+        vcx.update(|_, cx| {
+            i18n.update(cx, |e, cx| e.set_pseudo(hikari_i18n::Pseudo::Accents, cx));
+        });
+        vcx.run_until_parked();
+
+        let pseudo_expected = vcx.read(|cx| i18n.read(cx).get("agent-choose-a-model").into_owned());
+        let pseudo_label = vcx.read(|cx| agent.read(cx).model_button_label(cx));
+        assert_ne!(pseudo_expected, pl_expected);
+        assert_eq!(pseudo_label, pseudo_expected);
+        let after_pseudo_renders =
+            vcx.read(|cx| agent.read(cx).composer_sub_view().read(cx).render_count());
+        assert!(after_pseudo_renders > after_pl_renders);
     }
 }

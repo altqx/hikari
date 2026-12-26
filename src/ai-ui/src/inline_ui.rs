@@ -1599,3 +1599,89 @@ impl Render for InlineAiLayer {
             .child(self.box_of(main, cx))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hikari_i18n::{I18n, Pseudo};
+    use hikari_shell::I18nEntity;
+
+    use super::*;
+
+    #[gpui::test]
+    fn format_inline_doing_follows_active_locale_and_live_switch(cx: &mut TestAppContext) {
+        let i18n = cx.update(|cx| {
+            let entity = cx.new(|_| I18nEntity::new(I18n::bundled()));
+            cx.set_global(I18nHandle(entity.clone()));
+            entity
+        });
+
+        let cases = [
+            ("rewrite", "", 3usize),
+            ("shorten", "", 1usize),
+            ("spelling", "", 2usize),
+            ("translate", "", 4usize),
+            ("custom", "Polish tone", 2usize),
+        ];
+
+        let en_outputs: Vec<String> = cx.read(|cx| {
+            cases
+                .iter()
+                .map(|&(action, label, total)| {
+                    let progress = InlineProgress {
+                        action: action.to_owned(),
+                        label: label.to_owned(),
+                        total,
+                        ..InlineProgress::default()
+                    };
+                    format_inline_doing(&progress, cx).to_string()
+                })
+                .collect()
+        });
+
+        cx.update(|cx| {
+            i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::Accents, cx));
+        });
+
+        let pseudo_outputs: Vec<String> = cx.read(|cx| {
+            cases
+                .iter()
+                .map(|&(action, label, total)| {
+                    let progress = InlineProgress {
+                        action: action.to_owned(),
+                        label: label.to_owned(),
+                        total,
+                        ..InlineProgress::default()
+                    };
+                    format_inline_doing(&progress, cx).to_string()
+                })
+                .collect()
+        });
+
+        for ((&(action, _, _), en), pseudo) in cases.iter().zip(&en_outputs).zip(&pseudo_outputs) {
+            assert_ne!(
+                pseudo, en,
+                "format_inline_doing for {action} must follow active pseudo-locale"
+            );
+        }
+
+        cx.update(|cx| {
+            i18n.update(cx, |entity, cx| entity.set_pseudo(Pseudo::None, cx));
+        });
+        let restored: Vec<String> = cx.read(|cx| {
+            cases
+                .iter()
+                .map(|&(action, label, total)| {
+                    let progress = InlineProgress {
+                        action: action.to_owned(),
+                        label: label.to_owned(),
+                        total,
+                        ..InlineProgress::default()
+                    };
+                    format_inline_doing(&progress, cx).to_string()
+                })
+                .collect()
+        });
+        assert_eq!(restored, en_outputs);
+    }
+}

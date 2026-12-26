@@ -1,4 +1,3 @@
-use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use hikari_document::{Command, DocumentSession, Selection};
@@ -10,14 +9,6 @@ use hikari_theme::{BuiltinTheme, Colour, ThemePicks, builtin_resolved};
 use crate::presets::{PRESET_TYPESETTING, PanelRect, PresetArrangement};
 
 const DEFAULT_PREVIEW_SAMPLE: &str = "光 Hikari 日本";
-
-thread_local! {
-    static BUNDLED_I18N: OnceCell<I18n> = const { OnceCell::new() };
-}
-
-fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
-    BUNDLED_I18N.with(|cell| f(cell.get_or_init(I18n::bundled)))
-}
 
 /// Header action buttons hosted in the Styles panel's dock header toolbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -175,11 +166,7 @@ impl StylesPanelController {
         }
     }
 
-    pub fn sync_document(&mut self, session: &DocumentSession, select_active_style: bool) {
-        with_bundled_i18n(|rt| self.sync_document_with(session, select_active_style, rt));
-    }
-
-    pub fn sync_document_with(
+    pub fn sync_document(
         &mut self,
         session: &DocumentSession,
         select_active_style: bool,
@@ -282,6 +269,7 @@ impl StylesPanelController {
         &mut self,
         session: &mut DocumentSession,
         explicit_name: Option<&str>,
+        i18n: &I18n,
     ) -> bool {
         let Some(name) = explicit_name
             .or_else(|| self.chosen_name())
@@ -312,13 +300,18 @@ impl StylesPanelController {
             }))
             .is_ok();
         if ok {
-            self.sync_document(session, false);
+            self.sync_document(session, false, i18n);
         }
         ok
     }
 
     /// Renames the chosen style in place and keeps it chosen.
-    pub fn rename_chosen_style(&mut self, session: &mut DocumentSession, new_name: &str) -> bool {
+    pub fn rename_chosen_style(
+        &mut self,
+        session: &mut DocumentSession,
+        new_name: &str,
+        i18n: &I18n,
+    ) -> bool {
         let trimmed = new_name.trim();
         if trimmed.is_empty() {
             return false;
@@ -358,14 +351,14 @@ impl StylesPanelController {
             ))
             .is_ok();
         if ok {
-            self.sync_document(session, false);
+            self.sync_document(session, false, i18n);
             self.chosen_index = Some(idx);
         }
         ok
     }
 
     /// Deletes the exact chosen row index (disambiguating duplicate style names).
-    pub fn delete_chosen_style(&mut self, session: &mut DocumentSession) -> bool {
+    pub fn delete_chosen_style(&mut self, session: &mut DocumentSession, i18n: &I18n) -> bool {
         let Some(idx) = self.chosen_index else {
             return false;
         };
@@ -391,7 +384,7 @@ impl StylesPanelController {
             ))
             .is_ok();
         if ok {
-            self.sync_document(session, false);
+            self.sync_document(session, false, i18n);
         }
         ok
     }
@@ -429,5 +422,27 @@ impl StylesPanelController {
             selected,
         });
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_document_formats_line_count_in_supplied_locale() {
+        let session = DocumentSession::new_empty_ass();
+        let mut ctrl = StylesPanelController::new();
+        let en = I18n::bundled();
+        let mut th = I18n::bundled();
+        assert!(th.set_language("th-TH"));
+
+        ctrl.sync_document(&session, true, &en);
+        let en_meta = ctrl.rows()[0].subtitle_meta.clone();
+
+        ctrl.sync_document(&session, false, &th);
+        let th_meta = ctrl.rows()[0].subtitle_meta.clone();
+        assert_ne!(th_meta, en_meta);
+        assert!(th_meta.contains("บรรทัด"), "got {th_meta}");
     }
 }
