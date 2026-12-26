@@ -2250,7 +2250,7 @@ mod tests {
 
     #[test]
     fn body_file_handle_rejects_raw_paths_traversal_symlinks_excluded_and_oversized() {
-        use hikari_api::clip_store::{CLIP_URI_PREFIX, ClipCommit, ClipMetadata};
+        use hikari_api::clip_store::ClipCommit;
 
         let dir = temp_clip_dir("security");
         let outside = temp_clip_dir("outside");
@@ -2333,6 +2333,7 @@ mod tests {
 
         #[cfg(unix)]
         {
+            use hikari_api::clip_store::{CLIP_URI_PREFIX, ClipMetadata};
             use std::os::unix::fs::symlink;
             let sym_id = "symclip012345678";
             let meta = ClipMetadata {

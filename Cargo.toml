@@ -173,6 +173,24 @@ lto = "thin"
 codegen-units = 16
 debug = "line-tables-only"
 
+[profile.dist.package."*"]
+debug = 0
+
+[profile.dist.package.gpui]
+debug = "line-tables-only"
+
+[profile.dist.package.gpui_platform_linux]
+debug = "line-tables-only"
+
+[profile.dist.package.gpui_platform_windows]
+debug = "line-tables-only"
+
+[profile.dist.package.gpui_renderer_d3d11]
+debug = "line-tables-only"
+
+[profile.dist.package.gpui_renderer_wgpu]
+debug = "line-tables-only"
+
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 undocumented_unsafe_blocks = "deny"

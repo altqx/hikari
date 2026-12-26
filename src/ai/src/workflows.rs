@@ -1055,6 +1055,7 @@ fn write_atomic_confined(target: &Path, payload: &[u8]) -> Result<(), WorkflowSt
     if let Err(err) = fs::rename(&tmp_path, target) {
         #[cfg(windows)]
         {
+            let _ = err;
             let _ = fs::remove_file(target);
             if let Err(err2) = fs::rename(&tmp_path, target) {
                 let _ = fs::remove_file(&tmp_path);
