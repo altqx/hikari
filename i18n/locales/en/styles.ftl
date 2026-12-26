@@ -34,8 +34,8 @@ styles-of-styles-already-exist-in = { $arg1 } of { $arg2 } styles already exist 
 
 styles-more-are-the-same-as =
     { $count ->
-        [one] { $count } more is the same as the one there and is left as it is.
-       *[other] { $count } more are the same as the ones there and are left as they are.
+        [one] { $count } more is identical and left unchanged.
+       *[other] { $count } more are identical and left unchanged.
     }
 
 styles-copy-style-s =
@@ -82,11 +82,11 @@ styles-this-file-has-no-style = This file has no style named “{ $arg1 }”.
 
 styles-create-it-from-default-and = Create it from Default and edit it?
 
-styles-the-style-is-gone = The style is gone.
+styles-the-style-is-gone = The style no longer exists.
 
 styles-apply-the-changes-to = Apply the changes to “{ $arg1 }”?
 
-styles-the-catalogue-is-shown-now = The catalogue “{ $arg1 }” is shown now; the changes go to “{ $arg2 }”.
+styles-the-catalogue-is-shown-now = Viewing catalogue “{ $arg1 }”; changes apply to “{ $arg2 }”.
 
 styles-discard = Discard
 
@@ -106,13 +106,13 @@ styles-deleted-unused-styles =
        *[other] Deleted { $count } unused styles
     }
 
-styles-every-style-is-used-by = Every style is used by a line.
+styles-every-style-is-used-by = Every style is in use.
 
-styles-undo-puts-them-back = Undo puts them back.
+styles-undo-puts-them-back = You can undo this.
 
 styles-border-618eff31 = border
 
-styles-the-styles-changed-while-this = The styles changed while this was open. Nothing was copied.
+styles-the-styles-changed-while-this = Styles changed while this dialog was open. Nothing was copied.
 
 styles-this-file-4b17f007 = this file
 
@@ -136,15 +136,15 @@ styles-delete-the-catalogue = Delete the catalogue “{ $arg1 }”?
 
 styles-it-has-no-styles = It has no styles.
 
-styles-its-one-style-goes-with = Its one style goes with it. This can’t be undone.
+styles-its-one-style-goes-with = Its style will be deleted too. This can’t be undone.
 
 styles-its-styles-go-with-it =
     { $count ->
-        [one] Its { $count } style goes with it. This can’t be undone.
-       *[other] Its { $count } styles go with it. This can’t be undone.
+        [one] Its { $count } style will be deleted too. This can’t be undone.
+       *[other] Its { $count } styles will be deleted too. This can’t be undone.
     }
 
-styles-a-style-needs-a-name = A style needs a name.
+styles-a-style-needs-a-name = Enter a style name.
 
 styles-the-catalogue-already-has-a = The catalogue already has a style named “{ $arg1 }”.
 
@@ -154,17 +154,17 @@ styles-its-file-was-closed = Its file was closed.
 
 styles-style-not-renamed = Style not renamed
 
-styles-keeps-its-name-the-other = “{ $arg1 }” keeps its name; the other changes were applied. { $arg2 }
+styles-keeps-its-name-the-other = Kept the name “{ $arg1 }”; other changes were applied. { $arg2 }
 
 styles-changes-to-not-applied = Changes to “{ $arg1 }” not applied
 
 styles-the-file-shown-now-uses = The file shown now uses the catalogue “{ $arg1 }”.
 
-styles-you-edited-it-in-the = You edited it in the file shown before.
+styles-you-edited-it-in-the = Edited in the previously shown file.
 
 styles-reset = Reset { $arg1 }
 
-styles-put-back-the-value-it = Put back the value it had
+styles-put-back-the-value-it = Restore previous value
 
 styles-multiple-values-7270da83 = Multiple values
 
@@ -214,7 +214,7 @@ styles-move-to-project = Move to project
 
 styles-hidden-by-the-project-s-3e498633 = Hidden by the project’s copy. Copy it to the project to use it there.
 
-styles-this-catalogue-comes-with-a = This catalogue comes with a plugin, so it can’t be changed here.
+styles-this-catalogue-comes-with-a = Provided by a plugin and read-only.
 
 styles-copy-to-my-catalogues = Copy to my catalogues
 
@@ -296,7 +296,7 @@ styles-255-oem = 255 - OEM
 
 styles-apply = Apply
 
-styles-no-styles-in-this-file = No styles in this file. Make one with + or copy one from the catalogue.
+styles-no-styles-in-this-file = No styles in this file. Add one with + or copy from a catalogue.
 
 styles-copy-to-catalogue = Copy to catalogue
 
@@ -411,7 +411,7 @@ styles-could-not-save-the-catalogue = Could not save the catalogue “{ $arg1 }�
 
 styles-could-not-delete-the-catalogue = Could not delete the catalogue “{ $arg1 }”.
 
-styles-the-project-s-copy-hides = The project’s copy hides this catalogue. Copy it to edit it.
+styles-the-project-s-copy-hides = Hidden by the project’s copy. Copy it to edit.
 
 styles-style-named-already-exists = Style named “{ $arg1 }” already exists.
 
@@ -433,7 +433,7 @@ styles-filter = Filter
 
 styles-step-through-lines = Step through lines
 
-styles-step-through-lines-enter-applies = Step through lines: Enter applies the style and goes to the next line, Shift+Enter goes back
+styles-step-through-lines-enter-applies = Step through lines: Enter applies the style and advances, Shift+Enter goes back
 
 styles-no-styles-the-file-has = No styles: the file has no ASS styles
 
@@ -451,7 +451,7 @@ styles-the-current-line-s-style = the current line’s style
 
 styles-apply-to-the-selected-lines-7ee10d8f = Apply to the selected lines
 
-styles-apply-to-the-selected-lines-a39d6fd1 = Apply to the selected lines: sets their style (Enter, or double-click a style)
+styles-apply-to-the-selected-lines-a39d6fd1 = Apply style to selected lines (Enter or double-click)
 
 styles-new-style-83e5cf73 = New style…
 
@@ -462,7 +462,7 @@ styles-select-lines-with-this-style = Select lines with this style
 styles-copy-to-the-catalogue = Copy to the catalogue…
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
-styles-enter-applies-to-line-and = Enter applies “{ $arg1 }” to line { $arg2 } and goes to { $arg3 }.
+styles-enter-applies-to-line-and = Enter applies “{ $arg1 }” to line { $arg2 } and advances to { $arg3 }.
 
 # The style step's foot line at the last Line: %1 the highlighted style, %2 the active Line's number
 styles-enter-applies-to-line = Enter applies “{ $arg1 }” to line { $arg2 }.
@@ -481,7 +481,7 @@ styles-direction-right-to-left = Right to left
 
 styles-vertical-text = Vertical text
 
-styles-change-included-style = Change it for every file that uses { $file }, or only here?
+styles-change-included-style = Change for all files using { $file }, or only this file?
 
 styles-only-in-this-file = Only in this file
 
@@ -489,7 +489,7 @@ styles-in-included-file = In { $file }
 
 styles-included-file-has-unsaved-changes = { $file } has unsaved changes in another tab. Save or close it first.
 
-styles-included-file-not-editable = { $file } can’t be changed right now.
+styles-included-file-not-editable = { $file } can’t be edited right now.
 
 styles-cloud = Cloud
 
@@ -497,7 +497,7 @@ styles-cloud-quota = { $count } / { $limit }
 
 styles-cloud-offline = Offline
 
-styles-cloud-offline-note = Offline — showing cached cloud styles (read-only).
+styles-cloud-offline-note = Offline: showing cached cloud styles (read-only).
 
 styles-cloud-save-to-cloud = Save to cloud
 
@@ -517,7 +517,7 @@ styles-cloud-not-enough-room = Only { $remaining } of { $limit } cloud style slo
 
 styles-cloud-refresh = Refresh cloud styles
 
-styles-cloud-empty = No cloud styles yet. Copy styles from this file or a catalogue, or make one with +.
+styles-cloud-empty = No cloud styles yet. Copy styles here or add one with +.
 
 styles-cloud-referenced-fonts = Fonts: { $fonts }
 
@@ -529,9 +529,9 @@ styles-cloud-save-failed = Could not save cloud style
 
 styles-cloud-delete-failed = Could not delete cloud style
 
-styles-cloud-conflict = This cloud style changed on another computer. Refreshed from cloud.
+styles-cloud-conflict = Updated on another computer. Reloaded from cloud.
 
-styles-cloud-pending = Waiting for cloud save to finish. Try again in a moment.
+styles-cloud-pending = Cloud save in progress. Try again shortly.
 
 styles-cloud-missing-extra-font = Referenced font “{ $font }” is not installed
 

@@ -1,51 +1,51 @@
-hss-not-saved = Not saved: a .hss can’t hold everything in this file. The file on disk is unchanged.
+hss-not-saved = Not saved: .hss cannot represent everything in this document. File on disk unchanged.
 
-hss-not-saved-read-only = Not saved: this file is read-only. The file on disk is unchanged.
+hss-not-saved-read-only = Not saved: file is read-only.
 
 hss-not-saved-other-format = Not saved: a .hss document saves only as .hss. Use Export for other formats.
 
-hss-not-saved-file = Not saved: { $file } couldn’t be written. The .hss file on disk is unchanged.
+hss-not-saved-file = Not saved: couldn’t write { $file }. File on disk unchanged.
 
-hss-not-saved-unreadable = Not saved: HikariSub couldn’t read the new .hss text back. The file on disk is unchanged.
+hss-not-saved-unreadable = Not saved: couldn’t verify the generated .hss output. File on disk unchanged.
 
-hss-not-saved-no-ids = Not saved: the system gave no random numbers for the ids of the new lines. The file on disk is unchanged.
+hss-not-saved-no-ids = Not saved: couldn’t generate ids for new lines. File on disk unchanged.
 
-hss-path-not-in-file = These paths can’t be written in a .hss file, so other people won’t get them:
+hss-path-not-in-file = These paths can’t be stored in .hss and won’t travel with the file:
 
-hss-files-out-of-reach = From its new folder, the .hss file can’t reach these files, so what they hold will be missing when it’s opened again:
+hss-files-out-of-reach = From its new folder, this .hss file can’t reach these linked files, so their content will be missing on reopen:
 
 hss-lost-included-line = Line { $line } comes from an included file, so it can’t be changed or removed here.
 
 hss-lost-karaoke-line = Line { $line } belongs to a karaoke block, so it can’t be changed here.
 
-hss-lost-group = Line { $line } is in a group in a way a .hss file can’t hold.
+hss-lost-group = Line { $line } has a group structure that .hss cannot represent.
 
-hss-lost-line = Line { $line } wouldn’t read back the same.
+hss-lost-line = Line { $line } would change on reload.
 
 hss-lost-included-order = Lines from included files were moved.
 
 hss-lost-included-style = The style { $name } comes from an included file, so it can’t be removed here.
 
-hss-lost-style = The style { $name } wouldn’t read back the same.
+hss-lost-style = Style “{ $name }” would change on reload.
 
-hss-lost-twin-style = Two styles are named { $name }, and a .hss file can hold only one. Rename or delete one of them.
+hss-lost-twin-style = Duplicate style “{ $name }”: .hss allows only one. Rename or delete one.
 
-hss-lost-style-order = The order of the styles can’t be kept.
+hss-lost-style-order = Style order can’t be preserved.
 
-hss-lost-property = The script property { $name } can’t be kept.
+hss-lost-property = Script property “{ $name }” can’t be preserved.
 
-hss-lost-fonts = Attached fonts or graphics can’t be kept.
+hss-lost-fonts = Attached fonts and graphics can’t be preserved.
 
-hss-lost-section = The section { $name } can’t be kept.
+hss-lost-section = Section “{ $name }” can’t be preserved.
 
-hss-lost-record = This text can’t be kept: { $name }
+hss-lost-record = Can’t preserve: { $name }
 
 hss-lost-more = { $count ->
     [one] and { $count } more
    *[other] and { $count } more
 }
 
-hss-locked-lines = An included file or a karaoke block holds these lines, so they stay as they are:
+hss-locked-lines = Skipped these lines because an included file or karaoke block owns them:
 
 hss-saved = Saved { $file }
 
@@ -57,11 +57,11 @@ hss-always-write-an-ass = Always write an .ass too
 
 hss-saved-without-ass = Saved { $file }, but not { $ass }
 
-hss-ass-is-another-file = { $ass } wasn’t made from a .hss file, so it stays as it is. Rename or move it to have an .ass written here.
+hss-ass-is-another-file = { $ass } wasn’t generated from a .hss file, so it was left unchanged. Rename or move it to write a compiled .ass here.
 
-hss-ass-was-changed = { $ass } was changed in another program, so it stays as it is.
+hss-ass-was-changed = { $ass } was modified externally, so it was left unchanged.
 
-hss-ass-not-written = { $ass } couldn’t be written. If there was one before, it is unchanged.
+hss-ass-not-written = Couldn’t write { $ass }. Any existing file is unchanged.
 
 hss-making-lines = { $count ->
     [one] Making { $count } line…
@@ -74,9 +74,9 @@ hss-ass-not-made = Row { $row } of { $file }: { $why }
 
 hss-convert-title = Convert to .hss
 
-hss-convert-makes-beside = This makes { $hss } beside { $ass } and opens it.
+hss-convert-makes-beside = Creates { $hss } beside { $ass } and opens it.
 
-hss-convert-makes = This makes { $hss } and opens it.
+hss-convert-makes = Creates { $hss } and opens it.
 
 # Follows hss-convert-makes or hss-convert-makes-beside.
 hss-convert-looks-same = The subtitles look the same.
@@ -92,8 +92,8 @@ hss-convert-notes = { $count ->
 }
 
 hss-convert-groups = { $count ->
-    [one] { $count } group gets its own place in the file
-   *[other] { $count } groups get their own place in the file
+    [one] { $count } group gets its own block
+   *[other] { $count } groups get their own blocks
 }
 
 # Readings are the small text over karaoke syllables. An .ass file writes them after |, and # for one more highlight.
@@ -102,29 +102,29 @@ hss-convert-readings = { $count ->
    *[other] { $count } karaoke lines no longer show their readings (|) and highlight marks (#) as text on the video
 }
 
-hss-convert-left-behind = What isn’t carried over
+hss-convert-left-behind = Not carried over
 
 hss-convert-everything = Everything is carried over.
 
-hss-convert-hidden-style = An earlier style with the name { $name }, which a later one replaces
+hss-convert-hidden-style = Duplicate style “{ $name }” overridden by a later definition
 
-hss-convert-file = Attached file { $name }, which can’t be read
+hss-convert-file = Unreadable attached file { $name }
 
-hss-convert-local-path = { $path }, as a .hss file can’t hold a full path
+hss-convert-local-path = { $path } (.hss does not store absolute paths)
 
-hss-convert-unreachable = { $path }, which can’t be reached from the folder of the .hss
+hss-convert-unreachable = { $path } (unreachable from the .hss folder)
 
-hss-convert-unused-extradata = Aegisub’s extra data that no line uses
+hss-convert-unused-extradata = Unused Aegisub extradata
 
 hss-convert-section = Section { $name }
 
 hss-convert-project-key = Project setting { $name }
 
-hss-convert-hikari-section = What an older HikariSub kept in its own section
+hss-convert-hikari-section = Legacy HikariSub section data
 
-hss-convert-scripts = Scripts that can load when you open the .hss again
+hss-convert-scripts = Scripts loaded when reopening the .hss
 
-hss-convert-scripts-ask = HikariSub asks before it runs one, unless you already allowed it.
+hss-convert-scripts-ask = HikariSub asks before running a script unless already allowed.
 
 hss-convert-delete = Delete { $ass } afterwards
 
@@ -132,7 +132,7 @@ hss-convert-commit = Commit both changes together: “{ $message }”
 
 hss-convert-commit-message = Convert { $ass } to { $hss }
 
-hss-convert-commit-only = Only these two files are committed. Everything else stays as it is.
+hss-convert-commit-only = Commits only these two files; other changes stay untouched.
 
 hss-convert-not-committed = Nothing was committed.
 
@@ -144,35 +144,35 @@ hss-converted = Converted to { $hss }
 
 hss-convert-ass-stays = { $ass } is still in the folder.
 
-hss-convert-ass-changed = { $ass } isn’t the file HikariSub last read, so it wasn’t deleted.
+hss-convert-ass-changed = { $ass } changed since it was read, so it wasn’t deleted.
 
-hss-convert-not-confirmed = The disk didn’t confirm that { $hss } is stored, so { $ass } wasn’t deleted.
+hss-convert-not-confirmed = Couldn’t verify { $hss } was written to disk, so { $ass } wasn’t deleted.
 
-hss-file-appeared = Another program made this file meanwhile, so nothing was written.
+hss-file-appeared = Another program created this file in the meantime; nothing was written.
 
-hss-convert-same-file = { $hss } is a link to { $ass }, so nothing was written. Choose another name.
+hss-convert-same-file = { $hss } links to { $ass }; nothing was written. Choose another name.
 
-hss-convert-ass-not-deleted = { $ass } couldn’t be moved to the trash, so it is still in the folder.
+hss-convert-ass-not-deleted = Couldn’t move { $ass } to trash; it remains in the folder.
 
-hss-not-converted = This file couldn’t be converted. Nothing was written.
+hss-not-converted = Couldn’t convert this file. Nothing was written.
 
-hss-convert-is-hss = This file is a .hss already
+hss-convert-is-hss = Already a .hss file
 
 hss-convert-only-ass = Only an .ass file can be converted
 
-hss-offer = A HikariSub Source file (.hss) keeps karaoke, effects, notes and groups as they are, and works well with Git.
+hss-offer = A HikariSub Source file (.hss) stores karaoke, effects, notes and groups cleanly in Git-friendly plain text.
 
 hss-offer-convert = Convert to .hss…
 
 hss-offer-not-now = Not now
 
-hss-bar-newer = { $file } was made by a newer HikariSub, so it is open read-only.
+hss-bar-newer = { $file } was created by a newer HikariSub and opened read-only.
 
-hss-bar-feature = { $file } uses “{ $name }”, which this HikariSub doesn’t know. It is open read-only and can’t be exported.
+hss-bar-feature = { $file } uses unsupported feature “{ $name }”. Opened read-only; export is disabled.
 
 hss-bar-errors = { $count ->
-    [one] { $file } has { $count } error, so it is open read-only.
-   *[other] { $file } has { $count } errors, so it is open read-only.
+    [one] { $file } has { $count } error and opened read-only.
+   *[other] { $file } has { $count } errors and opened read-only.
 }
 
 hss-bar-show-problems = Show problems
@@ -218,105 +218,105 @@ hss-copy-saved = Saved a copy as { $file }
 
 hss-copy-stays-open = This tab still shows { $file }.
 
-hss-copy-over-open = This file is open in a tab, so it wasn’t replaced. Choose another name.
+hss-copy-over-open = That file is open in another tab and wasn’t replaced. Choose another name.
 
-hss-copy-not-written = The copy couldn’t be written. If there was a file with this name before, it is unchanged.
+hss-copy-not-written = Couldn’t write the copy. Any existing file is unchanged.
 
-hss-problem-include-cycle = Included files include each other.
+hss-problem-include-cycle = Circular include between files.
 
-hss-problem-not-utf8 = This file isn’t UTF-8 text.
+hss-problem-not-utf8 = File is not valid UTF-8.
 
-hss-problem-too-large = This is larger than a .hss file can be.
+hss-problem-too-large = File exceeds the maximum .hss size.
 
 hss-problem-first-line = The first line must be “HikariSub Source 1”.
 
-hss-problem-newer-version = A newer version of HikariSub made this file.
+hss-problem-newer-version = Created by a newer version of HikariSub.
 
-hss-problem-unknown-feature = This file needs “{ $name }”, which this version of HikariSub doesn’t have.
+hss-problem-unknown-feature = Requires unsupported feature “{ $name }”.
 
-hss-problem-text-format = This version of HikariSub can’t read text of the kind “{ $name }”.
+hss-problem-text-format = Unsupported text format “{ $name }”.
 
-hss-problem-git-conflict = A Git conflict isn’t solved here.
+hss-problem-git-conflict = Unresolved Git conflict.
 
-hss-problem-syntax = This line isn’t written as a .hss file needs it.
+hss-problem-syntax = Invalid .hss syntax.
 
 hss-problem-needs-value = “{ $key }” needs a value.
 
 hss-problem-no-body = “{ $key }” takes its value on the same line.
 
-hss-problem-id = “{ $value }” isn’t an id.
+hss-problem-id = “{ $value }” is not a valid id.
 
-hss-problem-same-id = The id { $id } is used twice.
+hss-problem-same-id = Duplicate id { $id }.
 
-hss-problem-no-such-id = “{ $key }” names { $id }, which isn’t in the file.
+hss-problem-no-such-id = “{ $key }” references missing id { $id }.
 
-hss-problem-repeated = “{ $key }” is here twice.
+hss-problem-repeated = Duplicate field “{ $key }”.
 
-hss-problem-time = “{ $value }” isn’t a time.
+hss-problem-time = “{ $value }” is not a valid time.
 
-hss-problem-negative-time = The time { $value } can’t be negative.
+hss-problem-negative-time = Time { $value } cannot be negative.
 
-hss-problem-value = “{ $value }” isn’t a value for “{ $key }”.
+hss-problem-value = Invalid value “{ $value }” for “{ $key }”.
 
 hss-problem-missing = “{ $key }” is missing.
 
-hss-problem-same-style = Two styles are named { $name }.
+hss-problem-same-style = Duplicate style “{ $name }”.
 
-hss-problem-same-plugin = The plugin { $name } has two blocks.
+hss-problem-same-plugin = Plugin “{ $name }” has duplicate blocks.
 
 hss-problem-default-editions = Only one edition can be the default.
 
-hss-problem-two-effects = Another block already makes lines from the line { $id }, so this one doesn’t. Bake that one first to use both.
+hss-problem-two-effects = Another block already generates lines from { $id }. Bake it first to apply both.
 
-hss-problem-two-effects-on-line = Another block already makes lines from line { $line }, so this one doesn’t. Bake that one first to use both.
+hss-problem-two-effects-on-line = Another block already generates lines from line { $line }. Bake it first to apply both.
 
-hss-problem-chapter-parent = This chapter can’t be in the chapter that it names.
+hss-problem-chapter-parent = A chapter cannot be nested inside itself.
 
-hss-problem-chapter-end = This chapter needs an end, because its edition is ordered.
+hss-problem-chapter-end = Ordered edition chapters require an end time.
 
-hss-problem-syllable-order = This syllable starts before the one above it.
+hss-problem-syllable-order = Syllable starts before the previous syllable.
 
-hss-problem-syllable-end = This syllable starts after the end of its karaoke.
+hss-problem-syllable-end = Syllable starts after the karaoke block ends.
 
 hss-problem-empty-end = “{ $key }” ends with an empty line.
 
 hss-problem-no-text = This line has no text.
 
-hss-problem-text-last = The text must be there once, after everything else.
+hss-problem-text-last = Text must appear once, after all other fields.
 
-hss-problem-unknown = HikariSub doesn’t know “{ $name }”.
+hss-problem-unknown = Unknown field “{ $name }”.
 
-hss-problem-playres = This file has another script resolution than the one that includes it.
+hss-problem-playres = Script resolution differs from the file that includes it.
 
-hss-problem-chapters-dropped = The chapters of this included file aren’t used.
+hss-problem-chapters-dropped = Chapters from this included file are ignored.
 
-hss-problem-change-without-line = This change has no generated line any more, so it isn’t used. It is still in the file.
+hss-problem-change-without-line = This override no longer matches any generated line and is ignored, though still kept in the file.
 
-hss-problem-script-path = An ASS file can’t name { $file }, so the script was left out.
+hss-problem-script-path = ASS cannot reference { $file }; script omitted.
 
 hss-problem-script-found = The script { $file } was found beside the file.
 
 # Why a template, graph, effect or motion block made no Lines, after “Couldn’t make lines · ”
-hss-failure-lua = Its Lua isn’t allowed to run yet
+hss-failure-lua = Lua execution not allowed yet
 
 hss-failure-stopped = Stopped
 
-hss-failure-not-supported = This version of HikariSub can’t make its lines
+hss-failure-not-supported = Unsupported by this version of HikariSub
 
-hss-failure-frame-times = Needs the frame times of a video
+hss-failure-frame-times = Needs video frame times
 
-hss-failure-too-many-lines = Makes too many lines. Lower its loop, or use it on fewer syllables.
+hss-failure-too-many-lines = Generates too many lines. Lower the loop count or apply to fewer syllables.
 
-hss-failure-field = “{ $key }” is missing or can’t be used
+hss-failure-field = “{ $key }” is missing or invalid
 
-hss-failure-too-many-frames = Too many frames for one line, or it ends too late
+hss-failure-too-many-frames = Line spans too many frames or ends too late
 
-hss-failure-gradient-points = Needs “from” and “to” at two different points
+hss-failure-gradient-points = “from” and “to” must be different points
 
 hss-generated-lines = Generated lines
 
 # { $line } is the number of the source line
-hss-bake-bar = This line is made from line { $line }.
+hss-bake-bar = Generated from line { $line }.
 
 hss-bake-bar-edit = Edit line { $line }
 
@@ -340,7 +340,7 @@ hss-reroll-previews = Reroll…
 
 hss-reroll-title = Reroll
 
-hss-reroll-choose = Choose the look you like best. Escape keeps the one you have.
+hss-reroll-choose = Pick a variant, or press Esc to keep the current one.
 
 hss-reroll-try = Try { $number }
 
@@ -348,7 +348,7 @@ hss-reroll-try = Try { $number }
 hss-reroll-making = Making…
 
 # Said instead of a small picture of how generated lines will look
-hss-picture-not-drawn = The picture of these lines can’t be drawn.
+hss-picture-not-drawn = Preview couldn’t be rendered.
 
 hss-reroll-six-more = Six more
 
@@ -357,7 +357,7 @@ hss-reroll-also-changes = { $count ->
    *[other] { $count } other lines share this effect and change with it.
 }
 
-hss-reroll-all-alike = Every try looks the same: random numbers don’t change this line.
+hss-reroll-all-alike = All variants look identical; this effect doesn’t use randomness.
 
 hss-gallery-open = Karaoke templates…
 
@@ -378,28 +378,28 @@ hss-gallery-in-use = In use
 hss-gallery-keeps = { $style } has these templates now.
 
 hss-gallery-changes = { $count ->
-    [one] Apply gives them to the style { $style }: { $count } karaoke line changes.
-   *[other] Apply gives them to the style { $style }: { $count } karaoke lines change.
+    [one] Applies to style “{ $style }”: { $count } karaoke line will change.
+   *[other] Applies to style “{ $style }”: { $count } karaoke lines will change.
 }
 
 hss-gallery-replaces = { $count ->
-    [one] { $count } template it has now is replaced.
-   *[other] { $count } templates it has now are replaced.
+    [one] Replaces { $count } existing template.
+   *[other] Replaces { $count } existing templates.
 }
 
 hss-gallery-removes-graphs = { $count ->
-    [one] { $count } graph for this karaoke is removed: { $names }.
-   *[other] { $count } graphs for this karaoke are removed: { $names }.
+    [one] Removes { $count } node graph for this karaoke: { $names }.
+   *[other] Removes { $count } node graphs for this karaoke: { $names }.
 }
 
 hss-gallery-stays = { $count ->
-    [one] { $count } template for other styles too, or from an included file, stays.
-   *[other] { $count } templates for other styles too, or from an included file, stay.
+    [one] { $count } shared or included template stays untouched.
+   *[other] { $count } shared or included templates stay untouched.
 }
 
 hss-gallery-graphs-stay = { $count ->
-    [one] { $count } graph stays and also makes lines from this karaoke.
-   *[other] { $count } graphs stay and also make lines from this karaoke.
+    [one] { $count } node graph stays and continues generating lines.
+   *[other] { $count } node graphs stay and continue generating lines.
 }
 
 hss-gallery-apply = Apply
@@ -412,11 +412,11 @@ hss-gallery-save = Save
 
 hss-gallery-name = Name
 
-hss-gallery-name-empty = Give it a name.
+hss-gallery-name-empty = Enter a name.
 
-hss-gallery-name-taken = One of your templates has this name already.
+hss-gallery-name-taken = A template with this name already exists.
 
-hss-gallery-not-saved = It couldn’t be saved in your settings folder.
+hss-gallery-not-saved = Couldn’t save to your user folder.
 
 hss-gallery-delete-ask = Delete…
 
@@ -424,11 +424,11 @@ hss-gallery-delete = Delete
 
 hss-gallery-delete-title = Delete this template?
 
-hss-gallery-delete-text = “{ $title }” is taken out of your templates. Files that use it keep theirs.
+hss-gallery-delete-text = Removes “{ $title }” from your templates. Files already using it keep their copy.
 
-hss-gallery-not-deleted = It couldn’t be deleted.
+hss-gallery-not-deleted = Couldn’t delete template.
 
-hss-gallery-holds-lua = This one holds Lua code from someone else, so it hasn’t run yet.
+hss-gallery-holds-lua = Contains third-party Lua code and hasn’t run yet.
 
 hss-gallery-run-ask = Run and show…
 
@@ -453,7 +453,7 @@ hss-change-line = Change only this line
 hss-change-line-menu = Change only this line…
 
 # { $line } is the number of the source line
-hss-change-stays = Line { $line } makes this line. Your change stays when its lines are made again.
+hss-change-stays = Generated from line { $line }. Your edit is preserved when lines regenerate.
 
 hss-change-text = Text
 
@@ -478,19 +478,19 @@ hss-undo-this-change = Undo this change
 # Takes back every change the user made in single lines that this line makes, also the lines left out
 hss-undo-its-changes = Undo changes in its generated lines
 
-hss-change-not-ready = Not changed: the lines aren’t made yet. Try again when they are.
+hss-change-not-ready = Not changed: generated lines aren’t ready yet. Try again shortly.
 
-hss-change-moved = Not changed: the lines were made again since, and this is a different one now. Try again on the line you mean.
+hss-change-moved = Not changed: lines regenerated and this index now refers to another line. Try again.
 
-hss-change-stale = Not changed: the line is a different one now. Close this window and open it again.
+hss-change-stale = Not changed: the line changed. Reopen this dialog and try again.
 
-hss-change-no-place = This line can’t be changed on its own: what makes it doesn’t say what it is for. Bake it instead.
+hss-change-no-place = This generated line can’t be edited individually because its generator doesn’t assign stable keys. Bake it instead.
 
 # Changes the user made in single generated lines
 hss-changes-left-out =
     { $count ->
-        [one] { $count } change of a generated line went away with it. Undo brings it back.
-       *[other] { $count } changes of generated lines went away with them. Undo brings them back.
+        [one] { $count } override on a generated line was dropped. Undo restores it.
+       *[other] { $count } overrides on generated lines were dropped. Undo restores them.
     }
 
 hss-edit-gradient = Edit gradient…
@@ -511,17 +511,17 @@ hss-remove-frames = Remove frames
 
 hss-remove-motion = Remove motion
 
-hss-bar-ass-was-changed = { $ass } was changed in another program. Making its lines again would lose those changes.
+hss-bar-ass-was-changed = { $ass } was edited externally. Regenerating lines will overwrite those changes.
 
 hss-bar-bake-the-edits = Bake the edits
 
-hss-bar-make-them-again = Make them again…
+hss-bar-make-them-again = Regenerate…
 
-hss-make-the-lines-again = Make the lines again?
+hss-make-the-lines-again = Regenerate lines?
 
-hss-changes-in-the-ass-are-lost = The changes in { $ass } are lost.
+hss-changes-in-the-ass-are-lost = External changes in { $ass } will be lost.
 
-hss-make-them-again = Make them again
+hss-make-them-again = Regenerate
 
 hss-baked-lines = { $count ->
     [one] Baked { $count } line
@@ -530,14 +530,14 @@ hss-baked-lines = { $count ->
 
 # Shown under “Baked 97 lines”
 hss-baked-left = { $count ->
-    [one] The lines of { $count } source stay generated: they aren’t made yet, or an included file has the source.
-   *[other] The lines of { $count } sources stay generated: they aren’t made yet, or an included file has the source.
+    [one] { $count } source stayed generated (not ready yet or in an included file).
+   *[other] { $count } sources stayed generated (not ready yet or in an included file).
 }
 
 # Shown under “Baked 97 lines” after “Bake the edits”. { $ass } is the .ass file that was edited
 hss-edits-left-in-includes = { $count ->
-    [one] The lines of { $count } source weren’t baked, because an included file has it. If you changed them in { $ass }, those changes are lost when { $ass } is written again.
-   *[other] The lines of { $count } sources weren’t baked, because included files have them. If you changed them in { $ass }, those changes are lost when { $ass } is written again.
+    [one] { $count } source in an included file wasn’t baked. External edits to its lines in { $ass } will be lost on recompile.
+   *[other] { $count } sources in included files weren’t baked. External edits to their lines in { $ass } will be lost on recompile.
 }
 
 hss-hide-in-the-preview = Hide in the preview
@@ -546,7 +546,7 @@ hss-update-rules = Update rules
 
 hss-update-rules-title = Update the rules?
 
-hss-update-rules-text = Generated lines may look a little different. You can undo this.
+hss-update-rules-text = Generated lines may change slightly. You can undo this.
 
 hss-generated-included = Not baked: line { $line } comes from an included file. Bake it in that file.
 
@@ -554,26 +554,26 @@ hss-generated-nothing = Nothing changed: line { $line } has no generated lines.
 
 hss-generated-nothing-to-bake = Nothing changed: this file has no generated lines.
 
-hss-generated-not-ready = Not baked: some of the generated lines aren’t made yet. Nothing was changed.
+hss-generated-not-ready = Not baked: some generated lines aren’t ready yet. Nothing was changed.
 
 hss-generated-read-only = This file is read-only.
 
-hss-generated-no-seed = Nothing changed: the system gave no random numbers.
+hss-generated-no-seed = Nothing changed: couldn’t generate a random seed.
 
 hss-only-in-hss = Only a .hss file has these.
 
-hss-generated-none = This file has nothing that makes lines.
+hss-generated-none = This file has no generators.
 
-hss-generated-none-selected = The selected lines have nothing to do this with.
+hss-generated-none-selected = Selected lines have no generators.
 
-hss-rules-are-newest = This file already has this version’s rules.
+hss-rules-are-newest = Already using the latest rules level.
 
 hss-edits-not-baked = Couldn’t bake the edits
 
 hss-file-and-ass-are-unchanged = The .hss and the .ass are unchanged.
-hss-bar-no-include = { $file } can’t be found, so its lines and styles are missing here.
+hss-bar-no-include = Missing included file { $file }; its lines and styles are omitted.
 
-hss-bar-include-unused = { $file } can’t be used, so its lines and styles are missing here. { $why }
+hss-bar-include-unused = Can’t use included file { $file }; its lines and styles are omitted. { $why }
 
 hss-bar-find-file = Find file…
 
@@ -583,7 +583,7 @@ hss-include-not-changed = Nothing was changed. { $why }
 
 hss-include-must-be-inside = Included files must be in the project folder.
 
-hss-include-stale = The document changed meanwhile. Try again.
+hss-include-stale = The document changed. Try again.
 
 # A line group of a .hss file whose lines aren't all next to each other
 hss-problem-group-split = “{ $name }” is split.
@@ -597,69 +597,69 @@ hss-step-remove-include = Remove an included file
 
 hss-problem-unreadable = This file can’t be read.
 
-hss-problem-no-file = There is no file { $file }.
+hss-problem-no-file = File not found: { $file }.
 
-hss-problem-full-path = { $file } is a full path. A .hss names its files from its own folder.
+hss-problem-full-path = { $file } is an absolute path. Use a path relative to the .hss file.
 
-hss-problem-outside = { $file } is outside the project folder, so it isn’t read.
+hss-problem-outside = { $file } is outside the project folder and won’t be read.
 
 hss-problem-not-a-file = { $file } isn’t a file.
 
-hss-problem-includes-too-large = The included files are too many or too large.
+hss-problem-includes-too-large = Too many or too large included files.
 
-hss-problem-id-in-two-files = { $first } and { $second } both have the id { $id }.
+hss-problem-id-in-two-files = Duplicate id { $id } in { $first } and { $second }.
 
-hss-bar-other-frames = This video has { $now } frames. The subtitles were timed to one with { $was }.
+hss-bar-other-frames = This video has { $now } frames; subtitles were timed to { $was }.
 
-hss-bar-other-rate = This video has { $now } frames per second. The subtitles were timed to one with { $was }.
+hss-bar-other-rate = This video is { $now } fps; subtitles were timed to { $was } fps.
 
-hss-bar-other-length = This video is { $now } long. The subtitles were timed to one of { $was }.
+hss-bar-other-length = This video is { $now } long; subtitles were timed to { $was }.
 
 hss-bar-use-this-video = Use this video
 
 hss-bar-open-another-video = Open another video…
 
-hss-bar-local-video = { $file } is outside the project folder. HikariSub remembers it on this computer only, not in the file.
+hss-bar-local-video = { $file } is outside the project folder. Remembered locally only, not saved in the .hss file.
 
 hss-bar-choose-another-video = Choose another video…
 
 hss-compile-warning = Warning: { $text }
 
-hss-compile-no-format = HikariSub can’t tell the format from the name { $file }. Name it with --format.
+hss-compile-no-format = Can’t infer format from { $file }. Pass --format.
 
 hss-compile-only-for-ass = { $option } works only for ASS.
 
-hss-compile-over-its-source = The .hss is made of this file, so it wasn’t replaced. Choose another name.
+hss-compile-over-its-source = Output path matches a source file of this .hss; nothing written. Choose another name.
 
-hss-compile-not-written = This file couldn’t be written. If there was one before, it is unchanged.
+hss-compile-not-written = Couldn’t write file. Any existing file is unchanged.
 
-hss-compile-names-no-video = This block needs the frame times of a video. Name the video in the header of the .hss, as in “video: ep01.mkv”, or export the file from HikariSub.
+hss-compile-names-no-video = This block needs video frame times. Set “video: ep01.mkv” in the .hss header, or export from HikariSub.
 
-hss-compile-video-unread = This block needs the frame times of { $video }, which can’t be read. Correct the “video:” in the header of the .hss, or export the file from HikariSub.
+hss-compile-video-unread = Can’t read { $video } for frame times. Fix the “video:” header in the .hss, or export from HikariSub.
 
-hss-problem-cant-make-lines = HikariSub can’t make lines from this block yet.
+hss-problem-cant-make-lines = This block type isn’t supported for line generation yet.
 
-hss-problem-lua-not-allowed = This block runs Lua that hasn’t been allowed for this file.
+hss-problem-lua-not-allowed = Lua execution isn’t allowed for this file yet.
 
-hss-problem-lines-stopped = Making the lines of this block was stopped.
+hss-problem-lines-stopped = Line generation was cancelled.
 
-hss-problem-no-frame-times = This block needs the frame times of a video. Open the video of this file.
+hss-problem-no-frame-times = Needs video frame times. Open the linked video.
 
-hss-problem-bad-field = The “{ $field }” of this block is missing or can’t be used.
+hss-problem-bad-field = Field “{ $field }” is missing or invalid.
 
 hss-problem-script = This block’s script failed: { $text }
 
-hss-problem-file-changed = { $file } isn’t the file that this .hss was saved with.
+hss-problem-file-changed = { $file } has changed since this .hss was saved.
 
-hss-problem-font-not-found = The font “{ $name }” isn’t in this file, its video or on this computer, so its text was measured with another font.
+hss-problem-font-not-found = Font “{ $name }” wasn’t found in the file, video or system; measured with a fallback font.
 
-hss-problem-video-not-read = { $video } can’t be read, so the fonts attached to it weren’t used. Correct the “video:” in the header of the .hss.
+hss-problem-video-not-read = Can’t read { $video }, so its attached fonts weren’t used. Fix the “video:” header.
 
 hss-effect-not-split = Not split into frames
 
-hss-effect-other-generator = Another effect or a graph already makes lines from one of these. Bake or remove it first.
+hss-effect-other-generator = Another effect or node graph already generates lines here. Bake or remove it first.
 
-hss-effect-not-a-line = Karaoke, included lines and group names can’t have an effect.
+hss-effect-not-a-line = Can’t add an effect to karaoke blocks, included lines or group headers.
 
 hss-effect-not-saved = The effect can’t be added to this file.
 
@@ -670,7 +670,7 @@ hss-slow-to-play = { $count ->
 
 hss-slow-menu = Slow to play
 
-hss-slow-detail = { $ms } ms a frame, { $budget } available
+hss-slow-detail = { $ms } ms/frame ({ $budget } budget)
 
 hss-slow-looking = Looking for quicker settings…
 
@@ -678,7 +678,7 @@ hss-slow-nothing-quicker = No setting makes it quicker
 
 hss-slow-ignore = Don’t warn about this line
 
-hss-quicker-way = { $change }: { $ms } ms less a frame
+hss-quicker-way = { $change }: saves { $ms } ms/frame
 
 hss-quicker-strips = Strips { $to } wide instead of { $from }
 
@@ -714,7 +714,7 @@ hss-quicker-copies = { $to ->
    *[other] The node “{ $node }” makes { $to } copies instead of { $from }
 }
 
-hss-quicker-bar = Preview: { $change }. A frame takes { $ms } ms instead of { $before } ms.
+hss-quicker-bar = Preview: { $change } ({ $ms } ms/frame, down from { $before } ms).
 
 hss-quicker-bar-others = { $count ->
     [one] It also changes { $count } other source line.
@@ -725,7 +725,7 @@ hss-quicker-use = Use it
 
 hss-quicker-step = Make lines quicker to play
 
-hss-quicker-stale = The document changed meanwhile. Try again.
+hss-quicker-stale = The document changed. Try again.
 
 hss-problem-row-and-column = Row { $row }, column { $column }
 
@@ -759,8 +759,8 @@ hss-effect-pasted = { $count ->
 hss-effect-not-pasted = Effect not pasted
 
 hss-effect-replaced = { $count ->
-    [one] { $count } line had another effect, which was replaced.
-   *[other] { $count } lines had another effect, which was replaced.
+    [one] Replaced an existing effect on { $count } line.
+   *[other] Replaced existing effects on { $count } lines.
 }
 
 hss-effect-outside-track = { $count ->
@@ -769,8 +769,8 @@ hss-effect-outside-track = { $count ->
 }
 
 hss-effect-unfit = { $count ->
-    [one] { $count } line can’t have it: effects are for ordinary lines, templates for karaoke.
-   *[other] { $count } lines can’t have it: effects are for ordinary lines, templates for karaoke.
+    [one] Skipped { $count } incompatible line (effects apply to ordinary lines; templates to karaoke).
+   *[other] Skipped { $count } incompatible lines (effects apply to ordinary lines; templates to karaoke).
 }
 
-hss-effect-is-there = These lines have it already.
+hss-effect-is-there = These lines already have this effect.
